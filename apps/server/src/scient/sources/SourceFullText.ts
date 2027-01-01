@@ -1,5 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off -- This owned Promise-based Sources module reads project PDFs through the store boundary.
-// @effect-diagnostics globalDate:off -- Stored text carries an interoperable ISO extraction time.
+// oxlint-disable effecttsgo/node-builtin-import -- This owned Promise-based Sources module reads project PDFs through the store boundary.
+// oxlint-disable effecttsgo/global-date -- Stored text carries an interoperable ISO extraction time.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 
@@ -38,7 +38,7 @@ import type { ScientSourceAttachment, ScientSourceRecord } from "@scientfactory/
 import * as Predicate from "effect/Predicate";
 
 import { makeCoalescingPass } from "./keyedLanes.ts";
-import { makeSourceFullTextCache } from "./SourceFullTextCache.ts";
+import { makeSourceFullTextCache, sourceFullTextEntry } from "./SourceFullTextCache.ts";
 import {
   canonicalScientSourceLocation,
   scientSourceStoreKey,
@@ -257,8 +257,8 @@ function inLane<A>(run: () => Promise<A>): Promise<A> {
   return next;
 }
 
-// Stored text never changes for a hash, so extracted text and its folded pages
-// are cached by hash across projects.
+// Complete text never changes for a hash, so it and its folded pages are cached by hash across
+// projects. A reading that missed pages is one store's own: another may hold the whole text.
 const textCache = makeSourceFullTextCache();
 
 /**
@@ -271,6 +271,7 @@ const storedSummaries = new Map<
 >();
 
 const cacheText = (text: ScientSourceExtractedFullText) => {
+  if (!text.complete) return sourceFullTextEntry(text);
   const entry = textCache.add(text);
   if (!storedSummaries.has(text.sha256)) {
     storedSummaries.set(text.sha256, {
@@ -285,8 +286,10 @@ const cacheText = (text: ScientSourceExtractedFullText) => {
 // entries count as stored, so a later indexing pass still writes it.
 const unsavedTextCache = makeSourceFullTextCache({ maxCost: 12_000_000, maxEntries: 2 });
 
-const searchDocumentFor = (text: ScientSourceExtractedFullText) =>
-  (unsavedTextCache.get(text.sha256) ?? cacheText(text)).document;
+const searchDocumentFor = (text: ScientSourceExtractedFullText) => {
+  const unsaved = unsavedTextCache.get(text.sha256);
+  return (unsaved?.text === text ? unsaved : cacheText(text)).document;
+};
 
 /** `persist: false` is for a caller that may not write: no text is stored and no indexing pass starts. */
 interface SourceFullTextPersistence {
@@ -627,6 +630,14 @@ export async function readSourceText(
   };
 }
 
+const hasReadableText = (
+  text: ScientSourceFullText | null | undefined,
+): text is ScientSourceExtractedFullText => text?.outcome === "extracted" && fullTextHasText(text);
+
+/** Which reading of one PDF says most: whole text, some of it, none yet, or none to be had. */
+const readingRank = (text: ScientSourceFullText | null) =>
+  hasReadableText(text) ? (text.complete ? 3 : 2) : text === null ? 1 : 0;
+
 export type SourceQuoteCheck =
   | {
       readonly outcome: "exact" | "normalized";
@@ -652,7 +663,8 @@ export type SourceQuoteCheck =
 /**
  * Checks quotes against stored text. With a source, its PDFs are read now if
  * needed; without one, the whole library is searched and a quote found in
- * several sources is ambiguous.
+ * several sources is ambiguous. A second store's PDFs are weighed with the
+ * first's, so a quote is unique, or absent, only when it is so in both.
  */
 export async function checkSourceQuotes(
   input: SourceFullTextPersistence & {
@@ -660,35 +672,59 @@ export async function checkSourceQuotes(
     readonly quotes: ReadonlyArray<{ readonly quote: string; readonly sourceId?: string }>;
     /** Where a quote without its own source is looked for; the whole store otherwise. */
     readonly sourceIds?: ReadonlyArray<string>;
+    readonly beside?: SourceFullTextPersistence & {
+      readonly root: ScientSourceStoreLocation;
+      /** The ID a named source has in this store. */
+      readonly idOf: (sourceId: string) => string;
+    };
   },
 ): Promise<ReadonlyArray<SourceQuoteCheck>> {
-  const persist = input.persist !== false;
-  const root = await canonicalScientSourceLocation(input.root);
-  const records = await listScientSourceRecords(root);
+  const stores = await Promise.all(
+    [
+      { ...input, idOf: (sourceId: string) => sourceId },
+      ...(input.beside ? [input.beside] : []),
+    ].map(async (store) => {
+      const root = await canonicalScientSourceLocation(store.root);
+      return {
+        root,
+        idOf: store.idOf,
+        persist: store.persist !== false,
+        records: await listScientSourceRecords(root),
+      };
+    }),
+  );
   const within = input.sourceIds ? new Set(input.sourceIds) : null;
-  const searched = within ? records.filter((record) => within.has(record.sourceId)) : records;
   const results: SourceQuoteCheck[] = [];
   for (const { quote, sourceId } of input.quotes) {
-    const scoped =
-      sourceId === undefined ? searched : records.filter((record) => record.sourceId === sourceId);
-    if (sourceId !== undefined && scoped.length === 0) {
+    const scoped = stores.map(({ records, idOf }, index) =>
+      sourceId !== undefined
+        ? records.filter((record) => record.sourceId === idOf(sourceId))
+        : within && index === 0
+          ? records.filter((record) => within.has(record.sourceId))
+          : records,
+    );
+    if (sourceId !== undefined && scoped.every((records) => records.length === 0)) {
       results.push({ outcome: "source-not-found" });
       continue;
     }
-    const materials = libraryMaterials(scoped);
+    const materials = libraryMaterials(scoped.flat());
     const texts = new Map<string, ScientSourceFullText | null>();
-    for (const material of materials.values()) {
-      texts.set(
-        material.sha256,
-        sourceId === undefined
-          ? await readStoredText(root, material.sha256)
-          : await ensureMaterialText(root, material, persist).catch(() => null),
-      );
+    const awaiting = new Set<(typeof stores)[number]>();
+    for (const [index, store] of stores.entries()) {
+      for (const material of libraryMaterials(scoped[index]!).values()) {
+        const held = texts.get(material.sha256);
+        if (held !== undefined && readingRank(held) === 3) continue;
+        const text =
+          sourceId === undefined
+            ? await readStoredText(store.root, material.sha256)
+            : await ensureMaterialText(store.root, material, store.persist).catch(() => null);
+        // One store's failed or partial reading never hides the other's, or that it is pending.
+        if (held === undefined || readingRank(text) > readingRank(held))
+          texts.set(material.sha256, text);
+        if (!text) awaiting.add(store);
+      }
     }
-    const extracted = [...texts.values()].filter(
-      (text): text is ScientSourceExtractedFullText =>
-        text?.outcome === "extracted" && fullTextHasText(text),
-    );
+    const extracted = [...texts.values()].filter(hasReadableText);
     const located = extracted.flatMap((text) => {
       const location = locateFullTextQuote(text.pages, quote);
       return location._tag === "NotFound" ? [] : [{ text, location }];
@@ -723,7 +759,8 @@ export async function checkSourceQuotes(
     }
     const pending = [...texts.values()].filter((text) => text === null).length;
     if (pending > 0 && sourceId === undefined) {
-      if (persist) void scheduleSourceFullTextIndexing(root);
+      for (const store of awaiting)
+        if (store.persist) void scheduleSourceFullTextIndexing(store.root);
       results.push({ outcome: "not-indexed", pending });
       continue;
     }

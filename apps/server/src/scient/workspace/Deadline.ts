@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- reason not recorded before the move to Oxlint
 import * as NodeTimersPromises from "node:timers/promises";
 
 /**

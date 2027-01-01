@@ -1,26 +1,28 @@
-// @effect-diagnostics globalTimers:off -- Capture timeouts and Electron overlay animation timers run at native callback boundaries outside Effect fibers.
+// oxlint-disable effecttsgo/global-timers -- Capture timeouts and Electron overlay animation timers run at native callback boundaries outside Effect fibers.
 
-import { pipe } from "effect/Function";
+import * as Function from "effect/Function";
 import {
-  DEFAULT_CLIENT_SETTINGS,
   DesktopPendingSnapShot,
-  isModifierPairShortcut,
-  snapShotModifierPairLabel,
-  snapShotShortcutModifierPair,
+  DesktopSnapShotSetupAction,
   type DesktopSnapShot as DesktopSnapShotValue,
   type DesktopSnapShotShortcutAvailability,
   type DesktopSnapShotState,
-  DesktopSnapShotSetupAction,
   type DesktopCaptureConfigRequest,
   type DesktopCaptureConfigPreview,
   type DesktopCaptureConfigApplied,
+  type DesktopSnapShotEvent,
+  type DesktopSnapShotId,
+} from "@t3tools/contracts/ipc";
+import {
+  DEFAULT_CLIENT_SETTINGS,
+  isModifierPairShortcut,
+  snapShotModifierPairLabel,
+  snapShotShortcutModifierPair,
   type ClientSettings,
   type SnapShotModifier,
   type SnapShotModifierPairShortcut,
   type SnapShotShortcut,
-  type DesktopSnapShotEvent,
-  type DesktopSnapShotId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -293,7 +295,11 @@ export class DesktopSnapShotSetupError extends Schema.TaggedError<DesktopSnapSho
 
 function macCommandFailure(cause: unknown) {
   const failure = Predicate.isObject(cause) ? cause : {};
-  if ("killed" in failure && failure.killed === true) return { status: "timed-out" } as const;
+  if (
+    ("killed" in failure && failure.killed === true) ||
+    ("code" in failure && failure.code === "ABORT_ERR")
+  )
+    return { status: "timed-out" } as const;
   return "code" in failure && typeof failure.code === "number"
     ? ({ status: "exited", exitCode: failure.code } as const)
     : ({ status: "failed" } as const);
@@ -463,6 +469,7 @@ async function captureSource({
   accessibilityProcessPool,
   regionSnapShotPool,
   prepareReveal,
+  workingPopout,
   onLinuxFeedback,
 }: {
   mode: DesktopSnapShotState["mode"];
@@ -478,6 +485,7 @@ async function captureSource({
   accessibilityProcessPool: AccessibilityProcessPool;
   regionSnapShotPool: RegionSnapShotPool;
   prepareReveal: () => Promise<void>;
+  workingPopout: Electron.BrowserWindow | undefined;
   onLinuxFeedback: (feedback: LinuxCaptureFeedback) => void;
 }) {
   let active: ActiveWindow | undefined;
@@ -486,6 +494,7 @@ async function captureSource({
   let linuxActivationFailure: { readonly cause: unknown } | undefined;
   const destinationWindow =
     Electron.BrowserWindow.getFocusedWindow() ??
+    workingPopout ??
     Electron.BrowserWindow.getAllWindows().find((window) => !window.isDestroyed());
   const destinationWindowBounds = destinationWindow?.getBounds();
   {
@@ -502,11 +511,10 @@ async function captureSource({
       if (!active) {
         throw new DesktopSnapShotError({ operation: "window-unavailable", captureId });
       }
-      ({ source, png } = await captureMacWindowSnapshot(
-        active,
-        imageTempPath,
-        snapShotThumbnailSize(active),
-      ));
+      ({ active, source, png } = await captureMacWindowSnapshot(active, imageTempPath, {
+        width: MAX_CAPTURE_WIDTH,
+        height: MAX_CAPTURE_HEIGHT,
+      }));
       imageTempReady = true;
     } else if (mode === "direct") {
       if (!active) {
@@ -821,6 +829,16 @@ export const make = Effect.gen(function* () {
     dataHome: path.dirname(environment.linuxApplicationsDir),
   };
   const shiftShortcutWorkerPath = path.join(__dirname, "snapShot", "GlobalShiftShortcutWorker.cjs");
+  const macModifierPairHelperPath = environment.isPackaged
+    ? path.join(environment.resourcesPath, "mac-modifier-pair", "t3-mac-modifier-pair")
+    : path.join(
+        environment.rootDir,
+        "native",
+        "mac-modifier-pair",
+        "build",
+        environment.processArch,
+        "t3-mac-modifier-pair",
+      );
   const shortcutConfig = new CaptureShortcutConfig(home);
   const accessibilityWorkerPath = path.join(
     __dirname,
@@ -867,7 +885,12 @@ export const make = Effect.gen(function* () {
     onFailure: (error: Error) => void,
   ) =>
     environment.platform === "darwin"
-      ? startMacModifierPairShortcutProcess(modifier, onTrigger, onFailure)
+      ? startMacModifierPairShortcutProcess(
+          modifier,
+          onTrigger,
+          onFailure,
+          macModifierPairHelperPath,
+        )
       : startGlobalShiftShortcutProcess(shiftShortcutWorkerPath, modifier, onTrigger, onFailure);
 
   const releaseShortcut = () => {
@@ -932,6 +955,7 @@ export const make = Effect.gen(function* () {
       flash.dispose();
       transition.dispose();
       yield* fileSystem.makeDirectory(captureDirectory, { recursive: true });
+      const workingPopout = Option.getOrUndefined(yield* desktopWindow.workingThreadPopout);
       yield* emit({ type: "requested", id: id as DesktopSnapShotId });
       const snapshot = yield* Effect.tryPromise({
         try: () =>
@@ -949,6 +973,7 @@ export const make = Effect.gen(function* () {
             accessibilityProcessPool,
             regionSnapShotPool,
             prepareReveal: () => runPromise(desktopWindow.prepareCaptureReveal),
+            workingPopout,
             onLinuxFeedback: (feedback) => {
               linuxFeedback = { id, feedback };
             },
@@ -965,7 +990,7 @@ export const make = Effect.gen(function* () {
       if (snapshot.animationStarted) {
         yield* emit({ type: "started", id: id as DesktopSnapShotId });
       } else {
-        yield* desktopWindow.activate.pipe(Effect.ignoreCause);
+        yield* desktopWindow.activateForCapture.pipe(Effect.ignoreCause);
       }
       return { id, capturedAt, ...snapshot };
     }).pipe(Effect.mapError((cause) => captureFailure(cause, id)));
@@ -1332,7 +1357,7 @@ export const make = Effect.gen(function* () {
             snapShotShortcutModifierPair(shortcut),
             onCurrentShortcut,
             () => {
-              void pipe(
+              void Function.pipe(
                 snapShotShortcutRegistrationFailureMessage(shortcut, environment.platform),
                 setShortcutFailure,
                 runPromise,
@@ -1432,11 +1457,10 @@ export const make = Effect.gen(function* () {
             });
           yield* Effect.tryPromise({
             try: () =>
-              captureMacWindowSnapshot(
-                active,
-                path.join(directory, "test.png"),
-                snapShotThumbnailSize(active),
-              ),
+              captureMacWindowSnapshot(active, path.join(directory, "test.png"), {
+                width: MAX_CAPTURE_WIDTH,
+                height: MAX_CAPTURE_HEIGHT,
+              }),
             catch: (cause) =>
               new DesktopSnapShotSetupError({
                 action,

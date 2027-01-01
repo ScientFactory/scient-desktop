@@ -2,7 +2,10 @@
  * The agent owns sign-in credentials and storage. Forward pasted answers directly to the isolated
  * attempt process and never retain them in Scient state; its scope owns process lifetime.
  */
-import type { ProviderConnectionAccount, ProviderConnectionMethod } from "@t3tools/contracts";
+import type {
+  ProviderConnectionAccount,
+  ProviderConnectionMethod,
+} from "@t3tools/contracts/providerLifecycle";
 import type { OmpRpcClient } from "effect-omp-rpc/client";
 import { OmpRpcCommandError } from "effect-omp-rpc/errors";
 import type * as Duration from "effect/Duration";
@@ -293,7 +296,7 @@ export function makeScientAgentConnectionActions(input: {
       else question ??= prompt;
     };
     take(first.value);
-    // oxlint-disable-next-line no-unmodified-loop-condition -- take(next.value) fills link or question on each iteration.
+    // take(next.value) fills link or question on each iteration.
     while (link === undefined || question === undefined) {
       const next = yield* Queue.take(prompts).pipe(
         Effect.timeoutOption(input.promptSettle ?? PROMPT_SETTLE),

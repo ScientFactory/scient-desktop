@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Resolves an agent's folder against the chat's own folder.
+// oxlint-disable effecttsgo/node-builtin-import -- Resolves an agent's folder against the chat's own folder.
 /**
  * Agents make and fix local connectors in the chat's own folder; Scient checks and installs them.
  * The tools stay thin: they find the chat's folder and call the connector runtime.
@@ -10,8 +10,8 @@ import {
   AccountId,
   AccountsError,
   type ConnectorToolFailureClass,
-  type ExtensionsError,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import type { ExtensionsError } from "@t3tools/contracts/scient/extensions";
 import * as Clock from "effect/Clock";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -239,6 +239,8 @@ export const addConnector = Effect.fn("AccountsAgent.connectorAdd")(function* (
   const { projectId } = yield* accountSessionScope();
   return yield* addFor({
     from: input.from,
+    args: input.args,
+    values: input.values,
     workingFolder: Option.getOrUndefined(where)?.folder,
     location: yield* callerLocation,
     asks: yield* addAsks,
@@ -419,6 +421,8 @@ export const controlConnector = Effect.fn("AccountsAgent.connectorControl")(func
     opened.url,
     ended,
   );
+  if (outcome === "timed_out" && connectors.value.reportLateSignIn)
+    yield* connectors.value.reportLateSignIn(state, (yield* AgentInvocationContext).threadId);
   // The exact connector the control acted on, for the next call.
   const server = controlled.connector;
   return {

@@ -7,18 +7,22 @@ import {
 // SCIENT-FORK:START — Multi-window: every registered app window can host preview guests.
 import { disposePreviewSurface } from "../scient/multiWindow/nativePreview.ts";
 import {
+  previewOwners,
   previewOwner,
   PreviewHostWindows,
   returnPreviewFocus,
 } from "../scient/multiWindow/previewHostWindows.ts";
 // SCIENT-FORK:END
 // SCIENT-FORK:START — Scient Browser: Google sign-in is stopped and explained.
-import type { DesktopPreviewSignInBlockedEvent } from "@t3tools/contracts";
+import type { DesktopPreviewSignInBlockedEvent } from "@t3tools/contracts/ipc";
 import {
   followTabSignIn,
   type TabSignIn,
   watchSignInPopup,
 } from "../scient/browser/googleSignInRecovery.ts";
+// SCIENT-FORK:END
+// SCIENT-FORK:START — Scient Browser: the downloads list.
+import { BrowserDownloads } from "../scient/browser/BrowserDownloads.ts";
 // SCIENT-FORK:END
 // SCIENT-FORK:START — Scient Browser: a trackpad pinch zooms the preview tab.
 import { pinchZoomFactor, watchPinchZoom } from "../scient/browser/pinchZoom.ts";
@@ -26,7 +30,7 @@ import { pinchZoomFactor, watchPinchZoom } from "../scient/browser/pinchZoom.ts"
 // SCIENT-FORK:START — Scient Browser: Chromium's eye in a tab's password boxes.
 import { BROWSER_TAB_BLINK_FEATURES } from "../scient/browser/passwordReveal.ts";
 // SCIENT-FORK:END
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- FileSystem.copyFile cannot request an exclusive copy.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- FileSystem.copyFile cannot request an exclusive copy.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeZlib from "node:zlib";
 import {
@@ -35,12 +39,10 @@ import {
   DesktopPreviewAnnotationVoiceEventSchema,
   DesktopPreviewRecordingInputSchema,
   DESKTOP_PREVIEW_RECORDING_CAPTURE_TRIGGER,
-  // SCIENT-FORK:START — tab hover-card thumbnail bounds and the Incognito profile.
-  INCOGNITO_BROWSER_PROFILE_ID,
   TAB_THUMBNAIL_DATA_URL_MAX_LENGTH,
-  // SCIENT-FORK:END
-  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/ipc";
+import { INCOGNITO_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile";
+import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t3tools/contracts/chatAttachment";
 import type {
   DesktopPreviewAnnotationTheme,
   DesktopPreviewAnnotationVoiceConfig,
@@ -60,22 +62,13 @@ import type {
   DesktopPreviewScreenshotArtifact,
   DesktopPreviewPdfExportArtifact,
   DesktopPreviewTabDefaults,
-  PreviewForwardedShortcut,
-  PreviewAutomationLoadError,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/ipc";
+import type { PreviewForwardedShortcut } from "@t3tools/contracts/keybindings";
+import type { PreviewAutomationLoadError } from "@t3tools/contracts/previewAutomation";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { matchesKeybindingShortcut, resolveEventKeys } from "@t3tools/shared/keybindings";
 import { normalizePreviewUrl } from "@t3tools/shared/preview";
-import {
-  BrowserWindow,
-  ClipboardItem,
-  app,
-  type Session,
-  clipboard,
-  nativeImage,
-  shell,
-  webContents,
-} from "electron";
+import { BrowserWindow, type Session, nativeImage, shell, webContents } from "electron";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -101,6 +94,7 @@ import * as SynchronizedRef from "effect/SynchronizedRef";
 import { msg } from "gt-i18n";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
+import { writeClipboardPng } from "../electron/ElectronClipboard.ts";
 import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import { m } from "../i18n/messages.ts";
 import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts";
@@ -111,10 +105,12 @@ import {
   PREVIEW_PICTURE_IN_PICTURE_FRAME_CHANNEL,
 } from "../ipc/channels.ts";
 import * as DesktopBrowserHost from "./DesktopBrowserHost.ts";
+// SCIENT-FORK:START
+import { captureGuestScreenshot } from "./GuestCapture.ts";
+// SCIENT-FORK:END
 import { flattenBitmapOntoWhite } from "./flattenOntoWhite.ts";
 import * as PreviewPasskeys from "./Passkeys.ts";
 import * as BrowserSession from "./BrowserSession.ts";
-import { copyDownloadToDirectory } from "./DownloadCopy.ts";
 import {
   ANNOTATION_CAPTURED_CHANNEL,
   ANNOTATION_SEND_ENABLED_CHANNEL,
@@ -131,6 +127,7 @@ import {
   RECORDING_INPUT_CHANNEL,
   RECORDING_CONTROLLER_CHANNEL,
   RECORDING_POINTER_CHANNEL,
+  REPORT_FOCUS_CHANNEL,
   START_PICK_CHANNEL,
   THUMB_PRESS_CHANNEL,
 } from "./GuestProtocol.ts";
@@ -140,6 +137,7 @@ import { createBrowserPdfRenderer } from "../scient/documentExport/BrowserPdfRen
 import { createControlledHtmlPdfRenderer } from "../scient/documentExport/ControlledHtmlPdfRenderer.ts";
 import { DEFAULT_RECORDING_INPUT_OPTIONS, type RecordingInputOptions } from "./RecordingInput.ts";
 import { holdBackgroundThrottlingOff } from "../window/backgroundThrottling.ts";
+import pictureInPictureHtml from "./pictureInPicture.html?raw";
 
 export type PreviewNavStatus =
   | { kind: "Idle" }
@@ -176,6 +174,16 @@ export interface PreviewTabState {
   updatedAt: string;
 }
 
+// SCIENT-FORK:START
+/** Whether the app window holding a guest (a native view's owner, or a webview's) is on screen. */
+const guestWindowShowing = (guest: Electron.WebContents) => {
+  const host = guest.hostWebContents;
+  if (!host || host.isDestroyed()) return false;
+  const window = previewOwners.get(host) ?? BrowserWindow.fromWebContents(host);
+  return !!window && !window.isDestroyed() && window.isVisible() && !window.isMinimized();
+};
+// SCIENT-FORK:END
+
 const ZOOM_LEVELS: ReadonlyArray<number> = [
   0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0, 4.0, 5.0,
 ];
@@ -200,7 +208,7 @@ const requestRecordingCaptureExpression = (tabId: string): string =>
   `globalThis[${JSON.stringify(DESKTOP_PREVIEW_RECORDING_CAPTURE_TRIGGER)}]?.(${JSON.stringify(tabId)}) === true`;
 const DEFAULT_ANNOTATION_THEME: DesktopPreviewAnnotationTheme = {
   colorScheme: "light",
-  radius: "0.625rem",
+  radius: "10px",
   background: "white",
   foreground: "oklch(0.269 0 0)",
   popover: "white",
@@ -218,34 +226,7 @@ const DEFAULT_ANNOTATION_THEME: DesktopPreviewAnnotationTheme = {
   fontMono: "ui-monospace, monospace",
 };
 
-const buildPreviewPictureInPictureDataUrl = (): string => {
-  const html = `<!doctype html>
-<html>
-  <head>
-    <meta charset="utf-8">
-    <meta
-      http-equiv="Content-Security-Policy"
-      content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'"
-    >
-    <meta name="color-scheme" content="dark">
-    <style>
-      html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background: #111; }
-      body { display: grid; place-items: center; }
-      img { width: 100%; height: 100%; object-fit: contain; user-select: none; -webkit-user-drag: none; }
-    </style>
-  </head>
-  <body>
-    <img id="preview-frame" alt="Live browser preview">
-    <script>
-      const frame = document.getElementById("preview-frame");
-      window.previewPictureInPicture.onFrame((next) => {
-        frame.src = "data:image/jpeg;base64," + next.data;
-      });
-    </script>
-  </body>
-</html>`;
-  return `data:text/html;charset=utf-8,${encodeURIComponent(html)}`;
-};
+const pictureInPictureDataUrl = `data:text/html;charset=utf-8,${encodeURIComponent(pictureInPictureHtml)}`;
 
 const fitPictureInPictureContentSize = (
   current: ReadonlyArray<number>,
@@ -286,21 +267,6 @@ const artifactSiteSlug = (rawUrl: string): string => {
     return "site";
   }
 };
-
-export const PreviewAutomationSelectorKind = Schema.Literals([
-  "focused-element",
-  "selector",
-  "locator",
-]);
-export type PreviewAutomationSelectorKind = typeof PreviewAutomationSelectorKind.Type;
-
-export const PreviewAutomationEvaluationDetailKind = Schema.Literals([
-  "exception-description",
-  "exception-text",
-  "unknown",
-]);
-export type PreviewAutomationEvaluationDetailKind =
-  typeof PreviewAutomationEvaluationDetailKind.Type;
 
 interface PreviewOperationContext {
   readonly operation: string;
@@ -525,6 +491,7 @@ const PAGE_FIRST_FORWARDED_COMMANDS: ReadonlySet<PreviewForwardedShortcut["comma
   "preview.zoomIn",
   "preview.zoomOut",
   "preview.resetZoom",
+  "terminal.toggle",
 ]);
 
 const decodePageShortcutKeys = Schema.decodeUnknownOption(
@@ -552,6 +519,17 @@ const IN_PLACE_DENIED_PROTOCOLS = new Set([
   "javascript:",
   "view-source:",
 ]);
+
+/**
+ * A detached DevTools window has no menu bar off macOS, so menu shortcuts miss it, and Electron
+ * emits no `before-input-event` for it. Only its own page sees the key.
+ */
+const CLOSE_DEVTOOLS_ON_CTRL_W = `addEventListener("keydown", (event) => {
+  if (event.key.toLowerCase() !== "w" || !event.ctrlKey) return;
+  if (event.altKey || event.shiftKey || event.metaKey) return;
+  event.preventDefault();
+  window.close();
+}, true)`;
 
 /** Popups bypass will-attach-webview hardening, so they are isolated and sandboxed here. */
 const POPUP_WINDOW_OPTIONS = {
@@ -615,10 +593,9 @@ export const isPreviewEditingShortcut = (
   // logical value when it is Latin (important for remapped layouts), then use
   // `code` as the layout-independent fallback.
   const key = /^[a-z]$/.test(reportedKey) ? reportedKey : (physicalLetter ?? reportedKey);
-  // Scient exposes Cmd+Shift+V as Paste as Text, while macOS also uses
-  // Cmd+Option+Shift+V for Paste and Match Style. Both must reach the native
-  // Edit menu when the preview guest owns focus.
-  if (key === "v" && input.shift) return isMac || !input.alt;
+  // Option changes the DOM key for macOS Paste and Match Style (for example, to ◊).
+  if (isMac && input.alt && input.shift && input.code === "KeyV") return true;
+  if (key === "v" && input.shift) return !input.alt || isMac;
   if (input.alt) return false;
   if (key === "z") return !input.shift || platform !== "win32";
   if (input.shift) return false;
@@ -630,6 +607,13 @@ export const isPreviewEditingShortcut = (
     (key === "y" && platform === "win32")
   );
 };
+
+// The app menu's Settings accelerator ("CmdOrCtrl+,") stays live from a focused page on every layout.
+const isPreviewSettingsShortcut = (input: Electron.Input, platform: NodeJS.Platform): boolean =>
+  (platform === "darwin" ? input.meta && !input.control : input.control && !input.meta) &&
+  !input.shift &&
+  !input.alt &&
+  input.key === ",";
 
 const isPreviewInputSignal = (value: unknown): value is PreviewInputSignal => {
   if (typeof value !== "object" || value === null || !("kind" in value)) return false;
@@ -951,6 +935,8 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
           return [undefined, sessions] as const;
         }
         if (consumer === "recording") {
+          const serverTab = (yield* SynchronizedRef.get(tabsRef)).get(tabId)?.serverTab;
+          if (serverTab) browserHost.setRecording(serverTab, false);
           yield* Effect.forEach(current.unthrottledWebContentsIds, (id) =>
             attempt({ operation: "recording.cursor", tabId, webContentsId: id }, () => {
               const contents = webContents.fromId(id);
@@ -1368,6 +1354,58 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     return { kind: "Success", url, title };
   };
 
+  // SCIENT-FORK:START — Scient Browser: a pop-up an automated tab's page opens becomes a tab agents
+  // can see and drive. It keeps its own window, so `window.opener` still reaches the page.
+  const offerPopupWindow = Effect.fn("PreviewManager.offerPopupWindow")(function* (
+    tabId: string,
+    window: Electron.BrowserWindow,
+    url: string,
+  ) {
+    const opener = (yield* SynchronizedRef.get(tabsRef)).get(tabId)?.serverTab;
+    const popup = window.webContents;
+    if (!opener || popup.isDestroyed()) return;
+    const popupId = popup.id;
+    let key: DesktopBrowserHost.DesktopBrowserTabKey | null = null;
+    // Its own window draws it, so it is shown while that window is on screen.
+    const syncShown = () => {
+      if (key && !window.isDestroyed())
+        browserHost.setShown(key, window.isVisible() && !window.isMinimized());
+    };
+    const adopt = Effect.fn("PreviewManager.adoptPopupWindow")(function* (
+      adopted: DesktopBrowserHost.DesktopBrowserTabKey,
+    ) {
+      if (popup.isDestroyed()) return;
+      key = adopted;
+      const control = yield* ensureControlSession(popup);
+      if (popup.isDestroyed()) return;
+      syncShown();
+      browserHost.attach(adopted, {
+        webContents: popup,
+        debugger: control.debugger,
+        cookiesCleared: () => runPromise(browserSession.cookiesCleared(popup.session)),
+        flattenScreenshot: flattenScreenshotOntoWhite,
+      });
+    });
+    const withdraw = browserHost.offerPopup(opener, url, {
+      adopt: (adopted) => runFork(adopt(adopted).pipe(Effect.ignore)),
+      close: () => {
+        if (!window.isDestroyed()) window.close();
+      },
+    });
+    window.on("show", syncShown);
+    window.on("hide", syncShown);
+    window.on("minimize", syncShown);
+    window.on("restore", syncShown);
+    popup.once("destroyed", () => {
+      withdraw();
+      if (!key) return;
+      browserHost.detach(key);
+      browserHost.setShown(key, undefined);
+      runFork(detachControlSession(popupId).pipe(Effect.ignore));
+    });
+  });
+  // SCIENT-FORK:END
+
   const attachListeners = Effect.fn("PreviewManager.attachListeners")(function* (
     tabId: string,
     wc: Electron.WebContents,
@@ -1697,6 +1735,9 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       rawSignal?: unknown,
     ) {
       if (!listening) return;
+      // SCIENT-FORK:START — The agent's input to this tab waits while the person uses it.
+      browserHost.personInput(wc);
+      // SCIENT-FORK:END
       humanInputDeadline = (yield* currentMillis) + 750;
       if (!humanInputWorker) {
         humanInputWorker = true;
@@ -1746,6 +1787,18 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       );
     };
     const humanInput = (_event: unknown, rawSignal?: unknown): void => {
+      // Without a focused frame Chromium sends the guest's keys to the host window. An agent's press
+      // must not repair that: it would take the keyboard from whoever is typing in the app.
+      if (
+        isPreviewInputSignal(rawSignal) &&
+        rawSignal.kind === "pointer" &&
+        rawSignal.button <= 2 &&
+        !wc.isDestroyed() &&
+        wc.focusedFrame === null &&
+        browserHost.pressedLocally(wc)
+      ) {
+        wc.send(REPORT_FOCUS_CHANNEL);
+      }
       runFork(handleHumanInput(rawSignal));
     };
     // Chromium navigates the outermost WebContents (the host app) on thumb buttons, even from guest iframes.
@@ -1782,11 +1835,30 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     const syncMenuShortcuts = (contents: Electron.WebContents, input: Electron.Input): void => {
       if (input.type !== "keyDown") return;
       contents.setIgnoreMenuShortcuts(
-        !isPreviewEditingShortcut(input, hostPlatform) || !holdsKeyboardFocus(contents),
+        !(
+          isPreviewEditingShortcut(input, hostPlatform) ||
+          isPreviewSettingsShortcut(input, hostPlatform)
+        ) || !holdsKeyboardFocus(contents),
       );
     };
+    // SCIENT-FORK:START — Scient Browser: a pop-up the agent's input opened takes no focus.
+    let quietPopup = false;
+    // SCIENT-FORK:END
     // Popups inherit Electron's unrestricted window handler; block nested popups to bound the chain.
-    const windowCreated = (window: Electron.BrowserWindow): void => {
+    const windowCreated = (
+      window: Electron.BrowserWindow,
+      // SCIENT-FORK:START — Scient Browser: a page's pop-up window becomes a tab agents can drive.
+      details?: Electron.DidCreateWindowDetails,
+      // SCIENT-FORK:END
+    ): void => {
+      // SCIENT-FORK:START — Scient Browser: a pop-up the agent's input opened takes no focus,
+      // and every pop-up becomes a tab agents can see and drive.
+      if (quietPopup) {
+        quietPopup = false;
+        window.showInactive();
+      }
+      runFork(offerPopupWindow(tabId, window, details?.url ?? "").pipe(Effect.ignore));
+      // SCIENT-FORK:END
       window.webContents.setIgnoreMenuShortcuts(true);
       window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
       window.webContents.on("before-input-event", (_event, input) => {
@@ -1821,6 +1893,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     const beforeInput = (event: Electron.Event, input: Electron.Input): void => {
       syncMenuShortcuts(wc, input);
       const host = previewOwner(wc);
+      const currentMainWindow = hostWindows.hostOf(wc);
       const forwarded =
         input.type === "keyDown" &&
         !input.isComposing &&
@@ -1835,6 +1908,23 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
           shiftKey: input.shift,
           altKey: input.alt,
         });
+      if (
+        hostPlatform !== "darwin" &&
+        input.type === "keyDown" &&
+        input.key === "F11" &&
+        !input.control &&
+        !input.meta &&
+        !input.shift &&
+        !input.alt &&
+        currentMainWindow &&
+        host === currentMainWindow.webContents &&
+        holdsKeyboardFocus(wc) &&
+        (input.isAutoRepeat || !forwarded || currentMainWindow.isFullScreen())
+      ) {
+        event.preventDefault();
+        if (!input.isAutoRepeat) currentMainWindow.setFullScreen(!currentMainWindow.isFullScreen());
+        return;
+      }
       if (forwarded && host) {
         // The page keeps these keys. Only the main-frame preload can report one it
         // left unhandled, so a focused iframe (e.g. Google Docs' input) keeps its own find or zoom.
@@ -1845,6 +1935,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
             forwarded.command === "workspace.focusNext" ||
             forwarded.command === "workspace.focusPrevious" ||
             forwarded.command === "preview.focusUrl" ||
+            forwarded.command === "rightPanel.toggle" ||
             forwarded.command === "thread.copyReference"
           ) {
             // DOM focus in the renderer cannot by itself release the guest's native keyboard focus.
@@ -1980,6 +2071,15 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         wc.setWindowOpenHandler((details) => {
           const action = previewWindowOpenAction(details);
           if (action === "popup") {
+            // SCIENT-FORK:START — Scient Browser: a pop-up the agent's input opened, like its
+            // background tabs, appears without taking the person's focus.
+            quietPopup = !holdsKeyboardFocus(wc) && browserHost.agentLedPage(wc);
+            if (quietPopup)
+              return {
+                action: "allow",
+                overrideBrowserWindowOptions: { ...POPUP_WINDOW_OPTIONS, show: false },
+              };
+            // SCIENT-FORK:END
             return { action: "allow", overrideBrowserWindowOptions: POPUP_WINDOW_OPTIONS };
           }
           if (action === "deny") return { action: "deny" };
@@ -1992,7 +2092,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
                 // focus back after the agent's press, so a foreground tab would take it again.
                 background:
                   details.disposition === "background-tab" ||
-                  (wc.focusedFrame === null && browserHost.agentLedPage(wc)),
+                  (!holdsKeyboardFocus(wc) && browserHost.agentLedPage(wc)),
               }),
             );
             return { action: "deny" };
@@ -2430,7 +2530,15 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
               return [Option.none<PreviewTabState>(), tabs] as const;
             }
             const { favicon: _favicon, ...currentWithoutFavicon } = current;
-            const next: PreviewTabState = { ...currentWithoutFavicon, webContentsId: null };
+            const next: PreviewTabState = {
+              ...currentWithoutFavicon,
+              webContentsId: null,
+              // Nothing is left to finish the load, so the toolbar must offer refresh instead of stop.
+              navStatus:
+                current.navStatus.kind === "Loading"
+                  ? { ...current.navStatus, kind: "Success" }
+                  : current.navStatus,
+            };
             return [
               Option.some(next),
               replaceMap(tabs, (copy) => {
@@ -2558,6 +2666,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     }
     yield* leaveBusyPage(wc);
     leavingGuests.add(wc.id);
+    browserHost.personTookPage(wc);
     if (wc.getURL() === url) {
       yield* attempt({ operation: "navigate.reload", tabId, webContentsId: wc.id }, () =>
         wc.reload(),
@@ -2593,6 +2702,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     yield* leaveBusyPage(wc);
     yield* attempt({ operation, tabId, webContentsId: wc.id }, () => {
       leavingGuests.add(wc.id);
+      browserHost.personTookPage(wc);
       use(wc);
     });
   });
@@ -2629,12 +2739,19 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       }),
     );
 
+  const closeDevTools = Effect.fn("PreviewManager.closeDevTools")(function* (tabId: string) {
+    const webContentsId = (yield* SynchronizedRef.get(tabsRef)).get(tabId)?.webContentsId;
+    if (webContentsId == null) return;
+    const wc = webContents.fromId(webContentsId);
+    if (!wc || wc.isDestroyed()) return;
+    // No isDevToolsOpened() check: it is false while DevTools is opening, and this cancels that.
+    yield* attempt({ operation: "closeDevTools", tabId, webContentsId }, () => wc.closeDevTools());
+  });
+
   const openDevTools = Effect.fn("PreviewManager.openDevTools")(function* (tabId: string) {
     const wc = yield* requireWebContents(tabId);
     if (wc.isDevToolsOpened()) {
-      yield* attempt({ operation: "openDevTools.focus", tabId, webContentsId: wc.id }, () =>
-        wc.devToolsWebContents?.focus(),
-      );
+      yield* closeDevTools(tabId);
       return;
     }
     yield* detachControlSession(wc.id);
@@ -2642,6 +2759,13 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       wc.once("devtools-closed", () => {
         if (!wc.isDestroyed()) runFork(restoreControlSession(tabId, wc));
       });
+      if (hostPlatform !== "darwin") {
+        wc.once("devtools-opened", () => {
+          void wc.devToolsWebContents
+            ?.executeJavaScript(CLOSE_DEVTOOLS_ON_CTRL_W)
+            .catch(() => undefined);
+        });
+      }
       wc.openDevTools({ mode: "detach" });
     });
   });
@@ -2794,7 +2918,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
           // Older guests omit this flag. A timed-out guest may still show the
           // comment over the target, so keep the annotation without those pixels.
           const paintReady = args[4] !== false;
-          const capture = capturePageWithRetry(
+          const capture = captureStillImage(
             { operation: "captureAnnotationScreenshot", tabId, webContentsId: wc.id },
             tabId,
             wc,
@@ -2846,17 +2970,15 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
           if (settled || !voice || Option.isNone(decoded)) return;
           if (decoded.value.sessionId !== voice.sessionId) return;
           runFork(
+            // SCIENT-FORK:START — to the window that shows the page, whichever opened last.
             Effect.gen(function* () {
-              const window = yield* Ref.get(mainWindowRef);
-              if (Option.isNone(window) || window.value.isDestroyed()) return;
+              const host = previewOwner(wc);
+              if (!host || host.isDestroyed()) return;
               yield* attempt({ operation: "annotationVoice.forward", tabId }, () =>
-                window.value.webContents.send(
-                  PREVIEW_ANNOTATION_VOICE_EVENT_CHANNEL,
-                  tabId,
-                  decoded.value,
-                ),
+                host.send(PREVIEW_ANNOTATION_VOICE_EVENT_CHANNEL, tabId, decoded.value),
               ).pipe(Effect.ignore);
             }),
+            // SCIENT-FORK:END
           );
         };
         const onDestroyed = () => settle(null);
@@ -2967,6 +3089,10 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
           cookiesCleared: () => runPromise(browserSession.cookiesCleared(wc.session)),
           annotating: () => Ref.getUnsafe(pickSessionsRef).has(tabId),
           flattenScreenshot: flattenScreenshotOntoWhite,
+          // SCIENT-FORK:START
+          capture: (params) => captureGuestScreenshot(wc, control.debugger, params),
+          windowShowing: () => guestWindowShowing(wc),
+          // SCIENT-FORK:END
         });
         // CDP cannot recover a failure that happened before it attached.
         const { navStatus } = afterAttach;
@@ -3791,7 +3917,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
           tabId,
           webContentsId: pictureInPictureSession.webContentsId,
         },
-        () => pictureInPictureSession.window.loadURL(buildPreviewPictureInPictureDataUrl()),
+        () => pictureInPictureSession.window.loadURL(pictureInPictureDataUrl),
       );
       const currentWebContents = yield* requireWebContents(tabId);
       if (
@@ -3947,6 +4073,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
           return yield* new PreviewMainWindowClosedError({ tabId });
         }
         const tab = (yield* SynchronizedRef.get(tabsRef)).get(tabId);
+        if (tab?.serverTab) browserHost.setRecording(tab.serverTab, true);
         yield* attempt({ operation: "recording.cursor", tabId, webContentsId: wc.id }, () =>
           wc.send(RECORDING_CURSOR_CHANNEL, true, options, tab?.controller),
         );
@@ -4073,14 +4200,15 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     if (image.isEmpty()) {
       return yield* new PreviewArtifactImageLoadError({ artifactPath: resolvedPath });
     }
-    yield* attemptPromise(
-      { operation: "copyArtifactToClipboard.write", artifactPath: resolvedPath },
-      () =>
-        clipboard.write([
-          new ClipboardItem({
-            "image/png": new Blob([Uint8Array.from(image.toPNG())], { type: "image/png" }),
+    yield* writeClipboardPng(image.toPNG()).pipe(
+      Effect.mapError(
+        (cause) =>
+          new PreviewOperationError({
+            operation: "copyArtifactToClipboard.write",
+            artifactPath: resolvedPath,
+            cause,
           }),
-        ]),
+      ),
     );
   });
 
@@ -4332,6 +4460,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     navigate,
     openPictureInPicture,
     openDevTools,
+    closeDevTools,
     pickElement,
     readArtifact,
     updateAnnotationVoice,
@@ -4454,10 +4583,6 @@ export class PreviewOperationError extends Schema.TaggedError<PreviewOperationEr
     cause: Schema.Defect(),
   },
 ) {
-  static toTimelineMessage(error: PreviewOperationError): string {
-    return error.cause instanceof Error ? error.cause.message : String(error.cause);
-  }
-
   override get message(): string {
     const context = [
       this.tabId === undefined ? undefined : `tab ${this.tabId}`,
@@ -4604,7 +4729,9 @@ export class PreviewManager extends Context.Service<
     ) => Effect.Effect<void, PreviewManagerError>;
     readonly setShown: (tabId: string, shown: boolean) => Effect.Effect<void>;
     readonly setCaptureDrawn: (tabId: string, drawn: boolean) => Effect.Effect<void>;
+    /** Closes DevTools when they are already open. */
     readonly openDevTools: (tabId: string) => Effect.Effect<void, PreviewManagerError>;
+    readonly closeDevTools: (tabId: string) => Effect.Effect<void, PreviewManagerError>;
     readonly clearCookies: (
       partitions?: ReadonlyArray<string>,
     ) => Effect.Effect<void, PreviewManagerError>;
@@ -4695,34 +4822,14 @@ export const make = Effect.gen(function* PreviewManagerMake() {
   const browserHost = yield* DesktopBrowserHost.DesktopBrowserHost;
   const passkeys = yield* PreviewPasskeys.PreviewPasskeys;
   const downloadSessions = new WeakSet<Electron.Session>();
-  const path = yield* Path.Path;
-  const copyToDownloads = Effect.fn("PreviewManager.copyToDownloads")(function* (
-    source: string,
-    fileName: string,
-  ) {
-    const target = yield* copyDownloadToDirectory(source, fileName, app.getPath("downloads")).pipe(
-      Effect.provideService(Path.Path, path),
-    );
-    shell.showItemInFolder(target);
-  });
-  const placeServerDownloads = (session: Electron.Session) => {
+  // SCIENT-FORK:START — Scient Browser: a person's downloads are listed and saved by one service.
+  const downloads = yield* BrowserDownloads;
+  const placeServerDownloads = (session: Electron.Session, scope = "shared", persistent = true) => {
     if (downloadSessions.has(session)) return;
     downloadSessions.add(session);
-    session.on("will-download", (_event, item, source) => {
-      browserHost.placeDownload(
-        source,
-        item,
-        browserHost.humanStartedDownload(source)
-          ? (savePath, fileName) =>
-              copyToDownloads(savePath, fileName).pipe(
-                Effect.catch((error) =>
-                  Effect.logWarning("preview download copy failed", { cause: error }),
-                ),
-              )
-          : undefined,
-      );
-    });
+    downloads.follow(session, { key: scope, persistent }, browserHost);
   };
+  // SCIENT-FORK:END
 
   const operations = yield* makeNativeOperations(
     environment.browserArtifactsDir,
@@ -4748,7 +4855,8 @@ export const make = Effect.gen(function* PreviewManagerMake() {
         // SCIENT-FORK:START — Scient Accounts: bind capture to the session's profile identity.
         rememberAccountsSession(session, scope, persistent, namespace);
         // SCIENT-FORK:END
-        placeServerDownloads(session);
+        // SCIENT-FORK
+        placeServerDownloads(session, scope, persistent);
         passkeys.installSessionHandlers(session);
         return session;
       },
@@ -4776,6 +4884,7 @@ export const make = Effect.gen(function* PreviewManagerMake() {
     setShown: operations.setShown,
     setCaptureDrawn: operations.setCaptureDrawn,
     openDevTools: operations.openDevTools,
+    closeDevTools: operations.closeDevTools,
     clearCookies: Effect.fn("PreviewManager.clearCookies")(function* (partitions) {
       yield* browserSession
         .clearCookies(partitions)

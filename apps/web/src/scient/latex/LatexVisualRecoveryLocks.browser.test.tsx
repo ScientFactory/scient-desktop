@@ -1,5 +1,5 @@
-import { render as _fixtureRender } from "../../../test/render";
-import { EnvironmentId } from "@t3tools/contracts";
+import { act, render as _fixtureRender } from "../../../test/render";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useEffect, useState, type ReactNode } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vitest/browser";
@@ -16,9 +16,20 @@ import { Schema } from "@tiptap/pm/model";
 import { indexedDbDocumentInputs } from "../markdownEditor/persistence/documentInputCheckpoint";
 import { createVisualTypingJournal } from "./visualTypingJournal";
 import { parseTypingDraft, typingDraftIdentity } from "./visualTyping";
+import { LatexVisualRecoveryBar } from "./LatexVisualRecovery";
 import { LatexVisualEditor } from "./LatexVisualEditor";
-import { readMountedLatexVisualTestEditor, useLatexVisualTestOwner } from "./latexVisualTestOwner";
-import { checkpointVisualDraft, clearVisualDraft, flushVisualDraft } from "./visualDrafts";
+import {
+  readMountedLatexVisualTestEditor,
+  stubLatexReadingFonts,
+  useLatexVisualTestOwner,
+} from "./latexVisualTestOwner";
+import {
+  checkpointVisualDraft,
+  clearVisualDraft,
+  flushVisualDraft,
+  readPersistedVisualDraft,
+} from "./visualDrafts";
+import { readStoredRecovery } from "./visualRecovery";
 import "../../index.css";
 import "./scient-latex.css";
 
@@ -36,13 +47,13 @@ Alpha \todo{check this} beta.`);
 let latest = SOURCE;
 let changeOutside: (source: string) => void = () => {};
 
-function Harness({ opens = SOURCE }: { opens?: string }) {
+function Harness({ opens = SOURCE, twins = false }: { opens?: string; twins?: boolean }) {
   const [source, setSource] = useState(opens);
   useEffect(() => {
     changeOutside = setSource;
   });
   const owner = useLatexVisualTestOwner(source);
-  return (
+  const pane = (
     <LatexVisualEditor
       sourceSnapshot={owner.snapshot}
       draftKey={KEY}
@@ -64,10 +75,65 @@ function Harness({ opens = SOURCE }: { opens?: string }) {
       }}
     />
   );
+  return twins ? (
+    <>
+      <div data-recovery-pane>{pane}</div>
+      <div data-recovery-pane>{pane}</div>
+    </>
+  ) : (
+    pane
+  );
 }
+
+// SCIENT-FORK:START
+it("requires a new comparison before choosing after an outside revision", async () => {
+  await using stack = new AsyncDisposableStack();
+  const container = document.body.appendChild(document.createElement("div"));
+  // Like the editor footer, the recovery panel opens upwards from this slot.
+  container.style.cssText = "position:fixed;inset:auto 0 0";
+  stack.defer(() => container.remove());
+  const apply = vi.fn(() => true);
+  const discard = vi.fn();
+  const render = (current: string) => (
+    <LatexVisualRecoveryBar
+      recovery={{
+        origin: "source",
+        source: "draft",
+        text: "draft",
+        parked: true,
+        identity: "draft-a",
+        baseRevision: "r0",
+      }}
+      currentSource={current}
+      applicable
+      disabled={false}
+      onApply={apply}
+      onDiscard={discard}
+    />
+  );
+  const screen = stack.use(await _fixtureRender(render("first"), { container, router: false }));
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  await button("Compare").click();
+  await screen.rerender(render("second"));
+  await expect.element(button("Use recovered")).toBeDisabled();
+  // Both the wide and compact actions must reject the stale comparison.
+  const discardButtons = [...container.querySelectorAll("button")].filter(
+    (control) => control.textContent === "Discard",
+  );
+  expect(discardButtons).toHaveLength(2);
+  for (const control of discardButtons) expect(control.disabled).toBe(true);
+  expect(apply).not.toHaveBeenCalled();
+  expect(discard).not.toHaveBeenCalled();
+  await button("Hide").click();
+  await button("Compare").click();
+  await button("Use recovered").click();
+  expect(apply).toHaveBeenCalledExactlyOnceWith("second");
+});
+// SCIENT-FORK:END
 
 it("never lets recovered work write over a locked piece or a definition", async () => {
   await using stack = new AsyncDisposableStack();
+  stack.defer(stubLatexReadingFonts());
   localStorage.clear();
   clearVisualDraft(KEY);
   mocks.readScientSources.mockReset().mockResolvedValue({
@@ -121,8 +187,55 @@ const fullStorage = () =>
     throw new DOMException("Full", "QuotaExceededError");
   });
 
+it.each(["available", "full"])(
+  "adopts a peer's accepted checkpoint with %s storage",
+  async (storage) => {
+    await using stack = new AsyncDisposableStack();
+    stack.defer(stubLatexReadingFonts());
+    localStorage.clear();
+    clearVisualDraft(KEY);
+    stack.defer(() => {
+      clearVisualDraft(KEY);
+      localStorage.clear();
+    });
+    mocks.readScientSources.mockReset().mockResolvedValue({
+      projectState: "initialized",
+      issues: [],
+      recordDiagnostics: [],
+      activeOperation: null,
+      records: [],
+    });
+    const first = document_("First draft.");
+    const latest = document_("Latest draft.");
+    const open = stack.use(
+      await _fixtureRender(<Harness opens={first} twins />, { router: false }),
+    );
+    const editorText = () =>
+      [...open.container.querySelectorAll<HTMLElement>("[data-recovery-pane]")].map(
+        (pane) => readMountedLatexVisualTestEditor(pane)?.state.doc.textContent,
+      );
+    await expect.poll(editorText).toEqual(["First draft.", "First draft."]);
+    checkpointVisualDraft(KEY, first, "r1");
+    expect(flushVisualDraft(KEY)).toBe(true);
+    const unavailable = storage === "full" ? fullStorage() : null;
+    try {
+      await act(() => {
+        checkpointVisualDraft(KEY, latest, "r1", undefined, { source: first });
+        changeOutside(latest);
+      });
+      await expect.poll(editorText).toEqual(["Latest draft.", "Latest draft."]);
+      expect(message(open.container)).toBeUndefined();
+      expect(readStoredRecovery(KEY)).toBeNull();
+      expect(readPersistedVisualDraft(KEY)?.source).toBe(storage === "full" ? first : latest);
+    } finally {
+      unavailable?.mockRestore();
+    }
+  },
+);
+
 /** Opens the editor over a two-paragraph, formatted journal the full synchronous store cannot take. */
 async function openRetained(stack: AsyncDisposableStack, earlierSave = false) {
+  stack.defer(stubLatexReadingFonts());
   localStorage.clear();
   clearVisualDraft(KEY);
   stack.defer(async () => {
@@ -264,6 +377,7 @@ it("acts on a retained journal once, however often its actions are pressed", asy
 
 /** Types into a document and closes it once the typing is stored, before its source is published. */
 async function closeWhileTyping(stack: AsyncDisposableStack, beforeAccepted: Promise<void>) {
+  stack.defer(stubLatexReadingFonts());
   localStorage.clear();
   clearVisualDraft(KEY);
   stack.defer(() => {

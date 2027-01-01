@@ -1,6 +1,13 @@
 import { describe, expect, it } from "@effect/vitest";
-import { AuthSessionId, RpcClientId, type HostPowerSnapshot } from "@t3tools/contracts";
-import { DateTime, Deferred, Effect, Fiber, Layer, Redacted, Stream } from "effect";
+import { AuthSessionId, RpcClientId } from "@t3tools/contracts/baseSchemas";
+import type { HostPowerSnapshot } from "@t3tools/contracts/background";
+import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
+import * as Stream from "effect/Stream";
 import { ServerSecretStore } from "../../auth/ServerSecretStore.ts";
 import * as BackgroundPolicyModule from "../../background/BackgroundPolicy.ts";
 import { ClientActivityLeases, vouchedClientKind } from "./clientLeases.ts";
@@ -29,6 +36,36 @@ const key = () =>
 const material = () => Redacted.make(new TextEncoder().encode(syntheticValue()));
 
 describe("AccountVault", () => {
+  it.effect("requires proof from the matching replica before restoring a missing marker", () =>
+    Effect.gen(function* () {
+      const { store, blobs } = memoryStore();
+      const existing = key();
+      blobs.set("accounts-master-key", Redacted.value(existing));
+      const a = "personal-details-v2-a-" + "1".repeat(36);
+      const b = "personal-details-v2-b-" + "1".repeat(36);
+      blobs.set("personal-details-v2-pending", new Uint8Array([1]));
+      blobs.set(a, new Uint8Array([1]));
+      blobs.set(b, yield* encryptBlob(key(), b, material()));
+      const vault = yield* makeAccountVault(store, "/synthetic/check", noKeychain);
+      yield* Effect.flip(vault.protection);
+      expect(blobs.has("accounts-vault")).toBe(false);
+      blobs.set(b, yield* encryptBlob(existing, b, material()));
+      expect(yield* vault.protection).toBe("file");
+      expect(blobs.has("accounts-vault")).toBe(true);
+    }),
+  );
+  it.effect("will not replace a lost vault key when only personal details remain", () =>
+    Effect.gen(function* () {
+      const { store, blobs } = memoryStore();
+      blobs.set(
+        "personal-details-v1",
+        yield* encryptBlob(key(), "personal-details-v1", material()),
+      );
+      const vault = yield* makeAccountVault(store, "/synthetic/check", noKeychain);
+      yield* Effect.flip(vault.protection);
+      expect(blobs.has("accounts-master-key")).toBe(false);
+    }),
+  );
   it.effect("checks the open vault again without creating, repairing or reading any password", () =>
     Effect.gen(function* () {
       const { store, blobs } = memoryStore();

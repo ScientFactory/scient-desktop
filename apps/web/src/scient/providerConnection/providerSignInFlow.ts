@@ -3,14 +3,15 @@
  * claim. Snapshots can recover a lost start reply after its view unmounts. Release IDs on definite
  * settlement/manual opening/expiry; unknown claim outcomes must remain retryable.
  */
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   ProviderConnectionOperation,
   ProviderSignInPageClaimInput,
   ProviderSignInPageClaimResult,
-  ServerProvider,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerLifecycle";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { useSyncExternalStore } from "react";
+import { randomUUID } from "../../lib/utils";
 
 import {
   hasOpenedProviderSignInPage,
@@ -45,6 +46,8 @@ export type ProviderSignInPageClaimer = (
 let claimPage: ProviderSignInPageClaimer | null = null;
 /** One claim in flight per operation; a later report asks again only after it settles. */
 const claimsInFlight = new Set<string>();
+// Keep this id out of snapshots and storage. Two windows can hold the same start id.
+let openingId: string | undefined;
 
 /** Registered by the app-level coordinator, which holds the command. */
 export function setProviderSignInPageClaimer(claimer: ProviderSignInPageClaimer | null): void {
@@ -81,6 +84,7 @@ async function considerOwnOperation(
   key: ProviderSignInKey,
   operation: ProviderConnectionOperation,
   providerName: string,
+  retry = true,
 ): Promise<void> {
   const requestId = operation.signInRequestId;
   if (requestId === undefined) return;
@@ -106,9 +110,15 @@ async function considerOwnOperation(
       instanceId: key.instanceId,
       operationId: operation.operationId,
       signInRequestId: requestId,
+      ...(operation.method === "antigravity_google"
+        ? { openingId: (openingId ??= randomUUID()) }
+        : {}),
     });
   } catch {
-    // An unknown outcome keeps the id; the next reply or snapshot asks again.
+    // A snapshot may never arrive if only the reply was lost. Recheck ownership on retry.
+    if (retry && operation.method === "antigravity_google") {
+      setTimeout(() => void considerOwnOperation(key, operation, providerName, false), 1_000);
+    }
   } finally {
     claimsInFlight.delete(claimKey);
   }
@@ -122,6 +132,7 @@ async function considerOwnOperation(
       key,
       operationId: operation.operationId,
       url: result.authorizationUrl,
+      antigravity: operation.method === "antigravity_google",
       signInRequestId: requestId,
       chromeProfile,
       providerName,
@@ -139,6 +150,7 @@ export async function openProviderSignInPageByHand(input: {
   readonly signInRequestId: string | undefined;
   readonly url: string;
   readonly chromeProfile?: string | null | undefined;
+  readonly antigravity?: boolean;
   readonly providerName: string;
 }): Promise<void> {
   if (input.signInRequestId !== undefined) releaseSignInRequest(input.key, input.signInRequestId);
@@ -260,6 +272,7 @@ export function resetProviderSignInForTests(
 ): void {
   claimPage = options.claim ?? null;
   claimsInFlight.clear();
+  openingId = undefined;
   resetProviderSignInOpeningsForTests(options.open);
   resetProviderSignInStartsForTests();
   resetSignInRequestsForTests(options);

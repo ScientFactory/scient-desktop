@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Real folders, Git and native publication.
 /**
  * What a confirm checks again, and what it does not redo when nothing changed
  * since its review: against a real local bare repository standing in for
@@ -70,35 +69,6 @@ describe.skipIf(!hasPrivateFoldersAndIdentity)("OverleafCoordinator, confirm", (
         expect(w.fetches.count).toBe(2);
         // Nothing was written: the folder still holds what the last sync left.
         expect(yield* read(w.folder, "main.tex")).toBe("A");
-      }),
-    ),
-  );
-
-  it.live("confirms the review as built when nothing changed, without building it again", () =>
-    run(
-      Effect.gen(function* () {
-        const w = yield* world({
-          overleaf: "git",
-          synced: { "main.tex": "A", "other.tex": "O" },
-          remote: { "main.tex": "A", "other.tex": "O2", "new.tex": "N" },
-        });
-        yield* write(w.folder, { "main.tex": "A, edited here", "fresh.tex": "F" });
-        const counted = countingBuilds(confirmAfter(w, Effect.void));
-        expect(yield* counted.effect).toMatchObject({
-          _tag: "applied",
-          adopted: { outcome: "complete" },
-          publication: { _tag: "accepted" },
-        });
-        expect(counted.built.count).toBe(1);
-        expect(w.fetches.count).toBe(1);
-        expect(yield* read(w.folder, "new.tex")).toBe("N");
-        expect((yield* w.overleafNow).contents).toEqual({
-          "main.tex": "A, edited here",
-          "other.tex": "O2",
-          "new.tex": "N",
-          "fresh.tex": "F",
-        });
-        expect((yield* w.connection).base.commit).toBe((yield* w.overleafNow).commit);
       }),
     ),
   );

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- pre-runtime local dev bootstrap.
+// oxlint-disable effecttsgo/node-builtin-import -- pre-runtime local dev bootstrap.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";

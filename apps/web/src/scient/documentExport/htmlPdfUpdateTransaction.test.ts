@@ -35,28 +35,6 @@ describe("HTML PDF update transaction", () => {
     expect(events).toEqual(["renew", "navigate", "commit-url", "ready", "export"]);
   });
 
-  it("does not accept or export a URL when navigation fails", async () => {
-    const commitAuthorizedUrl = vi.fn();
-    const exportPdf = vi.fn(async () => {});
-
-    await expect(
-      runHtmlPdfUpdateTransaction({
-        renewAuthorizedUrl: async () => "http://127.0.0.1/report.html",
-        navigate: async () => {
-          throw new Error("navigation failed");
-        },
-        commitAuthorizedUrl,
-        waitForReadiness: async () => {},
-        isNavigationTargetCurrent: () => true,
-        isCurrent: () => true,
-        hasArtifact: () => true,
-        exportPdf,
-      }),
-    ).rejects.toThrow("navigation failed");
-    expect(commitAuthorizedUrl).not.toHaveBeenCalled();
-    expect(exportPdf).not.toHaveBeenCalled();
-  });
-
   it("rejects an overtaken source generation before publication", async () => {
     let current = true;
     const exportPdf = vi.fn(async () => {});

@@ -1,14 +1,15 @@
 import {
   AccountId,
-  BrowserProfileId,
-  EnvironmentId,
-  INCOGNITO_BROWSER_PROFILE_ID,
-  ProviderInstanceId,
-  ThreadId,
   defaultBrowserProfileRecord,
   type AccountSummary,
+} from "@t3tools/contracts/scient/accounts";
+import { BrowserProfileId, INCOGNITO_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import {
+  PreviewAutomationUnavailableError,
   type PreviewAutomationStatus,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/previewAutomation";
 import { it } from "@effect/vitest";
 import { expect } from "vite-plus/test";
 import * as Effect from "effect/Effect";
@@ -127,6 +128,70 @@ it.effect("a code box is answered only in the person's own tab on a site with on
       state: "typing",
     });
     expect(yield* busy.provide(tabCodeLogin(input))).toBeUndefined();
+  }),
+);
+
+// regression: after one code, no later sign-in at that address in the tab was ever offered one.
+it.effect("a page loaded anew where a code went in before is answered once shown clear", () =>
+  Effect.gen(function* () {
+    const again = (clears: boolean) =>
+      Effect.gen(function* () {
+        const { kit, provide } = inTab({});
+        let clear = false;
+        const broker = PreviewAutomationBroker.of({
+          connect: () => Effect.succeed(Stream.empty),
+          focusHost: () => Effect.void,
+          respond: () => Effect.void,
+          invoke: <A>(request: Parameters<PreviewAutomationBroker["Service"]["invoke"]>[0]) =>
+            Effect.gen(function* () {
+              if (request.operation === "accountType" && !clears)
+                return yield* new PreviewAutomationUnavailableError({
+                  capability: "preview",
+                  threadId,
+                  environmentId: EnvironmentId.make("env-fixture"),
+                });
+              if (request.operation === "accountHistory") {
+                clear ||= "clean" in (request.input as object);
+                return { entry: 2, document: "new", private: !clear, marked: !clear } as A;
+              }
+              const url = clear ? "https://example.com/verify" : null;
+              return {
+                available: true,
+                visible: true,
+                tabId: "tab-person",
+                url,
+                title: null,
+                loading: false,
+                tabs: [{ tabId: "tab-person", url, profileId }],
+              } as A;
+            }),
+        });
+        const { privateHistory } = yield* kit.service.signInAttempts;
+        privateHistory.set("tab-person", {
+          invocation: {
+            threadId,
+            environmentId: EnvironmentId.make("env-fixture"),
+            providerSessionId: `user-run:${threadId}`,
+            providerInstanceId: ProviderInstanceId.make("scient"),
+            capabilities: new Set(["preview", "accounts"] as const),
+            issuedAt: 0,
+          },
+          accountId: AccountId.make("acc_fixture1"),
+          accountName: "Fixture",
+          codes: [
+            { origin: "https://example.com", selector: "#code", expected: "123456", absent: true },
+          ],
+          unsure: false,
+          holding: false,
+        });
+        const login = yield* provide(
+          tabCodeLogin(input).pipe(Effect.provideService(PreviewAutomationBroker, broker)),
+        );
+        return { id: login?.account.accountId, handoffs: kit.attempts.size };
+      });
+    expect(yield* again(true)).toEqual({ id: "acc_fixture1", handoffs: 0 });
+    // The code may still show there: not answered, and the person is asked nothing.
+    expect(yield* again(false)).toEqual({ id: undefined, handoffs: 0 });
   }),
 );
 

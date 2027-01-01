@@ -6,7 +6,10 @@ import type { LatexSourceEdit } from "./latexSourceEditPlan";
 import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
 import {
   LATEX_PASTE_MARKER,
+  copiedMathFieldSource,
+  latexMathClipboardSource,
   latexClipboardBlocks,
+  latexEquationPasteSource,
   latexClipboardContent,
   latexExactPasteEdit,
   latexSelectedBlocksSource,
@@ -105,6 +108,7 @@ describe("LaTeX selection clipboard", () => {
     String.raw`See \ref{sec:one} now.`,
     "לפני \\ref{sec:one} אחרי.",
     String.raw`50\% \ref{sec:one} \& \#1.`,
+    "$x$ and $y$",
   ])("preserves commands and adjacent selected prose: %s", (source) => {
     expect(latexSelectionClipboard(select(source))).toBe(source);
   });
@@ -160,11 +164,26 @@ describe("whole blocks on the clipboard", () => {
 
   it("copies the source between whole blocks", () => {
     expect(latexSelectedBlocksSource(doc, 0, doc.content.size, projection, source)).toBe(source);
+    // A paragraph and the list after it, selected to the last item's last character: the
+    // copy held four plain paragraphs and no list.
+    const listed = "Before.\n\n\\begin{itemize}\n\\item One\n\\item Two\n\\end{itemize}";
+    const listProjection = projectLatexVisualDocument(listed);
+    const listDoc = schema.nodeFromJSON(listProjection.content);
+    let lastCharacter = 0;
+    listDoc.descendants((node, position) => {
+      if (node.isText) lastCharacter = position + node.nodeSize;
+    });
+    expect(latexSelectedBlocksSource(listDoc, 1, lastCharacter, listProjection, listed)).toBe(
+      listed,
+    );
   });
 
   it("leaves a selection that cuts into a block to the serializer", () => {
     expect(latexSelectedBlocksSource(doc, 2, first - 1, projection, source)).toBeNull();
     expect(latexSelectedBlocksSource(doc, 1, first + 2, projection, source)).toBeNull();
+    const display = document("First.\n\n\\[x+1\\]\n\nLast.");
+    const slice = TextSelection.create(display, 2, 12).content();
+    expect(latexSelectionClipboard(slice)).toBe("irst.\n\n\\[\nx+1\n\\]\n\nLa");
   });
 
   it("never reads blocks against source they were not read from", () => {
@@ -203,6 +222,8 @@ describe("pasted LaTeX", () => {
     // The review's probe: the percent sign started a comment and hid the rest.
     expect(latexClipboardContent("Save 10% on $50", setup, true)).toBeNull();
     expect(latexClipboardContent("From $5 to $10", setup, true)).toBeNull();
+    // A path after the percent sign: as LaTeX the page would show only "the 5".
+    expect(latexClipboardContent(" the 5% level of C:\\data and more", setup, true)).toBeNull();
     expect(latexClipboardContent("Area $x^2$ here", setup, true)).toEqual([
       expect.objectContaining({ type: "paragraph" }),
     ]);
@@ -355,4 +376,26 @@ After.`);
     expect(latexSelectionClipboard(slice)).toBe("fore.\n\n\\setcounter{section}{3}\n\nAfte");
     expect(latexSelectionHoldsProtectedSource(slice)).toBe(true);
   });
+});
+
+it("reserves existing and unresolved keys and rewrites references only in the pasted copy", () => {
+  const equation = "\\begin{equation}\\label{eq:x}x=1\\end{equation}";
+  const paper = equation + "\n\nSee \\ref{eq:x} and \\ref{eq:x-copy}.";
+  const payload = "See \\eqref{eq:x}.\n\n" + equation;
+  expect(latexEquationPasteSource(payload, paper, paper, () => "")).toBe(
+    payload.replaceAll("eq:x", "eq:x-copy-2"),
+  );
+  expect(latexEquationPasteSource(payload, paper, paper, () => equation)).toBe(payload);
+  const section = "\\section{Example}\\label{eq:x}";
+  expect(latexEquationPasteSource(section, paper, paper, () => "")).toBe(section);
+});
+
+it.each(["alignat", "alignat*"])("copies %s with its required pair count", (env) => {
+  const original = "\\begin{" + env + "}{2}a&=b&c&=d\\end{" + env + "}";
+  const { attributes } = latexMathClipboardSource(original)!;
+  for (const selection of ["a", attributes.tex]) {
+    const copy = copiedMathFieldSource(attributes, selection, true);
+    expect(copy).toContain("\\begin{" + env + "}{2}");
+    expect(latexMathClipboardSource(copy)?.attributes.tex.trim()).toBe(selection.trim());
+  }
 });

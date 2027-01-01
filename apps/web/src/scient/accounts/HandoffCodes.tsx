@@ -5,20 +5,78 @@ import {
   BACKUP_CODE_ID,
   SAVED_KEY_CODE_ID,
   type AccountHandoff,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { Button } from "~/components/ui/button";
 import { InputGroupAddon } from "~/components/ui/input-group";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
-import { formatRelativeTimeLabel } from "~/timestampFormat";
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { accountsState } from "./accountsState";
+import { useCodesAtPage } from "./codesBesideBox";
 import { useAccountCommand, useAccounts } from "./useAccounts";
 
+/** One found code, or the saved authenticator key's, as a button: its id, words and whether it leads. */
+export interface CodeChoice {
+  readonly id: string;
+  readonly label: string;
+  /** Where it came from alone, for the line at the page's own box. */
+  readonly from: string;
+  readonly source: string;
+  /** The person checks this code first: it was picked among its message's numbers. */
+  readonly note?: string;
+  readonly primary: boolean;
+}
+
+export function useCodeChoices(
+  environmentId: EnvironmentId,
+  handoff: AccountHandoff,
+): ReadonlyArray<CodeChoice> {
+  const gt = useGT();
+  const messages = useMessages();
+  const protocol = useAccounts(environmentId).data?.accountsProtocol ?? 0;
+  const codes = protocol >= ACCOUNTS_PROTOCOL_2 ? (handoff.codes ?? []) : [];
+  const unsure = gt`Not sure: that message has more than one number. Check it before inserting.`;
+  const found = codes.map((code): CodeChoice => {
+    // Named by its sender when the code doesn't name the service itself; a chat by both.
+    const source =
+      code.app === "whatsapp"
+        ? code.from
+          ? `${code.from} · WhatsApp`
+          : "WhatsApp"
+        : (code.from ?? (code.source === "mail" ? gt`Mail` : gt`Messages`));
+    return {
+      id: code.codeId,
+      label:
+        codes.length === 1
+          ? gt`Insert code from ${{ source }}`
+          : gt`Insert · ${{ source }}, ${{ when: formatRelativeTimeLabel(code.at, messages) }}`,
+      source,
+      from:
+        codes.length === 1
+          ? gt`From ${{ source }}`
+          : gt`${{ source }}, ${{ when: formatRelativeTimeLabel(code.at, messages) }}`,
+      ...(code.ambiguous ? { note: unsure } : {}),
+      primary: codes.length === 1,
+    };
+  });
+  return handoff.savedKey
+    ? [
+        ...found,
+        {
+          id: SAVED_KEY_CODE_ID,
+          label: gt`Insert authenticator code`,
+          from: gt`Authenticator code`,
+          source: gt`Authenticator`,
+          primary: codes.length === 0,
+        },
+      ]
+    : found;
+}
+
 /**
- * One click per code Scient found but couldn't be sure of, one for the saved authenticator key's
- * code where the box may take it, and one for the login's next backup code, which is never used
- * without it. The click sends an id; the server types the digits, which never reach this device.
- * A code picked among its message's numbers says so (in the toolbar, as its Insert's tooltip).
+ * Inserts what Scient found but couldn't be sure of, the saved key's code or a backup code. The
+ * click sends an id, and the server types the digits. Codes offered at the page's own code box
+ * aren't repeated here.
  */
 export function HandoffCodeButtons({
   environmentId,
@@ -35,58 +93,34 @@ export function HandoffCodeButtons({
 }) {
   const insert = useAccountCommand(accountsState.insertHandoffCode, environmentId);
   const gt = useGT();
-  const messages = useMessages();
-  const protocol = useAccounts(environmentId).data?.accountsProtocol ?? 0;
-  const codes = protocol >= ACCOUNTS_PROTOCOL_2 ? (handoff.codes ?? []) : [];
-  const unsure = gt`Not sure: that message has more than one number. Check it before inserting.`;
-  const found = codes.map((code) => {
-    // Named by its sender when the code doesn't name the service itself; a chat by both.
-    const source =
-      code.app === "whatsapp"
-        ? code.from
-          ? `${code.from} · WhatsApp`
-          : "WhatsApp"
-        : (code.from ?? (code.source === "mail" ? gt`Mail` : gt`Messages`));
-    const button = (
-      <Button
-        size="xs"
-        variant={!subtle && codes.length === 1 ? "default" : "outline"}
-        disabled={!canWrite}
-        onClick={() => void insert({ handoffId: handoff.handoffId, codeId: code.codeId })}
-      >
-        {codes.length === 1
-          ? gt`Insert code from ${{ source }}`
-          : gt`Insert · ${{ source }}, ${{ when: formatRelativeTimeLabel(code.at, undefined, messages) }}`}
-      </Button>
-    );
-    if (!code.ambiguous) return <Fragment key={code.codeId}>{button}</Fragment>;
-    return inToolbar ? (
-      <Tooltip key={code.codeId}>
-        <TooltipTrigger render={button} />
-        <TooltipPopup>{unsure}</TooltipPopup>
-      </Tooltip>
-    ) : (
-      <Fragment key={code.codeId}>
-        {button}
-        <span className="text-xs text-muted-foreground">{unsure}</span>
-      </Fragment>
-    );
-  });
-  const key = handoff.savedKey ? (
-    <Button
-      key={SAVED_KEY_CODE_ID}
-      size="xs"
-      variant={!subtle && codes.length === 0 ? "default" : "outline"}
-      disabled={!canWrite}
-      onClick={() => void insert({ handoffId: handoff.handoffId, codeId: SAVED_KEY_CODE_ID })}
-    >
-      {gt`Insert authenticator code`}
-    </Button>
-  ) : null;
+  const choices = useCodeChoices(environmentId, handoff);
+  const atPage = useCodesAtPage((state) => state.handoffs.has(handoff.handoffId));
   return (
     <>
-      {found}
-      {key}
+      {(atPage ? [] : choices).map(({ id, label, note, primary }) => {
+        const button = (
+          <Button
+            size="xs"
+            variant={!subtle && primary ? "default" : "outline"}
+            disabled={!canWrite}
+            onClick={() => void insert({ handoffId: handoff.handoffId, codeId: id })}
+          >
+            {label}
+          </Button>
+        );
+        if (note === undefined) return <Fragment key={id}>{button}</Fragment>;
+        return inToolbar ? (
+          <Tooltip key={id}>
+            <TooltipTrigger render={button} />
+            <TooltipPopup>{note}</TooltipPopup>
+          </Tooltip>
+        ) : (
+          <Fragment key={id}>
+            {button}
+            <span className="text-xs text-muted-foreground">{note}</span>
+          </Fragment>
+        );
+      })}
       {handoff.backupCodes ? (
         <Button
           size="xs"
@@ -114,7 +148,8 @@ export function BrowserCodeInsert({
     (entry) =>
       entry.tabId === tabId && (entry.codes?.length || entry.backupCodes || entry.savedKey),
   );
-  return handoff ? (
+  const atPage = useCodesAtPage((state) => handoff && state.handoffs.has(handoff.handoffId));
+  return handoff && (!atPage || handoff.backupCodes) ? (
     <InputGroupAddon align="inline-end">
       <HandoffCodeButtons
         environmentId={environmentId}

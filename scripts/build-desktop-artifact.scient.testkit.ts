@@ -1,12 +1,14 @@
-// @effect-diagnostics nodeBuiltinImport:off globalJsonInEffect:off - Test fixtures hash files with Node crypto and write small JSON manifests.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-json-in-effect -- Test fixtures hash files with Node crypto and write small JSON manifests.
 import * as NodeCrypto from "node:crypto";
 
+import { createPackage } from "@electron/asar";
 import { assert } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import {
   packWindowsServerAsar,
@@ -17,6 +19,50 @@ import {
 } from "./build-desktop-artifact.ts";
 import { windowsCursorFiles, windowsTranscribeFiles } from "./lib/windows-payload.ts";
 
+const cursorPackageName = (file: string) =>
+  /^node_modules\/(@cursor\/sdk-[^/]+)\/package\.json$/u.exec(file)?.[1];
+
+export const cursorFixtureContents = (file: string) => {
+  const name = cursorPackageName(file);
+  return name === undefined ? "component fixture" : JSON.stringify({ name, version: "1.0.0" });
+};
+
+/** Stages the fixture's native package and a client license list, optionally leaving names out. */
+export const writeLicensedPackages = Effect.fn("test.writeLicensedPackages")(function* (input: {
+  readonly sourceDir: string;
+  readonly cursorFiles: ReadonlyArray<string>;
+  readonly omit?: string | undefined;
+}) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  yield* fs.writeFileString(
+    path.join(input.sourceDir, "node_modules/native/package.json"),
+    JSON.stringify({ name: "native", version: "1.0.0" }),
+  );
+  const names = [
+    "native",
+    "node-pty",
+    ...input.cursorFiles.flatMap((file) => cursorPackageName(file) ?? []),
+  ];
+  const entries = names
+    .filter((name) => name !== input.omit)
+    .map((name) => ({
+      bundles: ["server"],
+      kind: "package",
+      license: "MIT",
+      name,
+      noticeText: "Notice",
+      sourceUrl: null,
+      version: "1.0.0",
+    }));
+  const licenseList = path.join(
+    input.sourceDir,
+    "apps/server/dist/client/third-party-licenses.json",
+  );
+  yield* fs.makeDirectory(path.dirname(licenseList), { recursive: true });
+  yield* fs.writeFileString(licenseList, JSON.stringify({ schemaVersion: 1, entries }));
+});
+
 // Scient's Windows payload: its own sidecar resources and a WSL archive packed from the staged tree.
 export const makeWindowsPayloadFixture = Effect.fn("test.makeWindowsPayloadFixture")(
   function* (input: {
@@ -25,6 +71,8 @@ export const makeWindowsPayloadFixture = Effect.fn("test.makeWindowsPayloadFixtu
     readonly wslRuntime?: "valid" | "forbidden" | "source-map" | "bad-digest" | "missing-pty";
     readonly targetArch?: "x64" | "arm64";
     readonly ptyPrebuildArch?: "x64" | "arm64";
+    readonly unlistedPackage?: string;
+    readonly omitWindowsLauncherTools?: boolean;
   }) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -46,6 +94,11 @@ export const makeWindowsPayloadFixture = Effect.fn("test.makeWindowsPayloadFixtu
     yield* fs.writeFileString(path.join(wslSyncTexDirectory, "synctex"), "synctex");
     yield* fs.writeFileString(path.join(wslSyncTexDirectory, "provenance.json"), "{}");
 
+    const cursorFiles = windowsCursorFiles(input.targetArch ?? "x64").map(
+      (name) => `node_modules/@cursor/${name}`,
+    );
+    yield* writeLicensedPackages({ sourceDir, cursorFiles, omit: input.unlistedPackage });
+
     const generatedAsarPath = path.join(tempDir, WINDOWS_SERVER_ASAR_RESOURCE);
     yield* packWindowsServerAsar({ sourceDir, asarPath: generatedAsarPath, arch: "x64" });
 
@@ -55,7 +108,17 @@ export const makeWindowsPayloadFixture = Effect.fn("test.makeWindowsPayloadFixtu
     yield* fs.makeDirectory(path.join(resourcesDir, "resource-monitor"), { recursive: true });
     yield* fs.makeDirectory(path.join(resourcesDir, "file-exchange"), { recursive: true });
     yield* fs.makeDirectory(path.join(resourcesDir, "synctex-runtime"), { recursive: true });
+    if (!input.omitWindowsLauncherTools) {
+      yield* fs.makeDirectory(path.join(resourcesDir, "windows-launcher"), { recursive: true });
+    }
     yield* fs.copyFile(generatedAsarPath, path.join(resourcesDir, WINDOWS_SERVER_ASAR_RESOURCE));
+    const appSourceDir = path.join(tempDir, "app-source");
+    yield* fs.makeDirectory(appSourceDir);
+    yield* fs.writeFileString(
+      path.join(appSourceDir, "package.json"),
+      JSON.stringify({ name: "scient-next" }),
+    );
+    yield* Effect.promise(() => createPackage(appSourceDir, path.join(resourcesDir, "app.asar")));
     if (input.copyUnpackedNatives) {
       yield* fs.copy(
         `${generatedAsarPath}.unpacked`,
@@ -73,12 +136,22 @@ export const makeWindowsPayloadFixture = Effect.fn("test.makeWindowsPayloadFixtu
     for (const file of ["synctex.exe", "provenance.json", "LICENSE.synctex", "LICENSE.zlib"]) {
       yield* fs.writeFileString(path.join(resourcesDir, "synctex-runtime", file), file);
     }
-    for (const file of windowsCursorFiles(input.targetArch ?? "x64").map(
-      (name) => `node_modules/@cursor/${name}`,
-    )) {
+    if (!input.omitWindowsLauncherTools) {
+      yield* fs.writeFileString(
+        path.join(resourcesDir, "windows-launcher/scient-win-launcher.exe"),
+        "MZ launcher",
+      );
+      yield* fs.writeFileString(path.join(resourcesDir, "windows-launcher/7z.exe"), "MZ 7z");
+      yield* fs.writeFileString(path.join(resourcesDir, "windows-launcher/7z.dll"), "MZ dll");
+      yield* fs.writeFileString(
+        path.join(resourcesDir, "windows-launcher/LICENSE.7zip"),
+        "license",
+      );
+    }
+    for (const file of cursorFiles) {
       const target = path.join(resourcesDir, file);
       yield* fs.makeDirectory(path.dirname(target), { recursive: true });
-      yield* fs.writeFileString(target, "component fixture");
+      yield* fs.writeFileString(target, cursorFixtureContents(file));
     }
     for (const file of windowsTranscribeFiles(input.targetArch ?? "x64")) {
       const target = path.join(

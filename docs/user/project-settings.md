@@ -20,6 +20,9 @@ while a project is selected.
 
 When the selected environments disagree, the control shows **Mixed** in place of a value and the
 layers icon turns amber. Picking a value applies it to every selected environment.
+Open the layers menu to see which environments use each value. Choose **Apply
+to all** beside a value to copy it to the other connected environments. A
+computer that lacks the chosen model keeps its current selection.
 
 Changing an environment value never touches a project's own override. When projects override the
 setting you are editing, the layers icon counts them and the chain lists each one with its value:
@@ -71,6 +74,14 @@ back. On mobile, both are in **Settings → Projects → Organize**.
 
 A project on several machines must have every machine connected to pin or archive it.
 
+## Prepare a worktree sooner
+
+Turn on **Settings → Worktrees → Fast worktree checkout** under **Advanced** on web and desktop. On Windows and Linux,
+Scient prepares a worktree as you type your first message and removes it after five minutes
+if you leave the draft unsent. On a Mac with Git 2.42 or newer, Scient can copy from a local
+cache using APFS. It uses a regular checkout across drives and for sparse checkouts, Git LFS
+and repositories with filters.
+
 ## Worktree branch names
 
 In **Settings → Worktrees → Worktree branch naming**, choose a static prefix,
@@ -79,6 +90,10 @@ for the complete name. The static prefix defaults to `scient/`; a trailing slash
 optional, and an empty prefix adds nothing. Invalid characters in a static prefix
 are replaced with hyphens. Custom instructions are appended to
 the naming prompt and can specify issue IDs, namespaces, and casing.
+
+With a static prefix, a thread you renamed, or a delegated task with its own title, gets its
+branch name from that title at once, without waiting for a model. A title that only repeats the
+start of the message, or that has letters outside the Latin alphabet, is named the usual way.
 
 These settings apply to automatically named new worktree branches. Select a project
 to override its environment defaults. Worktree directories keep their original names.
@@ -104,7 +119,9 @@ For work with several stages or an approval step, see [Workflows](workflows.md).
 ## Quiet scheduled runs
 
 When a scheduled check finishes successfully without a reply, Scient settles the thread
-without sending a completion alert. A thread that still needs attention stays active.
+without sending a completion alert. A pinned or snoozed thread, one watching a pull request,
+or one waiting for work or a response stays where it is. The same applies if you turned off
+automatic settlement. An earlier unread report in that thread keeps its **Done** marker.
 
 ## Scheduled tasks on mobile
 
@@ -264,7 +281,7 @@ are, and cleanup covers both the default folder and the custom one.
 
 ## Fast worktree checkout on macOS
 
-Fast worktree checkout is a beta. Turn it on for each Mac in **Settings → Labs → Fast worktree
+Turn it on for each Mac in **Settings → Worktrees → Fast worktree
 checkout**. Scient then keeps a few recent checkouts of each repository in the `caches` folder of
 the Scient home directory. A new worktree is cloned from one of them with APFS copy-on-write, which is
 about twice as fast as writing every file and makes the first `git status` in it fast as well.
@@ -295,16 +312,27 @@ if that checkout has a detached HEAD, the worktree is kept. Only Scient-managed 
 eligible. Active sessions, shared worktrees, uncommitted changes, and ignored files other than
 `node_modules` prevent removal. Branches and thread history stay; starting another turn recreates
 the checkout.
+
+When a worktree is due but stays because of its local changes, cleanup still removes its Git-ignored
+`node_modules` folders, which you can install again. Every other file stays. An install that would
+free less than 50 MB stays too. The thread shows a notice; your setup script does not run again, so
+reinstall before you continue there.
+
 Merge cleanup requires a merged pull request whose commits are included in the remote default
 branch. A squash or rebase merge on GitHub also counts when the pull request targeted the default
 branch and the worktree is still at the pull request's last commit.
+
+Send another message in a cleaned-up thread to recreate its worktrees. Each checkout returns
+to its previous branch or commit. If the project uses a custom layout command, it rebuilds
+all checkouts on the thread’s branch.
 
 Enable **Delete worktrees with deleted threads** to remove safe worktrees after their last
 thread is deleted, including archived threads and worktrees left by earlier deletions. The
 server waits for sessions and terminals to stop and retries skipped worktrees after restart.
 Existing prompts for deleting a worktree manually remain available when this policy is off.
 
-Choose **Delete now** to run the enabled rules immediately. The latest results show which
+Choose **Delete now** in **Settings → Maintenance → Cleanup** to run the enabled rules
+immediately. The latest results show which
 worktrees were removed or kept and why, plus any failures.
 Results also list folders in the worktree folder that no thread uses, with their sizes; cleanup never removes them, so remove them manually if you want.
 

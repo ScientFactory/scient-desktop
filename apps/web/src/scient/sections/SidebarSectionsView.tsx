@@ -28,14 +28,12 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import {
-  type EnvironmentMachineKind,
-  type ScopedThreadRef,
-  ThreadSectionId,
-} from "@t3tools/contracts";
+import type { EnvironmentMachineKind, ScopedThreadRef } from "@t3tools/contracts/environment";
+import { ThreadSectionId } from "@t3tools/contracts/baseSchemas";
 import { T, useGT } from "gt-react";
 import { ChevronRightIcon, EllipsisIcon, PlusIcon, SquarePenIcon } from "lucide-react";
 import {
+  type ComponentProps,
   Fragment,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
@@ -47,29 +45,38 @@ import {
 
 import { EnvironmentMachineIcon } from "../../components/EnvironmentMachineIcon";
 import { resolveThreadLastVisitedAt, type SidebarDropVerb } from "../../components/Sidebar.logic";
+import type { SidebarThreadGroup } from "../../components/sidebar/SidebarThreadGroup";
+import { useSetThreadGroups } from "../../components/ThreadGroupDialog";
 import { stackedThreadToast, toastManager } from "../../components/ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../../components/ui/tooltip";
 import { useThreadActions } from "../../hooks/useThreadActions";
 import { cn } from "../../lib/utils";
+import { readEnvironmentThreadGroupsEnabled } from "../../state/entities";
 import { useUiStateStore } from "../../uiStateStore";
 import { readEnvironmentSupportsThreadReorder, useThreadSectionActions } from "./actions";
 import { FadeTruncate } from "./FadeTruncate";
 import {
+  arrangeSectionRows,
   type SectionGroup,
   type SectionsDropTarget,
   type SectionsDropPlacement,
   type SectionsLifecycle,
   type SectionsListItem,
+  type SectionsPlacement,
+  type SectionsThreadGroups,
   planSectionsThreadDrop,
+  planSectionsThreadGroupDrop,
   resolveSectionDragOrder,
   resolveSectionsDropTarget,
   type SectionBlock,
+  sectionsDragEnd,
   sectionsDropIndex,
-  expandSectionDropOrder,
   sectionShifts,
   sectionGroupIdFromHeaderItemId,
   sectionHeaderItemId,
   sectionRefFromGroupId,
+  threadGroupHeadingId,
+  withThreadGroupHeadings,
 } from "./logic";
 import { GENERAL_SECTION_GROUP_ID } from "@t3tools/shared/threadSectionCatalog";
 import type { SectionCreateAnchor } from "./NewSectionPopover";
@@ -94,10 +101,15 @@ export interface SectionMachine {
 
 export interface SidebarSectionsViewProps {
   readonly canonicalGroupOrders?: ReadonlyMap<string, readonly string[]> | undefined;
-  readonly onManualPlacement?: (
-    groupId: string,
-    order: readonly string[],
-    key: string,
+  /** Each section's rows before thread groups gather them: as placed, and by their saved keys. */
+  readonly threadGroupOrders: {
+    readonly shown: ReadonlyMap<string, readonly string[]>;
+    readonly saved: ReadonlyMap<string, readonly string[]>;
+  };
+  /** A thread group's unarchived threads in one section, with those a shelf or filter hides. */
+  readonly threadGroupMembers: (threadGroupId: string, groupId: string) => readonly Shell[];
+  readonly onManualPlacements?: (
+    drops: readonly SectionsPlacement[],
     orderKeys: ReadonlyMap<string, string>,
   ) => void;
   readonly onInteractionChange?: (active: boolean) => void;
@@ -121,6 +133,20 @@ export interface SidebarSectionsViewProps {
     lifecycle: SectionsLifecycle,
     sortable: SectionsRowSortable | undefined,
     dropVerb: SidebarDropVerb | null,
+    threadGroup: SectionsRowThreadGroup,
+  ) => ReactNode;
+  /** The thread groups' outlines, by thread key. None while Thread groups is off. */
+  readonly threadGroupOutlines: ReadonlyMap<string, SectionsThreadGroupOutline>;
+  /** The row a collapsed thread group still shows. */
+  readonly openRowKey: string | null;
+  readonly renderThreadGroupHeading: (
+    outline: SectionsThreadGroupOutline,
+    state: {
+      readonly draggable: boolean;
+      readonly shiftY: number | null;
+      /** The section the heading lists in; null on a shelf. */
+      readonly groupId: string | null;
+    },
   ) => ReactNode;
   /** Renders the shared shelf header; it registers itself under `markerId`. */
   readonly renderShelfHeader: (
@@ -144,8 +170,29 @@ export interface SidebarSectionsViewProps {
   readonly onStartCreateSection: (anchor: SectionCreateAnchor) => void;
 }
 
+type SectionsThreadGroupOutline = ComponentProps<typeof SidebarThreadGroup>["outline"];
+
+/** How a row draws the thread group it lists under. */
+export interface SectionsRowThreadGroup {
+  readonly outline: SectionsThreadGroupOutline | undefined;
+  /** The last row under its heading ends the group's line. */
+  readonly last: boolean;
+  /** The group's heading is being dragged, and the row moves with it. */
+  readonly followsDrag: boolean;
+  /** While this row is dragged: whether the drop leaves it in a group. */
+  readonly dragInGroup: boolean | null;
+}
+
+export const UNGROUPED_ROW: SectionsRowThreadGroup = {
+  outline: undefined,
+  last: false,
+  followsDrag: false,
+  dragInGroup: null,
+};
+
 type DragState =
   | {
+      /** A thread, or a thread group by its heading's id. */
       readonly kind: "thread";
       readonly key: string;
       readonly target: SectionsDropTarget | null;
@@ -177,6 +224,40 @@ function threadDropPlacement(
   const placement = event.collisions?.find((collision) => collision.id === event.over?.id)?.data
     ?.placement;
   return placement === "after" || placement === "before-header" ? placement : "before";
+}
+
+/** Whether a dragged row ends in a thread group; a drop that changes nothing leaves it as it is. */
+function draggedIntoGroup(target: SectionsDropTarget | null, own: string | null) {
+  if (target === null) return own !== null;
+  if (target.kind === "settled") return false;
+  return (target.threadGroupId === undefined ? own : target.threadGroupId) !== null;
+}
+
+/** The list's `gap-px`. */
+const ROW_GAP = 1;
+
+/**
+ * Slides rows past a dragged thread group. Its heading and rows, `activeIndex` up to `end`, move
+ * together: the heading by the pointer, the rows by the offset it publishes.
+ */
+function slideAroundBlock(
+  { index, activeIndex, rects }: Parameters<SortingStrategy>[0],
+  end: number,
+  slot: number,
+) {
+  if (index >= activeIndex && index < end) return null;
+  const first = rects[activeIndex];
+  const last = rects[end - 1];
+  if (!first || !last) return null;
+  const height = last.top + last.height - first.top + ROW_GAP;
+  const position = index < activeIndex ? index : index - (end - activeIndex);
+  const y =
+    index < activeIndex && position >= slot
+      ? height
+      : index >= end && position < slot
+        ? -height
+        : 0;
+  return y === 0 ? null : { x: 0, y, scaleX: 1, scaleY: 1 };
 }
 
 const SECTION_SLIDE = "transform 160ms ease";
@@ -216,7 +297,13 @@ function measureSectionBlocks(
 }
 
 /** A dropped layout, held until the store reflects it so rows never snap back. */
-type HeldLayout = { readonly ids: readonly string[]; readonly expiresAt: number };
+type HeldLayout = {
+  /** Every row of each section, in the dropped order. */
+  readonly sections: ReadonlyArray<{ readonly id: string; readonly keys: readonly string[] }>;
+  /** The dropped thread's new thread group. */
+  readonly threadGroup?: { readonly key: string; readonly to: string | null };
+  readonly expiresAt: number;
+};
 
 const HELD_LAYOUT_MS = 2_000;
 
@@ -237,6 +324,7 @@ export function SidebarSectionsView(props: SidebarSectionsViewProps) {
   const { unsettleThread, unsnoozeThread, reorderActiveThread, reorderPinnedThread } =
     useThreadActions();
   const { moveThreadsToSection } = useThreadSectionActions();
+  const setThreadGroups = useSetThreadGroups();
   const [drag, setDrag] = useState<DragState | null>(null);
   const [held, setHeld] = useState<HeldLayout | null>(null);
   const [pendingDrops, setPendingDrops] = useState(0);
@@ -262,41 +350,6 @@ export function SidebarSectionsView(props: SidebarSectionsViewProps) {
     return map;
   })();
 
-  // The canonical sortable list: headers own the rows after them; shelves end it.
-  const canonicalItems: SectionsListItem[] = ((): SectionsListItem[] => {
-    const items: SectionsListItem[] = [];
-    for (const group of groups) {
-      items.push({ kind: "header", id: sectionHeaderItemId(group.id), groupId: group.id });
-      const collapsed = collapsedGroupIds.has(group.id);
-      for (const thread of group.threads) {
-        if (collapsed && keyOf(thread) !== props.routeThreadKey) continue;
-        items.push({
-          kind: "thread",
-          id: keyOf(thread),
-          lifecycle: thread.pinnedAt != null ? "pinned" : "active",
-          groupId: group.id,
-        });
-      }
-    }
-    if (props.showSnoozedShelf) {
-      items.push({ kind: "shelf", id: shelfMarkerId("snoozed"), shelf: "snoozed" });
-      for (const thread of snoozedThreads) {
-        items.push({
-          kind: "thread",
-          id: keyOf(thread),
-          lifecycle: "snoozed",
-          groupId: null,
-          ...(thread.pinnedAt != null ? { pinned: true } : {}),
-        });
-      }
-    }
-    items.push({ kind: "shelf", id: shelfMarkerId("settled"), shelf: "settled" });
-    for (const thread of settledThreads) {
-      items.push({ kind: "thread", id: keyOf(thread), lifecycle: "settled", groupId: null });
-    }
-    return items;
-  })();
-
   // A held layout expires on its own, and stops applying (below) as soon as the
   // live order catches up with it.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- holds the dragged order on a timer until the live order catches up
@@ -309,52 +362,156 @@ export function SidebarSectionsView(props: SidebarSectionsViewProps) {
     return () => clearTimeout(timer);
   }, [held]);
 
+  const canonicalSections = groups.map((group) => ({
+    id: group.id,
+    keys: group.threads.map(keyOf) as readonly string[],
+  }));
+  const groupById = new Map(groups.map((group) => [group.id, group]));
   // The held layout applies only while it still describes the same rows.
-  const items: SectionsListItem[] = ((): SectionsListItem[] => {
-    if (held === null) return canonicalItems;
-    const byId = new Map(canonicalItems.map((item) => [item.id, item]));
-    if (held.ids.length !== byId.size || held.ids.some((id) => !byId.has(id))) {
-      return canonicalItems;
-    }
+  const heldSections = ((): HeldLayout["sections"] | null => {
+    if (held === null) return null;
+    const heldKeys = new Set(held.sections.flatMap((section) => section.keys));
+    if (
+      held.sections.length !== groups.length ||
+      held.sections.some((section) => !groupById.has(section.id)) ||
+      [...heldKeys].some((key) => !threadByKey.has(key)) ||
+      canonicalSections.some((section) => section.keys.some((key) => !heldKeys.has(key)))
+    )
+      return null;
     // Caught up: the live order already matches, so drags are allowed again.
-    if (held.ids.every((id, index) => canonicalItems[index]!.id === id)) return canonicalItems;
-    return held.ids.map((id) => byId.get(id)!);
+    const caughtUp =
+      held.sections.every(
+        (section, index) =>
+          canonicalSections[index]!.id === section.id &&
+          canonicalSections[index]!.keys.length === section.keys.length &&
+          canonicalSections[index]!.keys.every((key, at) => key === section.keys[at]),
+      ) &&
+      (held.threadGroup === undefined ||
+        (threadByKey.get(held.threadGroup.key)?.group?.id ?? null) === held.threadGroup.to);
+    return caughtUp ? null : held.sections;
   })();
-  const holding = items !== canonicalItems;
+  const holding = heldSections !== null;
+  // A row dropped from a shelf shows in its section while the shelf still lists it.
+  const heldKeysFromShelves = new Set(heldSections?.flatMap((section) => section.keys));
+  const heldThreadGroup = holding ? held?.threadGroup : undefined;
+  const threadGroupOf = (key: string) =>
+    heldThreadGroup?.key === key ? heldThreadGroup.to : (threadByKey.get(key)?.group?.id ?? null);
+
+  const { threadGroupOutlines } = props;
+  const headingOf = (threadGroupId: string, members: readonly string[]) => {
+    for (const key of members) {
+      const outline = threadGroupOutlines.get(key);
+      if (outline?.group.id === threadGroupId) return outline;
+    }
+    return undefined;
+  };
+  const isPinned = (key: string) => threadByKey.get(key)?.pinnedAt != null;
+  // Every row of each section, including those a collapsed section or thread group hides:
+  // a drop is planned against the whole section, not only what it shows.
+  const fullRowsByGroup = new Map<string, readonly SectionsListItem[]>(
+    (heldSections ?? canonicalSections).map(({ id, keys }) => [
+      id,
+      withThreadGroupHeadings(
+        arrangeSectionRows(keys, (key) => ({
+          pinned: isPinned(key),
+          threadGroupId: threadGroupOf(key),
+        })).map(({ row, lifecycle, threadGroupId }) => ({
+          kind: "thread",
+          id: row,
+          lifecycle,
+          groupId: id,
+          pinned: isPinned(row),
+          threadGroupId,
+        })),
+        headingOf,
+      ),
+    ]),
+  );
+  // The sortable list: headers own the rows after them; shelves end it.
+  const items: SectionsListItem[] = ((): SectionsListItem[] => {
+    const list: SectionsListItem[] = [];
+    // A collapsed thread group keeps its heading and the open thread.
+    const pushRows = (rows: readonly SectionsListItem[]) => {
+      let collapsed = false;
+      for (const row of rows) {
+        if (row.kind === "group") collapsed = row.collapsed;
+        else if (row.kind === "thread") {
+          if (row.threadGroupId == null) collapsed = false;
+          if (collapsed && row.id !== props.openRowKey) continue;
+        }
+        list.push(row);
+      }
+    };
+    for (const [groupId, rows] of fullRowsByGroup) {
+      list.push({ kind: "header", id: sectionHeaderItemId(groupId), groupId });
+      if (collapsedGroupIds.has(groupId))
+        list.push(
+          ...rows.filter((row) => row.kind === "thread" && row.id === props.routeThreadKey),
+        );
+      else pushRows(rows);
+    }
+    const shelfRows = (
+      shelf: "snoozed" | "settled",
+      threads: readonly Shell[],
+    ): SectionsListItem[] =>
+      withThreadGroupHeadings(
+        threads
+          .filter((thread) => !heldKeysFromShelves.has(keyOf(thread)))
+          .map((thread) => ({
+            kind: "thread",
+            id: keyOf(thread),
+            lifecycle: shelf,
+            groupId: null,
+            ...(shelf === "snoozed" && thread.pinnedAt != null ? { pinned: true } : {}),
+            threadGroupId: thread.group?.id ?? null,
+          })),
+        headingOf,
+      );
+    if (props.showSnoozedShelf) {
+      list.push({ kind: "shelf", id: shelfMarkerId("snoozed"), shelf: "snoozed" });
+      pushRows(shelfRows("snoozed", snoozedThreads));
+    }
+    list.push({ kind: "shelf", id: shelfMarkerId("settled"), shelf: "settled" });
+    pushRows(shelfRows("settled", settledThreads));
+    return list;
+  })();
 
   const sortableIds = items.map((item) => item.id);
   // Rows and headers slide to the same insertion slot the drop will commit.
-  const sortingStrategy = ((args) =>
-    verticalListSortingStrategy(
-      args.activeIndex < 0 || args.overIndex < 0 || items[args.activeIndex]?.kind !== "thread"
-        ? args
-        : {
-            ...args,
-            overIndex: sectionsDropIndex(
-              items,
-              args.activeIndex,
-              args.overIndex,
-              drag?.kind === "thread" ? drag.placement : "before",
-            ),
-          },
-    )) as SortingStrategy;
+  const sortingStrategy = ((args) => {
+    const lifted = items[args.activeIndex];
+    if (args.overIndex < 0 || (lifted?.kind !== "thread" && lifted?.kind !== "group"))
+      return verticalListSortingStrategy(args);
+    const overIndex = sectionsDropIndex(
+      items,
+      args.activeIndex,
+      args.overIndex,
+      drag?.kind === "thread" ? drag.placement : "before",
+    );
+    return lifted.kind === "thread"
+      ? verticalListSortingStrategy({ ...args, overIndex })
+      : slideAroundBlock(args, sectionsDragEnd(items, args.activeIndex), overIndex);
+  }) as SortingStrategy;
 
-  const lifecycleByKey = new Map(
-    items.flatMap((item) => (item.kind === "thread" ? [[item.id, item.lifecycle] as const] : [])),
-  );
-
-  // Every row of each section, including those a collapsed section hides:
-  // a drop is planned against the whole section, not only what it shows.
-  const fullOrderByGroup = new Map(groups.map((group) => [group.id, group.threads.map(keyOf)]));
+  // By the thread's own pin: an unpinned member can list beside its group's pinned one.
   const planLifecycleByKey = (() => {
-    const map = new Map(lifecycleByKey);
-    for (const group of groups) {
-      for (const thread of group.threads) {
-        map.set(keyOf(thread), thread.pinnedAt != null ? "pinned" : "active");
-      }
-    }
+    const map = new Map<string, SectionsLifecycle>(
+      items.flatMap((item) => (item.kind === "thread" ? [[item.id, item.lifecycle] as const] : [])),
+    );
+    for (const { keys } of canonicalSections)
+      for (const key of keys) map.set(key, isPinned(key) ? "pinned" : "active");
     return map;
   })();
+  const { threadGroupOrders } = props;
+  const planThreadGroups: SectionsThreadGroups = {
+    of: (key) => threadByKey.get(key)?.group?.id ?? null,
+    hasOwnKey: (key, kind) => {
+      const thread = threadByKey.get(key);
+      return (kind === "pinned" ? thread?.pinOrderKey : thread?.activeOrderKey) != null;
+    },
+    shownOrder: (groupId) => threadGroupOrders.shown.get(groupId) ?? [],
+    savedOrder: (groupId) => threadGroupOrders.saved.get(groupId) ?? [],
+  };
 
   const handleDragStart = (event: DragStartEvent) => {
     const id = String(event.active.id);
@@ -413,7 +570,7 @@ export function SidebarSectionsView(props: SidebarSectionsViewProps) {
       item?.kind === "header" &&
       pointer.y < targetRect.top + targetRect.height / 2
         ? "before-header"
-        : item?.kind === "thread" &&
+        : (item?.kind === "thread" || item?.kind === "group") &&
             item.groupId !== null &&
             pointer &&
             targetRect &&
@@ -438,74 +595,39 @@ export function SidebarSectionsView(props: SidebarSectionsViewProps) {
   const dropSection = (next: readonly string[]) => {
     const current = groups.map((group) => group.id);
     if (next.every((groupId, index) => groupId === current[index])) return;
-    // Hold the full layout in the new group order, shelves last, so the
-    // blocks stay where they slid while the catalog write travels.
-    const blocks = new Map<string, string[]>();
-    let owner: string | null = null;
-    const tail: string[] = [];
-    for (const item of items) {
-      if (item.kind === "header") owner = item.groupId;
-      else if (item.kind === "shelf") owner = null;
-      if (owner === null) {
-        tail.push(item.id);
-      } else {
-        const block = blocks.get(owner) ?? [];
-        block.push(item.id);
-        blocks.set(owner, block);
-      }
-    }
+    // Hold the new section order, so the blocks stay where they slid while
+    // the catalog write travels.
+    const keysById = new Map(canonicalSections.map((section) => [section.id, section.keys]));
     setHeld({
-      ids: [...next.flatMap((groupId) => blocks.get(groupId) ?? []), ...tail],
+      sections: next.map((id) => ({ id, keys: keysById.get(id) ?? [] })),
       expiresAt: Date.now() + HELD_LAYOUT_MS,
     });
     onReorderSections(next);
   };
 
-  /** What dropping the lifted row over `overId` would do; null when nothing. */
+  /** What dropping the lifted row or thread group over `overId` would do; null when nothing. */
   const planThreadDrop = (activeKey: string, overId: string, placement: SectionsDropPlacement) => {
-    const thread = threadByKey.get(activeKey);
     const source = items.find((item) => item.id === activeKey);
-    const shown = resolveSectionsDropTarget(items, activeKey, overId, placement);
-    if (thread === undefined || source?.kind !== "thread" || shown === null) return null;
+    const resolved = resolveSectionsDropTarget(items, activeKey, overId, placement, (groupId) =>
+      fullRowsByGroup.get(groupId),
+    );
+    if (resolved === null) return null;
     // A thread joins only its own environment's sections; General takes any.
-    if (
-      shown.kind === "section" &&
-      shown.groupId !== GENERAL_SECTION_GROUP_ID &&
-      sectionRefFromGroupId(shown.groupId)?.environmentId !== thread.environmentId
-    ) {
-      return null;
-    }
-    const fullOrder = shown.kind === "section" ? fullOrderByGroup.get(shown.groupId) : undefined;
-    const target =
-      shown.kind === "section" && fullOrder !== undefined
-        ? {
-            ...shown,
-            order: expandSectionDropOrder({
-              shownOrder: shown.order,
-              fullOrder,
-              droppedId: activeKey,
-              onHeader: sectionGroupIdFromHeaderItemId(overId) === shown.groupId,
-              atEnd: placement === "before-header",
-            }),
-          }
-        : shown;
-    const plan = planSectionsThreadDrop({
-      source: {
-        key: activeKey,
-        lifecycle: source.lifecycle,
-        groupId: source.groupId,
-        pinned: thread.pinnedAt != null,
-      },
-      target,
-      targetOrderBefore: target.kind === "section" ? (fullOrder ?? []) : [],
+    const accepts = (threads: readonly Shell[]) => {
+      if (resolved.kind !== "section" || resolved.groupId === GENERAL_SECTION_GROUP_ID) return true;
+      const environmentId = sectionRefFromGroupId(resolved.groupId)?.environmentId;
+      return threads.every((thread) => thread.environmentId === environmentId);
+    };
+    const shared = {
       lifecycleByKey: planLifecycleByKey,
       pinnedKeysById,
       activeKeysById,
-      toSectionId: (groupId) => {
+      threadGroups: planThreadGroups,
+      toSectionId: (groupId: string) => {
         const ref = sectionRefFromGroupId(groupId);
         return ref === null ? null : ThreadSectionId.make(ref.sectionId);
       },
-      canWriteOrderKeys: (ids, group) =>
+      canWriteOrderKeys: (ids: readonly string[], group: "pinned" | "active") =>
         ids.every((id) => {
           const row = threadByKey.get(id);
           return (
@@ -513,10 +635,40 @@ export function SidebarSectionsView(props: SidebarSectionsViewProps) {
           );
         }),
       canonicalActiveOrder: props.canonicalGroupOrders?.get(
-        target.kind === "section" ? target.groupId : "",
+        resolved.kind === "section" ? resolved.groupId : "",
       ),
+    };
+    if (source?.kind === "group") {
+      if (resolved.kind !== "section" || source.groupId === null) return null;
+      const threads = props.threadGroupMembers(source.threadGroupId, source.groupId);
+      if (threads.length === 0 || !accepts(threads)) return null;
+      const plan = planSectionsThreadGroupDrop({
+        ...shared,
+        source: { ...source, groupId: source.groupId },
+        target: resolved,
+      });
+      return plan.kind === "none" ? null : { threads, target: resolved, plan };
+    }
+    const thread = threadByKey.get(activeKey);
+    if (thread === undefined || source?.kind !== "thread" || !accepts([thread])) return null;
+    // A machine with Thread groups off cannot save the change, so the row only moves.
+    const target =
+      resolved.kind === "section" && !readEnvironmentThreadGroupsEnabled(thread.environmentId)
+        ? { ...resolved, threadGroupId: undefined }
+        : resolved;
+    const plan = planSectionsThreadDrop({
+      ...shared,
+      source: {
+        key: activeKey,
+        lifecycle: source.lifecycle,
+        groupId: source.groupId,
+        pinned: thread.pinnedAt != null,
+      },
+      target,
+      targetOrderBefore:
+        target.kind === "section" ? (groupById.get(target.groupId)?.threads.map(keyOf) ?? []) : [],
     });
-    return plan.kind === "none" ? null : { thread, target, plan };
+    return plan.kind === "none" ? null : { threads: [thread], target, plan };
   };
 
   // Only a drop that changes something highlights its section or shelf.
@@ -552,19 +704,33 @@ export function SidebarSectionsView(props: SidebarSectionsViewProps) {
   const dropThread = (activeKey: string, overId: string, placement: SectionsDropPlacement) => {
     const planned = planThreadDrop(activeKey, overId, placement);
     if (planned === null) return;
-    const { thread, target, plan } = planned;
-    const threadRef = scopeThreadRef(thread.environmentId, thread.id);
+    const { threads, target, plan } = planned;
+    const threadRefs = threads.map((thread) => scopeThreadRef(thread.environmentId, thread.id));
+    const [thread] = threads;
+    const [threadRef] = threadRefs;
+    if (thread === undefined || threadRef === undefined) return;
     if (plan.kind === "settle") {
       onSettleThread(threadRef);
       return;
     }
+    const nextThreadGroup =
+      plan.threadGroupId === undefined || plan.threadGroupId === null
+        ? plan.threadGroupId
+        : [...threadGroupOutlines.values()].find(({ group }) => group.id === plan.threadGroupId)
+            ?.group;
     if (target.kind === "section") {
       // Show the drop where it landed while the writes travel.
-      const activeIndex = items.findIndex((item) => item.id === activeKey);
-      const overIndex = items.findIndex((item) => item.id === overId);
-      const ids = items.map((item) => item.id).filter((id) => id !== activeKey);
-      ids.splice(sectionsDropIndex(items, activeIndex, overIndex, placement), 0, activeKey);
-      setHeld({ ids, expiresAt: Date.now() + HELD_LAYOUT_MS });
+      const moved = new Set([activeKey, ...threads.map(keyOf)]);
+      setHeld({
+        sections: canonicalSections.map(({ id, keys }) => ({
+          id,
+          keys: id === target.groupId ? target.order : keys.filter((key) => !moved.has(key)),
+        })),
+        ...(plan.threadGroupId === undefined
+          ? {}
+          : { threadGroup: { key: activeKey, to: plan.threadGroupId } }),
+        expiresAt: Date.now() + HELD_LAYOUT_MS,
+      });
     }
 
     const release = () => setHeld(null);
@@ -587,7 +753,7 @@ export function SidebarSectionsView(props: SidebarSectionsViewProps) {
       if (
         plan.sectionId !== undefined &&
         !(await moveThreadsToSection(
-          [threadRef],
+          threadRefs,
           plan.sectionId === null
             ? null
             : { environmentId: thread.environmentId, sectionId: plan.sectionId },
@@ -615,14 +781,15 @@ export function SidebarSectionsView(props: SidebarSectionsViewProps) {
           return;
         }
       }
-      if (target.kind === "section" && plan.group === "active") {
-        props.onManualPlacement?.(
-          target.groupId,
-          target.order,
-          activeKey,
+      if (plan.group === "active") {
+        props.onManualPlacements?.(
+          plan.placements,
           new Map(plan.assignments.map((assignment) => [assignment.id, assignment.orderKey])),
         );
       }
+      // Last, so a failure on the way leaves the thread in its own group. It reports itself.
+      if (nextThreadGroup !== undefined)
+        await setThreadGroups([{ thread, group: nextThreadGroup }]);
       // Every write has been applied locally by now; show the store's order.
       release();
     })().finally(() => setPendingDrops((count) => count - 1));
@@ -640,6 +807,44 @@ export function SidebarSectionsView(props: SidebarSectionsViewProps) {
 
   const dragTarget = drag?.kind === "thread" ? drag.target : null;
   const draggingThreadKey = drag?.kind === "thread" ? drag.key : null;
+  const lifted = items.find((item) => item.id === draggingThreadKey);
+  const liftedHeading = lifted?.kind === "group" ? lifted : undefined;
+  const outlineById = new Map(
+    [...threadGroupOutlines.values()].map((outline) => [outline.id, outline]),
+  );
+  // Until a drop is saved the outlines are from before it; the headings show the rows it leaves.
+  if (heldSections !== null) {
+    for (const [groupId, rows] of fullRowsByGroup) {
+      for (const item of rows) {
+        if (item.kind !== "group") continue;
+        const keys = rows.flatMap((row) =>
+          row.kind === "thread" &&
+          row.threadGroupId === item.threadGroupId &&
+          row.lifecycle === item.lifecycle
+            ? [row.id]
+            : [],
+        );
+        const outline = headingOf(item.threadGroupId, keys);
+        if (outline === undefined) continue;
+        outlineById.set(item.id, {
+          ...outline,
+          id: threadGroupHeadingId(item.lifecycle, item.threadGroupId, groupId),
+          members: keys.flatMap((key) => threadByKey.get(key) ?? []),
+          active: props.openRowKey !== null && keys.includes(props.openRowKey),
+        });
+      }
+    }
+  }
+  const partKey = (item: {
+    lifecycle: string;
+    groupId: string | null;
+    threadGroupId?: string | null;
+  }) => JSON.stringify([item.groupId ?? item.lifecycle, item.threadGroupId ?? null]);
+  const outlineByPart = new Map(
+    items.flatMap((item) =>
+      item.kind === "group" ? [[partKey(item), outlineById.get(item.id)] as const] : [],
+    ),
+  );
   const dropVerbFor = (key: string, lifecycle: SectionsLifecycle): SidebarDropVerb | null => {
     if (draggingThreadKey !== key || dragTarget === null) return null;
     if (dragTarget.kind === "settled") return lifecycle === "settled" ? null : "settle";
@@ -648,7 +853,6 @@ export function SidebarSectionsView(props: SidebarSectionsViewProps) {
     return null;
   };
 
-  const groupById = new Map(groups.map((group) => [group.id, group]));
   const liftedGroup = drag?.kind === "section" ? groupById.get(drag.groupId) : undefined;
   const shifts =
     drag?.kind === "section" ? sectionShifts(drag.geometry.blocks, drag.preview) : null;
@@ -726,8 +930,27 @@ export function SidebarSectionsView(props: SidebarSectionsViewProps) {
                 </Fragment>
               );
             }
+            if (item.kind === "group") {
+              const outline = outlineById.get(item.id);
+              if (outline === undefined) return null;
+              return (
+                <Fragment key={item.id}>
+                  {props.renderThreadGroupHeading(outline, {
+                    draggable:
+                      item.groupId !== null && !holding && outline.members.every(canDragThread),
+                    shiftY:
+                      shifts !== null && item.groupId !== null
+                        ? (shifts.get(item.groupId) ?? 0)
+                        : null,
+                    groupId: item.groupId,
+                  })}
+                </Fragment>
+              );
+            }
             const thread = threadByKey.get(item.id);
             if (thread === undefined) return null;
+            const threadGroupId = item.threadGroupId ?? null;
+            const next = items[index + 1];
             return (
               <SortableSectionsRow
                 key={item.id}
@@ -740,6 +963,18 @@ export function SidebarSectionsView(props: SidebarSectionsViewProps) {
                     item.lifecycle,
                     shiftedSortable(sortable, item.groupId),
                     dropVerbFor(item.id, item.lifecycle),
+                    {
+                      outline: outlineByPart.get(partKey(item)),
+                      last: next?.kind !== "thread" || next.threadGroupId !== threadGroupId,
+                      followsDrag:
+                        liftedHeading !== undefined &&
+                        threadGroupId === liftedHeading.threadGroupId &&
+                        item.groupId === liftedHeading.groupId,
+                      dragInGroup:
+                        draggingThreadKey === item.id
+                          ? draggedIntoGroup(dragTarget, threadGroupId)
+                          : null,
+                    },
                   )
                 }
               </SortableSectionsRow>

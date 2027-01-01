@@ -1,13 +1,11 @@
+import { AntigravityBrowserRequested } from "./antigravitySignIn.ts";
 import { describe, it, assert } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import {
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ProviderSessionId,
-  type ProviderConnectionOperation,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderSessionId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderConnectionOperation } from "@t3tools/contracts/providerLifecycle";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -167,7 +165,12 @@ function makeHarness(options?: {
       });
 
     const registry: ProviderRegistryShape = {
+      reserveInstanceModelRefresh: (instance) =>
+        Effect.succeed(instance.refreshModels?.() ?? Effect.void),
+      runModelRefreshRequest: (_key, run) => run,
       getProviders: SubscriptionRef.get(providersRef),
+      // SCIENT-FORK: publish a completed model refresh without a probe.
+      synchronizeInstanceSnapshot: () => SubscriptionRef.get(providersRef),
       refresh: () => SubscriptionRef.get(providersRef),
       prepareUpdate: () => Effect.void,
       preloadAdapter: () => Effect.void,
@@ -182,6 +185,7 @@ function makeHarness(options?: {
           Effect.catch(() => SubscriptionRef.get(providersRef)),
         ),
       refreshWorkspaceSnapshot: () => SubscriptionRef.get(providersRef),
+      rescanWorkspace: () => Effect.void,
       refreshInstanceStrict: (instanceId) => refreshInstance(instanceId, true),
       // As the registry does: probe now, publish nothing, apply no failure overlay.
       readFreshInstance: (instanceId) =>
@@ -329,6 +333,46 @@ describe("ProviderConnectionManager", () => {
         assert.strictEqual(yield* Ref.get(refreshCountRef), 2);
         assert.strictEqual(yield* Ref.get(accountChangeRefreshCountRef), 1);
       }),
+  );
+
+  it.effect("retains Google confirmation during the final Antigravity account check", () =>
+    Effect.gen(function* () {
+      const completed = yield* Deferred.make<void>();
+      const instanceId = ProviderInstanceId.make("antigravity");
+      const { manager, transitionsRef } = yield* makeHarness({
+        provider: {
+          ...disconnectedProvider,
+          driver: ProviderDriverKind.make("antigravity"),
+          instanceId,
+          connection: { methods: ["antigravity_google"], canDisconnect: false, operation: null },
+        },
+        actions: {
+          methods: ["antigravity_google"],
+          start: () =>
+            Effect.gen(function* () {
+              assert.strictEqual(yield* AntigravityBrowserRequested, true);
+              return {
+                initialStatus: "waiting_for_browser",
+                waitForCompletion: Deferred.await(completed),
+                cancel: Effect.void,
+              };
+            }),
+          disconnect: Effect.void,
+        },
+        refreshProvider: (provider, count) =>
+          count >= 2 ? authenticatedProvider(provider) : provider,
+      });
+      yield* manager.start({ instanceId, method: "antigravity_google", antigravityBrowser: true });
+      assert.strictEqual(yield* AntigravityBrowserRequested, false);
+      yield* Deferred.succeed(completed, undefined);
+      const transitions = yield* awaitState(transitionsRef, (items) =>
+        items.some((item) => item?.status === "connected"),
+      );
+      assert.strictEqual(
+        transitions.find((item) => item?.status === "verifying")?.authorizationConfirmed,
+        true,
+      );
+    }),
   );
 
   it.effect.each(["code", "callback_url"] as const)(
@@ -1742,6 +1786,30 @@ describe("ProviderConnectionManager sign-in page claims", () => {
         { granted: true, authorizationUrl: "https://auth.openai.com/" },
       ]);
       assert.deepStrictEqual(yield* claim, { granted: false });
+    }),
+  );
+
+  it.effect("recovers a lost grant only for the same window while the sign-in is current", () =>
+    Effect.gen(function* () {
+      const { manager, providersRef } = yield* makeHarness({ actions: waitingActions() });
+      yield* manager.start({
+        instanceId: CODEX_INSTANCE,
+        method: "codex_browser",
+        signInRequestId: requestId,
+      });
+      const operationId = operationOf(yield* SubscriptionRef.get(providersRef))!.operationId;
+      const claim = (openingId: string) =>
+        manager.claimSignInPage({
+          instanceId: CODEX_INSTANCE,
+          operationId,
+          signInRequestId: requestId,
+          openingId,
+        });
+      assert.isTrue((yield* claim("window-one")).granted);
+      assert.isFalse((yield* claim("window-two")).granted);
+      assert.isTrue((yield* claim("window-one")).granted);
+      yield* manager.cancel({ instanceId: CODEX_INSTANCE, operationId });
+      assert.isFalse((yield* claim("window-one")).granted);
     }),
   );
 

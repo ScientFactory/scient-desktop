@@ -8,6 +8,8 @@ import {
   getEnvironmentScientSourceAttachmentPreview,
   searchEnvironmentScientSourcesFullText,
   getEnvironmentScientSourceDetail,
+  getEnvironmentScientLinkSource,
+  getEnvironmentScientLinkPreview,
   getEnvironmentScientSourceJournalIcon,
   getEnvironmentScientSourcesOverview,
   getEnvironmentZoteroStatus,
@@ -23,11 +25,14 @@ import {
   readEnvironmentScientCitationStyles,
 } from "@t3tools/client-runtime/state/scient-sources";
 import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   ScientCitationStyleSetRequest,
   ScientCitationStylesRequest,
   ScientManagedBibliographyFileName,
+} from "@t3tools/contracts/scientBibliography";
+import type {
+  ScientLinkSourceRequest,
   ScientSourceMetadataRefreshRequest,
   ScientSourceMetadataUpdateRequest,
   ScientSourceNoteUpdateRequest,
@@ -60,7 +65,7 @@ import type {
   ZoteroConnection,
   ZoteroImportScope,
   ZoteroScopedImportRequest,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientSources";
 
 import { runtime } from "../../lib/runtime";
 import { readPrimaryEnvironmentId } from "../../state/environments";
@@ -82,6 +87,8 @@ export function readScientSources(
   root: string,
   scope?: ScientSourcesScope,
   knownRevision?: string,
+  /** Also the projects inside this one, for a view that shows whose papers are whose. */
+  childProjects?: boolean,
 ) {
   return runtime.runPromise(
     getEnvironmentScientSourcesOverview({
@@ -89,6 +96,7 @@ export function readScientSources(
       root,
       ...(scope ? { scope } : {}),
       ...(knownRevision ? { knownRevision } : {}),
+      ...(childProjects ? { childProjects } : {}),
     }),
   );
 }
@@ -322,6 +330,22 @@ export async function readScientSourceAttachmentPreview(
   const url = resolveAssetUrl(connection.httpBaseUrl, result.relativeUrl);
   if (url === null) throw new Error("The selected environment returned an invalid preview URL.");
   return { ...result, url };
+}
+
+export async function readLinkSource(environmentId: EnvironmentId, input: ScientLinkSourceRequest) {
+  return runtime.runPromise(
+    getEnvironmentScientLinkSource({ prepared: prepared(environmentId), ...input }),
+  );
+}
+
+export async function readLinkPreview(
+  environmentId: EnvironmentId,
+  url: string,
+  thumbnail: boolean,
+) {
+  return runtime.runPromise(
+    getEnvironmentScientLinkPreview({ prepared: prepared(environmentId), url, thumbnail }),
+  );
 }
 
 export async function readScientSourceJournalIcon(

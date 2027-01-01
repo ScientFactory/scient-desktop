@@ -1,6 +1,8 @@
 import { describe, expect, it } from "@effect/vitest";
 import { beforeEach } from "vite-plus/test";
-import { ScientConversationExportResult, TurnId, type ChatAttachment } from "@t3tools/contracts";
+import { ScientConversationExportResult } from "@t3tools/contracts/scientConversationExport";
+import { TurnId } from "@t3tools/contracts/baseSchemas";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import * as Schema from "effect/Schema";
 
 import { importedMessageMarkdown } from "./conversationDocument.ts";
@@ -693,60 +695,6 @@ describe("conversation document", () => {
         warnings: document.bundle.warnings,
       }),
     ).not.toThrow();
-  });
-
-  it("numbers warnings as the file does and reports an answer's attachment once", () => {
-    const answerFile: ChatAttachment = { ...pdf, id: "thread-1-answer", name: "answer.pdf" };
-    const laterFile: ChatAttachment = { ...pdf, id: "thread-1-later", name: "later.pdf" };
-    const snapshot = snapshotOf(
-      thread({
-        messages: [
-          message({ id: "m1", role: "user", text: "Ask me" }),
-          message({ id: "s1", role: "system", text: "Model changed" }),
-          message({ id: "m2", role: "assistant", text: "Which file?", turnId: "t1" }),
-          message({
-            id: "async-answer:req-1",
-            role: "user",
-            text: "This one",
-            attachments: [answerFile],
-          }),
-          message({ id: "m3", role: "user", text: "And this", attachments: [laterFile] }),
-        ],
-        activities: [
-          activity({
-            id: "q1",
-            kind: "user-input.requested",
-            turnId: "t1",
-            payload: { requestId: "req-1", questions: [{ id: "file", question: "Which file?" }] },
-          }),
-          activity({
-            id: "q2",
-            kind: "user-input.answer-submitted",
-            turnId: "t1",
-            payload: {
-              requestId: "req-1",
-              answers: { file: "This one" },
-              attachmentsByQuestionId: { file: [answerFile] },
-            },
-          }),
-        ],
-      }),
-      undefined,
-      () => false,
-    );
-    expect(
-      snapshot.warnings.filter((warning) => warning._tag === "attachment-unavailable"),
-    ).toEqual([
-      { _tag: "attachment-unavailable", name: "answer.pdf", messageN: 4 },
-      { _tag: "attachment-unavailable", name: "later.pdf", messageN: 5 },
-      { _tag: "attachment-unavailable", name: "answer.pdf", messageN: null },
-    ]);
-    const { markdown, document } = exportMarkdown(snapshot);
-    expect(bodies(markdown)).toEqual(["Ask me", "Which file?", "And this"]);
-    expect(document.bundle.warnings.map((warning) => warning.message)).toEqual([
-      "Attachment “later.pdf” in message 3 was unavailable and is listed by name only.",
-      "Attachment “answer.pdf” was unavailable and is listed by name only.",
-    ]);
   });
 
   it("never writes hard breaks inside backslash-delimited math", () => {

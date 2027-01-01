@@ -1,6 +1,6 @@
 import "~/index.css";
 import "./accounts.css";
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
@@ -10,6 +10,7 @@ import { GoogleSignInBlockedNotice } from "./GoogleSignInRecovery";
 vi.mock("../analytics/accountBrowserAnalytics", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../analytics/accountBrowserAnalytics")>()),
   beginAccountBrowserObservation: () => ({ context: undefined, record: () => undefined }),
+  recordCredentialRepair: () => undefined,
 }));
 vi.mock("./importedSessions", () => ({ recordImportedSessions: async () => undefined }));
 

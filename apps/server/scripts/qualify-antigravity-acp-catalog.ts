@@ -2,6 +2,9 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { detectManagedRuntimeTarget } from "@scientfactory/provider-runtime";
 import { resolveAntigravityCliCatalogAsset } from "../src/scient/providerLifecycle/antigravityAcpCatalog.ts";
+import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStreamText";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -9,7 +12,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { FetchHttpClient } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 
 import { makeInstallerFilesystem } from "../src/provider/runtimeFilesystem.ts";
 import { makeAntigravityInstallation } from "../src/provider/AntigravityInstallation.ts";
@@ -44,7 +47,11 @@ const main = Effect.gen(function* () {
   const baseDir = yield* makeInstallerFilesystem(fs, platform).makeTempDirectoryScoped({
     prefix: "scient-antigravity-acp-qualification-",
   });
-  const installation = yield* makeAntigravityInstallation({ baseDir, releaseAsset: asset });
+  const installation = yield* makeAntigravityInstallation({
+    baseDir,
+    releaseAsset: asset,
+    qualifyGoogleSignIn: true,
+  });
   const started = yield* installation.start;
   const terminal = yield* installation.changes.pipe(
     Stream.filter(
@@ -67,6 +74,24 @@ const main = Effect.gen(function* () {
   ) {
     return yield* fail("ACP installed release identity does not match its qualified candidate.");
   }
+  // agy prints help to stderr on macOS. Check both streams, without opening a login page.
+  yield* Effect.gen(function* () {
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    const child = yield* spawner.spawn(
+      ChildProcess.make(executable.executablePath, ["acp", "--help"], {
+        env: { AGY_CLI_DISABLE_AUTO_UPDATE: "true" },
+        cwd: baseDir,
+        stdin: "ignore",
+        forceKillAfter: "2 seconds",
+      }),
+    );
+    const [help, exit] = yield* Effect.all(
+      [collectUint8StreamText({ stream: child.all, maxBytes: 64 * 1024 }), child.exitCode],
+      { concurrency: "unbounded" },
+    );
+    if (Number(exit) !== 0 || help.truncated || !/^\s*--login(?:\s|$)/mu.test(help.text))
+      return yield* fail("Antigravity did not advertise the Google sign-in code fallback.");
+  }).pipe(Effect.scoped, Effect.timeout("30 seconds"));
   // Exercise repair and a fresh service resolving the durable activation record.
   const repaired = yield* installation.startRelease(asset);
   const repairedState = yield* installation.changes.pipe(
@@ -95,7 +120,7 @@ const main = Effect.gen(function* () {
     return yield* fail("ACP qualification runtime was not removed.");
   yield* Effect.sync(() =>
     process.stdout.write(
-      `Antigravity CLI ACP ${asset.version} passed native ${platform}-${arch} install, initialize, repair, activation recovery and removal.\n`,
+      `Antigravity CLI ACP ${asset.version} passed native ${platform}-${arch} install, initialize, Google sign-in capability checks, repair, activation recovery and removal.\n`,
     ),
   );
 });

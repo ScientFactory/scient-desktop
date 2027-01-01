@@ -2,7 +2,7 @@
 // Measures thread switching, right-panel cost and client memory/CPU in the real web app: a
 // production build served by a seeded server, driven by headless Chromium like a person. See
 // docs/internals/16_performance-regressions.md.
-// @effect-diagnostics nodeBuiltinImport:off - NodeHttpServer takes a node:http server, and SourceMap has no Effect counterpart.
+// oxlint-disable effecttsgo/node-builtin-import -- NodeHttpServer takes a node:http server, and SourceMap has no Effect counterpart.
 import * as NodeHttp from "node:http";
 import * as NodeModule from "node:module";
 
@@ -24,12 +24,19 @@ import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { Argument, Command, Flag } from "effect/cli";
-import { HttpClient, HttpClientResponse, HttpServer, HttpServerResponse } from "effect/http";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as Argument from "effect/cli/Argument";
+import * as Command from "effect/cli/Command";
+import * as Flag from "effect/cli/Flag";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as HttpServer from "effect/http/HttpServer";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { chromium, type Browser, type CDPSession, type Page } from "playwright-core";
 
 import { DOM_CENSUS, Census, ProbeReading, RENDER_PROBE, rendersOf } from "./probes.ts";
+import { combineSoak, MIN_SOAK } from "./scient-soak.ts";
 import {
   CASES,
   ClientMetrics,
@@ -818,6 +825,21 @@ const clickRow = Effect.fn("clientMetrics.clickRow")(function* (
   });
   yield* Effect.sleep(Duration.millis(SETTLE_MS));
   if (mode.kind === "trace") yield* mark(page, END_LABEL);
+  // SCIENT-FORK: a missed click in a plain soak round must not count as a quiet visit.
+  if (mode.kind === "plain") {
+    const at = yield* evaluate(page, "location.pathname", Schema.String);
+    if (!isThreadPath(at, h.seeded.threads[name])) {
+      return yield* new MetricsError({ message: `opening ${name} left the page at ${at}` });
+    }
+    if (PANEL_LAUNCHERS[name] !== undefined) {
+      yield* browserPromise(`verify the ${name} panel`, () =>
+        page
+          .locator("[data-right-panel-surface-content]:visible")
+          .first()
+          .waitFor({ timeout: 5_000 }),
+      );
+    }
+  }
   if (mode.kind !== "measure") return undefined;
   const read = yield* evaluate(page, READ_SWITCH, SwitchRead);
   // A switch that never happened fails the run rather than recording a sample under its name.
@@ -834,14 +856,9 @@ const clickRow = Effect.fn("clientMetrics.clickRow")(function* (
 });
 
 const onThread = Effect.fn("clientMetrics.onThread")(function* (h: Harness, name: ThreadName) {
-  const at = evaluate(h.page, "location.pathname", Schema.String);
-  const opened = (path: string) => isThreadPath(path, h.seeded.threads[name]);
-  if (opened(yield* at)) return;
+  const at = yield* evaluate(h.page, "location.pathname", Schema.String);
+  if (isThreadPath(at, h.seeded.threads[name])) return;
   yield* clickRow(h, name, { kind: "plain" });
-  const now = yield* at;
-  if (!opened(now)) {
-    return yield* new MetricsError({ message: `opening ${name} left the page at ${now}` });
-  }
 });
 
 /**
@@ -1204,17 +1221,32 @@ const openPanel = Effect.fn("clientMetrics.openPanel")(function* (
       .getByRole("button", { name: /^Toggle right panel/ })
       .first()
       .click();
-    const launcher = page.locator('[aria-label="Open a surface"] button', {
-      hasText: new RegExp(`^${label}`),
-    });
-    await launcher.first().click({ timeout: 30_000 });
-    if (name === "browser") {
-      const address = page.getByRole("textbox", { name: "Search or enter URL" });
-      // Disabled until the server's headless shell is installed; the first run downloads it.
-      await address.fill(seeded.fixtureUrl, { timeout: 300_000 });
-      await address.press("Enter");
-      await page.getByText("Bench fixture").first().waitFor({ timeout: 240_000 });
+    // SCIENT-FORK:START — compare both the original launcher and Scient's named cards.
+    const panel = page.locator('[data-scient-launcher], [aria-label="Open a surface"]').first();
+    try {
+      await panel.waitFor({ timeout: 30_000 });
+      const more = panel.getByRole("button", { name: /^More/ });
+      const launcher = panel.getByRole("button", { name: new RegExp(`^${label}\\b`) }).first();
+      if (!(await launcher.isVisible()) && (await more.isVisible())) await more.click();
+      await launcher.click({ timeout: 30_000 });
+      if (name === "browser") {
+        // The address input can be a textbox or an autocomplete combobox.
+        const address = page.getByPlaceholder("Search or enter URL", { exact: true });
+        await address.waitFor({ timeout: 30_000 });
+        // Disabled until the server's headless shell is installed; the first run downloads it.
+        await address.fill(seeded.fixtureUrl, { timeout: 300_000 });
+        await address.press("Enter");
+        await page.getByText("Bench fixture").first().waitFor({ timeout: 240_000 });
+      }
+    } catch (error) {
+      if (artifacts !== undefined) {
+        await page
+          .screenshot({ path: path.join(artifacts, `${name}-launcher.png`) })
+          .catch(() => undefined);
+      }
+      throw error;
     }
+    // SCIENT-FORK:END
     if (name === "surfaces") {
       await page.waitForTimeout(1_000);
       await page.getByRole("button", { name: "Add panel surface" }).click();
@@ -1339,7 +1371,7 @@ const NO_JIT_TIERS = "--js-flags=--no-opt --no-maglev --no-sparkplug";
  */
 const measureOnce = Effect.fn("clientMetrics.measureOnce")(function* (options: MeasureOptions) {
   const measured = yield* measurePass({ ...options, soak: 0 });
-  if (options.soak === 0) return measured;
+  if (options.soak === 0) return { ...measured, failure: undefined };
   yield* Console.error("soaking in a second browser with V8's compiling tiers off...");
   const soaked = yield* measurePass({
     ...options,
@@ -1348,23 +1380,7 @@ const measureOnce = Effect.fn("clientMetrics.measureOnce")(function* (options: M
     renders: false,
     artifacts: undefined,
   });
-  const measuredSkips = measured.run.skipped ?? [];
-  const skipped = [
-    ...measuredSkips,
-    ...(soaked.run.skipped ?? []).flatMap((entry) =>
-      measuredSkips.some((other) => other.case === entry.case)
-        ? []
-        : [{ case: entry.case, reason: `in the soak: ${entry.reason}` }],
-    ),
-  ];
-  return {
-    ...measured,
-    run: {
-      ...measured.run,
-      ...(soaked.run.soak === undefined ? {} : { soak: soaked.run.soak }),
-      ...(skipped.length === 0 ? {} : { skipped }),
-    },
-  };
+  return { ...measured, ...combineSoak(measured.run, soaked.run, options.soak) };
 });
 
 const measurePass = Effect.fn("clientMetrics.measurePass")(function* (options: MeasureOptions) {
@@ -1612,10 +1628,18 @@ const measurePass = Effect.fn("clientMetrics.measurePass")(function* (options: M
   let soak: SoakSample[] | undefined;
   if (options.soak > 0) {
     const every = Math.max(1, Math.floor(options.soak / 6));
+    // SCIENT-FORK: a finite replay can end mid-soak. Don't count idle rounds as streaming.
+    const checkStreaming = Effect.gen(function* () {
+      if (!cases.includes("working")) return;
+      const status = yield* seeded.workingStatus;
+      if (status !== "running") yield* skip("working", `soak: thread was ${status}, not streaming`);
+    });
+    yield* checkStreaming;
     soak = [{ iteration: 0, ...(yield* memoryAfterGc(page, cdp)) }];
     for (let iteration = 1; iteration <= options.soak; iteration++) {
       for (const name of cases) yield* runCase(name, { kind: "plain" });
       if (iteration % every === 0 || iteration === options.soak) {
+        yield* checkStreaming;
         const sample: SoakSample = { iteration, ...(yield* memoryAfterGc(page, cdp)) };
         soak.push(sample);
         yield* Console.error(
@@ -1864,6 +1888,13 @@ const runCommand = Command.make(
   "run",
   {
     ...measureFlags,
+    // SCIENT-FORK: opt-in retention gate for a complete local client workload.
+    failOnLeak: Flag.Boolean("fail-on-leak").pipe(
+      Flag.withDefault(false),
+      Flag.withDescription(
+        `Fail for skipped soak cases or sustained heap, DOM or listener growth. Requires --soak ${MIN_SOAK} or more.`,
+      ),
+    ),
     out: Flag.String("out").pipe(Flag.withDescription("JSON file to write."), Flag.optional),
     checkout: Flag.String("checkout").pipe(
       Flag.withDescription("Checkout to measure, with dependencies installed."),
@@ -1871,6 +1902,12 @@ const runCommand = Command.make(
     ),
   },
   Effect.fn("clientMetrics.run")(function* (input) {
+    // SCIENT-FORK: reject undersampled runs before starting the build.
+    if (input.failOnLeak && input.soak < MIN_SOAK) {
+      return yield* new MetricsError({
+        message: `--fail-on-leak requires --soak ${MIN_SOAK} or more`,
+      });
+    }
     const path = yield* Path.Path;
     const checkout = path.resolve(
       Option.getOrElse(input.checkout, () => path.resolve(import.meta.dirname, "../../..")),
@@ -1906,6 +1943,10 @@ const runCommand = Command.make(
     };
     yield* writeMetrics(input.out, metrics);
     yield* Console.log(summaryTable(metrics));
+    // SCIENT-FORK: preserve the report for investigation even when the gate fails.
+    if (input.failOnLeak && measured.failure) {
+      return yield* new MetricsError({ message: measured.failure });
+    }
   }),
 ).pipe(
   Command.withDescription(

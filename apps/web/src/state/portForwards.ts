@@ -1,9 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
-import {
-  allowsPreviewTunnel,
-  type DesktopPortForward,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { DesktopPortForward } from "@t3tools/contracts/ipc";
+import { allowsPreviewTunnel } from "@t3tools/contracts/managedPolicy";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -12,7 +10,7 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { type M, msg } from "gt-react";
 
 import type { ConnectionTarget } from "@t3tools/client-runtime/connection";
@@ -23,6 +21,7 @@ import {
   markedTextEnglish,
   type MarkedText,
 } from "@t3tools/client-runtime/errors";
+import { ipcErrorMessage } from "../lib/ipcError";
 import { environmentAtomList } from "./environmentAtomList";
 import { environmentSession } from "./session";
 
@@ -108,6 +107,7 @@ const localityResultAtom = Atom.family((environmentId: EnvironmentId) =>
       try: () => bridge.sharesLoopback(environmentId),
       catch: (cause) => new PortForwardLocalityError({ environmentId, cause }),
     }).pipe(
+      // oxlint-disable-next-line t3code/no-unbounded-retry -- locality probe rides out reconnect races; the atom is rebuilt per connection and disposed when idle
       Effect.retry(LOCALITY_RETRY_SCHEDULE),
       Effect.map((shares): ForwardLocality => (shares ? "local" : "remote")),
     );
@@ -170,7 +170,6 @@ export function forwardPort(environmentId: EnvironmentId, remotePort: number, m:
   if (!bridge)
     return Promise.reject(translatableError(msg("Port forwarding needs the desktop app.")));
   return bridge.forwardPort(environmentId, remotePort).catch((error: unknown) => {
-    // Electron flattens main-process errors into "Error invoking remote method '…': Tag: text".
     const raw = error instanceof Error ? error.message : String(error);
     // SCIENT-FORK:START — preserve the confirmed locality after Electron serializes the error.
     const ipcError = raw.replace(/^Error invoking remote method '[^']*':\s*/u, "");
@@ -181,7 +180,7 @@ export function forwardPort(environmentId: EnvironmentId, remotePort: number, m:
     throw new Error(
       ipcError.startsWith("LoopbackTunnelUnavailableError:")
         ? m(msg("This environment can't be reached right now. Try again once it reconnects."))
-        : ipcError.replace(/^\w+Error:\s*/u, ""),
+        : ipcErrorMessage(error),
       { cause: error },
     );
   });

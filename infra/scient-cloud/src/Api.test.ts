@@ -9,7 +9,7 @@ import {
   type ThreadMeta,
 } from "@scientfactory/scient-cloud/api";
 import { computerJwsCryptoLayer } from "@scientfactory/scient-cloud/computer-jws";
-import { ThreadId } from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -279,9 +279,9 @@ describe("sync", () => {
         { computer, body: bytes },
       );
       expect(wrongHash.status).toBe(400);
-      expect(
-        (yield* call("PUT", `${cloudPaths.blob(sha)}`, { computer, body: bytes })).status,
-      ).toBe(400);
+      expect((yield* call("PUT", cloudPaths.blob(sha), { computer, body: bytes })).status).toBe(
+        400,
+      );
       expect((yield* call("PUT", blobPath, { computer, body: bytes })).status).toBe(200);
       expect((yield* call("HEAD", blobPath, { computer })).status).toBe(200);
 

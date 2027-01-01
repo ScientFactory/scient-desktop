@@ -1,11 +1,11 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Test fixtures write synthetic projects and PDFs to a temporary folder.
+// oxlint-disable effecttsgo/node-builtin-import -- Test fixtures write synthetic projects and PDFs to a temporary folder.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import { initializeScientProject } from "@scientfactory/project-init";
 import { PDF_TEXT_PROFILE, type PdfTextPageSelector } from "@scientfactory/document-artifacts";
-import type { ScientPdfAnnotationAnchor } from "@t3tools/contracts";
+import type { ScientPdfAnnotationAnchor } from "@t3tools/contracts/scientAnnotations";
 
 /** A temporary initialized Scient project, removed on dispose. */
 export async function temporaryProject(): Promise<{

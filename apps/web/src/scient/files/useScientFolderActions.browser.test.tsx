@@ -1,5 +1,7 @@
 import { FileMetadataThreadContext } from "~/hooks/FileMetadataThreadProvider";
-import type { EnvironmentId, ProjectDirectoryEntry, ScopedThreadRef } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ProjectDirectoryEntry } from "@t3tools/contracts/project";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useLayoutEffect } from "react";
 import { page, userEvent } from "vite-plus/test/browser";
 import { expect, it, vi } from "vite-plus/test";

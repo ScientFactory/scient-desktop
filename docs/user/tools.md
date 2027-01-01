@@ -11,14 +11,30 @@ private card and stores it in Scient's secret store. These servers are listed un
 command of a server that has no headers, environment variables, `oauth` or `${NAME}`. For the
 others, ask an agent, so the connection and its keys change together. You can also edit
 the environment's `<scient-home>/userdata/settings.json` (`~/.scient-next/userdata/settings.json` by default)
-yourself. Scient reads the file as soon as it's saved. Agent sessions get the change when they
-next start.
+yourself. Scient reads the file as soon as it's saved. Changing or disabling a server stops it in open sessions too. Codex
+picks up server changes from **Settings → Tools** on your next message in the same thread.
+If background work is running, send the message after it finishes. For other providers,
+choose **Restart agent session** if the change hasn't taken effect.
+
+Choose **⋯ → Move to connectors…** to see which agents could gain access. Tool names can
+change, so an agent may ask for approval again. A command runs in the project folder with
+Scient’s own environment. Scient stops it after 30 minutes without use, or when more than 8 chats
+use it, and starts it again when needed; what it kept in memory is then lost. A call to a web
+server stops when nothing arrives for 5 minutes. If the service asks you to sign in, sign in again in Scient.
+
+Scient leaves the original server and its keys in settings, turned off. A server that was off
+stays off. If Scient closes in the middle of a move, both can be off: turn the original on in
+settings. To go back, remove the connector, then choose **⋯ → Turn on** in settings.
+
+If an agent would lose access, a project or thread has its own switch, or Scient can’t keep a
+key or sign-in app private and intact, the server stays in settings. This includes commands
+with keys. Scient explains why it can’t move the server.
 
 If **Found in your agents** appears in **Settings → Extensions → Installed**, open it to see the servers Claude, Codex, Grok Build, Kiro,
-Antigravity and fx load from their own config files on that environment. **Add** copies one
-into Scient's list, so every agent gets it. `${NAME}` references come along; keys and other values
-written into the agent's config don't, so the form asks for them again. Scient never changes those
-files. A server that signs in with OAuth needs signing in again in Scient.
+GitHub Copilot, Antigravity and fx load from their own config files on that environment. **Add** adds one as a
+connector, so every agent that supports connectors can use it. Keys, and values an agent's config
+takes from a `${NAME}` variable, don't come along, so the form asks for them again. Scient never
+changes those files. A server that signs in with OAuth needs signing in again in Scient.
 
 If the file isn't valid JSON or holds a value Scient can't read, Scient runs on default settings
 until the file is fixed. The server log says what it couldn't read.
@@ -80,7 +96,7 @@ Set `"enabled": false` on a server to switch it off without removing it. Scient 
 These servers come on top of the ones each agent loads from its own config, which Scient never
 edits. Use a different name from your Extensions connectors if you want an agent to receive both.
 Where both would register under one name, a supported settings server gets that name.
-Claude, Codex, Grok Build, OpenCode and the ACP agents (such as Kiro and Antigravity) get
+Claude, Codex, Grok Build, OpenCode, GitHub Copilot and the ACP agents (such as Kiro and Antigravity) get
 them; an ACP agent that doesn't support URL servers gets only the command ones. OpenCode 1.x gets
 them only when Scient starts the OpenCode server, not on one set by URL. Muse Code and Pi aren't
 supported yet.

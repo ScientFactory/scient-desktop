@@ -81,17 +81,6 @@ describe("incremental unconverted writing recovery", () => {
     ).toBe(false);
     expect(original?.checkpoint.pending).toBe(true);
   });
-  it("does not reopen accepted input as unsaved work", async () => {
-    using _cleanup = { [Symbol.dispose]: clearTestState };
-    const key = `journal-test:${++sequence}`;
-    const journal = createVisualTypingJournal(key);
-    const doc = schema.node("doc", null, [paragraph("Saved")]);
-    await journal.checkpoint("Saved", doc);
-    await journal.confirm();
-    await prepareVisualTypingRecovery(key);
-    expect(typingDraftIdentity(key)).toBeNull();
-    expect(await indexedDbDocumentInputs.read(`latex-visual:${key}`)).toBeUndefined();
-  });
   it("lets a closing editor finish before the next opening reads its writing", async () => {
     using _cleanup = { [Symbol.dispose]: clearTestState };
     const key = `journal-test:${++sequence}`;

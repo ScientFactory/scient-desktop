@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- append-only session journals are a Node filesystem boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- append-only session journals are a Node filesystem boundary.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";

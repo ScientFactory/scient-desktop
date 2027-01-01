@@ -2,11 +2,8 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import { rejectCodexSubscriptionSharing } from "./codexSubscriptionSharingPolicy.ts";
 import { describe, expect, it } from "@effect/vitest";
-import {
-  DEFAULT_SERVER_SETTINGS,
-  ProviderDriverKind,
-  ProviderInstanceId,
-} from "@t3tools/contracts";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { newlyRequestedCodexSubscriptionSharing } from "./codexSubscriptionSharingPolicy.ts";
 
 describe("deferred Codex subscription sharing", () => {

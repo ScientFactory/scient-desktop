@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- reason not recorded before the move to Oxlint
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -6,7 +6,8 @@ import * as NodeURL from "node:url";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
-import { AntigravitySettings, ProviderInstanceId } from "@t3tools/contracts";
+import { AntigravitySettings } from "@t3tools/contracts/settings";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { createModelSelection } from "@t3tools/shared/model";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";

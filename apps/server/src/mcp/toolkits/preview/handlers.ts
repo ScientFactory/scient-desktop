@@ -7,17 +7,29 @@ import {
   withPreviewAccounts,
   recordProfileUse,
 } from "../../../scient/accounts/agent/previewProfileAccess.ts";
-import type { AccountsError } from "@t3tools/contracts";
+import type { AccountsError } from "@t3tools/contracts/scient/accounts";
 import { PreviewAccountCheckTimeoutError } from "../../../scient/accounts/agent/previewProfileAccess.ts";
+import { checkPinnedPage, pinnedPageUrl } from "../../../scient/accounts/agent/pinnedPage.ts";
+import { profileDetectionScript } from "../../../scient/accounts/agent/profileDetection.ts";
 import { previewProfileFallback } from "../../../scient/accounts/agent/previewProfileFallback.ts";
 import { persistentOpen } from "../../../scient/accounts/agent/persistentOpen.ts";
 import { AccountsService } from "../../../scient/accounts/AccountsService.ts";
 import { QUIET_WAIT_MS, RESUME_GUIDANCE } from "../../../scient/browser/HumanControl.ts";
+import {
+  awaitPersonSignIn,
+  PERSON_SIGN_IN_PENDING,
+  personSignInKey,
+} from "../../../scient/accounts/agent/personSignIn.ts";
 import type {
   PreviewAutomationControlInterruptedError,
   PreviewAutomationExecutionError,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/previewAutomation";
+import { TARGET_WAIT_MS } from "../../../preview/ServerBrowserPage.ts";
+import { replyBytes } from "../../../scient/browser/SnapshotFocus.ts";
+import { monotonicMillis, observeAfterAction } from "./observation.ts";
 import * as Clock from "effect/Clock";
+import * as Path from "effect/Path";
+import * as Random from "effect/Random";
 import {
   isChromeProfileId,
   newChromeLifetime,
@@ -28,16 +40,14 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
+import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t3tools/contracts/chatAttachment";
 import {
-  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   PREVIEW_RECORDING_STOP_TIMEOUT_MS,
+  PREVIEW_EVALUATE_INLINE_MAX_BYTES,
   PreviewAutomationRecordingTransferError,
   PreviewAutomationRecordingDesktopUpdateRequiredError,
   PreviewAutomationRecordingArtifact,
   PreviewAutomationActInputs,
-  OrchestratorMcpFailure,
-  type ToolActivityIcon,
-  type ThreadId,
   type PreviewAutomationOperation,
   type PreviewAutomationOpenInput,
   type PreviewAutomationRecordingStatus,
@@ -45,9 +55,13 @@ import {
   type PreviewAutomationSetColorSchemeResult,
   type PreviewAutomationSnapshot,
   type PreviewAutomationSnapshotMetadata,
+  type PreviewAutomationSnapshotPixels,
   type PreviewAutomationStatus,
-  type PreviewTabId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/previewAutomation";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import type { ToolActivityIcon } from "@t3tools/contracts/providerRuntime";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { PreviewTabId } from "@t3tools/contracts/preview";
 
 import {
   parseAttachmentUuid,
@@ -92,9 +106,8 @@ const OPERATIONS_WITH_INPUT_TIMEOUT: ReadonlySet<PreviewAutomationOperation> = n
   "waitFor",
 ]);
 
-const monotonicMillis = Clock.clockWith((clock) =>
-  Effect.map(clock.monotonicTimeNanos, (nanos) => Number(nanos / 1_000_000n)),
-);
+/** A result this long, such as copied text, is returned without the page it could not fit beside. */
+const LONG_RESULT_BYTES = 10_000;
 // SCIENT-FORK:END
 
 const invoke = Effect.fn("PreviewToolkit.invoke")(function* <A>(
@@ -107,8 +120,8 @@ const invoke = Effect.fn("PreviewToolkit.invoke")(function* <A>(
   interrupted?: PreviewAutomationControlInterruptedError | PreviewAutomationExecutionError,
 ): Effect.fn.Return<
   { result: A; toolIcon?: ToolActivityIcon },
-  | import("@t3tools/contracts").PreviewAutomationError
-  | import("@t3tools/contracts").OrchestratorMcpFailure
+  | import("@t3tools/contracts/previewAutomation").PreviewAutomationError
+  | import("@t3tools/contracts/orchestratorMcp").OrchestratorMcpFailure
   // SCIENT-FORK:START — Scient Accounts: existing-tab operations can deny revoked profiles.
   | AccountsError
   | PreviewAccountCheckTimeoutError,
@@ -132,6 +145,8 @@ const invoke = Effect.fn("PreviewToolkit.invoke")(function* <A>(
     budgetMs = timeoutMs,
     persistent?: { readonly scientPersistentKey?: string },
     resumeTab?: PreviewTabId,
+    pageInput: unknown = input,
+    checkedTab = tabId,
   ) =>
     broker.invoke<A>({
       ...(chromeLifetime ? { chromeLifetime } : {}),
@@ -140,8 +155,10 @@ const invoke = Effect.fn("PreviewToolkit.invoke")(function* <A>(
       },
       scope,
       operation,
+      // SCIENT-FORK: only the agent's own script can claim a download as the agent's.
+      ...(operation === "evaluate" ? { agentScript: true as const } : {}),
       input: {
-        ...(input as object),
+        ...(pageInput as object),
         ...persistent,
         ...(resumeTab ? { resumeAfterGesture: true } : {}),
         ...(budgetMs !== undefined && OPERATIONS_WITH_INPUT_TIMEOUT.has(operation)
@@ -149,7 +166,7 @@ const invoke = Effect.fn("PreviewToolkit.invoke")(function* <A>(
           : {}),
       },
       ...(budgetMs === undefined ? {} : { timeoutMs: budgetMs }),
-      ...(resumeTab ? { tabId: resumeTab } : tabId === undefined ? {} : { tabId }),
+      ...(resumeTab ? { tabId: resumeTab } : checkedTab === undefined ? {} : { tabId: checkedTab }),
     });
   // The check spends the action's budget, so the call still ends when the agent asked.
   const budgetMs = timeoutMs ?? PreviewAutomationBroker.PREVIEW_AUTOMATION_DEFAULT_TIMEOUT_MS;
@@ -185,11 +202,87 @@ const invoke = Effect.fn("PreviewToolkit.invoke")(function* <A>(
                 "This person is still editing. Work on other tabs or call preview_snapshot again to wait. Do not repeat the interrupted action or ask for a message.",
             });
           const persistent = yield* persistentOpen(accountScope, tab.profileId);
-          const resume = snapshot && intervention === "ready";
-          const leftMs = Math.min(budgetMs, (yield* remainingMs) + (resume ? QUIET_WAIT_MS : 0));
+          // A tab left on a sign-in only the person can finish: the look waits for them first.
+          const { personSignIns } = yield* (yield* AccountsService).signInAttempts;
+          const signingIn = snapshot
+            ? personSignIns.get(personSignInKey(scope.threadId, tab.tabId))
+            : undefined;
+          const waited = signingIn
+            ? yield* awaitPersonSignIn(scope, {
+                tabId: tab.tabId,
+                requestedUrl: signingIn.requestedUrl,
+                persistent,
+              })
+            : undefined;
+          if (waited?.outcome === "waiting")
+            return yield* new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message: PERSON_SIGN_IN_PENDING,
+            });
+          // The person who just signed in there paused it: this look is the fresh observation.
+          const resume =
+            snapshot &&
+            (intervention === "ready" ||
+              (waited?.outcome === "done" && waited.status.control?.intervention === "ready"));
+          let pageInput = input;
+          const inspectPinned = Effect.gen(function* () {
+            const inspectMs = yield* remainingMs;
+            if (inspectMs < 1) return yield* expired;
+            yield* checkPinnedPage(
+              accountScope,
+              scope.environmentId,
+              tab,
+              broker.invoke<unknown>({
+                scope,
+                operation: "evaluate",
+                tabId: tab.tabId,
+                updateCurrentTab: false,
+                input: { ...persistent, expression: profileDetectionScript },
+                timeoutMs: inspectMs,
+              }),
+            );
+          });
+          const scheduled = accountScope.scheduledTaskId && !tab.tabId.startsWith("chrome:");
+          const checkAfterResume = scheduled && resume && !status.dialog;
+          if (scheduled) {
+            if (operation === "navigate") {
+              const nav =
+                input as import("@t3tools/contracts/previewAutomation").PreviewAutomationNavigateInput;
+              const pinned = (url: string) =>
+                pinnedPageUrl(accountScope, scope.environmentId, tab.profileId, url);
+              if (nav.target?.kind === "url")
+                pageInput = {
+                  ...nav,
+                  target: { ...nav.target, url: yield* pinned(nav.target.url) },
+                };
+              else if (!nav.target && nav.url) pageInput = { ...nav, url: yield* pinned(nav.url) };
+            } else if (
+              !status.dialog &&
+              operation !== "dialog" &&
+              operation !== "recordingStop" &&
+              operation !== "close" &&
+              !checkAfterResume &&
+              status.control?.owner !== "human"
+            ) {
+              // A pending dialog prevents evaluation. Stopping a capture must always remain possible.
+              yield* inspectPinned;
+            }
+          }
+          const leftMs = signingIn
+            ? budgetMs
+            : Math.min(budgetMs, (yield* remainingMs) + (resume ? QUIET_WAIT_MS : 0));
           if (leftMs < 1) return yield* expired;
           // Only the tab we waited for can supply the new snapshot.
-          return yield* request(leftMs, persistent, resume ? tab.tabId : undefined);
+          const result = yield* request(
+            leftMs,
+            persistent,
+            resume ? tab.tabId : undefined,
+            pageInput,
+            scheduled ? tab.tabId : tabId,
+          );
+          // A fresh snapshot gives control back to the task. Check before releasing it.
+          if (checkAfterResume) yield* inspectPinned;
+          return result;
         }),
       );
   // SCIENT-FORK:END
@@ -199,10 +292,10 @@ const invoke = Effect.fn("PreviewToolkit.invoke")(function* <A>(
       ? (result as { tabId?: PreviewTabId }).tabId
       : undefined) ?? targetTabId;
   const page = yield* broker
-    .invoke<PreviewAutomationStatus>({
+    .invoke<Pick<PreviewAutomationStatus, "url">>({
       scope,
       operation: "status",
-      input: {},
+      input: { urlOnly: true },
       timeoutMs: 500,
       updateCurrentTab: false,
       ...(statusTabId === undefined ? {} : { tabId: statusTabId }),
@@ -215,6 +308,10 @@ const invoke = Effect.fn("PreviewToolkit.invoke")(function* <A>(
       : {}),
   };
 });
+
+// SCIENT-FORK:START — Google tools drive a tab through the same checked page operations.
+export { invoke as invokePreviewOperation };
+// SCIENT-FORK:END
 
 const invokeTargeted = <A extends object>(
   operation: PreviewAutomationOperation,
@@ -235,6 +332,15 @@ const invokeTargeted = <A extends object>(
 };
 
 // SCIENT-FORK:START — Keep an interrupted tool alive through a short gesture.
+/** Why an action was not sent, if its target came to stand for something else. */
+const targetChangeReason = (
+  error: PreviewAutomationControlInterruptedError | PreviewAutomationExecutionError,
+) => {
+  if (error._tag !== "PreviewAutomationExecutionError") return undefined;
+  const detail = (error.cause as { readonly detail?: { readonly targetChanged?: unknown } | null })
+    ?.detail;
+  return detail?.targetChanged === true ? error.reason : undefined;
+};
 // Chrome wraps CDP failures as execution errors. Only a matching tab owner's
 // temporary state may replace either error with a fresh observation.
 const resumeAfterGesture = <A, E, R>(work: Effect.Effect<A, E, R>) =>
@@ -257,18 +363,20 @@ const resumeAfterGesture = <A, E, R>(work: Effect.Effect<A, E, R>) =>
               error.reason !== "interrupted")
           )
             return yield* error;
+          // The agent chooses again from the page as it is, in the same turn.
+          const changed = targetChangeReason(error);
           const { result } = yield* invoke<PreviewAutomationSnapshotMetadata>(
             "snapshot",
             { pixelsRequired: false },
             undefined,
             error.tabId,
             undefined,
-            error,
-          );
+            changed === undefined ? error : undefined,
+          ).pipe(Effect.mapError((failure) => (changed === undefined ? failure : error)));
           return {
             interrupted: true as const,
             tabId: error.tabId,
-            guidance: RESUME_GUIDANCE,
+            guidance: changed ?? RESUME_GUIDANCE,
             snapshot: {
               url: result.url,
               title: result.title,
@@ -278,6 +386,46 @@ const resumeAfterGesture = <A, E, R>(work: Effect.Effect<A, E, R>) =>
         }),
     ),
   );
+// SCIENT-FORK:END
+
+// SCIENT-FORK:START — A result too large to return inline is written where screenshots go.
+const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+
+/**
+ * Returns a value as is up to the inline limit; a larger one is written to a file, text as
+ * text and anything else as JSON, and its path returned, so no result is lost to its size.
+ */
+const evaluationValue = Effect.fn("PreviewToolkit.evaluationValue")(function* (value: unknown) {
+  // The browser returned this value as JSON, so it encodes.
+  const json = yield* encodeJson(value).pipe(Effect.orDie);
+  const bytes = Buffer.byteLength(json, "utf8");
+  if (bytes <= PREVIEW_EVALUATE_INLINE_MAX_BYTES) return { value };
+  const config = yield* ServerConfig.ServerConfig;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const millis = yield* Clock.currentTimeMillis;
+  const unique = (yield* Random.nextIntBetween(0, 0xffffff)).toString(16).padStart(6, "0");
+  const text = typeof value === "string";
+  // The file holds text as it is, so its size is the text's, not its JSON's.
+  const contents = text ? value : json;
+  const fileBytes = text ? Buffer.byteLength(contents, "utf8") : bytes;
+  const valuePath = path.join(
+    config.browserArtifactsDir,
+    `browser-evaluate-${millis.toString(36)}-${unique}.${text ? "txt" : "json"}`,
+  );
+  yield* fileSystem.makeDirectory(config.browserArtifactsDir, { recursive: true }).pipe(
+    // Page results can hold the person's data, so only their account may read the file.
+    Effect.andThen(fileSystem.writeFileString(valuePath, contents, { mode: 0o600, flag: "wx" })),
+    Effect.mapError(
+      (cause) =>
+        new OrchestratorMcpFailure({
+          code: "orchestration_error",
+          message: `The script finished, but its ${fileBytes}-byte result could not be saved to ${valuePath}: ${cause.message}`,
+        }),
+    ),
+  );
+  return { valuePath, valueBytes: fileBytes };
+});
 // SCIENT-FORK:END
 
 const decodeActInput = Record.map(PreviewAutomationActInputs, (schema) =>
@@ -357,10 +505,15 @@ export const claimPreviewRecording = Effect.fn("PreviewToolkit.claimRecording")(
 });
 
 const handlers = {
-  preview_dialog: McpToolAccess.actsAsCaller((input) =>
-    invokeTargeted<PreviewAutomationStatus>("dialog", input),
-  ),
   // SCIENT-FORK:START — Scient Accounts: enforce profile grants before opening the resolved profile.
+  preview_dialog: McpToolAccess.actsAsCaller((input) =>
+    Effect.gen(function* () {
+      const status = yield* invokeTargeted<PreviewAutomationStatus>("dialog", input);
+      return yield* withPreviewAccounts(Effect.succeed(status), (scope) =>
+        filterPreviewProfiles(scope, status),
+      );
+    }),
+  ),
   preview_status: McpToolAccess.readsAsCaller((input) =>
     Effect.gen(function* () {
       const status = yield* invokeTargeted<PreviewAutomationStatus>("status", input ?? {});
@@ -408,6 +561,9 @@ const handlers = {
       return yield* invokeTargeted<PreviewAutomationStatus>("navigate", {
         target,
         tabId: opened.tabId,
+        ...((input.open ?? input.show) === true
+          ? { [PreviewAutomationBroker.explicitReveal]: true }
+          : {}),
       });
     });
     return withPreviewAccounts(openThenTarget(input), (scope) =>
@@ -436,6 +592,15 @@ const handlers = {
           chromeLifetime || input.tabId?.startsWith("chrome:")
             ? {}
             : yield* persistentOpen(scope, profile.profileId);
+        const direct =
+          input.url && scope.scheduledTaskId && !createChrome
+            ? yield* pinnedPageUrl(
+                scope,
+                (yield* McpInvocationContext.McpInvocationContext).environmentId,
+                profile.profileId,
+                input.url,
+              )
+            : undefined;
         // Counted as open while it opens: a Remove decided meanwhile waits for it, or refuses.
         const opened = yield* accounts.admitProfileTab(
           profile.profileId,
@@ -446,6 +611,7 @@ const handlers = {
             openThenTarget(
               {
                 ...input,
+                ...(direct ? { url: direct } : {}),
                 ...persistent,
                 profileId: profile.profileId,
                 ...(createChrome
@@ -504,16 +670,19 @@ const handlers = {
   preview_snapshot: McpToolAccess.readsAsCaller((input) => {
     const { includeImage, save, ...operationInput } = input ?? {};
     // The saved file is for people, so it keeps the resolution the agent's image is capped below.
-    return invokeTargeted<PreviewAutomationSnapshot | PreviewAutomationSnapshotMetadata>(
-      "snapshot",
-      {
-        ...operationInput,
-        ...(save === true ? { fullScreenshot: true } : {}),
-        ...(includeImage === true || save === true ? {} : { pixelsRequired: false }),
-      },
-    );
+    return invokeTargeted<
+      | PreviewAutomationSnapshot
+      | PreviewAutomationSnapshotMetadata
+      | PreviewAutomationSnapshotPixels
+    >("snapshot", {
+      ...operationInput,
+      ...(save === true ? { fullScreenshot: true } : {}),
+      ...(includeImage === true || save === true ? {} : { pixelsRequired: false }),
+      ...(save === true && includeImage !== true ? { pageDetailsRequired: false } : {}),
+    });
   }),
-  preview_act: McpToolAccess.actsAsCaller(({ action, ...input }) =>
+  // SCIENT-FORK
+  preview_act: McpToolAccess.actsAsCaller(({ action, observe, ...input }) =>
     // The flat schema offers modifiers to every action; decoding would silently drop them.
     (input.modifiers !== undefined && !("modifiers" in PreviewAutomationActInputs[action].fields)
       ? Effect.fail(
@@ -529,29 +698,62 @@ const handlers = {
           ),
         )
     ).pipe(
+      // SCIENT-FORK:START
       Effect.flatMap((decoded) =>
-        // SCIENT-FORK
-        resumeAfterGesture(
-          invokeTargeted<object>(
-            action,
-            decoded,
-            "timeoutMs" in decoded ? decoded.timeoutMs : undefined,
-          ),
+        Effect.gen(function* () {
+          const startedAt = yield* monotonicMillis;
+          const timeoutMs = "timeoutMs" in decoded ? decoded.timeoutMs : undefined;
+          const result = yield* resumeAfterGesture(
+            invokeTargeted<Pick<PreviewAutomationStatus, "dialog" | "download">>(
+              action,
+              // An agent that gives a timeout asked to wait that long.
+              timeoutMs === undefined && (action === "click" || action === "type")
+                ? { ...decoded, targetWaitMs: TARGET_WAIT_MS }
+                : decoded,
+              timeoutMs,
+            ),
+          );
+          if (!observe) return result;
+          // These already say what the action led to, and an open dialog blocks a read.
+          if ("interrupted" in result || result.dialog || result.download) return result;
+          const otherBytes = replyBytes(result);
+          if (otherBytes > LONG_RESULT_BYTES) return result;
+          const spent = (yield* monotonicMillis) - startedAt;
+          const observed = yield* observeAfterAction(
+            (fields, budgetMs) =>
+              invoke<PreviewAutomationSnapshotMetadata>(
+                "snapshot",
+                { ...fields, otherBytes },
+                budgetMs,
+                input.tabId,
+              ).pipe(Effect.map((read) => read.result)),
+            {
+              observe,
+              budgetMs:
+                (timeoutMs ?? PreviewAutomationBroker.PREVIEW_AUTOMATION_DEFAULT_TIMEOUT_MS) -
+                spent,
+            },
+          );
+          return { ...result, ...observed };
+        }),
+      ),
+      // SCIENT-FORK:END
+    ),
+  ),
+  // SCIENT-FORK:START — The agent's limit is the browser's, and a large result comes as a file.
+  preview_evaluate: McpToolAccess.actsAsCaller(({ tabId, timeoutMs, ...input }) =>
+    resumeAfterGesture(
+      invoke<unknown>("evaluate", input, timeoutMs, tabId).pipe(
+        Effect.flatMap(({ result, toolIcon }) =>
+          Effect.map(evaluationValue(result ?? null), (value) => ({
+            ...value,
+            ...(toolIcon ? { toolIcon } : {}),
+          })),
         ),
       ),
     ),
   ),
-  preview_evaluate: McpToolAccess.actsAsCaller(({ tabId, ...input }) =>
-    // SCIENT-FORK
-    resumeAfterGesture(
-      invoke<unknown>("evaluate", input, undefined, tabId).pipe(
-        Effect.map(({ result, toolIcon }) => ({
-          value: result ?? null,
-          ...(toolIcon ? { toolIcon } : {}),
-        })),
-      ),
-    ),
-  ),
+  // SCIENT-FORK:END
   preview_wait_for: McpToolAccess.readsAsCaller((input) =>
     invokeTargeted<object>("waitFor", input, input.timeoutMs),
   ),

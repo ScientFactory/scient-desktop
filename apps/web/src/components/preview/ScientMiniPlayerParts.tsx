@@ -1,4 +1,5 @@
-import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
   type Dispatch,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -21,7 +22,10 @@ import { observeResize } from "~/lib/observeResize";
 import {
   clampPreviewMiniPlayerPosition,
   clampPreviewMiniPlayerSize,
+  NO_PREVIEW_MINI_PLAYER_OBSTACLES,
   PREVIEW_MINI_PLAYER_DEFAULT_SIZE,
+  previewMiniPlayerCeiling,
+  previewMiniPlayerFloor,
   type PreviewMiniPlayerFrame,
   type PreviewMiniPlayerObstacles,
   type PreviewMiniPlayerResizeDirection,
@@ -35,8 +39,47 @@ import { StaticImageCopyButton, StaticImageDownloadButton } from "./StaticImageA
 /*
  * Scient additions to the floating preview: a player that lays itself out
  * beside the docked composer, free-sized players, keyboard moves and resizes,
- * and the copy and download actions of a floating image.
+ * the controls bubble over a native page, and the copy and download actions
+ * of a floating image.
  */
+
+/*
+ * A native page paints over DOM controls, so over one they float in a bubble
+ * outside the frame: above its top-end corner, or below its bottom-end corner
+ * when the frame is too near the top for it (the 2rem bubble and its 6px gap).
+ */
+const MINI_PLAYER_BUBBLE_SPACE = 38;
+export const MINI_PLAYER_BUBBLE =
+  "group pointer-events-auto absolute end-0 z-[49] touch-none cursor-grab active:cursor-grabbing";
+export const MINI_PLAYER_BUBBLE_PILL =
+  "flex h-8 cursor-grab items-center gap-0.5 rounded-full border border-border/80 bg-popover p-0.5 ps-0 shadow-lg/20 active:cursor-grabbing";
+
+/**
+ * Where the bubble goes: above the frame, else below it, within the band the frame keeps to
+ * (clear of the composer and the find bar). When neither side has room, it takes the roomier
+ * side and the page gives up what the bubble still needs.
+ */
+export const miniPlayerBubblePlacement = (
+  frame: {
+    readonly x: number;
+    readonly y: number;
+    readonly width: number;
+    readonly height: number;
+  },
+  container: { readonly width: number; readonly height: number } | null,
+  obstacles: PreviewMiniPlayerObstacles | null,
+): { readonly below: boolean; readonly inset: number } => {
+  const span = { left: frame.x, right: frame.x + frame.width };
+  const blocked = obstacles ?? NO_PREVIEW_MINI_PLAYER_OBSTACLES;
+  const above = frame.y - previewMiniPlayerCeiling(span, blocked);
+  const below = container
+    ? previewMiniPlayerFloor(span, container, blocked) - frame.y - frame.height
+    : Number.POSITIVE_INFINITY;
+  if (above >= MINI_PLAYER_BUBBLE_SPACE) return { below: false, inset: 0 };
+  if (below >= MINI_PLAYER_BUBBLE_SPACE) return { below: true, inset: 0 };
+  const room = Math.max(0, above, below);
+  return { below: below > above, inset: MINI_PLAYER_BUBBLE_SPACE - room };
+};
 
 export interface Layout {
   readonly container: PreviewMiniPlayerSize;

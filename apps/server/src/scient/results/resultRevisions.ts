@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalDate:off -- revisions are files under Scient's compute state, hashed and moved with Node; the input hash cache compares file times with the wall clock.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-date -- revisions are files under Scient's compute state, hashed and moved with Node; the input hash cache compares file times with the wall clock.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
@@ -8,6 +8,7 @@ import type {
   ComputeExecutionResultRecord,
   ComputeRuntimePackageEvidence,
 } from "@scientfactory/compute";
+import { runtimeFilesystem } from "@scientfactory/provider-runtime";
 import type {
   ComputeResultCause,
   ComputeResultInput,
@@ -22,14 +23,12 @@ import type {
   ComputeResultRevision,
   ComputeResultScript,
   ComputeResultSummary,
-  NotebookRevisionSource,
   ComputeResultValue,
   ComputeResultsPublicationInput,
-} from "@t3tools/contracts";
-import {
-  ComputeResultRevision as ComputeResultRevisionSchema,
-  NotebookRevisionSource as NotebookRevisionSourceSchema,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientComputeResults";
+import type { NotebookRevisionSource } from "@t3tools/contracts/scientNotebook";
+import { ComputeResultRevision as ComputeResultRevisionSchema } from "@t3tools/contracts/scientComputeResults";
+import { NotebookRevisionSource as NotebookRevisionSourceSchema } from "@t3tools/contracts/scientNotebook";
 import {
   readResultValues,
   resultFreshnessIncomplete,
@@ -734,7 +733,10 @@ export async function publishScriptRun(
       omitted: files.length - outputs.length,
     });
     await writeRevision(pending, revision);
-    await NodeFSP.rename(pending, revisionFolder(layout, run.projectId, revisionId));
+    // A Windows scanner can briefly hold the new folder. Retry only while the destination is absent.
+    await runtimeFilesystem.rename(pending, revisionFolder(layout, run.projectId, revisionId), {
+      windowsRetryBudgetMs: 2_000,
+    });
     // Retention is housekeeping; a failure here must not undo a published revision.
     await pruneFigureBytes(layout, run.projectId, run.scriptPath).catch(() => undefined);
     return { _tag: "published", revision };
@@ -1133,6 +1135,7 @@ export function makeResultsReader(layout: ResultsLayout, projectId: string, root
       _tag: "published" as const,
       count: counts.values + counts.tables + counts.figures + counts.files,
       counts,
+      revision: revision.revision,
     };
   };
 

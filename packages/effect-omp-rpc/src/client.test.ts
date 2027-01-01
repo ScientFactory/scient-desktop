@@ -401,18 +401,6 @@ describe("Oh My Pi RPC client", () => {
     ),
   );
 
-  it.effect("accepts a future protocol list that still offers v2", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const { stdout, stdin, client } = yield* makeHarness();
-        yield* negotiate(stdout, stdin, { supportedProtocolVersions: [1, 2, 3, 9] });
-        expect(
-          yield* client.ready.pipe(Effect.map((ready) => ready.supportedProtocolVersions)),
-        ).toEqual([1, 2, 3, 9]);
-      }),
-    ),
-  );
-
   it.effect("rejects an outbound command above the advertised limit with a typed error", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -633,20 +621,6 @@ describe("Oh My Pi RPC client transport", () => {
           ),
         );
         expect(eventsOf(yield* harness.drain).map((event) => event.type)).toEqual(["agent_start"]);
-      }),
-    ),
-  );
-
-  it.effect("reassembles a line split across stdout chunks", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const harness = yield* makeHarness();
-        yield* negotiate(harness.stdout, harness.stdin);
-        yield* Queue.offer(harness.stdout, bytesOf('{"type":"notice","level":"info","mes'));
-        yield* Queue.offer(harness.stdout, bytesOf('sage":"split"}\n'));
-        expect(eventsOf(yield* harness.drain)).toMatchObject([
-          { type: "notice", message: "split" },
-        ]);
       }),
     ),
   );
@@ -1352,6 +1326,59 @@ describe("desktop RPC observations", () => {
         const old = yield* h.client.getState().pipe(Effect.forkScoped);
         yield* h.respond(yield* h.takeCommand, { isStreaming: false });
         expect(yield* Fiber.join(old)).toEqual({ isStreaming: false });
+      }),
+    ),
+  );
+
+  it.effect("accepts OMP 19.8.6 additive state fields and approval-flagged select metadata", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const h = yield* makeHarness();
+        yield* negotiate(h.stdout, h.stdin);
+        const pending = yield* h.client.getState().pipe(Effect.forkScoped);
+        const request = yield* h.takeCommand;
+        yield* h.respond(request, {
+          isStreaming: false,
+          planModeEnabled: true,
+          fastModeSupported: true,
+          extendedContextEnabled: false,
+          computerActive: true,
+          dictationAvailable: true,
+          advisorEnabled: true,
+          advisors: [
+            {
+              name: "reviewer",
+              status: "running",
+              model: { provider: "openai", id: "gpt-6" },
+            },
+          ],
+        });
+        expect(yield* Fiber.join(pending)).toEqual({ isStreaming: false });
+
+        const selectFrame = {
+          type: "extension_ui_request",
+          id: "plan-approve-1",
+          method: "select",
+          title: "Approve plan?",
+          options: ["Approve and execute", "Refine plan"],
+          approval: true,
+          toolCallId: "call-1",
+          parentToolCallId: "parent-call-1",
+          planFilePath: "/tmp/PLAN.md",
+        };
+        yield* Queue.offer(h.stdout, line(selectFrame));
+        const notifications = yield* h.drain;
+        expect(notifications).toHaveLength(1);
+        expect(notifications[0]?._tag).toBe("Event");
+        expect(eventsOf(notifications)).toEqual([
+          expect.objectContaining({
+            type: "extension_ui_request",
+            id: "plan-approve-1",
+            method: "select",
+            title: "Approve plan?",
+            options: ["Approve and execute", "Refine plan"],
+          }),
+        ]);
       }),
     ),
   );

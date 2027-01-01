@@ -1,6 +1,6 @@
 import * as ThreadViewers from "../../orchestration-v2/ThreadViewers.ts";
 import * as ThreadCommandExecutor from "../../orchestration-v2/ThreadCommandExecutor.ts";
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- reason not recorded before the move to Oxlint
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -10,13 +10,13 @@ import {
   EnvironmentId,
   MessageId,
   NodeId,
-  ProviderInstanceId,
   ProviderSessionId,
   RunAttemptId,
   RunId,
   ThreadId,
-  type OrchestrationV2AppThread,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { OrchestrationV2AppThread } from "@t3tools/contracts/orchestrationV2";
 import { createModelSelection } from "@t3tools/shared/model";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as DateTime from "effect/DateTime";
@@ -31,8 +31,9 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as NetAddress from "effect/net/NetAddress";
-import { HttpClient, HttpServer } from "effect/http";
-import { ChildProcessSpawner } from "effect/process";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpServer from "effect/http/HttpServer";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 

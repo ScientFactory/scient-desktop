@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Raster processes have private execution identities.
+// oxlint-disable effecttsgo/node-builtin-import -- Raster processes have private execution identities.
 import * as NodeCrypto from "node:crypto";
 import { ExecutionRunId } from "@scientfactory/execution";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -12,7 +12,7 @@ import * as Stream from "effect/Stream";
 import * as LocalExecutionProcess from "../execution/LocalExecutionProcess.ts";
 
 /** The native page probe runs before allocating pixels, including rotated pages. */
-export function artworkRasterSize(text: string, ratio: number) {
+function artworkRasterSize(text: string, ratio: number) {
   const size = /^Page(?:\s+1)?\s+size:\s+([\d.]+)\s+x\s+([\d.]+)\s+pts\b/mu.exec(text);
   const rotation = /^Page(?:\s+1)?\s+rot:\s+(\d+)\s*$/mu.exec(text);
   if (!size || !rotation || ![0, 90, 180, 270].includes(Number(rotation[1]))) return null;

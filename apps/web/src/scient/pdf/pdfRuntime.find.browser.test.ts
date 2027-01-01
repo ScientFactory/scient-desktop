@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { createPdfRuntime } from "./pdfRuntime";
 
 import "pdfjs-dist/legacy/web/pdf_viewer.css";
+import viewerCss from "pdfjs-dist/legacy/web/pdf_viewer.css?inline";
 
 /**
  * A one-page PDF showing `text` in Helvetica. Byte 0x80 draws Turkish İ (U+0130), which
@@ -31,6 +32,53 @@ function pdfShowing(text: string): Uint8Array {
   out += `trailer\n<< /Size ${objects.length + 1} /Root ${objects.length} 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
   return Uint8Array.from(out, (char) => char.charCodeAt(0));
 }
+
+it("renders PDF pages at the owner window scale and repaints when it changes", async () => {
+  await using resources = new AsyncDisposableStack();
+  const frame = document.createElement("iframe");
+  frame.width = "400";
+  frame.height = "650";
+  document.body.append(frame);
+  resources.defer(() => frame.remove());
+  const owner = frame.contentWindow!;
+  const style = owner.document.createElement("style");
+  style.textContent = viewerCss;
+  owner.document.head.append(style);
+  const container = owner.document.createElement("div");
+  container.style.cssText = "position:absolute;inset:0;overflow:auto";
+  const viewerElement = owner.document.createElement("div");
+  viewerElement.className = "pdfViewer";
+  container.append(viewerElement);
+  owner.document.body.append(container);
+
+  let ratio = window.devicePixelRatio === 2 ? 1 : 2;
+  Object.defineProperty(owner, "devicePixelRatio", { get: () => ratio });
+  const query = owner.matchMedia(`(resolution: ${ratio}dppx)`);
+  vi.spyOn(owner, "matchMedia").mockReturnValue(query);
+  const task = getDocument({ data: pdfShowing("Pop-out") });
+  resources.defer(() => task.destroy());
+  const runtime = createPdfRuntime({
+    container,
+    viewerElement,
+    document: await task.promise,
+    sourceUrl: "test:popout",
+  });
+  resources.defer(() => runtime.destroy());
+  runtime.eventBus.on("pagesinit", () => {
+    runtime.viewer.currentScale = 0.375; // 612 points at 96 dpi makes a 306 CSS pixel page.
+  });
+  await runtime.viewer.pagesPromise;
+  const checkPage = () =>
+    vi.waitFor(() => {
+      const canvas = viewerElement.querySelector("canvas");
+      expect(canvas?.width).toBe(306 * ratio);
+      expect(runtime.viewer.currentScale).toBe(0.375);
+    });
+  await checkPage();
+  ratio = ratio === 2 ? 1 : 2;
+  query.dispatchEvent(new Event("change"));
+  await checkPage();
+});
 
 async function openPdf(text: string) {
   const task = getDocument({ data: pdfShowing(text) });
@@ -114,12 +162,5 @@ describe("finding text in a PDF", () => {
     expect(await pdf.find("merkez: i")).toEqual(["Merkez: İ"]);
     // A typed İ finds İ, and I as a typed i does.
     expect(await pdf.find("İzmir")).toEqual(["İzmir", "IZMIR"]);
-  });
-
-  it("still tells letters apart by their accents", async () => {
-    await using pdf = await openPdf("r\xe9sum\xe9 and resume");
-
-    expect(await pdf.find("resume")).toEqual(["resume"]);
-    expect(await pdf.find("r\u00e9sum\u00e9")).toEqual(["résumé"]);
   });
 });

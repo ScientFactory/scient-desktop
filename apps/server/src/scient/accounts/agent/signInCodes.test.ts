@@ -1,23 +1,42 @@
 import {
   AccountId,
-  ThreadId,
   type AccountCodeSources,
   type AccountSummary,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { describe, it } from "@effect/vitest";
 import { expect, vi } from "vite-plus/test";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import { TestClock } from "effect/testing";
+import * as TestClock from "effect/testing/TestClock";
 import { AccountsService } from "../AccountsService.ts";
 import { fakeAccounts, makeHarness } from "../Accounts.testkit.ts";
+import type { MacCodeRead } from "../signIn/codeSourcesHelper.ts";
 import type { ConnectedCodeReader } from "../signIn/connectedCodeSources.ts";
 import type { CodeCandidate } from "../signIn/messageCodes.ts";
 import { signInCodes } from "./signInCodes.ts";
 
 const found: CodeCandidate[] = [];
+let macIssue: MacCodeRead["issue"];
+let mirror = false;
 vi.mock("../signIn/codeSourcesHelper.ts", () => ({
-  readCodesFresh: () => Effect.succeed(found),
+  readCodesFresh: () =>
+    Effect.succeed([
+      { source: "messages", found, issue: macIssue },
+      ...(mirror
+        ? [
+            {
+              source: "mail",
+              found: found.map((row) => ({
+                ...row,
+                source: "mail",
+                key: "mail:other",
+                toAccount: true,
+              })),
+            },
+          ]
+        : []),
+    ]),
 }));
 
 const requestedAt = Date.UTC(2026, 11, 8, 10);
@@ -212,6 +231,34 @@ describe("sign-in codes from a connected mailbox", () => {
         yield* codes.release;
       }),
   );
+  it.effect("rechecks empty connected sources once after three seconds, then backs off", () =>
+    Effect.gen(function* () {
+      let reads = 0;
+      const { codes } = yield* connectedCodes(bothOn, (id) =>
+        Effect.sync(() => {
+          reads++;
+          return reads > 2 && id !== "whatsapp" ? [mailCode(id)] : [];
+        }),
+      );
+      const look = codes.look({ since: 1_000, requestedAt: 2_000 });
+      yield* look;
+      yield* codes.settled;
+      yield* TestClock.adjust("2 seconds");
+      yield* look;
+      yield* codes.settled;
+      expect(reads).toBe(2);
+      yield* TestClock.adjust("1 second");
+      yield* look;
+      yield* codes.settled;
+      expect(codesOf(yield* look)).toEqual(["482913"]);
+      yield* TestClock.adjust("9 seconds");
+      yield* look;
+      yield* codes.settled;
+      expect(reads).toBe(4);
+      yield* codes.release;
+    }),
+  );
+
   it.effect("stops reading a mailbox the moment it is turned off, mid-wait", () =>
     Effect.gen(function* () {
       const reads: Array<string> = [];
@@ -282,10 +329,18 @@ describe("sign-in codes from a connected mailbox", () => {
       });
       yield* service.insertHandoffCode("hanging-read", "chat");
       expect(yield* service.chosenHandoffCode("hanging-read")).toBe("chat");
+      // A fast reader publishes before the slower one's timeout.
+      yield* TestClock.adjust("1 second");
+      expect(codesOf(yield* lookNow)).toEqual(["771204"]);
+      expect(codes.observations()).toEqual([{ source: "whatsapp", outcome: "found" }]);
       // The hung read gives up in a few seconds; what answered is offered.
       yield* TestClock.adjust("5 seconds");
       yield* codes.settled;
       expect(codesOf(yield* lookNow)).toEqual(["771204"]);
+      expect(codes.observations()).toEqual([
+        { source: "whatsapp", outcome: "found" },
+        { source: "outlook", outcome: "timeout" },
+      ]);
       yield* codes.release;
     }),
   );
@@ -295,6 +350,10 @@ describe("sign-in codes from a connected mailbox", () => {
       const { service, codes } = yield* connectedCodes(bothOn, (sourceId) =>
         Effect.succeed(sourceId === "whatsapp" ? [chatCode] : [mailCode(sourceId)]),
       );
+      const check = codes.look({ since: 1000, requestedAt: 2000 });
+      yield* check;
+      yield* codes.settled;
+      expect(yield* check).toMatchObject({ codeIssue: "multiple" });
       const mailbox = mailCode("mailbox:con_outlook");
       expect(yield* codes.sourceOn(mailbox)).toBe(true);
       // WhatsApp stays on, so codes as a whole are on; the mailbox's own code is not.
@@ -302,6 +361,7 @@ describe("sign-in codes from a connected mailbox", () => {
       expect(yield* codes.enabled).toBe(true);
       expect(yield* codes.sourceOn(mailbox)).toBe(false);
       expect(yield* codes.sourceOn(chatCode)).toBe(true);
+      expect(yield* check).toEqual({ automatic: undefined, offered: [chatCode] });
       yield* codes.release;
     }),
   );
@@ -400,3 +460,121 @@ describe("sign-in codes from a connected mailbox", () => {
     }),
   );
 });
+
+it.effect.each(["empty", "unavailable", "timeout"] as const)(
+  "reports a Mac-only %s without disclosing reader data",
+  (outcome) =>
+    withCodes(
+      [],
+      Effect.gen(function* () {
+        found.length = 0;
+        macIssue = outcome === "empty" ? undefined : outcome;
+        try {
+          const { codes } = yield* signInCodes(scope, account, "example");
+          yield* codes.look(look);
+          yield* codes.settled;
+          expect(yield* codes.look(look)).toEqual({
+            automatic: undefined,
+            offered: [],
+            codeIssue: outcome,
+          });
+          expect(codes.observations()).toEqual([{ source: "messages", outcome }]);
+          yield* codes.release;
+        } finally {
+          macIssue = undefined;
+        }
+      }),
+    ),
+);
+
+it.effect(
+  "a delayed tab watcher only offers recent service matches and only on its first step",
+  () =>
+    withCodes(
+      [],
+      Effect.gen(function* () {
+        const early = text({ at: requestedAt - 30_000, bound: look.host });
+        found.splice(0, found.length, early);
+        const { codes } = yield* signInCodes(scope, account, "example", "tab-fixture");
+        expect(yield* codes.look(look)).toEqual({ automatic: undefined, offered: [early] });
+        expect(codes.observations()).toEqual([{ source: "messages", outcome: "found" }]);
+        found.splice(0, found.length, text({ at: early.at, named: false }));
+        expect(codesOf(yield* codes.look(look))).toEqual([]);
+        found.splice(0, found.length, { ...early, at: requestedAt - 60_000 });
+        expect(codesOf(yield* codes.look(look))).toEqual([]);
+        found.splice(0, found.length, early);
+        expect(codesOf(yield* codes.look({ ...look, since: requestedAt + 1000 }))).toEqual([]);
+        yield* codes.release;
+        const ordinary = yield* signInCodes(scope, account, "example");
+        expect(codesOf(yield* ordinary.codes.look(look))).toEqual([]);
+        yield* ordinary.codes.release;
+      }),
+    ),
+);
+
+it.effect("replaces a hanging read immediately after a switch change on the same step", () =>
+  Effect.gen(function* () {
+    const { codes, service } = yield* connectedCodes(mailboxOn, (id) =>
+      id === "whatsapp" ? Effect.succeed([chatCode]) : Effect.never,
+    );
+    const check = codes.look({ since: 1000, requestedAt: 2000 });
+    yield* check;
+    yield* TestClock.adjust("1 second");
+    yield* service.setCodeSources({ messages: true, mailboxes: [], whatsapp: true });
+    yield* check;
+    yield* TestClock.adjust("1 second");
+    expect(codesOf(yield* check)).toEqual(["771204"]);
+    expect(codes.observations()).toEqual([{ source: "whatsapp", outcome: "found" }]);
+    yield* codes.release;
+  }),
+);
+
+it.effect(
+  "reports an enabled listing timeout through the handoff without disclosing the mailbox",
+  () =>
+    Effect.gen(function* () {
+      let stalled = false;
+      const { service } = yield* makeHarness();
+      yield* service.registerCodeReader({
+        kind: "mailbox",
+        sources: Effect.suspend(() => (stalled ? Effect.never : bothReady)),
+        read: () => Effect.die("unexpected read"),
+      });
+      yield* service.setCodeSources(mailboxOn);
+      const { codes } = yield* signInCodes(scope, account, "example").pipe(
+        Effect.provideService(AccountsService, service),
+      );
+      stalled = true;
+      yield* codes.look(look);
+      yield* TestClock.adjust("5 seconds");
+      yield* codes.settled;
+      expect(yield* codes.look(look)).toEqual({
+        automatic: undefined,
+        offered: [],
+        codeIssue: "timeout",
+      });
+      expect(codes.observations()).toEqual([{ source: "outlook", outcome: "timeout" }]);
+      yield* codes.release;
+    }),
+);
+
+it.effect("counts both readers when a single offered code has two copies", () =>
+  withCodes(
+    [],
+    Effect.gen(function* () {
+      const { codes } = yield* signInCodes(scope, login("acc_fixture1", ["example.com"]), "one");
+      found.splice(0, found.length, text({}));
+      mirror = true;
+      try {
+        expect((yield* codes.look(look)).offered).toHaveLength(1);
+        expect(codes.observations()).toEqual([
+          { source: "messages", outcome: "found" },
+          { source: "mail", outcome: "found" },
+        ]);
+      } finally {
+        mirror = false;
+        yield* codes.release;
+      }
+    }),
+  ),
+);

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- synchronous canonical path comparisons inside admission.
+// oxlint-disable effecttsgo/node-builtin-import -- synchronous canonical path comparisons inside admission.
 import * as NodePath from "node:path";
 import * as Effect from "effect/Effect";
 import { ComputeOperationError } from "@scientfactory/compute";

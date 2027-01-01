@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- reason not recorded before the move to Oxlint
 /**
  * Live suites are opt-in and must report skipped without OMP_QUALIFY_BINARY. Full turns and managed
  * downloads require separate flags; default the model to local Ollama. OMP_QUALIFY_TARGET=scient

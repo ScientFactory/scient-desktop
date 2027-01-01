@@ -1,16 +1,15 @@
 import { render } from "../../../test/render";
 import "../../index.css";
 
-import {
-  EnvironmentId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ProviderConnectionAccount,
-  type ProviderConnectionOperation,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type {
+  ProviderConnectionAccount,
+  ProviderConnectionOperation,
+} from "@t3tools/contracts/providerLifecycle";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 const SIGN_IN_FAILURE =

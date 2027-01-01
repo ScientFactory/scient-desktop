@@ -1,10 +1,11 @@
 import { getMessages, msg, useGT, useMessages } from "gt-react";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   ProviderConnectionMethod,
   ProviderManagedRuntimeAction,
-  ServerProvider,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerLifecycle";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import { hasUsableModel } from "@t3tools/shared/model";
 import {
   ClockIcon,
   DownloadIcon,
@@ -29,7 +30,8 @@ import {
   providerConnectionInputNeeded,
 } from "./providerConnectionPresentation";
 import { useEnvironmentIsOnThisDevice } from "./environmentLocality";
-import { needsFirstModel } from "./modelSetupState";
+import { needsUsableModel } from "./modelSetupState";
+import { resolveProviderSettingsHeaderAction } from "./providerCard";
 import { oneClickSignInMethod } from "./oneClickSignIn";
 import { useProviderLifecycleController } from "./useProviderLifecycleController";
 import type { MessageResolver } from "~/i18n/messages";
@@ -45,30 +47,9 @@ interface ProviderSettingsLifecycleActionProps {
   readonly provider: ServerProvider;
   readonly displayName: string;
   readonly onManage: (runtimeAction?: ProviderManagedRuntimeAction) => void;
-  readonly onRunExternalUpdate?: (() => void) | undefined;
+  readonly primaryOnly?: boolean;
+  readonly onInstallPendingChange?: ((pending: boolean) => void) | undefined;
   readonly externalUpdateRunning?: boolean | undefined;
-}
-
-function resolveProviderSettingsHeaderAction(
-  provider: ServerProvider,
-): "install" | "sign-in" | "manage" {
-  if (
-    !provider.enabled ||
-    provider.probePending === true ||
-    isActiveProviderRuntimeOperation(provider.connection?.runtime?.operation ?? null) ||
-    isActiveProviderConnectionOperation(provider.connection?.operation ?? null)
-  )
-    return "manage";
-  const installed = isProviderRuntimePresentedAsInstalled(provider);
-  if (!installed && provider.connection?.runtime?.actions.includes("install")) return "install";
-  if (
-    installed &&
-    provider.auth.required !== false &&
-    provider.auth.status !== "authenticated" &&
-    (provider.connection?.methods.length ?? 0) > 0
-  )
-    return "sign-in";
-  return "manage";
 }
 
 export function ProviderSettingsLifecycleAction(props: ProviderSettingsLifecycleActionProps) {
@@ -106,6 +87,7 @@ export function ProviderSettingsLifecycleAction(props: ProviderSettingsLifecycle
   );
   return (
     <ProviderSettingsActions
+      primaryOnly={props.primaryOnly === true}
       displayName={props.displayName}
       onManage={props.onManage}
       labeled={
@@ -172,6 +154,7 @@ export function ProviderSettingsLifecycleAction(props: ProviderSettingsLifecycle
       ) : action === "install" ? (
         <InstallRuntimeButton
           thenSignIn={combined !== null}
+          onInstallPendingChange={props.onInstallPendingChange}
           onInstallStarted={onboarding && onThisDevice ? trackInstallation : undefined}
           displayName={props.displayName}
           environmentId={props.environmentId}
@@ -208,12 +191,14 @@ export function ProviderSettingsLifecycleAction(props: ProviderSettingsLifecycle
 }
 
 function ProviderSettingsActions(props: {
+  readonly primaryOnly: boolean;
   readonly children: ReactNode;
   readonly labeled: boolean;
   readonly displayName: string;
   readonly onManage: () => void;
 }) {
   const gt = useGT();
+  if (props.primaryOnly) return props.children;
   const manageLabel = gt`Manage ${{ provider: props.displayName }}`;
   return (
     <div className="flex shrink-0 items-center gap-0.5">
@@ -337,6 +322,7 @@ function BrowserSignInButton(props: {
 
 function InstallRuntimeButton(props: {
   readonly thenSignIn: boolean;
+  readonly onInstallPendingChange: ((pending: boolean) => void) | undefined;
   readonly onInstallStarted: ((id: string) => void) | undefined;
   readonly environmentId: EnvironmentId;
   readonly provider: ServerProvider;
@@ -360,6 +346,7 @@ function InstallRuntimeButton(props: {
     }
     pendingRef.current = true;
     setPending(true);
+    props.onInstallPendingChange?.(true);
     let actionFailure: { readonly cause: unknown } | undefined;
     try {
       try {
@@ -381,6 +368,7 @@ function InstallRuntimeButton(props: {
     }
     pendingRef.current = false;
     setPending(false);
+    props.onInstallPendingChange?.(false);
     if (actionFailure) throw actionFailure.cause;
   };
 
@@ -462,9 +450,10 @@ export function useInstallSignIn(props: ProviderSettingsLifecycleActionProps) {
     // Scient Agent advertises its model accounts separately, with an empty methods array.
     const accounts = props.provider.connection?.accounts;
     if (
-      (accounts?.length || needsFirstModel(props.provider)) &&
-      !accounts?.some((account) => account.connected) &&
-      props.provider.models.length === 0
+      needsUsableModel(props.provider) ||
+      (accounts?.length &&
+        !accounts.some((account) => account.connected) &&
+        !hasUsableModel(props.provider.models))
     ) {
       schedule(null);
       return;

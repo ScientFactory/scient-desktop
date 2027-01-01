@@ -1,5 +1,6 @@
 import { render as _fixtureRender, type Screen, act } from "../../../test/render";
-import { AuthOrchestrationOperateScope, EnvironmentId, ProjectId } from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { type ReactNode } from "react";
 
 import { describe, expect, it, vi } from "vite-plus/test";

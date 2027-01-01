@@ -1,10 +1,10 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Tests exercise real project and library folders.
+// oxlint-disable effecttsgo/node-builtin-import -- Tests exercise real project and library folders.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import { NodeHttpServer } from "@effect/platform-node";
+import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeCryptoLayer from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { initializeScientProject } from "@scientfactory/project-init";
@@ -18,19 +18,22 @@ import {
   pinScientLibrarySource,
   readScientProjectPins,
 } from "@scientfactory/scient-sources/project-pins";
-import { importScientSource } from "@scientfactory/scient-sources/store";
 import {
-  EnvironmentId,
-  ProjectId,
-  type AuthMcpClientAccess,
-  type Project,
-} from "@t3tools/contracts";
+  createSourceImportOperation,
+  importScientSource,
+  readSourceImportParts,
+} from "@scientfactory/scient-sources/store";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { AuthMcpClientAccess } from "@t3tools/contracts/auth";
+import type { Project } from "@t3tools/contracts/project";
 import { afterEach, expect, it } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import { HttpBody, HttpClient, HttpRouter } from "effect/http";
+import * as HttpBody from "effect/http/HttpBody";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpRouter from "effect/http/HttpRouter";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as EnvironmentAuth from "../../../auth/EnvironmentAuth.ts";
@@ -56,6 +59,7 @@ import {
   workspaceResolverForTest,
   workspaceScopeForTest,
 } from "../../../scient/projectScope/WorkspaceBindingTestUtils.ts";
+import { libraryImportPinInstance } from "../../../scient/sources/LibraryImportPins.ts";
 import { ScientSourcesBackend } from "../../../scient/sources/SourcesBackend.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as McpHttpServer from "../../McpHttpServer.ts";
@@ -203,7 +207,7 @@ const outsideClient = Effect.fn("outsideTest.client")(function* (
     ),
     Layer.provideMerge(Sqlite.layerMemory),
     Layer.provide(ServerSecretStore.layer),
-    Layer.provide(ManagedPolicy.layerTest()),
+    Layer.provideMerge(ManagedPolicy.layerTest()),
     Layer.provideMerge(ServerEnvironment.layerIdentity),
     Layer.provideMerge(Layer.succeed(ServerConfig.ServerConfig, config)),
     Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCryptoLayer.layer)),
@@ -225,6 +229,7 @@ const outsideClient = Effect.fn("outsideTest.client")(function* (
       Layer.provide(ServerSettings.layerTest()),
       Layer.provide(
         Layer.mock(ProjectService)({
+          listShells: () => Effect.succeed([]),
           getById: (projectId) => Effect.succeed(Option.fromNullishOr(projects.get(projectId))),
         }),
       ),
@@ -359,6 +364,40 @@ it.effect("an outside client's pin lands in the project it names", () =>
   }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
 );
 
+it.effect.each(["project A", "My Library"] as const)(
+  "an outside client's Zotero import into %s goes on only where it began",
+  (into) =>
+    Effect.gen(function* () {
+      const { a, b, library, call } = yield* outsideClient("full-access");
+      const runId = "agent_zotero_large";
+      yield* Effect.promise(async () => {
+        const pinInstanceId = await libraryImportPinInstance(library, a);
+        await createSourceImportOperation({
+          root: library,
+          operationId: runId,
+          adapter: "zotero",
+          itemKeys: ["ABCD2345"],
+          ...(into === "project A" ? { pinInstanceId } : {}),
+          run: { runId, part: 1, remaining: 1, scope: { kind: "library" } },
+        });
+      });
+      const begun = () => readSourceImportParts(library, runId);
+      const before = yield* Effect.promise(begun);
+      const goOn = (projectId: string) =>
+        call("scient_sources_zotero_import", { runId, projectId }).pipe(
+          Effect.map((result) => ("error" in result ? result.error : "went on")),
+        );
+      if (into === "project A") {
+        expect(yield* goOn(projectB)).toContain("adds to another project");
+        expect(yield* Effect.promise(begun)).toEqual(before);
+        expect(yield* goOn(projectA)).not.toContain("This import adds to");
+      }
+      // Every outside call names a project, so for My Library alone that name asks for nothing.
+      else expect(yield* goOn(projectB)).not.toContain("This import adds to");
+      expect(yield* Effect.promise(() => readScientProjectPins(b))).toEqual([]);
+    }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
+);
+
 it.effect("a peer link is offered no Sources tool and cannot call one", () =>
   Effect.gen(function* () {
     const { tools, call } = yield* outsideClient("full-access", true);
@@ -371,9 +410,9 @@ it.effect("a peer link is offered no Sources tool and cannot call one", () =>
   }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
 );
 
-it.effect(
-  "a read-only outside project call verifies through the real resolver without writing binding rows",
-  () =>
+it.effect.each(["read-only", "full-access"] as const)(
+  "a %s outside client's read verifies through the real resolver without writing binding rows",
+  (access) =>
     Effect.gen(function* () {
       const { base, a, b, c } = yield* Effect.promise(folders);
       const config = yield* ServerConfig.ServerConfig.pipe(
@@ -443,7 +482,7 @@ it.effect(
         ),
         Layer.provideMerge(Sqlite.layerMemory),
         Layer.provide(ServerSecretStore.layer),
-        Layer.provide(ManagedPolicy.layerTest()),
+        Layer.provideMerge(ManagedPolicy.layerTest()),
         Layer.provideMerge(ServerEnvironment.layerIdentity),
         Layer.provideMerge(Layer.succeed(ServerConfig.ServerConfig, config)),
         Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCryptoLayer.layer)),
@@ -472,8 +511,8 @@ it.effect(
         services,
         EnvironmentAuth.EnvironmentAuth,
       ).issueMcpClientSession({
-        label: "Outside read-only real",
-        access: "read-only",
+        label: "Outside real",
+        access,
         peerLink: false,
         client: { deviceType: "bot" },
       });
@@ -483,6 +522,7 @@ it.effect(
           Layer.provide(ServerSettings.layerTest()),
           Layer.provide(
             Layer.mock(ProjectService)({
+              listShells: () => Effect.succeed([]),
               getById: (projectId) =>
                 Effect.succeed(Option.fromNullishOr(registered.get(projectId))),
             }),

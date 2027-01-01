@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Real folders, Git and native publication.
 /** Sync timing by stage (1/10/50/300 incoming, 1/10/50 outgoing) vs a real bare
  * repo/applier. CI runs it in `test:performance` (Linux) and the Overleaf Windows job;
  * by hand, from `apps/server`: pnpm exec vp test bench --run --fileParallelism=false

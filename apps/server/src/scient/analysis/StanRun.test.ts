@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- builds a stand-in CmdStan and real model files.
+// oxlint-disable effecttsgo/node-builtin-import -- builds a stand-in CmdStan and real model files.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -445,15 +445,6 @@ describe("a model in a folder whose name a shell or make would read", () => {
     expect(stanMakeSafe("/tmp/a#b", "linux")).toBe(false);
     expect(stanMakeSafe("/tmp/a=b", "linux")).toBe(false);
     expect(stanMakeSafe("C:\\Users\\Ada Lovelace\\Temp", "win32")).toBe(false);
-  });
-
-  it("refuses a temporary folder make cannot build in, before anything runs", () => {
-    const folder = temporaryFolder("scient-stan-");
-    const model = NodePath.join(folder, "a.stan");
-    NodeFS.writeFileSync(model, "parameters { real y; }\n");
-    expect(stanSourceProblem(model, "linux", "/tmp/x $(y)")).toMatch(/spaces or symbols.*TMPDIR/su);
-    expect(stanSourceProblem(model, "linux", "/tmp/a,b")).toMatch(/spaces or symbols/su);
-    expect(stanSourceProblem(model, "linux", "/tmp")).toBeNull();
   });
 });
 

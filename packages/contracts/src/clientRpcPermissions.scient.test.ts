@@ -69,6 +69,7 @@ describe("Accounts client authorization", () => {
       WS_METHODS.accountsSave,
       WS_METHODS.accountsHandoffCancel,
       WS_METHODS.accountsHandoffInsertCode,
+      WS_METHODS.accountsHandoffShowCodes,
       WS_METHODS.accountsNeedsYouDismiss,
       WS_METHODS.accountsHandoffShow,
       WS_METHODS.accountsSignInLink,

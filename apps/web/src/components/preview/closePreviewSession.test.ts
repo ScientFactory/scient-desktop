@@ -1,15 +1,15 @@
-import type {
-  EnvironmentId,
-  PreviewCloseInput,
-  PreviewSessionSnapshot,
-  ScopedThreadRef,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { PreviewCloseInput, PreviewSessionSnapshot } from "@t3tools/contracts/preview";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { Atom, AsyncResult } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
+  __testing,
   applyPreviewServerSnapshot,
+  clearThreadPreviewState,
   readThreadPreviewState,
   resetPreviewStateForTests,
 } from "~/previewStateStore";
@@ -138,4 +138,44 @@ describe("closePreviewSession", () => {
       stopFollowing();
     }
   });
+
+  // SCIENT-FORK:START — a close can outlive its thread.
+  it.each([true, false])(
+    "forgets a close confirmed after its thread is deleted, native %s",
+    async (native) => {
+      if (native) setPrimaryEnvironment(threadRef.environmentId);
+      const closing: PreviewSessionSnapshot = { ...snapshot, runtime: "server" };
+      applyPreviewServerSnapshot(threadRef, closing);
+      await closePreviewSession({
+        closePreview: async () => {
+          expect(readThreadPreviewState(threadRef).closingTabIds.has(snapshot.tabId)).toBe(native);
+          clearThreadPreviewState(threadRef);
+          return AsyncResult.success(undefined);
+        },
+        snapshot: closing,
+        tabId: snapshot.tabId,
+        threadRef,
+      });
+      expect(readThreadPreviewState(threadRef)).toBe(__testing.EMPTY_THREAD_PREVIEW_STATE);
+      expect(useClosedViewStore.getState().entries).toEqual([]);
+    },
+  );
+
+  it.each([true, false])(
+    "keeps a stale snapshot from reopening a tab closed before its thread was listed, native %s",
+    async (native) => {
+      if (native) setPrimaryEnvironment(threadRef.environmentId);
+      const closing: PreviewSessionSnapshot = { ...snapshot, runtime: "server" };
+      await closePreviewSession({
+        closePreview: async () => AsyncResult.success(undefined),
+        snapshot: closing,
+        tabId: snapshot.tabId,
+        threadRef,
+      });
+      applyPreviewServerSnapshot(threadRef, closing);
+      expect(readThreadPreviewState(threadRef).sessions).toEqual({});
+      expect(useClosedViewStore.getState().entries).toHaveLength(1);
+    },
+  );
+  // SCIENT-FORK:END
 });

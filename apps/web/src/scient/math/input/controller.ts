@@ -309,13 +309,29 @@ export class MathInputController {
       : null;
   }
 
+  /**
+   * Completion and matrix edits act only on these unmodified keys; any other key acts only as a
+   * shortcut. Neither check reads the editor, which copies and scans the whole source.
+   */
+  private mayEdit(event: KeyboardEvent): boolean {
+    if (event.ctrlKey || event.metaKey || event.altKey) return false;
+    const { completion, matrixEnter } = getKeyboardPreferences().preferences;
+    return (
+      event.key === "Tab" ||
+      (event.key === " " && completion === "space-tab") ||
+      (event.key === "Enter" && matrixEnter)
+    );
+  }
+
   owns(event: KeyboardEvent): boolean {
     if (event.isComposing || event.defaultPrevented || event.getModifierState?.("AltGraph"))
       return false;
-    // Read the editor once per key: each read copies the source and peek changes nothing.
+    // Peek changes nothing; read the editor at most once per key, and only for a key that can act.
+    const sequenced = this.sequence.peek(event) !== null;
+    if (!sequenced && !this.mayEdit(event)) return false;
     const current = this.context();
     if (!current) return false;
-    if (this.sequence.peek(event)) return true;
+    if (sequenced) return true;
 
     if (
       (event.key === "Tab" || event.key === " ") &&
@@ -345,6 +361,8 @@ export class MathInputController {
   handle(event: KeyboardEvent): boolean {
     if (event.isComposing || event.defaultPrevented || event.getModifierState?.("AltGraph"))
       return false;
+    // The sequence consumes only keys peek reports; other keys act only through mayEdit.
+    if (!this.sequence.peek(event) && !this.mayEdit(event)) return false;
     // One read serves the whole key: the sequence only edits when it consumes the key.
     const current = this.context();
     if (!current) return false;

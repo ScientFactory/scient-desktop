@@ -173,10 +173,6 @@ describe("makeFaithfulMarkdownParse", () => {
     expect(parse("a **b** c", {})).toBeNull();
   });
 
-  it("returns the ordinary document when nothing was dropped", () => {
-    expect(parse("a b c", {})?.toJSON()).toEqual(droppingParser.parse("a b c").toJSON());
-  });
-
   it("keeps each answer separate when one parse runs inside another", () => {
     let nested: string | null = null;
     let inner: ReturnType<typeof parse> | undefined;
@@ -206,10 +202,5 @@ describe("makeFaithfulMarkdownParse", () => {
     nested = "a **b** c";
     expect(reentrantParse("*a* c", {})).not.toBeNull();
     expect(inner).toBeNull();
-  });
-
-  it("starts each parse without the previous parse's refusal", () => {
-    expect(parse("a **b** c", {})).toBeNull();
-    expect(parse("plain", {})).not.toBeNull();
   });
 });

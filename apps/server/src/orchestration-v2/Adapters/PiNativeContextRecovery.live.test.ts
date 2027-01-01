@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- reason not recorded before the move to Oxlint
 import * as NodeHttp from "node:http";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";

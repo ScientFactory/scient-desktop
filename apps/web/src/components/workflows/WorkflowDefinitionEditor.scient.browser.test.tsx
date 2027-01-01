@@ -1,5 +1,6 @@
-import { EnvironmentId } from "@t3tools/contracts";
-import { AsyncResult, Atom } from "effect/reactivity";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { expect, it, vi } from "vite-plus/test";
 
 import "~/index.css";
@@ -52,6 +53,7 @@ it.each([
   await using screen = await render(
     <WorkflowDefinitionEditor
       environmentId={environmentId}
+      grouped={false}
       file="example.ts"
       away={null}
       actions={actions}

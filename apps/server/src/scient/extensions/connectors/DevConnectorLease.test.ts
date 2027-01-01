@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalFetchInEffect:off -- The home route over a real loopback socket.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-fetch-in-effect -- The home route over a real loopback socket.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeHttp from "node:http";
@@ -8,8 +8,9 @@ import * as NodePath from "node:path";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import { Effect, Layer } from "effect";
-import { HttpRouter } from "effect/http";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as HttpRouter from "effect/http/HttpRouter";
 
 import * as ServerConfig from "../../../config.ts";
 import { ConnectorRuntime } from "../ExtensionsServices.ts";

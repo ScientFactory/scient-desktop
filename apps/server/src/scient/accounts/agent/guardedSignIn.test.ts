@@ -1,18 +1,16 @@
 import {
   ACCOUNT_CONNECTION_THREAD,
-  DEFAULT_BROWSER_PROFILE_ID,
   AccountId,
-  BrowserProfileId,
   AccountsError,
-  EnvironmentId,
-  PreviewAutomationTimeoutError,
-  PreviewTabId,
-  ProviderInstanceId,
-  ThreadId,
   defaultAccountControls,
   type AccountSummary,
   type AccountsSnapshot,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import { DEFAULT_BROWSER_PROFILE_ID, BrowserProfileId } from "@t3tools/contracts/browserProfile";
+import { EnvironmentId, ThreadId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { PreviewAutomationTimeoutError } from "@t3tools/contracts/previewAutomation";
+import { PreviewTabId } from "@t3tools/contracts/preview";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
@@ -24,7 +22,7 @@ import * as Path from "effect/Path";
 import { AccountAgentService, layer as agentLayer } from "./AccountAgentService.ts";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
-import { TestClock } from "effect/testing";
+import * as TestClock from "effect/testing/TestClock";
 import { expect } from "vite-plus/test";
 import { signInDetectionScript, signInStopScript } from "../signIn/detection.ts";
 import { HujiTrial, observeHujiTrial } from "../hujiDiagnostics.ts";
@@ -33,6 +31,7 @@ import { CredentialAnalytics } from "../../../telemetry/CredentialAnalytics.ts";
 import { BackgroundPolicy } from "../../../background/BackgroundPolicy.ts";
 import { PreviewAutomationBroker } from "../../../mcp/PreviewAutomationBroker.ts";
 import { AgentInvocationContext } from "../../operations/AgentInvocationContext.ts";
+import type { TaskPin } from "../AccountPersistence.ts";
 import { AccountsService } from "../AccountsService.ts";
 import { fakeAccounts, makeHarness } from "../Accounts.testkit.ts";
 import { authorizationDecision } from "../AccountDecisions.ts";
@@ -43,6 +42,7 @@ import {
   type SignInAttempt,
   type SignInCaller,
 } from "./guardedSignIn.ts";
+import { makeTestAnalytics } from "../../../../testkit/AnalyticsFixtures.ts";
 
 const scope = {
   threadId: ThreadId.make("thread-fixture"),
@@ -1021,13 +1021,15 @@ it.effect("a refused password falls back once to a copy whose password differs, 
       row(id, {
         details: { kind: "website", sites: ["example.com"], username: "Fixture-User", profileId },
       });
-    const rows = [copy("lab", "profile-lab"), copy("home", "profile-home"), copy("third", "x")];
+    const three = () => [copy("lab", "default"), copy("home", "profile-home"), copy("third", "x")];
+    const rows = three();
     const [lab, home, third] = rows.map((account) => account.accountId);
-    const { run } = world(rows, undefined, new Set(), {
+    const passwords = {
       [lab!]: "synthetic-one",
       [home!]: "synthetic-two",
       [third!]: "synthetic-three",
-    });
+    };
+    const { run } = world(rows, undefined, new Set(), passwords);
     // The page refuses every password: the lab copy, then the home copy's different one.
     expect(yield* run(rows[0]!, check)).toMatchObject({
       outcome: "password-rejected",
@@ -1035,6 +1037,23 @@ it.effect("a refused password falls back once to a copy whose password differs, 
     });
     // A second press the same day gets no second fallback, though the third copy differs too.
     expect(yield* run(rows[0]!, check)).toMatchObject({ accountId: lab });
+    // A connector's run of a pinned task has none: its pin names the one sign-in.
+    const projectId = ProjectId.make("project-hours");
+    const pin = { accountId: lab, projectId } as unknown as TaskPin;
+    for (const [scheduledTaskId, used] of [
+      ["task:hours", lab],
+      [undefined, home],
+    ] as const) {
+      const fresh = three();
+      const { run: call, service } = world(fresh, undefined, new Set(), passwords);
+      const caller = { kind: "connector", projectId, scheduledTaskId } as const;
+      const pinned = AccountsService.of({ ...service, taskPinOf: () => Effect.succeed(pin) });
+      // regression: the connector's sign-in didn't say which task it was for.
+      expect(yield* call(fresh[0]!, caller, pinned)).toMatchObject({
+        outcome: "password-rejected",
+        accountId: used,
+      });
+    }
   }),
 );
 
@@ -2474,6 +2493,57 @@ it.effect("a returned university form stays private and editable until the perso
   }),
 );
 
+it.effect("losing the page after opening a HUJI trial still allows pre-submit recovery", () =>
+  Effect.gen(function* () {
+    const row = university("lost", "https://idp.cc.huji.ac.il/entity");
+    const attempt = world([row], undefined, new Set(["evaluate"]), undefined, "incognito");
+    const failure = yield* attempt.run(row, {
+      kind: "person",
+      hujiSetup: {
+        id: "123456789",
+        updatedAt: row.updatedAt,
+        pin: "1234",
+        key: "otpauth://totp/HUJI?secret=JBSWY3DPEHPK3PXP&period=60",
+        sample: "",
+        email: "reader@mail.huji.ac.il",
+      },
+    });
+    expect(failure).toMatchObject({ outcome: "failed", hujiTrialStop: "loading" });
+    expect(attempt.operations).toContain("open");
+    expect(attempt.operations).toContain("close");
+    expect(attempt.operations).not.toContain("click");
+  }),
+);
+
+it.effect("a stalled HUJI open offers recovery before any input or dispatch", () =>
+  Effect.gen(function* () {
+    const row = university("slow", "https://idp.cc.huji.ac.il/entity");
+    const gate = { reached: yield* Deferred.make<void>(), open: yield* Deferred.make<void>() };
+    const attempt = world([row], gate, new Set(), undefined, "incognito");
+    const run = yield* attempt
+      .run(row, {
+        kind: "person",
+        hujiSetup: {
+          id: "123456789",
+          updatedAt: row.updatedAt,
+          pin: "1234",
+          key: "otpauth://totp/HUJI?secret=JBSWY3DPEHPK3PXP&period=60",
+          sample: "",
+          email: "reader@mail.huji.ac.il",
+        },
+      })
+      .pipe(Effect.flip, Effect.forkChild);
+    yield* Deferred.await(gate.reached);
+    yield* TestClock.adjust("30 seconds");
+    expect(yield* Fiber.join(run)).toMatchObject({
+      hujiTrialStop: "loading",
+      message: expect.stringContaining("No code was sent"),
+    });
+    yield* Deferred.succeed(gate.open, undefined);
+    expect(attempt.operations).not.toContain("click");
+    expect(attempt.operations).not.toContain("type");
+  }),
+);
 it.effect("guided HUJI setup only saves after its own submission succeeds", () =>
   Effect.gen(function* () {
     const origin = "https://idp.cc.huji.ac.il";
@@ -2531,7 +2601,7 @@ it.effect("guided HUJI setup only saves after its own submission succeeds", () =
       };
       const events: unknown[] = [];
       const analytics = AnalyticsService.of({
-        recordOwners: () => Effect.void,
+        ...makeTestAnalytics(),
         flush: Effect.void,
         record: (name, properties) =>
           Effect.sync(() => {
@@ -2597,6 +2667,10 @@ it.effect("guided HUJI setup only saves after its own submission succeeds", () =
           name: "feature.used",
           properties: {
             feature: "accounts.huji_trial",
+            durationMs: expect.any(Number),
+            browser: "managed",
+            purpose: expect.stringMatching(/^(first|replacement)$/),
+            reached: dispatched ? "submit" : expect.stringMatching(/^(navigation|form)$/),
             variant: "guided",
             timing: "explicit",
             interval: 60,

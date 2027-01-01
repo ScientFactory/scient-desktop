@@ -1,15 +1,12 @@
 import { msg, useMessages } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
-import {
-  AccountsError,
-  AuthSettingsWriteScope,
-  type EnvironmentId,
-  type HujiTrialStop,
-} from "@t3tools/contracts";
+import { AccountsError, type HujiTrialStop } from "@t3tools/contracts/scient/accounts";
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { AtomCommand } from "@t3tools/client-runtime/state/runtime";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { useEnvironmentQuery } from "~/state/query";
 import { useEnvironmentScope } from "~/state/session";
@@ -52,6 +49,7 @@ export function useAccountCommand<A, E, I>(
     | {
         ok: false;
         conflict?: boolean;
+        unavailable?: boolean;
         resetHujiSetup?: boolean;
         hujiTrialStop?: HujiTrialStop;
         invalidInput?: boolean;
@@ -88,6 +86,7 @@ export function useAccountCommand<A, E, I>(
         ? { hujiTrialStop: error.hujiTrialStop }
         : {}),
       resetHujiSetup: isAccountsError(error) && error.resetHujiSetup === true,
+      unavailable: isAccountsError(error) && error.reason === "unavailable",
       conflict: isAccountsError(error) && error.reason === "conflict",
     };
   };

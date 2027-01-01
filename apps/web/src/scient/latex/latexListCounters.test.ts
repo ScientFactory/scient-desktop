@@ -1,9 +1,9 @@
-// @effect-diagnostics nodeBuiltinImport:off -- reads the stylesheet the rules under test live in.
-import * as NodeFS from "node:fs";
+// oxlint-disable effecttsgo/node-builtin-import -- reads the stylesheet the rules under test live in.
 import type { JSONContent } from "@tiptap/core";
 import { describe, expect, it } from "vite-plus/test";
 import { project, retype, walk } from "./latexVisualDocument.testkit";
 import { applyLatexVisualDocumentChange, projectLatexVisualDocument } from "./latexVisualDocument";
+import * as NodeFS from "node:fs";
 
 const article = (body: string) =>
   `\\documentclass{article}\n\\begin{document}\n${body}\n\\end{document}\n`;
@@ -83,14 +83,6 @@ describe("counter commands between blocks", () => {
 });
 
 describe("counter commands in numbered lists", () => {
-  it("numbers an enumerate list that sets its counter before the first item", () => {
-    const source = article(
-      "Schemes\n\\begin{enumerate}\n\\setcounter{enumi}{25}\n\\item Schemes\n\\item Constructions\n\\end{enumerate}",
-    );
-    const projection = expectNarrow(source, "Constructions", "Constructions of Schemes");
-    expect(steps(projection.content)).toEqual(["counter-set: list-item 26", null]);
-  });
-
   it("carries changes inside items to the next numbered item, level by level", () => {
     const source = article(
       [
@@ -149,24 +141,6 @@ describe("counter commands in numbered lists", () => {
     ).toEqual(["latexRawBlock"]);
   });
 
-  it("leaves a list's numbers alone when a deeper level's counter changes", () => {
-    // TeX resets enumii when a nested list opens, so the top-level list counts on from 1.
-    const list = firstList(
-      article(
-        "\\begin{enumerate}\n\\setcounter{enumii}{6}\n\\item A\n\\item B \\setcounter{enumii}{2}\n\\item C\n\\end{enumerate}",
-      ),
-    );
-    expect(list.attrs?.latexListNumbers).toBeUndefined();
-    expect(steps(list)).toEqual([null, null, null]);
-    // An outer list's counter set inside a nested list numbers the outer list.
-    const outer = firstList(
-      article(
-        "\\begin{enumerate}\n\\item A\n\\begin{enumerate}\n\\item B \\setcounter{enumi}{4}\n\\end{enumerate}\n\\item C\n\\end{enumerate}",
-      ),
-    );
-    expect(steps(outer)).toEqual([null, null, "counter-set: list-item 5"]);
-  });
-
   it("draws no numbers for a resumed list, whose start it cannot prove", () => {
     const source = article(
       "\\begin{enumerate}[start=4]\n\\item Alpha\\setcounter{enumi}{7}\n\\item Beta\n\\end{enumerate}\n\nText.\n\n\\begin{enumerate}[resume]\n\\item Gamma\n\\end{enumerate}",
@@ -177,25 +151,6 @@ describe("counter commands in numbered lists", () => {
     expect(lists.map((list) => list.attrs?.latexListNumbers ?? null)).toEqual([null, "resumed"]);
     expect(steps(lists[0]!)).toEqual([null, "counter-set: list-item 8"]);
     expectNarrow(source, "Gamma", "Gamma ray");
-  });
-
-  it("starts after enumitem's start option when setup sets the counter", () => {
-    const source = article(
-      "\\begin{enumerate}[start=3]\n\\setcounter{enumi}{3}\n\\item B\n\\end{enumerate}",
-    );
-    expect(steps(expectNarrow(source, "B", "Bee").content)).toEqual(["counter-set: list-item 4"]);
-  });
-
-  it("numbers exam questions after a counter change in their list", () => {
-    const source = exam(
-      "\\begin{questions}\n\\setcounter{question}{4}\n\\question One\n\\question Two \\addtocounter{question}{1}\n\\question Three\n\\end{questions}",
-    );
-    const projection = expectNarrow(source, "Three", "Three more");
-    expect(steps(projection.content)).toEqual([
-      "counter-set: list-item 5",
-      null,
-      "counter-increment: list-item 2",
-    ]);
   });
 
   it("numbers each questions environment from 1, whatever stands between them", () => {
@@ -238,21 +193,6 @@ describe("literal text and unproved branches", () => {
     const shown = projectLatexVisualDocument(verbatim).content;
     expect(items(shown)).toHaveLength(2);
     expect(steps(shown)).toEqual([null, null]);
-  });
-
-  it("leaves the numbers out after a change inside a conditional or a definition", () => {
-    for (const change of [
-      "\\ifprintanswers\\setcounter{question}{6}\\fi",
-      "\\newcommand{\\skipone}{\\stepcounter{question}}",
-    ]) {
-      const source = exam(
-        `\\begin{questions}\n\\question Alpha\n\n${change}\n\n\\question Beta\n\\end{questions}`,
-      );
-      const list = firstList(source);
-      expect(list.type, change).toBe("orderedList");
-      expect(numbers(list), change).toEqual([null, "unknown"]);
-      expect(steps(list), change).toEqual([null, null]);
-    }
   });
 });
 

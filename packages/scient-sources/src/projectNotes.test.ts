@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Note tests use real project folders and a second process.
+// oxlint-disable effecttsgo/node-builtin-import -- Note tests use real project folders and a second process.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";

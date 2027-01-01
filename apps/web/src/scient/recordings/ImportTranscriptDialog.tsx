@@ -10,7 +10,7 @@ import {
   DialogPopup,
   DialogTitle,
 } from "../../components/ui/dialog";
-import { languageLabel } from "../../lib/languageLabel";
+import { speechLanguageLabel } from "@t3tools/client-runtime/speech-model-search";
 import { transcriptionCommand } from "../../rpc/transcription";
 import { RecordingSelect } from "./RecordingSelect";
 import { fileName, type Project } from "./recordingTypes";
@@ -49,13 +49,18 @@ export function ImportTranscriptDialog({
   const project = projects.find(({ id }) => id === projectId);
   const selection = media.find((item) => item.project.id === projectId && item.source === source);
   const path = copied?.projectId === projectId ? copied.path : undefined;
-  const inventory = useRecordingRead(project && selection && path ? project.id : "", (signal) =>
-    transcriptionCommand(
-      "inventory",
-      project!.workspaceRoot,
-      { language: "auto", details: true },
-      signal,
-    ),
+  const workspaceRoot = project?.workspaceRoot;
+  const inventory = useRecordingRead(
+    workspaceRoot && selection && path ? projectId : "",
+    async (signal) => {
+      if (!workspaceRoot) return;
+      return transcriptionCommand(
+        "inventory",
+        workspaceRoot,
+        { language: "auto", details: true },
+        signal,
+      );
+    },
   );
   const model = inventory.data?.local.find((item) => item.installed)?.id;
   const format = /\.docx$/i.test(file.name) ? "teams-docx" : zoomVtt ? "zoom-vtt" : undefined;
@@ -63,14 +68,18 @@ export function ImportTranscriptDialog({
     ? { file: path, ...(format ? { format } : {}) }
     : undefined;
   const check = useRecordingRead(
-    selection && subtitles && model ? JSON.stringify([source, subtitles.file, model, format]) : "",
-    (signal) =>
-      transcriptionCommand(
+    workspaceRoot && selection && subtitles && model
+      ? JSON.stringify([source, subtitles.file, model, format])
+      : "",
+    async (signal) => {
+      if (!workspaceRoot || !model || !subtitles) return;
+      return transcriptionCommand(
         "assess-subtitles",
-        project!.workspaceRoot,
-        { source, model: model!, subtitles: subtitles! },
+        workspaceRoot,
+        { source, model, subtitles },
         signal,
-      ),
+      );
+    },
   );
   const quality = check.data?.assessment.quality;
   const checking = Boolean(
@@ -184,7 +193,8 @@ export function ImportTranscriptDialog({
               <p role="status" className="text-xs text-muted-foreground">
                 {quality
                   ? [
-                      quality.subtitleLanguage && languageLabel(quality.subtitleLanguage, locale),
+                      quality.subtitleLanguage &&
+                        speechLanguageLabel(quality.subtitleLanguage, locale),
                       quality.coverage != null &&
                         gt`${{ percent: Math.round(100 * quality.coverage) }}% speech coverage`,
                       quality.wordErrorRate != null &&

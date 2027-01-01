@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off -- Owns the bounded Node worker lifecycle.
+// oxlint-disable effecttsgo/global-timers -- Owns the bounded Node worker lifecycle.
 import * as NodeWorkerThreads from "node:worker_threads";
 
 import {

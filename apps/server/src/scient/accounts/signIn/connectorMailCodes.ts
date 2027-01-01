@@ -102,14 +102,14 @@ function addressesOf(value: unknown): ReadonlyArray<string> | undefined {
 }
 
 /** The message list in a tool's answer: the answer itself, or its first list of messages. */
-function messagesIn(answer: unknown): ReadonlyArray<Row> {
-  if (Array.isArray(answer)) return answer.filter(isRow);
-  if (!isRow(answer)) return [];
+function messagesIn(answer: unknown): ReadonlyArray<unknown> | undefined {
+  if (Array.isArray(answer)) return answer;
+  if (!isRow(answer) || answer["error"]) return undefined;
   for (const key of ["messages", "value", "results", "items", "emails"]) {
     const list = answer[key];
-    if (Array.isArray(list)) return list.filter(isRow);
+    if (Array.isArray(list)) return list;
   }
-  return [];
+  return undefined;
 }
 
 /**
@@ -120,24 +120,31 @@ export function connectorMailCodes(
   answer: string,
   connectorId: string,
   look: CodeLook,
-): ReadonlyArray<CodeCandidate> {
+): ReadonlyArray<CodeCandidate> | undefined {
   const sourceId = `mailbox:${connectorId}`;
   let parsed: unknown;
   try {
     parsed = JSON.parse(answer);
   } catch {
-    return [];
+    return undefined;
   }
   const account = { sites: look.sites, username: look.username };
-  return messagesIn(parsed).flatMap((message) => {
-    const id = text(message["id"]) ?? text(message["message_id"]);
+  const messages = messagesIn(parsed);
+  if (messages === undefined) return undefined;
+  let readable = messages.length === 0;
+  const found = messages.flatMap((message) => {
+    if (!isRow(message)) return [];
+    const id = filled(message["id"]) ?? filled(message["message_id"]);
     const received = receivedMs(
       filled(message["received"]) ??
         filled(message["receivedDateTime"]) ??
         filled(message["received_at"]) ??
         filled(message["date"]),
     );
-    if (id === undefined || !Number.isFinite(received) || received <= look.sinceMs) return [];
+    const sender = filled(message["from_email"]) ?? addressOf(message["from"] ?? message["sender"]);
+    if (!sender || id === undefined || !Number.isFinite(received)) return [];
+    readable = true;
+    if (received <= look.sinceMs) return [];
     const recipients = addressesOf(message["toRecipients"] ?? message["to"]);
     const candidate = mailCandidate(
       {
@@ -146,8 +153,7 @@ export function connectorMailCodes(
         subject: text(message["subject"]),
         summary:
           text(message["preview"]) ?? text(message["bodyPreview"]) ?? text(message["snippet"]),
-        // outlook-mcp's summary; Graph's own shape and others after it.
-        sender: filled(message["from_email"]) ?? addressOf(message["from"] ?? message["sender"]),
+        sender,
         recipients: recipients === undefined ? undefined : () => recipients,
       },
       look.service,
@@ -157,4 +163,6 @@ export function connectorMailCodes(
     );
     return candidate === undefined ? [] : [candidate];
   });
+  // Nonempty replies in an unrecognized schema are failed reads, not empty mailboxes.
+  return readable ? found : undefined;
 }

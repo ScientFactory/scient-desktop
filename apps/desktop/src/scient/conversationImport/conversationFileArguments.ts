@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- OS launch arguments need explicit win32/posix semantics, also in cross-platform tests.
+// oxlint-disable effecttsgo/node-builtin-import -- OS launch arguments need explicit win32/posix semantics, also in cross-platform tests.
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 

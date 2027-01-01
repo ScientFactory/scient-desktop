@@ -16,7 +16,7 @@ import * as ManagedRuntime from "effect/ManagedRuntime";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
-import { ChildProcessSpawner } from "effect/process";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopManagedPolicy from "../app/DesktopManagedPolicy.ts";
@@ -61,6 +61,7 @@ const layerServerExposure = Layer.succeed(DesktopServerExposure.DesktopServerExp
   configureFromSettings: () => Effect.die("unexpected configureFromSettings"),
   setMode: () => Effect.die("unexpected setMode"),
   setTailscaleServeEnabled: () => Effect.die("unexpected setTailscaleServeEnabled"),
+  disableRetiredTailscaleServe: Effect.void,
   getAdvertisedEndpoints: Effect.succeed([]),
 } satisfies DesktopServerExposure.DesktopServerExposure["Service"]);
 
@@ -253,6 +254,8 @@ describe("DesktopBackendConfiguration", () => {
         assert.equal(first.cwd, environment.backendCwd);
         assert.equal(first.captureOutput, true);
         assert.equal(first.env.ELECTRON_RUN_AS_NODE, "1");
+        // SCIENT-FORK: Windows rollback is scoped to the actual desktop release.
+        assert.equal(first.env.SCIENT_DESKTOP_RELEASE_VERSION, environment.appVersion);
         assert.equal(first.env.T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING, "1");
         assert.isUndefined(first.env.T3CODE_PORT);
         assert.isUndefined(first.env.T3CODE_MODE);
@@ -283,6 +286,39 @@ describe("DesktopBackendConfiguration", () => {
         );
       }),
     ),
+  );
+
+  it.effect("resolvePrimary keeps the app's Windows health detector out of the backend", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const baseDir = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-desktop-backend-config-test-",
+      });
+      const hostEnv = { __COMPAT_LAYER: "DetectorsAppHealth" };
+
+      const config = yield* Effect.gen(function* () {
+        const configuration = yield* DesktopBackendConfiguration.DesktopBackendConfiguration;
+        return yield* configuration.resolvePrimary;
+      }).pipe(
+        Effect.provide(
+          layerBackendConfiguration().pipe(
+            Layer.provideMerge(layerServerExposure),
+            Layer.provideMerge(DesktopAppSettings.layerTest()),
+            Layer.provideMerge(DesktopWslEnvironment.layerTest()),
+            Layer.provideMerge(DesktopWslServerTree.layerTest()),
+            Layer.provideMerge(layerEnvironment(baseDir, { platform: "win32" })),
+          ),
+        ),
+        Effect.provideService(HostProcess.Environment, hostEnv),
+        Effect.provideService(HostProcess.Platform, "win32"),
+      );
+
+      const backendEnv: Record<string, string | undefined> = {
+        ...(config.extendEnv ? hostEnv : {}),
+        ...config.env,
+      };
+      assert.isUndefined(backendEnv.__COMPAT_LAYER);
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
   it.effect("resolveWsl pins a default-tracking run to the concrete default distro", () =>
@@ -407,7 +443,9 @@ describe("DesktopBackendConfiguration", () => {
             "~",
             "--exec",
             "env",
-            "PATH=/usr/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/bin:/bin",
+            "-u",
+            "SHELL",
+            "PATH=/usr/bin:/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/sbin",
             "/usr/bin/node",
             `${linuxAppRoot}/apps/server/dist/bin.mjs`,
             "--bootstrap-fd",
@@ -461,6 +499,9 @@ describe("DesktopBackendConfiguration", () => {
 
   it.effect("resolveWsl falls back to the mounted runtime when archive staging fails", () => {
     const observedNodePtyRoots: string[] = [];
+    const nodePath = "/home/test/.nvm/versions/node/v24.0.0/bin/node";
+    const resolvedPath =
+      "/home/test/.local/bin:/home/test/.nvm/versions/node/v24.0.0/bin:/usr/bin:/bin";
     return withPackagedWslHarness(
       {
         archiveHash: "b".repeat(64),
@@ -469,7 +510,11 @@ describe("DesktopBackendConfiguration", () => {
           invalidateRuntime: () => Effect.die("failed staging must not invalidate a runtime"),
           ensureNodePty: (_distro, root) => {
             observedNodePtyRoots.push(root);
-            return { ok: true, nodePath: "/usr/bin/node", resolvedPath: "/usr/bin:/bin" };
+            return {
+              ok: true,
+              nodePath,
+              resolvedPath,
+            };
           },
         }),
       },
@@ -480,9 +525,41 @@ describe("DesktopBackendConfiguration", () => {
 
           assert.deepEqual(observedNodePtyRoots, [mountedAppRoot]);
           assert.equal(config.entryPath, mountedEntryPath);
+          assert.include(
+            config.args,
+            `PATH=${resolvedPath}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/sbin`,
+          );
+          assert.include(config.args, nodePath);
           assert.include(config.args, `${mountedAppRoot}/apps/server/dist/bin.mjs`);
           assert.isUndefined(config.wslRuntimeId);
           assert.isTrue(Option.isNone(config.preflightFailure));
+        }),
+    );
+  });
+
+  it.effect("resolveWsl runs no wsl.exe once WSL is uninstalled while Desktop is open", () => {
+    const wslLaunches: Array<string> = [];
+    return withPackagedWslHarness(
+      {
+        archiveHash: "c".repeat(64),
+        wsl: () => ({
+          recheckAvailability: () => false,
+          windowsToWslPath: () => {
+            wslLaunches.push("wslpath");
+            return Option.some("/mnt/c/app");
+          },
+          getDistroIp: () => {
+            wslLaunches.push("hostname -I");
+            return Option.some("172.27.0.99");
+          },
+        }),
+      },
+      () =>
+        Effect.gen(function* () {
+          const configuration = yield* DesktopBackendConfiguration.DesktopBackendConfiguration;
+          const config = yield* configuration.resolveWsl({ port: 5000, distro: null });
+          assert.isTrue(Option.isSome(config.preflightFailure));
+          assert.deepEqual(wslLaunches, []);
         }),
     );
   });
@@ -640,7 +717,13 @@ describe("DesktopBackendConfiguration", () => {
     const runtime = ManagedRuntime.make(
       layerBackendConfiguration().pipe(
         Layer.provideMerge(layerServerExposure),
-        Layer.provideMerge(DesktopAppSettings.layerTest()),
+        Layer.provideMerge(
+          DesktopAppSettings.layerTest({
+            ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
+            wslOnly: true,
+            wslBackendEnabled: true,
+          }),
+        ),
         Layer.provideMerge(DesktopWslServerTree.layerTest()),
         Layer.provideMerge(DesktopWslEnvironment.layer),
         Layer.provideMerge(DesktopManagedPolicy.layerTest()),
@@ -666,7 +749,7 @@ describe("DesktopBackendConfiguration", () => {
       );
       // oxlint-disable-next-line t3code/no-manual-effect-runtime-in-tests -- Same reason: this is the synchronous resolution the IPC handler performs.
       const label = Effect.runSync(configuration.resolvePrimaryLabel);
-      assert.equal(typeof label, "string");
+      assert.equal(label, "Windows");
     } finally {
       await runtime.dispose();
     }

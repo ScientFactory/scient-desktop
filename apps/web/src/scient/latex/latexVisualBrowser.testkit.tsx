@@ -1,13 +1,20 @@
 import type { Editor } from "@tiptap/core";
-import { TextSelection } from "@tiptap/pm/state";
+import { EditorState, TextSelection, type Transaction } from "@tiptap/pm/state";
 import { createRef, useImperativeHandle, useState } from "react";
 import { expect, vi } from "vite-plus/test";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { render } from "../../../test/render";
+import { ReaderBarHostContext } from "../writing/readerBarHost";
 import { LatexVisualEditor } from "./LatexVisualEditor";
 import { readMountedLatexVisualTestEditor, useLatexVisualTestOwner } from "./latexVisualTestOwner";
 import { clearVisualDraft } from "./visualDrafts";
 import { clearTypingDraft } from "./visualTyping";
+
+/**
+ * For waits whose condition usually holds within a frame of the act: Visual's focus, saves and
+ * loading. The default 50 ms between checks was most of the time of a file with many mounts.
+ */
+export const SOON = { interval: 5 } as const;
 
 type VisualOptions = {
   width?: number;
@@ -16,8 +23,11 @@ type VisualOptions = {
   disabled?: boolean;
   projectIncomplete?: boolean;
   captureFinish?: boolean;
+  onOpenSourceAt?: (offset: number) => void;
   renderEmptyFirst?: boolean;
   readiness?: "waitFor" | "typing";
+  /** The reader controls stand in a header, as in the app, and the footer states the caret's place. */
+  hosted?: boolean;
 };
 
 /** A single file per mount. Read source on the fixture at assertion time to see later writes. */
@@ -33,6 +43,7 @@ export async function mountVisual(draftKey: string, initial: string, options: Vi
   const registerFinishEditing = (finish: typeof finishEditing) => {
     finishEditing = finish;
   };
+  const host = options.hosted ? { slot: document.createElement("div"), onHosted: () => {} } : null;
   function Harness() {
     const [text, setText] = useState(initial);
     const owner = useLatexVisualTestOwner(text);
@@ -41,8 +52,9 @@ export async function mountVisual(draftKey: string, initial: string, options: Vi
       setText(next);
     };
     useImperativeHandle(update, () => replaceSource);
-    return (
+    const visual = (
       <LatexVisualEditor
+        stableOpening
         draftKey={draftKey}
         fileRevision="r1"
         source={text}
@@ -54,6 +66,7 @@ export async function mountVisual(draftKey: string, initial: string, options: Vi
         {...(options.captureFinish && { registerFinishEditing })}
         onEditingChange={() => {}}
         onOpenSource={() => {}}
+        {...(options.onOpenSourceAt && { onOpenSourceAt: options.onOpenSourceAt })}
         onEdit={(request) => {
           const result = owner.edit(request);
           if (result.accepted) replaceSource(result.snapshot.source, true);
@@ -61,17 +74,22 @@ export async function mountVisual(draftKey: string, initial: string, options: Vi
         }}
       />
     );
+    return host ? <ReaderBarHostContext value={host}>{visual}</ReaderBarHostContext> : visual;
   }
 
   await using stack = new AsyncDisposableStack();
   const container = document.createElement("div");
+  container.style.cssText = "display:flex;flex-direction:column";
   const typing = options.readiness === "typing";
   if (typing) {
-    container.style.cssText = "display:flex;flex-direction:column;width:1000px;height:800px";
+    container.style.width = "1000px";
+    container.style.height = "800px";
     stack.defer(() => clearTypingDraft(draftKey));
   } else {
     clearVisualDraft(draftKey);
-    await page.viewport(...(options.viewport ?? [1400, 900]));
+    const [width, height] = options.viewport ?? [1400, 900];
+    if (window.innerWidth !== width || window.innerHeight !== height)
+      await page.viewport(width, height);
     container.style.width = `${options.width ?? 1200}px`;
     container.style.height = `${options.height ?? 900}px`;
   }
@@ -109,8 +127,12 @@ async function waitForEditor(container: HTMLElement, readiness: VisualOptions["r
     await expect
       .poll(() => {
         mounted = readMountedLatexVisualTestEditor(container);
-        return !!mounted && mounted.view.dom.dataset.latexLoading === undefined;
-      })
+        return (
+          !!mounted &&
+          !mounted.view.dom.closest("[data-latex-staging]") &&
+          mounted.view.dom.dataset.latexLoading === undefined
+        );
+      }, SOON)
       .toBe(true);
     return mounted!;
   }
@@ -123,14 +145,24 @@ async function waitForEditor(container: HTMLElement, readiness: VisualOptions["r
       const found = read();
       expect(found).toBeTruthy();
       return found!;
-    });
+    }, SOON);
   } else {
-    await expect.poll(read).toBeTruthy();
+    await expect.poll(read, SOON).toBeTruthy();
     editor = read()!;
   }
+  // Tiptap creates the editor one timer after it mounts, and Visual then places the first caret.
   await expect
-    .poll(() => editor.view.dom.hasAttribute("data-latex-loading"), { timeout: 15000 })
-    .toBe(false);
+    .poll(
+      () =>
+        editor.isInitialized &&
+        !editor.view.dom.closest("[data-latex-staging]") &&
+        !editor.view.dom.hasAttribute("data-latex-loading"),
+      {
+        ...SOON,
+        timeout: 15000,
+      },
+    )
+    .toBe(true);
   return editor;
 }
 
@@ -157,6 +189,25 @@ export const key = (name: string, code: string, keyCode: number, text?: string) 
   },
   { type: "keyUp" as const, key: name, code, windowsVirtualKeyCode: keyCode },
 ];
+
+/**
+ * Types `keys` as a quick typist would. Undo history starts a new step after a 500 ms pause, and a
+ * loaded runner can deliver one word's keys further apart than that. Every transaction made while
+ * typing carries the first key's time, so the steps follow the editor's own boundaries; the view's
+ * input handling still reads the real clock.
+ */
+export async function typeQuickly(keys: string) {
+  const create = Object.getOwnPropertyDescriptor(EditorState.prototype, "tr")!.get!;
+  let time: number | undefined;
+  using _time = vi.spyOn(EditorState.prototype, "tr", "get").mockImplementation(function (
+    this: EditorState,
+  ) {
+    const transaction: Transaction = create.call(this);
+    time ??= transaction.time;
+    return transaction.setTime(time);
+  });
+  await userEvent.keyboard(keys);
+}
 
 export function caretAfter(editor: Editor, text: string) {
   const target = position(editor, text);

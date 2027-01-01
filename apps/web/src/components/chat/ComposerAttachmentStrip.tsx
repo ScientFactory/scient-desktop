@@ -1,12 +1,13 @@
 import { recordingTime } from "../../scient/recordings/recordingPresentation";
+import { useAtomValue } from "@effect/atom-react";
 import type {
   ChatAttachment,
   ChatFileAttachment,
-  EnvironmentId,
-  ScopedThreadRef,
   SnapShotSource,
-} from "@t3tools/contracts";
-import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
+} from "@t3tools/contracts/chatAttachment";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { addedOrderIndex, formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { T, useGT, useMessages, plural, part } from "gt-react";
@@ -16,6 +17,7 @@ import {
   FileIcon,
   FolderIcon,
   ImageIcon,
+  KeyRoundIcon,
   PaperclipIcon,
   PlayIcon,
   XIcon,
@@ -46,6 +48,7 @@ import { cn } from "~/lib/utils";
 import { getRestingComposerImagePreviewCounts } from "../composerFooterLayout";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { AttachmentFilePreview } from "../files/AttachmentFilePreview";
+import { passFindToCode } from "../files/FilePreviewDialog";
 import { InlineAudioPreview } from "../files/InlineAudioPreview";
 import { AttachmentImage } from "../media/AttachmentImage";
 import { Button } from "../ui/button";
@@ -71,6 +74,8 @@ import {
 import { prepareVideoFirstFrame } from "../../lib/videoFirstFrame";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { useAssetUrlState } from "../../assets/assetUrls";
+import { COMPOSER_FILE_PREVIEW_DIALOG_ID } from "../../lib/previewFocus";
+import { primaryServerKeybindingsAtom } from "~/state/server";
 
 function ComposerAttachmentUploadProgress({
   id,
@@ -238,6 +243,15 @@ export function ComposerAttachmentMediaRow({
   const uploadsByImageId = useAttachmentUploadStore((state) => state.uploadsByImageId);
   const pendingSnapShotIdSet = new Set(pendingSnapShotIds);
   const nonPersistedImageIdSet = new Set(nonPersistedImageIds);
+  const tiles: {
+    id: string;
+    image: ComposerImageAttachment | PreparingComposerImage;
+    ready: ComposerImageAttachment | null;
+  }[] = expandedImages.map((image) => ({ id: image.id, image, ready: image }));
+  // A preparing image's tile sits where the image will join the draft, ahead of ones added later.
+  for (const image of preparingImages) {
+    tiles.splice(addedOrderIndex(tiles, image.addition), 0, { id: image.id, image, ready: null });
+  }
   return (
     <div
       className={cn(
@@ -250,10 +264,7 @@ export function ComposerAttachmentMediaRow({
     >
       {/* A preparing image renders through the same tile, keyed by the id its compressed image
           takes, so the thumbnail element survives the swap. */}
-      {[
-        ...expandedImages.map((image) => ({ image, ready: image })),
-        ...preparingImages.map((image) => ({ image, ready: null })),
-      ]
+      {tiles
         .map(({ image, ready }) => {
           const upload =
             ready && supportsAttachmentUploads ? uploadsByImageId[image.id] : undefined;
@@ -386,7 +397,7 @@ export function ComposerAttachmentMediaRow({
               )}
               <span
                 className={cn(
-                  "absolute end-1 top-1 flex",
+                  "pointer-events-none absolute end-1 top-1 flex",
                   source?.kind === "snap-shot" &&
                     "opacity-0 transition-opacity pointer-coarse:opacity-100 group-hover/attachment:opacity-100 group-focus-within/attachment:opacity-100",
                 )}
@@ -394,6 +405,7 @@ export function ComposerAttachmentMediaRow({
                 <Button
                   variant="media-close"
                   size="icon-xs"
+                  className="pointer-events-auto pointer-coarse:after:hidden"
                   onClick={() => onRemoveImage(image.id)}
                   aria-label={gt`Remove ${{ name: image.name }}`}
                 >
@@ -492,7 +504,7 @@ export function ComposerAttachmentMediaRow({
             <Button
               variant="media-close"
               size="icon-xs"
-              className="absolute end-1 top-1"
+              className="absolute end-1 top-1 pointer-coarse:after:hidden"
               onClick={() => onRemoveFile(file.id)}
               aria-label={gt`Remove ${{ name: file.name }}`}
             >
@@ -650,6 +662,7 @@ export function ComposerFilePreviewDialog({
   readonly onPreviewFileIdChange: (fileId: string | null) => void;
 }) {
   const gt = useGT();
+  const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const onClose = () => onPreviewFileIdChange(null);
   return (
     <Dialog
@@ -659,6 +672,8 @@ export function ComposerFilePreviewDialog({
       }}
     >
       <DialogPopup
+        id={COMPOSER_FILE_PREVIEW_DIALOG_ID}
+        onKeyDown={(event) => passFindToCode(event, keybindings)}
         {...composerFloatingLayerProps}
         className="h-[min(85vh,52rem)] max-w-4xl overflow-hidden"
         showCloseButton={false}
@@ -843,7 +858,7 @@ export function ComposerQueuedAttachmentRow({
             <Button
               variant="media-close"
               size="icon-xs"
-              className="absolute end-1 top-1"
+              className="absolute end-1 top-1 pointer-coarse:after:hidden"
               onClick={() => onRemove(attachment.id)}
               aria-label={gt`Remove ${{ name: attachment.name }}`}
             >
@@ -883,17 +898,18 @@ export function ComposerAttachInput({
 export function ComposerAttachButton({
   onOpenPicker,
   onPickFolder,
-  disabled,
+  onAddSecret,
 }: {
   readonly onOpenPicker: () => void;
-  readonly disabled?: boolean;
-  /** Present when a folder can be attached; the button then opens a Files / Folder menu. */
+  /** Present when a folder can be attached; the button then opens a menu. */
   readonly onPickFolder?: (() => void) | undefined;
+  /** Present when the environment can keep a key out of chat; the button then opens a menu. */
+  readonly onAddSecret?: (() => void) | undefined;
 }) {
   const gt = useGT();
   // The clip's weight sits in its upper loop; 1px down reads as centered on the row.
   const icon = <PaperclipIcon className="translate-y-px" />;
-  if (onPickFolder === undefined) {
+  if (onPickFolder === undefined && onAddSecret === undefined) {
     return (
       <SharedTooltipTrigger
         render={
@@ -903,7 +919,6 @@ export function ComposerAttachButton({
             size="icon-sm"
             onPointerDown={(event) => event.preventDefault()}
             onClick={onOpenPicker}
-            disabled={disabled}
             aria-label={gt`Attach files`}
           />
         }
@@ -917,27 +932,21 @@ export function ComposerAttachButton({
       </SharedTooltipTrigger>
     );
   }
+  const label =
+    onAddSecret === undefined
+      ? gt`Attach files or a folder`
+      : onPickFolder === undefined
+        ? gt`Attach files or a secret`
+        : gt`Attach`;
   return (
     <Menu>
       <SharedTooltipTrigger
         render={
           <MenuTrigger
-            render={
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                aria-label={gt`Attach files or a folder`}
-                disabled={disabled}
-              />
-            }
+            render={<Button type="button" variant="ghost" size="icon-sm" aria-label={label} />}
           />
         }
-        label={
-          <>
-            <T>Attach files or a folder</T>
-          </>
-        }
+        label={label}
       >
         {icon}
       </SharedTooltipTrigger>
@@ -946,10 +955,20 @@ export function ComposerAttachButton({
           <FileIcon />
           <T context="attach menu item, opens a file picker">Files…</T>
         </MenuItem>
-        <MenuItem onClick={onPickFolder}>
-          <FolderIcon />
-          <T context="attach menu item, opens a folder picker">Folder…</T>
-        </MenuItem>
+        {onPickFolder ? (
+          <MenuItem onClick={onPickFolder}>
+            <FolderIcon />
+            <T context="attach menu item, opens a folder picker">Folder…</T>
+          </MenuItem>
+        ) : null}
+        {onAddSecret ? (
+          <MenuItem onClick={onAddSecret}>
+            <KeyRoundIcon />
+            <T context="attach menu item, opens a dialog to add an API key or password to the message">
+              Secret…
+            </T>
+          </MenuItem>
+        ) : null}
       </MenuPopup>
     </Menu>
   );

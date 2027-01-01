@@ -6,19 +6,266 @@ import * as NodeHttp from "node:http";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { test } from "vitest";
+import { test, vi } from "vite-plus/test";
 import {
   browserProcessId,
+  createQualificationFeedHandler,
   devToolsActivePort,
   devToolsEndpoint,
+  formatQualificationSummaryMarkdown,
+  insertUnsavedEdit,
+  isOwnedWindowsExecutablePath,
   launchInstalled,
   linuxMainCandidates,
+  MIN_P95_SAMPLE_COUNT,
+  observeMacRecovery,
+  matchesWindowsProductVersion,
   payload,
+  prepareMacUpdateCache,
+  QUALIFICATION_SLA_TARGETS,
   qualifyTiming,
   requireGracefulQuit,
+  requireMacDeferral,
+  requireWindowsShutdown,
+  resolveWindowsActiveExecutable,
+  seedLargeSyntheticWorkspace,
+  summarizeQualificationSamples,
   timingEvents,
+  verifyCoordinatorSessionCleared,
   verifyHandoff,
+  verifyMacUpdateTransfer,
 } from "./qualify-desktop-update.mjs";
+
+test("Windows window close needs a completed shutdown from that same Quit", () => {
+  const quit = JSON.stringify({
+    name: "desktop.lifecycle.beforeQuit",
+    spanId: "quit",
+    exit: { _tag: "Success" },
+    events: [{ name: "before-quit received" }],
+  });
+  const shutdown = (parentSpanId, result) =>
+    JSON.stringify({
+      name: "desktop.lifecycle.requestShutdownAndWait",
+      parentSpanId,
+      exit: { _tag: result },
+    });
+  const complete = `${shutdown("quit", "Success")}\n${quit}\n`;
+  requireWindowsShutdown(complete);
+  NodeAssert.throws(() => requireWindowsShutdown(quit), /backend shutdown/);
+  NodeAssert.throws(() => requireWindowsShutdown(shutdown("quit", "Success")), /before-quit/);
+  for (const other of [shutdown("old", "Success"), shutdown("quit", "Failure")]) {
+    NodeAssert.throws(() => requireWindowsShutdown(`${other}\n${quit}`), /backend shutdown/);
+  }
+  NodeAssert.throws(() =>
+    requireWindowsShutdown(
+      `${complete}{"name":"desktop main process exiting before shutdown completed"}`,
+    ),
+  );
+});
+
+test("recognizes the Windows revision suffix without accepting an old or different build", () => {
+  for (const installed of ["0.0.215", "0.0.215.0", "0.0.215.0+build"]) {
+    NodeAssert.equal(matchesWindowsProductVersion(installed, "0.0.215"), true);
+  }
+  for (const installed of ["0.0.214.0", "0.0.215.1", "0.0.215.0.0", "0.0.215-beta", ""]) {
+    NodeAssert.equal(matchesWindowsProductVersion(installed, "0.0.215"), false);
+  }
+});
+
+test("holds a late journal autosave until the unsaved edit is checked, then restores timers", async () => {
+  const scheduled = [];
+  const schedule = (callback, delay, ...args) => scheduled.push({ callback, delay, args });
+  const save = () => {};
+  const render = () => {};
+  const page = {
+    evaluate: async (fn) => fn(),
+    keyboard: { insertText: async () => window.setTimeout(save, 500) },
+  };
+  vi.stubGlobal("window", { setTimeout: schedule });
+  try {
+    await insertUnsavedEdit(page, "first", async () => {
+      // restoreJournal finishes with pending changes after keyboard.insertText has resolved.
+      window.setTimeout(save, 500);
+      window.setTimeout(render, 16, "frame");
+    });
+    NodeAssert.deepEqual(scheduled, [{ callback: render, delay: 16, args: ["frame"] }]);
+    NodeAssert.equal(window.setTimeout, schedule);
+    await insertUnsavedEdit(page, "during preparation");
+    NodeAssert.equal(scheduled.length, 1);
+    NodeAssert.equal(window.setTimeout, schedule);
+    await NodeAssert.rejects(
+      insertUnsavedEdit(page, "failed", async () => {
+        throw new Error("editor disappeared");
+      }),
+      /editor disappeared/,
+    );
+    NodeAssert.equal(window.setTimeout, schedule);
+    page.keyboard.insertText = async () => window.setTimeout(save, 600);
+    await NodeAssert.rejects(insertUnsavedEdit(page, "changed debounce"), /did not arm/);
+    NodeAssert.equal(window.setTimeout, schedule);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+test("only seeds a fresh updater cache named by the signed app", () => {
+  const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "scient-update-cache-"));
+  try {
+    const executable = NodePath.join(root, "Scient.app/Contents/MacOS/Scient");
+    const resources = NodePath.resolve(executable, "../../Resources");
+    NodeFS.mkdirSync(resources, { recursive: true });
+    NodeFS.writeFileSync(
+      NodePath.join(resources, "app-update.yml"),
+      "updaterCacheDirName: scient-updater",
+    );
+    const source = { filename: NodePath.join(root, "source.zip") };
+    NodeFS.writeFileSync(source.filename, "source");
+    NodeFS.writeFileSync(source.filename + ".blockmap", "sealed map");
+    const cached = prepareMacUpdateCache(executable, source, "differential", root);
+    NodeAssert.equal(NodeFS.readFileSync(cached, "utf8"), "source");
+    NodeAssert.equal(
+      NodeFS.readFileSync(NodePath.join(root, "scient-updater/current.blockmap"), "utf8"),
+      "sealed map",
+    );
+    NodeAssert.throws(() => prepareMacUpdateCache(executable, source, "full", root), {
+      code: "EEXIST",
+    });
+    // An empty-cache upgrade gets the named cache directory and nothing to reuse.
+    const fresh = NodePath.join(root, "fresh");
+    NodeFS.mkdirSync(fresh);
+    const empty = prepareMacUpdateCache(executable, source, "full", fresh);
+    NodeAssert.deepEqual(NodeFS.readdirSync(NodePath.dirname(empty)), []);
+  } finally {
+    NodeFS.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("proves range reuse separately from a full ZIP and rejects fallback or corrupt cached output", async () => {
+  const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "scient-update-ranges-"));
+  const filename = NodePath.join(root, "target.zip");
+  const cachedZip = NodePath.join(root, "update.zip");
+  const old = Buffer.from("OLD retained OLD");
+  const bytes = Buffer.from("NEW retained NEW");
+  const target = {
+    filename,
+    file: {
+      url: "target.zip",
+      size: bytes.length,
+      sha512: NodeCrypto.createHash("sha512").update(bytes).digest("base64"),
+    },
+  };
+  NodeFS.writeFileSync(filename, bytes);
+  const requests = [];
+  const server = NodeHttp.createServer(
+    createQualificationFeedHandler(root, { value: false }, new Map(), {
+      mode: "differential",
+      target,
+      requests,
+    }),
+  );
+  try {
+    await new Promise((resolve, reject) =>
+      server.once("error", reject).listen(0, "127.0.0.1", resolve),
+    );
+    const url = `http://127.0.0.1:${server.address().port}/s3.amazonaws.com/target.zip`;
+    for (const start of [0, 13]) {
+      const response = await fetch(url, { headers: { range: `bytes=${start}-${start + 2}` } });
+      NodeAssert.equal(response.status, 206);
+      NodeAssert.equal(response.headers.get("content-range"), `bytes ${start}-${start + 2}/16`);
+      Buffer.from(await response.arrayBuffer()).copy(old, start);
+    }
+    NodeFS.writeFileSync(cachedZip, old);
+    const receipt = verifyMacUpdateTransfer("differential", target, cachedZip, requests);
+    NodeAssert.equal(receipt.bytes, 6);
+    NodeAssert.equal(receipt.requests, 2);
+    NodeFS.writeFileSync(cachedZip, "corrupt");
+    NodeAssert.throws(
+      () => verifyMacUpdateTransfer("differential", target, cachedZip, requests),
+      /exact target ZIP/,
+    );
+    const fallback = await fetch(url);
+    NodeAssert.equal(fallback.status, 200);
+    NodeFS.writeFileSync(cachedZip, Buffer.from(await fallback.arrayBuffer()));
+    NodeAssert.throws(
+      () => verifyMacUpdateTransfer("differential", target, cachedZip, requests),
+      /without a full download/,
+    );
+    NodeAssert.equal(
+      verifyMacUpdateTransfer("full", target, cachedZip, requests.slice(-1)).bytes,
+      bytes.length,
+    );
+    // One range covering the whole ZIP is a full download in disguise: nothing was reused.
+    const whole = await fetch(url, { headers: { range: "bytes=0-15" } });
+    NodeAssert.equal(whole.status, 206);
+    NodeAssert.equal(whole.headers.get("content-length"), "16");
+    NodeAssert.equal(whole.headers.get("accept-ranges"), "bytes");
+    await whole.arrayBuffer();
+    NodeAssert.throws(
+      () => verifyMacUpdateTransfer("differential", target, cachedZip, requests.slice(-1)),
+      /without a full download: 206 0-15 16B/,
+    );
+    // Recorded transfers the HTTP client cannot produce on demand. The cached ZIP is exact.
+    const sent = (status, start, end, extra) => ({
+      status,
+      start,
+      end,
+      bytes: end - start + 1,
+      startedAt: 0,
+      finishedAt: 1,
+      ...extra,
+    });
+    for (const [mode, transfers, error] of [
+      ["differential", [sent(206, 0, 2), sent(200, 13, 15)], /without a full download/],
+      ["differential", [sent(206, 0, 2, { finishedAt: null })], /incomplete/],
+      ["differential", [sent(206, 0, 2, { bytes: 2 })], /incomplete/],
+      ["full", [sent(206, 0, 7), sent(206, 8, 15)], /complete target ZIP: 206 0-7 8B, 206 8-15/],
+    ]) {
+      NodeAssert.throws(
+        () => verifyMacUpdateTransfer(mode, target, cachedZip, transfers),
+        error,
+        `${mode} ${JSON.stringify(transfers)}`,
+      );
+    }
+    // Concurrent ranges can finish out of order.
+    const overlapping = [
+      sent(206, 13, 15, { startedAt: 0, finishedAt: 5 }),
+      sent(206, 0, 2, { startedAt: 1, finishedAt: 3 }),
+    ];
+    NodeAssert.equal(
+      verifyMacUpdateTransfer("differential", target, cachedZip, overlapping).elapsedMs,
+      5,
+    );
+    const refused = requests.length;
+    for (const range of ["bytes=0-1,4-5", "bytes=0-16", "bytes=5-2"]) {
+      const invalid = await fetch(url, { headers: { range } });
+      NodeAssert.equal(invalid.status, 416, range);
+      NodeAssert.equal(invalid.headers.get("content-range"), "bytes */16");
+      await invalid.arrayBuffer();
+    }
+    for (const method of ["HEAD", "POST"]) {
+      const invalid = await fetch(url, { method });
+      NodeAssert.equal(invalid.status, 405, method);
+      NodeAssert.equal(invalid.headers.get("allow"), "GET");
+      await invalid.arrayBuffer();
+    }
+    NodeAssert.deepEqual(
+      requests.slice(refused).map((r) => r.status),
+      [416, 416, 416, 405, 405],
+    );
+    // A refused range followed by a full fallback names both in the failure.
+    NodeAssert.throws(
+      () =>
+        verifyMacUpdateTransfer("differential", target, cachedZip, [
+          requests[refused],
+          sent(200, 0, 15),
+        ]),
+      /incomplete target ZIP transfer cannot qualify: 416 - 0B, 200 0-15 16B$/,
+    );
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    NodeFS.rmSync(root, { force: true, recursive: true });
+  }
+});
 
 const sourceSha = "a".repeat(40);
 const identity = { attemptId: "attempt-1", fromVersion: "0.0.1", targetVersion: "0.0.2" };
@@ -45,6 +292,208 @@ function receipts() {
 }
 const qualify = (events) => qualifyTiming(events, "0.0.1", "0.0.2");
 const named = (events, name) => events.find((event) => event.event === name);
+
+test("only an unconfirmed native Quit with its matching unspent download can try launch recovery", () => {
+  const consent = { ...identity, event: "confirmed" };
+  const deferred = { ...identity, event: "abandoned", reason: "native-unconfirmed" };
+  const ready = { version: identity.targetVersion };
+  const check = (events, record = ready) =>
+    requireMacDeferral(events, record, identity.fromVersion, identity.targetVersion);
+  NodeAssert.equal(check([consent, deferred]), identity.attemptId);
+  for (const events of [
+    [],
+    [deferred],
+    [consent, { ...deferred, reason: "install-failed" }],
+    [consent, { ...deferred, reason: "install-cancelled" }],
+    [consent, { ...deferred, targetVersion: "0.0.3" }],
+    [consent, { ...deferred, attemptId: "another" }],
+    [consent, deferred, { ...identity, event: "native-handoff" }],
+  ])
+    NodeAssert.throws(() => check(events));
+  NodeAssert.throws(() => check([consent, deferred], { version: "0.0.3" }));
+  NodeAssert.throws(() => check([consent, deferred], { ...ready, launchAttempted: true }));
+});
+
+test("Mac recovery tracks the native PID before validating readiness and reports incomplete restarts", async () => {
+  const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "mac-recovery-"));
+  const trace = NodePath.join(root, "desktop.trace.ndjson");
+  const pids = [];
+  const observe = (rows) => {
+    const quit = { ...identity, attemptId: "quit", event: "abandoned" };
+    const events = [quit, ...rows].map((row) => ({
+      name: "restart timing",
+      attributes: { component: "desktop-restart", ...row },
+    }));
+    NodeFS.writeFileSync(trace, JSON.stringify({ events }));
+    return observeMacRecovery(
+      trace,
+      {
+        quitId: "quit",
+        from: identity.fromVersion,
+        to: identity.targetVersion,
+        onLaunch: (pid) => pids.push(pid),
+        signal: new AbortController().signal,
+      },
+      10,
+    );
+  };
+  try {
+    await NodeAssert.rejects(
+      observe([receipts()[0], { ...identity, event: "abandoned" }]),
+      /Restart attempt was abandoned/,
+    );
+    NodeAssert.deepEqual(pids, []);
+    await NodeAssert.rejects(observe(receipts().slice(0, -1)), /workspace-settled/);
+    NodeAssert.deepEqual(pids, [launch.processId]);
+    const unusable = receipts();
+    named(unusable, "workspace-ready").composerUsable = false;
+    await NodeAssert.rejects(observe(unusable), /composerUsable/);
+    NodeAssert.deepEqual(pids, [launch.processId, launch.processId]);
+    NodeAssert.deepEqual(await observe(receipts()), qualify(receipts()));
+  } finally {
+    NodeFS.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("propagates preparedForRestart and clickToAckMs and evaluates SLA median/p95/ack targets", () => {
+  const preparedEvents = receipts();
+  preparedEvents[0] = { ...preparedEvents[0], preparedForRestart: true, clickToAckMs: 14 };
+  named(preparedEvents, "workspace-ready").preparedForRestart = true;
+  named(preparedEvents, "workspace-ready").clickToAckMs = 14;
+  const timed = qualify(preparedEvents);
+  NodeAssert.equal(timed.preparedForRestart, true);
+  NodeAssert.equal(timed.clickToAckMs, 14);
+
+  // Fewer than MIN_P95_SAMPLE_COUNT samples must NOT claim p95 SLA pass.
+  const smallSummary = summarizeQualificationSamples(
+    [
+      { confirmToReadyMs: 3_200, clickToAckMs: 18, preparedForRestart: true },
+      { confirmToReadyMs: 4_100, clickToAckMs: 24, preparedForRestart: true },
+      { confirmToReadyMs: 7_800, clickToAckMs: 42, preparedForRestart: true },
+      // Cold sample mixed into input must be isolated from prepared median/p95!
+      { confirmToReadyMs: 48_000, clickToAckMs: 55, preparedForRestart: false },
+    ],
+    "mac-fast-recent",
+  );
+  NodeAssert.equal(smallSummary.prepared.count, 3);
+  NodeAssert.equal(smallSummary.cold.count, 1);
+  NodeAssert.equal(smallSummary.medianConfirmToReadyMs, 4_100);
+  NodeAssert.equal(smallSummary.p95Qualified, false);
+  NodeAssert.equal(smallSummary.p95ConfirmToReadyMs, null);
+  NodeAssert.equal(smallSummary.withinMedianTarget, true);
+  NodeAssert.equal(smallSummary.withinP95Target, false);
+  NodeAssert.equal(smallSummary.withinAckTarget, true);
+
+  // Adequate (>=20) prepared samples qualify p95 accurately.
+  const twentyPrepared = Array.from({ length: MIN_P95_SAMPLE_COUNT }, (_, idx) => ({
+    confirmToReadyMs: 2_500 + idx * 200,
+    clickToAckMs: 20 + idx,
+    preparedForRestart: true,
+  }));
+  const fullSummary = summarizeQualificationSamples(twentyPrepared, "mac-fast-recent");
+  NodeAssert.equal(fullSummary.p95Qualified, true);
+  NodeAssert.equal(fullSummary.medianConfirmToReadyMs, 4_400);
+  NodeAssert.equal(fullSummary.withinMedianTarget, true);
+  NodeAssert.equal(fullSummary.withinP95Target, true);
+  NodeAssert.equal(fullSummary.withinAckTarget, true);
+
+  const atLimit = summarizeQualificationSamples(
+    [4_999, 5_001].map((confirmToReadyMs) => ({
+      confirmToReadyMs,
+      clickToAckMs: 100,
+      preparedForRestart: true,
+    })),
+    "mac-fast-recent",
+  );
+  NodeAssert.equal(atLimit.medianConfirmToReadyMs, 5_000);
+  NodeAssert.equal(atLimit.withinMedianTarget, false);
+  NodeAssert.equal(atLimit.withinAckTarget, true);
+
+  // Missing clickToAckMs MUST fail withinAckTarget!
+  const missingAck = summarizeQualificationSamples(
+    [{ confirmToReadyMs: 4_000, preparedForRestart: true }],
+    "mac-apple-silicon",
+  );
+  NodeAssert.equal(missingAck.missingAckCount, 1);
+  NodeAssert.equal(missingAck.withinAckTarget, false);
+
+  NodeAssert.equal(QUALIFICATION_SLA_TARGETS["mac-apple-silicon"].medianMs, 10_000);
+  NodeAssert.equal(QUALIFICATION_SLA_TARGETS["win-ordinary"].medianMs, 10_000);
+
+  const failing = summarizeQualificationSamples(
+    [{ confirmToReadyMs: 35_000, clickToAckMs: 140, preparedForRestart: false }],
+    "mac-apple-silicon",
+  );
+  NodeAssert.equal(failing.withinMedianTarget, false);
+  NodeAssert.equal(failing.withinP95Target, false);
+  NodeAssert.equal(failing.withinAckTarget, false);
+
+  const markdown = formatQualificationSummaryMarkdown([
+    {
+      platform: "darwin",
+      arch: "arm64",
+      confirmToReadyMs: 4_500,
+      clickToAckMs: 25,
+      preparedForRestart: true,
+    },
+    {
+      platform: "darwin",
+      arch: "arm64",
+      confirmToReadyMs: 42_000,
+      clickToAckMs: 30,
+      preparedForRestart: false,
+    },
+  ]);
+  NodeAssert.match(markdown, /\| mac-apple-silicon \| prepared \| 1 \|/);
+  NodeAssert.match(markdown, /\| mac-apple-silicon \| cold\/fallback \| 1 \|/);
+  NodeAssert.match(markdown, /insufficient \(1\/20\)/);
+});
+
+test("seeds realistic synthetic large workspaces, resolves Windows versioned layout, and verifies cleared sessions", () => {
+  const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "scient-qualify-helpers-"));
+  try {
+    const seeded = seedLargeSyntheticWorkspace(NodePath.join(root, "proj"), {
+      fileCount: 24,
+      bytesPerFile: 8 * 1024,
+      baseDir: root,
+    });
+    NodeAssert.equal(seeded.fileCount, 24);
+    NodeAssert.ok(seeded.totalBytes > 24 * 4 * 1024);
+    NodeAssert.ok(NodeFS.existsSync(NodePath.join(root, "proj", "datasets", "raw")));
+    NodeAssert.ok(NodeFS.existsSync(NodePath.join(root, "userdata", "synthetic-attachments")));
+
+    // Windows versioned layout resolution vs flat fallback.
+    const winInstall = NodePath.join(root, "win-install");
+    const topExe = NodePath.join(winInstall, "Scient.exe");
+    const versionedExe = NodePath.join(winInstall, "releases", "app-0.6.25", "Scient.exe");
+    NodeFS.mkdirSync(NodePath.dirname(versionedExe), { recursive: true });
+    NodeFS.writeFileSync(topExe, "launcher");
+    NodeFS.writeFileSync(versionedExe, "electron");
+    NodeAssert.equal(resolveWindowsActiveExecutable(topExe).versioned, false);
+    NodeFS.writeFileSync(
+      NodePath.join(winInstall, "current.json"),
+      JSON.stringify({ schemaVersion: 1, activeVersion: "0.6.25" }),
+    );
+    const resolved = resolveWindowsActiveExecutable(topExe);
+    NodeAssert.equal(resolved.versioned, true);
+    NodeAssert.equal(resolved.activeVersion, "0.6.25");
+    NodeAssert.equal(resolved.executable, versionedExe);
+    NodeAssert.equal(isOwnedWindowsExecutablePath(versionedExe, topExe), true);
+    NodeAssert.equal(isOwnedWindowsExecutablePath(topExe, topExe), true);
+    NodeAssert.equal(
+      isOwnedWindowsExecutablePath(NodePath.join(root, "other", "Scient.exe"), topExe),
+      false,
+    );
+
+    verifyCoordinatorSessionCleared(root);
+    const runtimeDir = NodePath.join(root, "runtime");
+    NodeFS.mkdirSync(runtimeDir, { recursive: true });
+    NodeFS.writeFileSync(NodePath.join(runtimeDir, "desktop-update-session.json"), "{}\n");
+    NodeAssert.throws(() => verifyCoordinatorSessionCleared(root), /not cleared/);
+  } finally {
+    NodeFS.rmSync(root, { recursive: true, force: true });
+  }
+});
 
 test("reports preparation, shutdown and genuinely usable workspace separately", () => {
   NodeAssert.deepEqual(qualify(receipts()), {

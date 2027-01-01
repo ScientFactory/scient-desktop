@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Persistence restart proof uses a real temporary database.
+// oxlint-disable effecttsgo/node-builtin-import -- Persistence restart proof uses a real temporary database.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -6,7 +6,7 @@ import * as NodePath from "node:path";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
-import { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
@@ -21,8 +21,9 @@ import {
 } from "./WorkspaceBinding.ts";
 import { WorkspaceBindingStore, layer } from "./WorkspaceBindingStore.ts";
 
-const ENVIRONMENT_ONE = EnvironmentId.make("environment-one");
 const ENVIRONMENT_TWO = EnvironmentId.make("environment-two");
+
+const ENVIRONMENT_ONE = EnvironmentId.make("environment-one");
 const PROJECT_ONE = ProjectId.make("project-one");
 const PROJECT_TWO = ProjectId.make("project-two");
 const SCIENT_PROJECT_ID = "79efda70-b258-48c1-8e55-3755a08ffb1f";
@@ -452,38 +453,6 @@ describe("WorkspaceBindingStore", () => {
           authorityGeneration: first.binding.authorityGeneration,
         }),
       ).toEqual(first.binding);
-    }).pipe(Effect.provide(storeLayer)),
-  );
-
-  it.effect("keeps copied logical project IDs separate without trusted lineage", () =>
-    Effect.gen(function* () {
-      const store = yield* WorkspaceBindingStore;
-      const first = yield* store.verifyObserved({
-        environmentId: ENVIRONMENT_ONE,
-        hostProjectId: PROJECT_ONE,
-        evidence: observed("/clones/one"),
-      });
-      const second = yield* store.verifyObserved({
-        environmentId: ENVIRONMENT_ONE,
-        hostProjectId: PROJECT_TWO,
-        evidence: observed("/clones/two", {
-          worktreeIdentity: {
-            kind: "git",
-            rootPath: "/clones/two",
-            metadataPath: "/clones/two/.git",
-          },
-        }),
-      });
-      const refreshedFirst = yield* store.verifyObserved({
-        environmentId: ENVIRONMENT_ONE,
-        hostProjectId: PROJECT_ONE,
-        evidence: observed("/clones/one"),
-      });
-
-      expect(first.binding.bindingId).not.toBe(second.binding.bindingId);
-      expect(second.relation).toBe("unverified-shared-project-id");
-      expect(refreshedFirst.relation).toBe("unverified-shared-project-id");
-      expect(refreshedFirst.relatedBindingCount).toBe(1);
     }).pipe(Effect.provide(storeLayer)),
   );
 

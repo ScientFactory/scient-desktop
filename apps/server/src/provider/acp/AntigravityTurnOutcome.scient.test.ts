@@ -146,9 +146,40 @@ describe("watchAntigravityPromptOutcome (Scient)", () => {
           retryable: null,
         },
       );
+      const headline = field(0x0a, "Agent execution terminated due to error.");
+      // The step read can stop in a later line. Keep the complete first line and its diagnosis.
+      const firstLine = 'MCP load failed for scient: calling "initialize": server exited';
+      const invalidTail = field(0x12, firstLine + "\nX");
+      invalidTail[invalidTail.length - 1] = 0xff;
+      const expected = yield* turn(errorStep(firstLine));
+      assert.equal(expected?.toolServerOwner, "scient");
+      assert.equal(expected?.code, "mcp_load_failed");
+      assert.equal(expected?.retryable, false);
+      for (const chain of [
+        field(0x12, firstLine + "\r\n" + "private-tail".repeat(1800)),
+        invalidTail,
+      ]) {
+        assert.deepEqual(yield* turn(Buffer.concat([headline, chain])), expected);
+      }
+      // Never show an incomplete or invalid first line, or a stack in place of the chain.
+      for (const bytes of [
+        Buffer.from("private-unknown"),
+        Buffer.concat([headline, field(0x1a, "private-stack")]),
+        Buffer.concat([headline, Buffer.from([0x12, 0x80])]),
+        Buffer.concat([headline, Buffer.from([0x12, 0x02, 0xff, 0xfe])]),
+        Buffer.concat([headline, field(0x12, "private-fragment".repeat(1200))]),
+      ]) {
+        const failure = yield* turn(bytes);
+        assert.equal(failure?.code, "harness_error");
+        assert.equal(
+          failure?.message,
+          "Antigravity stopped this turn. Scient could not read the error details. Check for partial results before retrying.",
+        );
+      }
       assert.deepEqual(yield* turn(Buffer.from("Agent execution terminated due to error.")), {
         class: "provider_error",
-        message: "Antigravity stopped this turn because of an error.",
+        message:
+          "Antigravity stopped this turn. No error details were available. Check for partial results before retrying.",
         code: "harness_error",
         retryable: null,
       });

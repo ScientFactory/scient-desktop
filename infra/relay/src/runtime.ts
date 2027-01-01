@@ -1,4 +1,5 @@
 import * as Cause from "effect/Cause";
+import * as Aead from "effect/crypto/Aead";
 import * as Digest from "effect/crypto/Digest";
 import * as Mac from "effect/crypto/Mac";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -10,7 +11,6 @@ import * as Etag from "effect/http/Etag";
 import * as HttpPlatform from "effect/http/HttpPlatform";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
-import * as HttpApiScalar from "effect/http-api/HttpApiScalar";
 
 import { RelayApi } from "@t3tools/contracts/relay";
 
@@ -40,12 +40,14 @@ import * as EnvironmentLinks from "./environments/EnvironmentLinks.ts";
 import * as EnvironmentPublishSignatures from "./environments/EnvironmentPublishSignatures.ts";
 import * as HostRequests from "./environments/HostRequests.ts";
 import * as ManagedEndpointAllocations from "./environments/ManagedEndpointAllocations.ts";
+import * as ManagedEndpointConnectorTokens from "./environments/ManagedEndpointConnectorTokens.ts";
 import * as ManagedEndpointProvider from "./environments/ManagedEndpointProvider.ts";
 import * as ManagedEndpointReaper from "./environments/ManagedEndpointReaper.ts";
 import * as ManagedTunnelLimits from "./environments/ManagedTunnelLimits.ts";
 import * as HeldHooks from "./hooks/HeldHooks.ts";
 import * as HookForwarder from "./hooks/HookForwarder.ts";
 import * as RelayHttpApi from "./http/Api.ts";
+import * as DocsPage from "./http/docsPage.ts";
 import * as MobileTelemetry from "./mobileTelemetry/MobileTelemetry.ts";
 import * as Observability from "./observability.ts";
 import * as T3ChatAccounts from "./t3chat/T3ChatAccounts.ts";
@@ -60,6 +62,7 @@ import * as RelayAccountApi from "./http/AccountApi.ts";
 // SCIENT-FORK:END account-deletion
 
 export const layerWebcrypto = Layer.mergeAll(
+  Aead.layerWebCrypto,
   Digest.layerWebCrypto,
   Mac.layerWebCrypto,
   Signature.layerWebCrypto,
@@ -97,17 +100,12 @@ const layerRelayApi = Layer.mergeAll(
  * Full relay domain runtime composed from only its external boundaries
  * (`RelayDb`, `RelayConfiguration`, `IdentityProvider`, `HttpClient`,
  * `ManagedEndpointTunnelClient`, `ManagedEndpointDnsClient`, `HookInbox`,
- * `AccountEmails`, `ApnsDeliveryQueueSender`, `FcmDeliveryQueueSender`).
+ * `AccountEmails`, `ApnsDeliveryQueueSender`, `FcmDeliveryQueueSender`, `SharedCache`).
  */
 // SCIENT-FORK:START account-deletion — heads the runtime chain, which is at pipe's arity limit.
 const layerScientAccountDeletion = ScientAccountDeletion.layer.pipe(
   Layer.provideMerge(
-    Layer.mergeAll(
-      AccountRecords.layer,
-      ClerkUsers.layer,
-      LinkSupersession.layer,
-      AppleSignInRevocation.layer,
-    ),
+    Layer.mergeAll(AccountRecords.layer, ClerkUsers.layer, AppleSignInRevocation.layer),
   ),
 );
 // SCIENT-FORK:END account-deletion
@@ -119,6 +117,9 @@ export const layerRelayRuntime = layerScientAccountDeletion.pipe(
   Layer.provideMerge(
     HostRequests.layer.pipe(
       Layer.provideMerge(EnvironmentLinker.layer),
+      // SCIENT-FORK:START link-supersession
+      Layer.provideMerge(LinkSupersession.layer),
+      // SCIENT-FORK:END link-supersession
       Layer.provideMerge(
         Layer.mergeAll(HostRequests.layerStore, HostRequests.layerAccountAddresses),
       ),
@@ -154,6 +155,7 @@ export const layerRelayRuntime = layerScientAccountDeletion.pipe(
       CloudflareApiPause.layer,
       EnvironmentLinks.layer,
       ManagedEndpointAllocations.layer,
+      ManagedEndpointConnectorTokens.layer,
       ManagedTunnelLimits.layer,
     ),
   ),
@@ -183,7 +185,7 @@ export const makeRelayRoutes = <E, R>(layerApp: Layer.Layer<RelayHttpAppProvides
       HttpApiBuilder.layer(RelayApi, { openapiPath: "/openapi.json" }).pipe(
         Layer.provide(layerApp),
       ),
-      HttpApiScalar.layer(RelayApi, { path: "/docs" }),
+      DocsPage.layer,
       RelayHttpApi.layerDocsRedirectRoute,
     ).pipe(Layer.provide([Etag.layerWeak, layerHttpPlatformNotSupported, RelayHttpApi.layerCors])),
     RelayHttpApi.layerNotFoundRoute,

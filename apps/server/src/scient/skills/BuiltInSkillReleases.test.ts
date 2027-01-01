@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Test compares embedded bytes with review files.
+// oxlint-disable effecttsgo/node-builtin-import -- Test compares embedded bytes with review files.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 

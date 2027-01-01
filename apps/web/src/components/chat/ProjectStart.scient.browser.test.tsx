@@ -1,13 +1,13 @@
 import "@fontsource-variable/inter";
 import "~/index.css";
 import { createMemoryHistory } from "@tanstack/react-router";
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
-import { ProjectId, WS_METHODS } from "@t3tools/contracts";
+import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
-import { expect, it, vi, onTestFinished } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { AppRoot } from "~/AppRoot";
@@ -15,10 +15,11 @@ import { AppRoot } from "~/AppRoot";
 import "~/components/ChatView";
 import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
-import { appAtomRegistry } from "~/rpc/atomRegistry";
-import { sourceControlEnvironment } from "~/state/sourceControl";
+import { createNewThreadHandler } from "~/hooks/useHandleNewThread";
+import { scientSourcePdfSurface } from "~/scient/rightPanel/surfaces";
+import { openWholeLibrary } from "~/scient/sources/librarySourceRequest";
+import { useRightPanelStore, selectThreadRightPanelState } from "~/rightPanelStore";
 import { getRouter } from "~/router";
-import { setOverleafTokenSaved } from "~/scient/overleaf/overleafStore";
 import {
   ENVIRONMENT_ID,
   PROJECT_ID,
@@ -160,111 +161,6 @@ it.each(["General", "Study"])(
   },
 );
 
-it.each([false, true])(
-  "starts Home with the latest project selected (connected services: %s)",
-  async (connected) => {
-    await page.viewport(1190, 790);
-    onTestFinished(() => setOverleafTokenSaved(ENVIRONMENT_ID, false));
-    using _environment = installFakeEnvironment([], {
-      scientProjectsRoot: "/Users/Alex/Scient Projects",
-      settings: { offeredSourceControlProviders: { gitlab: true, bitbucket: false } },
-    });
-    __setClientSettingsForTests({
-      ...DEFAULT_CLIENT_SETTINGS,
-      onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
-    });
-    using _sources = answerRpc(WS_METHODS.serverDiscoverSourceControl, () =>
-      Effect.succeed({
-        versionControlSystems: [
-          {
-            kind: "git",
-            status: "available",
-            label: "Git",
-            implemented: true,
-            version: Option.none(),
-            detail: Option.none(),
-            installHint: "Install Git",
-          },
-        ],
-        sourceControlProviders: ["GitHub", "GitLab", "Bitbucket", "GitCafe", "Forgejo"].map(
-          (label) => ({
-            kind: label.toLowerCase(),
-            label,
-            status: "available",
-            installHint: "Install CLI",
-            version: Option.none(),
-            detail: Option.none(),
-            auth: {
-              status: connected && label === "GitHub" ? "authenticated" : "unauthenticated",
-              account: connected && label === "GitHub" ? Option.some("alex") : Option.none(),
-              host: Option.none(),
-              detail: Option.none(),
-            },
-          }),
-        ),
-      }),
-    );
-    setOverleafTokenSaved(ENVIRONMENT_ID, connected);
-    const draft = DraftId.make("ordinary-project-draft");
-    if (!connected) {
-      useComposerDraftStore
-        .getState()
-        .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draft);
-    }
-    const router = getRouter(
-      createMemoryHistory({ initialEntries: [connected ? "/" : `/draft/${draft}`] }),
-    );
-    await router.load();
-    await using _app = await render(<AppRoot router={router} />, { router: false });
-    await expect.element(page.getByText("What should we work on?", { exact: true })).toBeVisible();
-    if (!connected) {
-      await expect.element(page.getByText("Other ways to start")).not.toBeInTheDocument();
-      await page.getByRole("button", { name: "Home", exact: true }).click();
-    }
-    await expect.element(page.getByText("Other ways to start")).toBeVisible();
-    // Discovery is cached across views. Refresh after switching the fake account.
-    appAtomRegistry.refresh(
-      sourceControlEnvironment.discovery({ environmentId: ENVIRONMENT_ID, input: {} }),
-    );
-    await expectProjectAboveComposer("render");
-    const github = page.getByRole("button", { name: "GitHub", exact: true });
-    const overleaf = page.getByRole("button", { name: "Overleaf", exact: true });
-    if (connected) {
-      await expect.element(github).toBeVisible();
-      await expect.element(overleaf).toBeVisible();
-      expect(
-        github.element().compareDocumentPosition(overleaf.element()) &
-          Node.DOCUMENT_POSITION_FOLLOWING,
-      ).toBeTruthy();
-    } else {
-      await expect.element(github).not.toBeInTheDocument();
-      await expect.element(overleaf).not.toBeInTheDocument();
-    }
-    await expect
-      .element(page.getByRole("button", { name: "Import previous work" }))
-      .not.toBeInTheDocument();
-    await expect.element(page.getByRole("button", { name: "Choose a folder" })).toBeVisible();
-    await page.getByRole("button", { name: "Git URL", exact: true }).click();
-    await expect.element(page.getByPlaceholder("Enter Git clone URL")).toBeVisible();
-    await userEvent.keyboard("{Escape}");
-    await page.getByRole("button", { name: "More options", exact: true }).click();
-    await expect.element(page.getByRole("button", { name: "GitLab", exact: true })).toBeVisible();
-    await expect
-      .element(page.getByRole("button", { name: "Bitbucket", exact: true }))
-      .not.toBeInTheDocument();
-    await page.getByRole("button", { name: "Other Git services" }).click();
-    await expect.poll(() => router.state.location.pathname).toBe("/settings/source-control");
-    // The project shortcut should leave room for the provider list beneath Version Control.
-    await vi.waitFor(() => {
-      const section = document.getElementById("source-control");
-      const scroller = section?.closest("[data-settings-page-scroll]");
-      if (!section || !scroller) throw new Error("Waiting for version control settings");
-      const offset = section.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
-      expect(Math.abs(offset)).toBeLessThan(16);
-    });
-  },
-);
-
 it("returns an otherwise empty Scratch workspace to Start and imports a local ZIP", async () => {
   using _environment = installFakeEnvironment([], {
     scratchWorkspaceRoot: "/workspace/render",
@@ -311,3 +207,90 @@ it("returns an otherwise empty Scratch workspace to Start and imports a local ZI
     startingPoint: "blank",
   });
 });
+
+it.each(["legacy", "dedicated"])(
+  "keeps a chat without a project separate from a %s Library draft",
+  async (kind) => {
+    await page.viewport(1360, 850);
+    const scratchId = ProjectId.make("project-scratch");
+    const root = "/workspace/scratch";
+    using _environment = installFakeEnvironment([], {
+      extraProjects: [{ id: scratchId, title: "scratch" }],
+      scratchWorkspaceRoot: root,
+    });
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    });
+    using _scratch = answerRpc(WS_METHODS.projectsEnsureScratch, () =>
+      Effect.succeed({ projectId: scratchId }),
+    );
+    const projectDraft = DraftId.make("draft-other-project");
+    useComposerDraftStore
+      .getState()
+      .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), projectDraft);
+    const router = getRouter(createMemoryHistory({ initialEntries: [`/draft/${projectDraft}`] }));
+    await router.load();
+    await using _app = await render(<AppRoot router={router} />, { router: false });
+    const chat = page.getByTestId("sidebar-new-without-project");
+    await expect.element(chat).toBeVisible();
+    const start = createNewThreadHandler(router);
+    const library = await start(scopeProjectRef(ENVIRONMENT_ID, scratchId), {
+      collectionDraft: kind === "dedicated",
+    });
+    if (!library) throw new Error("Missing Library draft");
+    const threadRef = scopeThreadRef(ENVIRONMENT_ID, library.threadId);
+    openWholeLibrary({ threadRef, root });
+    await router.navigate({ to: "/draft/$draftId", params: { draftId: projectDraft } });
+    await expect.element(chat).toBeVisible();
+    await chat.click();
+    await vi.waitFor(() =>
+      expect(router.state.location.pathname).not.toBe(`/draft/${projectDraft}`),
+    );
+    const chatPath = router.state.location.pathname;
+    expect(chatPath).not.toBe(`/draft/${library.draftId}`);
+    await expectProjectAboveComposer("No project");
+    expect(
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, threadRef),
+    ).toMatchObject({ isOpen: true, maximized: true, activeSurfaceId: "scient:sources" });
+    const session = useComposerDraftStore
+      .getState()
+      .getDraftSession(DraftId.make(chatPath.slice("/draft/".length)));
+    if (!session) throw new Error("Missing projectless chat");
+    expect(
+      selectThreadRightPanelState(
+        useRightPanelStore.getState().byThreadKey,
+        scopeThreadRef(session.environmentId, session.threadId),
+      ).isOpen,
+    ).toBe(false);
+    const openLibrary = async () => {
+      await page.getByRole("button", { name: "Collections" }).click();
+      await page.getByRole("menuitem", { name: "Library" }).click();
+      await vi.waitFor(() =>
+        expect(router.state.location.pathname).toBe(`/draft/${library.draftId}`),
+      );
+    };
+    await openLibrary();
+    const pdf = scientSourcePdfSurface({
+      sourceId: "paper",
+      attachmentId: "attachment",
+      fileName: "paper.pdf",
+    });
+    useRightPanelStore.getState().openScient(threadRef, pdf);
+    await chat.click();
+    await vi.waitFor(() => expect(router.state.location.pathname).toBe(chatPath));
+    await expectProjectAboveComposer("No project");
+    await openLibrary();
+    expect(
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, threadRef).surfaces,
+    ).toContainEqual(pdf);
+    await router.navigate({ to: "/draft/$draftId", params: { draftId: projectDraft } });
+    await expectProjectAboveComposer("render");
+    const picker = document.querySelector<HTMLElement>("[data-draft-project-trigger]");
+    if (!picker) throw new Error("Missing project picker");
+    await userEvent.click(page.elementLocator(picker));
+    await page.getByRole("option", { name: "No project" }).click();
+    await vi.waitFor(() => expect(router.state.location.pathname).toBe(chatPath));
+    await expectProjectAboveComposer("No project");
+  },
+);

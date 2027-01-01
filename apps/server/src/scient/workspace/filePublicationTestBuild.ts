@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Builds the native helper for tests and CI, no server runtime.
+// oxlint-disable effecttsgo/node-builtin-import -- Builds the native helper for tests and CI, no server runtime.
 /**
  * Builds the file publication helper through the shipped staging script, so a test
  * helper carries the production receipt and flags. Shared by the test fixtures and

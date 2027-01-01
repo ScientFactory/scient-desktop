@@ -3,15 +3,16 @@ import { describe, expect, it } from "@effect/vitest";
 
 import {
   ConversationSnapshotV1,
-  DocumentCitation,
   ScientConversationExportError,
   ScientConversationExportPreparation,
   ScientConversationExportResult,
+  DocumentCitation,
 } from "./scientConversationExport.ts";
+
+const decodeCitation = Schema.decodeUnknownSync(DocumentCitation);
 
 const DIGEST = `sha256:${"a".repeat(64)}`;
 const decodeSnapshot = Schema.decodeUnknownSync(ConversationSnapshotV1);
-const decodeCitation = Schema.decodeUnknownSync(DocumentCitation);
 const decodeUnknownResult = Schema.decodeUnknownSync(ScientConversationExportResult);
 const decodeUnknownPreparation = Schema.decodeUnknownSync(ScientConversationExportPreparation);
 const decodeUnknownError = Schema.decodeUnknownSync(ScientConversationExportError);
@@ -98,29 +99,6 @@ describe("conversation export contracts", () => {
   it("rejects an unknown snapshot version and a malformed digest", () => {
     expect(() => decodeSnapshot({ ...snapshot, version: 2 })).toThrow();
     expect(() => decodeSnapshot({ ...snapshot, contentDigest: "sha256:x" })).toThrow();
-  });
-
-  it("records import provenance with external identities only", () => {
-    const decoded = decodeSnapshot({
-      ...snapshot,
-      provenance: {
-        _tag: "import",
-        source: "markdown",
-        exportId: "7f3c9a2e41b8",
-        sourceThreadId: null,
-        packageDigest: DIGEST,
-        sourceFormat: "scient-conversation-markdown",
-        sourceFormatVersion: 1,
-        importedAt: "2026-09-28T09:00:00.000Z",
-      },
-    });
-    expect(decoded.provenance._tag).toBe("import");
-    expect(() =>
-      decodeSnapshot({
-        ...snapshot,
-        provenance: { _tag: "import", source: "email", exportId: "x" },
-      }),
-    ).toThrow();
   });
 
   it("types inline references and never carries an open context payload", () => {

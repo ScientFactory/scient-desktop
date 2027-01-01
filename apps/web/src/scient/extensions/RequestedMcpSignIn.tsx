@@ -1,9 +1,5 @@
-import {
-  type EnvironmentId,
-  type ProviderThreadId,
-  requestedMcpSignInIsOpen,
-  type ThreadId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ProviderThreadId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { requestedMcpSignInIsOpen } from "@t3tools/contracts/threadMcpStatus";
 
 import { McpSignInAction } from "../../components/chat/McpSignInAction";
 import { useEnvironmentSubscription } from "../../state/query";

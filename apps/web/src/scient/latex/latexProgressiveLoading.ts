@@ -2,6 +2,7 @@ import type { Editor, JSONContent } from "@tiptap/core";
 import { Fragment, type Node as DocumentNode, type Schema } from "@tiptap/pm/model";
 import type { Transaction } from "@tiptap/pm/state";
 import type { Mapping } from "@tiptap/pm/transform";
+import { openingBudget } from "./latexInputTiming";
 
 /**
  * Meta on the transactions that add parsed blocks while a document opens.
@@ -24,18 +25,34 @@ const SLICE_BUDGET_MS = 8;
  * of them, so a long document loads in a few hundred slices at most, not one
  * block per frame.
  */
-const SLICE_GROWTH = 1 / 64;
+const SLICE_GROWTH = 1 / 16;
+// Avoid redispatching the accumulated document for tiny additions. Let a
+// responsive view grow faster, without doubling large or already slow slices.
+const EXTRA_SLICE_LIMIT = 48_000;
 
-const wholeDocuments = new WeakMap<JSONContent, DocumentNode>();
+// Projection JSON may outlive its editor in the reopen cache. A document
+// node points back to its schema and editor extensions, so both keys must
+// stay live independently to retain the parsed editor tree.
+const wholeDocuments = new WeakMap<Schema, WeakMap<JSONContent, DocumentNode>>();
+
+// Immutable projection blocks are sized for the opening plan, subsequent
+// slices and reopens. The size only controls scheduling, never content.
+const blockSizes = new WeakMap<JSONContent, number>();
+function sizeOf(block: JSONContent): number {
+  let size = blockSizes.get(block);
+  if (size === undefined) blockSizes.set(block, (size = JSON.stringify(block).length));
+  return size;
+}
 
 /**
  * The whole parsed document as editor nodes, built once: opening counts its
  * references from it, and loading inserts its blocks.
  */
 export function latexWholeDocument(schema: Schema, document: JSONContent): DocumentNode {
-  let whole = wholeDocuments.get(document);
-  if (!whole || whole.type.schema !== schema)
-    wholeDocuments.set(document, (whole = schema.nodeFromJSON(document)));
+  let documents = wholeDocuments.get(schema);
+  if (!documents) wholeDocuments.set(schema, (documents = new WeakMap()));
+  let whole = documents.get(document);
+  if (!whole) documents.set(document, (whole = schema.nodeFromJSON(document)));
   return whole;
 }
 
@@ -56,7 +73,7 @@ export function latexOpeningPlan(document: JSONContent, start = 0): LatexOpening
   let end = first;
   let size = 0;
   while (end < blocks.length && (end === first || size < OPENING_BUDGET)) {
-    size += JSON.stringify(blocks[end]).length;
+    size += sizeOf(blocks[end]!);
     end++;
   }
   return {
@@ -85,42 +102,54 @@ export function loadLatexVisualDocument(
   // Milliseconds per parsed JSON character, learned from each slice. A slice
   // takes as many blocks as fit the budget, and at least one.
   let costPerCharacter = 0.0005;
-  const sizes = new Map<JSONContent, number>();
-  const sizeOf = (block: JSONContent) => {
-    let size = sizes.get(block);
-    if (size === undefined) sizes.set(block, (size = JSON.stringify(block).length));
-    return size;
-  };
   let forward = true;
   let cancelled = false;
   let frame = 0;
+  let idle: number | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  const dom = editor.view.dom;
+  const budget = dom.hasAttribute("data-stable-opening") ? openingBudget() : null;
+  const listeners = new AbortController();
   const finish = (complete: boolean) => {
+    listeners.abort();
     cancelled = true;
     events.onDone(complete);
   };
   let loaded = 0;
   for (let index = plan.start; index < plan.end; index++) loaded += sizeOf(blocks[index]!);
-  const fits = (characters: number) =>
-    characters * costPerCharacter < SLICE_BUDGET_MS || characters < loaded * SLICE_GROWTH;
+  let previousMs = 0;
+  const fits = (characters: number) => {
+    const floor = loaded * SLICE_GROWTH;
+    const extra = previousMs < 32 ? Math.min(floor, Math.max(0, EXTRA_SLICE_LIMIT - floor)) : 0;
+    return characters * costPerCharacter < SLICE_BUDGET_MS || characters < floor + extra;
+  };
   const step = () => {
-    if (cancelled || editor.isDestroyed) return;
+    if (cancelled || editor.isDestroyed) {
+      listeners.abort();
+      return;
+    }
     if (editor.state.doc !== expected) {
       finish(false);
+      return;
+    }
+    const slice = budget?.next(performance.now());
+    if (slice === "yield") {
+      schedule();
       return;
     }
     if (after >= blocks.length) forward = false;
     else if (before <= 0) forward = true;
     const started = performance.now();
     let characters = 0;
+    const canGrow = (block: JSONContent) => slice !== "single" && fits(characters + sizeOf(block));
     let first = forward ? after : before;
     let last = first;
     // A block joins the slice only if the slice still fits with it.
     if (forward)
-      while (last < blocks.length && (last === first || fits(characters + sizeOf(blocks[last]!))))
+      while (last < blocks.length && (last === first || canGrow(blocks[last]!)))
         characters += sizeOf(blocks[last++]!);
     else
-      while (first > 0 && (first === last || fits(characters + sizeOf(blocks[first - 1]!))))
+      while (first > 0 && (first === last || canGrow(blocks[first - 1]!)))
         characters += sizeOf(blocks[--first]!);
     const whole = latexWholeDocument(editor.schema, plan.document);
     const nodes = Array.from({ length: last - first }, (_, index) => whole.child(first + index));
@@ -137,25 +166,44 @@ export function loadLatexVisualDocument(
     forward = !forward;
     // Includes the layout ProseMirror forces while it syncs the selection.
     const elapsed = performance.now() - started;
+    previousMs = elapsed;
     loaded += characters;
     if (characters > 0) costPerCharacter = (costPerCharacter + elapsed / characters) / 2;
     if (complete) finish(true);
     else schedule();
   };
-  // One slice per frame, after it paints: input and painting are never held.
   const schedule = () => {
     frame = requestAnimationFrame(() => {
-      timer = setTimeout(step, 0);
+      // Give visible formula replies and the first paint priority over growing
+      // the hidden document. Bound the wait even if the renderer stays busy.
+      if (typeof requestIdleCallback === "function" && dom.closest("[data-latex-staging]"))
+        idle = requestIdleCallback(step, { timeout: 32 });
+      else timer = setTimeout(step, 0);
     });
   };
   if (plan.start <= 0 && plan.end >= blocks.length) {
     queueMicrotask(() => {
       if (!cancelled) finish(true);
     });
-  } else schedule();
+  } else {
+    if (budget) {
+      const notify = (event: Event) => {
+        if (!dom.contains(event.target as Node)) budget.notify(performance.now());
+      };
+      for (const type of ["pointerdown", "keydown", "beforeinput", "compositionupdate"]) {
+        dom.ownerDocument.addEventListener(type, notify, {
+          capture: true,
+          signal: listeners.signal,
+        });
+      }
+    }
+    schedule();
+  }
   const cancel = () => {
+    listeners.abort();
     cancelled = true;
     cancelAnimationFrame(frame);
+    if (idle !== undefined) cancelIdleCallback(idle);
     clearTimeout(timer);
   };
   // Input must not wait for slices: the blocks still missing arrive in one

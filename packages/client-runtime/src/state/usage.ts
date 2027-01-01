@@ -1,13 +1,14 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   UsageProviderKind,
-  type EnvironmentId,
   type UsageModelFilter,
   type UsageSummary,
   type UsageSummaryInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/usage";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
-import type { Atom, AtomRegistry } from "effect/reactivity";
+import type * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
@@ -96,7 +97,7 @@ export async function refreshUsageLimits<A>(
     return automatic ? undefined : ((await pending.done) as A);
   }
   const refreshAfter = limitsRefreshAfter.get(environmentId) ?? 0;
-  // @effect-diagnostics-next-line globalDate:off
+  // oxlint-disable-next-line effecttsgo/global-date -- plain async function that throttles automatic refreshes against a wall-clock cooldown
   if (automatic && Date.now() < refreshAfter) return;
   // A manual refresh asks providers to read again, so it runs after an automatic one, not with it.
   const entry = {
@@ -108,7 +109,7 @@ export async function refreshUsageLimits<A>(
     return await entry.done;
   } finally {
     if (limitsRefreshes.get(environmentId) === entry) limitsRefreshes.delete(environmentId);
-    // @effect-diagnostics-next-line globalDate:off
+    // oxlint-disable-next-line effecttsgo/global-date -- plain async function that stamps the next allowed automatic refresh
     limitsRefreshAfter.set(environmentId, Date.now() + 5 * 60_000);
   }
 }

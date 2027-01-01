@@ -32,7 +32,7 @@ export interface ExchangeTimers {
 
 export const systemExchangeTimers: ExchangeTimers = {
   start: (ms, fire) => {
-    // @effect-diagnostics-next-line globalTimers:off - It aborts a native fetch outside any fiber.
+    // oxlint-disable-next-line effecttsgo/global-timers -- It aborts a native fetch outside any fiber.
     const timer = setTimeout(fire, ms);
     return () => clearTimeout(timer);
   },
@@ -52,7 +52,10 @@ export interface ExchangeDeadline {
    * The upstream body: each chunk resets the idle clock, and a cut ends it cleanly (rather than
    * with an error) so the redactor still completes the answer it can.
    */
-  readonly watch: (body: ReadableStream<Uint8Array>) => ReadableStream<Uint8Array>;
+  readonly watch: (
+    body: ReadableStream<Uint8Array>,
+    access?: AbortSignal,
+  ) => ReadableStream<Uint8Array>;
   readonly dispose: () => void;
 }
 
@@ -87,17 +90,17 @@ export const startExchangeDeadline = (options: {
 
   return {
     expired: () => expired,
-    watch: (body) => {
+    watch: (body, access) => {
       const reader = body.getReader();
       return new ReadableStream<Uint8Array>({
         async pull(controller) {
           try {
             const next = await reader.read();
-            if (next.done) return controller.close();
+            if (next.done || access?.aborted) return controller.close();
             armIdle();
             controller.enqueue(next.value);
           } catch (error) {
-            if (expired !== undefined) controller.close();
+            if (expired !== undefined || access?.aborted) controller.close();
             else controller.error(error);
           }
         },

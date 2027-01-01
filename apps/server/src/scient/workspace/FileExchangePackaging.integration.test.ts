@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Real binary, filesystem and restart/update fixtures.
+// oxlint-disable effecttsgo/node-builtin-import -- Real binary, filesystem and restart/update fixtures.
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { publicationDigest } from "@t3tools/shared/scientPublicationArtifact";
 import * as NodeCrypto from "node:crypto";
@@ -160,7 +160,7 @@ describe.skipIf(!qualified)("host-configured file publication", () => {
         let stop = false,
           reads = 0;
         const reader = (async () => {
-          // oxlint-disable-next-line no-unmodified-loop-condition -- The concurrent publisher sets stop in finally before awaiting this reader.
+          // The concurrent publisher sets stop in finally before awaiting this reader.
           while (!stop) {
             expect(["old", "new"]).toContain(await NodeFSP.readFile(target, "utf8"));
             reads++;

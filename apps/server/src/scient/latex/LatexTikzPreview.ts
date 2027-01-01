@@ -1,7 +1,10 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Preview runs have private execution identities.
+// oxlint-disable effecttsgo/node-builtin-import -- Preview runs have private execution identities.
 import * as NodeCrypto from "node:crypto";
 import { ExecutionRunId } from "@scientfactory/execution";
-import type { ScientLatexArtworkRequest, ScientLatexArtworkResult } from "@t3tools/contracts";
+import type {
+  ScientLatexArtworkRequest,
+  ScientLatexArtworkResult,
+} from "@t3tools/contracts/scientLatex";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 import * as Context from "effect/Context";

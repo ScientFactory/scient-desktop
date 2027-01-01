@@ -1,5 +1,5 @@
 import { msg, T, useGT, useMessages, Var } from "gt-react";
-import type { BrowserImportSource } from "@t3tools/contracts";
+import type { BrowserImportSource } from "@t3tools/contracts/browserImport";
 import { CheckIcon, CopyIcon } from "lucide-react";
 
 import { usePermissionStatus } from "~/components/permissions/usePermissionStatus";

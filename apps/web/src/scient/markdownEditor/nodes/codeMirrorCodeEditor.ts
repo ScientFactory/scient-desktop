@@ -7,7 +7,13 @@ import {
   type LanguageSupport,
 } from "@codemirror/language";
 import { languages } from "@codemirror/language-data";
-import { Annotation, Compartment, EditorState, Transaction } from "@codemirror/state";
+import {
+  Annotation,
+  Compartment,
+  EditorSelection,
+  EditorState,
+  Transaction,
+} from "@codemirror/state";
 import {
   drawSelection,
   EditorView,
@@ -18,6 +24,9 @@ import {
 import { highlightCode, tags } from "@lezer/highlight";
 import pierreDark from "@pierre/theme/pierre-dark";
 import pierreLight from "@pierre/theme/pierre-light";
+import { sourceStringChange } from "@scientfactory/scient-document";
+
+import { fieldText, mapFieldSelection } from "../prosemirror/nestedFieldSource";
 
 const externalCodeAnnotation = Annotation.define<boolean>();
 
@@ -219,6 +228,14 @@ export interface ScientNestedCodeEditor {
   readonly focusAt: (position: number | "start" | "end") => void;
   /** Whether the caret sits on the first or last visual line. */
   readonly caretAtEdge: (edge: "start" | "end") => boolean;
+  /** The code shown and its main selection; `anchor` after `head` is a backward selection. */
+  readonly selection: () => {
+    readonly code: string;
+    readonly anchor: number;
+    readonly head: number;
+  };
+  /** Sets the main selection without focusing, clamped to the code. */
+  readonly select: (anchor: number, head: number) => void;
   readonly refreshAppearance: (appearance?: "light" | "dark") => void;
   readonly replaceExternalCode: (code: string, language?: string) => void;
   readonly setEditable: (editable: boolean) => void;
@@ -376,6 +393,15 @@ export function createScientNestedCodeEditor(input: {
       view.dispatch({ selection: { anchor } });
       view.focus();
     },
+    selection: () => {
+      const { main } = view.state.selection;
+      return { code: view.state.doc.toString(), anchor: main.anchor, head: main.head };
+    },
+    select: (anchor, head) => {
+      const { length } = view.state.doc;
+      const clamp = (position: number) => Math.max(0, Math.min(position, length));
+      view.dispatch({ selection: { anchor: clamp(anchor), head: clamp(head) } });
+    },
     caretAtEdge: (edge) => {
       const { main } = view.state.selection;
       if (!main.empty) return false;
@@ -395,19 +421,21 @@ export function createScientNestedCodeEditor(input: {
     replaceExternalCode: (code, nextLanguage = language) => {
       configureLanguage(nextLanguage);
       const before = view.state.doc.toString();
-      if (code === before) return;
+      const after = fieldText(code);
+      if (after === before) return;
       // Preserve the nested selection outside the changed range on outer undo,
       // redo and external updates instead of replacing its entire document.
-      let from = 0;
-      while (from < before.length && from < code.length && before[from] === code[from]) from++;
-      let to = before.length;
-      let end = code.length;
-      while (to > from && end > from && before[to - 1] === code[end - 1]) {
-        to--;
-        end--;
-      }
+      const { start, end, afterEnd } = sourceStringChange(before, after);
+      const { ranges, mainIndex } = view.state.selection;
       view.dispatch({
-        changes: { from, to, insert: code.slice(from, end) },
+        changes: { from: start, to: end, insert: after.slice(start, afterEnd) },
+        selection: EditorSelection.create(
+          ranges.map((range) => {
+            const { anchor, head } = mapFieldSelection(before, after, range);
+            return EditorSelection.range(anchor, head);
+          }),
+          mainIndex,
+        ),
         annotations: [externalCodeAnnotation.of(true), Transaction.addToHistory.of(false)],
       });
     },

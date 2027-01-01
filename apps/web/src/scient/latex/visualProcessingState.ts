@@ -40,8 +40,9 @@ export function createVisualProcessingState(maxEntries = 4, maxBytes = 8 * 1024 
   // Measure each immutable node once but charge every occurrence, exactly
   // as in the full projection JSON. Stop as soon as it cannot fit.
   const lengths = new WeakMap<JSONContent, number>();
-  function sizeOf({ content, blocks, ...rest }: LatexVisualDocument) {
-    const remaining = maxBytes / 2 - rest.source.length;
+  function measure({ content, blocks, ...rest }: LatexVisualDocument, limit: number) {
+    const remaining = limit / 2 - rest.source.length;
+    if (remaining < 0) return Infinity;
     let extra = 0;
     function placeholder(node: JSONContent) {
       if (extra <= remaining) {
@@ -59,10 +60,20 @@ export function createVisualProcessingState(maxEntries = 4, maxBytes = 8 * 1024 
     if (extra > remaining) return Infinity;
     return 2 * (JSON.stringify(metadata).length + extra);
   }
+  function sizeOf(projection: LatexVisualDocument, limit = Infinity) {
+    try {
+      return measure(projection, limit);
+    } catch {
+      // Structured cloning can deliver data that JSON cannot measure.
+      // Skip both caches and still return the completed projection.
+      return Infinity;
+    }
+  }
   return {
-    retain(id: number, projection: LatexVisualDocument) {
-      const bytes = sizeOf(projection);
-      if (bytes > maxBytes || maxEntries <= 0) return false;
+    sizeOf,
+    has: (id: number) => bases.get(String(id)) !== null,
+    retain(id: number, projection: LatexVisualDocument, bytes = sizeOf(projection, maxBytes)) {
+      if (!Number.isFinite(bytes) || bytes < 0 || bytes > maxBytes || maxEntries <= 0) return false;
       // Job ids are unique for the worker's lifetime.
       bases.set(String(id), projection, bytes);
       return true;

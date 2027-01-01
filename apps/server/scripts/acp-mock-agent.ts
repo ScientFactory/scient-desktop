@@ -1,8 +1,9 @@
 #!/usr/bin/env node
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 
+import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Deferred from "effect/Deferred";
@@ -75,6 +76,8 @@ const hangPromptForever = process.env.T3_ACP_HANG_PROMPT_FOREVER === "1";
 const agentVersion = process.env.T3_ACP_AGENT_VERSION ?? "0.0.0";
 const geminiApiKey = process.env.GEMINI_API_KEY;
 const idleError = process.env.T3_ACP_IDLE_ERROR;
+// SCIENT-FORK: distinguish CLI handshakes from the paired server.
+const antigravityAgentName = process.env.T3_ACP_AGENT_NAME ?? "antigravity-acp";
 const antigravityAgentVersion = process.env.T3_ACP_AGENT_VERSION ?? "mock";
 const tokenLimit = process.env.T3_ACP_TOKEN_LIMIT === "1";
 const tokenLimitFirst = process.env.T3_ACP_TOKEN_LIMIT_FIRST === "1";
@@ -603,6 +606,10 @@ function modelState(): AcpCompat.SessionModelState {
 }
 
 const program = Effect.gen(function* () {
+  // While the load reply is delayed, send one more replay update this often, like a long history.
+  const loadReplayIntervalMs = yield* Config.Number("T3_ACP_LOAD_REPLAY_INTERVAL_MS").pipe(
+    Config.withDefault(0),
+  );
   const agent = yield* EffectAcpAgent.AcpAgent;
   const nativeCancelRequested = yield* Deferred.make<void>();
   const nativeCancelRelease = yield* Deferred.make<void>();
@@ -663,12 +670,23 @@ const program = Effect.gen(function* () {
       if (antigravityProfile) {
         return {
           protocolVersion: 2,
-          info: { name: "antigravity-acp", version: antigravityAgentVersion },
+          // SCIENT-FORK:START — the CLI and the paired ACP server identify differently.
+          info: {
+            name: antigravityAgentName,
+            version: antigravityAgentVersion,
+          },
+          // SCIENT-FORK:END
           capabilities: {
             session: { prompt: { image: {}, embeddedContext: {} } },
           },
           authMethods: [
-            { type: "agent" as const, methodId: "oauth-personal", name: "Sign in with Google" },
+            // SCIENT-FORK:START — allow an agent without personal Google sign-in.
+            {
+              type: "agent" as const,
+              methodId: advertisedAuthMethodId ?? "oauth-personal",
+              name: "Sign in with Google",
+            },
+            // SCIENT-FORK:END
           ],
         };
       }
@@ -917,7 +935,22 @@ const program = Effect.gen(function* () {
         return yield* Effect.never;
       }
       if (Number.isFinite(loadReplyDelayMs) && loadReplyDelayMs > 0) {
-        yield* Effect.sleep(`${loadReplyDelayMs} millis`);
+        if (loadReplayIntervalMs > 0) {
+          for (let sent = 0; sent * loadReplayIntervalMs < loadReplyDelayMs; sent++) {
+            yield* Effect.sleep(`${loadReplayIntervalMs} millis`);
+            writeJsonRpcNotification("session/update", {
+              _meta: { isReplay: true },
+              sessionId: requestedSessionId,
+              update: {
+                sessionUpdate: "agent_message_chunk",
+                messageId: `mock-replay-${sent}`,
+                content: { type: "text", text: "replayed history" },
+              },
+            });
+          }
+        } else {
+          yield* Effect.sleep(`${loadReplyDelayMs} millis`);
+        }
       }
       sessionsLoading.delete(requestedSessionId);
       return loadOmitsConfigOptions ? {} : { configOptions: configOptions() };

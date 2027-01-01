@@ -2,7 +2,7 @@
 // Revokes a deleting account's Sign in with Apple tokens (App Store guideline 5.1.1(v), Apple
 // TN3194). Clerk signs iPhone users in with Apple's identity token alone and keeps no Apple refresh
 // token, so the phone gets a fresh authorization code; this redeems it and revokes the result.
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Effect's Crypto has no createPrivateKey.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's Crypto has no createPrivateKey.
 import * as NodeCrypto from "node:crypto";
 
 import { p256 } from "@noble/curves/nist";

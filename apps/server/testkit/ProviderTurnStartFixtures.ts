@@ -1,4 +1,7 @@
-import { SourceControlProviderError, SourceControlProviderKind } from "@t3tools/contracts";
+import {
+  SourceControlProviderError,
+  SourceControlProviderKind,
+} from "@t3tools/contracts/sourceControl";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as ServerConfig from "../src/config.ts";
@@ -38,6 +41,7 @@ export const layer = Layer.mergeAll(
   layerNoTaskFolders,
   Layer.mock(ProjectCloneTracker.ProjectCloneTracker)({ get: () => Effect.succeed(null) }),
   Layer.mock(GitWorkflow.GitWorkflowService)({
+    repositoryRoot: () => Effect.succeed(null),
     pruneWorktrees: () => Effect.void,
     createWorktree: () => Effect.succeed({} as never),
   }),
@@ -68,7 +72,7 @@ export const layerRealGit = GitWorkflow.layer.pipe(
       Layer.mock(ProjectSetupScriptRunner.ProjectSetupScriptRunner)({}),
       Layer.mock(ProjectionStore.ProjectionStoreV2)({}),
       Layer.mock(ProjectStore.ProjectStoreV2)({}),
-      Layer.mock(PullRequestService.PullRequestService)({}),
+      Layer.mock(PullRequestService.PullRequestService)({ pollsChecks: () => false }),
       ServerSettings.layerTest(),
     ),
   ),

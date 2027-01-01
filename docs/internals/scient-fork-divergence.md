@@ -338,6 +338,17 @@ The scope ends before native offering. Adopted provider work already runs and re
 native control. Upstream's effect ordering and transactional cancellation remain the
 shared machinery; do not add an interrupt lane or cancel native receipt ingestion.
 
+When Stop arrives before the first provider receipt, `PendingStartInterrupt.ts`
+plans the interrupt for the exact attempt. `RunExecutionService.ts` registers
+the immediate response under the command lock before publishing the receipt.
+The durable worker owns retries for that Stop. A late turn whose run already
+settled still uses T3's local retry. A confirmed interruption can resolve a
+failed ownership read, but cannot replace a native terminal result.
+
+`TerminalQueueHold.ts` decides which unattended messages a user Stop still
+holds. When a queued retry reuses a run ID, it supplies the event that retires
+the old Stop. The orchestrator commits that event with the new attempt.
+
 The web acknowledgement is owned by `scient/chat/useStopGeneration.ts` and
 `StopGenerationAcknowledgement.tsx`. It follows
 the captured environment/thread/run/attempt and the durable interrupt request,

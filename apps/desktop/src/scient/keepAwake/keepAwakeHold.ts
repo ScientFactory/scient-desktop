@@ -1,4 +1,5 @@
-import type { KeepAwakeWork, ThreadId } from "@t3tools/contracts";
+import type { KeepAwakeWork } from "@t3tools/contracts/scientKeepAwake";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 
 /**
  * Asleep is only a click away once the request ends, so a thread that starts again a moment later,

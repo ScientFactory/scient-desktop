@@ -20,6 +20,7 @@ const signingSecret = `whsec_${Base64.encode(signingKey)}`;
 const config = {
   clerkWebhookSigningSecret: Redacted.make(signingSecret),
   managedEndpointNamespace: "dev",
+  managedEndpointConnectorTokenKey: Redacted.make("unused"),
 } as unknown as RelayConfiguration.RelayConfiguration["Service"];
 
 const layerAccountDeletionTest = (

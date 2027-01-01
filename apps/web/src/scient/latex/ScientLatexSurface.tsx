@@ -1,3 +1,6 @@
+import { shortcutLetter } from "../keyboard/keys";
+import { afterEditorPaint } from "./afterEditorPaint";
+import { SourceSessionHistory } from "./sourceSessionHistory";
 import { LatexResultFileDigests } from "./latexResultFileDigests";
 import { m } from "~/scient/bidi/englishInterfaceMessages";
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
@@ -8,6 +11,7 @@ import {
   scientAnalyticsProductContext,
   useScientAnalyticsView,
 } from "~/scient/analytics/client";
+import type { LatexSourceOwner } from "./latexVisualSelection";
 import type { LatexVisualOpenResult } from "./LatexVisualEditor";
 import type { FilePostRender } from "~/scient/fileSurfaces/StaticTextFileSurface";
 import { SourceCitationActions } from "~/scient/fileSurfaces/SourceCitationActions";
@@ -18,21 +22,33 @@ import {
   LogicalDocumentKey,
   type DocumentBindingChange,
 } from "@scientfactory/document-artifacts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type {
+  ScientLatexBuildSnapshot,
+  ScientLatexDiagnostic,
+  ScientLatexSyncUnavailableReason,
+} from "@t3tools/contracts/scientLatex";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { FileCitation } from "@t3tools/contracts/fileCitations";
 import {
-  type EnvironmentId,
-  type ScientLatexBuildSnapshot,
-  type ScientLatexDiagnostic,
-  type ScientLatexSyncUnavailableReason,
-  type ScopedThreadRef,
-  type FileCitation,
-} from "@t3tools/contracts";
-import { CircleAlert, Ellipsis, LoaderCircle, RotateCw, TriangleAlert, X } from "lucide-react";
+  CircleAlert,
+  Ellipsis,
+  FileSymlink,
+  LoaderCircle,
+  RotateCw,
+  TriangleAlert,
+  X,
+} from "lucide-react";
+import { Spinner } from "~/components/ui/spinner";
 import * as Schema from "effect/Schema";
 import * as Option from "effect/Option";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import {
+  createContext,
   lazy,
   memo,
+  useContext,
   Suspense,
   useEffect,
   useEffectEvent,
@@ -45,7 +61,7 @@ import {
   type Ref,
 } from "react";
 
-import { MarkdownSourceSurface } from "~/components/files/FilePreviewPanel";
+import { type FileEditor, MarkdownSourceSurface } from "~/components/files/FilePreviewPanel";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import type { MarkdownCiteHandler } from "~/scient/markdownEditor/markdownCitation";
 import { LatexVisualSourcePane, type LatexVisualSourceReveal } from "./LatexVisualSourcePane";
@@ -97,11 +113,10 @@ import {
   type LatexVisualEditRequest,
 } from "./latexSourceEditPlan";
 import { ReaderBarHostContext, type ReaderBarHost } from "../writing/readerBarHost";
-const LatexProjectVisualEditor = lazy(() =>
-  import("./LatexProjectVisualEditor").then((module) => ({
-    default: module.LatexProjectVisualEditor,
-  })),
-);
+import { useReviewEditor } from "../fileSurfaces/useReviewEditor";
+import { focusSourceCaret } from "../fileSurfaces/scientFileEditorBindings";
+import { loadProjectVisual } from "../fileSurfaces/latexSurfaceImports";
+import { initialPreviewMode, initialSplitPreview } from "./latexPreviewMode";
 import { LatexToolchainSetupCard } from "./LatexToolchainSetupCard";
 import { isActiveLatexInstall } from "./latexToolchainSetupModel";
 import {
@@ -131,15 +146,14 @@ import {
   LATEX_SPLIT_PREVIEWS,
   LATEX_SPLIT_KEYBOARD_STEP,
   LATEX_SPLIT_RATIO_STORAGE_KEY,
-  LATEX_TOOLCHAIN_MISSING_HINT,
   MIN_LATEX_SPLIT_FRACTION,
   formatLatexDiagnosticLocation,
   latexCompiledFromPath,
   latexDiagnosticRows,
+  latexHeaderMessages,
   latexStatusStripModel,
-  normalizeLatexPreviewMode,
-  normalizeLatexSplitPreview,
   normalizeLatexSplitFraction,
+  type LatexHeaderMessages,
   type LatexViewerState,
   type ScientLatexPreviewMode,
   type ScientLatexSplitPreview,
@@ -169,6 +183,14 @@ import {
 
 import "./scient-latex.css";
 
+export interface LatexFileProtection {
+  readonly key: string;
+  readonly label: string;
+  readonly detail: string;
+  /** Writing on its way to the file: shown without a warning. */
+  readonly quiet: boolean;
+}
+
 type LatexPdfDescriptor = ScientLatexBuildSnapshot["descriptor"];
 
 /** What the file header's rename needs to know about a LaTeX file. */
@@ -185,6 +207,8 @@ export interface LatexRenameContext {
 }
 
 interface ScientLatexSurfaceProps {
+  /** The panel also offers earlier copies, outside this surface. */
+  readonly focusReviewCaret?: Ref<() => boolean>;
   /** Receives the exports the file header's download button offers. */
   readonly onDownloadActions: (actions: DocumentDownloadActions | null) => void;
   /**
@@ -192,6 +216,7 @@ interface ScientLatexSurfaceProps {
    * and whether unsaved Visual work makes renaming wait.
    */
   readonly onRenameContext: (context: LatexRenameContext | null) => void;
+  readonly onFileProtection?: (value: LatexFileProtection | null) => void;
   /** A row shown above the editor, such as a new document's template choice. */
   readonly startBar: ReactNode;
   /** Menu items for the document as a template, shown with Export. */
@@ -236,12 +261,22 @@ interface ScientLatexSurfaceProps {
 const noSubscription = () => () => {};
 const ignoreVisualEditing = () => {};
 
+// The undo receipt belongs to one persistence lease.
+function createSourceSession(persistence: MarkdownPersistenceLease | null) {
+  return {
+    persistence,
+    sourceSession: persistence ? new SourceSessionHistory(persistence) : undefined,
+    visualPersistence: persistence ? [persistence] : [],
+  };
+}
+
 const NO_DIAGNOSTICS: ReadonlyArray<ScientLatexDiagnostic> = [];
 const EMPTY_BINDING_CHANGES_ATOM = Atom.make(
   AsyncResult.initial<DocumentBindingChange, never>(false),
 ).pipe(Atom.withLabel("scient-latex-binding-changes:empty"));
 
 interface LatexSyncNotice {
+  readonly reviewAgain?: boolean;
   readonly label: string;
   readonly message: string;
 }
@@ -325,6 +360,20 @@ const LATEX_EDITOR_UNSAFE_CSS = `
   }
 `;
 
+const LatexProjectVisualEditor = memo(lazy(loadProjectVisual));
+
+// The reader slot and its keyboard owner change only when the pane moves.
+// Keep those separate from the changing build and draft controls. Context
+// updates then reach the controls inside the portal without rendering the
+// project, its file sessions and the entire editor for a status change.
+const VisualBarContent = createContext<ReaderBarHost | null>(null);
+function VisualBarItem({
+  name,
+}: {
+  name: "leading" | "trailing" | "moreActions" | "documentActions";
+}) {
+  return useContext(VisualBarContent)?.[name] ?? null;
+}
 const ScientPdfReader = lazy(() =>
   import("~/scient/pdf/ScientPdfReader").then((module) => ({
     default: module.ScientPdfReader,
@@ -346,29 +395,6 @@ function useLatexBindingChange(
           },
         });
   return Option.getOrNull(AsyncResult.value(useAtomValue(atom)));
-}
-
-function initialPreviewMode(): ScientLatexPreviewMode {
-  try {
-    return normalizeLatexPreviewMode(
-      getLocalStorageItem(LATEX_PREVIEW_MODE_STORAGE_KEY, Schema.String),
-    );
-  } catch (error) {
-    console.error(error);
-    return normalizeLatexPreviewMode(null);
-  }
-}
-
-function initialSplitPreview(): ScientLatexSplitPreview {
-  try {
-    const stored = getLocalStorageItem(LATEX_SPLIT_PREVIEW_STORAGE_KEY, Schema.String);
-    if (stored !== null) return normalizeLatexSplitPreview(stored);
-    const previousView = getLocalStorageItem(LATEX_PREVIEW_MODE_STORAGE_KEY, Schema.String);
-    return previousView === "visual" ? "visual" : "pdf";
-  } catch (error) {
-    console.error(error);
-    return "pdf";
-  }
 }
 
 function initialSplitFraction(): number {
@@ -400,19 +426,19 @@ function LatexPendingViewer(props: { readonly label: string }) {
 }
 
 const VIEW_SWITCH = ".scient-latex-modes:not(.scient-latex-split-modes)";
-/** What the header row gives up, in order, when it runs out of room. */
+/** What the header row gives up, in order, when it runs out of room; past them it wraps. */
 const HEADER_FIT_STEPS = [
+  "messages",
+  "status",
   "zoom",
   "page",
   "sidebar",
-  "status",
   "search-short",
   "split",
   "search-icon",
   "separators",
   "percent",
   "page-number",
-  "wrap",
 ] as const;
 const SPLIT_SWITCH = ".scient-latex-split-modes";
 
@@ -663,17 +689,159 @@ function VisualOpeningAnalytics({
   return null;
 }
 
+// The file panel creates fresh template elements on every header update.
+// Route them directly to their slots, including menus inside the portal.
+type TemplateSlots = Pick<ScientLatexSurfaceProps, "startBar" | "templateActions">;
+const TemplateContent = createContext<TemplateSlots | null>(null);
+function TemplateItem({ name }: { name: keyof TemplateSlots }) {
+  return useContext(TemplateContent)?.[name] ?? null;
+}
+
+// Only the header, build policy and draft-sensitive controls need the
+// painted status. Command guards continue to read the synchronous ref.
+const VisualDraft = createContext(false);
+
+function LatexFileStatus({
+  autoBuild,
+  downloads,
+  rename,
+  renameReadyRef,
+  buildBusy,
+  visualDraftKey,
+  issue,
+  pending,
+  onFileProtection,
+  onDownloadActions,
+  onRenameContext,
+}: {
+  autoBuild: Parameters<typeof useLatexAutoBuild>[0];
+  downloads: DocumentDownloadActions;
+  rename: LatexRenameContext;
+  renameReadyRef: { current: boolean };
+  buildBusy: boolean;
+  visualDraftKey: string;
+  issue: "partial" | "memory" | "conflict" | "recovery" | "failure" | null;
+  pending: boolean;
+  onFileProtection: ScientLatexSurfaceProps["onFileProtection"];
+  onDownloadActions: ScientLatexSurfaceProps["onDownloadActions"];
+  onRenameContext: ScientLatexSurfaceProps["onRenameContext"];
+}) {
+  const gt = useGT();
+  const draft = useContext(VisualDraft);
+  useLatexAutoBuild({ ...autoBuild, blocked: draft || autoBuild.blocked });
+  const pdfExportDisabled = draft || downloads.pdfDisabled;
+  const wordExportDisabled = draft || downloads.wordDisabled;
+  const { pdf: exportPdf, word: exportWord, pdfUnavailableReason } = downloads;
+  // The file header's download button offers the same exports.
+  const downloadActions = useRef({ pdf: exportPdf, word: exportWord });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps a ref mirroring the export actions for the parent callback to invoke
+  useLayoutEffect(() => {
+    downloadActions.current = { pdf: exportPdf, word: exportWord };
+  });
+  // Publish exports and rename in the same commit as file protection so
+  // one draft transition produces one update of the shared file header.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes download actions to the parent through its imperative callback
+  useLayoutEffect(() => {
+    onDownloadActions({
+      pdf: () => downloadActions.current.pdf(),
+      pdfDisabled: pdfExportDisabled,
+      pdfUnavailableReason,
+      word: () => downloadActions.current.word(),
+      wordDisabled: wordExportDisabled,
+    });
+  }, [onDownloadActions, pdfExportDisabled, wordExportDisabled, pdfUnavailableReason]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the parent download actions on unmount
+  useLayoutEffect(() => () => onDownloadActions(null), [onDownloadActions]);
+  const protection = issue ?? (draft ? "draft" : pending ? "pending" : null);
+  const [label, detail] =
+    protection === "memory"
+      ? [
+          gt`Keep open`,
+          gt`The recovery copy could not be stored. Keep this document open and copy your writing.`,
+        ]
+      : protection === "conflict"
+        ? [
+            gt`File changed`,
+            gt`Unsaved writing is held in Visual. Review the source change before saving.`,
+          ]
+        : protection === "recovery"
+          ? [
+              gt`Recovery`,
+              gt`Unsaved work needs review. Open its editor to compare or copy the recovered text.`,
+            ]
+          : protection === "partial"
+            ? [gt`Partial file`, gt`The file is incomplete. Editing is unavailable.`]
+            : protection === "failure"
+              ? [gt`Not saved`, gt`Review the document's save notice before retrying.`]
+              : protection === "pending"
+                ? [gt`Saving…`, gt`Your changes are being saved to the project file.`]
+                : [gt`Draft`, gt`Visual has input that has not reached the project file.`];
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publish the file protection notice to the shared header before paint
+  useLayoutEffect(() => {
+    // Writing on its way to the file is the ordinary state, not a warning.
+    onFileProtection?.(
+      protection ? { key: visualDraftKey, label, detail, quiet: issue === null } : null,
+    );
+  }, [onFileProtection, visualDraftKey, protection, label, detail, issue]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clear the shared header notice when this file detaches
+  useLayoutEffect(() => () => onFileProtection?.(null), [onFileProtection]);
+  const renameIncludedBy = rename.includedBy;
+  const renameBlocked = draft || rename.blocked;
+  const renameMovable = !draft && rename.movable;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes rename context to the parent through its imperative callback
+  useLayoutEffect(() => {
+    onRenameContext({
+      includedBy: renameIncludedBy,
+      blocked: renameBlocked,
+      movable: renameMovable,
+    });
+  }, [onRenameContext, renameIncludedBy, renameBlocked, renameMovable]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps a ref mirroring rename readiness for the rename participant to read
+  useLayoutEffect(() => {
+    renameReadyRef.current = !renameBlocked && !buildBusy;
+  }, [renameReadyRef, renameBlocked, buildBusy]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the parent rename context on unmount
+  useLayoutEffect(() => () => onRenameContext(null), [onRenameContext]);
+  return null;
+}
+
 // The LaTeX editor's interface is English, left to right, in every app language; the document
 // keeps its own language and direction.
 export const ScientLatexSurface = memo(function ScientLatexSurface(props: ScientLatexSurfaceProps) {
+  // The dock recreates these two handlers when the composer changes. Neither
+  // is render data. Forward the latest committed callback without broadcasting
+  // a new set of contexts to every mounted node view on a draft transition.
+  const onCite = useStableCallback<Parameters<MarkdownCiteHandler>, boolean>(
+    (...args) => props.onCite?.(...args) ?? false,
+  );
+  const onPostRender = useStableCallback(props.onPostRender);
+  const { startBar, templateActions, ...surface } = props;
+  const templates = { startBar, templateActions };
+  const [draft, setDraft] = useState(false);
+
   return (
     <EnglishInterfaceScope>
-      <LatexSurface {...props} />
+      <TemplateContent value={templates}>
+        <VisualDraft value={draft}>
+          <MemoLatexSurface
+            {...surface}
+            setHasLocalVisualDraft={setDraft}
+            onCite={props.onCite ? onCite : props.onCite}
+            onPostRender={onPostRender}
+          />
+        </VisualDraft>
+      </TemplateContent>
     </EnglishInterfaceScope>
   );
 });
 
-function LatexSurface(props: ScientLatexSurfaceProps) {
+const MemoLatexSurface = memo(LatexSurface);
+
+function LatexSurface(
+  props: Omit<ScientLatexSurfaceProps, keyof TemplateSlots> & {
+    setHasLocalVisualDraft: (pending: boolean) => void;
+  },
+) {
   const gt = useGT();
   const messages = useMessages();
   const savePdfCopy = usePdfSaveCopy(props.environmentId);
@@ -714,6 +882,7 @@ function LatexSurface(props: ScientLatexSurfaceProps) {
     workspaceRoot: props.cwd,
     sourceRelativePath: props.relativePath,
     sourceRevision: props.revision,
+    lease: documentId,
     ...(moved?.to === props.relativePath ? { movedFrom: moved.from } : {}),
     ...(selectedRootRelativePath === undefined
       ? {}
@@ -721,7 +890,12 @@ function LatexSurface(props: ScientLatexSurfaceProps) {
   });
   const resolvedRootRelativePath =
     resolution.result?._tag === "resolved" ? resolution.result.rootRelativePath : null;
-  const target: LatexBuildTarget | null =
+  // A failed refresh leaves nothing to build, but the open document and its
+  // unsaved input stay with the root they had.
+  const openRootRelativePath = resolvedRootRelativePath ?? resolution.establishedRootRelativePath;
+  // The last subscriber leaving tears down both requests. Keep this identity
+  // stable across status replies, including builds without compiler memoization.
+  const nextTarget: LatexBuildTarget | null =
     resolvedRootRelativePath === null
       ? null
       : {
@@ -729,6 +903,14 @@ function LatexSurface(props: ScientLatexSurfaceProps) {
           cwd: props.cwd,
           relativePath: resolvedRootRelativePath,
         };
+  const [watchedTarget, setWatchedTarget] = useState(nextTarget);
+  const target =
+    watchedTarget?.environmentId === nextTarget?.environmentId &&
+    watchedTarget?.cwd === nextTarget?.cwd &&
+    watchedTarget?.relativePath === nextTarget?.relativePath
+      ? watchedTarget
+      : nextTarget;
+  if (target !== watchedTarget) setWatchedTarget(target);
   const build = useLatexBuild(target);
   const bindingChange = useLatexBindingChange(props.environmentId, build.snapshot);
   const status = latexStatusStripModel(build, props.cwd, messages);
@@ -755,7 +937,7 @@ function LatexSurface(props: ScientLatexSurfaceProps) {
   const [splitPreview, setSplitPreview] = useState(initialSplitPreview);
   const [splitFraction, setSplitFraction] = useState(initialSplitFraction);
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
-  const [hasLocalVisualDraft, setHasLocalVisualDraft] = useState(false);
+  const { setHasLocalVisualDraft } = props;
   const finishVisualEditingRef = useRef<FinishLatexEditing | null>(null);
   const backgroundVisualCommitRef = useRef<LatexBackgroundCommit | null>(null);
   const localVisualDraftRef = useRef(false);
@@ -808,9 +990,15 @@ function LatexSurface(props: ScientLatexSurfaceProps) {
   const [hostedReaders, setHostedReaders] = useState(0);
   const switchKeepsFocus = useRef<string | null>(null);
   const [headerRow, setHeaderRow] = useState<HTMLDivElement | null>(null);
-  const onReaderHosted = (hosted: boolean) =>
+  const onReaderHosted = useStableCallback((hosted: boolean) => {
     setHostedReaders((count) => count + (hosted ? 1 : -1));
+  });
   const { persistence } = props;
+  const [session, setSession] = useState(() => createSourceSession(persistence));
+  const currentSession =
+    session.persistence === persistence ? session : createSourceSession(persistence);
+  if (currentSession !== session) setSession(currentSession);
+  const { sourceSession, visualPersistence } = currentSession;
   const workingSnapshot = useSyncExternalStore(
     persistence?.subscribe ?? noSubscription,
     () => persistence?.getSnapshot() ?? null,
@@ -953,7 +1141,7 @@ function LatexSurface(props: ScientLatexSurfaceProps) {
       : null;
   const linkedSourceReveal =
     preferredMode === "split" ? (visualSourceReveal ?? citationSourceReveal) : citationSourceReveal;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to the persistence snapshot stream to track edit time and notify binding changes on save
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks edit time and notifies binding changes on save
   useEffect(() => {
     if (persistence === null) return;
     let previous = persistence.getSnapshot();
@@ -967,13 +1155,16 @@ function LatexSurface(props: ScientLatexSurfaceProps) {
   }, [persistence, target]);
   // Visual and Source edit one working source, the session's. An edit made on
   // any other text is refused.
+
   const handleVisualEdit = (request: LatexVisualEditRequest): LatexVisualEditOutcome => {
     const refuse = (reason: string): LatexVisualEditOutcome => ({ accepted: false, reason });
     if (persistence === null) return refuse(gt`The source session is unavailable.`);
     const bound = sourceBinding.current;
     const current = persistence.getSnapshot();
     if (bound === null) return refuse(gt`The source snapshot is unavailable.`);
-    if (current.editingBlocked || current.conflict !== null || sourceRecovery.blocked)
+    // A change elsewhere never stops the author's text: the session keeps it
+    // and offers the other version.
+    if (current.editingBlocked || sourceRecovery.blocked)
       return refuse(gt`The source session is waiting for recovery or another operation.`);
     if (
       request.snapshot.id !== bound.snapshot.id ||
@@ -1411,16 +1602,78 @@ function LatexSurface(props: ScientLatexSurfaceProps) {
   const [visualOpened, setVisualOpened] = useState(showVisual);
   if (showVisual && !visualOpened) setVisualOpened(true);
 
-  const registerFinishVisualEditing = (finish: FinishLatexEditing | null) => {
+  const focusProse = useRef<(() => void) | null>(null);
+  const lastEditor = useReviewEditor(containerRef);
+  const sourceEditor = useRef<FileEditor | null>(null);
+  const focusReviewCaret = useStableCallback(() => {
+    const editor = lastEditor.current?.deref();
+    if (!editor || !containerRef.current?.contains(editor)) return false;
+    if (editor.tagName === "DIFFS-CONTAINER") {
+      if (!showEditor || (linkedSourceReveal && linkedSourceReveal.path !== props.relativePath))
+        return false;
+      if (!focusSourceCaret(sourceEditor.current)) return false;
+    } else {
+      if (!showVisual) return false;
+      focusProse.current?.();
+    }
+    return editor.contains(editor.ownerDocument.activeElement);
+  });
+  useImperativeHandle(props.focusReviewCaret, () => focusReviewCaret, [focusReviewCaret]);
+  // Once the root has participated in Visual history, a temporarily missing
+  // projection must not resurrect an older native branch. Linked edits
+  // participate only with a verified single-owner physical receipt.
+  const sharedSource = visualOpened ? sourceSession : undefined;
+  const historyState = useSyncExternalStore(sharedSource?.subscribeHistory ?? noSubscription, () =>
+    sharedSource?.historyState(),
+  );
+  const nativeHistoryGeneration = historyState?.generation ?? 0;
+
+  const onSourceEditorChange = (editor: FileEditor | null) => {
+    const previous = sourceEditor.current;
+    sourceSession?.retainNative(
+      linkedSourceReveal?.path ?? props.relativePath,
+      nativeHistoryGeneration,
+      !editor && !!previous && (previous.canUndo || previous.canRedo),
+    );
+    sourceEditor.current = editor;
+  };
+  const registerHistory: SourceSessionHistory["registerHistory"] = (route) => {
+    const editor = sourceEditor.current;
+    sourceSession?.registerHistory(route, !!editor && (editor.canUndo || editor.canRedo));
+  };
+
+  const saveVisualProject = useRef<(() => Promise<boolean>) | null>(null);
+  const registerSaveVisualProject = useStableCallback((save: (() => Promise<boolean>) | null) => {
+    saveVisualProject.current = save;
+  });
+  const registerFinishVisualEditing = useStableCallback((finish: FinishLatexEditing | null) => {
     finishVisualEditingRef.current = finish;
-  };
-  const registerBackgroundVisualCommit = (commit: LatexBackgroundCommit | null) => {
-    backgroundVisualCommitRef.current = commit;
-  };
-  const reportLocalVisualDraft = (pending: boolean) => {
+  });
+  const registerBackgroundVisualCommit = useStableCallback(
+    (commit: LatexBackgroundCommit | null) => {
+      backgroundVisualCommitRef.current = commit;
+    },
+  );
+  const pendingDraftPaint = useRef<(() => void) | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancel the scheduled draft paint callback when the surface unmounts
+  useLayoutEffect(() => () => pendingDraftPaint.current?.(), []);
+  const reportDraft = useStableCallback((pending: boolean, ordinaryTyping = false) => {
+    // The input registry and command guards must see the draft immediately.
+    // Only the first prose keystroke can defer the header notification. A
+    // publication, refusal or different editor supersedes it synchronously.
     localVisualDraftRef.current = pending;
-    setHasLocalVisualDraft(pending);
-  };
+    pendingDraftPaint.current?.();
+    pendingDraftPaint.current = null;
+    if (ordinaryTyping && pending) {
+      pendingDraftPaint.current = afterEditorPaint(() => {
+        pendingDraftPaint.current = null;
+        setHasLocalVisualDraft(localVisualDraftRef.current);
+      });
+    } else setHasLocalVisualDraft(pending);
+  });
+  // Changing the callback unregisters and re-registers the pending draft
+  // in a layout effect, synchronously updating this surface twice.
+  const reportLocalVisualDraft = reportDraft;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers this document input with the latex inputs registry until unmount
   useLayoutEffect(
     () =>
@@ -1430,7 +1683,7 @@ function LatexSurface(props: ScientLatexSurfaceProps) {
           cwd: props.cwd,
           relativePath: props.relativePath,
         },
-        root: target?.relativePath ?? props.relativePath,
+        root: target?.relativePath ?? openRootRelativePath ?? props.relativePath,
         finish: () => finishVisualEditingRef.current?.("save") ?? !localVisualDraftRef.current,
         pending: () => localVisualDraftRef.current,
         // Without a mounted Visual editor, only its reported draft remains.
@@ -1441,7 +1694,13 @@ function LatexSurface(props: ScientLatexSurfaceProps) {
           backgroundVisualCommitRef.current?.commit() ??
           (localVisualDraftRef.current ? "unconverted" : "clean"),
       }),
-    [props.environmentId, props.cwd, props.relativePath, target?.relativePath],
+    [
+      props.environmentId,
+      props.cwd,
+      props.relativePath,
+      target?.relativePath,
+      openRootRelativePath,
+    ],
   );
   // Builds and exports being prepared: their files are named by the old path.
   const preparing = useRef(0);
@@ -1460,6 +1719,12 @@ function LatexSurface(props: ScientLatexSurfaceProps) {
     !status.offline &&
     selectedCompiler !== null &&
     isLatexCompilerUnavailable(compilerState.report, selectedCompiler);
+  // The toolchain card says a missing toolchain and its install; the row does not repeat it.
+  const toolchainCardShown =
+    status.toolchainMissing ||
+    compilerUnavailable ||
+    build.installRequesting ||
+    isActiveLatexInstall(build.managedInstall);
   const buildBlocked = props.truncated || sourceNeedsAttention || visualProjectState.error !== null;
   const [changingCompiler, setChangingCompiler] = useState(false);
   const compilerEditBlocked =
@@ -1672,7 +1937,7 @@ function LatexSurface(props: ScientLatexSurfaceProps) {
   const requestAutoBuild = () => {
     void saveAndBuild();
   };
-  useLatexAutoBuild({
+  const autoBuild: Parameters<typeof useLatexAutoBuild>[0] = {
     mode: compilationMode,
     documentKey: `${props.environmentId}\0${props.cwd}\0${target?.relativePath ?? props.relativePath}`,
     visible: pdfVisible,
@@ -1684,8 +1949,7 @@ function LatexSurface(props: ScientLatexSurfaceProps) {
       buildBlocked ||
       compilerUnavailable ||
       sourcePending ||
-      visualProjectState.pending ||
-      hasLocalVisualDraft,
+      visualProjectState.pending,
     busy: status.busy,
     toolchainReady: !!build.toolchain?.kind,
     sourceKey: JSON.stringify([
@@ -1695,8 +1959,9 @@ function LatexSurface(props: ScientLatexSurfaceProps) {
       lastEditAt,
       visualProjectState.sourceKey,
     ]),
+    inputPending: () => localVisualDraftRef.current,
     requestBuild: requestAutoBuild,
-  });
+  };
   const surfaceRef = useRef<HTMLDivElement | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers the save shortcut claim and keydown listener on the surface DOM node until unmount
   useEffect(() => {
@@ -1713,47 +1978,73 @@ function LatexSurface(props: ScientLatexSurfaceProps) {
       if (!ownsSave(event)) return;
       event.preventDefault();
       event.stopPropagation();
-      // The open file is saved under its own revision whatever the document's other files
-      // allow; only the build waits for those.
-      finishVisualEditingRef.current?.("save");
-      void (persistence?.flushNow() ?? Promise.resolve(true)).then(() =>
-        saveAndBuild(false, compilationMode !== "manual" && !!build.toolchain?.kind),
-      );
+      // Visual input can still be in a field or in the typing queue. Publish
+      // it before flushing the selected file and any edited chapter owners.
+      const saveFiles = async () => {
+        if (!(finishVisualEditingRef.current?.("save") ?? !localVisualDraftRef.current)) {
+          setSyncNotice({
+            label: gt`Edit pending`,
+            message: gt`Finish the current edit before saving. Your draft is still here.`,
+          });
+          return;
+        }
+        const saved = await Promise.all([
+          persistence?.flushNow() ?? true,
+          saveVisualProject.current?.() ?? true,
+        ]);
+        if (!saved.every(Boolean)) {
+          setSyncNotice({
+            label: gt`Save incomplete`,
+            message: gt`Check the file status and any conflicts, then save again.`,
+          });
+          return;
+        }
+        setSyncNotice(null);
+        await saveAndBuild(false, compilationMode !== "manual" && !!build.toolchain?.kind);
+      };
+      void saveFiles().catch(() => {
+        setSyncNotice({
+          label: gt`Could not confirm save`,
+          message: gt`Check the file status before closing this document.`,
+        });
+      });
     };
     window.addEventListener("keydown", save, true);
     return () => {
       releaseClaim();
       window.removeEventListener("keydown", save, true);
     };
-  }, [saveAndBuild, persistence, compilationMode, build.toolchain?.kind]);
+  }, [saveAndBuild, persistence, compilationMode, build.toolchain?.kind, gt]);
 
   // Every mode with a right-hand pane: PDF, Visual, and Split's PDF or Visual.
   const mergesReaderBar = showRightPane;
-  const splitPreviewSwitch =
-    mode === "split" ? (
-      <div
-        className="scient-latex-modes scient-latex-split-modes"
-        role="group"
-        aria-label={gt`Split right pane view`}
-      >
-        {LATEX_SPLIT_PREVIEWS.map((candidate) => (
-          <button
-            key={candidate}
-            type="button"
-            className="scient-latex-mode-button"
-            aria-pressed={splitPreview === candidate}
-            onClick={(event) => {
-              // The switch is drawn with the pane it replaces; keep the place.
-              switchKeepsFocus.current =
-                event.currentTarget === document.activeElement ? SPLIT_SWITCH : null;
-              selectSplitPreview(candidate);
-            }}
-          >
-            {messages(LATEX_PREVIEW_MODE_LABELS[candidate])}
-          </button>
-        ))}
-      </div>
-    ) : null;
+  // Visual and PDF keep the switch's room, empty and out of reach, so going to or
+  // from Split moves nothing else in the row and the row gives way at the same widths.
+  const splitPreviewSwitch = showRightPane ? (
+    <div
+      className="scient-latex-modes scient-latex-split-modes"
+      {...(mode === "split"
+        ? { role: "group", "aria-label": gt`Split right pane view` }
+        : { "data-placeholder": true, "aria-hidden": true, inert: true })}
+    >
+      {LATEX_SPLIT_PREVIEWS.map((candidate) => (
+        <button
+          key={candidate}
+          type="button"
+          className="scient-latex-mode-button"
+          aria-pressed={splitPreview === candidate}
+          onClick={(event) => {
+            // The switch is drawn with the pane it replaces; keep the place.
+            switchKeepsFocus.current =
+              event.currentTarget === document.activeElement ? SPLIT_SWITCH : null;
+            selectSplitPreview(candidate);
+          }}
+        >
+          {messages(LATEX_PREVIEW_MODE_LABELS[candidate])}
+        </button>
+      ))}
+    </div>
+  ) : null;
   const readerHosted = mergesReaderBar && hostedReaders > 0;
   // The header row hides controls only when it runs out of room, one at a
   // time in this order, and shows them again as soon as they fit.
@@ -1778,7 +2069,44 @@ function LatexSurface(props: ScientLatexSurfaceProps) {
     () => restoreSwitchFocus(mode, splitPreview, readerHosted, hostedReaders, readerSlot),
     [mode, splitPreview, readerHosted, hostedReaders, readerSlot],
   );
-  const buildButton = (
+  // The PDF on screen predates the source: Rebuild is what the reader is asked for.
+  const pdfOutdated =
+    descriptor?._tag === "generated-pdf" &&
+    (status.stale ||
+      sourcePending ||
+      visualProjectState.pending ||
+      compiledRevision === undefined ||
+      (sourceIdentity !== null && sourceIdentity.revision !== compiledRevision));
+  const pdfOutdatedReason =
+    status.staleReason ?? gt`Save and rebuild to update the PDF from the current source.`;
+  // Rebuild cannot start: no document, no build allowed, or a problem in the band blocks it.
+  const rebuildBlocked =
+    target === null || !status.canRebuild || buildBlocked || compilerUnavailable;
+  const documentCandidates =
+    resolution.result?._tag === "ambiguous" || resolution.result?._tag === "unresolved"
+      ? resolution.result.candidates
+      : [];
+  const headerMessages = (draft: boolean) =>
+    latexHeaderMessages({
+      status,
+      document:
+        target !== null
+          ? "found"
+          : documentCandidates.length > 0
+            ? "choose"
+            : resolution.pending && resolution.result === null && resolution.error === null
+              ? "finding"
+              : { none: resolution.error },
+      toolchainCardShown,
+      pdfOutdated: pdfOutdated || (draft && descriptor?._tag === "generated-pdf"),
+      rebuildBlocked,
+      checkingSource: descriptor?._tag === "generated-pdf" && sourceIdentity === null,
+      overleafConflicts,
+      saveError: visualProjectState.error,
+      navigationNotice: syncNotice,
+    });
+  const { problems } = headerMessages(false);
+  const buildButton = (progress: LatexHeaderMessages["progress"]) => (
     <ScientTooltip
       content={
         status.canCancel
@@ -1787,42 +2115,45 @@ function LatexSurface(props: ScientLatexSurfaceProps) {
             ? status.label
             : status.state === "failed"
               ? gt`Build failed. Rebuild PDF or open the log.`
-              : gt`Save and rebuild the PDF`
+              : progress === "rebuild-required"
+                ? pdfOutdatedReason
+                : gt`Save and rebuild the PDF`
       }
     >
       <button
         type="button"
         className="scient-latex-action scient-latex-build-action"
-        aria-label={status.canCancel ? gt`Cancel PDF build` : gt`Rebuild PDF`}
-        disabled={
-          target === null ||
-          (!status.canCancel && (!status.canRebuild || buildBlocked || compilerUnavailable))
-        }
+        // Read by the header's CSS: Rebuild turns during a build, shows Cancel where the pointer
+        // or focus is, and, once the build messages have given way, a dot when the PDF is out of
+        // date.
+        data-busy={(status.busy && !toolchainCardShown) || undefined}
+        data-cancel={status.canCancel || undefined}
+        data-outdated={progress === "rebuild-required" || undefined}
+        // During a build the name starts with the word on screen, then says what a click does.
+        aria-label={status.canCancel ? `${gt`Rebuild`}: ${gt`Cancel PDF build`}` : gt`Rebuild PDF`}
+        disabled={target === null || (!status.canCancel && rebuildBlocked)}
         onClick={() => {
           if (status.canCancel && target) cancelLatexBuild(target);
           else void saveAndBuild(true);
         }}
       >
+        {/* After a failure too: the build messages show the failure. */}
+        <RotateCw className="scient-latex-build-icon size-3.5" aria-hidden="true" />
+        {status.busy ? <Spinner data-build-spinner="" size="sm" aria-hidden="true" /> : null}
+        <span className="scient-latex-build-label">{gt`Rebuild`}</span>
+        {/* During a build, what a click does shows where the pointer or focus is. */}
         {status.canCancel ? (
-          <X className="size-3.5" aria-hidden="true" />
-        ) : status.busy ? (
-          <LoaderCircle className="size-3.5" aria-hidden="true" />
-        ) : status.state === "failed" ? (
-          <CircleAlert className="size-3.5" aria-hidden="true" />
-        ) : (
-          <RotateCw className="size-3.5" aria-hidden="true" />
-        )}
-        <span>{status.canCancel ? gt`Cancel` : status.busy ? gt`Building…` : gt`Rebuild`}</span>
+          <>
+            <X className="scient-latex-build-cancel-icon size-3.5" aria-hidden="true" />
+            <span className="scient-latex-build-cancel-label">{gt`Cancel`}</span>
+          </>
+        ) : null}
       </button>
     </ScientTooltip>
   );
   // Export: in the header's More, or in the Visual editor's Document menu.
   const wordExportDisabled =
-    target === null ||
-    sourcePending ||
-    visualProjectState.pending ||
-    hasLocalVisualDraft ||
-    buildBlocked;
+    target === null || sourcePending || visualProjectState.pending || buildBlocked;
   const pdfExportDisabled =
     descriptor === null ||
     !pdfMatchesBuffer ||
@@ -1830,11 +2161,17 @@ function LatexSurface(props: ScientLatexSurfaceProps) {
     status.busy ||
     sourcePending ||
     visualProjectState.pending ||
-    hasLocalVisualDraft ||
     buildBlocked ||
     exportingPdf;
   const exportPdf = () => {
-    if (!descriptor || !pdfMatchesBuffer || status.stale || exportingPdf) return;
+    if (
+      localVisualDraftRef.current ||
+      !descriptor ||
+      !pdfMatchesBuffer ||
+      status.stale ||
+      exportingPdf
+    )
+      return;
     setExportingPdf(true);
     setSyncNotice(null);
     void (async () => {
@@ -1877,35 +2214,35 @@ function LatexSurface(props: ScientLatexSurfaceProps) {
       )
       .finally(() => setExportingPdf(false));
   };
-  const exportWord = () => setWordExportOpen(true);
-  // The file header's download button offers the same exports.
-  const downloadActions = useRef({ pdf: exportPdf, word: exportWord });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps a ref mirroring the export actions for the parent callback to invoke
-  useLayoutEffect(() => {
-    downloadActions.current = { pdf: exportPdf, word: exportWord };
-  });
-  const onDownloadActions = props.onDownloadActions;
-  const pdfUnavailableReason = gt`Rebuild PDF to export the current document.`;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes download actions to the parent through its imperative callback
-  useEffect(() => {
-    onDownloadActions({
-      pdf: () => downloadActions.current.pdf(),
-      pdfDisabled: pdfExportDisabled,
-      pdfUnavailableReason,
-      word: () => downloadActions.current.word(),
-      wordDisabled: wordExportDisabled,
-    });
-  }, [onDownloadActions, pdfExportDisabled, wordExportDisabled, pdfUnavailableReason]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the parent download actions on unmount
-  useEffect(() => () => onDownloadActions(null), [onDownloadActions]);
-  const onRenameContext = props.onRenameContext;
+  const exportWord = () => {
+    if (!localVisualDraftRef.current) setWordExportOpen(true);
+  };
+  // A clean physical lease does not imply a clean surface. A refused edit
+  // may never reach that lease, and recovery can outlive the pending write.
+  const [visualProtection, setVisualProtection] = useState<
+    "memory" | "conflict" | "recovery" | null
+  >(null);
+  const issue = props.truncated
+    ? "partial"
+    : sourceRecovery.storageFailed || visualProtection === "memory"
+      ? "memory"
+      : workingSnapshot?.conflict || visualProtection === "conflict"
+        ? "conflict"
+        : visualProtection === "recovery" || sourceRecovery.recovery
+          ? "recovery"
+          : workingSnapshot?.error || visualProjectState.error
+            ? "failure"
+            : null;
+  const pending =
+    visualProjectState.pending ||
+    sourcePending ||
+    (!!workingSnapshot && workingSnapshot.draftSource !== workingSnapshot.baselineSource);
   const renameIncludedBy =
     resolvedRootRelativePath !== null && resolvedRootRelativePath !== props.relativePath
       ? resolvedRootRelativePath
       : null;
   // Recovered work is kept under this file's name: decide on it first.
-  const renameBlocked =
-    hasLocalVisualDraft || visualProjectState.pending || sourceRecovery.recovery !== null;
+  const renameBlocked = visualProjectState.pending || sourceRecovery.recovery !== null;
   const renameMovable =
     !renameBlocked &&
     manualRootSelection === null &&
@@ -1927,14 +2264,6 @@ function LatexSurface(props: ScientLatexSurfaceProps) {
     build.managedInstall === null &&
     (build.snapshot === null ||
       (build.snapshot.state === "idle" && build.snapshot.descriptor === null));
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes rename context to the parent through its imperative callback
-  useEffect(() => {
-    onRenameContext({
-      includedBy: renameIncludedBy,
-      blocked: renameBlocked,
-      movable: renameMovable,
-    });
-  }, [onRenameContext, renameIncludedBy, renameBlocked, renameMovable]);
   // An in-place rename waits while Visual holds unsaved input, or a build,
   // export or toolchain installation is being prepared or requested.
   const renameReady = useRef(!renameBlocked);
@@ -1948,10 +2277,6 @@ function LatexSurface(props: ScientLatexSurfaceProps) {
     build.snapshot?.state === "running" ||
     build.snapshot?.state === "publishing" ||
     build.snapshot?.pendingRerun === true;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps a ref mirroring rename readiness for the rename participant to read
-  useLayoutEffect(() => {
-    renameReady.current = !renameBlocked && !buildBusy;
-  }, [renameBlocked, buildBusy]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers this document with the rename participant registry until unmount
   useEffect(
     () =>
@@ -1959,27 +2284,34 @@ function LatexSurface(props: ScientLatexSurfaceProps) {
         ? undefined
         : registerRenameParticipant(documentId, {
             readyToMove: () =>
-              renameReady.current && preparing.current === 0 && !buildRequestInFlight.current,
+              !localVisualDraftRef.current &&
+              renameReady.current &&
+              preparing.current === 0 &&
+              !buildRequestInFlight.current,
           }),
     [documentId],
   );
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the parent rename context on unmount
-  useEffect(() => () => onRenameContext(null), [onRenameContext]);
   const exportMenu = (plain: boolean) => (
-    <DocumentExportMenuItems
-      plain={plain}
-      onWordExport={exportWord}
-      wordDisabled={wordExportDisabled}
-      pdfLabel={exportingPdf ? gt`Exporting…` : "PDF"}
-      pdfDisabled={pdfExportDisabled}
-      pdfUnavailableReason={gt`Rebuild PDF to export the current document.`}
-      onPdfExport={exportPdf}
-    />
+    <VisualDraft.Consumer>
+      {(draft) => (
+        <DocumentExportMenuItems
+          plain={plain}
+          onWordExport={exportWord}
+          wordDisabled={draft || wordExportDisabled}
+          pdfLabel={exportingPdf ? gt`Exporting…` : "PDF"}
+          pdfDisabled={draft || pdfExportDisabled}
+          pdfUnavailableReason={gt`Rebuild PDF to export the current document.`}
+          onPdfExport={exportPdf}
+        />
+      )}
+    </VisualDraft.Consumer>
   );
   const exportItems = exportMenu(false);
-  const documentMenuItems = (withDocumentCommands = true) => (
+  // The same in every view, Visual included, so More is never empty and keeps
+  // its place; Visual's Document menu offers these commands too.
+  const documentMenuItems = (
     <>
-      {withDocumentCommands ? <LatexCompilerMenu {...compilerControlProps} /> : null}
+      <LatexCompilerMenu {...compilerControlProps} />
       {mode === "split" ? (
         // Here only while the row has no room for its PDF/Visual switch.
         <IfRowHidden selector=".scient-latex-split-modes">
@@ -1998,18 +2330,16 @@ function LatexSurface(props: ScientLatexSurfaceProps) {
           </DockCommandItem>
         </IfRowHidden>
       ) : null}
-      {withDocumentCommands ? exportItems : null}
-      {withDocumentCommands ? (
-        <DockCommandItem onClick={() => setReferenceCheckOpen(true)}>
-          <T>Check references</T>
-        </DockCommandItem>
-      ) : null}
-      {withDocumentCommands ? props.templateActions : null}
-      {withDocumentCommands ? <PanelTabNewWindowItem separated /> : null}
+      {exportItems}
+      <DockCommandItem onClick={() => setReferenceCheckOpen(true)}>
+        <T>Check references</T>
+      </DockCommandItem>
+      <TemplateItem name="templateActions" />
+      <PanelTabNewWindowItem separated />
     </>
   );
-  // The view switch and the build status. With reader controls in the row they
-  // follow the zoom, so the sidebar, page and zoom controls start the row.
+  // First in the row in every view, so neither the length of the build status
+  // nor the reader's controls can move it. Split's PDF/Visual switch follows it.
   const viewSwitch = (
     <div className="scient-latex-modes" role="group" aria-label={gt`Document view`}>
       {LATEX_PREVIEW_MODES.map((candidate) => (
@@ -2043,191 +2373,265 @@ function LatexSurface(props: ScientLatexSurfaceProps) {
       <span className="scient-latex-chip-text">{label}</span>
     </button>
   );
-  const statusStrip = (
-    <div className="scient-latex-status">
-      {target === null ? (
-        <span className="scient-latex-status-label">
-          {resolution.pending
-            ? gt`Finding document`
-            : resolution.result?._tag === "ambiguous" ||
-                (resolution.result?._tag === "unresolved" &&
-                  resolution.result.candidates.length > 0)
-              ? gt`Choose the document to compile`
-              : (resolution.error ?? gt`No compiling document found`)}
-        </span>
-      ) : status.toolchainMissing ? (
-        <ScientTooltip content={messages(LATEX_TOOLCHAIN_MISSING_HINT)}>
-          <span
-            className={cn(
-              "scient-latex-status-label",
-              status.state === "failed" ? "text-destructive" : undefined,
-            )}
-          >
-            {status.label}
-          </span>
-        </ScientTooltip>
-      ) : status.offline ? (
-        <span className="scient-latex-status-label">
-          <T>Build status unavailable</T>
-        </span>
-      ) : status.busy ? (
-        <span className="scient-latex-status-label" role="status">
-          {descriptor !== null ? gt`${{ status: status.label }} · Previous PDF` : status.label}
-        </span>
-      ) : overleafConflicts > 0 ? (
-        <span
-          className="scient-latex-status-label text-warning-foreground"
-          role="status"
-          data-overleaf-conflicts={overleafConflicts}
-        >
-          {gt`${plural({ count: overleafConflicts }, { "=1": "This file has 1 Overleaf conflict to settle", other: part`This file has ${{ count: overleafConflicts }} Overleaf conflicts to settle` })}`}
-        </span>
-      ) : status.state === "failed" ? (
-        <ScientTooltip
-          content={
-            status.firstDiagnosticLine ?? build.snapshot?.failureSummary ?? gt`Open the build log`
-          }
-        >
-          <button
-            type="button"
-            className="scient-latex-action"
-            data-diagnostics-toggle=""
-            aria-label={gt`Build failed · View details`}
-            onClick={() => setDiagnosticsOpen((open) => !open)}
-          >
-            <CircleAlert className="scient-latex-chip-icon" aria-hidden="true" />
-            <span className="scient-latex-chip-text">
-              <T>Build failed · View details</T>
+  const statusStrip = (progress: LatexHeaderMessages["progress"]) => {
+    const progressLabel =
+      progress === "finding-document"
+        ? gt`Finding document`
+        : progress === "building"
+          ? descriptor !== null
+            ? gt`${{ status: status.label }} · Previous PDF`
+            : status.label
+          : progress === "rebuild-required"
+            ? gt`Rebuild required`
+            : progress === "checking-source"
+              ? gt`Checking PDF source`
+              : null;
+    return (
+      <div className="scient-latex-status">
+        {progressLabel === null ? null : progress === "rebuild-required" ? (
+          <ScientTooltip content={pdfOutdatedReason}>
+            <span className="scient-latex-status-label" role="status" data-build-message="">
+              {progressLabel}
             </span>
-          </button>
-        </ScientTooltip>
-      ) : descriptor?._tag === "generated-pdf" &&
-        (status.stale ||
-          sourcePending ||
-          visualProjectState.pending ||
-          hasLocalVisualDraft ||
-          compiledRevision === undefined ||
-          (sourceIdentity !== null && sourceIdentity.revision !== compiledRevision)) ? (
-        <ScientTooltip
-          content={
-            status.staleReason ?? gt`Save and rebuild to update the PDF from the current source.`
-          }
-        >
-          <span className="scient-latex-status-label" role="status">
-            <T>Rebuild required</T>
+          </ScientTooltip>
+        ) : (
+          <span className="scient-latex-status-label" role="status" data-build-message="">
+            {progressLabel}
           </span>
-        </ScientTooltip>
-      ) : descriptor?._tag === "generated-pdf" && sourceIdentity === null ? (
-        <span className="scient-latex-status-label" role="status">
-          <T>Checking PDF source</T>
-        </span>
-      ) : null}
-      {target === null &&
-      (resolution.result?._tag === "ambiguous" || resolution.result?._tag === "unresolved") &&
-      resolution.result.candidates.length > 0 ? (
-        <LatexSelect
-          aria-label={gt`Choose LaTeX document to compile`}
-          value=""
-          onValueChange={(value) => {
-            if (value !== "") {
-              setManualRootSelection({
-                environmentId: props.environmentId,
-                workspaceRoot: props.cwd,
-                sourceRelativePath: props.relativePath,
-                carriedRootRelativePath: props.latexRootRelativePath,
-                selectedRootRelativePath: value,
-              });
+        )}
+        {status.state === "failed" && status.errorCount === 0 ? (
+          // An error count says it already and opens the same card.
+          <ScientTooltip
+            content={
+              status.firstDiagnosticLine ?? build.snapshot?.failureSummary ?? gt`Open the build log`
             }
-          }}
-          size="compact"
-          options={[
-            { value: "", label: gt`Choose document…`, disabled: true },
-            ...resolution.result.candidates.map((candidate) => ({
-              value: candidate.rootRelativePath,
-              label: candidate.rootRelativePath,
-            })),
-          ]}
-        />
-      ) : null}
-      {compiledFrom === null ? null : (
-        <ScientTooltip
-          content={gt`This file is part of ${{ root: compiledFrom }}, which is what Scient compiles.`}
-        >
-          <span className="scient-latex-chip">
-            <T>
-              Compiled from <Var>{compiledFrom}</Var>
-            </T>
-          </span>
-        </ScientTooltip>
-      )}
-      <LatexResultsStatus
-        key={resultFileScope}
-        environmentId={props.environmentId}
-        cwd={props.cwd}
-        rootPath={resultsRootPath}
-        onDigests={receiveResultFileDigests}
-        build={
-          build.snapshot?.finishedAtEpochMs == null
-            ? null
-            : {
-                finishedAtEpochMs: build.snapshot.finishedAtEpochMs,
-                digests: build.snapshot.visualSourceRevisions,
-              }
-        }
-      />
-      {status.errorCount > 0
-        ? diagnosticChip(
-            "scient-latex-chip-error",
-            CircleAlert,
-            gt`${plural({ count: status.errorCount }, { one: part`${{ count: status.errorCount }} error`, other: part`${{ count: status.errorCount }} errors` })}`,
-          )
-        : null}
-      {status.warningCount > 0
-        ? diagnosticChip(
-            "scient-latex-chip-warning",
-            TriangleAlert,
-            gt`${plural({ count: status.warningCount }, { one: part`${{ count: status.warningCount }} warning`, other: part`${{ count: status.warningCount }} warnings` })}`,
-          )
-        : null}
-      {visualProjectState.error === null ? null : (
-        <ScientTooltip content={visualProjectState.error}>
-          <span className="scient-latex-chip scient-latex-chip-error">
-            <T>Save failed</T>
-          </span>
-        </ScientTooltip>
-      )}
-      {syncNotice === null ? null : (
-        <ScientTooltip content={syncNotice.message}>
-          <span
-            className="scient-latex-chip scient-latex-chip-error"
-            role="status"
-            aria-live="polite"
-            aria-label={gt`${{ label: syncNotice.label }}: ${{ message: syncNotice.message }}`}
           >
-            {syncNotice.label}
-          </span>
-        </ScientTooltip>
-      )}
+            <button
+              type="button"
+              className="scient-latex-action"
+              data-diagnostics-toggle=""
+              aria-label={gt`Build failed · View details`}
+              onClick={() => setDiagnosticsOpen((open) => !open)}
+            >
+              <CircleAlert className="scient-latex-chip-icon" aria-hidden="true" />
+              <span className="scient-latex-chip-text">
+                <T>Build failed · View details</T>
+              </span>
+            </button>
+          </ScientTooltip>
+        ) : null}
+        {compiledFrom === null ? null : (
+          <ScientTooltip
+            content={gt`This file is part of ${{ root: compiledFrom }}, which is what Scient compiles.`}
+          >
+            {/* Focusable, so its tooltip also reaches the keyboard once only the icon is left. */}
+            <span className="scient-latex-chip" tabIndex={0}>
+              <FileSymlink className="scient-latex-chip-icon" aria-hidden="true" />
+              <span className="scient-latex-chip-text">
+                <T>
+                  Compiled from <Var>{compiledFrom}</Var>
+                </T>
+              </span>
+            </span>
+          </ScientTooltip>
+        )}
+        <LatexResultsStatus
+          key={resultFileScope}
+          environmentId={props.environmentId}
+          cwd={props.cwd}
+          rootPath={resultsRootPath}
+          onDigests={receiveResultFileDigests}
+          build={
+            build.snapshot?.finishedAtEpochMs == null
+              ? null
+              : {
+                  finishedAtEpochMs: build.snapshot.finishedAtEpochMs,
+                  digests: build.snapshot.visualSourceRevisions,
+                }
+          }
+        />
+        {status.errorCount > 0
+          ? diagnosticChip(
+              "scient-latex-chip-error",
+              CircleAlert,
+              gt`${plural({ count: status.errorCount }, { one: part`${{ count: status.errorCount }} error`, other: part`${{ count: status.errorCount }} errors` })}`,
+            )
+          : null}
+        {status.warningCount > 0
+          ? diagnosticChip(
+              "scient-latex-chip-warning",
+              TriangleAlert,
+              gt`${plural({ count: status.warningCount }, { one: part`${{ count: status.warningCount }} warning`, other: part`${{ count: status.warningCount }} warnings` })}`,
+            )
+          : null}
+      </div>
+    );
+  };
+  const visualSlot = showVisual ? readerSlot : null;
+  const visualHost: ReaderBarHost = {
+    slot: visualSlot,
+    leading: <VisualBarItem name="leading" />,
+    trailing: <VisualBarItem name="trailing" />,
+    moreActions: <VisualBarItem name="moreActions" />,
+    documentActions: <VisualBarItem name="documentActions" />,
+    onHosted: onReaderHosted,
+  };
+  const citationSource = props.threadRef ? { ...props.threadRef, cwd: props.cwd } : undefined;
+  // Late completions must remain bound to the opening and target that
+  // requested them. Only user commands read the latest committed handlers.
+  const reportVisualOpen = (result: LatexVisualOpenResult) => {
+    const observation = visualOpening.current;
+    if (observation && observation.key === openingKey) observation.reportOpen(result);
+  };
+  const onVisualSaved = () => {
+    if (target) notifyLatexBindingChange(target);
+  };
+  const revealVisualSource = useStableCallback((owner: LatexSourceOwner) => {
+    visualSourceRequest.current += 1;
+    setVisualSourceReveal({
+      path: owner.path,
+      from: owner.from,
+      to: owner.to,
+      source: owner.source,
+      precise: owner.precise === true,
+      rootRelativePath: owner.rootRelativePath,
+      requestId: visualSourceRequest.current,
+    });
+  });
+  const openVisualFile = (path: string, line?: number) =>
+    onOpenFileSource(
+      path,
+      line,
+      resolvedRootRelativePath ? { latexRootRelativePath: resolvedRootRelativePath } : undefined,
+    );
+  const openVisualSource = useStableCallback(() => selectMode("source"));
+  const openVisualRoot = useStableCallback((next: "source" | "visual" = "source") => {
+    if (!resolvedRootRelativePath || resolvedRootRelativePath === props.relativePath)
+      selectMode(next);
+    else
+      onOpenFileSource(
+        resolvedRootRelativePath,
+        next === "source" ? 1 : undefined,
+        next === "visual" ? { latexPreviewMode: "visual" } : undefined,
+      );
+  });
+
+  // Problems that block the build or ask for an action, and a first build's wait of minutes,
+  // said once, under the row: rare, so the document below moves only when one appears or is
+  // settled, never at a save.
+  const problemBand =
+    problems.length === 0 ? null : (
+      <div className="scient-latex-problems" role="status" aria-live="polite">
+        {problems.map((problem) => (
+          <div key={problem.kind} className="scient-latex-problem" data-problem={problem.kind}>
+            {/* Sits on the first line's baseline, so the icon stays level with the text whatever
+                else that line holds. */}
+            <span className="scient-latex-problem-mark">
+              {problem.kind === "first-build-install" ? (
+                // A wait, not a problem: it turns, as the toolchain card's install does.
+                <Spinner
+                  size="sm"
+                  tone="muted"
+                  role={undefined}
+                  aria-label={undefined}
+                  aria-hidden="true"
+                />
+              ) : (
+                <TriangleAlert className="scient-latex-problem-icon" aria-hidden="true" />
+              )}
+            </span>
+            <div className="scient-latex-problem-body">
+              {problem.kind === "choose-document" ? (
+                <>
+                  <span>
+                    <T>Choose the document to compile</T>
+                  </span>
+                  <LatexSelect
+                    aria-label={gt`Choose LaTeX document to compile`}
+                    value=""
+                    onValueChange={(value) => {
+                      if (value !== "") {
+                        setManualRootSelection({
+                          environmentId: props.environmentId,
+                          workspaceRoot: props.cwd,
+                          sourceRelativePath: props.relativePath,
+                          carriedRootRelativePath: props.latexRootRelativePath,
+                          selectedRootRelativePath: value,
+                        });
+                      }
+                    }}
+                    size="compact"
+                    options={[
+                      { value: "", label: gt`Choose document…`, disabled: true },
+                      ...documentCandidates.map((candidate) => ({
+                        value: candidate.rootRelativePath,
+                        label: candidate.rootRelativePath,
+                      })),
+                    ]}
+                  />
+                </>
+              ) : (
+                <span>
+                  {problem.kind === "no-document"
+                    ? (problem.message ?? gt`No compiling document found`)
+                    : problem.kind === "status-unavailable"
+                      ? gt`Build status unavailable`
+                      : problem.kind === "overleaf-conflicts"
+                        ? gt`${plural({ count: problem.count }, { "=1": "This file has 1 Overleaf conflict to settle", other: part`This file has ${{ count: problem.count }} Overleaf conflicts to settle` })}`
+                        : null}
+                  {problem.kind === "first-build-install" ? problem.message : null}
+                  {problem.kind === "save-failed" || problem.kind === "navigation" ? (
+                    <>
+                      <strong>
+                        {problem.kind === "save-failed" ? <T>Save failed</T> : problem.label}
+                      </strong>{" "}
+                      {problem.message}
+                    </>
+                  ) : null}
+                </span>
+              )}
+            </div>
+          </div>
+        ))}
+      </div>
+    );
+  // The same two groups start and end the row with or without reader controls,
+  // so they keep their place when the view changes.
+  const viewSwitches = (
+    <div className="scient-latex-view-switches">
+      {viewSwitch}
+      {splitPreviewSwitch}
     </div>
   );
-  // The Visual editor has a Document menu of its own; Export goes there.
+  // Build messages sit by Rebuild, at the end, so their length moves nothing else.
+  const buildGroup = (
+    <VisualDraft.Consumer>
+      {(draft) => {
+        const { progress } = headerMessages(draft);
+        return (
+          <div className="scient-latex-build-group">
+            {statusStrip(progress)}
+            {buildButton(progress)}
+          </div>
+        );
+      }}
+    </VisualDraft.Consumer>
+  );
+  // The Visual editor also lists the document commands in its Document menu.
   const readerBarHost = (slot: HTMLElement | null, editor = false): ReaderBarHost => ({
     slot,
-    // Status, search and the view switch first; page controls at the end.
-    leading: statusStrip,
-    afterSearch: viewSwitch,
-    afterPage: splitPreviewSwitch,
-    // Room between the zoom and Rebuild, which keeps its place at the end.
-    afterZoom: <div className="scient-latex-before-build" aria-hidden="true" />,
-    trailing: buildButton,
-    moreActions: documentMenuItems(!editor),
+    // The view switches first, then the reader's controls; the build group ends
+    // the row, as it does without reader controls.
+    leading: viewSwitches,
+    trailing: buildGroup,
+    moreActions: documentMenuItems,
     ...(editor
       ? {
           documentActions: (
             <>
               <LatexCompilerMenu {...compilerControlProps} plain />
               {exportMenu(true)}
-              {props.templateActions}
+              <TemplateItem name="templateActions" />
               <PanelTabNewWindowItem plain separated />
             </>
           ),
@@ -2248,9 +2652,36 @@ function LatexSurface(props: ScientLatexSurfaceProps) {
         // A one-line field in the chrome (search, page number) is not an edit
         // of the document.
         if (event.target instanceof HTMLInputElement) return;
-        setLastEditAt(Date.now());
+        // This input clock only invalidates install-and-build and the PDF
+        // scheduler. On save resets its attempts while hidden. Real edits
+        // still report pending drafts and version changes independently.
+        if (
+          installBuildIntent.current ||
+          compilationMode === "auto" ||
+          (compilationMode === "on-save" && pdfVisible)
+        )
+          setLastEditAt(Date.now());
       }}
     >
+      <LatexFileStatus
+        autoBuild={autoBuild}
+        downloads={{
+          pdf: exportPdf,
+          word: exportWord,
+          pdfDisabled: pdfExportDisabled,
+          wordDisabled: wordExportDisabled,
+          pdfUnavailableReason: gt`Rebuild PDF to export the current document.`,
+        }}
+        rename={{ includedBy: renameIncludedBy, blocked: renameBlocked, movable: renameMovable }}
+        renameReadyRef={renameReady}
+        buildBusy={buildBusy}
+        visualDraftKey={visualDraftKey}
+        issue={issue}
+        pending={pending}
+        onFileProtection={props.onFileProtection}
+        onDownloadActions={props.onDownloadActions}
+        onRenameContext={props.onRenameContext}
+      />
       {openingKey !== null && (
         <VisualOpeningAnalytics
           key={openingKey}
@@ -2263,20 +2694,12 @@ function LatexSurface(props: ScientLatexSurfaceProps) {
         ref={setHeaderRow}
         className="scient-latex-toolbar"
         data-reader-hosted={readerHosted ? "" : undefined}
-        // Visual's More holds only what the row has no room for.
-        data-more-when-full={readerHosted && showVisual ? "" : undefined}
       >
-        {readerHosted ? null : statusStrip}
-        {readerHosted ? null : (
-          // Source has no search field; its room is kept so the view switch
-          // stays where it is in every view.
-          <div className="scient-reader-search scient-latex-search-room" aria-hidden="true" />
-        )}
-        {readerHosted ? null : viewSwitch}
-        <div ref={setReaderSlot} className="scient-latex-reader-slot" hidden={!mergesReaderBar} />
+        {readerHosted ? null : viewSwitches}
+        {/* Shown once a reader draws its controls in it, so an empty slot takes no room. */}
+        <div ref={setReaderSlot} className="scient-latex-reader-slot" hidden={!readerHosted} />
         <div className="scient-latex-actions">
-          {readerHosted ? null : splitPreviewSwitch}
-          {readerHosted ? null : buildButton}
+          {readerHosted ? null : buildGroup}
           {readerHosted ? null : (
             // The same button and menu the reader controls use, so Rebuild and
             // More do not shift when the mode changes.
@@ -2285,16 +2708,14 @@ function LatexSurface(props: ScientLatexSurfaceProps) {
                 <Ellipsis />
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
-                <ReaderRowContext value={headerRow}>{documentMenuItems()}</ReaderRowContext>
+                <ReaderRowContext value={headerRow}>{documentMenuItems}</ReaderRowContext>
               </DropdownMenuContent>
             </DropdownMenu>
           )}
         </div>
       </div>
-      {status.toolchainMissing ||
-      compilerUnavailable ||
-      build.installRequesting ||
-      isActiveLatexInstall(build.managedInstall) ? (
+      {problemBand}
+      {toolchainCardShown ? (
         <LatexToolchainSetupCard
           canInstallManaged={build.canInstallManaged}
           managedInstall={build.managedInstall}
@@ -2339,15 +2760,16 @@ function LatexSurface(props: ScientLatexSurfaceProps) {
                     key={row.key}
                     diagnostic={row.diagnostic}
                     workspaceRoot={props.cwd}
-                    onNavigate={(relativePath, line) =>
+                    onNavigate={(relativePath, line) => {
+                      setDiagnosticsOpen(false);
                       onOpenFileSource(
                         relativePath,
                         line,
                         build.snapshot === null
                           ? undefined
                           : { latexRootRelativePath: build.snapshot.rootRelativePath },
-                      )
-                    }
+                      );
+                    }}
                   />
                 ))}
               </ul>
@@ -2356,6 +2778,120 @@ function LatexSurface(props: ScientLatexSurfaceProps) {
         </div>
       ) : null}
 
+      {persistence && workingSnapshot?.conflict ? (
+        <details
+          key={workingSnapshot.conflict.externalRevision}
+          data-version-review={persistence.documentId}
+          className="max-h-64 overflow-auto border-b p-2 text-sm"
+        >
+          <summary>{gt`File changed on disk. Compare versions`}</summary>
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              {gt`Your draft`}
+              <pre className="whitespace-pre-wrap break-all">{workingSnapshot.draftSource}</pre>
+            </div>
+            <div>
+              {gt`On disk`}
+              <pre className="whitespace-pre-wrap break-all">
+                {workingSnapshot.conflict.externalSource}
+              </pre>
+            </div>
+          </div>
+          <VisualDraft.Consumer>
+            {(draft) =>
+              (["local", "disk"] as const).map((choice) => (
+                <button
+                  type="button"
+                  className="me-3 underline"
+                  key={choice}
+                  disabled={
+                    workingSnapshot.editingBlocked ||
+                    draft ||
+                    localVisualDraftRef.current ||
+                    sourceRecovery.blocked
+                  }
+                  onClick={async () => {
+                    const current = persistence.getSnapshot();
+                    const revision = workingSnapshot.conflict!.externalRevision;
+                    if (
+                      current.conflict?.externalRevision !== revision ||
+                      current.editVersion !== workingSnapshot.editVersion ||
+                      current.draftSource !== workingSnapshot.draftSource ||
+                      current.editingBlocked ||
+                      persistence.getPendingInput() ||
+                      localVisualDraftRef.current
+                    )
+                      return;
+                    // Keep accepts further typing. During replacement, park focus outside
+                    // the draft and only return it if the user hasn't moved on.
+                    const fallback = surfaceRef.current?.querySelector<HTMLElement>(
+                      `${VIEW_SWITCH} [aria-pressed="true"]`,
+                    );
+                    if (choice === "disk" || !focusReviewCaret())
+                      fallback?.focus({ preventScroll: true });
+                    const applied = await (choice === "disk"
+                      ? persistence.resolveWithDisk(revision)
+                      : persistence.resolveWithLocal(
+                          revision,
+                          () =>
+                            !localVisualDraftRef.current ||
+                            backgroundVisualCommitRef.current?.commit() === "clean",
+                        ));
+                    if (
+                      choice === "disk" &&
+                      applied &&
+                      fallback &&
+                      fallback.ownerDocument.activeElement === fallback
+                    )
+                      focusReviewCaret();
+                    if (applied) {
+                      setSyncNotice((notice) => (notice?.reviewAgain ? null : notice));
+                    } else {
+                      setSyncNotice({
+                        reviewAgain: true,
+                        label: gt`Review again`,
+                        message: gt`The compared versions could not be applied. Check both files again.`,
+                      });
+                    }
+                  }}
+                >
+                  {choice === "local"
+                    ? gt`Save my draft over this version`
+                    : gt`Use disk and keep my previous draft for this session`}
+                </button>
+              ))
+            }
+          </VisualDraft.Consumer>
+        </details>
+      ) : null}
+      {persistence && workingSnapshot?.recoverySource != null && !workingSnapshot.conflict ? (
+        <details className="max-h-48 overflow-auto p-2 text-sm">
+          <summary>{gt`Review previous draft`}</summary>
+          <pre className="whitespace-pre-wrap break-all">{workingSnapshot.recoverySource}</pre>
+          <VisualDraft.Consumer>
+            {(draft) => (
+              <button
+                type="button"
+                className="underline"
+                disabled={workingSnapshot.pending || draft}
+                onClick={() => {
+                  const now = persistence.getSnapshot();
+                  if (
+                    !now.pending &&
+                    !now.conflict &&
+                    !now.error &&
+                    !now.editingBlocked &&
+                    !localVisualDraftRef.current &&
+                    now.editVersion === workingSnapshot.editVersion &&
+                    now.recoverySource === workingSnapshot.recoverySource
+                  )
+                    persistence.restoreRecovery();
+                }}
+              >{gt`Restore previous draft`}</button>
+            )}
+          </VisualDraft.Consumer>
+        </details>
+      ) : null}
       {(showEditor || sourceRecovery.blocked) && sourceRecovery.recovery ? (
         <LatexVisualRecoveryBar
           key={sourceRecovery.recovery.identity}
@@ -2375,7 +2911,7 @@ function LatexSurface(props: ScientLatexSurfaceProps) {
           </T>
         </p>
       ) : null}
-      {props.startBar}
+      <TemplateItem name="startBar" />
       <div
         className="scient-latex-content"
         ref={containerRef}
@@ -2384,8 +2920,17 @@ function LatexSurface(props: ScientLatexSurfaceProps) {
         {showEditor ? (
           <div
             ref={primaryPaneRef}
+            role="application"
+            aria-label={gt`LaTeX source`}
+            tabIndex={-1}
             className={cn("scient-latex-pane", mode === "split" ? "scient-latex-pane-sized" : null)}
             onPointerDownCapture={(event) => {
+              // Read-only diffs have no input of their own. Keep unhandled typing
+              // and paste in this pane instead of triggering type-to-focus chat.
+              const pane = event.currentTarget;
+              if (!pane.contains(pane.ownerDocument.activeElement)) {
+                pane.focus({ preventScroll: true });
+              }
               syncRequestRef.current += 1;
               containerRef.current?.dispatchEvent(
                 new CustomEvent("scient-latex-source-interaction"),
@@ -2394,7 +2939,49 @@ function LatexSurface(props: ScientLatexSurfaceProps) {
             }}
             onMouseDownCapture={sourceCitation.onMouseDown}
             onClickCapture={sourceCitation.onClick}
-            onKeyDownCapture={() => {
+            onKeyDownCapture={(event) => {
+              const shortcut = shortcutLetter(event);
+              const redoWithY =
+                shortcut === "y" && event.ctrlKey && !event.metaKey && !event.shiftKey;
+              if (
+                sharedSource?.ownsHistory &&
+                persistence &&
+                !event.nativeEvent.isComposing &&
+                !event.defaultPrevented &&
+                !event.altKey &&
+                (event.ctrlKey || event.metaKey) &&
+                (shortcut === "z" || redoWithY) &&
+                (document.activeElement === event.currentTarget ||
+                  document.activeElement?.tagName === "DIFFS-CONTAINER") &&
+                event.currentTarget.contains(document.activeElement)
+              ) {
+                // While PM owns this session, never let an empty branch or a
+                // refused inverse fall through to Pierre's retained history.
+                event.preventDefault();
+                event.stopPropagation();
+                const status = persistence.getSnapshot();
+                const binding = sourceBinding.current;
+                if (
+                  !sourceRecovery.blocked &&
+                  !localVisualDraftRef.current &&
+                  !persistence.getPendingInput() &&
+                  !status.editingBlocked &&
+                  // A failing save holds nothing back: the writer's own edits still undo.
+                  binding &&
+                  binding.documentId === persistence.documentId &&
+                  binding.editVersion === status.editVersion &&
+                  binding.snapshot.source === status.draftSource &&
+                  sharedSource.replay(event.shiftKey || redoWithY)
+                ) {
+                  setSyncNotice(null);
+                } else {
+                  setSyncNotice({
+                    label: gt`History unavailable`,
+                    message: gt`No matching edit can be replayed in this document version. Check for pending changes or a linked file.`,
+                  });
+                }
+                return;
+              }
               syncRequestRef.current += 1;
               containerRef.current?.dispatchEvent(
                 new CustomEvent("scient-latex-source-interaction"),
@@ -2415,7 +3002,17 @@ function LatexSurface(props: ScientLatexSurfaceProps) {
           >
             {linkedSourcePane ? (
               <LatexVisualSourcePane
+                returnToSource={() => focusSourceCaret(sourceEditor.current)}
+                onEditorChange={onSourceEditorChange}
+                nativeHistoryGeneration={nativeHistoryGeneration}
+                onSessionEdit={historyState?.shared ? sharedSource?.accepted : undefined}
+                isReplaying={sharedSource?.isReplaying}
                 citationOpener={citationOpener}
+                onOpenFile={
+                  linkedSourceReveal && linkedSourceReveal.path !== props.relativePath
+                    ? openVisualFile
+                    : undefined
+                }
                 threadRef={props.threadRef}
                 onCite={props.onCite}
                 key={linkedSourceReveal?.path ?? props.relativePath}
@@ -2456,6 +3053,10 @@ function LatexSurface(props: ScientLatexSurfaceProps) {
                 citationReveal={props.citationReveal}
                 citationRootRelativePath={resolvedRootRelativePath ?? undefined}
                 persistence={persistence}
+                onEditorChange={onSourceEditorChange}
+                nativeHistoryGeneration={nativeHistoryGeneration}
+                onSessionEdit={historyState?.shared ? sharedSource?.accepted : undefined}
+                isReplaying={sharedSource?.isReplaying}
                 environmentId={props.environmentId}
                 cwd={props.cwd}
                 relativePath={props.relativePath}
@@ -2490,123 +3091,89 @@ function LatexSurface(props: ScientLatexSurfaceProps) {
             ) : null}
             {showVisual || visualOpened ? (
               <div style={{ display: showVisual ? "contents" : "none" }}>
-                <ReaderBarHostContext value={readerBarHost(showVisual ? readerSlot : null, true)}>
-                  <Suspense fallback={<LatexDocumentPreparation />}>
-                    <LatexResultFileDigests
-                      value={
-                        resultFileDigests?.scope === resultFileScope
-                          ? resultFileDigests.digests
-                          : null
-                      }
-                    >
-                      <LatexProjectVisualEditor
-                        onOpenResult={
-                          openingKey === null
-                            ? undefined
-                            : (result) => {
-                                const observation = visualOpening.current;
-                                if (observation?.key === openingKey) observation.reportOpen(result);
-                              }
-                        }
-                        sourceNavigation={showVisual ? visualNavigation : null}
-                        citationSource={
-                          props.threadRef ? { ...props.threadRef, cwd: props.cwd } : undefined
-                        }
-                        onCite={props.onCite}
-                        onRevealSource={
-                          mode === "split" && splitPreview === "visual"
-                            ? (owner) => {
-                                visualSourceRequest.current += 1;
-                                setVisualSourceReveal({
-                                  path: owner.path,
-                                  from: owner.from,
-                                  to: owner.to,
-                                  source: owner.source,
-                                  precise: owner.precise === true,
-                                  rootRelativePath: owner.rootRelativePath,
-                                  requestId: visualSourceRequest.current,
-                                });
-                              }
-                            : undefined
-                        }
-                        // The project's recovery copy is retired only when nothing is
-                        // unsaved, so a failed or queued save of this file counts too.
-                        selectedPending={sourcePending}
-                        fileTruncated={props.truncated}
-                        fileReadOnly={persistence === null}
-                        onSaved={() => {
-                          if (target) notifyLatexBindingChange(target);
-                        }}
-                        onProjectStateChange={setVisualProjectState}
-                        onOpenFileSource={(path, line) =>
-                          props.onOpenFileSource(
-                            path,
-                            line,
-                            resolvedRootRelativePath
-                              ? { latexRootRelativePath: resolvedRootRelativePath }
-                              : undefined,
-                          )
-                        }
-                        rootRelativePath={resolvedRootRelativePath}
-                        rootResolutionMessage={
-                          resolution.pending
-                            ? gt`Finding the document…`
-                            : (resolution.error ??
-                              gt`Choose the document to compile in the toolbar.`)
-                        }
-                        onRetryRootResolution={resolution.error ? resolution.retry : undefined}
-                        rootResolutionPending={resolution.pending}
-                        compiledBibliography={
-                          build.snapshot?.rootRelativePath === resolvedRootRelativePath &&
-                          build.snapshot.state === "succeeded" &&
-                          !build.snapshot.pendingRerun
-                            ? (build.snapshot.compiledBibliography ?? null)
+                <VisualBarContent value={readerBarHost(visualSlot, true)}>
+                  <ReaderBarHostContext value={visualHost}>
+                    <Suspense fallback={<LatexDocumentPreparation />}>
+                      <LatexResultFileDigests
+                        value={
+                          resultFileDigests?.scope === resultFileScope
+                            ? resultFileDigests.digests
                             : null
                         }
-                        // The open document, not its path: an in-place rename keeps
-                        // this editor, while its drafts move with `draftKey`.
-                        key={documentId ?? visualDraftKey}
-                        {...(documentId === null ? {} : { editorInstanceKey: documentId })}
-                        source={workingSource}
-                        sourceSnapshot={editorSourceSnapshot}
-                        buildPageAnchors={pageAnchors}
-                        onLocalDraftChange={reportLocalVisualDraft}
-                        draftKey={visualDraftKey}
-                        fileRevision={workingSnapshot?.baselineRevision ?? props.revision}
-                        environmentId={props.environmentId}
-                        cwd={props.cwd}
-                        relativePath={props.relativePath}
-                        disabled={
-                          props.truncated ||
-                          persistence === null ||
-                          renaming ||
-                          sourceRecovery.blocked ||
-                          sourceNeedsAttention
-                        }
-                        onEdit={handleVisualEdit}
-                        flushReferenceEdits={persistence?.flushNow}
-                        documentPersistence={persistence ? [persistence] : []}
-                        onEditingChange={ignoreVisualEditing}
-                        onOpenSource={() => selectMode("source")}
-                        onOpenRoot={(mode = "source") => {
-                          if (
-                            !resolvedRootRelativePath ||
-                            resolvedRootRelativePath === props.relativePath
-                          )
-                            selectMode(mode);
-                          else
-                            props.onOpenFileSource(
-                              resolvedRootRelativePath,
-                              mode === "source" ? 1 : undefined,
-                              mode === "visual" ? { latexPreviewMode: "visual" } : undefined,
-                            );
-                        }}
-                        registerFinishEditing={registerFinishVisualEditing}
-                        registerBackgroundCommit={registerBackgroundVisualCommit}
-                      />
-                    </LatexResultFileDigests>
-                  </Suspense>
-                </ReaderBarHostContext>
+                      >
+                        <LatexProjectVisualEditor
+                          stableOpening
+                          onOpenResult={openingKey === null ? undefined : reportVisualOpen}
+                          sourceNavigation={showVisual ? visualNavigation : null}
+                          citationSource={citationSource}
+                          onCite={props.onCite}
+                          onRevealSource={
+                            mode === "split" && splitPreview === "visual"
+                              ? revealVisualSource
+                              : undefined
+                          }
+                          // The project's recovery copy is retired only when nothing is
+                          // unsaved, so a failed or queued save of this file counts too.
+                          selectedPending={sourcePending}
+                          fileTruncated={props.truncated}
+                          fileReadOnly={persistence === null}
+                          onSaved={onVisualSaved}
+                          onProjectStateChange={setVisualProjectState}
+                          onOpenFileSource={openVisualFile}
+                          rootRelativePath={openRootRelativePath}
+                          rootResolutionMessage={
+                            resolution.pending
+                              ? gt`Finding the document…`
+                              : (resolution.error ?? gt`Choose the document to compile`)
+                          }
+                          onRetryRootResolution={resolution.error ? resolution.retry : undefined}
+                          rootResolutionPending={resolution.pending}
+                          compiledBibliography={
+                            build.snapshot?.rootRelativePath === resolvedRootRelativePath &&
+                            build.snapshot.state === "succeeded" &&
+                            !build.snapshot.pendingRerun
+                              ? (build.snapshot.compiledBibliography ?? null)
+                              : null
+                          }
+                          // The open document, not its path: an in-place rename keeps
+                          // this editor, while its drafts move with `draftKey`.
+                          key={documentId ?? visualDraftKey}
+                          {...(documentId === null ? {} : { editorInstanceKey: documentId })}
+                          source={workingSource}
+                          sourceSnapshot={editorSourceSnapshot}
+                          buildPageAnchors={pageAnchors}
+                          onLocalDraftChange={reportLocalVisualDraft}
+                          onProtectionChange={setVisualProtection}
+                          draftKey={visualDraftKey}
+                          fileRevision={workingSnapshot?.baselineRevision ?? props.revision}
+                          environmentId={props.environmentId}
+                          cwd={props.cwd}
+                          relativePath={props.relativePath}
+                          // Typing goes on through a conflict or a failed save:
+                          // the session's notice asks, and the draft is kept.
+                          disabled={
+                            props.truncated ||
+                            persistence === null ||
+                            renaming ||
+                            sourceRecovery.blocked
+                          }
+                          onEdit={handleVisualEdit}
+                          flushReferenceEdits={persistence?.flushNow}
+                          documentPersistence={visualPersistence}
+                          onEditingChange={ignoreVisualEditing}
+                          onOpenSource={openVisualSource}
+                          onOpenRoot={openVisualRoot}
+                          focusProse={focusProse}
+                          liveHistory={sourceSession ? registerHistory : undefined}
+                          sourceSession={sourceSession}
+                          registerFinishEditing={registerFinishVisualEditing}
+                          registerSaveProject={registerSaveVisualProject}
+                          registerBackgroundCommit={registerBackgroundVisualCommit}
+                        />
+                      </LatexResultFileDigests>
+                    </Suspense>
+                  </ReaderBarHostContext>
+                </VisualBarContent>
               </div>
             ) : null}
             {activePreview === "pdf" ? (

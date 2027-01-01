@@ -1,4 +1,4 @@
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
 interface ActiveSurfaceDeparture {
   readonly threadRef: ScopedThreadRef;
@@ -16,9 +16,10 @@ export function registerActiveSurfaceDeparture(owner: ActiveSurfaceDeparture): (
   };
 }
 
+/** `targetSurfaceId` null: the request closes the panel, leaving no surface active. */
 export function requestActiveSurfaceDeparture(
   threadRef: ScopedThreadRef,
-  targetSurfaceId: string,
+  targetSurfaceId: string | null,
   run: () => void,
 ): void {
   const owner = activeDeparture;

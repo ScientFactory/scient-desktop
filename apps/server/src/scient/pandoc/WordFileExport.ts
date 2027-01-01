@@ -5,12 +5,14 @@
  */
 import {
   ScientWordExportError,
-  type DocumentBundle,
-  type DocumentWarning,
   type ScientWordFileExportRequest,
   type ScientWordLatexExportRequest,
-  type ScientWordDiagramPlan,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientPandoc";
+import type {
+  DocumentBundle,
+  DocumentWarning,
+  ScientWordDiagramPlan,
+} from "@t3tools/contracts/scientConversationExport";
 import { exportFileName } from "@scientfactory/conversation";
 import { inspectMarkdownDocument } from "@scientfactory/scient-markdown";
 import * as HostProcess from "@t3tools/shared/HostProcess";

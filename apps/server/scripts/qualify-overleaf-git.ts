@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Qualification entrypoint uses host paths and process identity.
+// oxlint-disable effecttsgo/node-builtin-import -- Qualification entrypoint uses host paths and process identity.
 import * as NodeCrypto from "node:crypto";
 import * as NodePath from "node:path";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -10,7 +10,9 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
-import { Command, Flag, Prompt } from "effect/cli";
+import * as Command from "effect/cli/Command";
+import * as Flag from "effect/cli/Flag";
+import * as Prompt from "effect/cli/Prompt";
 import * as Executor from "../src/scient/overleaf/OverleafGitExecutor.ts";
 import * as Repository from "../src/scient/overleaf/OverleafRepository.ts";
 import {

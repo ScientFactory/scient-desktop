@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Vite loads this before dependency installation and service initialization.
+// oxlint-disable effecttsgo/node-builtin-import -- Vite loads this before dependency installation and service initialization.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -112,7 +112,10 @@ export function cachedTestTasks(
   if (!Array.isArray(uncached) || !uncached.every((file) => typeof file === "string")) {
     throw new Error("Invalid uncached test files");
   }
-  const files: Array<string> = [];
+  // Vite+ takes ready tasks in descending name order. Rank before grouping so
+  // the server sequencer's longest files keep priority throughout the shard.
+  const ranks = new Map<string, number>();
+  const rankWidth = String(request.files.length).length;
   for (const file of request.files) {
     if (
       typeof file !== "string" ||
@@ -122,10 +125,10 @@ export function cachedTestTasks(
     ) {
       throw new Error("Cached tests must be test files inside the checkout");
     }
-    files.push(file);
+    if (!ranks.has(file)) ranks.set(file, request.files.length - ranks.size);
   }
   const tasks: Record<string, CachedTestTask> = {};
-  const sorted = [...new Set(files)].sort();
+  const sorted = [...ranks.keys()].sort();
   // SCIENT-FORK:START — a package's configured suite can include files outside its directory.
   const packageDir = "packageDir" in request ? request.packageDir : undefined;
   if (
@@ -137,11 +140,17 @@ export function cachedTestTasks(
     throw new Error("Invalid cached test package directory");
   }
   // SCIENT-FORK:END
+  const owners = new Map<string, string>();
   const owningDirectory = (file: string) => {
     if (packageDir !== undefined) return NodePath.resolve(root, packageDir);
-    let directory = NodePath.dirname(NodePath.join(root, file));
-    while (directory !== root && !NodeFS.existsSync(NodePath.join(directory, "package.json"))) {
-      directory = NodePath.dirname(directory);
+    const folder = NodePath.dirname(NodePath.join(root, file));
+    let directory = owners.get(folder);
+    if (directory === undefined) {
+      directory = folder;
+      while (directory !== root && !NodeFS.existsSync(NodePath.join(directory, "package.json"))) {
+        directory = NodePath.dirname(directory);
+      }
+      owners.set(folder, directory);
     }
     return directory;
   };
@@ -186,7 +195,8 @@ export function cachedTestTasks(
       const workerOptions = group.length > 1 ? " --isolate --maxWorkers=1" : "";
       const paths = group.map((file) => quoteRelativePath(NodePath.join(root, file))).join(" ");
       const cached = !uncached.includes(group[0]!);
-      tasks[`test-cache:${key}`] = {
+      const rank = group.reduce((best, file) => Math.max(best, ranks.get(file)!), 0);
+      tasks[`test-cache:${String(rank).padStart(rankWidth, "0")}-${key}`] = {
         dependsOn: [runTask],
         command: `${cached ? `${includeMarker}=1 ` : ""}node ${runner} ${command.slice("vp ".length)}${workerOptions} -- ${paths}`,
         ...(directory === root ? {} : { cwd: NodePath.relative(root, directory) }),

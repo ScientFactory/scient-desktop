@@ -1,4 +1,4 @@
-import { PRIMARY_LOCAL_ENVIRONMENT_ID } from "@t3tools/contracts";
+import { PRIMARY_LOCAL_ENVIRONMENT_ID } from "@t3tools/contracts/ipc";
 import {
   makeLocalFileTracer,
   makeTraceSink,
@@ -30,9 +30,13 @@ import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as SynchronizedRef from "effect/SynchronizedRef";
 import * as Tracer from "effect/Tracer";
-import { OtlpExporter, OtlpLogger, OtlpTracer } from "effect/observability";
+import * as OtlpExporter from "effect/observability/OtlpExporter";
+import * as OtlpLogger from "effect/observability/OtlpLogger";
+import * as OtlpTracer from "effect/observability/OtlpTracer";
 
 import desktopPackageJson from "../../package.json" with { type: "json" };
+// SCIENT-FORK: Windows boot milestones use the existing trace file without its OTLP delegate.
+import * as WindowsStartup from "../scient/startupTiming/WindowsStartup.ts";
 
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 import { SCIENT_DESKTOP_IDENTITY } from "@t3tools/shared/scientDesktopIdentity";
@@ -726,16 +730,25 @@ const layerTelemetry = Layer.unwrap(
                   SharedObservability.layerOtlpSerialization(endpoints.traces.export.protocol),
                 ),
               );
-        const tracer = yield* makeLocalFileTracer({
+        // SCIENT-FORK:START — share the rotation/batching sink, never the export delegate.
+        const local = {
           filePath: tracePath,
           maxBytes: DESKTOP_LOG_FILE_MAX_BYTES,
           maxFiles: DESKTOP_LOG_FILE_MAX_FILES,
           batchWindowMs: DESKTOP_TRACE_BATCH_WINDOW_MS,
           sink,
-          ...(delegate ? { delegate } : {}),
-        });
-
-        return Layer.succeed(Tracer.Tracer, tracer);
+        };
+        const tracer = yield* makeLocalFileTracer({ ...local, ...(delegate ? { delegate } : {}) });
+        const tracing = Layer.succeed(Tracer.Tracer, tracer);
+        if (environment.platform !== "win32") return tracing;
+        return Layer.merge(
+          tracing,
+          WindowsStartup.layer(
+            delegate ? yield* makeLocalFileTracer(local) : tracer,
+            currentDesktopRunId,
+          ),
+        );
+        // SCIENT-FORK:END
       }),
     ).pipe(Layer.provide(OtlpExporter.layerFlusher));
 

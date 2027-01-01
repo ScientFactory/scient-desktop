@@ -1,9 +1,9 @@
-// @effect-diagnostics nodeBuiltinImport:off - tests change the file system while a search runs.
+// oxlint-disable effecttsgo/node-builtin-import -- tests change the file system while a search runs.
 import type * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { EnvironmentFilePath } from "@t3tools/contracts";
+import { EnvironmentFilePath } from "@t3tools/contracts/fileOpening";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import { describe, expect, it } from "@effect/vitest";

@@ -385,11 +385,7 @@ async function toolButton(name: string) {
 async function reachTool(command: Command) {
   const button = await toolButton(command.path[0]!);
   if (command.path.length > 1) await reachMenuItem(command.path, () => clickButton(button));
-  else {
-    if (command.path[0] === "Edit formula as LaTeX")
-      await expect.poll(() => document.activeElement?.tagName).toBe("MATH-FIELD");
-    button.focus();
-  }
+  else button.focus();
 }
 
 /** First inputs: a key with a letter, a non-BMP character, a composition. */
@@ -455,14 +451,10 @@ async function activate(
   }
   expect(keys.states).toHaveLength(count + edit.length / 2 + 4);
   const left = keys.states.at(-1)!;
-  // The caption returns to its listing and formula source to its formula.
+  // The caption returns to its listing.
   // All other exits return to the editor, even at the document boundary.
   const destination =
-    command.path[0] === "Add code caption"
-      ? "Code listing"
-      : command.path[0] === "Edit formula as LaTeX"
-        ? "Inline equation"
-        : "Visual LaTeX document editor";
+    command.path[0] === "Add code caption" ? "Code listing" : "Visual LaTeX document editor";
   expect(left.split("|")[0], left).toBe(destination);
   expect(left).toContain("Mid");
   if (destination === "Visual LaTeX document editor") {
@@ -501,7 +493,7 @@ async function activate(
   return { kind, opened, left, source, states: keys.states };
 }
 
-// Every command gets the letter burst, including an arrow, astral edit and
+// Every writing input gets the letter burst, including an arrow, astral edit and
 // Escape. Also start with an astral key and an IME commit on each input path.
 // Keep the source-specific checks in activate and the distinct exit targets.
 const MENU_INPUTS = new Set([
@@ -542,7 +534,6 @@ const TOOL_INPUTS = new Set([
   "Edit table caption",
   "Add algorithm caption",
   "Add code caption",
-  "Edit formula as LaTeX",
   "Edit text",
 ]);
 
@@ -608,6 +599,14 @@ const NO_FIELD = new Set([
   ].map((name) => "Insert › Theorems & proofs › " + name),
 ]);
 
+// One menu entry maps each of these to the same command as Theorem, with its environment's name.
+// Proof draws its title in another place, so it keeps its own case.
+const LIKE_THEOREM = new Set(
+  ["Claim", "Corollary", "Definition", "Example", "Lemma", "Proposition", "Remark"].map(
+    (name) => "Insert › Theorems & proofs › " + name,
+  ),
+);
+
 describe("writing menu commands", async () => {
   const seen = new Set<string>();
   for (const [source, menus] of [
@@ -624,6 +623,7 @@ describe("writing menu commands", async () => {
         const name = command.path.join(" › ");
         if (seen.has(name)) continue;
         seen.add(name);
+        if (LIKE_THEOREM.has(name)) continue;
         check(
           { source, prepare: atCaret, reach: (found) => reachMenuItem(found.path) },
           command,
@@ -672,11 +672,6 @@ const TOOL_FIXTURES = [
       "Before.\n\n\\begin{lstlisting}\nx = 1\n\\end{lstlisting}",
     ),
     prepare: selecting(),
-  },
-  {
-    object: "formula",
-    source: document_("", "Before $x$ text after."),
-    prepare: selecting("latexInlineMath"),
   },
   {
     object: "table without a caption",
@@ -840,6 +835,10 @@ describe("moving between fields", async () => {
         expect(FIELD_KEYS[name], name).toBeDefined();
         const command = { path: [object, field.getAttribute("aria-label") ?? String(index), name] };
         const path = command.path.join(" › ");
+        // One branch of an inline field moves for Enter as for Tab, which runs in every field;
+        // Enter's own run is where FIELD_INPUTS pins it. An arrow that is not handled moves as
+        // the browser does, which differs by place, so arrows run in every field too.
+        if (bindings === "inline" && name === "Enter" && !FIELD_INPUTS.has(path)) continue;
         seen.add(path);
         check(
           { source, prepare: (editor) => caretAtEnd(editor, index, name === "ArrowLeft") },

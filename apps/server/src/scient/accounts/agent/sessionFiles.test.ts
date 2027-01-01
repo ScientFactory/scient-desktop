@@ -1,15 +1,15 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Probe real filesystem modes, symlinks and shell parsing with synthetic values.
+// oxlint-disable effecttsgo/node-builtin-import -- Probe real filesystem modes, symlinks and shell parsing with synthetic values.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeChildProcess from "node:child_process";
 import {
   AccountId,
-  BrowserProfileId,
   defaultBrowserProfileRecord,
   type AccountsSnapshot,
   type AccountSummary,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import { BrowserProfileId } from "@t3tools/contracts/browserProfile";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";

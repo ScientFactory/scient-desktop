@@ -1,4 +1,4 @@
-import type { MessageId } from "@t3tools/contracts";
+import type { MessageId } from "@t3tools/contracts/baseSchemas";
 import { useLayoutEffect, useRef, useState } from "react";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { type ChatMessage } from "../../types";
@@ -16,6 +16,7 @@ import { type TimelineFollowPolicy, useTimelineFollow } from "./useTimelineFollo
 type TimelineFollowInput = Parameters<typeof useTimelineFollow>[0];
 
 interface ReadingFollowInput extends Omit<TimelineFollowInput, "policy"> {
+  readonly runs?: Parameters<typeof useResponseFollow>[0]["runs"];
   readonly composerOverlayElement: HTMLElement | null;
   readonly timelineMessages: ReadonlyArray<ChatMessage>;
   readonly isDraftHeroState: boolean;
@@ -65,7 +66,8 @@ export function useReadingFollow(input: ReadingFollowInput) {
     routeThreadKey,
     activeThreadKey,
     isServerThread,
-    serverProjection,
+    runs,
+    detailLoaded,
     timelineMessages,
     isDraftHeroState,
     hasLatestRun,
@@ -91,6 +93,7 @@ export function useReadingFollow(input: ReadingFollowInput) {
   );
   // A first prompt being placed, or a scroll to the end in flight: saves and the follow wait.
   const [timelinePositioningPending, setTimelinePositioningPending] = useState(false);
+  const [answerActionsHiddenBelow, setAnswerActionsHiddenBelow] = useState(false);
   const [unreadBelowCount, setUnreadBelowCount] = useState(0);
   // The first prompt this window sent, until its placement ends.
   const placedAnchorRef = useRef<MessageId | null>(null);
@@ -98,9 +101,9 @@ export function useReadingFollow(input: ReadingFollowInput) {
   const navigationGenerationRef = useRef(0);
   const responseFollow = useResponseFollow({
     threadKey: routeThreadKey,
-    runs: serverProjection?.runs,
+    runs,
     messages: timelineMessages,
-    loaded: !isServerThread || serverProjection !== null,
+    loaded: !isServerThread || detailLoaded,
   });
   const {
     start: startResponseFollow,
@@ -115,6 +118,7 @@ export function useReadingFollow(input: ReadingFollowInput) {
     setResetThreadKey(routeThreadKey);
     setTimelinePositioningPending(false);
     setUnreadBelowCount(0);
+    setAnswerActionsHiddenBelow(false);
   }
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- resets the reading-end ref and the navigation generation the scroll handlers read for a new thread
   useLayoutEffect(() => {
@@ -221,7 +225,8 @@ export function useReadingFollow(input: ReadingFollowInput) {
   });
 
   return {
-    showScrollToBottom: follow.showScrollToBottom,
+    showScrollToBottom: follow.showScrollToBottom || answerActionsHiddenBelow,
+    setAnswerActionsHiddenBelow,
     unreadBelowCount,
     setUnreadBelowCount,
     timelinePositioningPending,

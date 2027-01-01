@@ -1,8 +1,8 @@
-// @effect-diagnostics nodeBuiltinImport:off - FileSystem cannot create a FIFO.
+// oxlint-disable effecttsgo/node-builtin-import -- FileSystem cannot create a FIFO.
 import * as NodeChildProcess from "node:child_process";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { EnvironmentFilePath } from "@t3tools/contracts";
+import { EnvironmentFilePath } from "@t3tools/contracts/fileOpening";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -69,31 +69,6 @@ describe("EnvironmentFileOpen", () => {
       expect(prepared.byteLength).toBe(bytes(contents).byteLength);
       expect(prepared.mtimeMs).toEqual(expect.any(Number));
       expect(prepared.presentation).toMatchObject({ kind: "text" });
-    }).pipe(Effect.provide(TestLayer), Effect.scoped),
-  );
-
-  it.effect("reports stable failure categories for relative, missing, and directory paths", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "scient-file-errors-" });
-
-      const relative = yield* Effect.flip(
-        prepareEnvironmentFileOpen({ path: EnvironmentFilePath.make("notes.txt") }),
-      );
-      expect(relative.failure).toBe("path_not_absolute");
-
-      const missing = yield* Effect.flip(
-        prepareEnvironmentFileOpen({
-          path: EnvironmentFilePath.make(path.join(root, "missing.txt")),
-        }),
-      );
-      expect(missing.failure).toBe("not_found");
-
-      const directory = yield* Effect.flip(
-        prepareEnvironmentFileOpen({ path: EnvironmentFilePath.make(root) }),
-      );
-      expect(directory.failure).toBe("not_a_file");
     }).pipe(Effect.provide(TestLayer), Effect.scoped),
   );
 

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Compile and inspect real native staging fixtures.
+// oxlint-disable effecttsgo/node-builtin-import -- Compile and inspect real native staging fixtures.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";

@@ -1,5 +1,7 @@
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { useAtomCommand } from "~/state/use-atom-command";
-import type { EnvironmentId, PullRequestRef, PullRequestReviewVerdict } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { PullRequestRef, PullRequestReviewVerdict } from "@t3tools/contracts/pullRequest";
 import { CheckIcon, MessageSquareIcon, XCircleIcon } from "lucide-react";
 import { getMessages, msg, useGT, useMessages, type Msg } from "gt-react";
 import { useEffect, useState, type ReactNode, type RefObject } from "react";
@@ -117,9 +119,30 @@ export function PullRequestReviewForm({
   const selectedVerdict =
     offered.find((verdict) => verdict.value === requestedVerdict) ?? offered[0];
 
+  // SCIENT-FORK: A verdict or target changed while transcribing leaves the summary for review.
+  const currentReview = useStableCallback(() => ({
+    active,
+    pending,
+    environmentId,
+    reviewKey,
+    headSha,
+    account: reference.expectedAccountId,
+    selectedVerdict,
+  }));
   const submit = async (verdict: (typeof VERDICTS)[number], text: string) => {
     const submittedComments = usePullRequestReviewStore.getState().drafts[reviewKey] ?? [];
-    if (pending || !canSubmit(verdict.value, text, submittedComments.length)) return;
+    const current = currentReview();
+    if (
+      !current.active ||
+      current.pending ||
+      current.selectedVerdict !== verdict ||
+      current.environmentId !== environmentId ||
+      current.reviewKey !== reviewKey ||
+      current.headSha !== headSha ||
+      current.account !== reference.expectedAccountId ||
+      !canSubmit(verdict.value, text, submittedComments.length)
+    )
+      return;
     const submittedBody = text;
     onPendingChange(true);
     const result = await submitReview({
@@ -181,13 +204,11 @@ export function PullRequestReviewForm({
           aria-label={gt`Review summary`}
           onValueChange={(next) => setSummary(reviewKey, next)}
           onKeyDown={(event) => {
-            if (event.nativeEvent.isComposing || event.keyCode === 229 || event.repeat) return;
-            if (
-              selectedVerdict !== undefined &&
-              isCommentSubmitShortcut(event, body, pending || speech.preparing, true)
-            ) {
+            if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+            if (selectedVerdict !== undefined && isCommentSubmitShortcut(event)) {
               event.preventDefault();
               event.stopPropagation();
+              if (event.repeat) return;
               speech.submitAfterDictation((text) => void submit(selectedVerdict, text));
             }
           }}

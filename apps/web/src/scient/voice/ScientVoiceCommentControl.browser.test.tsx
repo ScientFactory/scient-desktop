@@ -1,6 +1,7 @@
 import type { VoiceSetupSnapshot } from "./voiceClient";
 import { render as _fixtureRender, type Screen, act } from "../../../test/render";
-import { EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -35,22 +36,22 @@ vi.mock("./ScientVoiceComposerControl.tsx", () => ({
   ScientVoiceComposerControl: ({
     ariaLabel,
     presentation,
-    readyModelOnly,
+    modelReady,
     activeProviderInstanceId,
   }: {
     ariaLabel: string;
     presentation: string;
-    readyModelOnly: boolean;
+    modelReady: boolean;
     activeProviderInstanceId?: string;
-  }) => (
-    <button
-      type="button"
-      aria-label={ariaLabel}
-      data-presentation={presentation}
-      data-ready-model-only={String(readyModelOnly)}
-      data-provider={activeProviderInstanceId}
-    />
-  ),
+  }) =>
+    modelReady && (
+      <button
+        type="button"
+        aria-label={ariaLabel}
+        data-presentation={presentation}
+        data-provider={activeProviderInstanceId}
+      />
+    ),
 }));
 
 import { ScientVoiceCommentControl } from "./ScientVoiceCommentControl.tsx";

@@ -511,7 +511,7 @@ export interface RedactionContext {
   readonly refusal: string;
   /** Applied to each redacted JSON-RPC document, the refusal included (`discoveryFinisher`). */
   readonly finish?: ((document: string) => string) | undefined;
-  /** Sees each redacted SSE payload, so the exchange knows which requests were answered. */
+  /** Sees each redacted upstream document, SSE or JSON, so the exchange knows what was answered. */
   readonly onMessage?: ((document: string) => void) | undefined;
 }
 
@@ -533,6 +533,7 @@ export const redactJsonStream = (
       flush(controller) {
         parts.push(decoder.decode());
         const redacted = safelyRedactJson(parts.join(""), context.credentials, context.agentIds);
+        if (redacted !== undefined) context.onMessage?.(redacted);
         controller.enqueue(
           new TextEncoder().encode(finished(redacted ?? context.refusal, context)),
         );

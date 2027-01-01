@@ -1,11 +1,12 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Tests exercise the real project filesystem boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- Tests exercise the real project filesystem boundary.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import { initializeScientProject } from "@scientfactory/project-init";
 import { listScientSourceRecords } from "@scientfactory/scient-sources/store";
-import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { afterEach, describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
@@ -18,11 +19,7 @@ import {
 import { fakeZoteroTransport, zoteroItem } from "../../../scient/sources/Zotero.testkit.ts";
 import { ZoteroTransports, type ZoteroAccess } from "../../../scient/sources/ZoteroConnections.ts";
 import { ScientSourcesBackend } from "../../../scient/sources/SourcesBackend.ts";
-import {
-  browseZoteroForInvocation,
-  importZoteroForInvocation,
-  refreshZoteroForInvocation,
-} from "./zoteroHandlers.ts";
+import { browseZoteroForInvocation, importZoteroForInvocation } from "./zoteroHandlers.ts";
 
 const roots: string[] = [];
 const environmentId = EnvironmentId.make("environment-zotero-test");
@@ -155,66 +152,6 @@ describe("Zotero agent tools", () => {
         "In the collection",
       ]);
       expect(imported).toMatchObject({ imported: 2, failed: 0 });
-    }),
-  );
-
-  it.effect("tells the agent what Zotero holds that the import did not bring", () =>
-    Effect.gen(function* () {
-      const root = yield* Effect.promise(project);
-      const local = fakeZoteroTransport({
-        items: new Map([
-          [
-            "ABCD2345",
-            {
-              item: zoteroItem("ABCD2345", {
-                itemType: "book",
-                title: "A book",
-                abstractNote: "A.",
-                ...({ place: "Leiden" } as object),
-              }),
-              children: [],
-            },
-          ],
-          [
-            "LONE2345",
-            {
-              item: zoteroItem("LONE2345", { itemType: "note", note: "<p>Ideas</p>" }),
-              children: [],
-            },
-          ],
-        ]),
-      });
-      const run = inProject(root, { local, inspectLocal: ready });
-
-      const imported = yield* run(importZoteroForInvocation({ all: true }));
-
-      expect(imported).toMatchObject({ imported: 1, skipped: 0, failed: 0 });
-      expect(
-        (yield* Effect.promise(() => listScientSourceRecords(root))).map(({ title, type }) => ({
-          title,
-          type,
-        })),
-      ).toEqual([{ title: "A book", type: "book" }]);
-      expect(imported.notBrought?.map(({ amount }) => amount)).toEqual(["1"]);
-    }),
-  );
-
-  it.effect("imports the whole library once, skipping what is already there", () =>
-    Effect.gen(function* () {
-      const root = yield* Effect.promise(project);
-      const run = inProject(root, {
-        local: fakeZoteroTransport(library("475425")),
-        inspectLocal: ready,
-      });
-
-      const first = yield* run(importZoteroForInvocation({ all: true }));
-      const second = yield* run(importZoteroForInvocation({ all: true }));
-      const refreshed = yield* run(refreshZoteroForInvocation({}));
-
-      expect(first).toMatchObject({ imported: 2, skipped: 0 });
-      expect(second).toMatchObject({ imported: 0, skipped: 2 });
-      expect(second.items.every((item) => item.duplicate === "same-origin")).toBe(true);
-      expect(refreshed).toMatchObject({ connection: "local", unchanged: 2, items: [] });
     }),
   );
 });

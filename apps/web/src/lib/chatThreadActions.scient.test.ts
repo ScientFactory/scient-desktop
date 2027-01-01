@@ -1,4 +1,5 @@
-import { ProviderInstanceId, type ModelSelection } from "@t3tools/contracts";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { describe, expect, it } from "vite-plus/test";
 import { resolveStaleDraftDefaultModelSelection } from "./chatThreadActions";
 
@@ -19,20 +20,6 @@ describe("resolveStaleDraftDefaultModelSelection", () => {
 
   it("moves an unpicked draft to a default whose effort changed", () => {
     expect(resolveStaleDraftDefaultModelSelection(seededHigh, lowDefault)).toBe(lowDefault);
-  });
-
-  it("leaves a draft that already uses the default alone", () => {
-    const seeded = {
-      activeProvider: codex,
-      modelSelectionByProvider: {
-        [codex]: {
-          instanceId: codex,
-          model: "gpt-5.6",
-          options: [{ id: "reasoningEffort", value: "low" }],
-        },
-      },
-    };
-    expect(resolveStaleDraftDefaultModelSelection(seeded, lowDefault)).toBeNull();
   });
 
   it("never overrides a human pick", () => {

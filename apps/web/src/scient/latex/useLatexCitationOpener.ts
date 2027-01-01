@@ -1,5 +1,6 @@
 import type { CitationItem } from "@scientfactory/scient-sources";
-import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useRef, type MouseEvent, type PointerEvent } from "react";
 
 import { sourceOffset } from "../math/input/sourceAdapter";
@@ -44,7 +45,16 @@ export function useLatexCitationOpener(input: {
   return {
     opens: (items) => resolveCitationEntries(candidates, items).length > 0,
     open: (items, quote, at) => {
-      openCitation({ environmentId, threadRef, root, documentPath, candidates, items, quote, at });
+      openCitation({
+        environmentId,
+        threadRef,
+        root,
+        documentPath,
+        candidates,
+        items,
+        quote,
+        at,
+      });
     },
   };
 }

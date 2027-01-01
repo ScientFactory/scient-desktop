@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Library imports pin into a checkout found through the Promise-based store.
+// oxlint-disable effecttsgo/node-builtin-import -- Library imports pin into a checkout found through the Promise-based store.
 import * as NodeFSP from "node:fs/promises";
 
 import { scientProjectRootFor } from "@scientfactory/scient-sources/project-files";

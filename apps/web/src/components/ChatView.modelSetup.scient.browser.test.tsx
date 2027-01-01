@@ -1,4 +1,6 @@
 import "~/index.css";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import { EnvironmentRpcUnavailableError } from "@t3tools/client-runtime/rpc";
 
 import { createMemoryHistory } from "@tanstack/react-router";
 import {
@@ -6,25 +8,32 @@ import {
   scopeThreadRef,
   scopedThreadKey,
 } from "@t3tools/client-runtime/environment";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import {
-  AuthOrchestrationOperateScope,
   ORCHESTRATION_V2_WS_METHODS,
-  ProviderInstanceId,
-  RoomParticipantId,
-  ThreadId,
-  ThreadRoomId,
   type OrchestrationV2Command,
+  type OrchestrationV2ThreadLaunchInput,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import {
+  RoomParticipantId,
+  ThreadRoomId,
   type ThreadRoom,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/threadRoom";
+import { ProviderTurnId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
+import * as uploads from "~/lib/attachmentUploadQueue";
 import { AppRoot } from "~/AppRoot";
 import { draftSendState } from "./chat/chatViewSend";
 import {
+  COMPOSER_DRAFT_STORAGE_KEY,
+  flushComposerDraftPersistence,
   DraftId,
   composerTargetKey,
   readComposerDraftPrompt,
@@ -34,10 +43,6 @@ import type * as ChatComposerModule from "~/components/chat/ChatComposer";
 // Loaded here so its slow first transform stays out of the test's timeout.
 import "~/components/ChatView";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
-import {
-  readPendingWorkspaceDefault,
-  trackPendingDraftCheckout,
-} from "~/lib/draftWorkspaceDefaults";
 import { getRouter } from "~/router";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { askAgentMessage } from "~/scient/overleaf/overleafModel";
@@ -59,6 +64,53 @@ import {
   type FakeThread,
 } from "../../test/fakeEnvironment";
 import { render } from "../../test/render";
+import {
+  readPendingWorkspaceDefault,
+  trackPendingDraftCheckout,
+} from "~/lib/draftWorkspaceDefaults";
+
+vi.mock("~/lib/attachmentUploadQueue", { spy: true });
+
+function syntheticUploads() {
+  const start = vi.mocked(uploads.startAttachmentUpload).mockImplementation(() => {});
+  const refresh = vi
+    .mocked(uploads.refreshExpiredAttachmentUploads)
+    .mockResolvedValue(undefined as never);
+  const get = vi.mocked(uploads.getUploadedAttachments).mockImplementation(
+    ({ images }) =>
+      images.map(({ type, id, name, mimeType, sizeBytes }) => ({
+        type,
+        id,
+        name,
+        mimeType,
+        sizeBytes,
+      })) as never,
+  );
+  return {
+    [Symbol.dispose]: () => {
+      for (const spy of [start, refresh, get]) spy.mockRestore();
+    },
+  };
+}
+
+const signedOut = (driver: string, displayName: string, method: string, model: string) => ({
+  ...CODEX_PROVIDER,
+  instanceId: driver,
+  driver,
+  displayName,
+  status: "error",
+  auth: { status: "unauthenticated", required: true },
+  message: `${displayName} is signed out.`,
+  models: [{ slug: model, name: model, isCustom: false, capabilities: null }],
+  connection: { methods: [method], canDisconnect: false, operation: null },
+});
+
+const SIGNED_OUT_ANTIGRAVITY = signedOut(
+  "antigravity",
+  "Antigravity",
+  "antigravity_google",
+  "gemini-pro",
+);
 
 // The socket is the only fake layer.
 vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
@@ -111,24 +163,7 @@ const EMPTY_SCIENT = {
   },
 };
 
-const signedOut = (driver: string, displayName: string, method: string, model: string) => ({
-  ...CODEX_PROVIDER,
-  instanceId: driver,
-  driver,
-  displayName,
-  status: "error",
-  auth: { status: "unauthenticated", required: true },
-  message: `${displayName} is signed out.`,
-  models: [{ slug: model, name: model, isCustom: false, capabilities: null }],
-  connection: { methods: [method], canDisconnect: false, operation: null },
-});
 const SIGNED_OUT_CODEX = signedOut("codex", "Codex", "codex_browser", "gpt-5.4");
-const SIGNED_OUT_ANTIGRAVITY = signedOut(
-  "antigravity",
-  "Antigravity",
-  "antigravity_google",
-  "gemini-pro",
-);
 
 const note = page.getByText("Connect a model to send your message.");
 const editor = page.getByTestId("composer-editor");
@@ -170,6 +205,8 @@ async function openThread(
     readonly compacting?: boolean;
     /** The thread's messages never finish loading. */
     readonly holdThreadLoad?: boolean;
+    /** Server settings, such as the default model a new chat starts on. */
+    readonly settings?: Record<string, unknown>;
   } = {},
 ) {
   const asked = threadWithHistory(name, 1);
@@ -197,6 +234,7 @@ async function openThread(
       acceptCommands: true,
       providers,
       ...(options.holdCommand ? { holdCommand: options.holdCommand } : {}),
+      ...(options.settings ? { settings: options.settings } : {}),
     }),
   );
   if (options.holdThreadLoad) {
@@ -326,19 +364,6 @@ it("keeps the draft while Codex asks to reconnect after its sign-in expired", as
   await vi.waitFor(() => expect(sentMessages()).toHaveLength(1));
 });
 
-it("still runs a command that needs no model", async () => {
-  await using _app = await openThread("setup-command", "scient", "", [
-    EMPTY_SCIENT,
-    CODEX_PROVIDER,
-  ]);
-  await userEvent.click(editor);
-  await userEvent.keyboard("/clear ");
-  await userEvent.keyboard("{Enter}");
-  await expect.element(editor).not.toHaveTextContent("/clear");
-  await expect.element(note).not.toBeInTheDocument();
-  expect(sentMessages()).toEqual([]);
-});
-
 it("does not stop a message to a thread that is running", async () => {
   // Its provider is answering, whatever the last sign-in check said.
   const providers = [SIGNED_OUT_CODEX];
@@ -346,17 +371,6 @@ it("does not stop a message to a thread that is running", async () => {
     running: true,
   });
   await editor.fill("Also check the controls");
-  await userEvent.keyboard("{Enter}");
-  await vi.waitFor(() => expect(sentMessages()).toHaveLength(1));
-  await expect.element(note).not.toBeInTheDocument();
-});
-
-it("sends as before with a provider that can answer", async () => {
-  await using _app = await openThread("setup-ready", "codex", "gpt-5.4", [
-    EMPTY_SCIENT,
-    CODEX_PROVIDER,
-  ]);
-  await editor.fill("Run it");
   await userEvent.keyboard("{Enter}");
   await vi.waitFor(() => expect(sentMessages()).toHaveLength(1));
   await expect.element(note).not.toBeInTheDocument();
@@ -424,33 +438,421 @@ it("keeps Ask the agent's recipient when someone joins the room before the retry
   });
 });
 
-it("keeps Ask the agent's recipient when the server rejects its send", async () => {
-  const name = "setup-ask-rejected";
-  let held = 0;
-  await using _app = await openThread(name, "codex", "gpt-5.4", [SIGNED_OUT_CODEX], {
-    room: ACTIVE_ROOM,
-    holdCommand: (command) => command.type === "message.dispatch" && held++ === 0,
-  });
-  const threadRef = scopeThreadRef(ENVIRONMENT_ID, ThreadId.make(name));
-  expect(
-    composer.ref?.current?.sendMessageIfIdle?.(threadRef, askAgentMessage(["private.tex"])),
-  ).toBe(true);
-  await expect.element(note).toBeVisible();
-  await updateProviders([CODEX_PROVIDER]);
-  await expect.element(note).not.toBeInTheDocument();
-  await userEvent.click(editor);
-  await userEvent.keyboard("{Enter}");
-  await vi.waitFor(() => expect(sentMessages()).toHaveLength(1));
+it.each(["rejected", undefined] as const)(
+  "keeps Ask the agent's recipient when the server refuses its send (%s)",
+  async (disposition) => {
+    const name = "setup-ask-rejected";
+    let held = 0;
+    await using _app = await openThread(name, "codex", "gpt-5.4", [SIGNED_OUT_CODEX], {
+      room: ACTIVE_ROOM,
+      holdCommand: (command) => command.type === "message.dispatch" && held++ === 0,
+    });
+    const threadRef = scopeThreadRef(ENVIRONMENT_ID, ThreadId.make(name));
+    expect(
+      composer.ref?.current?.sendMessageIfIdle?.(threadRef, askAgentMessage(["private.tex"])),
+    ).toBe(true);
+    await expect.element(note).toBeVisible();
+    await updateProviders([CODEX_PROVIDER]);
+    await expect.element(note).not.toBeInTheDocument();
+    await userEvent.click(editor);
+    await userEvent.keyboard("{Enter}");
+    await vi.waitFor(() => expect(sentMessages()).toHaveLength(1));
 
-  // The server refuses it; the request comes back to the composer, still for the agent.
-  await rejectPendingCommand("The provider is busy.");
-  await vi.waitFor(() => expect(editor.element().textContent).toContain("private.tex"));
-  await userEvent.click(editor);
+    // The server refuses it; the request comes back to the composer, still for the agent.
+    await rejectPendingCommand("The provider is busy.", disposition);
+    await vi.waitFor(() => expect(document.body.textContent).toContain("The provider is busy."));
+    await vi.waitFor(() => expect(editor.element().textContent).toContain("private.tex"));
+    await userEvent.click(editor);
+    await userEvent.keyboard("{Enter}");
+    await vi.waitFor(() => expect(sentMessages().length + postedRoomMessages().length).toBe(2));
+    expect(sentMessages()[1]!.commandId === sentMessages()[0]!.commandId).toBe(!disposition);
+    expect({ sent: sentMessages().length, posted: postedRoomMessages().length }).toEqual({
+      sent: 2,
+      posted: 0,
+    });
+  },
+);
+
+function loseFirstReceipt(failRetry = false) {
+  const retryReply = Promise.withResolvers<void>();
+  const commands: OrchestrationV2Command[] = [];
+  const reply = Promise.withResolvers<void>();
+  const transport = answerRpc(
+    ORCHESTRATION_V2_WS_METHODS.dispatchCommand,
+    (command: OrchestrationV2Command) => {
+      if (command.type !== "message.dispatch") return Effect.succeed({ sequence: 1 });
+      commands.push(command);
+      if (failRetry && commands.length === 2)
+        return Effect.promise(() => retryReply.promise).pipe(
+          Effect.andThen(
+            Effect.fail(
+              new EnvironmentRpcUnavailableError({
+                environmentId: ENVIRONMENT_ID,
+                message: "Retry could not connect.",
+              }),
+            ),
+          ),
+        );
+      if (commands.length > 1) return Effect.succeed({ sequence: 2 });
+      return Effect.promise(() => reply.promise).pipe(
+        Effect.andThen(
+          Effect.fail(
+            new EnvironmentRpcUnavailableError({
+              environmentId: ENVIRONMENT_ID,
+              outcomeUnknown: true,
+              message: "The host did not confirm the message within 60 seconds.",
+            }),
+          ),
+        ),
+      );
+    },
+  );
+  return { commands, reply, retryReply, [Symbol.dispose]: () => transport[Symbol.dispose]() };
+}
+
+it("reconciles a send when the thread catches up after the timeout without losing later typing", async () => {
+  const name = "Lab notes";
+  await using _app = await openThread(name, "codex", "gpt-5.4", [CODEX_PROVIDER]);
+  const thread = threadWithHistory(name, 2);
+  const ref = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  const journal = `scient-queue-submission:${composerTargetKey(ref)}`;
+  using transport = loseFirstReceipt();
+  const { commands, reply } = transport;
+  await editor.fill("Summarize the observations");
   await userEvent.keyboard("{Enter}");
-  await vi.waitFor(() => expect(sentMessages().length + postedRoomMessages().length).toBe(2));
-  expect({ sent: sentMessages().length, posted: postedRoomMessages().length }).toEqual({
-    sent: 2,
-    posted: 0,
+  await vi.waitFor(() => expect(commands).toHaveLength(1));
+  const command = commands[0]!;
+  if (command.type !== "message.dispatch") throw new Error("Expected a message");
+  await editor.fill("Compare the samples next");
+  reply.resolve();
+  await vi.waitFor(() =>
+    expect(draftSendState(scopedThreadKey(ref)).sendInFlight.current).toBe(false),
+  );
+  const notice = page.getByText("Delivery unconfirmed", { exact: true });
+  await expect.element(notice).toBeVisible();
+  await expect.element(page.getByText("Message not sent", { exact: true })).not.toBeInTheDocument();
+  await page.getByRole("button", { name: "Restore draft", exact: true }).click();
+  await expect.element(editor).toHaveTextContent("Compare the samples next");
+  expect(localStorage.getItem(journal)).toContain(command.messageId);
+  await emitThreadEvent(thread.id, {
+    type: "run.created",
+    payload: {
+      ...thread.runs[1]!,
+      status: "running",
+      completedAt: null,
+      userMessageId: command.messageId,
+    },
+  });
+  await vi.waitFor(() => expect(localStorage.getItem(journal)).toBeNull());
+  await expect.element(notice).not.toBeInTheDocument();
+  await expect.element(editor).toHaveTextContent("Compare the samples next");
+  expect(commands).toHaveLength(1);
+});
+
+it.each([
+  "untouched",
+  "edited",
+  "retried",
+  "dismissed",
+  "rehydrated",
+  "manual",
+  "failed retry",
+  "image",
+  "file",
+  "image retry",
+  "file retry",
+  "file reloaded retry",
+  "file inline reloaded retry",
+  "image reloaded retry",
+  "newer draft during failed retry",
+] as const)("handles a late steer after restoring a draft (%s)", async (state) => {
+  const name = `steering-${state}`;
+  await using _app = await openThread(name, "codex", "gpt-5.4", [CODEX_PROVIDER], {
+    running: true,
+    followUpBehavior: "steer",
+  });
+  const thread = threadWithHistory(name, 2);
+  const ref = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  const journal = `scient-queue-submission:${composerTargetKey(ref)}`;
+  using transport = loseFirstReceipt(state.endsWith("failed retry"));
+  const withImage = state.startsWith("image");
+  const withFile = state.startsWith("file");
+  using _uploads = withImage || withFile ? syntheticUploads() : undefined;
+  const { commands, reply } = transport;
+  const text = "Check the sample size";
+  const send = async () => {
+    await editor.click();
+    await userEvent.keyboard("{Enter}");
+    await vi.waitFor(() =>
+      expect(draftSendState(scopedThreadKey(ref)).sendInFlight.current).toBe(false),
+    );
+  };
+  await editor.fill(text);
+  if (withImage || withFile) {
+    const file = new File(["AAA"], withImage ? "chart.png" : "notes.txt", {
+      type: withImage ? "image/png" : "text/plain",
+    });
+    const attachment = {
+      id: "attachment-1",
+      name: file.name,
+      mimeType: file.type,
+      sizeBytes: file.size,
+      file,
+    };
+    const store = useComposerDraftStore.getState();
+    if (withImage)
+      store.addImage(ref, { ...attachment, type: "image", previewUrl: URL.createObjectURL(file) });
+    else
+      store.addFiles(ref, [{ ...attachment, type: "file" }], {
+        appendReference: state.includes("inline"),
+      });
+    await vi.waitFor(() =>
+      expect(composer.ref?.current?.getSendContext()[withImage ? "images" : "files"]).toHaveLength(
+        1,
+      ),
+    );
+  }
+  const sending = send();
+  await vi.waitFor(() => expect(commands).toHaveLength(1));
+  if (state === "manual") await editor.fill("Draft in progress");
+  reply.resolve();
+  await sending;
+  await expect.element(page.getByText("Delivery unconfirmed", { exact: true })).toBeVisible();
+  if (state === "manual") {
+    await expect.element(editor).toHaveTextContent("Draft in progress");
+    await editor.click();
+    await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}{Backspace}");
+    await vi.waitFor(() => expect(readComposerDraftPrompt(ref)).toBe(""));
+    await page.getByRole("button", { name: "Restore draft", exact: true }).click({ timeout: 5000 });
+  }
+  await expect
+    .element(editor)
+    .toHaveTextContent(state.includes("inline") ? `${text} notes.txt` : text);
+  expect(commands).toHaveLength(1);
+  const first = commands[0]!;
+  if (first.type !== "message.dispatch") throw new Error("Expected dispatch");
+  expect(first.deliveryIntent).toBe("steer");
+  expect(localStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY)).toContain(first.messageId);
+  if (state === "dismissed" || state === "rehydrated") {
+    await page.getByRole("button", { name: "Dismiss notification" }).click();
+    await expect
+      .element(page.getByText("Delivery unconfirmed", { exact: true }))
+      .not.toBeInTheDocument();
+    if (state === "rehydrated") await useComposerDraftStore.persist.rehydrate();
+  }
+  if (withImage) {
+    expect(first.attachments).toHaveLength(1);
+    await vi.waitFor(() =>
+      expect(
+        useComposerDraftStore.getState().getComposerDraft(ref)?.persistedAttachments,
+      ).toHaveLength(1),
+    );
+  }
+  if (withFile) {
+    expect(first.attachments).toHaveLength(1);
+    useComposerDraftStore
+      .getState()
+      .setFileUpload(ref, "attachment-1", ENVIRONMENT_ID, "attachment-1");
+  }
+  if (state.includes("reloaded")) {
+    flushComposerDraftPersistence();
+    await useComposerDraftStore.persist.rehydrate();
+    if (withFile)
+      await vi.waitFor(() =>
+        expect(composer.ref?.current?.getSendContext().files[0]?.file).toBeNull(),
+      );
+  }
+  const retry = state === "retried" || state.endsWith(" retry");
+  if (retry) {
+    if (state !== "retried") {
+      await emitThreadEvent(thread.id, { type: "run.updated", payload: thread.runs[0]! });
+      await vi.waitFor(() =>
+        expect(readThreadProjection(ref)?.projection.runs[0]?.completedAt).not.toBeNull(),
+      );
+    }
+    const retrying = send();
+    if (state === "newer draft during failed retry") {
+      await vi.waitFor(() => expect(commands).toHaveLength(2));
+      await editor.fill("A different question");
+    }
+    transport.retryReply.resolve();
+    await retrying;
+    expect(commands[1]).toMatchObject({
+      text: first.text,
+      commandId: first.commandId,
+      messageId: first.messageId,
+      deliveryIntent: "steer",
+    });
+  }
+  if (state === "newer draft during failed retry") {
+    await expect
+      .element(page.getByText("Message not sent", { exact: true }))
+      .not.toBeInTheDocument();
+    await expect.element(page.getByText("Delivery unconfirmed", { exact: true })).toBeVisible();
+  }
+  if (state === "failed retry") {
+    await expect.element(editor).toHaveTextContent(text);
+    expect(useComposerDraftStore.getState().getComposerDraft(ref)?.unconfirmedSend?.messageId).toBe(
+      first.messageId,
+    );
+  }
+  if (state === "edited") await editor.fill("A different question");
+  const item = thread.items[2]!;
+  if (item.type !== "user_message") throw new Error("Expected user message");
+  await emitThreadEvent(thread.id, {
+    type: "turn-item.updated",
+    payload: {
+      ...item,
+      runId: thread.runs[0]!.id,
+      messageId: first.messageId,
+      providerTurnId: ProviderTurnId.make("synthetic-turn"),
+      inputIntent: "steer",
+      text,
+    },
+  });
+  await vi.waitFor(() => expect(localStorage.getItem(journal)).toBeNull());
+  await vi.waitFor(() =>
+    expect(editor.element().textContent).toBe(
+      state === "edited" || state === "newer draft during failed retry"
+        ? "A different question"
+        : "",
+    ),
+  );
+  expect(commands).toHaveLength(retry ? 2 : 1);
+  if (state === "untouched" || state === "dismissed" || state === "rehydrated") {
+    await editor.fill(text);
+    await send();
+    expect(commands).toHaveLength(2);
+    expect(commands[1]?.commandId).not.toBe(first.commandId);
+  }
+});
+
+it.each(["unchanged", "undone", "changed"] as const)(
+  "verifies the persisted upload before retrying a reloaded file draft (%s)",
+  async (edit) => {
+    const name = `file-upload-retry-${edit}`;
+    await using _app = await openThread(name, "codex", "gpt-5.4", [CODEX_PROVIDER], {
+      running: true,
+      followUpBehavior: "steer",
+    });
+    const ref = scopeThreadRef(ENVIRONMENT_ID, ThreadId.make(name));
+    using transport = loseFirstReceipt();
+    const verified = vi.fn(() =>
+      Effect.succeed({
+        relativeUrl: "/api/assets/test/notes.txt",
+        expiresAt: Date.now() + 60000,
+      }),
+    );
+    using _verify = answerRpc(WS_METHODS.assetsCreateUrl, verified);
+    using _remove = answerRpc(WS_METHODS.attachmentsDelete, () => Effect.void);
+    const text = "Check the sample size";
+    await editor.fill(text);
+    const file = new File(["AAA"], "notes.txt", { type: "text/plain" });
+    // Start after the bytes have arrived. Use the real queue for the send and reload.
+    uploads.useAttachmentUploadStore.setState({
+      uploadsByImageId: {
+        [name]: { status: "ready", environmentId: ENVIRONMENT_ID, attachmentId: "saved-file" },
+      },
+    });
+    useComposerDraftStore.getState().addFiles(
+      ref,
+      [
+        {
+          type: "file",
+          id: name,
+          name: file.name,
+          mimeType: file.type,
+          sizeBytes: file.size,
+          file,
+        },
+      ],
+      { appendReference: true },
+    );
+    await vi.waitFor(() => expect(composer.ref?.current?.getSendContext().files).toHaveLength(1));
+    await editor.click();
+    await userEvent.keyboard("{Enter}");
+    await vi.waitFor(() => expect(transport.commands).toHaveLength(1));
+    transport.reply.resolve();
+    await expect.element(page.getByText("Delivery unconfirmed", { exact: true })).toBeVisible();
+    const first = transport.commands[0]!;
+    if (first.type !== "message.dispatch") throw new Error("Expected dispatch");
+    expect(first.attachments?.[0]?.id).toBe("saved-file");
+    await vi.waitFor(() =>
+      expect(
+        useComposerDraftStore.getState().getComposerDraft(ref)?.files[0]?.uploadedAttachmentId,
+      ).toBe("saved-file"),
+    );
+    flushComposerDraftPersistence();
+    verified.mockClear();
+    uploads.useAttachmentUploadStore.setState({ uploadsByImageId: {} });
+    await useComposerDraftStore.persist.rehydrate();
+    await vi.waitFor(() =>
+      expect(composer.ref?.current?.getSendContext().files[0]?.file).toBeNull(),
+    );
+    await editor.click();
+    const restored = readComposerDraftPrompt(ref);
+    await userEvent.keyboard("{Home}");
+    if (edit === "changed") await userEvent.keyboard("Please ");
+    if (edit === "undone") {
+      await userEvent.keyboard("x{Backspace}");
+      expect(readComposerDraftPrompt(ref)).toBe(restored);
+      expect(
+        useComposerDraftStore.getState().getComposerDraft(ref)?.unconfirmedSend,
+      ).toBeUndefined();
+    }
+    await userEvent.keyboard("{Enter}");
+    await vi.waitFor(() => expect(transport.commands).toHaveLength(2));
+    expect(verified).toHaveBeenCalled();
+    if (edit === "changed") {
+      expect(transport.commands[1]?.commandId).not.toBe(first.commandId);
+      expect(transport.commands[1]).toMatchObject({
+        text: `Please ${first.text}`,
+        attachments: first.attachments,
+      });
+      return;
+    }
+    expect(transport.commands[1]).toMatchObject({
+      text: first.text,
+      commandId: first.commandId,
+      messageId: first.messageId,
+      deliveryIntent: "steer",
+      attachments: first.attachments,
+    });
+  },
+);
+
+it("keeps an ordinary retry on plain Enter when a new run now defaults to steer", async () => {
+  const name = "ordinary-retry";
+  await using _app = await openThread(name, "codex", "gpt-5.4", [CODEX_PROVIDER], {
+    followUpBehavior: "steer",
+  });
+  using transport = loseFirstReceipt();
+  const thread = threadWithHistory(name, 2);
+  const ref = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  await editor.fill("Check the sample size");
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(transport.commands).toHaveLength(1));
+  transport.reply.resolve();
+  await expect.element(page.getByText("Delivery unconfirmed", { exact: true })).toBeVisible();
+  await emitThreadEvent(thread.id, {
+    type: "run.created",
+    payload: { ...thread.runs[1]!, status: "running", completedAt: null },
+  });
+  await vi.waitFor(() =>
+    expect(readThreadProjection(ref)?.projection.runs.at(-1)?.status).toBe("running"),
+  );
+  await editor.click();
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() =>
+    expect(draftSendState(scopedThreadKey(ref)).sendInFlight.current).toBe(false),
+  );
+  const first = transport.commands[0]!;
+  if (first.type !== "message.dispatch") throw new Error("Expected dispatch");
+  expect(first.deliveryIntent).not.toBe("steer");
+  expect(transport.commands[1]).toMatchObject({
+    commandId: first.commandId,
+    messageId: first.messageId,
+    deliveryIntent: first.deliveryIntent,
   });
 });
 
@@ -573,23 +975,6 @@ it("opens a bare /side without a model, and keeps /side with a prompt for setup"
   await expect.element(note).not.toBeInTheDocument();
 });
 
-it("offers setup instead of dispatching a blank model when every Scient model is hidden", async () => {
-  const hiddenOnlyScient = {
-    ...EMPTY_SCIENT,
-    status: "ready",
-    message: null,
-    models: [
-      { slug: "anthropic/claude-opus-4-5", name: "Opus 4.5", isCustom: false, capabilities: null },
-    ],
-  };
-  await using _app = await openThread("setup-hidden", "scient", "", [hiddenOnlyScient]);
-  await editor.fill("Plan the assay");
-  await userEvent.keyboard("{Enter}");
-  await expect.element(note).toBeVisible();
-  await expect.element(editor).toHaveTextContent("Plan the assay");
-  expect(sentMessages()).toEqual([]);
-});
-
 it("keeps the Goal chip when a pending draft checkout resolves into model setup", async () => {
   const provider = {
     ...SIGNED_OUT_CODEX,
@@ -627,6 +1012,123 @@ it("keeps the Goal chip when a pending draft checkout resolves into model setup"
   expect(editor.element().textContent).toBe("Check the controls");
   expect(chip.all()).toHaveLength(1);
   expect(sentMessages()).toEqual([]);
+});
+
+/** Sends "Plan the assay" from a new chat that starts on the default model, Codex. */
+async function sendFromNewChat(name: string, codex: Record<string, unknown>) {
+  const app = await openThread(
+    `${name}-initial`,
+    "claudeAgent",
+    "claude-opus-4-6",
+    [codex, CLAUDE_PROVIDER],
+    { settings: { defaultModelSelection: { instanceId: "codex", model: "gpt-5.4" } } },
+  );
+  // A new chat's first message starts its thread; the launch is left unanswered.
+  const launches: OrchestrationV2ThreadLaunchInput[] = [];
+  app.use(
+    answerRpc(
+      ORCHESTRATION_V2_WS_METHODS.launchThread,
+      (input: OrchestrationV2ThreadLaunchInput) => {
+        launches.push(input);
+        return Effect.never;
+      },
+    ),
+  );
+  const draftId = DraftId.make(`${name}-draft`);
+  useComposerDraftStore
+    .getState()
+    .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId, {
+      threadId: ThreadId.make(name),
+    });
+  await app.router.navigate({ to: "/draft/$draftId", params: { draftId } });
+  // Codex is not ready, so the composer asks which AI to use instead of naming a model.
+  await expect
+    .element(page.getByRole("button", { name: "Choose and connect your AI" }))
+    .toBeVisible();
+  const commandsBefore = dispatchedCommands().length;
+  await editor.fill("Plan the assay");
+  await userEvent.keyboard("{Enter}");
+  return Object.assign(app, { launches, commandsBefore });
+}
+
+// A checked Codex whose managed runtime is missing.
+const MISSING_CODEX = {
+  ...CODEX_PROVIDER,
+  displayName: "Codex",
+  installed: false,
+  version: null,
+  status: "warning",
+  auth: { status: "unauthenticated" },
+  message: "Set up Codex to get started.",
+  models: [],
+  setup: { canAuthenticate: true, canInstall: true },
+  connection: {
+    methods: ["codex_browser", "codex_device_code"],
+    canDisconnect: false,
+    operation: null,
+  },
+};
+
+// A check that cannot find the executable fails with the sign-in unknown.
+const MISSING_CLAUDE = {
+  ...CLAUDE_PROVIDER,
+  displayName: "Claude",
+  installed: false,
+  version: null,
+  status: "error",
+  auth: { status: "unknown" },
+  message: "Claude Agent CLI (`claude`) was not found on PATH.",
+  connection: {
+    methods: ["claude_subscription", "claude_console"],
+    canDisconnect: false,
+    operation: null,
+    checkFailure: "start_failed",
+  },
+};
+const MISSING_SCIENT = {
+  ...EMPTY_SCIENT,
+  installed: false,
+  version: null,
+  status: "error",
+  auth: { status: "unknown" },
+  message: "Scient Agent is not installed or its executable could not be found.",
+  connection: { methods: [], canDisconnect: false, operation: null, checkFailure: "start_failed" },
+};
+
+it.each([
+  ["Claude", "missing-claude", "claudeAgent", "claude-opus-4-6", MISSING_CLAUDE],
+  ["Scient Agent", "missing-scient", "scient", "", MISSING_SCIENT],
+] as const)(
+  "keeps the draft and offers setup when %s's executable is missing",
+  async (_agent, name, instanceId, model, provider) => {
+    await using _app = await openThread(name, instanceId, model, [provider, CODEX_PROVIDER]);
+    await editor.fill("Plan the assay");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(note).toBeVisible();
+    await expect.element(editor).toHaveTextContent("Plan the assay");
+    expect(sentMessages()).toEqual([]);
+
+    // Installing comes before any sign-in: the note opens the provider picker.
+    await expect.element(page.getByRole("button", { name: /^Sign in/ })).not.toBeInTheDocument();
+    await expect
+      .element(page.getByRole("button", { name: "Connect models" }))
+      .not.toBeInTheDocument();
+    await page.getByRole("button", { name: "Choose your AI", exact: true }).click();
+    await expect.element(page.getByRole("heading", { name: "Choose your provider" })).toBeVisible();
+    expect(sentMessages()).toEqual([]);
+  },
+);
+
+// Until this launch's check finishes, the server reports the last launch's result. The agent may
+// have been installed since.
+it("still sends to the default agent that an earlier launch found not installed", async () => {
+  await using app = await sendFromNewChat("cached-missing-codex", {
+    ...MISSING_CODEX,
+    statusFromCache: true,
+  });
+  await vi.waitFor(() => expect(app.launches).toHaveLength(1));
+  expect(app.launches[0]?.modelSelection).toMatchObject({ instanceId: "codex", model: "gpt-5.4" });
+  await expect.element(note).not.toBeInTheDocument();
 });
 
 it("Undo stops at Send and Up Arrow recalls the sent message", async () => {

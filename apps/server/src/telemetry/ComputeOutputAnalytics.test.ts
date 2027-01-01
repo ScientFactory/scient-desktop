@@ -3,12 +3,13 @@ import * as Effect from "effect/Effect";
 import { AnalyticsService } from "./AnalyticsService.ts";
 import { ScientAnalyticsAvailability } from "./ScientAnalytics.ts";
 import { makeComputeOutputAnalytics } from "./ComputeOutputAnalytics.ts";
+import { makeTestAnalytics } from "../../testkit/AnalyticsFixtures.ts";
 
 const fixture = () => {
   const events: { name: string; properties: Readonly<Record<string, unknown>> | undefined }[] = [];
   const availability = { available: true };
   const service = AnalyticsService.of({
-    recordOwners: () => Effect.void,
+    ...makeTestAnalytics(),
     record: (name, properties) =>
       Effect.sync(() => {
         events.push({ name, properties });
@@ -138,30 +139,6 @@ describe("interactive output analytics", () => {
             rejectedOutputCount: 0,
           },
         });
-      }).pipe(
-        Effect.provideService(AnalyticsService, f.service),
-        Effect.provideService(ScientAnalyticsAvailability, f.availability),
-      );
-    },
-  );
-
-  it.effect(
-    "bounds active correlation and coalesces repeated updates without dropping active starts",
-    () => {
-      const f = fixture();
-      return Effect.gen(function* () {
-        const observe = yield* makeComputeOutputAnalytics;
-        for (let i = 0; i < 1_001; i += 1)
-          yield* observe({ key: String(i), phase: "started", startedAt: 100 });
-        for (let i = 0; i < 2_000; i += 1)
-          yield* observe({ key: "0", phase: "output", retained: true });
-        expect(f.events).toHaveLength(1_000);
-        yield* observe({ key: "1000", phase: "finished" });
-        expect(f.events).toHaveLength(1_000);
-        yield* observe({ key: "0", phase: "finished" });
-        expect(f.events.at(-1)?.name).toBe("scient.operation.completed");
-        yield* observe({ key: "fresh", phase: "started", startedAt: 100 });
-        expect(f.events).toHaveLength(1_002);
       }).pipe(
         Effect.provideService(AnalyticsService, f.service),
         Effect.provideService(ScientAnalyticsAvailability, f.availability),

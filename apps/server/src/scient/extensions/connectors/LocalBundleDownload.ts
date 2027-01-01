@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- A downloaded bundle is hashed and written as it streams.
+// oxlint-disable effecttsgo/node-builtin-import -- A downloaded bundle is hashed and written as it streams.
 /**
  * An MCP Bundle an MCP Registry entry lists by address and SHA-256: fetched under the connector
  * egress rules (public https only, every redirect checked) and kept only when its bytes match.
@@ -6,7 +6,7 @@
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 
-import { ExtensionsError, type LocalBundleDownload } from "@t3tools/contracts";
+import { ExtensionsError, type LocalBundleDownload } from "@t3tools/contracts/scient/extensions";
 import * as Effect from "effect/Effect";
 
 import {

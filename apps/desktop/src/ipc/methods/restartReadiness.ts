@@ -5,6 +5,8 @@ import * as DesktopRestartTiming from "../../app/DesktopRestartTiming.ts";
 import * as ElectronWindow from "../../electron/ElectronWindow.ts";
 import * as DesktopInstallTiming from "../../scient/installTiming/DesktopInstallTiming.ts";
 import * as DesktopStartupTiming from "../../scient/startupTiming/DesktopStartupTiming.ts";
+import * as DesktopUpdateCoordinator from "../../scient/updateCoordination/DesktopUpdateCoordinator.ts";
+import * as BackgroundUpdatePreparation from "../../scient/updatePreparation/BackgroundUpdatePreparation.ts";
 import * as DesktopIpc from "../DesktopIpc.ts";
 import * as IpcChannels from "../channels.ts";
 
@@ -83,6 +85,30 @@ export const reportReady = DesktopIpc.makeIpcMethod({
         restartConfirmedAt: Option.isSome(timing) ? yield* timing.value.confirmedAt : undefined,
       });
     }
+    // SCIENT-FORK:START — interaction is telemetry. Empty workspaces and disabled composers
+    // are valid destinations, and the restart token has already been consumed.
+    const coordinator = yield* Effect.serviceOption(
+      DesktopUpdateCoordinator.DesktopUpdateCoordinator,
+    );
+    let completedSession = false;
+    if (
+      Option.isSome(coordinator) &&
+      (restartCompleted || (attemptId === undefined && launchId === undefined))
+    ) {
+      completedSession = yield* coordinator.value.completeWorkspaceUsable(
+        attemptId !== undefined ? { attemptId } : undefined,
+      );
+    }
+    const backgroundPrep = yield* Effect.serviceOption(
+      BackgroundUpdatePreparation.BackgroundUpdatePreparation,
+    );
+    if (
+      Option.isSome(backgroundPrep) &&
+      (restartCompleted || completedSession || (attemptId === undefined && projectRestored))
+    ) {
+      yield* Effect.forkDetach(backgroundPrep.value.confirmRunningVersionHealthy);
+    }
+    // SCIENT-FORK:END
     return restartCompleted;
   }),
 });

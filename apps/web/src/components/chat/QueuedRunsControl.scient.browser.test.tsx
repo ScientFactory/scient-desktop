@@ -4,9 +4,11 @@ import {
   NodeId,
   RunId,
   TurnItemId,
-  type OrchestrationV2Run,
-  type OrchestrationV2ThreadProjection,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2Run,
+  OrchestrationV2ThreadProjection,
+} from "@t3tools/contracts/orchestrationV2";
 import * as Cause from "effect/Cause";
 import type { ComponentProps } from "react";
 import { createRef } from "react";
@@ -146,6 +148,33 @@ describe("held queue Send now", () => {
       input: { threadId: props.threadId, runId: RunId.make("run-2") },
     });
   });
+});
+
+it("keeps pending sends and late failures with the originating machine's queue", async () => {
+  setup(heldQueue({}));
+  const first = Promise.withResolvers<unknown>();
+  const second = Promise.withResolvers<unknown>();
+  state.command.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+  const ref = createRef<QueuedRunsControlHandle>();
+  await using screen = await render(<QueuedRunsControl {...props} ref={ref} />);
+  const send = () =>
+    act(async () => {
+      expect(ref.current?.steerNext(false)).toBe(true);
+    });
+  await send();
+  const other = { ...props, environmentId: EnvironmentId.make("environment:other") };
+  await screen.rerender(<QueuedRunsControl {...other} ref={ref} />);
+  await send();
+  expect(state.command).toHaveBeenCalledTimes(2);
+  await act(async () =>
+    first.resolve({ _tag: "Failure", cause: Cause.fail(new Error("First queue failed")) }),
+  );
+  expect(screen.container.querySelector('[role="alert"]')).toBeNull();
+  await send();
+  expect(state.command).toHaveBeenCalledTimes(2);
+  await screen.rerender(<QueuedRunsControl {...props} ref={ref} />);
+  expect(screen.getByRole("alert").element().textContent).toContain("First queue failed");
+  await act(async () => second.resolve({ _tag: "Success", value: undefined }));
 });
 
 it("shows a failed start with Retry, keeps the row, and retries that message", async () => {

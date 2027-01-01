@@ -1,5 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off -- A measurement script over real library folders.
-// @effect-diagnostics globalDate:off globalTimers:off globalConsole:off -- It times with the wall clock.
+// oxlint-disable effecttsgo/node-builtin-import -- A measurement script over real library folders.
+// oxlint-disable effecttsgo/global-date, effecttsgo/global-timers, effecttsgo/global-console -- It times with the wall clock.
 /**
  * The Sources scale gate: writes the seeded test Library, then times each gate line in a fresh
  * Node process through the Library route functions, with peak memory and event-loop delay.
@@ -20,7 +20,7 @@ import {
   ScientSourcesDuplicatesResult,
   ScientSourcesOverviewResult,
   ScientSystematicReviewResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientSources";
 import * as Schema from "effect/Schema";
 import { mergeScientLibraryDuplicates } from "@scientfactory/scient-sources/library-merge";
 import {

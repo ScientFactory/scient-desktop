@@ -1,8 +1,5 @@
-import {
-  BROWSER_PROFILE_MAX_COUNT,
-  BrowserProfileId,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+import { BROWSER_PROFILE_MAX_COUNT, BrowserProfileId } from "@t3tools/contracts/browserProfile";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as DateTime from "effect/DateTime";
 
 import { persistClientSettingsUpdate } from "~/hooks/useSettings";

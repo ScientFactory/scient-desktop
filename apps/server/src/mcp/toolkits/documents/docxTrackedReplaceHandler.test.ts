@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Tests exercise the real project filesystem boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- Tests exercise the real project filesystem boundary.
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
@@ -7,7 +7,8 @@ import * as NodePath from "node:path";
 import { BindingGeneration, type PdfSourceDescriptor } from "@scientfactory/document-artifacts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { afterEach, describe, expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
@@ -95,8 +96,8 @@ const pdfSource = {
 const ready = {
   status: "ready",
   engine: "LibreOffice",
-  version: "26.2.4.2",
-  buildId: "0229ac93fcf0d7cbc6376066c6f35021cef002dc",
+  version: "26.8.4.1",
+  buildId: "45ac747bff3b97c2a418fdd292fa62e321db726b",
   platformArch: "darwin-arm64",
   provisioning: "pinned-archive",
   sofficePath: "/office/soffice",
@@ -277,7 +278,7 @@ describe("Word tracked replacement tool", () => {
         revision: { deletionId: "1", insertionId: "2", ...REVIEW },
         pageCount: 1,
         editPage: 1,
-        engine: { name: "LibreOffice", version: "26.2.4.2", provisioning: "pinned-archive" },
+        engine: { name: "LibreOffice", version: "26.8.4.1", provisioning: "pinned-archive" },
         support: {
           inputPolicy: "trusted-fixtures",
           isolation: "process-boundary",

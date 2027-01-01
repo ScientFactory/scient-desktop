@@ -1,6 +1,9 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { useThreadShell } from "~/state/entities";
-import { ASSISTANT_CITATION_MAX_COMMENT_LENGTH, type AssistantCitation } from "@t3tools/contracts";
+import {
+  ASSISTANT_CITATION_MAX_COMMENT_LENGTH,
+  type AssistantCitation,
+} from "@t3tools/contracts/assistantCitations";
 import { T, useGT, Var } from "gt-react";
 import { useImperativeHandle, useRef, useState, type Ref } from "react";
 import { flushSync } from "react-dom";
@@ -9,8 +12,12 @@ import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { isMacPlatform } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 
+// SCIENT-FORK:START
 import { ScientVoiceCommentControl } from "~/scient/voice/ScientVoiceCommentControl";
+import { FieldDictationMeter } from "~/scient/voice/useFieldDictation";
 import { buildVoiceDraftReplacement } from "~/scient/voice/voiceComposerInsert";
+import { useVoiceRecording, isRecordingFor } from "~/scient/voice/voiceRecording";
+// SCIENT-FORK:END
 
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -49,7 +56,20 @@ export function AssistantCitationCommentEditor({
     citation.threadId ? scopeThreadRef(citation.environmentId, citation.threadId) : null,
   );
   const [comment, setComment] = useState(citation.comment ?? "");
-  const [voiceBusy, setVoiceBusy] = useState(false);
+  // SCIENT-FORK:START
+  const [voiceOwnerKey, setVoiceOwnerKey] = useState<string | null>(null);
+  const voiceBusy = voiceOwnerKey !== null;
+  const recording = useVoiceRecording();
+  const recordingId =
+    recording?.phase === "recording" && recording.ownerKey === voiceOwnerKey ? recording.id : null;
+  const finishDictationRef = useRef<() => void>(null);
+  // Save or Send pressed before the words arrived; it goes on once they do.
+  const submitDictatedRef = useRef<((comment: string) => void) | null>(null);
+  const onVoiceBusyChange = (busy: boolean, ownerKey: string) => {
+    if (!busy) submitDictatedRef.current = null;
+    setVoiceOwnerKey(busy ? ownerKey : null);
+  };
+  // SCIENT-FORK:END
   const [confirmingDiscard, setConfirmingDiscard] = useState(false);
   const keepEditingRef = useRef<HTMLButtonElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -85,6 +105,18 @@ export function AssistantCitationCommentEditor({
       onSubmit(comment);
     }
   };
+  // SCIENT-FORK:START
+  const press = (submitComment: (comment: string) => void) => {
+    if (!voiceBusy) {
+      if (!commentTooLong) submitComment(comment);
+      return;
+    }
+    submitDictatedRef.current = submitComment;
+    finishDictationRef.current?.();
+    // Pressed as the microphone opened, which ends nothing: a later stop must not submit.
+    if (isRecordingFor(voiceOwnerKey)) submitDictatedRef.current = null;
+  };
+  // SCIENT-FORK:END
   const submitLabel =
     mode === "create" ? gt`Add to chat` : gt({ context: "verb, saves the comment" })`Save`;
   const keyboardDescription =
@@ -97,12 +129,17 @@ export function AssistantCitationCommentEditor({
   return (
     <div
       data-citation-comment-editor="true"
+      // SCIENT-FORK: the levels take the place of the ghost text.
+      className={recordingId ? "relative [&_textarea]:placeholder:text-transparent" : undefined}
       aria-busy={voiceBusy || undefined}
       onKeyDown={(event) => {
         event.stopPropagation();
         if (event.nativeEvent.isComposing || event.keyCode === 229) return;
         if (event.key === "Escape") {
           event.preventDefault();
+          if (event.repeat || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) {
+            return;
+          }
           if (confirmingDiscard) keepEditing();
           else cancel();
         }
@@ -138,6 +175,7 @@ export function AssistantCitationCommentEditor({
             event.keyCode !== 229
           ) {
             event.preventDefault();
+            if (event.repeat) return;
             if (event.metaKey || event.ctrlKey) {
               submitAndSend();
             } else {
@@ -146,6 +184,8 @@ export function AssistantCitationCommentEditor({
           }
         }}
       />
+      {/* SCIENT-FORK: the microphone's levels show in the empty comment. */}
+      {comment === "" ? <FieldDictationMeter recordingId={recordingId} inset="flush" /> : null}
       {commentTooLong ? (
         <p role="status" className="pt-1 text-xs text-destructive">
           <T>
@@ -162,19 +202,28 @@ export function AssistantCitationCommentEditor({
       ) : null}
       <div
         data-citation-comment-footer="true"
-        className="mt-2 flex min-w-0 items-center justify-end gap-2"
+        className="mt-2 flex min-w-0 flex-wrap items-center justify-end gap-2"
       >
         <ScientVoiceCommentControl
-          className={voiceBusy ? "min-w-0 flex-1" : ""}
+          // While it records, on its own line above Cancel and Save.
+          className={voiceBusy ? "min-w-0 basis-full" : ""}
+          levels={comment.length > 0}
+          finishRef={finishDictationRef}
           disabled={commentTooLong}
           environmentId={citation.environmentId}
           {...(activeProviderInstanceId ? { activeProviderInstanceId } : {})}
           projectId={sourceThread?.projectId ?? null}
-          onBusyChange={setVoiceBusy}
+          onBusyChange={onVoiceBusyChange}
           onTranscript={(transcript) => {
             const replacement = buildVoiceDraftReplacement(comment, transcript).replacement;
             setComment(replacement);
             onDraftChange?.(replacement);
+            const submitDictated = submitDictatedRef.current;
+            submitDictatedRef.current = null;
+            if (submitDictated && replacement.length <= ASSISTANT_CITATION_MAX_COMMENT_LENGTH) {
+              submitDictated(replacement);
+              return;
+            }
             queueMicrotask(() => textareaRef.current?.focus({ preventScroll: true }));
           }}
         />
@@ -188,11 +237,7 @@ export function AssistantCitationCommentEditor({
             </Button>
           </div>
         ) : (
-          <div
-            className={voiceBusy ? "hidden" : "flex items-center gap-2"}
-            inert={voiceBusy || undefined}
-            aria-hidden={voiceBusy || undefined}
-          >
+          <div className="flex items-center gap-2">
             <Button
               variant="ghost-muted"
               size="xs"
@@ -206,12 +251,15 @@ export function AssistantCitationCommentEditor({
             <SharedTooltipTrigger
               disabled={commentTooLong}
               label={gt`Save to composer (${{ shortcut: saveShortcut }})`}
+              // Above, it would cover the comment: Save can open under the pointer that clicked Cite.
+              side="bottom"
               render={
                 <Button
                   size="xs"
-                  disabled={submissionBlocked}
+                  disabled={commentTooLong}
                   onPointerDown={(event) => event.preventDefault()}
-                  onClick={submit}
+                  data-citation-save=""
+                  onClick={() => press(onSubmit)}
                 />
               }
             >
@@ -231,13 +279,14 @@ export function AssistantCitationCommentEditor({
             {canSend ? (
               <SharedTooltipTrigger
                 label={gt`Save and send (${{ shortcut: sendShortcut }})`}
+                side="bottom"
                 render={
                   <Button
                     variant="outline"
                     size="xs"
-                    disabled={submissionBlocked}
+                    disabled={commentTooLong}
                     onPointerDown={(event) => event.preventDefault()}
-                    onClick={submitAndSend}
+                    onClick={() => press(onSubmitAndSend)}
                   />
                 }
               >

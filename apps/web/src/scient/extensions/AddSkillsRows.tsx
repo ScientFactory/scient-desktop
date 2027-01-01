@@ -1,4 +1,4 @@
-import type { ImportableSkill, PersonalSkillCandidate } from "@t3tools/contracts";
+import type { ImportableSkill, PersonalSkillCandidate } from "@t3tools/contracts/scientSkills";
 import { T, useGT, Var } from "gt-react";
 
 import { Button } from "../../components/ui/button";

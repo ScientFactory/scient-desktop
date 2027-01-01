@@ -1,14 +1,12 @@
-import { CheckpointScopeId, ProjectId, RunId, ThreadId } from "@t3tools/contracts";
+import { CheckpointScopeId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import type * as Fiber from "effect/Fiber";
 import * as FiberMap from "effect/FiberMap";
 import * as FiberSet from "effect/FiberSet";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-// SCIENT-FORK:START repository-refresh-per-cwd
-import * as Semaphore from "effect/Semaphore";
-// SCIENT-FORK:END repository-refresh-per-cwd
 
 import * as ProjectEnrichment from "../project/ProjectEnrichmentService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -19,6 +17,9 @@ import * as CheckpointCapture from "./CheckpointCaptureService.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 
 const REPOSITORY_REFRESH_CONCURRENCY = 4;
+// Time for a message sent right after a turn to start the next one, whose end looks instead.
+// Not longer, or a short next turn can have ended already and no longer shows.
+const PULL_REQUEST_LOOKUP_DELAY = "1 second";
 
 export class RunFinalizationError extends Schema.TaggedError<RunFinalizationError>()(
   "RunFinalizationError",
@@ -136,11 +137,11 @@ export const layerObserver = Layer.effect(
     const projects = yield* ProjectService.ProjectService;
     const enrichment = yield* ProjectEnrichment.ProjectEnrichmentService;
     const pullRequestLookups = yield* FiberMap.make<string>();
-    // SCIENT-FORK:START repository-refresh-per-cwd — keyed by folder, so a newer request replaces
-    // only the folders it re-reads and a rewind's other folders still refresh; also offered upstream.
-    const repositoryRefreshes = yield* FiberMap.make<string>();
-    const repositoryRefreshPermits = yield* Semaphore.make(REPOSITORY_REFRESH_CONCURRENCY);
-    // SCIENT-FORK:END repository-refresh-per-cwd
+    const repositoryRefreshes = yield* FiberMap.make<ThreadId>();
+    const repositoryBatches = new WeakMap<
+      Fiber.Fiber<unknown, unknown>,
+      { readonly cwds: ReadonlyArray<string>; readonly finished: Set<string> }
+    >();
     const identityRefreshes = yield* FiberMap.make<ProjectId>();
     // A turn can add the first remote (`git remote add`, `gh repo create --push`), which the
     // enrichment and resolver caches would otherwise keep reporting as missing for a minute.
@@ -167,14 +168,22 @@ export const layerObserver = Layer.effect(
     return {
       refreshAfterTurn: pullRequests.refreshAfterTurn,
       // A project can track dozens of repositories, so the next turn must not wait for them all.
-      // A newer turn's refresh replaces a running one.
+      // A newer turn's refresh replaces a running one, so an older read cannot publish last, and
+      // takes over the repositories it had not finished.
       refreshRepositories: Effect.fn("RunFinalizationService.refreshRepositories")(function* ({
         threadId,
         cwds,
       }) {
-        // SCIENT-FORK:START repository-refresh-per-cwd
-        yield* Effect.forEach(
-          cwds,
+        const running = yield* FiberMap.get(repositoryRefreshes, threadId);
+        const replaced = Option.isSome(running) ? repositoryBatches.get(running.value) : undefined;
+        const unfinished =
+          replaced?.cwds.filter((cwd) => !replaced.finished.has(cwd) && !cwds.includes(cwd)) ?? [];
+        const batch = {
+          cwds: unfinished.length === 0 ? cwds : [...cwds, ...unfinished],
+          finished: new Set<string>(),
+        };
+        const fiber = yield* Effect.forEach(
+          batch.cwds,
           (cwd) =>
             vcsStatus.refreshLocalStatus(cwd).pipe(
               Effect.catch((error) =>
@@ -184,12 +193,11 @@ export const layerObserver = Layer.effect(
                   detail: error.message,
                 }),
               ),
-              repositoryRefreshPermits.withPermits(1),
-              FiberMap.run(repositoryRefreshes, cwd),
+              Effect.andThen(Effect.sync(() => batch.finished.add(cwd))),
             ),
-          { discard: true },
-        );
-        // SCIENT-FORK:END repository-refresh-per-cwd
+          { concurrency: REPOSITORY_REFRESH_CONCURRENCY, discard: true },
+        ).pipe(FiberMap.run(repositoryRefreshes, threadId));
+        repositoryBatches.set(fiber, batch);
       }),
       refresh: Effect.fn("RunFinalizationService.refresh")(
         function* ({ cwd, threadId, runId }) {
@@ -203,20 +211,23 @@ export const layerObserver = Layer.effect(
           yield* refreshMissingRepositoryIdentity(thread.projectId).pipe(
             FiberMap.run(identityRefreshes, thread.projectId),
           );
-          if (
-            !shouldRefreshPullRequestStatus({
+          const shouldLookUp = ({ branch, activeRunId }: typeof thread) =>
+            shouldRefreshPullRequestStatus({
               refName: local.refName,
               isDefaultRef: local.isDefaultRef,
-              threadBranch: thread.branch,
-              activeRunId: thread.activeRunId,
+              threadBranch: branch,
+              activeRunId,
               completedRunId: runId,
-            })
-          ) {
-            return;
-          }
+            });
+          if (!shouldLookUp(thread)) return;
           // The forge CLI can take minutes, so the next turn must not wait for it. A newer
           // turn's lookup replaces a running one instead of queueing behind the cwd's lock.
-          yield* vcsStatus.refreshPullRequestStatus(cwd).pipe(
+          yield* Effect.gen(function* () {
+            yield* Effect.sleep(PULL_REQUEST_LOOKUP_DELAY);
+            const current = yield* projections.getThreadShell(threadId);
+            if (!current || !shouldLookUp(current)) return;
+            yield* vcsStatus.refreshPullRequestStatus(cwd, local.refName);
+          }).pipe(
             Effect.catch((error) =>
               Effect.logWarning("failed to refresh pull request status after run completion", {
                 threadId,

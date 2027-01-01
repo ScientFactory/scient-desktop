@@ -1,10 +1,14 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Synthetic legacy queue fixtures.
+// oxlint-disable effecttsgo/node-builtin-import -- Synthetic legacy queue fixtures.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { ComposerContextId, ThreadId, type OrchestrationMessageContext } from "@t3tools/contracts";
+import {
+  ComposerContextId,
+  type OrchestrationMessageContext,
+} from "@t3tools/contracts/composerContext";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as ServerConfig from "../../config.ts";

@@ -9,12 +9,36 @@ it.
 
 ## What is collected
 
+- When you dictate, Scient reports recording length ranges, a quiet or clipping
+  warning, the language setting, engine and model size category, processing times
+  and errors. It also reports whether text reached the draft, how much you edited
+  the dictated parts, whether you tried again and whether a send was accepted.
+  These analytics exclude audio, transcripts, vocabulary and individual keystrokes.
+- To understand performance, Scient reports processor and memory ranges, free
+  memory and CPU load categories, app memory use, database size, file access
+  time, delays, connection interruptions and which steps took time. It distinguishes
+  the device running the interface from a linked computer doing the work.
+  Run counts help check whether usage reports arrived.
+
 - Which features and Settings pages you use, and whether they work. This
   includes Scient's own features, whether you use them or an agent does: Compute
   and the language you run, notebooks, LaTeX, Overleaf sync, the Library, papers,
   Accounts, extensions, skills, exports and the thread queue.
-- Which providers and models you use, by name, how long turns take, and how they
-  end.
+- Which providers and models you use at each step, when they change, how long
+  turns take and how they end. This includes the reasoning setting you chose
+  and the level the provider confirms when available. Scient collects no
+  reasoning text through these measurements.
+- Which turns belong to the same conversation and which conversation a fork
+  came from. Scient uses a code specific to this installation that stays the
+  same when you reopen the app. It lets the team see whether a later turn
+  worked in the original conversation or in a fork. The code contains no
+  conversation title, messages or local conversation ID.
+- Whether a fork became ready or had trouble starting, and roughly where it
+  branched. How full the context was, in ranges, whether the conversation hit
+  a limit, what triggered compaction and whether it finished. When context
+  moves between conversations or providers, Scient records how it was handed
+  over and whether delivery was recorded. These measurements exclude the
+  history and summary themselves.
 - Token counts reported by your providers, with how many model requests a turn
   made, how long they took and the provider's cost estimate. Missing counts stay
   unknown.
@@ -81,6 +105,24 @@ it.
   status, and how many connectors and tools there were. Never the connector's
   name, folder, site, address, search words or what its tools return, apart
   from the public name and site its sign-in events carry.
+- Whether Scient ran into one of a few known problems: macOS stopped finding
+  internet addresses (and for how long), Scient kept your processor busy while no
+  agent was working (how busy and for how long), or it had to move misplaced
+  window buttons. Never which addresses or programs were involved.
+- Whether Word, PowerPoint and Excel editing are each switched on in Settings →
+  Labs, also when you never open such a file.
+- For Word, PowerPoint and Excel files you open in Scient: whether the file opened and
+  how long that took, and how long it was on your screen. When you edit: which
+  actions you use from a fixed list (for example bold, comment, add slide,
+  enter a formula, undo), how often, and whether you used the toolbar, a menu or the keyboard;
+  how long saving takes and how quickly typing shows; what failed or was
+  refused and why, from a fixed list (for example "the file changed
+  meanwhile"); and whether you then turned to the reader, another program or a
+  copy. About the file itself: its size in ranges, how many pages, slides or
+  sheets it has in ranges, and whether it holds certain things, such as
+  comments, tracked changes, charts, pivot tables, macros or right-to-left text.
+  Never what the file says, what you type, your cells, values or formulas, or
+  the names of files, folders, sheets, styles or authors.
 - How many threads and projects you have. Only the numbers, never their names.
 - Your app version, operating system, device type and how you connected.
 - A random identifier for this installation. When available, it also links [feedback](./feedback.md)

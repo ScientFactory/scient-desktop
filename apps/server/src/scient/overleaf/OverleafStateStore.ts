@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Durable replacement needs file and directory fsync.
+// oxlint-disable effecttsgo/node-builtin-import -- Durable replacement needs file and directory fsync.
 /**
  * Mutations require a lifetime exclusive SQLite process lease; refuse competing servers rather than
  * wait/steal. Acquire lazily so overlap during old-server exit does not permanently disable writes.

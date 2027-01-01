@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- repair the envelope digest to exercise inner checks.
+// oxlint-disable effecttsgo/node-builtin-import -- repair the envelope digest to exercise inner checks.
 import * as NodeCrypto from "node:crypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";

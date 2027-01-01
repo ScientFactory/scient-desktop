@@ -1,15 +1,13 @@
-import {
-  ORCHESTRATION_WS_METHODS,
-  ORCHESTRATION_V2_WS_METHODS,
-  WS_METHODS,
-  type WsRpcGroup,
-} from "@t3tools/contracts";
+import { ORCHESTRATION_WS_METHODS } from "@t3tools/contracts/scientOrchestrationRpcMethods";
+import { ORCHESTRATION_V2_WS_METHODS } from "@t3tools/contracts/orchestrationV2";
+import { WS_METHODS, WsRpcGroup } from "@t3tools/contracts/rpc";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as References from "effect/References";
 import type * as RpcGroup from "effect/rpc/RpcGroup";
 import * as RpcMiddleware from "effect/rpc/RpcMiddleware";
+import * as RpcSchema from "effect/rpc/RpcSchema";
 
 import { rpcRequestDuration, rpcRequestsTotal, withMetrics } from "./Metrics.ts";
 
@@ -122,9 +120,12 @@ const RPC_AGGREGATES = {
   [WS_METHODS.serverGetResourceTelemetryHistory]: "server",
   [WS_METHODS.serverRetryResourceTelemetry]: "server",
   [WS_METHODS.serverCheckOtlpEndpoint]: "server",
+  [WS_METHODS.serverSetTelemetryTier]: "server",
+  [WS_METHODS.serverReportClientError]: "server",
   [WS_METHODS.serverListTextGeneratorModels]: "server",
   [WS_METHODS.serverPrepareTriage]: "server",
   [WS_METHODS.serverGetUsageSummary]: "server",
+  [WS_METHODS.serverGetWrappedHistory]: "server",
   [WS_METHODS.serverRefreshUsageRates]: "server",
   [WS_METHODS.serverSignalProcess]: "server",
   [WS_METHODS.serverReportClientActivity]: "server",
@@ -158,6 +159,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.threadRoomInviteLink]: "thread-room",
   [WS_METHODS.threadRoomPresence]: "thread-room",
   // SCIENT-FORK:END
+  [WS_METHODS.guestShareList]: "guest-share",
   [WS_METHODS.cloudGetRelayClientStatus]: "cloud",
   [WS_METHODS.cloudInstallRelayClient]: "cloud",
   // SCIENT-FORK:START — Scient Connect on the desktop's own computer.
@@ -411,6 +413,8 @@ const RPC_AGGREGATES = {
   [WS_METHODS.notebookReadOutput]: "filesystem",
   [WS_METHODS.notebookEdit]: "filesystem",
   [WS_METHODS.notebookRecordRun]: "filesystem",
+  [WS_METHODS.officeSend]: "filesystem",
+  [WS_METHODS.subscribeOfficeDocument]: "filesystem",
   // SCIENT-FORK:START — fresh notebooks submit work and read its status.
   [WS_METHODS.notebookFreshStart]: "compute",
   [WS_METHODS.notebookFreshStatus]: "compute",
@@ -470,6 +474,9 @@ const RPC_AGGREGATES = {
   [WS_METHODS.accountsMoveVaultToKeychain]: "accounts",
   [WS_METHODS.accountsSetAgentAccess]: "accounts",
   [WS_METHODS.accountsSetRenewAutomatically]: "accounts",
+  [WS_METHODS.accountsSort]: "accounts",
+  [WS_METHODS.accountsPinTask]: "accounts",
+  [WS_METHODS.accountsSaveTask]: "accounts",
   [WS_METHODS.accountsProfileUpdate]: "accounts",
   [WS_METHODS.accountsProfileRemove]: "accounts",
   [WS_METHODS.accountsProfilesStoreDone]: "accounts",
@@ -483,6 +490,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.accountsSignInLink]: "accounts",
   [WS_METHODS.accountsHandoffAccess]: "accounts",
   [WS_METHODS.accountsHandoffInsertCode]: "accounts",
+  [WS_METHODS.accountsHandoffShowCodes]: "accounts",
   [WS_METHODS.accountsNeedsYouDismiss]: "accounts",
   [WS_METHODS.accountsApprovalRespond]: "accounts",
   [WS_METHODS.accountsActivity]: "accounts",
@@ -492,6 +500,8 @@ const RPC_AGGREGATES = {
   [WS_METHODS.accountsOnePasswordDisconnect]: "accounts",
   [WS_METHODS.accountsImportPasswords]: "accounts",
   [WS_METHODS.accountsFillValues]: "accounts",
+  [WS_METHODS.accountsRememberHujiId]: "accounts",
+  [WS_METHODS.accountsDetails]: "accounts",
   [WS_METHODS.accountsReveal]: "accounts",
   [WS_METHODS.accountsUsePassword]: "accounts",
   [WS_METHODS.accountsRemovePasswordVersion]: "accounts",
@@ -534,6 +544,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.extensionsConnectorInspectLocal]: "extensions",
   [WS_METHODS.extensionsConnectorUndo]: "extensions",
   [WS_METHODS.extensionsConnectorExport]: "extensions",
+  [WS_METHODS.extensionsSettingsServerMove]: "extensions",
   [WS_METHODS.extensionsConnectorImportable]: "extensions",
   [WS_METHODS.extensionsDiscoverSearch]: "extensions",
   [WS_METHODS.extensionsDiscoverCatalog]: "extensions",
@@ -611,6 +622,16 @@ const RPC_AGGREGATES = {
   [WS_METHODS.projectsSubscribeFileChanges]: "projects",
 } as const satisfies Readonly<Record<WsRpcMethod, string>>;
 
+/** Every RPC method name. A method tag outside this set is not a name from the code. */
+export const RPC_METHOD_NAMES: ReadonlySet<string> = new Set(Object.keys(RPC_AGGREGATES));
+
+/** RPCs that stream. Their duration is how long the stream stayed open, not how slow it was. */
+export const STREAMING_RPC_METHODS: ReadonlySet<string> = new Set(
+  [...WsRpcGroup.requests.values()]
+    .filter((rpc) => RpcSchema.isStreamSchema(rpc.successSchema))
+    .map((rpc) => rpc._tag),
+);
+
 const RPC_SPAN_PREFIX = "ws.rpc";
 const DEFAULT_RPC_SPAN_ATTRIBUTES = {
   "rpc.transport": "websocket",
@@ -642,8 +663,10 @@ export const makeRpcInstrumentationLayer = (client: {
       : {}),
     ...(client.surface === undefined ? {} : { "t3.client.surface": client.surface }),
   };
-  return Layer.succeed(RpcInstrumentation)((effect, { rpc }) => {
+  return Layer.succeed(RpcInstrumentation)((effect, { rpc, payload }) => {
     const method = rpc._tag;
+    // Open for minutes by design, so it would only skew the timings.
+    if ((payload as { ahead?: boolean } | undefined)?.ahead) return effect;
     const measured = effect.pipe(
       withMetrics({ counter: rpcRequestsTotal, timer: rpcRequestDuration, attributes: { method } }),
     );

@@ -3,27 +3,32 @@ import { assert, it } from "@effect/vitest";
 import * as TestClock from "effect/testing/TestClock";
 import {
   ChatAttachmentId,
+  PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
+} from "@t3tools/contracts/chatAttachment";
+import {
   COMPOSER_CONTEXT_TERMINAL_TEXT_MAX_CHARS,
   ComposerContextId,
+} from "@t3tools/contracts/composerContext";
+import {
   CommandId,
   EnvironmentId,
   MessageId,
   EventId,
   NodeId,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderThreadId,
   ProviderTurnId,
   RuntimeRequestId,
-  PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   ThreadId,
   TurnItemId,
-  type ModelSelection,
-  type OrchestrationV2ConversationMessage,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2Run,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type {
+  OrchestrationV2ConversationMessage,
+  OrchestrationV2DomainEvent,
+  OrchestrationV2Run,
+} from "@t3tools/contracts/orchestrationV2";
 import {
   expandAssistantCitationsForProvider,
   serializeAssistantCitation,
@@ -457,7 +462,8 @@ it.effect.each(
       }
       assert.equal(started.length, 2);
       assert.equal(started[1]?.message.messageId, messageId);
-      if (mailbox) assert.include(started[1]?.message.text ?? "", String(taskId));
+      // A known task's notice ends with its id's last four characters.
+      if (mailbox) assert.include(started[1]?.message.text ?? "", `(…${String(taskId).slice(-4)})`);
       else assert.equal(started[1]?.message.text, "fix the popover");
       // SCIENT-FORK: the attachments stored for this thread.
       assert.deepEqual(started[1]?.message.attachments, attachments);
@@ -2539,7 +2545,7 @@ it.effect("does not re-deliver a queued delegated wake that Stop dropped", () =>
         messageId,
         status: "cancelled",
       });
-      yield* Fiber.join(wakeDropped);
+      // The provider leaves an unread result pending. Stop cancels it at run end.
       // The queued run leaves the queue only once the stopped run's reaction has finished.
       yield* queueMessage("message:sentinel");
       const sentinelDequeued = yield* runSettled(
@@ -2556,6 +2562,7 @@ it.effect("does not re-deliver a queued delegated wake that Stop dropped", () =>
       });
       yield* worker.drain();
       yield* Fiber.join(sentinelDequeued);
+      yield* Fiber.join(wakeDropped);
       const final = yield* orchestrator.getThreadProjection(threadId);
       assert.equal(
         final.subagents.find((task) => task.id === taskId)?.completionDelivery?.state,
@@ -4115,6 +4122,55 @@ it.effect("restarts by stopping the running turn when the provider cannot interr
   }),
 );
 
+// SCIENT-FORK:START — replay a web dispatch against the private running-turn harness.
+it.effect.each(["queue", "steer"] as const)(
+  "admits a web %s once when its reply is lost after commit",
+  (mode) =>
+    Effect.gen(function* () {
+      const { started, steered, layer, startFirstTurn } = yield* nextTurnSelectionHarness(
+        `lost-receipt-${mode}`,
+      );
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const threadId = yield* startFirstTurn;
+        const command = {
+          type: "message.dispatch",
+          commandId: CommandId.make("composer-submission:qitem_retry"),
+          messageId: MessageId.make("qitem_retry"),
+          threadId,
+          text: "Check the sample size",
+          attachments: [],
+          modelSelection: runSelection,
+          ...(mode === "queue"
+            ? ({ dispatchMode: { type: "queue_after_active" } } as const)
+            : ({ dispatchMode: { type: "start_immediately" }, deliveryIntent: "steer" } as const)),
+          createdBy: "user",
+          creationSource: "web",
+        } as const;
+        yield* orchestrator.dispatch(command);
+        yield* worker.drain();
+        const replay = yield* orchestrator.dispatch(command);
+        yield* worker.drain();
+        const projection = yield* orchestrator.getThreadProjection(threadId);
+        assert.equal(replay.replayed, true);
+        assert.lengthOf(
+          projection.messages.filter((m) => m.id === command.messageId),
+          1,
+        );
+        assert.lengthOf(
+          projection.runs.filter(
+            (run) => run.userMessageId === command.messageId && run.status === "queued",
+          ),
+          mode === "queue" ? 1 : 0,
+        );
+        assert.deepEqual(steered, mode === "steer" ? [command.text] : []);
+        assert.lengthOf(started, 1);
+      }).pipe(Effect.provide(layer));
+    }),
+);
+// SCIENT-FORK:END
+
 it.effect.each(["steer", "queue"] as const)("follows a %s send to completion", (mode) =>
   Effect.gen(function* () {
     const name = "steer-retry-after-completion";
@@ -4231,20 +4287,20 @@ it.effect.each(["steer", "queue"] as const)("follows a %s send to completion", (
       assert.equal(replayed.run.id, accepted.run.id);
       assert.equal(replayed.run.status, "completed");
 
-      const fresh = yield* threadManagement
-        .sendToThread({
-          ...input,
-          commandId: CommandId.make("fresh-steer"),
-          messageId: MessageId.make("message:fresh-steer"),
-        })
-        .pipe(Effect.flip);
-      assert.equal(fresh._tag, "ThreadManagementNoSteerableRunError");
+      // With nothing left to steer, a new one starts a turn of its own.
+      const fresh = yield* threadManagement.sendToThread({
+        ...input,
+        commandId: CommandId.make("fresh-steer"),
+        messageId: MessageId.make("message:fresh-steer"),
+      });
+      assert.equal(fresh.delivery, "started");
+      assert.notEqual(fresh.run.id, accepted.run.id);
       yield* worker.drain();
       // SCIENT-FORK: Scient's tool label.
       assert.deepEqual(steered, [
         `[Scient: this message came through Scient's tools, not from the user typing in this chat.]\n\n${input.text}`,
       ]);
-      assert.lengthOf(started, 1);
+      assert.lengthOf(started, 2);
     }).pipe(
       Effect.provide(
         ThreadManagementService.layer.pipe(

@@ -1,10 +1,9 @@
-// @effect-diagnostics nodeBuiltinImport:off -- fixture packages are built as ZIP bytes in memory.
 /**
  * Shared `.scic` fixtures for tests: a captured snapshot with an image, a
  * PDF, and an unavailable attachment; its package; and a ZIP builder that can
  * write whatever a test needs, including invalid archives.
  */
-import { ConversationSnapshotV1 } from "@t3tools/contracts";
+import { ConversationSnapshotV1 } from "@t3tools/contracts/scientConversationExport";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 import * as yazl from "yazl";

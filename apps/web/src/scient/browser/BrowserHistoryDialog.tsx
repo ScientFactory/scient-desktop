@@ -1,4 +1,8 @@
-import type { BrowserHistoryCursor, BrowserHistoryPage, ScopedThreadRef } from "@t3tools/contracts";
+import type {
+  BrowserHistoryCursor,
+  BrowserHistoryPage,
+} from "@t3tools/contracts/scient/browserHistoryRpcs";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useDebouncedValue } from "@tanstack/react-pacer";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { SearchIcon } from "lucide-react";
@@ -177,6 +181,7 @@ export function BrowserHistoryDialog({
                     <DiscoveryList>
                       {day.pages.map((page) => (
                         <PreviewRecentUrlCard
+                          disabled={false}
                           key={page.url}
                           threadRef={threadRef}
                           entry={{

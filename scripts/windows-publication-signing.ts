@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// @effect-diagnostics nodeBuiltinImport:off - Standalone release gate reads build attestations and published handoffs before publication.
+// oxlint-disable effecttsgo/node-builtin-import -- Standalone release gate reads build attestations and published handoffs before publication.
 
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";

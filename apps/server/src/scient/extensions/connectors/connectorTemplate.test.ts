@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Writes the shipped template to a scratch folder and imports it.
+// oxlint-disable effecttsgo/node-builtin-import -- Writes the shipped template to a scratch folder and imports it.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

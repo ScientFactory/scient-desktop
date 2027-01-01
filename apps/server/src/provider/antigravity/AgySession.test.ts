@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off -- Tests observe native child-process exits.
+// oxlint-disable effecttsgo/node-builtin-import -- Tests observe native child-process exits.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -6,16 +6,17 @@ import * as NodeURL from "node:url";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
-import { ChildProcessSpawner } from "effect/process";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import {
-  buildAgySessionArgs,
   decodeAgyOutputLine,
   makeAgySession,
+  type AgySessionError,
   type AgySessionEvent,
 } from "./AgySession.ts";
 
@@ -35,44 +36,6 @@ function makeMockBinary(): { readonly directory: string; readonly binaryPath: st
 }
 
 const TestLayer = Layer.mergeAll(NodeServices.layer);
-
-it("builds the documented persistent stream-json command", () => {
-  assert.deepStrictEqual(
-    buildAgySessionArgs({
-      binaryPath: "agy",
-      cwd: "/repo",
-      environment: {},
-      addDirs: ["/attachments", "/repo"],
-      model: "gemini-3.7-flash",
-      effort: "medium",
-      conversationId: "conversation-1",
-      runtimeMode: "full-access",
-      jsonSchema: '{"type":"object"}',
-    }),
-    [
-      "--input-format",
-      "stream-json",
-      "--output-format",
-      "stream-json",
-      "--print-timeout",
-      "5m",
-      "--disable-slash-commands",
-      "--add-dir",
-      "/repo",
-      "--add-dir",
-      "/attachments",
-      "--model",
-      "gemini-3.7-flash",
-      "--effort",
-      "medium",
-      "--conversation",
-      "conversation-1",
-      "--json-schema",
-      '{"type":"object"}',
-      "--dangerously-skip-permissions",
-    ],
-  );
-});
 
 it("decodes the official nested event envelope and rejects malformed known events", () => {
   const decoded = decodeAgyOutputLine(
@@ -142,33 +105,6 @@ it.layer(TestLayer)("AgySession", (it) => {
       assert.strictEqual(failed.status, "failed");
       assert.strictEqual(failed.error, "mock turn failure");
       assert.strictEqual(recovered.status, "success");
-    }),
-  );
-
-  it.effect("surfaces native subagent steps as observable dynamic work", () =>
-    Effect.gen(function* () {
-      const mock = makeMockBinary();
-      yield* Effect.addFinalizer(() =>
-        Effect.sync(() => NodeFS.rmSync(mock.directory, { recursive: true, force: true })),
-      );
-      const session = yield* makeAgySession({
-        binaryPath: mock.binaryPath,
-        cwd: process.cwd(),
-        environment: process.env,
-      });
-      const events: AgySessionEvent[] = [];
-      yield* session.prompt({
-        text: "SUBAGENT",
-        onEvent: (event) => Effect.sync(() => events.push(event)),
-      });
-
-      const started = events.find((event) => event._tag === "ToolCall");
-      const completed = events.find((event) => event._tag === "ToolCallUpdate");
-      assert.strictEqual(started?._tag === "ToolCall" ? started.name : undefined, "subagent");
-      assert.strictEqual(
-        completed?._tag === "ToolCallUpdate" ? completed.status : undefined,
-        "completed",
-      );
     }),
   );
 
@@ -245,6 +181,35 @@ it.layer(TestLayer)("AgySession", (it) => {
       const exited = yield* Effect.flip(exitSession.prompt({ text: "EXIT" }));
       assert.strictEqual(exited.stage, "process");
       assert.match(exited.detail, /mock process failure/);
+    }),
+  );
+
+  it.effect("does not blame an earlier spent quota for a different failure", () =>
+    Effect.gen(function* () {
+      const mock = makeMockBinary();
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => NodeFS.rmSync(mock.directory, { recursive: true, force: true })),
+      );
+      const exit = yield* Deferred.make<AgySessionError>();
+      const open = (onUnexpectedExit?: (error: AgySessionError) => Effect.Effect<void>) =>
+        makeAgySession({
+          binaryPath: mock.binaryPath,
+          cwd: process.cwd(),
+          environment: process.env,
+          ...(onUnexpectedExit === undefined ? {} : { onUnexpectedExit }),
+        });
+      // The run's last report names another failure than its result did.
+      const other = yield* open((error) => Deferred.succeed(exit, error).pipe(Effect.asVoid));
+      assert.isTrue((yield* other.prompt({ text: "QUOTA_THEN_OTHER" })).failure?.usageLimit);
+      const reported = yield* Deferred.await(exit);
+      assert.strictEqual(reported.detail, "Internal process failure");
+      assert.isFalse(reported.failure?.usageLimit);
+      // The next turn's process ends without a word.
+      const silent = yield* open();
+      assert.isTrue((yield* silent.prompt({ text: "QUOTA_STAYS" })).failure?.usageLimit);
+      const crashed = yield* Effect.flip(silent.prompt({ text: "SILENT_EXIT" }));
+      assert.match(crashed.detail, /exited with code 17/);
+      assert.isUndefined(crashed.failure);
     }),
   );
 });

@@ -7,17 +7,19 @@ import {
   // SCIENT-FORK:END
   EllipsisVerticalIcon,
   ImportIcon,
+  GiftIcon,
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { T, useGT } from "gt-react";
 import { memo } from "react";
 // SCIENT-FORK:START — the utility actions moved to scient/sidebar/useSidebarUtilityActions.
-import { Link, useLocation } from "@tanstack/react-router";
+import { Link, useLocation, useRouter } from "@tanstack/react-router";
 // SCIENT-FORK:END
 
 import { useAtomValue } from "@effect/atom-react";
 import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
 import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
+import { isHomeDraftOpen } from "../../homeDraft";
 import { shortcutLabelForCommand } from "../../keybindings";
 import {
   navigateHistory,
@@ -52,6 +54,7 @@ import {
 import { IssueGlyph } from "../issue/issuePresentation";
 import { isSidebarUtilityPage, useNavigateToMainApp } from "./mainAppLocation";
 // SCIENT-FORK:START — the footer row and the Scient icon rail share the utility actions.
+import { WrappedIcon } from "../../scient/sidebar/WrappedIcon";
 import { useSidebarUtilityActions } from "../../scient/sidebar/useSidebarUtilityActions";
 // SCIENT-FORK:END
 import { SidebarThreadUndoNotice } from "./SidebarThreadUndoNotice";
@@ -63,8 +66,14 @@ import { observeResize } from "~/lib/observeResize";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 import { APP_BASE_NAME } from "../../branding";
+// SCIENT-FORK:START — a development candidate goes by its own name, so that several can be told apart.
+const DEV_APP_LABEL = import.meta.env.DEV
+  ? import.meta.env.VITE_SCIENT_DEV_APP_LABEL || undefined
+  : undefined;
+// SCIENT-FORK:END
 // SCIENT-FORK:START — the What's new card; its dialog is mounted at app level.
 import { ScientReleaseCard } from "../../scient/releaseNotes/ScientReleaseNotes";
+import { SidebarUpdateReadyCard } from "../../scient/desktopUpdate/SidebarUpdateReadyCard";
 // SCIENT-FORK:END
 // SCIENT-FORK:START — Send feedback to Scient.
 import { FeedbackIcon } from "../../scient/feedback/FeedbackCoordinator";
@@ -243,6 +252,7 @@ function SidebarBrand({
   // SCIENT-FORK:END
 }) {
   const gt = useGT();
+  const router = useRouter();
   return (
     <Link
       aria-label={gt`${{ name: APP_BASE_NAME }} home`}
@@ -254,12 +264,20 @@ function SidebarBrand({
       // SCIENT-FORK:START — a mark keeps its order right to left.
       data-brand-lockup=""
       // SCIENT-FORK:END
+      onClick={(event) => {
+        // Modified clicks open another tab or window.
+        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        // Home would replace itself with this same draft, leaving a duplicate Back stop.
+        if (isHomeDraftOpen(router)) event.preventDefault();
+      }}
       to="/"
     >
       <ScientSymbol className="size-4" />
       {/* SCIENT-FORK:START */}
       {withName ? (
-        <span className="truncate text-base font-semibold tracking-tight">{APP_BASE_NAME}</span>
+        <span className="truncate text-base font-semibold tracking-tight">
+          {DEV_APP_LABEL ?? APP_BASE_NAME}
+        </span>
       ) : null}
       {/* SCIENT-FORK:END */}
       {stageLabel ? (
@@ -293,7 +311,7 @@ function SidebarUtilityItem({
 }) {
   return (
     <SidebarMenuItem
-      className="shrink-0"
+      className="min-w-0 *:max-w-full"
       data-sidebar-utility={secondary ? "secondary" : undefined}
     >
       <SharedTooltipTrigger
@@ -329,6 +347,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
     handleCloudClick,
     handleFeedbackClick,
     handleUsageClick,
+    handleWrappedClick,
   } = useSidebarUtilityActions();
   // Usage's handler moved into useSidebarUtilityActions with the others.
   // SCIENT-FORK:END
@@ -388,6 +407,12 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
                 secondary
               />
             ) : null}
+            <SidebarUtilityItem
+              icon={<WrappedIcon />}
+              label={gt`Wrapped 2026`}
+              onClick={handleWrappedClick}
+              secondary
+            />
             {/* SCIENT-FORK:START — Scient Cloud conversations. */}
             {cloudAvailable ? (
               <SidebarUtilityItem
@@ -426,6 +451,10 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
                       <T>Usage</T>
                     </MenuItem>
                   ) : null}
+                  <MenuItem onClick={handleWrappedClick}>
+                    <GiftIcon />
+                    <T>Wrapped 2026</T>
+                  </MenuItem>
                   {/* SCIENT-FORK:START — Scient Cloud conversations. */}
                   {cloudAvailable ? (
                     <MenuItem onClick={handleCloudClick}>
@@ -448,8 +477,8 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
           </>
         )}
         <SidebarThreadUndoNotice />
-        <SidebarUpdatePill />
         <SidebarHostPressureWarning />
+        <SidebarUpdatePill />
       </SidebarMenu>
     </div>
   );
@@ -470,8 +499,9 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
       {/* Half the footer's gap: the icon buttons below already have space above their icons. */}
       {/* SCIENT-FORK: hidden in the collapsed icon sidebar. */}
       <div className="-mb-1 flex flex-col gap-2 empty:hidden group-data-[collapsible=icon]:hidden">
-        {/* SCIENT-FORK:START — What's new card. */}
+        {/* SCIENT-FORK:START — What's new card and inline ready card (above footer when rail is off). */}
         <ScientReleaseCard />
+        {utilities ? <SidebarUpdateReadyCard placement="footer" /> : null}
         {/* SCIENT-FORK:END */}
         <SidebarProviderUpdatePill />
         <SidebarUpdateArchitectureWarning />

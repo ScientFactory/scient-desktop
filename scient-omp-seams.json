@@ -12,9 +12,9 @@
     "apps/web/src/scient/providerConnection/ComposerModelSetupNote.tsx",
     "apps/web/src/scient/providerConnection/modelSetupState.ts",
     "apps/web/src/scient/providerConnection/providerStatusMessageCopy.ts",
-    "packages/contracts/src/scient/nativeSubagentControl.ts",
     "apps/server/src/orchestration-v2/Adapters/OmpAdapterV2.subagent-stop.scient.test.ts",
     "apps/server/src/testUtils/pureUnitFiles.json",
+    "apps/web/src/testUtils/pureUnitFiles.json",
     "apps/web/src/testUtils/shardWeights.json",
     "packages/contracts/src/scient/providerSettings.ts",
     "apps/server/src/provider/testUtils/controlledOmpPeer.mjs",
@@ -29,6 +29,7 @@
     "apps/server/src/provider/Drivers/OmpDriver.ts",
     "apps/server/src/provider/Drivers/ScientAgentDriver.ts",
     "apps/server/src/provider/OmpProvider.ts",
+    "apps/server/src/provider/ScientProviderModelMerge.ts",
     "apps/server/src/scient/providerLifecycle/OmpManagedRuntimeActions.ts",
     "apps/server/src/scient/providerLifecycle/QualifiedRpcManagedRuntime.ts",
     "apps/server/src/scient/providerLifecycle/ScientAgentConnectionActions.ts",
@@ -44,6 +45,8 @@
     "packages/scient-provider-runtime/src/managedOmpRuntime.ts",
     "packages/scient-provider-runtime/src/ompManifest.ts",
     "packages/shared/src/scientModel.ts",
+    "packages/shared/src/scientModelVisibility.ts",
+    "packages/shared/src/scientModelVisibility.test.ts",
     "apps/server/src/scient/providerLifecycle/CustomModelRpcHandlers.ts",
     "apps/web/src/components/ScientProviderIcons.tsx",
     "packages/client-runtime/src/scientProviderClients.ts",
@@ -64,18 +67,18 @@
       "purpose": "Present a wrapped MCP result on ACP conversation and child tool cards."
     },
     {
-      "path": "packages/contracts/src/index.ts",
-      "anchor": "export * from \"./scient/nativeSubagentControl.ts\";",
-      "purpose": "Share native child Stop eligibility between server admission and clients."
+      "path": "packages/contracts/src/orchestrationV2.ts",
+      "anchor": "NATIVE_SUBAGENT_STOP_DRIVERS",
+      "purpose": "Add Oh My Pi and Scient Agent to upstream's individual native child Stop."
     },
     {
       "path": "apps/web/src/components/chat/ThreadRelationshipsControl.tsx",
-      "anchor": "supportsNativeSubagentStop(agent.driver)",
+      "anchor": "canStopNativeSubagent(agent)",
       "purpose": "Expose individual native child Stop for Claude, Oh My Pi and Scient Agent."
     },
     {
       "path": "apps/server/src/orchestration-v2/Orchestrator.ts",
-      "anchor": "!supportsNativeSubagentStop(subagent.driver)",
+      "anchor": "!canStopNativeSubagent(subagent)",
       "purpose": "Admit native child Stop, and settle one whose session was released, through the shared capability while retaining task and session ownership checks."
     },
     {
@@ -95,17 +98,17 @@
     },
     {
       "path": "apps/web/src/components/settings/ProviderSettingsPanel.tsx",
-      "anchor": "const resolvedModelPreferences = resolveProviderModelPreferences(",
+      "anchor": "const { hiddenModels, modelOrder } = resolveProviderModelPreferences(",
       "purpose": "Keep unavailable and default-hidden Pi and Oh My Pi models on the provider page, using saved instance visibility preferences when present."
     },
     {
       "path": "apps/web/src/composerDraftStore.ts",
-      "anchor": "[\"antigravity\", \"pi\", \"omp\"].includes(input.selectedProvider)",
-      "purpose": "Prevent Pi and Oh My Pi draft selection from inventing a static model or falling back across provider accounts."
+      "anchor": "[\"antigravity\", \"pi\", \"omp\", \"scient\"].includes(input.selectedProvider)",
+      "purpose": "Prevent Pi, Oh My Pi and Scient Agent draft selection from inventing a static model or falling back across provider accounts."
     },
     {
       "path": "packages/shared/src/model.ts",
-      "anchor": "getDefaultHiddenAgentModels,",
+      "anchor": "markDefaultHiddenModels,",
       "purpose": "Share Pi and Oh My Pi native model curation defaults while preserving user visibility overrides and custom models."
     },
     {
@@ -137,6 +140,11 @@
       "path": "packages/provider-core/src/server/maintenanceResolver.ts",
       "anchor": "export function formatProviderUpdateCommand",
       "purpose": "Share the copyable update command formatting with Oh My Pi's manual update advisory."
+    },
+    {
+      "path": "packages/client-runtime/src/customModelEditor.ts",
+      "anchor": "these take models from their own account",
+      "purpose": "Name the agents, Oh My Pi among them, that take no custom models from the shared editor."
     },
     {
       "path": "apps/server/src/server.ts",
@@ -222,6 +230,11 @@
       "path": "packages/provider-acp-registry/src/server/ompAcp.ts",
       "anchor": "export const extractOmpElicitationForm",
       "purpose": "Upstream's Oh My Pi ACP question-form reader, used when Oh My Pi runs through the ACP registry rather than Scient's native provider."
+    },
+    {
+      "path": "apps/server/src/policy/fixtures/current.json",
+      "anchor": "\"omp\"",
+      "purpose": "List Oh My Pi among the drivers the current managed-policy baseline allows, so a release cannot drop it without a compatible policy."
     }
   ],
   "ompDiffSignals": ["Oh My Pi", "effect-omp-rpc", "provider/omp", "Omp", "\"omp\""],
@@ -343,13 +356,13 @@
     },
     {
       "path": "packages/scient-provider-runtime/src/managedRuntimePolicy.ts",
-      "anchor": "omp: { revision: 1",
+      "anchor": "omp: { revision: 2",
       "purpose": "Pin Oh My Pi's managed runtime contract revision."
     },
     {
       "path": "scripts/lib/managed-runtime-catalog.ts",
       "anchor": "discoverOmp",
-      "purpose": "Discover stable Oh My Pi releases within the supported major for the catalog."
+      "purpose": "Discover stable Oh My Pi releases within the supported majors for the catalog."
     },
     {
       "path": "scripts/qualify-managed-runtime-catalog.ts",

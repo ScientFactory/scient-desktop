@@ -1,4 +1,4 @@
-import type { OrchestrationV2AppThread } from "@t3tools/contracts";
+import type { OrchestrationV2AppThread } from "@t3tools/contracts/orchestrationV2";
 
 /**
  * Facts about one thread's own history that a thread derived from it must not copy: how it was
@@ -6,6 +6,7 @@ import type { OrchestrationV2AppThread } from "@t3tools/contracts";
  * its opens, list position and snooze wake, which T3's fork resets too.
  */
 export const SCIENT_DERIVED_THREAD_RESETS = {
+  settleOnMerge: undefined,
   opens: null,
   activeOrderKey: null,
   lastSnoozeWakeAt: null,

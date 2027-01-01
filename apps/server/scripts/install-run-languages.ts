@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalConsole:off -- CI helper that installs test tools, not app code.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console -- CI helper that installs test tools, not app code.
 /**
  * CI only: installs one group of languages as a person would, `node <this> <group>`. The test must
  * find and run each one it names in SCIENT_TEST_RUN_TABLE_EXPECT. One that fails to install is a

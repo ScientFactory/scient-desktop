@@ -1,7 +1,14 @@
-import { scientTraceIcon, type ScientTraceIconName } from "~/scient/presentation/traceIconSet";
+// SCIENT-FORK:START — the shared icon names plus those only Scient draws
+// (scient/presentation/traceIconSet.ts), and Scient's local-image check.
+import {
+  scientTraceIcon,
+  type ScientWorkEntryIconName as WorkEntryIconName,
+} from "~/scient/presentation/traceIconSet";
 import { remoteImageAddress } from "~/scient/presentation/remoteImageAddress";
+import { LRUCache } from "~/lib/lruCache";
+// SCIENT-FORK:END
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
-import { type ToolActivityIcon } from "@t3tools/contracts";
+import type { ToolActivityIcon } from "@t3tools/contracts/providerRuntime";
 import { toolActivityFaviconUrl } from "@t3tools/shared/favicon";
 import { getProjectFaviconCacheKey } from "@t3tools/shared/projectFavicon";
 import { use, useState } from "react";
@@ -34,32 +41,6 @@ export const failedToolIconClassName = "text-tool-error-icon/40";
 export function toolIconAcceptsTint(toolIcon: ToolActivityIcon | undefined): boolean {
   return toolIcon === undefined;
 }
-
-export type WorkEntryIconName =
-  // SCIENT-FORK:START — names only Scient draws (scient/presentation/traceIconSet.ts).
-  | ScientTraceIconName
-  // SCIENT-FORK:END
-  | "bot"
-  | "brain"
-  | "browser"
-  | "check"
-  | "list-todo"
-  | "circle-alert"
-  | "computer"
-  | "code"
-  | "device"
-  | "eye"
-  | "globe"
-  | "hammer"
-  | "message-circle"
-  | "search"
-  | "square-pen"
-  | "terminal"
-  | "pull-request"
-  | "t3-code"
-  | "wrench"
-  | "x"
-  | "zap";
 
 function BrowserAppIcon({ className }: { className: string }) {
   return (
@@ -178,7 +159,9 @@ function NativeAppToolActivityIcon(props: {
   );
 }
 
-const loadedToolActivityIconSrcs = new Map<string, string>();
+// SCIENT-FORK:START — icons can be inline data URLs; limit both string bytes and entry count.
+const loadedToolActivityIconSrcs = new LRUCache<string>(256, 4 * 1024 * 1024);
+// SCIENT-FORK:END
 
 function ToolActivityImageIcon(props: {
   cacheKey: string;
@@ -187,8 +170,8 @@ function ToolActivityImageIcon(props: {
   className: string;
   muted: boolean;
 }) {
-  const [displayedSrc, setDisplayedSrc] = useState<string | null>(
-    () => loadedToolActivityIconSrcs.get(props.cacheKey) ?? null,
+  const [displayedSrc, setDisplayedSrc] = useState<string | null>(() =>
+    loadedToolActivityIconSrcs.get(props.cacheKey),
   );
   const isLoading = displayedSrc !== props.src;
   const handleLoadError = (failedSrc: string) => {
@@ -235,7 +218,11 @@ function ToolActivityImageIcon(props: {
           referrerPolicy="no-referrer"
           className="hidden"
           onLoad={() => {
-            loadedToolActivityIconSrcs.set(props.cacheKey, props.src);
+            // SCIENT-FORK:START — don't charge for the same data URL twice.
+            const chars =
+              props.src.length + (props.cacheKey === props.src ? 0 : props.cacheKey.length);
+            loadedToolActivityIconSrcs.set(props.cacheKey, props.src, chars * 2);
+            // SCIENT-FORK:END
             setDisplayedSrc(props.src);
           }}
           onError={() => handleLoadError(props.src)}

@@ -5,12 +5,25 @@ import { ChevronDown, ChevronUp, Copy, Download } from "lucide-react";
 import { T, useGT } from "gt-react";
 
 import { Button } from "~/components/ui/button";
+import { projectFileOperationKey } from "@t3tools/client-runtime/state/projects";
+import {
+  discardBlockedDraft,
+  readBlockedDrafts,
+  supportsBlockedDraft,
+  type BlockedSourceCopy,
+} from "../../latex/blockedSourceDraft";
+import { isLatexManuscript } from "../../latex/latexManuscript";
+import { isScientMarkdownDocumentPath } from "../markdownDocumentPaths";
 import type { MarkdownPersistenceLease } from "../persistence/markdownPersistenceRegistry";
 import {
   documentFailureCode,
   documentFailurePlainReason,
   documentFailureReason,
 } from "../persistence/documentFailureReason";
+import {
+  recoveryCopyFailureKind,
+  type RecoveryCopyFailureKind,
+} from "../persistence/markdownDraftCheckpoint";
 
 // The same small number of same-name files the plain viewer offers inline.
 const MAX_MISSING_FILE_CHOICES = 2;
@@ -31,13 +44,153 @@ function saveTextCopy(relativePath: string, text: string) {
   URL.revokeObjectURL(link.href);
 }
 
+/** Why recovery copies are not kept, in words that fit after "Couldn’t save:". */
+function useRecoveryReason() {
+  const gt = useGT();
+  return (kind: RecoveryCopyFailureKind): string =>
+    ({
+      unavailable: gt`recovery storage isn’t available`,
+      damaged: gt`this file’s recovery copy is damaged`,
+      "unknown-format": gt`this file’s recovery copy is from another version of Scient`,
+      owned: gt`this file is open in another window`,
+      unreviewed: gt`reopen this file to review its recovery copy`,
+      "too-large": gt`this file is too large for a recovery copy`,
+      full: gt`recovery storage is full`,
+    })[kind];
+}
+
+const noRecoveryStatus = () => null;
+
 /** Routine persistence is silent. Only an actionable episode is announced. */
-export function ScientMarkdownPersistenceNotice({
+export function ScientMarkdownPersistenceNotice(props: Parameters<typeof PersistenceNotice>[0]) {
+  const { persistence } = props;
+  return (
+    <>
+      <PersistenceNotice {...props} />
+      {supportsBlockedDraft(persistence.target.relativePath) ? (
+        <BlockedDraftNotice
+          key={projectFileOperationKey(persistence.target)}
+          persistence={persistence}
+          returnToSource={props.returnToSource}
+        />
+      ) : null}
+    </>
+  );
+}
+
+// The choice buttons live in a portal. Find the panel from the notice itself
+// and move focus before removing either the button or the Review trigger.
+function useVersionReview(returnToSource: (() => boolean) | undefined, usePanel: boolean) {
+  const notice = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState(false);
+  const movedFocus = useRef(false);
+  return {
+    notice,
+    popover: {
+      open,
+      onOpenChange(next: boolean) {
+        if (next) movedFocus.current = false;
+        setOpen(next);
+      },
+      finalFocus: () => !movedFocus.current,
+    },
+    choose(restoreCaret = true) {
+      movedFocus.current = restoreCaret && !!returnToSource?.();
+      const panel = notice.current?.closest<HTMLElement>("[data-workspace-area]");
+      if (!movedFocus.current && usePanel) {
+        panel?.focus({ preventScroll: true });
+        movedFocus.current = !!panel && panel.ownerDocument.activeElement === panel;
+      }
+      setOpen(false);
+      return panel;
+    },
+  };
+}
+
+function BlockedDraftNotice({
+  persistence,
+  returnToSource,
+}: {
+  persistence: MarkdownPersistenceLease;
+  returnToSource: (() => boolean) | undefined;
+}) {
+  const [copies, setCopies] = useState<BlockedSourceCopy[]>([]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- only a released window lock allows reading a persisted copy
+  useEffect(() => {
+    let current = true;
+    void readBlockedDrafts(persistence.target).then((value) => {
+      if (current) setCopies(value);
+    });
+    return () => {
+      current = false;
+    };
+  }, [persistence]);
+  return copies.map((copy) => (
+    <BlockedDraftReview
+      key={copy.key}
+      copy={copy}
+      returnToSource={returnToSource}
+      persistence={persistence}
+      onDiscard={() => {
+        setCopies((all) => all.filter((item) => item !== copy));
+      }}
+    />
+  ));
+}
+
+function BlockedDraftReview({
+  persistence,
+  copy,
+  returnToSource,
+  onDiscard,
+}: {
+  persistence: MarkdownPersistenceLease;
+  copy: BlockedSourceCopy;
+  returnToSource: (() => boolean) | undefined;
+  onDiscard: () => void;
+}) {
+  const gt = useGT();
+  const review = useVersionReview(returnToSource, true);
+  const snapshot = useSyncExternalStore(persistence.subscribe, persistence.getSnapshot);
+  return (
+    <FileNotice ref={review.notice} info label={gt`Earlier edits available`}>
+      <FileVersionReview
+        reviewDocumentId={persistence.documentId}
+        {...review.popover}
+        draft={snapshot.draftSource}
+        other={copy.source}
+        otherLabel={gt`Earlier version`}
+      >
+        <Button
+          size="xs"
+          variant="ghost"
+          onClick={() => {
+            if (!discardBlockedDraft(copy)) return;
+            review.choose();
+            onDiscard();
+          }}
+        >
+          <T>Discard</T>
+        </Button>
+        <Button
+          size="xs"
+          variant="outline"
+          onClick={() => saveTextCopy(persistence.target.relativePath, copy.source)}
+        >
+          <T>Save a copy</T>
+        </Button>
+      </FileVersionReview>
+    </FileNotice>
+  );
+}
+
+function PersistenceNotice({
   persistence,
   refreshCopy: givenRefreshCopy,
   missingFileChoices = NO_MISSING_FILE_CHOICES,
   onOpenFile,
   onReturnToRich,
+  returnToSource,
 }: {
   readonly persistence: MarkdownPersistenceLease;
   /** Names why the last refresh read failed, when the operating system said. */
@@ -49,6 +202,7 @@ export function ScientMarkdownPersistenceNotice({
   readonly missingFileChoices?: ReadonlyArray<string>;
   readonly onOpenFile?: (relativePath: string) => void;
   readonly onReturnToRich?: () => void;
+  readonly returnToSource?: (() => boolean) | undefined;
 }) {
   const gt = useGT();
   const refreshCopy = givenRefreshCopy ?? {
@@ -57,12 +211,21 @@ export function ScientMarkdownPersistenceNotice({
   };
   const snapshot = useSyncExternalStore(persistence.subscribe, persistence.getSnapshot);
   const pendingInput = useSyncExternalStore(persistence.subscribe, persistence.getPendingInput);
+  const recoveryStatus = useSyncExternalStore(
+    persistence.subscribe,
+    persistence.getRecoveryCopyStatus ?? noRecoveryStatus,
+  );
+  const recoveryReason = useRecoveryReason();
   const titleId = useId();
   const regionRef = useRef<HTMLDivElement>(null);
   const [busy, setBusy] = useState(false);
   const [reviewError, setReviewError] = useState<string | null>(null);
 
   const previousIssue = useRef<string | null>(null);
+  // The earlier version retained by a previous choice doesn't protect the
+  // current edits when a second conflict blocks publication.
+  const sourceConflict =
+    snapshot.conflict !== null && supportsBlockedDraft(persistence.target.relativePath);
   const issue = pendingInput
     ? "input"
     : snapshot.currentMissing
@@ -71,10 +234,20 @@ export function ScientMarkdownPersistenceNotice({
         ? snapshot.pending && !snapshot.restoredDraft
           ? "failure"
           : "refresh"
-        : null;
+        : // Unsaved text with no recovery copy behind it: said once, until copies resume.
+          recoveryStatus !== null &&
+            !persistence.hasBlockedDraft?.() &&
+            snapshot.pending &&
+            (sourceConflict || (!snapshot.restoredDraft && snapshot.recoverySource === null))
+          ? "unprotected"
+          : null;
   const failed = issue === "failure";
   const paused = failed && snapshot.savePaused;
-  const plainReason = failed ? documentFailurePlainReason(snapshot.error) : null;
+  const recoveryKind = failed ? recoveryCopyFailureKind(snapshot.error) : null;
+  const plainReason = failed
+    ? (documentFailurePlainReason(snapshot.error) ??
+      (recoveryKind === null ? null : recoveryReason(recoveryKind)))
+    : null;
   // A plain reason is read only for a failed save.
   const title =
     issue === "input"
@@ -83,9 +256,11 @@ export function ScientMarkdownPersistenceNotice({
         ? gt`This file is no longer on disk`
         : issue === "refresh"
           ? refreshCopy.title
-          : plainReason
-            ? gt`Couldn’t save: ${{ reason: plainReason }}`
-            : gt`Couldn’t save`;
+          : issue === "unprotected" && recoveryStatus !== null
+            ? gt`Changes aren’t backed up: ${{ reason: recoveryReason(recoveryStatus) }}`
+            : plainReason
+              ? gt`Couldn’t save: ${{ reason: plainReason }}`
+              : gt`Couldn’t save`;
   const choices =
     issue === "refresh" && onOpenFile ? missingFileChoices.slice(0, MAX_MISSING_FILE_CHOICES) : [];
 
@@ -117,15 +292,21 @@ export function ScientMarkdownPersistenceNotice({
         ? gt`Your text is still here and hasn’t been saved anywhere.`
         : issue === "refresh"
           ? refreshCopy.description
-          : paused || snapshot.attention
-            ? gt`Your changes are still here.`
-            : gt`Your text is still here, and Scient keeps trying.`;
+          : issue === "unprotected"
+            ? gt`Your text is still here. Save a copy to keep it safe.`
+            : paused || snapshot.attention
+              ? gt`Your changes are still here.`
+              : gt`Your text is still here, and Scient keeps trying.`;
 
   const run = (operation: () => Promise<boolean>) =>
     createPersistenceNoticeOperation({ regionRef, setBusy })(operation);
 
-  if (!issue) {
-    const restored = snapshot.restoredDraft;
+  const versionNotice = () => {
+    // Markdown settles a conflict by itself, and a LaTeX paper asks in its own surface.
+    const { relativePath } = persistence.target;
+    if (snapshot.conflict && isLatexManuscript(relativePath)) return null;
+    const held = !isScientMarkdownDocumentPath(relativePath) ? snapshot.conflict : null;
+    const restored = snapshot.restoredDraft || held !== null;
     const other = restored
       ? (snapshot.conflict?.externalSource ?? snapshot.baselineSource)
       : snapshot.recoverySource;
@@ -138,11 +319,14 @@ export function ScientMarkdownPersistenceNotice({
         persistence={persistence}
         other={other}
         restored={restored}
+        held={held?.externalRevision}
+        returnToSource={returnToSource}
         draft={snapshot.draftSource}
         elsewhere={snapshot.recoveryFromElsewhere}
       />
     );
-  }
+  };
+  if (!issue) return versionNotice();
   return (
     <div
       ref={regionRef}
@@ -152,6 +336,8 @@ export function ScientMarkdownPersistenceNotice({
       data-tone="warning"
       className="@container/notice min-w-0 shrink-0 bg-card scient-reading-micro text-foreground"
     >
+      {/* A failed recovery copy must not hide the bibliography conflict choices. */}
+      {issue === "unprotected" && sourceConflict ? versionNotice() : null}
       {issue === "missing-current" ? (
         <MissingFileNotice
           disabled={
@@ -183,7 +369,7 @@ export function ScientMarkdownPersistenceNotice({
                 <T>Return to Rich</T>
               </Button>
             ) : null
-          ) : issue === "failure" ? (
+          ) : issue === "failure" || issue === "unprotected" ? (
             <Button
               size="xs"
               variant="outline"
@@ -269,38 +455,48 @@ function DocumentVersionNotice({
   persistence,
   other,
   restored,
+  held,
+  returnToSource,
   draft,
   elsewhere,
 }: {
   persistence: MarkdownPersistenceLease;
   other: string;
   restored: boolean;
+  /** The file's revision, when it is this session's own typing that waits for the choice. */
+  held: string | undefined;
+  returnToSource: (() => boolean) | undefined;
   draft: string;
   elsewhere: boolean;
 }) {
   const gt = useGT();
-  const [reviewing, setReviewing] = useState(false);
+  const review = useVersionReview(
+    restored ? returnToSource : undefined,
+    restored || supportsBlockedDraft(persistence.target.relativePath),
+  );
   const label = restored
     ? gt`File changed on disk`
     : elsewhere
       ? gt`Your version was saved.`
       : gt`Earlier edits available`;
-  const close = () => setReviewing(false);
   return (
     <FileNotice
+      ref={review.notice}
       info
       label={label}
       detail={
-        restored
-          ? gt`This is an unsaved draft from an earlier session, and the file has changed since.`
-          : elsewhere
-            ? gt`This file also changed elsewhere. Your version was saved.`
-            : gt`Your earlier edits can still be restored.`
+        held !== undefined
+          ? undefined
+          : restored
+            ? gt`This is an unsaved draft, and the file has changed since.`
+            : elsewhere
+              ? gt`This file also changed elsewhere. Your version was saved.`
+              : gt`Your earlier edits can still be restored.`
       }
     >
       <FileVersionReview
-        open={reviewing}
-        onOpenChange={setReviewing}
+        reviewDocumentId={persistence.documentId}
+        {...review.popover}
         draft={draft}
         other={other}
         otherLabel={restored ? gt`On disk now` : gt`Earlier version`}
@@ -310,9 +506,19 @@ function DocumentVersionNotice({
             <Button
               size="xs"
               variant="ghost"
-              onClick={() => {
-                close();
-                void persistence.resolveRestoredDraft("file");
+              onClick={async () => {
+                // Do not let a key reach the old draft during the disk read.
+                const panel = review.choose(false);
+                const applied = await (held === undefined
+                  ? persistence.resolveRestoredDraft("file")
+                  : persistence.resolveWithDisk(held));
+                if (
+                  held !== undefined &&
+                  applied &&
+                  panel &&
+                  panel.ownerDocument.activeElement === panel
+                )
+                  returnToSource?.();
               }}
             >
               <T>Use the file</T>
@@ -321,8 +527,10 @@ function DocumentVersionNotice({
               size="xs"
               variant="outline"
               onClick={() => {
-                close();
-                void persistence.resolveRestoredDraft("keep");
+                review.choose();
+                void (held === undefined
+                  ? persistence.resolveRestoredDraft("keep")
+                  : persistence.resolveWithLocal(held));
               }}
             >
               <T>Keep my draft</T>
@@ -333,7 +541,7 @@ function DocumentVersionNotice({
             size="xs"
             variant="outline"
             onClick={() => {
-              close();
+              review.choose();
               persistence.restoreRecovery();
             }}
           >
@@ -355,7 +563,9 @@ function createPersistenceNoticeOperation({
   setBusy: Dispatch<SetStateAction<boolean>>;
 }) {
   return async (operation: () => Promise<boolean>) => {
-    const focusWasInNotice = regionRef.current?.contains(document.activeElement) ?? false;
+    // The window the notice is drawn in, which can be a popped-out thread's.
+    const doc = regionRef.current?.ownerDocument ?? document;
+    const focusWasInNotice = regionRef.current?.contains(doc.activeElement) ?? false;
     const surface = regionRef.current?.parentElement;
     setBusy(true);
     try {
@@ -365,8 +575,7 @@ function createPersistenceNoticeOperation({
       // Only restore focus when the user's action removed its focused control.
       if (focusWasInNotice)
         requestAnimationFrame(() => {
-          if (document.activeElement !== document.body && document.activeElement?.isConnected)
-            return;
+          if (doc.activeElement !== doc.body && doc.activeElement?.isConnected) return;
           const editor =
             surface?.querySelector<HTMLElement>(
               ".scient-markdown-workspace [contenteditable='true']",

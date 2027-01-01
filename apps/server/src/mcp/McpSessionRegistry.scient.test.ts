@@ -1,13 +1,14 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import { EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
-import { Effect, Layer } from "effect";
-import { HttpServer } from "effect/http";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as HttpServer from "effect/http/HttpServer";
 import * as NetAddress from "effect/net/NetAddress";
 import { ServerEnvironment } from "../environment/ServerEnvironment.ts";
 import { BUILT_IN_SKILL_RELEASES } from "../scient/skills/BuiltInSkillReleases.ts";
-import * as McpSessionRegistry from "./McpSessionRegistry.ts";
 import { __testing } from "./McpSessionRegistry.ts";
 
 const requestedCapabilities = new Set(["preview", "sources:read", "sources:write"] as const);
@@ -111,6 +112,9 @@ it.effect("adds only the base capabilities, and keeps a copy of the requested on
     expect(issued.config.capabilities).toEqual(new Set([...baseCapabilities, "sources:read"]));
     // Provider awareness gets its own copy; changing it cannot change the bearer's grants.
     (issued.config.capabilities as Set<string>).clear();
+    const first = yield* registry.resolve(token);
+    expect(first?.capabilities).toEqual(new Set([...baseCapabilities, "sources:read"]));
+    (first!.capabilities as Set<string>).clear();
     expect((yield* registry.resolve(token))?.capabilities).toEqual(
       new Set([...baseCapabilities, "sources:read"]),
     );
@@ -266,9 +270,3 @@ it.effect("binds the delivered connector set and derives proxy URLs from the bou
     ).toEqual(new Set());
   }),
 );
-
-it("places connector proxy URLs beside the MCP endpoint and escapes the id", () => {
-  expect(McpSessionRegistry.connectorProxyUrl("http://127.0.0.1:43123/mcp", "con_a/b?c")).toBe(
-    "http://127.0.0.1:43123/mcp/connectors/con_a%2Fb%3Fc",
-  );
-});

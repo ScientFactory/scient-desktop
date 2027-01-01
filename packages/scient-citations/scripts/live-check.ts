@@ -1,3 +1,4 @@
+// oxlint-disable effecttsgo/global-console, effecttsgo/global-fetch -- an opt-in check run by hand that downloads styles and prints what it renders.
 /**
  * Opt-in live check, never part of the test suite: downloads the Zotero style index and two
  * styles that are not bundled (one independent, one dependent), and renders one reference with

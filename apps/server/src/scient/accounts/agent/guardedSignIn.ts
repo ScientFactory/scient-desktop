@@ -1,25 +1,27 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Opaque attempt ids use the operating system CSPRNG.
+// oxlint-disable effecttsgo/node-builtin-import -- Opaque attempt ids use the operating system CSPRNG.
 import * as NodeCrypto from "node:crypto";
 import {
   ACCOUNT_CONNECTION_THREAD,
   AccountsError,
-  BrowserProfileId,
-  DEFAULT_BROWSER_PROFILE_ID,
   type HujiTrialStop,
   type AccountHandoff,
   type AccountId,
   type AccountKeepTypedInput,
   type AccountSignInAttempt,
-  INCOGNITO_BROWSER_PROFILE_ID,
   type AccountSignInEnd,
   type AccountSignInOutcome,
+  type AccountsSnapshot,
   type AccountSummary,
   type AutomaticSignInBlock,
-  type PreviewAutomationStatus,
-  type PreviewEvent,
-  type PreviewTabId,
-  type ProjectId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import {
+  BrowserProfileId,
+  DEFAULT_BROWSER_PROFILE_ID,
+  INCOGNITO_BROWSER_PROFILE_ID,
+} from "@t3tools/contracts/browserProfile";
+import type { PreviewAutomationStatus } from "@t3tools/contracts/previewAutomation";
+import type { PreviewEvent, PreviewTabId } from "@t3tools/contracts/preview";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
   attemptKeys,
   automaticSignInBlocks,
@@ -40,7 +42,7 @@ import {
 import { accountHandoffInstruction } from "@t3tools/shared/scientSignInPage";
 import {
   manualUniversityLogin,
-  signOutHosts,
+  signOutHostsIn,
   universityMembership,
 } from "@t3tools/shared/scientUniversityGroups";
 import {
@@ -74,8 +76,9 @@ import {
   type AccountUseScope,
 } from "../AccountsService.ts";
 import { AccountCookies, pinnedSessionDigests } from "./cookies.ts";
-import { checkAddress, checkAccountNow } from "../checkAccounts.ts";
-import { pinBinds } from "../taskPinRules.ts";
+import { checkAccountNow } from "../checkAccounts.ts";
+import { checkAddress } from "../checkAddress.ts";
+import { otherWays, pinBinds } from "../taskPinRules.ts";
 import {
   MANAGED_DEVICE_MESSAGE,
   MANAGED_DEVICE_STEP,
@@ -92,6 +95,7 @@ import {
   scientsCode,
 } from "../signInCodes.ts";
 import { SignInDetection, signInDetectionScript } from "../signIn/detection.ts";
+import { observePersonSignIn, personSignInKey } from "./personSignIn.ts";
 import { PROMPT_MOVED, signIn, type SignInOptions } from "../signIn/engine.ts";
 import type { PrivateSignIn } from "./PrivateSignIns.ts";
 import { accountReadBindings } from "./persistentOpen.ts";
@@ -100,12 +104,14 @@ import { authorize } from "./accountUse.ts";
 import { previewInvoker, refuseChromeTab } from "./broker.ts";
 import { keepPrivateUntil, showsTab } from "../signIn/keepPrivate.ts";
 import { signedOutHere, signedOutSince } from "../signOuts.ts";
+import { observeCodeAttempt } from "./codeAttempt.ts";
 import { signInCodes } from "./signInCodes.ts";
 import { noteAttempt, notePage, type Pending, type Typed } from "./signInAttempts.ts";
 import { needsYou, personTimeLeft } from "./cardAllowance.ts";
 import {
   accountCredential,
   renewalOutcome,
+  renewalStop,
   renewalTrigger,
   renewalTwoFactor,
   signInSignal,
@@ -134,9 +140,17 @@ export type SignInCaller =
       readonly onBusy?: (settled: Effect.Effect<void>) => void;
     }
   /** A local connector the user linked this sign-in to: signed in again, unattended, when it ends. */
-  | { readonly kind: "connector"; readonly projectId?: ProjectId | undefined }
-  /** Scient's upkeep; `task`: the look before that pinned scheduled task's run. */
-  | { readonly kind: "renewal"; readonly task?: string }
+  | {
+      readonly kind: "connector";
+      readonly projectId?: ProjectId | undefined;
+      /** The scheduled task whose run called it, held to that task's sign-in. */
+      readonly scheduledTaskId?: string | undefined;
+    }
+  /**
+   * Scient's upkeep; `task`: the look before that pinned scheduled task's run. `held`: the login
+   * its look already holds (`exclusive`), which must still be this row's.
+   */
+  | { readonly kind: "renewal"; readonly task?: string; readonly held?: string }
   /** The user's own press, in the invocation's thread: they see the tab and finish what's left. */
   | {
       readonly kind: "person";
@@ -155,6 +169,8 @@ export type SignInCaller =
     };
 
 const hujiStopMessage: Record<HujiTrialStop, string> = {
+  preparing: "The browser isn’t ready yet. No code was sent.",
+  unsupported: "This system can’t run the browser. No code was sent.",
   form: "Scient couldn’t identify HUJI’s “With OTP” form. No code was sent. Sign in manually for now.",
   interaction:
     "HUJI needs an extra step in the browser. No code was sent. Sign in manually for now.",
@@ -213,37 +229,45 @@ const automatic = (caller: SignInCaller) =>
 const userPress = (caller: SignInCaller) => caller.kind === "check" || caller.kind === "person";
 
 /**
- * Where a late session's cookies are: each saved site once (an origin as saved, port included), a
- * university's as its membership's Sign out names them in the attempt tab's profile (`profile`,
- * else the row's), so Google, other shared providers and another membership's OpenAthens stay.
+ * Where a late session's cookies are: each saved site once (an origin as saved, port included), or
+ * for a university, on any host its membership's Sign out clears in the attempt tab's profile
+ * (`profile`, else the row's), so Google, other shared providers and another membership's
+ * OpenAthens stay.
  */
-const lateSessionUrls = (
+export const lateSession = (
   account: AccountSummary,
-  all: ReadonlyArray<AccountSummary>,
+  { accounts: all, profiles }: Pick<AccountsSnapshot, "accounts" | "profiles">,
   tabProfile: string | undefined,
 ) => {
+  const profile =
+    tabProfile ??
+    ("profileId" in account.details ? account.details.profileId : undefined) ??
+    DEFAULT_BROWSER_PROFILE_ID;
   const membership = universityDetails(account.details)
     ? (universityMembership(all, account.accountId)?.rows ?? [account])
     : undefined;
-  const profileOf = (row: AccountSummary) =>
-    ("profileId" in row.details ? row.details.profileId : undefined) ?? DEFAULT_BROWSER_PROFILE_ID;
-  const profile = tabProfile ?? profileOf(account);
-  const sites = membership
-    ? signOutHosts(
-        membership,
-        all.filter(
-          (row) =>
-            profileOf(row) === profile &&
-            !membership.some((own) => own.accountId === row.accountId),
-        ),
-      )
-    : account.details.kind === "website"
-      ? account.details.sites
-      : [];
-  return sites
-    .slice(0, 16)
-    .map((site) => (site.startsWith("https://") ? `${new URL(site).origin}/` : `https://${site}/`));
+  const targets = membership && signOutHostsIn(membership, all, profiles ?? [], profile);
+  const sites =
+    targets ?? (account.details.kind === "website" ? account.details.sites : ([] as string[]));
+  return { profileId: profile, sites, anyHost: targets !== undefined };
 };
+
+/** Ends what a late session left on its sites, but those someone signed back in to since. */
+export const clearLateSession = Effect.fn("AccountsAgent.clearLateSession")(function* <E>(
+  { profileId, sites, anyHost }: ReturnType<typeof lateSession>,
+  began: number,
+  clear: (input: object) => Effect.Effect<unknown, E>,
+) {
+  const accounts = yield* AccountsService;
+  const left = (yield* accounts.notSignedInSince(began, profileId, sites)).slice(0, 16);
+  if (left.length === 0) return;
+  yield* clear({
+    urls: left.map((site) =>
+      site.startsWith("https://") ? `${new URL(site).origin}/` : `https://${site}/`,
+    ),
+    ...(anyHost ? { sites: left } : {}),
+  });
+});
 
 /** How long a late session's tab waits for the person before Scient tries to close it again. */
 const SIGNED_OUT_WAIT_MS = 180_000;
@@ -394,22 +418,32 @@ const settle = Effect.fn("AccountsAgent.settleKept")(function* (key: string) {
 });
 
 /**
- * Ends the kept attempts of each tab the browser says closed, however it went, and the waits for a
- * person in it; forgets its codes.
+ * Retires a person's sign-in notice when its destination loads, even between agent calls.
+ * Closing a tab ends its other pending attempts and forgets its codes.
  */
 export const settleKeptOnClose = (events: PubSub.Subscription<PreviewEvent>) =>
   PubSub.take(events).pipe(
     Effect.flatMap((event) =>
-      event.type !== "closed"
-        ? Effect.void
-        : Effect.gen(function* () {
-            const { pending, privateHistory, tabWaits } = yield* (yield* AccountsService)
-              .signInAttempts;
-            privateHistory.delete(event.tabId);
-            for (const wait of tabWaits)
-              if (wait.tabId === event.tabId) yield* Deferred.succeed(wait.closed, undefined);
-            for (const [key, kept] of pending) if (kept.tabId === event.tabId) yield* settle(key);
-          }),
+      event.type === "navigated" && event.snapshot.navStatus._tag === "Success"
+        ? observePersonSignIn(
+            event.threadId,
+            event.tabId,
+            event.snapshot.navStatus.url,
+            event.snapshot.navStatus.title,
+          )
+        : event.type !== "closed"
+          ? Effect.void
+          : Effect.gen(function* () {
+              const accounts = yield* AccountsService;
+              const { pending, privateHistory, tabWaits, personSignIns } =
+                yield* accounts.signInAttempts;
+              if (personSignIns.delete(personSignInKey(event.threadId, event.tabId)))
+                yield* accounts.clearNeedsYou("browser:" + event.tabId).pipe(Effect.ignore);
+              privateHistory.delete(event.tabId);
+              for (const wait of tabWaits)
+                if (wait.tabId === event.tabId) yield* Deferred.succeed(wait.closed, undefined);
+              for (const [key, kept] of pending) if (kept.tabId === event.tabId) yield* settle(key);
+            }),
     ),
     Effect.forever,
   );
@@ -571,7 +605,14 @@ const gatedBy = (
     case "person":
       return caller.agent === undefined ? undefined : { scope: caller.agent };
     case "connector":
-      return { scope: { projectId: caller.projectId, unattended: true }, linked: true };
+      return {
+        scope: {
+          projectId: caller.projectId,
+          unattended: true,
+          ...(caller.scheduledTaskId ? { scheduledTaskId: caller.scheduledTaskId } : {}),
+        },
+        linked: true,
+      };
     case "check":
     case "renewal":
       return undefined;
@@ -640,16 +681,20 @@ const run = Effect.fn("AccountsAgent.guardedSignIn")(function* (
   } else account = request.signIn;
   const { accounts: rows } = yield* accounts.snapshot;
   const onBusy = request.caller.kind === "paper" ? request.caller.onBusy : undefined;
-  const ended = yield* (yield* accounts.signInAttempts).exclusive(
-    attemptKeys(rows)(account),
-    attempt(request, account.accountId),
-    onBusy
-      ? (settled) => {
-          onBusy(settled);
-          return { outcome: "needs-user", message: "Sign-in already in progress." } as const;
-        }
-      : undefined,
-  );
+  const signingIn = attempt(request, account.accountId);
+  const ended =
+    request.caller.kind === "renewal" && request.caller.held !== undefined
+      ? yield* signingIn
+      : yield* (yield* accounts.signInAttempts).exclusive(
+          attemptKeys(rows)(account),
+          signingIn,
+          onBusy
+            ? (settled) => {
+                onBusy(settled);
+                return { outcome: "needs-user", message: "Sign-in already in progress." } as const;
+              }
+            : undefined,
+        );
   // Every attempt's end is traced, those that stop before a tab opens included. Never a value.
   yield* Effect.annotateCurrentSpan(
     "signIn.outcome",
@@ -685,7 +730,16 @@ export const recordRenewal = Effect.fn("AccountsAgent.recordRenewal")(function* 
     sent,
   );
   yield* withCredentialAnalytics((credentials) =>
-    credentials.record("credential.renewal", credential, { ...fields, attemptsLastHour }),
+    credentials.record("credential.renewal", credential, {
+      ...fields,
+      attemptsLastHour,
+      ...(sent &&
+      fields.trigger === "background" &&
+      account.details.kind === "website" &&
+      account.details.hujiOtp !== undefined
+        ? { hujiAutomatic: true as const }
+        : {}),
+    }),
   );
 });
 
@@ -747,6 +801,7 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
     pending: pendingAttempts,
     keptFailures,
     hujiRetryAt,
+    trialHost,
     privateSignIns,
   } = yield* accounts.signInAttempts;
   const { accounts: rows, agentAccess } = yield* accounts.snapshot;
@@ -787,6 +842,12 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
       yield* closeTab(leftOpen.invocation, leftOpen.tabId);
   }
   const key = attemptKeys(rows)(account);
+  // From the same read as everything below: edited into another login, that one isn't held.
+  if (caller.kind === "renewal" && caller.held !== undefined && caller.held !== key)
+    return {
+      outcome: "failed",
+      message: "This account changed during the check.",
+    } satisfies SignInAttempt;
   const username = account.details.kind === "website" ? account.details.username : undefined;
   const { newest, oneSession } = loginSignIn(rows, account);
   // The setup may have changed while Check was looking at the site.
@@ -971,6 +1032,9 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
           projectId: caller.kind === "person" ? caller.agent?.projectId : undefined,
           unattended: caller.kind !== "person",
           ...(caller.kind === "renewal" && caller.task ? { scheduledTaskId: caller.task } : {}),
+          ...(caller.kind === "connector" && caller.scheduledTaskId
+            ? { projectId: caller.projectId, scheduledTaskId: caller.scheduledTaskId }
+            : {}),
         };
   const attemptId = resume?.attemptId ?? NodeCrypto.randomUUID();
   const university = universityDetails(account.details);
@@ -980,7 +1044,15 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
   let visible = caller.kind !== "person" || !caller.onInteraction;
   /** The attempt tab's profile, as the engine opened it. */
   let tabProfile: string | undefined;
-  // Only for a login already pinned by the user. A changed session can never reuse this evidence.
+  // Only for a login already pinned by the user, or another way its task may use. A changed session
+  // can never reuse this evidence.
+  const pinnedRow = Effect.fnUntraced(function* ({ accountId }: AccountSummary) {
+    const pins = yield* accounts.taskPins;
+    if (pins.some((pin) => pin.accountId === accountId)) return true;
+    if (!pins.some((pin) => pin.anyWay)) return false;
+    const snapshot = yield* accounts.snapshot;
+    return pins.some((pin) => otherWays(pin, snapshot).some((way) => way.accountId === accountId));
+  });
   const pinnedUrl =
     (!resume ||
       (resume.accountId === account.accountId &&
@@ -988,7 +1060,7 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
     !handOver &&
     account.details.kind === "website" &&
     account.details.username &&
-    (yield* accounts.taskPins).some((pin) => pin.accountId === account.accountId)
+    (yield* pinnedRow(account))
       ? checkAddress(account)
       : undefined;
   let persistentKey: string | undefined;
@@ -1084,7 +1156,43 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
     let opened: PreviewTabId | undefined;
     let submitted = false;
     const diagnostic = yield* HujiTrial;
-    if (diagnostic) diagnostic.interval = period;
+    const host = trialHost.current?.();
+    const managed = host === "desktop" ? undefined : host;
+    if (diagnostic) {
+      diagnostic.interval = period;
+      diagnostic.browser = host === "desktop" ? "desktop" : "managed";
+      diagnostic.reached = "prepare";
+      diagnostic.purpose = huji ? "replacement" : "first";
+    }
+    // Installation has its own progress deadline. Never spend the sign-in budget waiting for it.
+    if (managed) {
+      const ready = Option.isSome(yield* managed.installed);
+      const prepared = yield* managed.executable.pipe(Effect.result);
+      if (prepared._tag === "Failure") {
+        const failure = prepared.failure;
+        if (diagnostic) {
+          diagnostic.stage = "loading";
+          diagnostic.browserState =
+            failure._tag === "PreviewBrowserInstallingError"
+              ? failure.unpacking
+                ? "unpacking"
+                : "downloading"
+              : failure._tag === "PreviewBrowserUnsupportedError"
+                ? "unsupported"
+                : "failed";
+        }
+        return yield* new AccountsError({
+          reason: "unavailable",
+          hujiTrialStop:
+            failure._tag === "PreviewBrowserUnsupportedError" ? "unsupported" : "preparing",
+          message: failure.message,
+        });
+      }
+      if (diagnostic) diagnostic.browserState = ready ? "ready" : "installed";
+    }
+    if (diagnostic) diagnostic.reached = "open";
+    const dispatched = yield* Deferred.make<void>();
+    let sentAt = 0;
     let previousDocument: number | undefined;
     const result = yield* signIn(session, trial, values, undefined, {
       userRun: true,
@@ -1092,6 +1200,7 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
       onPage: (page) => {
         if (!diagnostic) return;
         if (!submitted) {
+          diagnostic.reached = "form";
           previousDocument = page.document;
           diagnostic.refusalBefore = page.refused;
           return;
@@ -1117,13 +1226,19 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
             message: "Scient already tried this setup.",
           });
         submitted = true;
-        if (diagnostic) diagnostic.stage = "dispatch";
+        sentAt = at;
+        yield* Deferred.succeed(dispatched, undefined);
+        if (diagnostic) {
+          diagnostic.stage = "dispatch";
+          diagnostic.reached = "submit";
+        }
         hujiRetryAt.set(key, at + 60000);
       }),
       stopAtCode: true,
       codeWaitMs: 0,
       onTab: (id, profile) => {
         opened = id;
+        if (diagnostic) diagnostic.reached = "navigation";
         tabProfile = profile;
         if (profile !== INCOGNITO_BROWSER_PROFILE_ID)
           return Effect.fail(
@@ -1138,17 +1253,34 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
       personSubmitted: () => (typedIn.get(attemptId)?.submitted ?? 0) > 0,
     }).pipe(
       Effect.provideService(AgentInvocationContext, invocation),
-      // Allow a slow redirect after dispatch to finish without sending a second code.
+      Effect.mapError((error) => {
+        if (
+          submitted ||
+          error.reason !== "unavailable" ||
+          error.resetHujiSetup ||
+          error.hujiTrialStop
+        )
+          return error;
+        if (diagnostic) diagnostic.stage = "loading";
+        return new AccountsError({
+          reason: "unavailable",
+          hujiTrialStop: "loading",
+          message: hujiStopMessage.loading,
+        });
+      }),
+      // Start a new clock at dispatch. An ambiguous submission is never eligible for replay.
       Effect.raceFirst(
         Effect.gen(function* () {
-          yield* Effect.sleep("30 seconds");
-          if (submitted) yield* Effect.sleep("30 seconds");
+          yield* Deferred.await(dispatched).pipe(Effect.timeoutOption("30 seconds"));
+          if (submitted)
+            yield* Effect.sleep(Math.max(0, sentAt + 60_000 - (yield* Clock.currentTimeMillis)));
           if (diagnostic) diagnostic.stage = submitted ? "timeout" : "open_timeout";
           return yield* new AccountsError({
             reason: "unavailable",
+            ...(submitted ? {} : { hujiTrialStop: "loading" as const }),
             message: submitted
               ? "HUJI did not answer in time. Nothing was saved. Wait a minute before trying again."
-              : "The HUJI page took too long to open. Check your connection and try again.",
+              : hujiStopMessage.loading,
           });
         }),
       ),
@@ -1165,7 +1297,9 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
             ? "limited"
             : "hujiStop" in result
               ? result.hujiStop
-              : undefined;
+              : result.outcome === "needs-user"
+                ? "form"
+                : undefined;
         if (!stop)
           return {
             outcome: "failed",
@@ -1595,8 +1729,10 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
         : {}),
       totp: values.totp !== undefined,
     };
+    const observation = yield* observeCodeAttempt(renewalTrigger(caller), codes.codes);
     const ran = yield* signIn(session, account, values, resume?.tabId ?? request.page?.tabId, {
       ...options,
+      observeCode: observation.observe,
       onPasswordReturn: (refused) =>
         huji && (!refused || options.personSubmitted?.())
           ? Effect.void
@@ -1619,7 +1755,10 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
               undefined,
               true,
             ),
-    }).pipe(Effect.provideService(AgentInvocationContext, invocation));
+    }).pipe(
+      Effect.provideService(AgentInvocationContext, invocation),
+      Effect.onExit((exit) => observation.finish(exit)),
+    );
     if (ran.outcome === "signed-in" && gate) {
       if (personal && !personal.active())
         return yield* new AccountsError({
@@ -1652,7 +1791,14 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
         yield* closeTab(invocation, ran.tabId);
       }
     }
-    const seen = yield* withEvidence(account, ran, invocation, tabProfile, persistentKey);
+    const seen = yield* withEvidence(
+      account,
+      ran,
+      invocation,
+      tabProfile,
+      signOutMark,
+      persistentKey,
+    );
     if (seen.outcome === "signed-in" && personal && !personal.active())
       return yield* new AccountsError({
         reason: "denied",
@@ -1674,13 +1820,19 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
       if (account.details.kind === "website") {
         const browser = yield* browserOf(invocation, persistentKey);
         // The tab's jar is the one cleared, so its profile says which sessions are another's.
-        const urls = lateSessionUrls(account, (yield* accounts.snapshot).accounts, tabProfile);
+        const late = lateSession(account, yield* accounts.snapshot, tabProfile);
         const done = <A, E>(effect: Effect.Effect<A, E>) =>
           effect.pipe(
             Effect.as(true),
             Effect.orElseSucceed(() => false),
           );
-        const clear = done(browser("accountClearCookies", { urls }, ran.tabId));
+        // Read before every clear: once someone signed in there since, the session is theirs. A
+        // sign-out only undone still takes along the one this attempt made.
+        const clear = done(
+          clearLateSession(late, signOutMark, (input) =>
+            browser("accountClearCookies", input, ran.tabId),
+          ).pipe(Effect.provideService(AccountsService, accounts)),
+        );
         const close = done(browser("close", {}, ran.tabId));
         // Cleared, then again once answers still on the way have landed, then closed. Any step that
         // fails keeps the tab private and the person's, and is tried again.
@@ -1797,19 +1949,23 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
     (request.code !== undefined && sawCodeBox && !limiting ? ("code" as const) : undefined);
   const twoFactor = renewalTwoFactor({
     delivered: codeSource,
-    typedKey,
+    typedKey: typedKey || ("savedHujiUsed" in result && result.savedHujiUsed === true),
     factor,
     metCode,
     sawCodeBox,
     signedIn: result.outcome === "signed-in",
   });
+  const outcome = renewalOutcome(
+    result.outcome,
+    factor,
+    attemptCause("message" in result ? result.message : undefined, switchedOff),
+  );
   yield* recordRenewal(account, {
     trigger: renewalTrigger(caller),
-    outcome: renewalOutcome(
-      result.outcome,
-      factor,
-      attemptCause("message" in result ? result.message : undefined, switchedOff),
-    ),
+    outcome,
+    ...(outcome === "failed"
+      ? { stopReason: renewalStop(factor, "message" in result ? result.message : undefined) }
+      : {}),
     ...(twoFactor === undefined ? {} : { twoFactor }),
     ...(delivered === undefined || codeStepAt === undefined
       ? {}
@@ -2051,6 +2207,8 @@ const withEvidence = Effect.fn("AccountsAgent.withEvidence")(function* <
   ran: A,
   invocation: Invocation,
   openedIn: string | undefined,
+  /** `signOutSequence` when the sign-in began: its look records nothing over a sign-out since. */
+  began: number,
   persistentKey?: string,
 ) {
   const university = universityDetails(account.details);
@@ -2066,7 +2224,7 @@ const withEvidence = Effect.fn("AccountsAgent.withEvidence")(function* <
     },
   };
   // Its own answer, not the row: a look that couldn't tell leaves an older sign-in there.
-  const seen = yield* checkAccountNow(checked, invocation.environmentId, persistentKey).pipe(
+  const seen = yield* checkAccountNow(checked, invocation.environmentId, began, persistentKey).pipe(
     Effect.orElseSucceed(() => "unknown" as const),
   );
   const confirmed =

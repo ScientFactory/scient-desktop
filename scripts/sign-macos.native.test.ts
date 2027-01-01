@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- macOS codesign smoke uses a disposable synthetic app.
+// oxlint-disable effecttsgo/node-builtin-import -- macOS codesign smoke uses a disposable synthetic app.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";

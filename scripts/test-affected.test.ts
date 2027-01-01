@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- tests selective local test planning against real workspace manifests.
+// oxlint-disable effecttsgo/node-builtin-import -- tests selective local test planning against real workspace manifests.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -6,7 +6,12 @@ import * as NodePath from "node:path";
 import * as NodeModule from "node:module";
 import { describe, expect, it } from "@effect/vitest";
 
-import { planAffectedTests, scopedGitInputs, type WorkspacePackage } from "./test-affected.ts";
+import {
+  planAffectedTests,
+  scopedGitInputs,
+  selectNodeTests,
+  type WorkspacePackage,
+} from "./test-affected.ts";
 
 const require = NodeModule.createRequire(import.meta.url);
 const { readWorkspace } = require("../.github/scripts/ci-changes.cjs") as {
@@ -17,14 +22,18 @@ const root = NodePath.resolve(import.meta.dirname, "..");
 const packages = readWorkspace();
 
 describe("test:affected planning", () => {
-  it("selects only the owning package and its workspace dependents for scoped changes", () => {
+  it("selects the owning package and its workspace and test consumers for scoped changes", () => {
     const mobilePlan = planAffectedTests({
       files: ["apps/mobile/src/App.tsx"],
       packages,
       root,
     });
     expect(mobilePlan.full).toBe(false);
-    expect(mobilePlan.packages.map((pkg) => pkg.name)).toEqual(["@t3tools/mobile"]);
+    expect(mobilePlan.packages.map((pkg) => pkg.name)).toEqual([
+      "@t3tools/evals",
+      "@t3tools/mobile",
+      "@t3tools/scripts",
+    ]);
     expect(mobilePlan.nodeTests).toEqual([]);
     expect(mobilePlan.ciGates.windowsOverleaf).toBe(false);
     expect(mobilePlan.ciGates.windowsPackaging).toBe(false);
@@ -37,7 +46,10 @@ describe("test:affected planning", () => {
       root,
     });
     expect(desktopPlan.full).toBe(false);
-    expect(desktopPlan.packages.map((pkg) => pkg.name)).toEqual(["@t3tools/desktop"]);
+    expect(desktopPlan.packages.map((pkg) => pkg.name)).toEqual([
+      "@t3tools/desktop",
+      "@t3tools/scripts",
+    ]);
     expect(desktopPlan.ciGates.windowsPackaging).toBe(true);
     expect(desktopPlan.ciGates.linuxPackaging).toBe(true);
     expect(desktopPlan.ciGates.remoteServerPackaging).toBe(false);
@@ -51,14 +63,22 @@ describe("test:affected planning", () => {
       root,
     });
     expect(plotlyPlan.full).toBe(false);
-    expect(plotlyPlan.packages.map((pkg) => pkg.name)).toEqual(["@t3tools/web"]);
+    expect(plotlyPlan.packages.map((pkg) => pkg.name)).toEqual([
+      "@t3tools/evals",
+      "@t3tools/scripts",
+      "@t3tools/web",
+    ]);
 
     const ipcPlan = planAffectedTests({
       files: ["apps/desktop/src/ipc/DesktopIpcHandlers.ts"],
       packages,
       root,
     });
-    expect(ipcPlan.packages.map((pkg) => pkg.name)).toEqual(["@t3tools/desktop", "@t3tools/web"]);
+    expect(ipcPlan.packages.map((pkg) => pkg.name)).toEqual([
+      "@t3tools/desktop",
+      "@t3tools/scripts",
+      "@t3tools/web",
+    ]);
 
     const clientRuntimePlan = planAffectedTests({
       files: ["packages/client-runtime/src/state/threads.ts"],
@@ -81,6 +101,17 @@ describe("test:affected planning", () => {
       expect(plan.full, file).toBe(true);
       expect(plan.packages.length, file).toBe(allTestableCount);
       expect(plan.nodeTests.length, file).toBeGreaterThan(10);
+    }
+  });
+
+  it("runs every gate's Node tests for a script the gates share", () => {
+    const gateTests = selectNodeTests([".github/workflows/ci.yml"], root).filter((file) =>
+      file.endsWith("-ci-gate.test.mjs"),
+    );
+    expect(gateTests.length).toBeGreaterThan(4);
+    for (const file of ["ci-gate-inputs.mjs", "lockfile-impact.mjs"]) {
+      const selected = selectNodeTests([`.github/scripts/${file}`], root);
+      expect(selected, file).toEqual(expect.arrayContaining(gateTests));
     }
   });
 });
@@ -171,17 +202,22 @@ function cliFixture(realCache = false) {
       }
       write(
         "vite.config.ts",
-        'import {cachedTestTasks} from "./scripts/lib/cached-tests.ts"; export default {run:{tasks:cachedTestTasks(process.env.T3_CACHED_TESTS_FILE,import.meta.dirname)}};',
+        'import {cachedTestTasks} from "./scripts/lib/cached-tests.ts"; export default {test:{exclude:["**/masked.test.ts"]},run:{tasks:cachedTestTasks(process.env.T3_CACHED_TESTS_FILE,import.meta.dirname)}};',
       );
       write("pnpm-workspace.yaml", "packages:\n  - apps/*\n  - infra/*\n");
       for (const dir of ["apps/marketing", "infra/scient-feedback"]) {
-        NodeFS.mkdirSync(NodePath.join(temp.path, dir), { recursive: true });
-        NodeFS.copyFileSync(
-          NodePath.join(root, dir, "package.json"),
-          NodePath.join(temp.path, dir, "package.json"),
-        );
         write(`${dir}/only.test.ts`, 'import {test} from "vite-plus/test"; test("passes",()=>{});');
       }
+      NodeFS.copyFileSync(
+        NodePath.join(root, "infra/scient-feedback/package.json"),
+        NodePath.join(temp.path, "infra/scient-feedback/package.json"),
+      );
+      // Exercise a Vite task with no scripts block, like Bitbucket Data Center.
+      write("apps/marketing/package.json", '{"name":"@t3tools/marketing","type":"module"}');
+      NodeFS.copyFileSync(
+        NodePath.join(root, "apps/marketing/vite.config.ts"),
+        NodePath.join(temp.path, "apps/marketing/vite.config.ts"),
+      );
     }
     git("init", "--quiet");
     git("config", "user.name", "Test");
@@ -249,24 +285,35 @@ describe("test:affected CLI", () => {
     expect(result.status).toBe(1);
   });
 
-  it("executes failing package tests hidden by Git's local exclude file", () => {
-    using repo = cliFixture(true);
-    repo.write("apps/marketing/change.ts", "");
-    repo.write(
-      "apps/marketing/vite.config.ts",
-      'export default {test:{exclude:["masked.test.ts"]}};',
-    );
-    repo.write("apps/marketing/masked.test.ts", 'throw new Error("excluded by Vitest")');
-    repo.write(".git/info/exclude", "ignored.test.ts\n");
-    repo.write(
-      "apps/marketing/ignored.test.ts",
-      'import {test} from "vite-plus/test"; test("ignored by git",()=>{throw new Error("local exclude probe")});',
-    );
-    const result = repo.run("HEAD");
-    expect(result.output).toContain("local exclude probe");
-    expect(result.output).not.toContain("excluded by Vitest");
-    expect(result.status).toBe(1);
-  });
+  it.each(["infra/scient-feedback", "apps/marketing"])(
+    "executes failing package tests hidden by Git's local exclude file in %s",
+    (dir) => {
+      using repo = cliFixture(true);
+      repo.write(`${dir}/change.ts`, "");
+      if (dir === "apps/marketing") {
+        repo.write(
+          `${dir}/vitest.config.ts`,
+          'export default {test:{exclude:["masked.test.ts"]}};',
+        );
+      }
+      repo.write(`${dir}/masked.test.ts`, 'throw new Error("excluded by Vitest")');
+      repo.write(".git/info/exclude", "ignored.test.ts\n");
+      repo.write(
+        `${dir}/ignored.test.ts`,
+        'import {test} from "vite-plus/test"; test("ignored by git",()=>{throw new Error("local exclude probe")});',
+      );
+      const result = repo.run("HEAD");
+      expect(result.output).toContain("local exclude probe");
+      expect(result.output).not.toContain("excluded by Vitest");
+      expect(result.status).toBe(1);
+      repo.write(
+        `${dir}/ignored.test.ts`,
+        'import {test} from "vite-plus/test"; test("ignored by git",()=>{});',
+      );
+      const fixed = repo.run("HEAD");
+      expect(fixed.status, fixed.output).toBe(0);
+    },
+  );
 
   it("retains scoped comparisons for unrelated dirt and fails closed for dirty Git inputs", () => {
     using repo = cliFixture();

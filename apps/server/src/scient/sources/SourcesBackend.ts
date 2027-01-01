@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The library location is a folder beside the Promise-based Sources store.
+// oxlint-disable effecttsgo/node-builtin-import -- The library location is a folder beside the Promise-based Sources store.
 import { nestedLocation, scientProjectRootFor } from "@scientfactory/scient-sources/project-files";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
@@ -72,13 +72,13 @@ export async function libraryExists(root: string): Promise<boolean> {
 }
 
 /** Reads only. A folder that cannot be inspected keeps the library answer it had before 5d. */
-const projectNotMoved = (root: string, library: ScientLibraryLocation | null) =>
-  Effect.promise(() =>
-    readScientLibraryMoveState({ library, projectRoot: root }).then(
-      (state) => !state.moved,
-      () => false,
-    ),
+export const projectKeepsOwnStore = (root: string, library: ScientLibraryLocation | null) =>
+  readScientLibraryMoveState({ library, projectRoot: root }).then(
+    (state) => !state.moved,
+    () => false,
   );
+const projectNotMoved = (root: string, library: ScientLibraryLocation | null) =>
+  Effect.promise(() => projectKeepsOwnStore(root, library));
 
 /** Until a project is moved, its v1 store stays the truth, whichever backend this build runs. */
 const projectStore = (project: ScientSourcesProject): ScientSourcesStore => ({

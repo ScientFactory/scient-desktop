@@ -1,9 +1,7 @@
-import type {
-  EditorId,
-  EnvironmentId,
-  ResolvedKeybindingsConfig,
-  ScopedThreadRef,
-} from "@t3tools/contracts";
+import type { EditorId } from "@t3tools/contracts/editor";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { lazy, Suspense, type ReactNode } from "react";
 
 import type { OpenFileOptions } from "~/rightPanelStore";

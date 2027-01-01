@@ -324,7 +324,9 @@ function SnoozePresetList(props: {
                   </span>
                 </span>
               ) : (
-                <span className="truncate">{preview.text}</span>
+                <span dir="auto" className="truncate">
+                  {preview.text}
+                </span>
               )}
               <Button
                 variant="ghost-muted"

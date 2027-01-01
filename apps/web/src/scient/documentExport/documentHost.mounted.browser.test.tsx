@@ -6,18 +6,21 @@ import {
   fakeTimers,
 } from "../../../test/render";
 import { RegistryContext } from "@effect/atom-react";
-import {
-  EnvironmentId,
-  ThreadId,
-  type ScientDocumentHostRequest,
-  type ScientDocumentHostStreamEvent,
-} from "@t3tools/contracts";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  ScientDocumentHostRequest,
+  ScientDocumentHostStreamEvent,
+} from "@t3tools/contracts/scientDocumentHost";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import { describe, expect, it, vi } from "vite-plus/test";
 
 type StreamResult = AsyncResult.AsyncResult<ScientDocumentHostStreamEvent, Error>;
 const mocks = vi.hoisted(() => ({
+  operations: [] as string[],
+  wordEditor: false,
   requestsAtom: null as Atom.Writable<StreamResult> | null,
   respond: vi.fn(),
   renderHtmlPdf: vi.fn(),
@@ -34,13 +37,25 @@ vi.mock("~/rightPanelStore", () => ({ useRightPanelStore: { getState: () => mock
 vi.mock("~/assets/assetUrls", () => ({
   resolveAssetUrl: (base: string, path: string) => `${base}${path}`,
 }));
+vi.mock("~/state/entities", () => ({
+  useServerConfigs: () =>
+    new Map([
+      [
+        "documents-host",
+        { environment: { capabilities: mocks.wordEditor ? { wordEditor: true } : {} } },
+      ],
+    ]),
+}));
 vi.mock("~/state/environments", () => ({
   useEnvironments: () => ({ environments: [{ environmentId: "documents-host" }] }),
   useEnvironmentHttpBaseUrl: () => mocks.httpBaseUrl,
 }));
 vi.mock("~/state/scientDocumentPdf", () => ({
   scientDocumentPdfEnvironment: {
-    hostRequests: () => mocks.requestsAtom!,
+    hostRequests: ({ input }: { input: { supportedOperations: string[] } }) => {
+      mocks.operations = input.supportedOperations;
+      return mocks.requestsAtom!;
+    },
     respondToHost: "respondToHost",
   },
 }));
@@ -97,6 +112,7 @@ async function _setupFixture0(_fixture: _Fixture) {
   _fixture.stack.use(_fixtureStubGlobal("desktopBridge", {}));
   _fixture.registry = AtomRegistry.make();
   mocks.requestsAtom = Atom.make<StreamResult>(AsyncResult.initial(false)).pipe(Atom.keepAlive);
+  mocks.wordEditor = false;
   mocks.httpBaseUrl = "http://localhost:3773";
   mocks.respond.mockReset().mockResolvedValue(AsyncResult.success({ accepted: true }));
   mocks.renderHtmlPdf.mockReset().mockResolvedValue(artifact);
@@ -111,6 +127,20 @@ async function _cleanupFixture1(_fixture: _Fixture) {
 }
 
 describe("mounted controlled document host", () => {
+  it.each([false, true])("preserves PDF hosting when Word support is %s", async (supported) => {
+    await using fixture = _createFixture();
+    fixture.cleanup.defer(() => _cleanupFixture1(fixture));
+    await _setupFixture0(fixture);
+    mocks.wordEditor = supported;
+    await mount(fixture);
+    expect(mocks.operations).toEqual([
+      "documentPdfPresent",
+      "documentLatexPresent",
+      "documentPdfRender",
+      ...(supported ? ["documentFilePresent", "documentWordView"] : []),
+    ]);
+  });
+
   it("consumes both requests emitted before React can commit another render", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));

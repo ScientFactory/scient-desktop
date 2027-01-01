@@ -3,6 +3,7 @@
   "owner": "ScientFactory",
   "ownedRoots": [],
   "ownedFiles": [
+    "apps/web/src/testUtils/pureUnitFiles.json",
     "apps/web/src/testUtils/shardWeights.json",
     "apps/web/src/scient/sidebar/SidebarNavRail.tsx",
     "apps/web/src/scient/sidebar/CollectionMenuItems.tsx",
@@ -42,6 +43,11 @@
     "data-scient-(tabstrip|launcher)"
   ],
   "upstreamMounts": [
+    {
+      "path": "scripts/metrics/web/client-metrics.ts",
+      "anchor": "[data-scient-launcher]",
+      "purpose": "Measure panel switches through the same New tab buttons and More menu that users open."
+    },
     {
       "path": "apps/web/src/components/ChatView.tsx",
       "anchor": "usePanelTabShortcuts",

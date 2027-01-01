@@ -1,17 +1,16 @@
 import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import {
   EnvironmentId,
   MessageId,
-  OrchestrationV2DispatchCommandError,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   RunId,
   RuntimeRequestId,
   ThreadId,
   TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { OrchestrationV2DispatchCommandError } from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { scopeThreadShell } from "@t3tools/client-runtime/state/shell";
 import { settlePromise, type AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
@@ -21,7 +20,11 @@ import { useLayoutEffect } from "react";
 import { act, render } from "../../../test/render";
 import { describe, expect, it, vi } from "vite-plus/test";
 import type { StartThreadTurnInput } from "@t3tools/client-runtime/operations";
-import { useComposerDraftStore, composerTargetKey } from "../../composerDraftStore";
+import {
+  useComposerDraftStore,
+  composerTargetKey,
+  markUnconfirmedDraft,
+} from "../../composerDraftStore";
 import * as session from "../../state/session";
 import * as submission from "../../scient/threadQueue/submission";
 import type { ChatComposerHandle } from "./ChatComposer";
@@ -45,7 +48,7 @@ import type { useQueuedRunEdit } from "./useQueuedRunEdit";
 import { toastManager } from "../ui/toast";
 // SCIENT-FORK: `/feedback` opens Send feedback to Scient.
 import { useFeedbackDraft } from "../../scient/feedback/feedbackStore";
-import { formatInlineContextReference } from "../../lib/composerContextReferences";
+import { formatInlineContextReference } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { responseContextRecord, threadContextReference } from "../../lib/composerContextRecords";
 import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
 
@@ -75,6 +78,25 @@ vi.mock("../../lib/imageCompression", { spy: true });
 vi.mock("../../lib/attachmentUploadQueue", { spy: true });
 vi.mock("../../scient/room/roomComposer", { spy: true });
 vi.mock("../ChatView.logic", { spy: true });
+// Every server here is still saved, so a failed send returns its draft; a removed one does not.
+vi.mock("../../state/presentation", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../state/presentation")>();
+  const { Atom } = await import("effect/reactivity");
+  const presentations = actual.environmentPresentations.presentationsAtom;
+  const saved = { entry: { target: {} } };
+  class SavedEnvironments extends Map<unknown, unknown> {
+    override get(environmentId: unknown) {
+      return super.get(environmentId) ?? saved;
+    }
+  }
+  return {
+    ...actual,
+    environmentPresentations: {
+      ...actual.environmentPresentations,
+      presentationsAtom: Atom.make((get) => new SavedEnvironments(get(presentations))) as never,
+    },
+  };
+});
 
 /** Holds the send at its submission identity, its first yield before dispatch. */
 function heldSubmissionIdentity() {
@@ -214,6 +236,7 @@ async function setup(overrides: Partial<ComposerSendInput> = {}) {
       acceptsNewAttachments: true,
       requestStop: () => false,
       focusAtEnd: noop,
+      focusWhereLeft: noop,
       focusAt: noop,
       addDroppedFiles: noop,
       addDroppedFolders: noop,
@@ -235,6 +258,7 @@ async function setup(overrides: Partial<ComposerSendInput> = {}) {
       isCaretAtStart: () => true,
       compactContext: noop,
       readSnapshot: () => ({ value: context.prompt, cursor: 0, expandedCursor: 0, contextIds: [] }),
+      clearPendingAnswer: vi.fn(),
       resetCursorState: vi.fn(),
       addTerminalContext: noop,
       // Like the composer, a compressing image does not block: the send waits for it.
@@ -254,7 +278,7 @@ async function setup(overrides: Partial<ComposerSendInput> = {}) {
       currentRouteThreadKeyRef: route,
       serverProjection: null,
       hasHeldQueuedRuns: false,
-      onForkConversation: noop,
+      onForkLatest: undefined,
       captureSendReadingPosition: () => ({
         atEnd: true,
         firstMessage: false,
@@ -359,6 +383,7 @@ async function setup(overrides: Partial<ComposerSendInput> = {}) {
       const onSend = useComposerSend(input).onSend;
       const sendMultiple = useMultipleModelSend(input);
       const { addComposerAttachments, removeComposerImage } = useComposerAttachmentIntake({
+        isPasteAsTextShortcutTaken: () => false,
         environmentId,
         attachmentDraftTarget: target,
         activeThreadId: threadId,
@@ -371,6 +396,7 @@ async function setup(overrides: Partial<ComposerSendInput> = {}) {
         questionAttachmentTarget: null,
         attachmentTargetKey: composerTargetKey(target),
         fileStagingLimit: 100 * 1024 * 1024,
+        indirectUploadRoute: null,
         promptRef: input.promptRef,
         composerImagesRef,
         composerFilesRef,
@@ -650,6 +676,10 @@ describe("mounted composer send admission owner", () => {
       const requestId = RuntimeRequestId.make("local-command-feedback");
       const respond = vi.fn();
       const onForkConversation = vi.fn();
+      // The fork opens once the typed command is consumed, as ChatView's `/fork` does.
+      const onForkLatest = async (consumeCommand: () => boolean) => {
+        if (consumeCommand()) onForkConversation();
+      };
       await using fixture = await setup({
         pendingApprovals: [
           {
@@ -661,7 +691,7 @@ describe("mounted composer send admission owner", () => {
           },
         ],
         onRespondToApproval: respond,
-        onForkConversation,
+        onForkLatest,
       });
       fixture.context = { ...fixture.context, prompt, shownPendingApprovalIds: [requestId] };
       fixture.input.promptRef.current = prompt;
@@ -1284,6 +1314,82 @@ describe("mounted composer send admission owner", () => {
     );
   });
 
+  // SCIENT-FORK:START — private composer fixture.
+  it.each([false, true])(
+    "never consumes an approval on a blocked retry (feedback %s)",
+    async (supportsFeedback) => {
+      const requestId = RuntimeRequestId.make("retry-approval");
+      const respond = vi.fn(async () => AsyncResult.success(undefined));
+      await using fixture = await setup({
+        pendingApprovals: [
+          {
+            requestId,
+            requestKind: "command",
+            createdAt: "2026-10-24T00:00:00Z",
+            responseCapability: "live",
+            supportsFeedback,
+          },
+        ],
+        onRespondToApproval: respond,
+      });
+      fixture.context = { ...fixture.context, shownPendingApprovalIds: [requestId] };
+      const draft = fixture.input.composerDraftTarget;
+      markUnconfirmedDraft(draft, {
+        target: composerTargetKey(draft),
+        messageId: MessageId.make("missing-id"),
+        delivery: "auto",
+      });
+      await fixture.send();
+      expect(respond).not.toHaveBeenCalled();
+      expect(fixture.command).not.toHaveBeenCalled();
+      expect(useComposerDraftStore.getState().getComposerDraft(draft)?.prompt).toBe(
+        fixture.context.prompt,
+      );
+    },
+  );
+
+  it("refuses to silently change a restored queue operation into an explicit steer", async () => {
+    await using fixture = await setup();
+    const draft = fixture.input.composerDraftTarget;
+    markUnconfirmedDraft(draft, {
+      target: composerTargetKey(draft),
+      messageId: MessageId.make("restored-queue"),
+      delivery: "queue",
+    });
+    await fixture.send(undefined, "auto", "foreground", undefined, { steer: true });
+    expect(fixture.command).not.toHaveBeenCalled();
+    expect(fixture.input.setThreadError).toHaveBeenCalledWith(
+      fixture.input.activeThread?.id,
+      expect.stringContaining("Delivery is unconfirmed"),
+    );
+    expect(useComposerDraftStore.getState().getComposerDraft(draft)?.prompt).toBe(
+      fixture.context.prompt,
+    );
+  });
+
+  it("keeps explicit steer identity on an unchanged retry and isolates ordinary sends", async () => {
+    await using fixture = await setup();
+    const failed = await settlePromise(async () => {
+      throw new Error("Lost reply");
+    });
+    if (failed._tag !== "Failure") throw new Error("Expected synthetic failure");
+    fixture.command.mockResolvedValueOnce(failed).mockResolvedValueOnce(failed);
+    const send = (steer: boolean) =>
+      fixture.send(undefined, "auto", "foreground", undefined, {
+        directPrompt: "Compare the samples",
+        steer,
+      });
+    await send(true);
+    await send(false);
+    await send(true);
+    const [first, ordinary, retry] = fixture.command.mock.calls.map(([{ input }]) => input);
+    expect(first?.dispatchMode).toBe("steer");
+    expect(ordinary?.commandId).not.toBe(first?.commandId);
+    expect(retry?.commandId).toBe(first?.commandId);
+    expect(retry?.message.messageId).toBe(first?.message.messageId);
+  });
+  // SCIENT-FORK:END
+
   it("reuses the journal's command and message identity after a lost acknowledgement", async () => {
     await using fixture = await setup();
     const failed = await settlePromise(async () => {
@@ -1319,13 +1425,26 @@ describe("mounted composer send admission owner", () => {
         });
       }),
     );
-    await fixture.send();
+    // SCIENT-FORK:START — keep attribution through a real composer restore and retry.
+    const receipt: string[] = [];
+    const options = {
+      admission: (step: string) => {
+        receipt.push(step);
+      },
+    };
+    await fixture.send(undefined, "auto", "foreground", undefined, options);
+    expect(receipt).toEqual(["cleared", "attempted", "rejected", "restored", "settled"]);
+    // SCIENT-FORK:END
     const first = fixture.command.mock.calls[0]?.[0];
     expect(first?.input.commandId).toMatch(/^composer-submission:qitem_/);
     expect(
       useComposerDraftStore.getState().getComposerDraft(fixture.input.composerDraftTarget)?.prompt,
     ).toBe("$captured Please investigate");
-    await fixture.send();
+    // SCIENT-FORK:START
+    receipt.length = 0;
+    await fixture.send(undefined, "auto", "foreground", undefined, options);
+    expect(receipt).toEqual(["cleared", "attempted", "accepted", "settled"]);
+    // SCIENT-FORK:END
     const retry = fixture.command.mock.calls[1]?.[0];
     expect(retry?.input.commandId).toMatch(/^composer-submission:qitem_/);
     expect(retry?.input.commandId).not.toBe(first?.input.commandId);
@@ -1401,6 +1520,83 @@ describe("mounted composer send admission owner", () => {
     },
   );
 
+  // SCIENT-FORK:START — exercise the send and recovery action with the private setup fixture.
+  it.each([
+    { event: false, newer: true },
+    { event: true, newer: true },
+    { event: false, newer: false },
+    { event: true, newer: false },
+  ])(
+    "recovers a failed send after a remote save (event: $event, new message: $newer)",
+    async ({ event, newer }) => {
+      const {
+        COMPOSER_DRAFT_STORAGE_KEY,
+        COMPOSER_DRAFT_STORAGE_VERSION,
+        flushComposerDraftPersistence,
+      } = await import("../../composerDraftStore");
+      // The draft module captured this storage before setup installed the command fixture's storage.
+      const storage = window.localStorage;
+      const previous = storage.getItem(COMPOSER_DRAFT_STORAGE_KEY);
+      using _restore = {
+        [Symbol.dispose]() {
+          if (previous === null) storage.removeItem(COMPOSER_DRAFT_STORAGE_KEY);
+          else storage.setItem(COMPOSER_DRAFT_STORAGE_KEY, previous);
+        },
+      };
+      await using fixture = await setup({});
+      const target = fixture.input.composerDraftTarget;
+      const key = fixture.input.routeThreadKey;
+      const draft = () => useComposerDraftStore.getState().getComposerDraft(target);
+      using toast = vi.spyOn(toastManager, "add").mockReturnValue("synthetic-recovery");
+      flushComposerDraftPersistence();
+      const original = "$captured Please investigate";
+      const saveRemote = (prompt: string, runtimeMode: string) => {
+        storage.setItem(
+          COMPOSER_DRAFT_STORAGE_KEY,
+          JSON.stringify({
+            version: COMPOSER_DRAFT_STORAGE_VERSION,
+            state: {
+              draftsByThreadKey: { [key]: { prompt, attachments: [], runtimeMode } },
+              draftThreadsByThreadKey: {},
+              logicalProjectDraftThreadKeyByLogicalProjectKey: {},
+            },
+          }),
+        );
+      };
+      fixture.command.mockImplementationOnce(async () => {
+        expect(draft()?.prompt ?? "").toBe("");
+        expect(useComposerDraftStore.getState().sendingDraftsByThreadKey[key]).toBeDefined();
+        saveRemote(newer ? "Newer question" : original, "approval-required");
+        if (event)
+          window.dispatchEvent(new StorageEvent("storage", { key: COMPOSER_DRAFT_STORAGE_KEY }));
+        return AsyncResult.failure(Cause.fail(new Error("Synthetic rejection")));
+      });
+      await fixture.send();
+      flushComposerDraftPersistence();
+      expect(draft()?.runtimeMode).toBe("approval-required");
+      if (!newer) {
+        expect(toast).not.toHaveBeenCalled();
+        expect(draft()?.prompt).toBe(original);
+        expect(
+          JSON.parse(storage.getItem(COMPOSER_DRAFT_STORAGE_KEY)!).state.draftsByThreadKey[key],
+        ).toMatchObject({ prompt: original, runtimeMode: "approval-required" });
+        return;
+      }
+      expect(draft()?.prompt).toBe("Newer question");
+      expect(
+        JSON.parse(storage.getItem(COMPOSER_DRAFT_STORAGE_KEY)!).state.draftsByThreadKey[key]
+          .prompt,
+      ).toBe("Newer question");
+      expect(toast).toHaveBeenCalledOnce();
+      const recovery = toast.mock.calls[0]![0] as { actionProps: { onClick: () => void } };
+      useComposerDraftStore.getState().clearComposerContent(target);
+      saveRemote("Newer question", "full-access");
+      recovery.actionProps.onClick();
+      expect(draft()).toMatchObject({ prompt: original, runtimeMode: "full-access" });
+    },
+  );
+  // SCIENT-FORK:END
+
   it("does not frame or publish a stale draft while its submission identity is prepared", async () => {
     const frameSubmittedMessage = vi.fn();
     const setOptimisticUserMessages = vi.fn();
@@ -1453,29 +1649,29 @@ describe("mounted composer send admission owner", () => {
       new File(["pdf"], "paper.pdf", { type: "application/pdf" }),
       image,
     ]);
-    useComposerDraftStore.getState().addFiles(
-      fixture.input.composerDraftTarget,
-      Array.from({ length: 8 }, (_, index) => ({
-        type: "file",
+    // Only inline images use the quota. A file attachment can have an image MIME type too.
+    const bytes = new Blob([new Uint8Array(10 * 1024 * 1024)]);
+    const ready = Array.from({ length: 8 }, (_, index) => {
+      const file = new File([bytes], `ready-${index}.png`, { type: "image/png" });
+      return {
+        type: "image" as const,
         id: `ready-${index}`,
-        name: `ready-${index}.png`,
-        mimeType: "image/png",
-        sizeBytes: 10 * 1024 * 1024,
-        file: null,
-        uploadedAttachmentId: `synthetic-upload-${index}`,
-      })),
-    );
+        name: file.name,
+        mimeType: file.type,
+        sizeBytes: file.size,
+        file,
+        previewUrl: `blob:${file.name}`,
+      };
+    });
+    useComposerDraftStore.getState().addImages(fixture.input.composerDraftTarget, ready);
     converted.resolve({ ok: true, file: image, recompressed: false });
     await adding;
     // The paste's file joined at once; only the image that no longer fits is left out.
     const draft = useComposerDraftStore
       .getState()
       .getComposerDraft(fixture.input.composerDraftTarget);
-    expect(draft?.files.map((file) => file.name)).toEqual([
-      "paper.pdf",
-      ...Array.from({ length: 8 }, (_, index) => `ready-${index}.png`),
-    ]);
-    expect(draft?.images ?? []).toEqual([]);
+    expect(draft?.files.map((file) => file.name)).toEqual(["paper.pdf"]);
+    expect(draft?.images.map((image) => image.id)).toEqual(ready.map((image) => image.id));
     expect(fixture.input.setThreadError).toHaveBeenLastCalledWith(
       fixture.input.activeThread?.id,
       expect.stringContaining("80 MiB"),

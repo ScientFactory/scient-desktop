@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- reason not recorded before the move to Oxlint
 /**
  * Scient's one-level workspace directory listing for the Files view. It lists
  * a directory canonically inside the workspace root, hides internal entries
@@ -12,7 +12,7 @@ import {
   ProjectDirectoryOperation,
   type ProjectListDirectoryInput,
   type ProjectListDirectoryResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/project";
 import * as Effect from "effect/Effect";
 import type * as Path from "effect/Path";
 import * as Schema from "effect/Schema";

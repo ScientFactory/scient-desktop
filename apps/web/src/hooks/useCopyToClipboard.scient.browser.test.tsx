@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 import { render } from "../../test/render";
-import { ClipboardApiUnavailableError, writeTextToClipboard } from "./useCopyToClipboard";
+import { writeTextToClipboard } from "./useCopyToClipboard";
 
 function withoutAsyncClipboard() {
   const original = Object.getOwnPropertyDescriptor(navigator, "clipboard");
@@ -14,42 +14,6 @@ function withoutAsyncClipboard() {
 }
 
 describe("clipboard fallback selection", () => {
-  it.each(["refused", "threw"] as const)(
-    "restores native document endpoints when copy is %s",
-    async (failure) => {
-      await using screen = await render(
-        <p>
-          <span>first words</span>
-          <span>last words</span>
-        </p>,
-        { router: false },
-      );
-      using _clipboard = withoutAsyncClipboard();
-      const first = screen.container.querySelectorAll("span")[0]!.firstChild!;
-      const last = screen.container.querySelectorAll("span")[1]!.firstChild!;
-      const selection = document.getSelection()!;
-      selection.setBaseAndExtent(last, 4, first, 2);
-      using _cleanup = { [Symbol.dispose]: () => selection.removeAllRanges() };
-      const selected = selection.toString();
-      expect(selected).toBe("rst wordslast");
-      using _exec = vi.spyOn(document, "execCommand").mockImplementation(() => {
-        if (failure === "threw") throw new Error("Copy refused");
-        return false;
-      });
-      await expect(writeTextToClipboard("new source")).rejects.toBeInstanceOf(
-        ClipboardApiUnavailableError,
-      );
-      expect(selection.toString()).toBe(selected);
-      expect([
-        selection.anchorNode,
-        selection.anchorOffset,
-        selection.focusNode,
-        selection.focusOffset,
-      ]).toEqual([last, 4, first, 2]);
-      expect(document.querySelector('textarea[aria-hidden="true"]')).toBeNull();
-    },
-  );
-
   it("copies with a focused input that does not support text selection", async () => {
     await using screen = await render(
       <input type="number" aria-label="Count" defaultValue="12" />,

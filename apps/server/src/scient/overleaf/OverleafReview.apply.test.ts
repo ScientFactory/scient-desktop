@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Real Git, folders and applier.
+// oxlint-disable effecttsgo/node-builtin-import -- Real Git, folders and applier.
 /**
  * A review's plan is the applier's input. These run the real applier on the
  * plan a real review produced and check that the folder ends up as reviewed.

@@ -1,5 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The package is a folder in the project.
-// @effect-diagnostics globalDate:off -- The default folder name carries the export date.
+// oxlint-disable effecttsgo/node-builtin-import -- The package is a folder in the project.
+// oxlint-disable effecttsgo/global-date -- The default folder name carries the export date.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 

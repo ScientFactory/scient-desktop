@@ -1,5 +1,8 @@
+import { translatableError } from "@t3tools/client-runtime/errors";
+import { msg } from "gt-react";
 import { sha256 } from "@noble/hashes/sha2";
-import { OrchestrationV2DispatchCommandError } from "@t3tools/contracts";
+import { bytesToHex } from "@noble/hashes/utils";
+import { OrchestrationV2DispatchCommandError } from "@t3tools/contracts/orchestrationV2";
 import { randomUUID } from "../../lib/utils";
 import * as Schema from "effect/Schema";
 import type { ComposerThreadDraftState } from "../../composerDraftStore";
@@ -51,26 +54,70 @@ function readSubmissionJournal(key: string): Record<string, string> {
 }
 
 /** Keep the same SHA-256 identity on HTTPS, localhost, and plain HTTP. */
-async function payloadFingerprint(payload: unknown): Promise<string> {
+export async function payloadFingerprint(payload: unknown): Promise<string> {
   const bytes = new TextEncoder().encode(JSON.stringify(payload));
   const digest = globalThis.crypto?.subtle
     ? new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))
     : sha256(bytes);
-  return Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  return bytesToHex(digest);
+}
+
+function requirePendingSubmission(saved: string | undefined, expected: string) {
+  if (saved !== expected) {
+    throw translatableError(
+      msg(
+        "The restored message changed or was already confirmed. Check the conversation before sending again.",
+      ),
+    );
+  }
+  return expected;
+}
+
+// The upload IDs are the host's references for these exact files. File names and
+// sizes alone could match a different upload after reattaching local bytes.
+export function uploadSubmissionKey(fingerprint: string, uploadIds: readonly string[]) {
+  return bytesToHex(
+    sha256(new TextEncoder().encode(JSON.stringify(["uploads", fingerprint, uploadIds]))),
+  );
+}
+
+/** Index the same outstanding operation under its persisted form. Editing detaches
+ * automatic draft cleanup, but undoing the edit must still replay this command. */
+export function rememberUploadedSubmission(targetKey: string, id: string, uploadKey: string) {
+  const key = `scient-queue-submission:${targetKey}`;
+  const journal = readSubmissionJournal(key);
+  if (!Object.values(journal).includes(id) || journal[uploadKey] === id) return;
+  localStorage.setItem(key, JSON.stringify({ ...journal, [uploadKey]: id }));
 }
 
 /** Lost responses retain every outstanding intent, even while newer drafts are sent. */
-export async function queueSubmissionId(targetKey: string, payload: unknown): Promise<string> {
+export async function queueSubmissionId(
+  targetKey: string,
+  payload: unknown,
+  expectedId?: string,
+  alreadyAdmitted?: (id: string) => boolean,
+  uploadKey?: string,
+): Promise<string> {
   const fingerprint = await payloadFingerprint(payload);
   const key = `scient-queue-submission:${targetKey}`;
   const journal = readSubmissionJournal(key);
-  if (journal[fingerprint]) return journal[fingerprint];
+  // Another window or a late projection can retire this draft while Send is preparing it.
+  // Retain the original lookup for attempts first made from persisted files.
+  const saved = journal[fingerprint] ?? (uploadKey ? journal[uploadKey] : undefined);
+  if (expectedId !== undefined) return requirePendingSubmission(saved, expectedId);
+  // An earlier window may have closed before its acknowledgement arrived. A newly
+  // composed message is distinct once we can prove admission of the previous one.
+  if (saved && !alreadyAdmitted?.(saved)) return saved;
+  if (saved) {
+    // Admission retires both the original byte fingerprint and the uploaded form.
+    for (const [key, value] of Object.entries(journal)) if (value === saved) delete journal[key];
+  }
   const id = `qitem_${randomUUID()}`;
   localStorage.setItem(key, JSON.stringify({ ...journal, [fingerprint]: id }));
   return id;
 }
 
-const isDispatchCommandError = Schema.is(OrchestrationV2DispatchCommandError);
+export const isDispatchCommandError = Schema.is(OrchestrationV2DispatchCommandError);
 
 /**
  * A durable rejected receipt proves the server committed nothing under this command, and it
@@ -83,12 +130,15 @@ export function retireRejectedQueueSubmission(
   commandId: string,
   error: unknown,
 ) {
-  if (
+  if (isRejectedSubmission(commandId, error)) acknowledgeQueueSubmission(targetKey, id);
+}
+
+export function isRejectedSubmission(commandId: string, error: unknown) {
+  return (
     isDispatchCommandError(error) &&
     error.commandDisposition === "rejected" &&
     error.commandId === commandId
-  )
-    acknowledgeQueueSubmission(targetKey, id);
+  );
 }
 
 export function acknowledgeQueueSubmission(targetKey: string, id: string) {

@@ -1,5 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off -- This test verifies the Node filesystem adapter.
-import * as NodeChildProcess from "node:child_process";
+// oxlint-disable effecttsgo/node-builtin-import -- This test verifies the Node filesystem adapter.
+
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -11,9 +11,9 @@ import {
   countScientDisplacedCopiesInProject,
   keepScientDisplacedCopies,
   readScientDisplacedCopiesOf,
-  scientValuesChangedBy,
 } from "./projectDisplacedCopies.ts";
 import { readScientDisplacedCopies } from "./testing/displacedCopies.ts";
+import * as NodeChildProcess from "node:child_process";
 
 vi.mock("node:fs/promises", { spy: true });
 
@@ -348,13 +348,4 @@ describe("copies a project held and a merge Undo replaced", () => {
       ).rejects.toThrow("not a safe regular file");
     },
   );
-
-  it("names the fields a replacement changes or drops, not how the copy was captured", () => {
-    expect(
-      scientValuesChangedBy(
-        { title: "A", abstract: "Old", pages: "1-2", capturedAt: "then", tags: [] },
-        { title: "A", abstract: "New", pages: null, capturedAt: "now", tags: [] },
-      ),
-    ).toEqual(["abstract", "pages"]);
-  });
 });

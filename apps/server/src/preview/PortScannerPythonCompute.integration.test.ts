@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalFetch:off -- gated qualification uses an explicit native Python and a recording Fetch service restricted to its loopback fixture.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-fetch -- gated qualification uses an explicit native Python and a recording Fetch service restricted to its loopback fixture.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeHttp from "node:http";
 import * as NodeProcess from "node:process";
@@ -18,7 +18,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import * as Option from "effect/Option";
-import { FetchHttpClient } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as ServerConfig from "../config.ts";

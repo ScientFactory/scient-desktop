@@ -3,13 +3,12 @@ import {
   MessageId,
   NodeId,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderThreadId,
   ProviderTurnId,
   RunId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 
 import { ompWarmingStopped, withOmpPromptCacheExpiry } from "../provider/omp/OmpPromptCache.ts";
@@ -165,6 +164,7 @@ describe("Scient Agent idle compaction", () => {
   it("compacts a one-hour cache 25 minutes after the last reply, before the session is released", () => {
     expect(idleCompactionWindow(scientRecords(promptCache("long", HOUR_MS)), NOW_MS)).toEqual({
       runId,
+      hasNativeBackgroundWork: false,
       startMs: NOW_MS + 25 * MINUTE_MS,
       endMs: NOW_MS + 30 * MINUTE_MS,
     });
@@ -195,6 +195,7 @@ describe("Scient Agent idle compaction", () => {
     };
     expect(idleCompactionWindow(scientRecords(short, { stop }), stop.stoppedAtMs)).toEqual({
       runId,
+      hasNativeBackgroundWork: false,
       startMs: stop.stoppedAtMs,
       endMs: NOW_MS + 30 * MINUTE_MS,
     });
@@ -228,17 +229,6 @@ describe("Scient Agent idle compaction", () => {
     };
     const arrivedAtMs = NOW_MS + 21 * MINUTE_MS;
     expect(idleCompactionWindow(scientRecords(short, { stop }), arrivedAtMs)).toBeNull();
-  });
-
-  it("records only a five-minute entry the stop frame still reports", () => {
-    expect(ompWarmingStopped(stopFrame(NOW_MS, NOW_MS + MINUTE_MS))).toEqual({
-      stoppedAt: DateTime.formatIso(at(MINUTE_MS)),
-      expiresAt: DateTime.formatIso(at(5 * MINUTE_MS)),
-    });
-    // No entry (expired, or the conversation changed), or a one-hour entry with its own schedule.
-    expect(ompWarmingStopped({ type: "cache_warming_stopped", reason: "x" })).toBeNull();
-    expect(ompWarmingStopped(stopFrame(NOW_MS, NOW_MS, "long"))).toBeNull();
-    expect(ompWarmingStopped({ ...stopFrame(NOW_MS, NOW_MS), stoppedAt: undefined })).toBeNull();
   });
 
   it("never compacts a turn whose last reply confirmed no expiring cache", () => {

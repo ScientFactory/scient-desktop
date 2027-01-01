@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - This native integration test owns an isolated filesystem fixture.
+// oxlint-disable effecttsgo/node-builtin-import -- This native integration test owns an isolated filesystem fixture.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

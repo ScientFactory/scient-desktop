@@ -1,4 +1,5 @@
-import { FileCitation, type ScopedThreadRef } from "@t3tools/contracts";
+import { FileCitation } from "@t3tools/contracts/fileCitations";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as Schema from "effect/Schema";
 import { SelectionCitationToolbar } from "~/components/chat/AssistantSelectionToolbar";
 import { toastManager } from "~/components/ui/toast";
@@ -71,7 +72,7 @@ export function LatexCitationActions({
     if (!isFileCitation(citation)) return null;
     const range = selection.element.ownerDocument.createRange();
     range.selectNodeContents(selection.element);
-    const anchor: AssistantCitationSourceAnchor = {
+    const anchor: AssistantCitationSourceAnchor & { range: Range } = {
       source: selection.element,
       viewport,
       range,

@@ -1,9 +1,7 @@
-import {
-  DEFAULT_BROWSER_PROFILE_ID,
-  type EnvironmentId,
-  type PreviewAutomationStatus,
-  type PreviewTabId,
-} from "@t3tools/contracts";
+import { DEFAULT_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { PreviewAutomationStatus } from "@t3tools/contracts/previewAutomation";
+import type { PreviewTabId } from "@t3tools/contracts/preview";
 import * as Queue from "effect/Queue";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -12,7 +10,7 @@ import { PreviewAutomationBroker } from "../../../mcp/PreviewAutomationBroker.ts
 import { AgentInvocationContext } from "../../operations/AgentInvocationContext.ts";
 import { authorizationDecision } from "../AccountDecisions.ts";
 import { AccountsService, type AccountSessionScope } from "../AccountsService.ts";
-import { pinBinds, pinRefusal, UNKNOWN_RUN } from "../taskPinRules.ts";
+import { pinBinds, pinInUse, pinRefusal, UNKNOWN_RUN } from "../taskPinRules.ts";
 import { previewInvoker } from "./broker.ts";
 import { guardedSignIn } from "./guardedSignIn.ts";
 import { accountReadBindings, type PersistentOpen } from "./persistentOpen.ts";
@@ -54,7 +52,9 @@ export const selectedPageLogin = Effect.fn("AccountsAgent.selectedPageLogin")(fu
     ? yield* accounts.taskPinOf(scope.scheduledTaskId)
     : undefined;
   if (saved === "unreadable") return null;
-  const pin = saved && pinBinds(saved, scope.projectId) ? saved : undefined;
+  const pinned = saved && pinBinds(saved, scope.projectId) ? saved : undefined;
+  const pin = pinned?.using ? pinInUse(pinned, yield* accounts.snapshot) : pinned;
+  if (pinned && !pin) return null;
   const filled = yield* accounts.filledTab(scope.threadId, input.tabId);
   const chosen =
     filled && URL.parse(filled.url)?.origin === URL.parse(input.pageUrl)?.origin

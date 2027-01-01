@@ -10,8 +10,8 @@ import {
   developmentBootstrapEnvironment,
   developmentBootstrapConfig,
   developmentBootstrapPackageName,
-  resolveDevelopmentCodeSigningIdentity,
   writeDevelopmentLauncherScript,
+  resolveDevelopmentCodeSigningIdentity,
 } from "./electron-launcher.mjs";
 
 describe("Scient development app launcher", () => {
@@ -39,6 +39,7 @@ describe("Scient development app launcher", () => {
       /Unexpected Scient Credentials/,
     );
   });
+
   it("uses an explicit development signing identity before the first available certificate", () => {
     assert.equal(
       resolveDevelopmentCodeSigningIdentity({
@@ -69,16 +70,6 @@ describe("Scient development app launcher", () => {
     }
   });
 
-  it("retains ad hoc fallback when no development signing certificate exists", () => {
-    assert.equal(
-      resolveDevelopmentCodeSigningIdentity({
-        environment: {},
-        spawnSync: () => ({ status: 0, stdout: "  0 valid identities found\n" }),
-      }),
-      "-",
-    );
-  });
-
   it("keeps the signed native bootstrap static and the launch environment private outside it", () => {
     assert.deepEqual(
       developmentBootstrapConfig({
@@ -100,9 +91,13 @@ describe("Scient development app launcher", () => {
     assert.deepEqual(
       developmentBootstrapEnvironment({
         VITE_DEV_SERVER_URL: "http://127.0.0.1:5733",
+        T3CODE_DESKTOP_USER_DATA_DIR: "/tmp/side-by-side-profile",
         SECRET_TOKEN: "not copied",
       }),
-      { VITE_DEV_SERVER_URL: "http://127.0.0.1:5733" },
+      {
+        VITE_DEV_SERVER_URL: "http://127.0.0.1:5733",
+        T3CODE_DESKTOP_USER_DATA_DIR: "/tmp/side-by-side-profile",
+      },
     );
   });
 

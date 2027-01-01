@@ -7,7 +7,8 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Redacted from "effect/Redacted";
 
-import { HttpClient, HttpClientResponse } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import * as GitHubRest from "./GitHubRest.ts";
 import * as GitHubRequestPolicy from "./GitHubRequestPolicy.ts";
@@ -34,6 +35,7 @@ const coreResponse = (pullRequest: Readonly<Record<string, unknown>> = {}) => ({
       rebaseMergeAllowed: true,
       autoMergeAllowed: true,
       viewerPermission: "WRITE",
+      defaultBranchRef: null,
       pullRequest: {
         number: 7,
         title: "Pull request 7",
@@ -68,7 +70,8 @@ const coreResponse = (pullRequest: Readonly<Record<string, unknown>> = {}) => ({
         viewerCanUpdate: true,
         viewerDidAuthor: false,
         viewerCanUpdateBranch: true,
-        baseRef: { compare: { behindBy: 2 } },
+        stack: null,
+        baseRef: { compare: { behindBy: 2 }, rules: null, refUpdateRule: null },
         reviewRequests: { nodes: [] },
         labels: { nodes: [] },
         commits: { nodes: [] },
@@ -112,6 +115,7 @@ const mockApi = Layer.succeed(
     rest: (input) => mockedExecute({ kind: "rest", ...input }),
     credential: (host) => mockedCredential(host),
     appCredential: () => Effect.succeedNone,
+    withRepositoryAccount: (_input, effect) => effect,
   }),
 );
 

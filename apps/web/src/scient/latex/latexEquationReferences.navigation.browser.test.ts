@@ -19,3 +19,10 @@ it.each(["lstlisting", "minted", "lstinputlisting"])(
     expect(listing.element.hasAttribute("data-reference-highlight")).toBe(true);
   },
 );
+
+it("a listing reference reaches the included listing it names", () => {
+  using listing = listingOnPage("lstinputlisting");
+  const view = { nodeDOM: () => listing.element } as unknown as EditorView;
+  navigateToEquation(view, { position: 0, row: 0, number: "1", kind: "listing" });
+  expect(listing.element.hasAttribute("data-reference-highlight")).toBe(true);
+});

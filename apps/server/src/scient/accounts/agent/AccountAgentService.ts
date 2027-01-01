@@ -1,7 +1,10 @@
 import type { PreparedSignIn } from "../hujiSetup.ts";
 import { HUJI_TRIAL_THREAD } from "../hujiTrial.ts";
 import {
+  DEFAULT_BROWSER_PROFILE_ID,
   INCOGNITO_BROWSER_PROFILE_ID,
+} from "@t3tools/contracts/browserProfile";
+import {
   AccountsError,
   type AccountId,
   type AccountKeyCheck,
@@ -9,13 +12,13 @@ import {
   type AccountSummary,
   type AccountTarget,
   type BrowserProfileRecord,
-  type PreviewAutomationStatus,
-  type PreviewTabId,
   type AccountKeepTypedInput,
   type AccountTabCodeInput,
-  type EnvironmentId,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import type { PreviewAutomationStatus } from "@t3tools/contracts/previewAutomation";
+import type { PreviewTabId } from "@t3tools/contracts/preview";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -29,6 +32,7 @@ import * as Path from "effect/Path";
 import type * as Scope from "effect/Scope";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
+import { confirmedWays } from "@t3tools/shared/scientAccountIdentity";
 import { HUJI_SIGN_IN_FIELDS } from "@t3tools/shared/scientLoginIdentity";
 import { universityDetails } from "@t3tools/shared/scientPaperLinks";
 import { anySiteMatches } from "@t3tools/shared/scientSiteMatch";
@@ -49,6 +53,10 @@ import { AccountCookies, netscapeCookieJar } from "./cookies.ts";
 import { accountGrant, profileGrant } from "../accessChanges.ts";
 import { AccountSessionFiles, credentialContents, shellQuote } from "./sessionFiles.ts";
 import { accountRequest } from "./request.ts";
+import { classifyDetail } from "@t3tools/shared/scientDetailSuggestions";
+import { authorizePreviewTab, profileIds } from "./previewProfileAccess.ts";
+import { AnalyticsService } from "../../../telemetry/AnalyticsService.ts";
+import { observeFeature } from "../../extensions/connectors/observedFeature.ts";
 import { accountSessionScope } from "./scope.ts";
 import { profileOf } from "../taskPinRules.ts";
 import { accountReadBindings } from "./persistentOpen.ts";
@@ -190,6 +198,111 @@ export const accountAgentOperations = {
     manageAccount(input, (accountId) => checkOne({ accountId })),
   scient_browser_profiles: manageBrowserProfiles,
   scient_account_check: checkOne,
+  scient_personal_details: Effect.fn("AccountsAgent.details")(function* (input: {
+    type?: string | undefined;
+    informationProfile?: string | undefined;
+    field?: string | undefined;
+    task?: string | undefined;
+    tabId?: PreviewTabId | undefined;
+    query?: string | undefined;
+    id?: string | undefined;
+    offset?: number | undefined;
+    accountId?: string | undefined;
+    profileId?: string | undefined;
+  }) {
+    const analytics = Option.getOrUndefined(yield* Effect.serviceOption(AnalyticsService));
+    const requestedKind = input.field ? classifyDetail({ label: input.field }) : undefined;
+    return yield* observeFeature(
+      requestedKind === "id" || requestedKind === "signature" ? undefined : analytics,
+    )("accounts.detail_lookup", {
+      variant: input.field ? "field" : input.id ? "chosen" : input.query ? "query" : "browse",
+    })(
+      Effect.gen(function* () {
+        const scope = yield* accountSessionScope();
+        const accounts = yield* AccountsService;
+        if (!scope.projectId || !accounts.personalDetails)
+          return yield* fail("denied", "Open a project to use shared personal details.");
+        const invocation = yield* AgentInvocationContext;
+        const tabId = input.field ? input.tabId : undefined;
+        if (tabId && !invocation.capabilities.has("preview"))
+          return yield* fail("denied", "Browser access required.");
+        const broker = invocation.capabilities.has("preview")
+          ? Option.getOrUndefined(yield* Effect.serviceOption(PreviewAutomationBroker))
+          : undefined;
+        const status = broker
+          ? yield* broker
+              .invoke<PreviewAutomationStatus>({
+                scope: invocation,
+                operation: "status",
+                input: {},
+                ...(tabId ? { tabId } : {}),
+                updateCurrentTab: false,
+              })
+              .pipe(Effect.orElseSucceed(() => undefined))
+          : undefined;
+        if (tabId && !status) return yield* fail("unavailable", "Cannot check the active tab.");
+        const session = yield* accounts.forSession(scope, status ? profileIds(status) : undefined);
+        if (!session.agentAccess)
+          return yield* fail("denied", "Agent access to Accounts is turned off.");
+        const visibleProfiles = new Set<string>(
+          session.profiles.filter((p) => p.access !== "off").map((p) => p.profileId),
+        );
+        const eligible = session.accounts.filter(
+          (account) =>
+            account.controls.access !== "off" &&
+            (account.details.kind !== "website" ||
+              !account.details.profileId ||
+              visibleProfiles.has(account.details.profileId)),
+        );
+        const visibleAccounts = new Set<string>(eligible.map((a) => a.accountId));
+        if (
+          (input.accountId && !visibleAccounts.has(input.accountId)) ||
+          (input.profileId && !visibleProfiles.has(input.profileId))
+        )
+          return yield* fail("denied", "That linked account or profile is unavailable.");
+        const options = { ...input, visibleProfiles, visibleAccounts };
+        if (input.field) {
+          const hint = { label: input.field, ...(input.task ? { task: input.task } : {}) };
+          const kind = classifyDetail(hint);
+          if (!kind) return { count: 0, matches: [], reason: "unsupported" };
+          if (kind === "id" || kind === "signature")
+            return {
+              count: 0,
+              matches: [],
+              reason: "manual",
+              guidance:
+                "IDs and signatures cannot be shared with projects or retrieved by agents. Ask the owner to focus the field in Scient, select a saved item if available, review the destination and approve Fill once or Attach once. Never request a value in chat. Do not submit.",
+            };
+          let origin = "",
+            profileId: string = input.profileId ?? "";
+          if (input.tabId && status) {
+            const tab = yield* authorizePreviewTab(scope, status, input.tabId);
+            origin = URL.parse(tab.url ?? "")?.origin ?? "";
+            profileId = tab.profileId ?? DEFAULT_BROWSER_PROFILE_ID;
+          }
+          if (input.profileId && input.tabId && profileId !== input.profileId)
+            return yield* fail("denied", "The tab uses a different browser profile.");
+          const context = { origin, profileId, accounts: eligible };
+          return yield* accounts.personalDetails.find(scope.projectId, input.query ?? "", {
+            ...options,
+            suggestion: { hint, context },
+          });
+        }
+        return yield* accounts.personalDetails.find(scope.projectId, input.query ?? "", options);
+      }),
+      (result) => ({
+        result:
+          result.reason === "manual"
+            ? "manual"
+            : !result.count
+              ? "none"
+              : result.count > 1
+                ? "ambiguous"
+                : "unique",
+        basis: result.reason ?? "none",
+      }),
+    );
+  }),
   scient_accounts_list: Effect.fn("AccountsAgent.list")(function* () {
     const accounts = yield* AccountsService;
     const scope = yield* accountSessionScope();
@@ -220,11 +333,17 @@ export const accountAgentOperations = {
         )
       : new Map();
     const now = yield* Clock.currentTimeMillis;
+    const saved = yield* accounts.snapshot.pipe(Effect.orElseSucceed(() => undefined));
     const health = new Map(
-      (
-        (yield* accounts.snapshot.pipe(Effect.orElseSucceed(() => undefined)))?.passwordHealth ?? []
-      ).map((entry) => [entry.accountId, entry.finding] as const),
+      (saved?.passwordHealth ?? []).map((entry) => [entry.accountId, entry.finding] as const),
     );
+    const confirmed = confirmedWays({ accounts: session.accounts, sets: saved?.accountSets });
+    const sameAccount = (account: AccountSummary) => {
+      const others = confirmed({ type: "account", accountId: account.accountId }).flatMap((way) =>
+        way.type === "account" && way.accountId !== account.accountId ? [way.accountId] : [],
+      );
+      return others.length ? { sameAccount: others } : {};
+    };
     return {
       accounts: session.agentAccess
         ? session.accounts.map((account) => ({
@@ -250,6 +369,7 @@ export const accountAgentOperations = {
             ...(account.details.kind === "website" && account.details.profileId
               ? { profileId: account.details.profileId }
               : {}),
+            ...sameAccount(account),
             ...(signInHeld(account, now) ? { held: true } : {}),
             ...(account.secrets.totp ? { twoFactor: true } : {}),
             ...(account.secrets["recovery"]?.left
@@ -459,25 +579,53 @@ export const accountAgentOperations = {
   scient_account_find_profile: Effect.fn("AccountsAgent.findProfile")(function* (
     input: ToolInput<"scient_account_find_profile">,
   ) {
-    const found = yield* findProfiles(
-      yield* accountSessionScope(),
-      yield* AgentInvocationContext,
-      input.url,
-      { profileIds: input.profileIds },
-    );
+    const scope = yield* accountSessionScope();
+    const invocation = yield* AgentInvocationContext;
+    // One call checks a list: each page is tried as the earlier ones were, stopping at an opener.
+    if (input.urls) {
+      const pages = yield* Effect.forEach(input.urls, (url) =>
+        findProfiles(scope, invocation, url, {
+          profileIds: input.profileIds,
+          stopAtFirstOpen: true,
+        }).pipe(
+          Effect.map((found) => {
+            const best = found.profiles.find((profile) => profile.profileId === found.best);
+            return {
+              url,
+              ...(best ? { best: best.profileId } : {}),
+              ...(best?.account ? { account: best.account } : {}),
+              ...(best?.unverifiedAccount ? { unverifiedAccount: best.unverifiedAccount } : {}),
+              ...(best?.openUrl ? { openUrl: best.openUrl } : {}),
+              profiles: found.profiles,
+            };
+          }),
+        ),
+      );
+      const checked: ToolOutput<"scient_account_find_profile"> = {
+        profiles: [],
+        pages,
+        next: "For a page with best, call preview_open with its openUrl (else its url), profileId set to best and reuseExistingTab false. A page without best needs a sign-in: open it and the person is asked.",
+      };
+      return checked;
+    }
+    const found = yield* findProfiles(scope, invocation, input.url ?? "", {
+      profileIds: input.profileIds,
+    });
     if (!found.best) {
-      return {
+      const missing: ToolOutput<"scient_account_find_profile"> = {
         ...found,
         next:
           found.uncheckedProfileIds || found.skipped
             ? "Check IDs and access in scient_accounts_list. For an Ask profile, use preview_open with its profileId and reuseExistingTab false to request approval."
             : "Check scient_accounts_list for a matching sign-in. If the user wants to sign in, use scient_account_sign_in. Otherwise check the URL and access with the user.",
       };
+      return missing;
     }
-    return {
+    const opens: ToolOutput<"scient_account_find_profile"> = {
       ...found,
-      next: "To continue, call preview_open with the same URL, profileId set to best and reuseExistingTab false. Verify the signed-in identity before acting.",
+      next: "To continue, call preview_open with the best profile's openUrl (else the same URL), profileId set to best and reuseExistingTab false. Verify the signed-in identity before acting.",
     };
+    return opens;
   }),
   scient_account_browser_session: Effect.fn("AccountsAgent.browserSession")(function* (
     input: ToolInput<"scient_account_browser_session">,
@@ -653,6 +801,9 @@ export const accountAgentOperations = {
 type ToolInput<K extends keyof typeof ScientAccountsToolkit.tools> = Schema.Schema.Type<
   (typeof ScientAccountsToolkit.tools)[K]["parametersSchema"]
 >;
+type ToolOutput<K extends keyof typeof ScientAccountsToolkit.tools> = Schema.Schema.Type<
+  (typeof ScientAccountsToolkit.tools)[K]["successSchema"]
+>;
 
 /**
  * What applies to this session's use of an account, with why: the account's access in this
@@ -729,6 +880,10 @@ const signInAsPerson = Effect.fn("AccountsAgent.signInAsPerson")(function* (
   const services = yield* Effect.context<
     AccountsService | FileSystem.FileSystem | Path.Path | PreviewAutomationBroker
   >();
+  const profileAnalytics = input.hujiSetupVersion
+    ? Option.getOrUndefined(yield* Effect.serviceOption(AnalyticsService))
+    : undefined;
+  const started = performance.now();
   const signing = yield* guardedSignIn({
     signIn: account,
     ...(input.tabId ? { page: { tabId: input.tabId } } : {}),
@@ -749,6 +904,21 @@ const signInAsPerson = Effect.fn("AccountsAgent.signInAsPerson")(function* (
     ...(quiet ? {} : { onTab: reveal }),
   }).pipe(
     Effect.onExit((exit) => recordSignInEnd(account.accountId, exit)),
+    Effect.onExit(
+      (exit) =>
+        profileAnalytics
+          ?.record("feature.used", {
+            feature: "accounts.huji_profile",
+            durationMs: Math.round(performance.now() - started),
+            outcome:
+              exit._tag === "Failure" && Cause.hasInterruptsOnly(exit.cause)
+                ? "cancelled"
+                : exit._tag === "Success" && exit.value.outcome === "signed-in"
+                  ? "ok"
+                  : "error",
+          })
+          .pipe(Effect.ignoreCause()) ?? Effect.void,
+    ),
     Effect.provideService(AgentInvocationContext, userRunInvocation(input.threadId, environmentId)),
     Effect.forkIn(scope),
   );

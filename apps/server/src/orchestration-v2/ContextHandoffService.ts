@@ -1,3 +1,4 @@
+import { graphemePrefix } from "@t3tools/shared/graphemes";
 import {
   ContextHandoffPolicyOverride,
   genericContextHandoffPolicy,
@@ -8,11 +9,13 @@ import {
   type OrchestrationV2TurnItem,
   type OrchestrationV2Run,
   type OrchestrationV2ThreadProjection,
-  ProviderInstanceId,
-  ProviderThreadId,
-  RunId,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type {
+  ElementContextDetails,
+  KnownComposerContextRecord,
+} from "@t3tools/contracts/composerContext";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderThreadId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -28,6 +31,7 @@ import * as HistoryReads from "../diagnostics/HistoryReads.ts";
 import {
   handoffByteCap,
   handoffCoverage,
+  type HistoricalAttachedContext,
   limitCommandOutput,
   renderHistory,
   selectHistory,
@@ -39,10 +43,19 @@ import {
   type ContextHandoffItem,
 } from "./scient-fork/ContextHistoryCandidates.ts";
 // SCIENT-FORK:END
-import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
+import {
+  collectComposerContextReferences,
+  formatComposerContextProviderPayload,
+} from "@t3tools/shared/composerContextReferences";
 import { createOrchestrationV2TurnItemVisibility } from "@t3tools/shared/orchestrationV2Timeline";
 import { contextBoundaryOrdinal, turnItemsSinceContextBoundary } from "./contextBoundary.ts";
-import type { ProjectionStoreV2Error, ProjectionStoreV2Shape } from "./ProjectionStore.ts";
+import type {
+  HandoffHistoryItem,
+  ProjectionStoreV2Error,
+  ProjectionStoreV2Shape,
+} from "./ProjectionStore.ts";
+import { resolveAttachmentPath } from "../attachmentStore.ts";
+import * as ServerConfig from "../config.ts";
 
 export class ContextHandoffPrepareError extends Schema.TaggedError<ContextHandoffPrepareError>()(
   "ContextHandoffPrepareError",
@@ -108,8 +121,6 @@ export interface ContextHandoffServiceV2Shape {
   }) => Effect.Effect<OrchestrationV2ContextHandoff, ContextHandoffServiceV2Error>;
   readonly prepareProviderHandoff: (input: {
     readonly threadId: ThreadId;
-    /** Thread the items came from, when it is not `threadId` (a fork's source). */
-    readonly sourceThreadId?: ThreadId;
     readonly targetRunId: RunId;
     readonly transferId: OrchestrationV2ContextHandoff["transferId"];
     readonly fromProviderThreadIds: ReadonlyArray<ProviderThreadId>;
@@ -154,9 +165,7 @@ function compactText(text: string, maxLength = 240): string {
   if (compacted.length <= maxLength) {
     return compacted;
   }
-  const end = maxLength - 3;
-  const last = compacted.charCodeAt(end - 1);
-  return `${compacted.slice(0, last >= 0xd800 && last <= 0xdbff ? end - 1 : end)}...`;
+  return `${graphemePrefix(compacted, maxLength - 3)}...`;
 }
 
 export function visibleDeltaRunOrdinals(
@@ -191,6 +200,10 @@ export function visibleConversationItems<Item extends ContextHandoffItem>(
   // SCIENT-FORK:END
 }
 
+type ForkHistoryStore = Pick<
+  ProjectionStoreV2Shape,
+  "getThreadRecords" | "getForkSourceRunIds" | "getBoundedHandoffItems"
+>;
 type ForkHistorySource = Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "attempts">;
 
 // SCIENT-FORK:START — imported rows and a fork's copied frozen rows belong to no run.
@@ -264,10 +277,7 @@ const forkInheritedThroughRuns = Effect.fn(
     );
 });
 
-type HistoryStore = Pick<
-  ProjectionStoreV2Shape,
-  "getThreadRecords" | "getForkHistoryItems" | "getForkSourceRunIds"
->;
+type HistoryStore = ForkHistoryStore & Pick<ProjectionStoreV2Shape, "getForkHistoryItems">;
 type ReferenceStore = HistoryStore & Pick<ProjectionStoreV2Shape, "getContextHistoryCandidates">;
 
 // SCIENT-FORK:END
@@ -281,23 +291,40 @@ const readOwnHistoryItems = Effect.fn("orchestrationV2.contextHandoff.readOwnHis
     fork: OrchestrationV2AppThread,
   ) {
     const throughRuns = yield* forkInheritedThroughRuns(projectionStore, source, throughRun, fork);
-    const { turnItems } = yield* projectionStore.getThreadRecords(source.thread.id, ["turnItems"], {
-      turnItemRunIds: forkHistoryRunIds(source, throughRuns),
+    const read = yield* projectionStore.getBoundedHandoffItems(
+      source.thread.id,
+      forkHistoryRunIds(source, throughRuns),
+    );
+    const { boundary, turnItems } = turnItemsSinceContextBoundary({
+      runs: throughRuns,
+      turnItems: read.flatMap((item) => ("unread" in item ? [] : [item])),
     });
-    const bounded = turnItemsSinceContextBoundary({ runs: throughRuns, turnItems });
-    const items = visibleConversationItems(
-      { runs: throughRuns, attempts: source.attempts },
-      bounded.turnItems,
+    const visible = new Set<HandoffHistoryItem>(
+      visibleConversationItems({ runs: throughRuns, attempts: source.attempts }, turnItems),
+    );
+    // Tool rows are hidden only with their run: a cleared one, or one a Scient fork's source
+    // rolled back.
+    const hiddenRunIds = new Set(
+      throughRuns
+        .filter((run) => run.ordinal < boundary || run.status === "rolled_back")
+        .map((run) => run.id),
+    );
+    const items = read.filter((item) =>
+      "unread" in item
+        ? item.runId === null
+          ? boundary === 0
+          : !hiddenRunIds.has(item.runId)
+        : visible.has(item),
     );
     // SCIENT-FORK:START — a later import can change historyOrigin without removing frozen
     // membership. Resolve local copies and frozen rows together, even in a run-fork ancestor.
-    if (bounded.boundary === 0 && source.thread.forkedFrom == null)
+    if (boundary === 0 && source.thread.forkedFrom == null)
       return {
         items: yield* projectionStore.getForkHistoryItems(source.thread.id, items),
         cleared: false,
       };
     // SCIENT-FORK:END
-    return { items, cleared: bounded.boundary > 0 };
+    return { items, cleared: boundary > 0 };
   },
 );
 
@@ -346,7 +373,10 @@ const readAncestorSegments = Effect.fn("orchestrationV2.contextHandoff.readAnces
       const { threadId, runId } = current.forkedFrom;
       seen.add(threadId);
       const source = yield* store
-        .getThreadRecords(threadId, ["runs", "attempts"])
+        .getThreadRecords(threadId, ["runs", "attempts"], {
+          throughRunId: runId,
+          supersededAttemptsOnly: true,
+        })
         .pipe(Effect.catchTags({ ProjectionStoreThreadNotFoundError: () => Effect.succeed(null) }));
       const forkRun = source?.runs.find((run) => run.id === runId);
       if (source === null || forkRun === undefined) break;
@@ -398,24 +428,23 @@ export const readInheritedHandoffItems = Effect.fn(
   return yield* readAncestorSegments(projectionStore, thread, readOwnHistoryItems);
 });
 
-/** What a portable fork from `throughRun` of `source` carries: inherited rows, then its own. */
+/** What a portable fork from `throughRun` carries: inherited rows, then its thread's own. */
 export const readForkHistoryItems = Effect.fn(
   "orchestrationV2.contextHandoff.readForkHistoryItems",
 )(function* (
-  projectionStore: HistoryStore,
-  source: ForkHistorySource,
-  throughRun: Pick<OrchestrationV2Run, "ordinal"> | null,
+  projectionStore: ReferenceStore,
+  throughRun: Pick<OrchestrationV2Run, "id" | "threadId" | "ordinal">,
   fork: OrchestrationV2AppThread,
+  bounded = false,
 ) {
-  // SCIENT-FORK:START — use the same frozen prefix for a direct or a nested fork.
-  const own = yield* readOwnHistoryItems(projectionStore, source, throughRun, fork);
-  if (own.cleared) return own.items;
-  const inherited = yield* readAncestorSegments(
-    projectionStore,
-    source.thread,
-    readOwnHistoryItems,
+  const source = yield* projectionStore.getThreadRecords(
+    throughRun.threadId,
+    ["runs", "attempts"],
+    { throughRunId: throughRun.id, supersededAttemptsOnly: true },
   );
-  return [...inherited, ...own.items];
+  // SCIENT-FORK:START — both readers include the frozen rows once.
+  const items = yield* readPortableForkItems(projectionStore, source, throughRun, bounded, fork);
+  return { runs: source.runs, items };
   // SCIENT-FORK:END
 });
 
@@ -429,20 +458,20 @@ export const readPortableForkItems = Effect.fn(
   bounded: boolean,
   fork: OrchestrationV2AppThread,
 ) {
-  if (!bounded) return yield* readForkHistoryItems(projectionStore, source, throughRun, fork);
-  const own = yield* readReferenceSegment(projectionStore, source, throughRun, fork);
+  const readSegment = bounded ? readReferenceSegment : readOwnHistoryItems;
+  const own = yield* readSegment(projectionStore, source, throughRun, fork);
   if (own.cleared) return own.items;
-  const inherited = yield* readAncestorSegments(
+  const inherited = yield* readAncestorSegments<ReferenceStore, ContextHandoffItem>(
     projectionStore,
     source.thread,
-    readReferenceSegment,
+    readSegment,
   );
   return [...inherited, ...own.items];
 });
 // SCIENT-FORK:END
 
 function summarizeDeltaItem(item: ContextHandoffItem): string | null {
-  if ("sourceOnly" in item) return null;
+  if ("sourceOnly" in item || "unread" in item) return null;
   switch (item.type) {
     case "user_message":
       return `- User: ${compactText(item.text)}`;
@@ -589,7 +618,10 @@ function makeLegacyImportSummary(items: ReadonlyArray<OrchestrationV2TurnItem>):
       case "assistant_message":
         return [{ label: "Assistant", body: item.text }];
       case "user_input_request": {
-        const message = "sourceOnly" in item ? null : historicalMessage(limitCommandOutput(item));
+        const message =
+          "sourceOnly" in item || "unread" in item
+            ? null
+            : historicalMessage(limitCommandOutput(item));
         return message === null ? [] : [{ label: "User", body: message.text }];
       }
       default:
@@ -650,25 +682,23 @@ function escapeHandoffJson(value: Record<string, string>): string {
     .replaceAll(">", "\\u003e");
 }
 
-// SCIENT-FORK:START — Scient's deferred history reads present Reply and Thread sources too.
-export function withContextSources(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
+// SCIENT-FORK:START — deferred history resolves the same context sources.
+export function withContextSources(
+  item: OrchestrationV2TurnItem,
+  attachmentsDir?: string,
+): OrchestrationV2TurnItem {
+  if (item.type !== "user_message" || (!item.context && item.attachments.length === 0)) return item;
   // SCIENT-FORK:END
-  if (
-    item.type !== "user_message" ||
-    !item.context?.records.some((record) => record.kind === "response" || record.kind === "thread")
-  )
-    return item;
 
   const referenced = new Set(
     collectComposerContextReferences(item.text)
       .filter((ref) => ref.kind === "response" || ref.kind === "thread")
       .map((ref) => `${ref.kind}:${ref.contextId}`),
   );
-  if (referenced.size === 0) return item;
 
   const emitted = new Set<string>();
   let text = item.text;
-  for (const record of item.context.records) {
+  for (const record of item.context?.records ?? []) {
     const key = `${record.kind}:${record.contextId}`;
     if (!referenced.has(key) || emitted.has(key)) continue;
     if (record.kind === "response" && "citation" in record) {
@@ -687,36 +717,150 @@ export function withContextSources(item: OrchestrationV2TurnItem): Orchestration
       emitted.add(key);
     }
   }
+  if (attachmentsDir !== undefined) text += pastedTextSources(item, attachmentsDir);
   return text === item.text ? item : { ...item, text };
+}
+
+const ATTACHED_KINDS = {
+  "review-comment": "Review comment",
+  "preview-annotation": "Preview annotation",
+  element: "Element",
+  terminal: "Terminal",
+} as const;
+
+const withoutCapture = <Element extends ElementContextDetails>(element: Element): Element => ({
+  ...element,
+  htmlPreview: "",
+  styles: "",
+});
+
+/**
+ * What the user attached to a message and referenced in it: their comments and what they point at,
+ * and apart from those the captured diffs, terminal text, HTML and styles, which share
+ * `excerptChars` so one message cannot fill the history with them.
+ */
+export function attachedContext(
+  item: OrchestrationV2TurnItem,
+  excerptChars: number,
+): HistoricalAttachedContext | undefined {
+  if (item.type !== "user_message" || !item.context) return undefined;
+  const referenced = new Set(
+    collectComposerContextReferences(item.text).map((ref) => ref.contextId),
+  );
+  const comments: Array<string> = [];
+  const excerpts: Array<string> = [];
+  let room = excerptChars;
+  for (const record of item.context.records) {
+    if ("payload" in record || !(record.kind in ATTACHED_KINDS)) continue;
+    if (!referenced.delete(record.contextId)) continue;
+    const name = `${ATTACHED_KINDS[record.kind as keyof typeof ATTACHED_KINDS]} ${record.contextId}`;
+    const comment = (stripped: KnownComposerContextRecord) =>
+      comments.push(`[${name}]\n${formatComposerContextProviderPayload(stripped)}`);
+    const excerpt = (label: string, text: string) => {
+      if (room <= 0 || text.trim() === "") return;
+      const kept =
+        text.length <= room
+          ? text
+          : `${text.slice(0, room).replace(/[\uD800-\uDBFF]$/u, "")}\n[truncated]`;
+      room -= kept.length;
+      excerpts.push(`[${name} ${label}]\n${kept}`);
+    };
+    switch (record.kind) {
+      case "review-comment":
+        comment({ ...record, diff: "" });
+        excerpt(record.fenceLanguage ?? "diff", record.diff);
+        break;
+      case "preview-annotation":
+        comment({ ...record, elements: (record.elements ?? []).map(withoutCapture) });
+        for (const [index, element] of (record.elements ?? []).entries()) {
+          excerpt(`element ${index + 1} html`, element.htmlPreview);
+          excerpt(`element ${index + 1} styles`, element.styles);
+        }
+        break;
+      case "element":
+        comment(withoutCapture(record));
+        excerpt("html", record.htmlPreview);
+        excerpt("styles", record.styles);
+        break;
+      case "terminal":
+        excerpt(`${record.terminalLabel} lines ${record.lineStart}-${record.lineEnd}`, record.text);
+        break;
+    }
+  }
+  if (comments.length === 0 && excerpts.length === 0) return undefined;
+  return {
+    ...(comments.length === 0 ? {} : { attachedComments: comments.join("\n") }),
+    ...(excerpts.length === 0 ? {} : { attachedExcerpts: excerpts.join("\n") }),
+  };
+}
+
+const hasAttachedContext = (item: OrchestrationV2TurnItem) =>
+  item.type === "user_message" &&
+  item.context?.records.some((record) => record.kind in ATTACHED_KINDS) === true;
+
+/** History without attached context passes nothing, so selecting it does what it always did. */
+const attachedFrom = (
+  commented: ReadonlyMap<string, OrchestrationV2TurnItem>,
+  excerptChars: number,
+): Pick<Parameters<typeof selectHistory>[0], "attached"> =>
+  commented.size === 0
+    ? {}
+    : {
+        attached: (_, message) => {
+          const item = commented.get(message.itemId);
+          return item === undefined ? undefined : attachedContext(item, excerptChars);
+        },
+      };
+
+export function pastedTextSources(
+  item: Extract<OrchestrationV2TurnItem, { type: "user_message" }>,
+  attachmentsDir: string,
+): string {
+  let text = "";
+  for (const attachment of item.attachments) {
+    if (
+      attachment.type !== "file" ||
+      !("source" in attachment) ||
+      attachment.source?._tag !== "pasted-text"
+    )
+      continue;
+    const path = resolveAttachmentPath({ attachmentsDir, attachment });
+    if (path !== null) text += `\n[Pasted text: ${escapeHandoffJson({ path })}]`;
+  }
+  return text;
 }
 
 const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffService.layer")(
   function* () {
+    const { attachmentsDir } = yield* ServerConfig.ServerConfig;
     const observe = yield* HistoryReads.HistoryReads;
     const idAllocator = yield* IdAllocator.IdAllocatorV2;
     const historyBudget = handoffByteCap((yield* genericContextHandoffPolicy).tokenCap);
+    const excerptChars = Math.floor(historyBudget / 8);
     const forceBytePolicy = (yield* ContextHandoffPolicyOverride) === "byte";
     // SCIENT-FORK:START — defer Scient selection by immutable source membership.
     const selectForcedHistory = (
       items: ReadonlyArray<ContextHandoffItem>,
       coverage: string,
       replySources = false,
-    ) =>
-      !forceBytePolicy
-        ? { messages: [], omittedItems: 0, omittedItemIds: [], context: coverage }
-        : selectHistory({
-            messages: items.flatMap((item) => {
-              const message =
-                "sourceOnly" in item
-                  ? null
-                  : historicalMessage(
-                      limitCommandOutput(replySources ? withContextSources(item) : item),
-                    );
-              return message === null ? [] : [message];
-            }),
-            coverage,
-            budget: historyBudget,
-          });
+    ) => {
+      if (!forceBytePolicy)
+        return { messages: [], omittedItems: 0, omittedItemIds: [], context: coverage };
+      const commented = new Map<string, OrchestrationV2TurnItem>();
+      return selectHistory({
+        messages: items.flatMap((item) => {
+          if ("sourceOnly" in item || "unread" in item) return [];
+          const message = historicalMessage(
+            limitCommandOutput(replySources ? withContextSources(item, attachmentsDir) : item),
+          );
+          if (hasAttachedContext(item)) commented.set(item.id, item);
+          return message === null ? [] : [message];
+        }),
+        ...attachedFrom(commented, excerptChars),
+        coverage,
+        budget: historyBudget,
+      });
+    };
     // A deferred candidate's body is not read here, so history-read diagnostics count it skipped.
     const observedRows = (items: ReadonlyArray<ContextHandoffItem>) =>
       items.map((item) => ("sourceOnly" in item ? { skipped: true as const } : item));
@@ -771,7 +915,8 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
             ? coverage
             : makeLegacyImportSummary(
                 input.items.filter(
-                  (item): item is OrchestrationV2TurnItem => !("sourceOnly" in item),
+                  (item): item is OrchestrationV2TurnItem =>
+                    !("sourceOnly" in item || "unread" in item),
                 ),
               ),
           ...(!forceBytePolicy
@@ -855,7 +1000,8 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
             : makeForkDeltaSummary({
                 ...input,
                 deltaItems: input.deltaItems.filter(
-                  (item): item is OrchestrationV2TurnItem => !("sourceOnly" in item),
+                  (item): item is OrchestrationV2TurnItem =>
+                    !("sourceOnly" in item || "unread" in item),
                 ),
               }),
           ...(!forceBytePolicy
@@ -881,7 +1027,6 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
       "orchestrationV2.contextHandoff.prepareProviderHandoff",
     )(function* (input: {
       readonly threadId: ThreadId;
-      readonly sourceThreadId?: ThreadId;
       readonly targetRunId: RunId;
       readonly transferId: OrchestrationV2ContextHandoff["transferId"];
       readonly fromProviderThreadIds: ReadonlyArray<ProviderThreadId>;
@@ -917,23 +1062,32 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
           ),
         );
       const runsById = new Map(input.runs?.map((run) => [run.id, run]));
-      const coverage = handoffCoverage({
-        ...input,
-        threadId: input.sourceThreadId ?? input.threadId,
-      });
+      const unread = input.items.filter((item) => "unread" in item);
+      // Items come oldest first, so the last one of a run sets how far its unread rows reach.
+      const omittedRuns = new Map(
+        unread.flatMap((item) => (item.runId === null ? [] : [[item.runId, item.ordinal]])),
+      );
+      const coverage = handoffCoverage(input);
       if (input.purpose === undefined || forceBytePolicy)
         yield* requireHistoryBodies(input.items, input);
       // SCIENT-FORK:START — defer Scient history bodies; retain finite generic preparation.
+      const commented = new Map<string, OrchestrationV2TurnItem>();
       const selected =
         input.purpose !== undefined && !forceBytePolicy
-          ? { messages: [], omittedItems: 0, omittedItemIds: [], context: coverage }
+          ? {
+              messages: [],
+              omittedItems: unread.length,
+              omittedItemIds: [],
+              context: coverage,
+            }
           : selectHistory({
               messages: input.items.flatMap((item) => {
-                const message =
-                  "sourceOnly" in item
-                    ? null
-                    : historicalMessage(limitCommandOutput(withContextSources(item)));
+                if ("sourceOnly" in item || "unread" in item) return [];
+                const message = historicalMessage(
+                  limitCommandOutput(withContextSources(item, attachmentsDir)),
+                );
                 if (message === null) return [];
+                if (hasAttachedContext(item)) commented.set(item.id, item);
                 const run = item.runId === null ? undefined : runsById.get(item.runId);
                 if (!run) return [message];
                 const usageLimitResume =
@@ -948,7 +1102,9 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
                   },
                 ];
               }),
+              ...attachedFrom(commented, excerptChars),
               coverage,
+              omittedItems: unread.length,
               budget: historyBudget,
             });
       // SCIENT-FORK:END
@@ -977,9 +1133,16 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
         history: {
           messages: input.purpose !== undefined && !forceBytePolicy ? [] : selected.messages,
           coverage,
-          omittedItems: input.purpose !== undefined && !forceBytePolicy ? 0 : selected.omittedItems,
-          omittedItemIds:
-            input.purpose !== undefined && !forceBytePolicy ? [] : selected.omittedItemIds,
+          omittedItems: selected.omittedItems,
+          omittedItemIds: selected.omittedItemIds,
+          ...(omittedRuns.size === 0
+            ? {}
+            : {
+                omittedRuns: Array.from(omittedRuns, ([runId, throughOrdinal]) => ({
+                  runId,
+                  throughOrdinal,
+                })),
+              }),
         },
         createdByProviderInstanceId: null,
         createdAt: input.createdAt,
@@ -1041,5 +1204,4 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
   },
 );
 
-export const layer: Layer.Layer<ContextHandoffServiceV2, never, IdAllocator.IdAllocatorV2> =
-  Layer.effect(ContextHandoffServiceV2, makeContextHandoffService());
+export const layer = Layer.effect(ContextHandoffServiceV2, makeContextHandoffService());

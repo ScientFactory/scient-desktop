@@ -5,14 +5,13 @@ import { boundedArchive, prepareOffice } from "./officeArchive";
 import { PREVIEW_PAGE_ROWS } from "./largeTextProtocol";
 import type { OfficeWorkerRequest, OfficeWorkerResult } from "./officePreviewProtocol";
 import type { openEpub } from "./epubPreview";
-import type { ParsedOdsWorkbook } from "./extendedDocumentPreview";
 import { PreviewError, previewFailure } from "./previewFailure";
 
 let epub: Awaited<ReturnType<typeof openEpub>> | undefined;
 let pendingEpubPage: number | undefined;
 let renderingEpub = false;
 let epubAssets: string[] = [];
-let workbook: ParsedOdsWorkbook["sheets"] = [];
+let workbook: Extract<OfficeWorkerResult, { type: "ods" }>["sheets"] = [];
 function reply(result: OfficeWorkerResult) {
   self.postMessage(result, { transfer: "bytes" in result ? [result.bytes] : [] });
 }
@@ -79,7 +78,16 @@ async function handle(input: Exclude<OfficeWorkerRequest, { type: "unlock" }>, p
     const bytes = isCompoundOfficeFile(input.bytes)
       ? (await import("./officeEncryption")).decryptOffice(input.bytes, password)
       : input.bytes;
-    reply({ type: input.kind, ...(await prepareOffice(bytes, input.kind, password)) });
+    // SCIENT-FORK:START — the bounded preview ZIP has a different revision and may normalize XML.
+    const prepared = await prepareOffice(bytes, input.kind, password);
+    const original = input.kind === "pptx" || (input.kind === "xlsx" && input.editable);
+    if (original && password === undefined && bytes === input.bytes) {
+      self.postMessage(
+        { type: input.kind, ...prepared, originalOfficeBytes: bytes },
+        { transfer: prepared.bytes === bytes ? [bytes] : [prepared.bytes, bytes] },
+      );
+    } else reply({ type: input.kind, ...prepared });
+    // SCIENT-FORK:END
     return;
   }
   if (input.kind === "epub") {
@@ -103,7 +111,7 @@ async function handle(input: Exclude<OfficeWorkerRequest, { type: "unlock" }>, p
     workbook = result.sheets;
     reply({
       ...result,
-      sheets: result.sheets.map(({ signedNumberColumns: _signedNumberColumns, ...sheet }) => ({
+      sheets: result.sheets.map((sheet) => ({
         ...sheet,
         rows: sheet.rows.slice(0, PREVIEW_PAGE_ROWS),
       })),

@@ -1,4 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Reads Apple Mail's index with Node's own SQLite.
+// oxlint-disable effecttsgo/node-builtin-import -- Reads Apple Mail's index with Node's own SQLite.
+import { checkCodeIndex } from "./codeIndex.ts";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -8,32 +9,14 @@ import { namedCodeInText, type CodeCandidate } from "./messageCodes.ts";
 
 /** Mail keeps its index under a folder named for its format, V10 on recent macOS. */
 const mailDatabase = (root = NodePath.join(NodeOS.homedir(), "Library/Mail")) => {
-  if (!NodeFS.existsSync(root)) return undefined;
+  if (!NodeFS.statSync(root, { throwIfNoEntry: false })) return undefined;
   const newest = NodeFS.readdirSync(root)
     .filter((name) => /^V\d+$/u.test(name))
     .toSorted((a, b) => Number(b.slice(1)) - Number(a.slice(1)))[0];
   return newest === undefined ? undefined : NodePath.join(root, newest, "MailData/Envelope Index");
 };
 
-/**
- * Whether macOS lets Scient read Mail's index here (false too where there is no Mail). Finding
- * the index can itself be refused, so that is inside the same catch.
- */
-export function mailReadable(root?: string) {
-  try {
-    const database = mailDatabase(root);
-    if (database === undefined) return false;
-    const db = new NodeSqlite.DatabaseSync(database, { readOnly: true });
-    try {
-      db.prepare("SELECT 1 FROM messages LIMIT 1").get();
-    } finally {
-      db.close();
-    }
-    return true;
-  } catch {
-    return false;
-  }
-}
+export const mailStatus = (root?: string) => checkCodeIndex(() => mailDatabase(root), "messages");
 
 /** The registrable sites a code for these account sites may come from, such as `example.com`. */
 export const codeSenderSites = (sites: ReadonlyArray<string>) => [
@@ -51,8 +34,10 @@ export function readMailCodes(
   account: { readonly sites: ReadonlyArray<string>; readonly username?: string | undefined },
   database = mailDatabase(),
   shared = false,
-): ReadonlyArray<CodeCandidate> {
-  if (database === undefined) return [];
+): ReadonlyArray<CodeCandidate> | undefined {
+  // No local Mail setup is normal. A denied or damaged database still fails the read.
+  if (database === undefined || !NodeFS.statSync(database, { throwIfNoEntry: false }))
+    return undefined;
   const db = new NodeSqlite.DatabaseSync(database, { readOnly: true });
   try {
     const rows = db

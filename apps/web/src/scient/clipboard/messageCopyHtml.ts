@@ -14,7 +14,7 @@ import { createRoot } from "react-dom/client";
 import { Fragment, jsx, jsxs } from "react/jsx-runtime";
 
 import { getClientSettings } from "~/hooks/useSettings";
-import { renderedMarkdownClipboardHtml } from "../../markdown-clipboard";
+import { renderedMarkdownClipboardHtml } from "@t3tools/shared/markdownClipboard";
 import { resolveMarkdownDirection, type FixedContentDirection } from "../bidi/contentDirection";
 import { isScientMathCodeClassName } from "../math/scientWordsMath";
 import { mathMarkdownCopySource } from "../math/ScientMath";

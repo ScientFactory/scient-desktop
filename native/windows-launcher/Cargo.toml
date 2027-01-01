@@ -1,0 +1,20 @@
+[package]
+name = "scient-win-launcher"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Stable Windows launcher and atomic versioned-release activator for Scient Desktop"
+
+[[bin]]
+name = "scient-win-launcher"
+path = "src/main.rs"
+
+[lib]
+name = "scient_win_launcher"
+path = "src/lib.rs"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true

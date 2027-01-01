@@ -1,5 +1,6 @@
 import { Link } from "@tanstack/react-router";
-import { AccountId, EnvironmentId } from "@t3tools/contracts";
+import { AccountId } from "@t3tools/contracts/scient/accounts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { parseAccountLinkHref } from "@t3tools/shared/scientAccountLinks";
 import type { ReactNode } from "react";
 import { accountEditorLink } from "./accountsLink";

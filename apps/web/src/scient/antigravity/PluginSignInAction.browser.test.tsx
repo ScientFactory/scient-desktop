@@ -1,7 +1,8 @@
 import "~/index.css";
-import { EnvironmentId, PluginSignInError, ProviderThreadId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProviderThreadId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { PluginSignInError } from "@t3tools/contracts/scient/pluginSignIn";
 import * as Cause from "effect/Cause";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 

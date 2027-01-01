@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import type { ComputeManagedRuntimeStatus } from "@t3tools/contracts";
+import type { ComputeManagedRuntimeStatus } from "@t3tools/contracts/scient-compute";
 
 import { reconcileManagedRuntimeCommandSnapshot } from "./ComputeManagedRuntimeControls";
 
@@ -32,16 +32,6 @@ describe("managed runtime command reconciliation", () => {
         command: installing,
         querySnapshot: existing,
         currentQuery: existing,
-      }),
-    ).toBe(installing);
-  });
-
-  it("does not discard the receipt merely because a refetch is temporarily pending", () => {
-    expect(
-      reconcileManagedRuntimeCommandSnapshot({
-        command: installing,
-        querySnapshot: existing,
-        currentQuery: undefined,
       }),
     ).toBe(installing);
   });

@@ -1,5 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off -- A measurement script over a real library folder.
-// @effect-diagnostics globalDate:off globalTimers:off globalConsole:off -- It times with the wall clock.
+// oxlint-disable effecttsgo/node-builtin-import -- A measurement script over a real library folder.
+// oxlint-disable effecttsgo/global-console -- It times with the wall clock.
 /**
  * Times a whole Zotero library moving in: the import in its parts, Recent changes, and a
  * refresh of everything. Zotero is a recorded library answered from memory (no network, no

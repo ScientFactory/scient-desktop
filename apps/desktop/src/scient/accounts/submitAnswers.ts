@@ -1,5 +1,5 @@
-// @effect-diagnostics globalTimers:off -- Electron's request events arrive as plain callbacks, outside any Effect.
-import type { DesktopSubmitAnswer } from "@t3tools/contracts";
+// oxlint-disable effecttsgo/global-timers -- Electron's request events arrive as plain callbacks, outside any Effect.
+import type { DesktopSubmitAnswer } from "@t3tools/contracts/scient/desktopAccountsBridge";
 import { getDomain } from "tldts";
 
 /**

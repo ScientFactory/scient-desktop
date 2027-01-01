@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalConsole:off globalDate:off globalFetch:off - a small operator CLI.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console, effecttsgo/global-fetch -- a small operator CLI.
 /**
  * Reads and triages feedback reports: list, show <id>, pull <dir>, resolve <id>, delete <id>.
  * Needs SCIENT_FEEDBACK_ADMIN_TOKEN; SCIENT_FEEDBACK_URL defaults to production.

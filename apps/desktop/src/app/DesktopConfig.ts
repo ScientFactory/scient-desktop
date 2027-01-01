@@ -11,6 +11,10 @@ const trimNonEmptyOption = (value: string): Option.Option<string> => {
 export const trimmedString = (name: string) =>
   Config.String(name).pipe(Config.option, Config.map(Option.flatMap(trimNonEmptyOption)));
 
+/** The XDG spec ignores relative base directories; using one would follow the working directory. */
+export const xdgBaseDirectory = (name: string) =>
+  trimmedString(name).pipe(Config.map(Option.filter((value) => value.startsWith("/"))));
+
 const optionalBoolean = (name: string) =>
   Config.Boolean(name).pipe(Config.option, Config.map(Option.getOrElse(() => false)));
 
@@ -35,8 +39,8 @@ const compactEnv = (env: Readonly<Record<string, string | undefined>>): Record<s
 
 export const DesktopConfig = Config.all({
   appDataDirectory: trimmedString("APPDATA"),
-  xdgConfigHome: trimmedString("XDG_CONFIG_HOME"),
-  xdgDataHome: trimmedString("XDG_DATA_HOME"),
+  xdgConfigHome: xdgBaseDirectory("XDG_CONFIG_HOME"),
+  xdgDataHome: xdgBaseDirectory("XDG_DATA_HOME"),
   // Candidate state is deliberately not configurable through T3CODE_HOME.
   // That variable remains an internal server compatibility name, but the
   // desktop candidate must never inherit an installed T3 Code data root.
@@ -45,6 +49,8 @@ export const DesktopConfig = Config.all({
   // SCIENT-FORK: candidate launches leave the current app active.
   quietDevLaunch: trimmedString("SCIENT_DEV_QUIET_LAUNCH"),
   devServerUrl: Config.URL("VITE_DEV_SERVER_URL").pipe(Config.option),
+  /** Development only: its own profile, so side-by-side dev windows don't share one or its lock. */
+  userDataDirectoryOverride: trimmedString("T3CODE_DESKTOP_USER_DATA_DIR"),
   appUserModelIdOverride: trimmedString("T3CODE_DESKTOP_APP_USER_MODEL_ID"),
   devRemoteT3ServerEntryPath: trimmedString("T3CODE_DEV_REMOTE_T3_SERVER_ENTRY_PATH"),
   configuredBackendPort: Config.Port("T3CODE_PORT").pipe(Config.option),

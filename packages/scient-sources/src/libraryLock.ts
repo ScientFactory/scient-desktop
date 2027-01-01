@@ -1,5 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The library lock is an OS file lock held through node:sqlite.
-// @effect-diagnostics globalTimers:off globalDate:off -- Waiting for another process uses plain timers.
+// oxlint-disable effecttsgo/node-builtin-import -- The library lock is an OS file lock held through node:sqlite.
+// oxlint-disable effecttsgo/global-timers, effecttsgo/global-date -- Waiting for another process uses plain timers.
 import * as NodeAsyncHooks from "node:async_hooks";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
@@ -19,7 +19,7 @@ const processQueues = new Map<string, Promise<void>>();
 /** Held handles stay reachable: a collected handle closes its file and drops the lock. */
 const heldFiles = new Map<string, NodeSqlite.DatabaseSync>();
 
-// @effect-diagnostics-next-line extendsNativeError:off - The source stores are Promise-based; callers catch native errors.
+// oxlint-disable-next-line effecttsgo/extends-native-error -- The source stores are Promise-based; callers catch native errors.
 export class ScientLibraryBusyError extends Error {
   constructor() {
     super("The Library is busy. Try again shortly.");

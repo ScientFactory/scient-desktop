@@ -1,16 +1,20 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as ServerConfig from "../config.ts";
 import * as AllocatorCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
   MessageId,
-  ProviderInstanceId,
   ProviderThreadId,
   RunId,
   ThreadId,
   TurnItemId,
-  type OrchestrationV2AppThread,
-  type OrchestrationV2Run,
-  type OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type {
+  OrchestrationV2AppThread,
+  OrchestrationV2Run,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -21,6 +25,8 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import type { ContextHistoryCandidate } from "./scient-fork/ContextHistoryCandidates.ts";
 
 const layerTest = ContextHandoffService.layer.pipe(
+  Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "scient-handoff-" })),
+  Layer.provide(NodeServices.layer),
   Layer.provide(IdAllocator.layer.pipe(Layer.provide(AllocatorCrypto.layerSecureRandom))),
 );
 
@@ -51,6 +57,7 @@ const prompt = (runId: string, scheduledTaskId?: string) =>
     threadId,
     runId: RunId.make(runId),
     type: "user_message",
+    inputIntent: "turn_start",
     messageId: MessageId.make(`message:${runId}`),
     ordinal: 1,
     ...(scheduledTaskId === undefined ? {} : { scheduledTaskId }),
@@ -130,6 +137,7 @@ const readBounded = (scheduledTaskId?: string) => {
   return ContextHandoffService.readPortableForkItems(
     {
       getForkHistoryItems: () => Effect.die("A bounded read keeps bodies out of memory."),
+      getBoundedHandoffItems: () => Effect.die("A bounded read keeps bodies out of memory."),
       getForkSourceRunIds: () => Effect.die("A Scient fork records no run membership."),
       getThreadRecords: () =>
         Effect.succeed({ turnItems: [prompt("run:fresh", scheduledTaskId)] }) as never,
@@ -284,6 +292,7 @@ it.effect("portable fork references keep frozen rows and drop removed conversati
     const items = yield* ContextHandoffService.readPortableForkItems(
       {
         getForkHistoryItems: () => Effect.die("A bounded read keeps bodies out of memory."),
+        getBoundedHandoffItems: () => Effect.die("A bounded read keeps bodies out of memory."),
         getThreadRecords: () => Effect.die("A Scient fork names no run-fork ancestor."),
         getForkSourceRunIds: () => Effect.die("A Scient fork records no run membership."),
         getContextHistoryCandidates: (_threadId, runIds) =>
@@ -328,19 +337,22 @@ it.effect("a Scient fork resolves local copies and frozen rows together", () =>
       runs: [],
       attempts: [],
     };
-    const items = yield* ContextHandoffService.readForkHistoryItems(
+    const items = yield* ContextHandoffService.readPortableForkItems(
       {
+        getContextHistoryCandidates: () => Effect.die("A full read uses bodies."),
         getForkHistoryItems: (id, local) => {
           assert.equal(id, threadId);
-          assert.deepEqual(local, [frozen, imported]);
-          return Effect.succeed([frozen, imported]);
+          assert.deepEqual<unknown>(local, [frozen, imported]);
+          return Effect.succeed(local ?? []);
         },
         // The thread's own runless rows include the copy its history already lists.
-        getThreadRecords: () => Effect.succeed({ turnItems: [frozen, imported] }) as never,
+        getBoundedHandoffItems: () => Effect.succeed([frozen, imported]),
+        getThreadRecords: () => Effect.die("A Scient fork names no run-fork ancestor."),
         getForkSourceRunIds: () => Effect.die("A Scient fork records no run membership."),
       },
       source,
       null,
+      false,
       source.thread,
     );
     assert.deepEqual(

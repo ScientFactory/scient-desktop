@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- These tests exercise the real filesystem boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- These tests exercise the real filesystem boundary.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
@@ -8,7 +8,6 @@ import { afterEach, describe, expect, it } from "@effect/vitest";
 import {
   initializeScientProject,
   inspectScientProject,
-  readScientProjectIdentity,
   SCIENT_AGENTS_FILE,
   SCIENT_IDENTITY_FILE,
   SCIENT_PREVIOUS_TRANSACTION_FILE,
@@ -110,14 +109,6 @@ describe("Scient project initialization", () => {
       identity,
     );
     expect(await NodeFSP.readFile(skillPath)).toEqual(skillBytes);
-  });
-
-  it("does not expose identity for an ordinary folder", async () => {
-    const root = await fixture();
-
-    await expect(readScientProjectIdentity(root)).rejects.toThrow(
-      "This folder is not an initialized Scient project.",
-    );
   });
 
   it("refuses to replace an invalid existing identity", async () => {

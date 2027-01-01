@@ -1,4 +1,10 @@
-import { MessageId, ProjectId, RunId, ScheduledTaskId, ThreadId } from "@t3tools/contracts";
+import {
+  MessageId,
+  ProjectId,
+  RunId,
+  ScheduledTaskId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import { expect, it } from "vite-plus/test";
 import { deriveAccountSessionScope } from "./scope.ts";
 

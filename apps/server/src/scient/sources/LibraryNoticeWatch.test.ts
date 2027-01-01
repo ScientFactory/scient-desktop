@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalDate:off -- The test keeps a real Library in a temporary folder and sets the check's clock.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-date -- The test keeps a real Library in a temporary folder and sets the check's clock.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";

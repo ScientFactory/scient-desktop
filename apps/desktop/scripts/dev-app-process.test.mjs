@@ -1,3 +1,4 @@
+import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -10,6 +11,7 @@ import {
   findOwnedDevelopmentProcesses,
   makeMacDevelopmentAppLaunchCommand,
   readOwnedDevelopmentAppProcess,
+  resolveDevelopmentAppDisplayName,
   writeMacLaunchEnvironment,
   writeDevelopmentProcessPid,
 } from "./dev-app-process.mjs";
@@ -22,7 +24,37 @@ afterEach(() => {
   }
 });
 
+describe("the name of a development candidate", () => {
+  it.each([
+    ["/repos/worktrees/scient-desktop-sessions-1228", "Scient (Dev) · sessions-1228"],
+    ["/repos/worktrees/scient-desktop-office-20261230", "Scient (Dev) · office"],
+    ["/repos/worktrees/whatsapp-connections", "Scient (Dev) · whatsapp-connections"],
+    [
+      "/worktrees/ScientFactory/claude-office-excel-202-9c288bdd8efb957a/scient-desktop",
+      "Scient (Dev) · claude-office-excel-202",
+    ],
+    ["/repos/ScientFactory/scient-desktop", "Scient (Dev)"],
+  ])("comes from its worktree: %s", (root, name) => {
+    assert.equal(resolveDevelopmentAppDisplayName({}, root), name);
+  });
+});
+
 describe("macOS development app process ownership", () => {
+  // oxlint-disable-next-line t3code/no-global-process-runtime -- Windows has no ps.
+  it.skipIf(process.platform === "win32")("reads an app's name whatever the locale", () => {
+    // The locale is read when the module loads, so another process does it.
+    const module = JSON.stringify(new URL("./dev-app-process.mjs", import.meta.url).href);
+    const script = `const m = await import(${module});
+      const own = m.inspectProcesses().find(({ pid }) => pid === process.pid);
+      console.log(JSON.stringify([m.inspectProcessCommand(process.pid), own.command]));`;
+    const { stdout } = NodeChildProcess.spawnSync(
+      process.execPath,
+      ["--input-type=module", "-e", script, "Scient (Dev) · office"],
+      { encoding: "utf8", env: { PATH: process.env.PATH, LC_ALL: "C" } },
+    );
+    for (const command of JSON.parse(stdout)) assert.include(command, "Scient (Dev) · office");
+  });
+
   it("keeps launch environment values out of the open command line", () => {
     const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "scient-dev-env-"));
     roots.push(root);

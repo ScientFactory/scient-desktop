@@ -118,6 +118,13 @@ export const scientBatchGraph = (sql: SqlClient.SqlClient, threadId: string) => 
       ON json_extract(fork.payload_json,'$.forkedFrom.threadId') = o.thread_id
     WHERE CASE WHEN json_valid(fork.payload_json) THEN json_extract(fork.payload_json,'$.forkedFrom.type') END='run'
     UNION
+    -- Invert shownThreads' fallback for a damaged run fork.
+    SELECT fork.thread_id FROM owners o
+    JOIN orchestration_v2_projection_context_transfers transfer
+      ON transfer.source_thread_id=o.thread_id AND transfer.type='fork'
+    JOIN orchestration_v2_projection_threads fork ON fork.thread_id=transfer.target_thread_id
+    WHERE NOT json_valid(fork.payload_json)
+    UNION
     SELECT history.thread_id FROM owners o
     JOIN scient_fork_history history ON history.source_thread_id=o.thread_id
     UNION
@@ -141,4 +148,19 @@ export const scientBatchGraph = (sql: SqlClient.SqlClient, threadId: string) => 
         OR EXISTS (SELECT 1 FROM scient_handoff_history_ranges WHERE view_thread_id=o.thread_id)
     )
   )
+`;
+
+/** Every thread, live or deleted, whose steps a Scient fork or a saved handoff reads by reference. */
+export const scientReferencedThreads = (sql: SqlClient.SqlClient) => sql`
+  SELECT source_thread_id FROM scient_fork_history WHERE source_thread_id IS NOT NULL
+  UNION
+  SELECT source_thread_id FROM scient_fork_block_sources
+  UNION
+  SELECT source_thread_id FROM scient_handoff_history
+  WHERE body_id IS NULL AND source_thread_id IS NOT NULL
+  UNION
+  SELECT view_thread_id FROM scient_handoff_history
+  WHERE body_id IS NULL AND view_thread_id IS NOT NULL
+  UNION
+  SELECT view_thread_id FROM scient_handoff_history_ranges WHERE view_thread_id IS NOT NULL
 `;

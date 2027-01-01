@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { parseMcpElicitationUrl } from "@t3tools/shared/mcpElicitationUrl";
 import { msg, useMessages } from "gt-react";
 import { ExternalLinkIcon } from "lucide-react";

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalConsole:off
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console -- standalone script with no Effect runtime: shells out to the test runner and prints its results
 import * as NodeCrypto from "node:crypto";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
@@ -67,16 +67,17 @@ function discoverPackageTests(dir: string): string[] {
   const cwd = NodePath.resolve(root, dir);
   const manifest = JSON.parse(NodeFS.readFileSync(NodePath.join(cwd, "package.json"), "utf8")) as {
     name: string;
-    scripts: { test: string };
+    scripts?: { test?: string };
   };
+  const test = manifest.scripts?.test;
   // Only plain Vitest commands can be split into discovery arguments without a shell.
-  if (/^vp test run(?: [\w./=:-]+)*$/.test(manifest.scripts.test)) {
+  if (test !== undefined && /^vp test run(?: [\w./=:-]+)*$/.test(test)) {
     using temp = NodeFS.mkdtempDisposableSync(NodePath.join(NodeOS.tmpdir(), "cached-test-list-"));
     const output = NodePath.join(temp.path, "files.json");
     const [cmd, args] = resolveVpCommand([
       "test",
       "list",
-      ...manifest.scripts.test.split(" ").slice(3),
+      ...test.split(" ").slice(3),
       "--filesOnly",
       `--json=${output}`,
     ]);
@@ -194,8 +195,10 @@ function runCachedTests(requestFile: string) {
         .digest("hex");
     const hits = (summary?.tasks ?? []).filter((task) => task.result.CacheHit);
     const verify = hits
-      .toSorted((a, b) => rank(a.task_name).localeCompare(rank(b.task_name)))
-      .slice(0, verifyHits);
+      .map((task) => ({ task, rank: rank(task.task_name) }))
+      .sort((a, b) => a.rank.localeCompare(b.rank))
+      .slice(0, verifyHits)
+      .map((entry) => entry.task);
     const verification: Array<{ task: string; exitCode: number; durationMs: number }> = [];
     if (result.status === 0) {
       for (const task of verify) {

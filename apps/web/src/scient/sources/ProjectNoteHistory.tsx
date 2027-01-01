@@ -1,4 +1,4 @@
-import type { ScientSourceDetailResult } from "@t3tools/contracts";
+import type { ScientSourceDetailResult } from "@t3tools/contracts/scientSources";
 import { msg, T, useMessages } from "gt-react";
 
 import type { MessageResolver } from "~/i18n/messages";

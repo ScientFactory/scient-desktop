@@ -1,9 +1,5 @@
-import {
-  EnvironmentId,
-  ThreadId,
-  type DesktopFeedbackBridge,
-  type FeedbackAppDetails,
-} from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { DesktopFeedbackBridge, FeedbackAppDetails } from "@t3tools/contracts/scient/feedback";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -100,16 +96,6 @@ describe("Send feedback to Scient", () => {
     );
   });
 
-  it("omits the installation row when the report has no installation ID", async () => {
-    using _fixture = installBridge();
-    await using _screen = await render(<FeedbackDialogHost />);
-    await act(() => requestFeedback({ source: "sidebar", message: "Test" }));
-    await vi.waitFor(() => expect(button("Send")?.disabled).toBe(false));
-    await press("What's sent");
-    await expect.element(page.getByText("Scient version")).toBeVisible();
-    expect(document.body.textContent).not.toContain("Installation ID");
-  });
-
   it("lists the installation ID only in the report preview, even without a reply email", async () => {
     using fixture = installBridge(true);
     await using _screen = await render(<FeedbackDialogHost />);
@@ -126,6 +112,55 @@ describe("Send feedback to Scient", () => {
     await press("Send");
     expect(fixture.bridge.submit).toHaveBeenCalledWith(
       expect.objectContaining({ includeInstallationId: true, contactEmail: null }),
+    );
+  });
+
+  it.each([true, false])(
+    "discloses and forwards the failed turn only with installation sharing (%s)",
+    async (enabled) => {
+      using fixture = installBridge(enabled);
+      await using _screen = await render(<FeedbackDialogHost />);
+      await act(async () =>
+        requestFeedback({
+          source: "turn-error",
+          error: { message: "Stopped" },
+          failedRunId: "private-failed-run",
+        }),
+      );
+      await vi.waitFor(() => expect(button("Send")?.disabled).toBe(false));
+      await press("What's sent");
+      expect(document.body.textContent?.includes("reference to this failed turn")).toBe(enabled);
+      expect(document.body.textContent).not.toContain("private-failed-run");
+      await press("Send");
+      expect(fixture.bridge.submit).toHaveBeenCalledWith(
+        enabled
+          ? expect.objectContaining({ failedRunId: "private-failed-run" })
+          : expect.not.objectContaining({ failedRunId: expect.anything() }),
+      );
+    },
+  );
+
+  it("removing the error also removes the reference from the preview and submission", async () => {
+    using fixture = installBridge(true);
+    await using _screen = await render(<FeedbackDialogHost />);
+    await act(async () =>
+      requestFeedback({
+        source: "turn-error",
+        error: { message: "Stopped" },
+        failedRunId: "private-failed-run",
+        message: "Test report",
+      }),
+    );
+    await vi.waitFor(() => expect(button("Send")?.disabled).toBe(false));
+    await act(async () =>
+      document.querySelector<HTMLButtonElement>('button[aria-label="Remove error"]')!.click(),
+    );
+    await press("What's sent");
+    expect(document.body.textContent).not.toContain("reference to this failed turn");
+    await press("Send");
+    expect(fixture.bridge.submit).toHaveBeenCalledWith(expect.objectContaining({ error: null }));
+    expect(fixture.bridge.submit).not.toHaveBeenCalledWith(
+      expect.objectContaining({ failedRunId: expect.anything() }),
     );
   });
 

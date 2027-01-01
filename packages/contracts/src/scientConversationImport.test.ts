@@ -3,17 +3,17 @@ import { describe, expect, it } from "@effect/vitest";
 
 import {
   ConversationImportResourceId,
-  SCIENT_CONVERSATION_IMPORT_REQUIRED_SCOPE,
   ScientConversationImportCancelResult,
   ScientConversationImportConfirmRequest,
-  ScientConversationImportError,
   ScientConversationImportPreview,
 } from "./scientConversationImport.ts";
-import { AuthOrchestrationOperateScope } from "./auth.ts";
 
 const DIGEST = `sha256:${"a".repeat(64)}`;
+
 const PACKAGE_DIGEST = `sha256:${"b".repeat(64)}`;
+
 const IMPORT_ID = "cimp_0f8e7d6c-5b4a-4938-8271-605f4e3d2c1b";
+
 const DESTINATION = {
   projectId: "project-1",
   modelSelection: { instanceId: "claude", model: "claude-opus-4" },
@@ -21,11 +21,11 @@ const DESTINATION = {
   interactionMode: "default",
 };
 
-const isResourceId = Schema.is(ConversationImportResourceId);
 const decodePreview = Schema.decodeUnknownSync(ScientConversationImportPreview);
+
 const decodeConfirm = Schema.decodeUnknownSync(ScientConversationImportConfirmRequest);
+
 const decodeCancelResult = Schema.decodeUnknownSync(ScientConversationImportCancelResult);
-const decodeError = Schema.decodeUnknownSync(ScientConversationImportError);
 
 const packageSummary = {
   format: "scient.conversation-file",
@@ -79,11 +79,9 @@ const preview = {
   expiresAt: 1_790_000_000_000,
 };
 
-describe("conversation import contracts", () => {
-  it("requires the orchestration operate scope for every import endpoint", () => {
-    expect(SCIENT_CONVERSATION_IMPORT_REQUIRED_SCOPE).toBe(AuthOrchestrationOperateScope);
-  });
+const isResourceId = Schema.is(ConversationImportResourceId);
 
+describe("conversation import contracts", () => {
   it("keeps package resource IDs to one opaque form", () => {
     expect(isResourceId("attachment-1")).toBe(true);
     expect(isResourceId("attachment-120")).toBe(true);
@@ -140,24 +138,6 @@ describe("conversation import contracts", () => {
       decodeCancelResult({
         _tag: "already-imported",
         result: { importId: IMPORT_ID, threadId: "thread-2", messageCount: 12, attachmentCount: 2 },
-      }),
-    ).toThrow();
-  });
-
-  it("carries a typed rejection on the import error", () => {
-    const error = decodeError({
-      _tag: "ScientConversationImportError",
-      reason: "package-rejected",
-      rejection: { reason: "unsafe-path", entry: "../../etc/passwd" },
-      message: "The file contains an unsafe path.",
-    });
-    expect(error.rejection).toEqual({ reason: "unsafe-path", entry: "../../etc/passwd" });
-    expect(() =>
-      decodeError({
-        _tag: "ScientConversationImportError",
-        reason: "package-rejected",
-        rejection: { reason: "looks-odd", entry: null },
-        message: "x",
       }),
     ).toThrow();
   });

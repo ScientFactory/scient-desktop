@@ -1,5 +1,5 @@
 import { render as _fixtureRender, type Screen, act } from "../../../test/render";
-import { EnvironmentId, ThreadId, ThreadSectionId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId, ThreadSectionId } from "@t3tools/contracts/baseSchemas";
 import { type ReactNode, useLayoutEffect } from "react";
 
 import { describe, expect, it, vi } from "vite-plus/test";

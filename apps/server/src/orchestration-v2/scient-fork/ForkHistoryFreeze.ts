@@ -1,4 +1,6 @@
-import type { OrchestrationV2DomainEvent } from "@t3tools/contracts";
+import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
+import type * as Statement from "effect/sql/Statement";
+import { prepareContextHistoryFreeze } from "./ContextHistorySource.ts";
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
 
@@ -6,7 +8,7 @@ import type * as SqlClient from "effect/sql/SqlClient";
  * Freeze the stored version in the same transaction before rewriting referenced history. First
  * rewrite wins; preserve identities so loaded clients and recorded references remain valid.
  */
-export function prepareHistoryFreeze(sql: SqlClient.SqlClient, event: OrchestrationV2DomainEvent) {
+function prepareHistoryFreeze(sql: SqlClient.SqlClient, event: OrchestrationV2DomainEvent) {
   if (event.type !== "turn-item.updated" && event.type !== "message.updated") return;
   const source = event.threadId;
   return sql`
@@ -34,3 +36,20 @@ export const freezeShownHistory = Effect.fn("ForkHistory.freezeShown")(function*
   const freeze = prepareHistoryFreeze(sql, event);
   if (freeze) yield* freeze;
 });
+
+/** The projection uses last_insert_rowid(), so these writes precede the event insert.
+ * Normalization already froze forks. Inherited handoff ranges use their fork's frozen copy. */
+export function prepareHistoryBeforeInsert(
+  sql: SqlClient.SqlClient,
+  event: OrchestrationV2DomainEvent,
+  statements: Statement.Statement<unknown>[],
+  normalized = false,
+) {
+  if (!normalized) {
+    const freeze = prepareHistoryFreeze(sql, event);
+    if (freeze) statements.push(freeze);
+  }
+  if (event.type === "turn-item.updated") {
+    statements.push(...prepareContextHistoryFreeze(sql, event));
+  }
+}

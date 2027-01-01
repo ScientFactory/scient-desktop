@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Aliases are a file in the personal library.
+// oxlint-disable effecttsgo/node-builtin-import -- Aliases are a file in the personal library.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 

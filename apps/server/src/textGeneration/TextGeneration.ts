@@ -5,18 +5,24 @@ import {
   OMP_DEFAULT_TEXT_GENERATION_MODEL,
   PI_DEFAULT_TEXT_GENERATION_MODEL,
   SCIENT_DEFAULT_TEXT_GENERATION_MODEL,
-  TextGenerationError,
-  isProviderAvailable,
-  isProviderTextGenerationCapable,
-  resolveProjectProviderInstanceEnabled,
-} from "@t3tools/contracts";
-import { resolveAutomaticModel } from "@t3tools/shared/model";
+} from "@t3tools/contracts/model";
+import { TextGenerationError } from "@t3tools/contracts/git";
+import { isProviderAvailable, isProviderTextGenerationCapable } from "@t3tools/contracts/server";
+import { resolveProjectProviderInstanceEnabled } from "@t3tools/contracts/settings";
+import { resolveAutomaticModel, resolveInstanceAutomaticModel } from "@t3tools/shared/model";
+import { publishProviderSnapshot } from "../provider/publishProviderSnapshot.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as Option from "effect/Option";
+import * as ModelManifest from "../provider/ModelManifest.ts";
 import * as DateTime from "effect/DateTime";
 import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
 import { fallbackTextGenerationModelSelection } from "@t3tools/shared/serverSettings";
 import * as ServerSettings from "../serverSettings.ts";
 
-import type { ModelSelection, ProjectId } from "@t3tools/contracts";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import type { ServerSettings as ServerSettingsData } from "@t3tools/contracts/settings";
 
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
@@ -30,6 +36,7 @@ import * as SourceControlProviderRegistry from "../sourceControl/SourceControlPr
 import * as ThreadTitleLinks from "./ThreadTitleLinks.ts";
 import * as TextGenerators from "./TextGenerators.ts";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
+import * as Deferred from "effect/Deferred";
 
 export type {
   BranchNameGenerationInput,
@@ -59,10 +66,23 @@ type TextGenerationOp =
   | "generatePodcastText"
   | "generateTranscriptionPostProcessing";
 
+// SCIENT-FORK: what the model picker reads; settings are absent when they can't be read.
+interface PickerView {
+  /**
+   * The catalog the registry publishes once it takes in this snapshot: merged with what it
+   * published before, as its refresh does, then published. A refresh still pending publication
+   * resolves as it will once published.
+   */
+  readonly publish: (snapshot: ServerProvider) => ServerProvider;
+  readonly settings: Pick<ServerSettingsData, "providerModelPreferences" | "favorites"> | undefined;
+}
+
 const resolveGeneration = Effect.fn("TextGeneration.resolveGeneration")(function* (
   registry: ProviderInstanceRegistry.ProviderInstanceRegistry["Service"],
   operation: TextGenerationOp,
   selection: ModelSelection,
+  // SCIENT-FORK: the picker's view, so automatic generation matches what Settings shows.
+  picker: Effect.Effect<PickerView>,
 ): Effect.fn.Return<
   { textGeneration: ProviderInstance["textGeneration"]; modelSelection: ModelSelection },
   TextGenerationError
@@ -90,6 +110,23 @@ const resolveGeneration = Effect.fn("TextGeneration.resolveGeneration")(function
     const decoded = splitAgentModelSlug(model.slug);
     return decoded && encodeAgentModelSlug(decoded.provider, decoded.modelId) === model.slug;
   });
+  // SCIENT-FORK:START — dispatch the model Settings shows when it is one of these; otherwise
+  // (Pi's synthetic default row, or nothing shown) choose from the catalog as before.
+  const view = yield* picker;
+  const shown = resolveInstanceAutomaticModel({
+    driver: instance.driverKind,
+    models: view.publish(snapshot).models,
+    preferences: view.settings?.providerModelPreferences?.[instanceId],
+    favoriteSlugs: (view.settings?.favorites ?? []).flatMap((favorite) =>
+      favorite.provider === instanceId ? [favorite.model] : [],
+    ),
+    accepts: (model) => model.supportsTextGeneration !== false,
+  });
+  const automaticModel =
+    shown !== undefined && models.some((model) => model.slug === shown)
+      ? shown
+      : resolveAutomaticModel(instance.driverKind, models, {});
+  // SCIENT-FORK:END
   const model =
     models.length > 0 &&
     instance.enabled &&
@@ -101,7 +138,7 @@ const resolveGeneration = Effect.fn("TextGeneration.resolveGeneration")(function
     !snapshot.probePending &&
     snapshot.availability !== "unavailable" &&
     snapshot.supportsTextGeneration !== false
-      ? resolveAutomaticModel(instance.driverKind, models)
+      ? automaticModel // SCIENT-FORK
       : undefined;
   if (!model) {
     return yield* new TextGenerationError({
@@ -122,6 +159,33 @@ export const make = Effect.gen(function* () {
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const installationGate = yield* ProviderInstallationGate.ProviderInstallationGate;
   const textGenerators = yield* TextGenerators.TextGenerators;
+  // SCIENT-FORK:START — the registry's catalogs when the server has one, and the manifest's
+  // curated lists or the bundled ones.
+  const manifest = yield* Effect.serviceOption(ModelManifest.ModelManifest);
+  const providerRegistry = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
+  const pickerView: Effect.Effect<PickerView> = Effect.gen(function* () {
+    const currentManifest = Option.isSome(manifest)
+      ? yield* manifest.value.current
+      : ModelManifest.BUNDLED_MODEL_MANIFEST;
+    const providers = Option.isSome(providerRegistry)
+      ? yield* providerRegistry.value.getProviders
+      : [];
+    const settings = Option.getOrUndefined(yield* Effect.option(serverSettings.getSettings));
+    const publish = (provider: ServerProvider) =>
+      publishProviderSnapshot(provider, currentManifest);
+    return {
+      publish: (snapshot) =>
+        publish(
+          ProviderRegistry.mergeProviderSnapshot(
+            providers.find((provider) => provider.instanceId === snapshot.instanceId),
+            snapshot,
+            publish,
+          ),
+        ),
+      settings,
+    };
+  });
+  // SCIENT-FORK:END
   const generate = Effect.fn("TextGeneration.generate")(function* <A>(
     operation: TextGenerationOp,
     selection: ModelSelection,
@@ -226,7 +290,7 @@ export const make = Effect.gen(function* () {
     return yield* installationGate.execute(
       selection.instanceId,
       // SCIENT-FORK: resolve Pi/OMP/Scient automatic text-generation models after the fallback.
-      resolveGeneration(registry, operation, selection).pipe(
+      resolveGeneration(registry, operation, selection, pickerView).pipe(
         Effect.flatMap(({ textGeneration, modelSelection }) =>
           invoke(textGeneration, modelSelection),
         ),
@@ -266,13 +330,26 @@ export const make = Effect.gen(function* () {
         (service, modelSelection) => service.generatePrContent({ ...input, modelSelection }),
       );
     }),
-    generateBranchName: Effect.fn("TextGeneration.generateBranchName")(function (input) {
-      return generate(
+    generateBranchName: Effect.fn("TextGeneration.generateBranchName")(function* (input) {
+      // The provider starts its own limit only once the installation gate lets the call in, so the
+      // wait for a provider update needs one too.
+      const admitted = yield* Deferred.make<void>();
+      const admissionTimeout = Deferred.await(admitted).pipe(
+        TextGenerationOperations.timeoutResponse({
+          operation: "generateBranchName",
+          responseTimeout: input.responseTimeout,
+        }),
+        Effect.andThen(Effect.never),
+      );
+      return yield* generate(
         "generateBranchName",
         input.modelSelection,
         input.projectId,
-        (service, modelSelection) => service.generateBranchName({ ...input, modelSelection }),
-      );
+        (service, modelSelection) =>
+          Deferred.succeed(admitted, undefined).pipe(
+            Effect.andThen(service.generateBranchName({ ...input, modelSelection })),
+          ),
+      ).pipe(Effect.raceFirst(admissionTimeout));
     }),
     generateReviewGuide: Effect.fn("TextGeneration.generateReviewGuide")(function (input) {
       return generate(

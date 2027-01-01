@@ -1,23 +1,26 @@
-// @effect-diagnostics nodeBuiltinImport:off -- SHA-256 fingerprint of the reviewed conversation settings.
 import { fastOption, replyOptions } from "./talkSpeed.ts";
-import * as NodeCrypto from "node:crypto";
 import {
   WhatsAppError,
   type WhatsAppToolError,
+  type WhatsAppTalkCommand,
+} from "@t3tools/contracts/scient/whatsapp";
+import {
   CommandId,
   MessageId,
   ProjectId,
   RunId,
+  RuntimeRequestId,
   ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import {
   isListedThreadLineage,
-  isRuntimeModeAbove,
-  type ChatAttachment,
   type OrchestrationV2ThreadShell,
-  type WhatsAppTalkCommand,
   type OrchestrationV2ExecutionNode,
   type OrchestrationV2Run,
   type OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { isRuntimeModeAbove } from "@t3tools/contracts/providerPolicy";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import { ServerSettingsService } from "../../serverSettings.ts";
@@ -28,6 +31,11 @@ import { ThreadManagementService } from "../../orchestration-v2/ThreadManagement
 import { providerRuntimeMode } from "../../orchestration-v2/RuntimePolicy.ts";
 import { ThreadLaunchService } from "../../orchestration-v2/ThreadLaunchService.ts";
 import { makeTalkAttachments, type TalkAttachments } from "./talkAttachments.ts";
+import type { TalkRequest, TalkRequestAnswer } from "./talkRequests.ts";
+
+/** A request someone else made. Kept in its message's id, so schedules and hand-offs carry it. */
+export const guestKey = (key: string) => key.replace(/^wa-/u, "wa-guest-");
+const isGuestKey = (id: string) => /(?:^|:)wa-guest-/u.test(id);
 
 export const Destination = Schema.Struct({
   threadId: ThreadId,
@@ -35,33 +43,16 @@ export const Destination = Schema.Struct({
   provider: Schema.String,
   permissions: Schema.String,
   worktree: Schema.NullOr(Schema.String),
-  tools: Schema.optionalKey(Schema.String),
 });
+/** A thread as it is now. Read anew for every step, so a chat follows its thread's settings. */
 export type Destination = typeof Destination.Type;
-const toolsFor = (thread: OrchestrationV2ThreadShell) =>
-  thread.toolOverrides
-    ? NodeCrypto.createHash("sha256").update(JSON.stringify(thread.toolOverrides)).digest("hex")
-    : undefined;
 export const destination = (thread: OrchestrationV2ThreadShell): Destination => ({
   threadId: thread.id,
   projectId: thread.projectId,
   provider: thread.providerInstanceId,
   permissions: thread.runtimeMode,
   worktree: thread.worktreePath,
-  ...(thread.toolOverrides ? { tools: toolsFor(thread)! } : {}),
 });
-export const reviewOf = (thread: OrchestrationV2ThreadShell) =>
-  NodeCrypto.createHash("sha256")
-    .update(JSON.stringify([destination(thread), thread.title, thread.modelSelection?.model]))
-    .digest("hex");
-export const matches = (target: Destination, thread: OrchestrationV2ThreadShell) =>
-  target.threadId === thread.id &&
-  target.projectId === thread.projectId &&
-  target.provider === thread.providerInstanceId &&
-  target.permissions === thread.runtimeMode &&
-  target.worktree === thread.worktreePath &&
-  target.tools === toolsFor(thread) &&
-  available(thread);
 
 function available(thread: OrchestrationV2ThreadShell) {
   return (
@@ -161,12 +152,13 @@ export const makeTalkThreadsWith = Effect.fn("WhatsApp.makeTalkThreadsWith")(fun
         providerRuntimeMode("full-access", provider.supportedRuntimeModes) !== "full-access"
       )
         return [];
+      const models = provider.models.filter((m) => !m.unavailableReason);
       const model =
-        provider.models.find(
+        models.find(
           (m) => provider.instanceId === preferred?.instanceId && m.slug === preferred.model,
         ) ??
-        provider.models.find((m) => m.isDefault) ??
-        provider.models.find((m) => !m.isLegacy);
+        models.find((m) => m.isDefault) ??
+        models.find((m) => !m.isLegacy);
       return model
         ? [
             {
@@ -190,7 +182,9 @@ export const makeTalkThreadsWith = Effect.fn("WhatsApp.makeTalkThreadsWith")(fun
               defaultAgent: p.defaultModelSelection.instanceId,
               ...(providers
                 .find((provider) => provider.instanceId === p.defaultModelSelection?.instanceId)
-                ?.models.some((m) => m.slug === p.defaultModelSelection?.model)
+                ?.models.some(
+                  (m) => m.slug === p.defaultModelSelection?.model && !m.unavailableReason,
+                )
                 ? { defaultModel: p.defaultModelSelection.model }
                 : {}),
             }
@@ -217,7 +211,6 @@ export const makeTalkThreadsWith = Effect.fn("WhatsApp.makeTalkThreadsWith")(fun
         ? [
             {
               id: thread.id,
-              review: reviewOf(thread),
               title: thread.title,
               projectId: thread.projectId,
               project: names.get(thread.projectId) ?? "",
@@ -230,13 +223,15 @@ export const makeTalkThreadsWith = Effect.fn("WhatsApp.makeTalkThreadsWith")(fun
   });
   // Bound hydration to one page, including when a project has thousands of threads.
   const search = Effect.fn("WhatsApp.search")(function* (
-    projectId: string,
+    /** One project, or every one of them. */
+    projectId: string | undefined,
     query: string,
     offset: number,
   ) {
     const rows = yield* sql<{ thread_id: ThreadId }>`
       SELECT thread_id FROM orchestration_v2_projection_threads
-      WHERE project_id = ${projectId} AND archived_at IS NULL AND deleted_at IS NULL
+      WHERE ${projectId === undefined ? sql`TRUE` : sql`project_id = ${projectId}`}
+      AND archived_at IS NULL AND deleted_at IS NULL
       AND instr(lower(title),lower(${query.trim()})) > 0
       AND json_extract(payload_json,'$.lineage.relationshipToParent') IS NOT 'subagent'
       AND json_extract(payload_json,'$.lineage.sideChat') IS NOT 1
@@ -251,14 +246,6 @@ export const makeTalkThreadsWith = Effect.fn("WhatsApp.makeTalkThreadsWith")(fun
       more: rows.length > 10,
     };
   });
-
-  const current = (target: Destination) =>
-    threads.getThreadShell(target.threadId).pipe(
-      Effect.filterOrFail(
-        (shell): shell is OrchestrationV2ThreadShell => shell !== null && matches(target, shell),
-        () => new WhatsAppError({ message: "Review the selected conversation in Scient." }),
-      ),
-    );
 
   const select = (id: string) =>
     threads.getThreadShell(ThreadId.make(id)).pipe(
@@ -334,16 +321,19 @@ export const makeTalkThreadsWith = Effect.fn("WhatsApp.makeTalkThreadsWith")(fun
     return shell;
   });
 
+  /** A new thread with the agent, tools and permissions of `like`, in its project or another. */
   const create = Effect.fn("WhatsApp.newThread")(function* (
-    target: Destination,
+    like: ThreadId,
     key: string,
     title: string,
+    projectId?: ProjectId,
   ) {
-    const shell = yield* current(target);
+    const shell = yield* select(like);
+    const sameProject = projectId === undefined || projectId === shell.projectId;
     const { threadId } = yield* launch.launch({
       commandId: CommandId.make(key),
       threadId: ThreadId.make(key),
-      projectId: target.projectId,
+      projectId: projectId ?? shell.projectId,
       modelSelection: shell.modelSelection,
       runtimeMode: shell.runtimeMode,
       interactionMode: shell.interactionMode,
@@ -351,16 +341,12 @@ export const makeTalkThreadsWith = Effect.fn("WhatsApp.makeTalkThreadsWith")(fun
       title: title || "WhatsApp",
       createdBy: "user",
       creationSource: "server",
-      workspaceStrategy: shell.worktreePath
-        ? { type: "existing_worktree", worktreePath: shell.worktreePath }
-        : { type: "root" },
+      workspaceStrategy:
+        sameProject && shell.worktreePath
+          ? { type: "existing_worktree", worktreePath: shell.worktreePath }
+          : { type: "root" },
     });
-    const created = yield* select(threadId);
-    if (!matches({ ...target, threadId }, created))
-      return yield* new WhatsAppError({
-        message: "Check the new conversation’s permissions in Scient.",
-      });
-    return created;
+    return yield* select(threadId);
   });
 
   const send = Effect.fn("WhatsApp.dispatch")(function* (
@@ -422,7 +408,7 @@ export const makeTalkThreadsWith = Effect.fn("WhatsApp.makeTalkThreadsWith")(fun
     const prompt = [text, ...notes].filter(Boolean).join("\n\n").trim();
     if (!prompt && !attachments.length)
       return yield* new WhatsAppError({ message: "Empty WhatsApp message." });
-    yield* current(target);
+    yield* select(target.threadId);
     if (!stillEnabled()) return yield* new WhatsAppError({ message: "Messaging paused." });
     const result = yield* threads.sendToThread({
       projectId: target.projectId,
@@ -452,8 +438,7 @@ export const makeTalkThreadsWith = Effect.fn("WhatsApp.makeTalkThreadsWith")(fun
     key: string,
     expected?: RunId,
   ) {
-    const shell = yield* current(target);
-    const runId = expected ?? shell.activeRunId;
+    const runId = expected ?? (yield* select(target.threadId)).activeRunId;
     if (!runId) return "Nothing is running.";
     const result = yield* threads.interruptThread({
       projectId: target.projectId,
@@ -463,6 +448,27 @@ export const makeTalkThreadsWith = Effect.fn("WhatsApp.makeTalkThreadsWith")(fun
     });
     return result.type === "interrupt_requested" ? "Stop requested." : "Nothing is running.";
   });
+
+  // Stops a background run and any restart of it, whatever its thread's settings are now.
+  // True only once nothing of it can still run: a requested stop is confirmed by a later call.
+  const cancel = (target: Destination, key: string, runId: RunId) =>
+    threads
+      .interruptThread({
+        projectId: target.projectId,
+        threadId: target.threadId,
+        commandId: CommandId.make(key),
+        runId,
+        followRestart: true,
+      })
+      .pipe(
+        Effect.map((result) => result.type === "already_terminal"),
+        Effect.catch((error) =>
+          Effect.succeed(
+            error._tag === "ThreadManagementThreadNotFoundError" ||
+              error._tag === "ThreadManagementRunNotFoundError",
+          ),
+        ),
+      );
 
   const answer = Effect.fn("WhatsApp.answer")(function* (target: Destination, runId: RunId) {
     const result = yield* threads.waitForThread({
@@ -499,10 +505,10 @@ export const makeTalkThreadsWith = Effect.fn("WhatsApp.makeTalkThreadsWith")(fun
       text: answerFor(run, turnItems, nodes) ?? "Finished. Open Scient for details.",
     };
   });
-  // Exclude routing metadata, accumulated notes and third-party quotes.
+  // Exclude routing metadata, accumulated notes, third-party quotes and the earlier conversation.
   const originalText = (text: string) =>
     text.split(
-      /\n\n(?:\[Scient WhatsApp routing · |Quoted WhatsApp content and any associated file)/u,
+      /(?:^|\n\n)(?:\[Scient WhatsApp routing · |Quoted WhatsApp content and any associated file|The conversation in this chat just before the request)/u,
       1,
     )[0];
   const delegationStatus = Effect.fn("WhatsApp.delegationStatus")(function* (
@@ -606,7 +612,75 @@ export const makeTalkThreadsWith = Effect.fn("WhatsApp.makeTalkThreadsWith")(fun
       message: "Choose a finished assistant reply in this conversation.",
     });
   });
+  /** What a thread waits on, while it still does. */
+  const request = Effect.fn("WhatsApp.request")(function* (target: Destination, id: string) {
+    const requestId = RuntimeRequestId.make(id);
+    const { runtimeRequests, turnItems } = yield* threads.getProjectThreadRecords(
+      target,
+      ["runtimeRequests", "turnItems"],
+      { turnItemRequestIds: [requestId] },
+    );
+    const pending = runtimeRequests.some((r) => r.id === requestId && r.status === "pending");
+    return pending
+      ? turnItems.find(
+          (item): item is TalkRequest =>
+            (item.type === "approval_request" || item.type === "user_input_request") &&
+            item.requestId === requestId,
+        )
+      : undefined;
+  });
+  /**
+   * Whether someone other than the owner asked for what a thread is doing now: in WhatsApp, or
+   * through a schedule or the thread that handed the work on.
+   */
+  const forGuest = Effect.fn("WhatsApp.forGuest")(function* (id: ThreadId) {
+    let threadId = id;
+    let runId: RunId | null = null;
+    for (let depth = 0; depth < 10; depth++) {
+      if (!runId) {
+        const shell = yield* threads.getThreadShell(threadId);
+        runId = shell?.activeRunId ?? shell?.latestRunId ?? null;
+      }
+      if (runId) {
+        // A schedule can also join a turn that someone else opened.
+        const asked = yield* sql<{ message: string; origin: string | null }>`
+          SELECT message.message_id AS message, task.origin_message_id AS origin
+          FROM orchestration_v2_projection_messages AS message
+          LEFT JOIN scheduled_tasks AS task
+            ON task.task_id = json_extract(message.payload_json, '$.scheduledTaskId')
+          WHERE message.run_id = ${runId} AND message.role = 'user'`;
+        if (asked.some((row) => isGuestKey(row.message) || isGuestKey(row.origin ?? "")))
+          return true;
+      }
+      const parents: ReadonlyArray<{ thread_id: ThreadId; run_id: RunId | null }> = yield* sql<{
+        thread_id: ThreadId;
+        run_id: RunId | null;
+      }>`
+        SELECT thread_id, run_id FROM orchestration_v2_projection_subagents
+        WHERE child_thread_id = ${threadId} ORDER BY updated_at DESC LIMIT 1`;
+      const parent = parents[0];
+      if (!parent) return false;
+      threadId = parent.thread_id;
+      runId = parent.run_id;
+    }
+    return false;
+  });
+  const respond = (target: Destination, key: string, id: string, answer: TalkRequestAnswer) =>
+    threads
+      .dispatch({
+        type: "runtime-request.respond",
+        threadId: target.threadId,
+        commandId: CommandId.make(key),
+        requestId: RuntimeRequestId.make(id),
+        ...answer,
+        createdBy: "user",
+        creationSource: "server",
+      })
+      .pipe(Effect.asVoid);
   return {
+    request,
+    respond,
+    forGuest,
     workspace,
     delegationStatus,
     memoryRequests,
@@ -617,11 +691,11 @@ export const makeTalkThreadsWith = Effect.fn("WhatsApp.makeTalkThreadsWith")(fun
     assistant,
     list,
     select,
-    current,
     create,
     send,
     sentRun,
     stop,
+    cancel,
     answer,
   };
 });

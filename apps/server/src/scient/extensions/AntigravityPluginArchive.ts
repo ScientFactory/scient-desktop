@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- the archive is hashed as it streams in.
+// oxlint-disable effecttsgo/node-builtin-import -- the archive is hashed as it streams in.
 /**
  * Stages one catalog plugin for `agy plugin install <dir>`: the archive the catalog names is
  * downloaded from gstatic, checked against the catalog's SHA-256 before it is opened, unpacked
@@ -11,7 +11,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { HttpClient } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
 import type * as Yauzl from "yauzl";
 import { openZipArchive } from "../../zipArchive.ts";
 import { getGstatic, isAntigravityGstaticUrl } from "./AntigravityPluginCatalog.ts";

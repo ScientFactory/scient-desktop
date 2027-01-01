@@ -1,4 +1,4 @@
-import type { DesktopOpenedConversationFile } from "@t3tools/contracts";
+import type { DesktopOpenedConversationFile } from "@t3tools/contracts/scientConversationImport";
 import { create } from "zustand";
 
 export type ConversationImportSource =

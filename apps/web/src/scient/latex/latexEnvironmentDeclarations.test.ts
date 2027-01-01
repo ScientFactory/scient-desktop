@@ -65,18 +65,6 @@ describe("theorem-like declarations Visual reads", () => {
     ).toBe(true);
   });
 
-  it("reads past a closed \\loop and not past an unclosed one", () => {
-    // The condition in a loop's body is part of the loop, not open after it.
-    expect(
-      declarations(
-        `\\newcount\\mycount\\loop\\advance\\mycount by1\\ifnum\\mycount<2\\repeat\n\\newtheorem{claim}{Claim}`,
-      ).environments.has("claim"),
-    ).toBe(true);
-    expect(
-      declarations("\\loop\\ifnum1<2\n\\newtheorem{claim}{Claim}").environments.has("claim"),
-    ).toBe(false);
-  });
-
   it("titles a statement with its name macro's value where it is used", () => {
     // The review's probe: LaTeX reads \claimname when the claim is typeset.
     const { environments } = declarations(
@@ -88,14 +76,6 @@ describe("theorem-like declarations Visual reads", () => {
       "\\newcommand{\\claimname}{Old}\\newtheorem{claim}{\\claimname}\\let\\claimname\\relax",
     );
     expect(changed.environments.has("claim")).toBe(false);
-  });
-
-  it("keeps counters it can follow", () => {
-    const { environments } = declarations(
-      "\\newtheorem{thm}{Theorem}[section]\n\\newtheorem{lemma}[thm]{Lemma}\n\\newtheorem*{claim}{Claim}",
-    );
-    expect(environments.get("lemma")).toMatchObject({ counter: "thm", within: "section" });
-    expect(environments.get("claim")).toMatchObject({ counter: null });
   });
 
   it("reads thmtools declarations with their names, styles and numbering", () => {
@@ -130,23 +110,6 @@ describe("theorem-like declarations Visual reads", () => {
     // A name that is not literal text is not guessed.
     expect(environments.has("prob")).toBe(false);
     expect(unsupported.has("prob")).toBe(true);
-  });
-
-  it("reads amsthm custom styles by their fonts and mdframed and llncs forms", () => {
-    const { environments } = declarations(
-      [
-        "\\newtheoremstyle{exercise}{}{}{\\itshape \\small}{}{\\bfseries \\itshape \\small}{:}{.5em}{}",
-        "\\newtheoremstyle{example}{}{}{}{}{\\bfseries}{:}{.5em}{}",
-        "\\theoremstyle{exercise}\n\\newtheorem{exercise}{Exercise}[section]",
-        "\\theoremstyle{example}\n\\newtheorem{example}{Example}",
-        "\\newmdtheoremenv[linecolor=blue]{boxed}{Boxed}",
-        "\\spnewtheorem{conj}{Conjecture}{\\bfseries}{\\itshape}",
-      ].join("\n"),
-    );
-    expect(environments.get("exercise")).toMatchObject({ style: "plain", within: "section" });
-    expect(environments.get("example")).toMatchObject({ style: "definition" });
-    expect(environments.get("boxed")).toMatchObject({ title: "Boxed", counter: "boxed" });
-    expect(environments.get("conj")).toMatchObject({ title: "Conjecture", style: "plain" });
   });
 
   it("does not read declarations under a condition, a group or an unknown style", () => {

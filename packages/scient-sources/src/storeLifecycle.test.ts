@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Lifecycle tests exercise the real project filesystem boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- Lifecycle tests exercise the real project filesystem boundary.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";

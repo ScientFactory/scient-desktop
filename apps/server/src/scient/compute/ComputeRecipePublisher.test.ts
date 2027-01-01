@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- isolated publisher with no network or repository writes.
+// oxlint-disable effecttsgo/node-builtin-import -- isolated publisher with no network or repository writes.
 import * as NodeChildProcess from "node:child_process";
 import * as NodePath from "node:path";
 import * as NodeProcess from "node:process";

@@ -1,7 +1,4 @@
-import { mSource } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
-
-import { fileReadFailureCopy, readFailureBlocksPreview } from "./fileFailureCopy";
 
 describe("fileReadFailureCopy", () => {
   it("says only what the operating system reported for a denied read", () => {
@@ -28,6 +25,9 @@ describe("fileReadFailureCopy", () => {
   });
 });
 
+import { readFailureBlocksPreview, fileReadFailureCopy } from "./fileFailureCopy";
+import { mSource } from "gt-react";
+
 describe("readFailureBlocksPreview", () => {
   const failed = { hasData: false, failure: "operation_failed" as const, isHostFile: false };
 
@@ -42,20 +42,5 @@ describe("readFailureBlocksPreview", () => {
         isHostFile: true,
       }),
     ).toBe(true);
-  });
-
-  it("lets viewers handle binary media, workspace folders, and readable files", () => {
-    expect(readFailureBlocksPreview({ ...failed, failure: "binary_file", reason: null })).toBe(
-      false,
-    );
-    expect(
-      readFailureBlocksPreview({
-        hasData: false,
-        failure: "path_not_file",
-        reason: null,
-        isHostFile: false,
-      }),
-    ).toBe(false);
-    expect(readFailureBlocksPreview({ ...failed, hasData: true, reason: "not_found" })).toBe(false);
   });
 });

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The annotation store is Scient's filesystem boundary for .scient/annotations and the library's annotations, beside the Sources store.
+// oxlint-disable effecttsgo/node-builtin-import -- The annotation store is Scient's filesystem boundary for .scient/annotations and the library's annotations, beside the Sources store.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
@@ -26,7 +26,7 @@ import {
   type ScientAnnotationMutationResult,
   type ScientPdfAnnotation as ScientPdfAnnotationType,
   type ScientUnplacedAnnotation as ScientUnplacedAnnotationType,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientAnnotations";
 import * as Schema from "effect/Schema";
 
 const MAX_ANNOTATIONS_PER_PDF = 5_000;

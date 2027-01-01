@@ -11,12 +11,16 @@ import {
   SquareMousePointerIcon,
 } from "lucide-react";
 import type { ReactElement } from "react";
+import type { WorkEntryIconName } from "@t3tools/client-runtime/work-log/entry-icon";
 
 import { ScientTraceSymbol } from "./ScientTraceSymbol";
 import { SquareTerminalLowered, type TraceIconOverride } from "./traceIcons";
 
 /** Icon names only Scient draws: the per-action overrides and Scient's mark. */
 export type ScientTraceIconName = TraceIconOverride | "scient";
+
+/** Every name a trace row can draw: the shared work-log names and Scient's own. */
+export type ScientWorkEntryIconName = WorkEntryIconName | ScientTraceIconName;
 
 type TraceIconRenderer = (className: string) => ReactElement;
 

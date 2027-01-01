@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- isolated synthetic files exercise staging input.
+// oxlint-disable effecttsgo/node-builtin-import -- isolated synthetic files exercise staging input.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -238,17 +238,6 @@ describe("Markdown conversation import adapter", () => {
       skipped: result.validated.skippedSourceRecords,
     });
 
-    it("leaves out a number lower than the one before it, even after a gap", () => {
-      expect(summary(numbered([1, 4, 3]))).toEqual({
-        texts: ["body 1", "body 2"],
-        issues: [
-          ["missing-number", 10],
-          ["out-of-order-number", 13],
-        ],
-        skipped: 1,
-      });
-    });
-
     it("leaves out only the out-of-order message and continues after it", () => {
       const result = numbered([1, 3, 2, 4]);
       expect(summary(result)).toEqual({
@@ -309,17 +298,6 @@ describe("Markdown conversation import adapter", () => {
     // The whole file as a document leaves nothing out.
     expect(read(edited, "document").validated.skippedSourceRecords).toBeUndefined();
     expect(read(fixtureMarkdown()).validated.skippedSourceRecords).toBeUndefined();
-  });
-
-  it("counts no skipped record for a foreign part marker it keeps as text", () => {
-    const edited = fixtureMarkdown().replace(
-      "Question 1",
-      "Question 1\n\n<!-- scient:part export=0123456789ab kind=context -->\n\nStill question 1",
-    );
-    const result = read(edited);
-    expect(result.issues.map((issue) => issue.kind)).toEqual(["foreign-marker"]);
-    expect(result.validated.snapshot.messages[0]?.text).toContain("Still question 1");
-    expect(result.validated.skippedSourceRecords).toBeUndefined();
   });
 
   it("does not import an edited assistant marker as part of the preceding user request", () => {

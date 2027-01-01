@@ -1,9 +1,9 @@
-import type { AgentFeedbackMode } from "@t3tools/contracts";
+import type { AgentFeedbackMode } from "@t3tools/contracts/settings";
 
 import type { ProviderAdapterRuntimePolicy } from "./ProviderAdapter.ts";
 
-/** None while agent feedback is off, so users who never opt in pay no context for it. */
-const AGENT_FEEDBACK_INSTRUCTIONS = {
+/** Omit feedback instructions when the tool is disabled. */
+export const AGENT_FEEDBACK_INSTRUCTIONS = {
   off: "",
   "on-request": "Use `t3_feedback` only when the user asks you to send T3 feedback.",
   auto: "`t3_feedback` reports are wanted and cheap. Send one, then continue, when a T3 tool or `t3` command fails or gives a wrong result, the user corrects how you use T3 Code, or a T3 capability you looked for is missing. Once per problem; also when the user asks. Only about T3 Code, never the user's code or other tools.",
@@ -12,8 +12,12 @@ const AGENT_FEEDBACK_INSTRUCTIONS = {
 // SCIENT-FORK:START — prefer integrated PR tools without blocking alternatives.
 /** Session-invariant; harnesses with a native system-prompt append can carry it once per session. */
 export const PULL_REQUEST_LINKING_INSTRUCTIONS = `<pull_request_linking>
-Link each PR you create, take over, or push to: link_pull_request, or link_pull_requests for several, full URL, every stack layer, as your next call. Host tools don't link for you. If linking fails, say so. Skip PRs you only read or review and PRs named only as background. Call watch_pull_request when asked to monitor or babysit, or when work you were asked to do, such as a merge, still waits on checks or reviews, even after an earlier unwatch. Finish any needed branch update and push first, then watch and end your turn. Otherwise act now or hand back. Delegated children never watch, even if the brief says babysit. After PR work, a child's last line is: PR <full URL>, head <SHA>, checks and reviews <state>. Links and watches persist across pushes. For PR waits including CI, use watch_pull_request last unless already watching. No sleep, polling, gh watchers, Monitor or ScheduleWakeup. When monitoring ends, unwatch_pull_request. Prefer Scient PR/CI tools, others if better. pull_request_create links for you.
-If available, call link_issue for each issue you take on or file, even via CLI; skip issues you only read.
+If asked for no PR links, never link. unlink_pull_request each PR you open, even via CLI. Watch only if asked.
+Else link PRs immediately on creation, takeover or push via link_pull_request or link_pull_requests, full URLs, all layers. pull_request_create auto-links. Report errors. Skip review-only and background PRs. Prefer Scient PR/CI tools. To keep this thread open, pass settleThread:false on pull_request_merge or scient_thread_organize unsettle before a CLI merge.
+Asked to monitor or awaiting checks or reviews? Update and push first, then watch_pull_request last unless watching, even after unwatch. Else act or hand back. Links and watches persist. End via unwatch_pull_request.
+For standalone Actions, watch_workflow_run per URL through approvals. Stop via unwatch_workflow_run.
+End turn after watch. No sleep, polling, gh watchers, Monitor or ScheduleWakeup. Children never watch, even if asked. Child PR work ends: PR <full URL>, head <SHA>, checks and reviews <state>.
+If available, link_issue issues you take on or file, even via CLI. Skip ones you only read.
 </pull_request_linking>`;
 // SCIENT-FORK:END
 
@@ -32,7 +36,7 @@ export interface RuntimeInstructionsInput {
 }
 // SCIENT-FORK:END
 
-/** Omit model and effort when the harness manages them dynamically. */
+/** Omit model and effort when the harness can change them without resending this text. */
 // SCIENT-FORK:START — the shared formatter takes the exported input type.
 export function buildRuntimeInstructions(runtime: RuntimeInstructionsInput): string {
   const productName = toSingleLine(runtime.productName ?? "T3 Code");
@@ -43,8 +47,8 @@ export function buildRuntimeInstructions(runtime: RuntimeInstructionsInput): str
   const effort = toSingleLine(runtime.reasoningEffort ?? "");
   const modelLabel =
     modelName && modelName !== model ? `${modelName} (model slug: ${model})` : model;
-  const modelInfo = model && model !== "auto" && model !== "default" ? `, as ${modelLabel}` : "";
-  const effortInfo = effort ? ` with ${effort} reasoning effort` : "";
+  const modelInfo = model && !isUnnamedSetting(model) ? `, as ${modelLabel}` : "";
+  const effortInfo = effort && !isUnnamedSetting(effort) ? ` with ${effort} reasoning effort` : "";
   // SCIENT-FORK:START — host product name.
   const runtimeInfo = `<runtime_info>In case you're asked: you are running in ${productName} through the ${harness} harness${modelInfo}${effortInfo}. No need to mention this otherwise. You can embed images, video, and audio using Markdown image syntax with absolute file paths. Link every other file you cite or produce by its absolute path, as in [http.ts:42](/abs/path/http.ts:42), so the user can open it in ${productName}'s files viewer.</runtime_info>`;
   // SCIENT-FORK:END
@@ -58,6 +62,8 @@ export function buildRuntimeInstructions(runtime: RuntimeInstructionsInput): str
       : `${runtimeInfo}\n\n${PULL_REQUEST_LINKING_INSTRUCTIONS}`;
   return [linked + feedback, ...(workspace === "" ? [] : [workspace])].join("\n\n");
 }
+
+const isUnnamedSetting = (value: string) => /^(auto|default)$/i.test(value);
 
 function toSingleLine(value: string): string {
   return value.replaceAll(/\s+/g, " ").trim();

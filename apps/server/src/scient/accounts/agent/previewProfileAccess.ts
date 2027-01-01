@@ -6,16 +6,19 @@ import { AgentInvocationContext } from "../../operations/AgentInvocationContext.
 import { accountSessionScope } from "./scope.ts";
 import {
   AccountsError,
-  type BrowserProfileId,
-  PreviewAutomationOperation,
-  DEFAULT_BROWSER_PROFILE_ID,
   defaultBrowserProfileRecord,
   verificationCheckboxEnabled,
-  type PreviewTabId,
+} from "@t3tools/contracts/scient/accounts";
+import {
+  type BrowserProfileId,
+  DEFAULT_BROWSER_PROFILE_ID,
+} from "@t3tools/contracts/browserProfile";
+import {
+  PreviewAutomationOperation,
   type PreviewAutomationOpenInput,
   type PreviewAutomationStatus,
-  type PreviewSessionSnapshot,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/previewAutomation";
+import type { PreviewTabId, PreviewSessionSnapshot } from "@t3tools/contracts/preview";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { pickBrowserProfile, profileRows } from "@t3tools/shared/scientBrowserProfileChoice";
@@ -28,7 +31,7 @@ import {
   type SessionAccounts,
 } from "../AccountsService.ts";
 
-const profileIds = (status: PreviewAutomationStatus) => [
+export const profileIds = (status: PreviewAutomationStatus) => [
   ...new Set([
     ...(status.profiles?.map((profile) => profile.id) ?? []),
     ...(status.tabs?.flatMap((tab) => (tab.profileId ? [tab.profileId] : [])) ?? []),
@@ -80,6 +83,7 @@ const privateTabs = Effect.fn("AccountsAgent.privateTabs")(function* (
   tabIds: ReadonlyArray<string | null | undefined>,
 ) {
   const accounts = yield* AccountsService;
+  const { privateSignIns } = yield* accounts.signInAttempts;
   const signingIn = new Set<string>((yield* accounts.attempts).map((attempt) => attempt.tabId));
   // Asked now, whatever the tab's navigation said before, of the asked tabs only.
   const asked = new Set(tabIds);
@@ -90,7 +94,9 @@ const privateTabs = Effect.fn("AccountsAgent.privateTabs")(function* (
   marked.forEach((tabId, index) => held[index] && signingIn.add(tabId));
   const { accounts: rows } = yield* accounts.snapshot;
   return (tab: { readonly tabId: string; readonly url?: string | null | undefined }) =>
-    signingIn.has(tab.tabId) || (typeof tab.url === "string" && onUniversitySignIn(rows, tab.url));
+    privateSignIns.holdsDetails(tab.tabId) ||
+    signingIn.has(tab.tabId) ||
+    (typeof tab.url === "string" && onUniversitySignIn(rows, tab.url));
 });
 
 const signingInHere = () =>
@@ -137,9 +143,24 @@ export const authorizePreviewTab = Effect.fn("AccountsAgent.authorizePreviewTab"
   const accounts = yield* AccountsService;
   const session = yield* accounts.forSession(scope, profileIds(status));
   const tab = status.tabs?.find((item) => item.tabId === (tabId ?? status.tabId));
+  // A tab that isn't there says nothing about access. The browser answers for one with no tab at
+  // all; only an older one names a tab without listing it.
+  if (!tab && (status.tabs || status.tabId === null))
+    return yield* new AccountsError({
+      reason: "not-found",
+      message: tabId
+        ? `Browser tab ${tabId} is not open in this conversation. The user may have opened the page again in a new one. Call preview_status for the open tabs.`
+        : "No browser tab is in use here. Pass a tabId that preview_status lists, or call preview_open.",
+    });
   if (!tab || !profileVisible(session)(tab.profileId)) return yield* profileUnavailable();
   // What the user types while signing in is theirs: no agent reads or drives that tab, the one
   // that started the sign-in included, and a university's own sign-in pages stay closed after.
+  if ((yield* accounts.signInAttempts).privateSignIns.holdsDetails(tab.tabId))
+    return yield* new AccountsError({
+      reason: "denied",
+      message:
+        "This tab was handed to the user to fill personal details. Leave it to them to finish.",
+    });
   if ((yield* privateTabs([tab.tabId]))(tab)) return yield* signingInHere();
   // Autofill fills every tab for the user; a tab holding a sign-in this agent may not use stays
   // closed to it while it shows that site (a page may change its address without clearing the
@@ -340,7 +361,7 @@ export const withPreviewAccounts = Effect.fn("AccountsAgent.withPreviewAccounts"
 
 export const recordProfileUse = Effect.fn("AccountsAgent.recordProfileUse")(function* <A, E, R>(
   scope: AccountSessionScope,
-  profileId: import("@t3tools/contracts").BrowserProfileId,
+  profileId: import("@t3tools/contracts/browserProfile").BrowserProfileId,
   operation: Effect.Effect<A, E, R>,
 ) {
   const accounts = yield* AccountsService;

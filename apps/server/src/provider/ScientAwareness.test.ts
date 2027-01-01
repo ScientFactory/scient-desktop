@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
+import { CLAUDE_SCIENT_TOOL_PROJECTION } from "./ScientToolProjection.ts";
 import { toMcpCapabilities } from "../mcp/McpInvocationContext.ts";
 import { BUILT_IN_DRIVERS } from "./builtInDrivers.ts";
 import { buildScientAwareness, SCIENT_CORE_AWARENESS } from "./ScientAwareness.ts";
@@ -16,6 +17,7 @@ const SCIENT_AWARENESS_DELIVERY = {
   cursor: "first-prompt",
   droid: "system-prompt-append",
   fx: "first-prompt",
+  githubCopilot: "session-system-append",
   kiro: "first-prompt",
   // Muse has no system seam: the first turn carries it, and a changed one again.
   muse: "first-turn-and-on-change",
@@ -46,12 +48,32 @@ describe("Scient awareness", () => {
     expect(blocksFor(capabilities)[0]).toBe(SCIENT_CORE_AWARENESS);
   });
 
-  it("includes both browser destinations in preview and keeps the fallback rules", () => {
-    const browser = blocksFor(["preview"]).join("\n");
-    expect(browser).toContain("Scient by default or shared Chrome");
-    expect(browser).toContain("Leave preview only if");
-    expect(browser).toContain("two preview calls fail on one step");
-    expect(blocksFor([]).join("\n")).not.toContain("shared Chrome");
+  it("routes user-requested file opening through the provider's actual project tool", () => {
+    expect(buildScientAwareness(new Set())).not.toContain("scient_file_open");
+    const prompt = buildScientAwareness(
+      new Set(["documents:build"]),
+      CLAUDE_SCIENT_TOOL_PROJECTION,
+    );
+    expect(prompt).toContain("mcp__scient__scient_file_open");
+    expect(prompt).toContain("ToolSearch");
+    expect(prompt).toContain("external app or OS open command only if explicitly requested");
+  });
+
+  it("names the live Word tools as exposed by the provider", () => {
+    const grants = toMcpCapabilities(new Set(["documents:build"]));
+    for (const name of [
+      "scient_word_context",
+      "scient_word_view",
+      "scient_word_read",
+      "scient_word_edit",
+      "scient_word_undo",
+    ]) {
+      expect(buildScientAwareness(grants)).toContain("`" + name + "`");
+      expect(buildScientAwareness(grants, CLAUDE_SCIENT_TOOL_PROJECTION)).toContain(
+        "mcp__scient__" + name,
+      );
+      expect(buildScientAwareness(new Set())).not.toContain(name);
+    }
   });
 
   it("requires an explicit delivery decision for every built-in provider", () => {

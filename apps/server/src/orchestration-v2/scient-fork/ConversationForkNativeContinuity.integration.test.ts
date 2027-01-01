@@ -5,13 +5,12 @@ import {
   EventId,
   MessageId,
   ProjectId,
-  ProviderInstanceId,
-  ProviderDriverKind,
   ThreadId,
   RunId,
   RuntimeRequestId,
   TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId, ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -47,7 +46,7 @@ import {
   THREAD_FORK_NATIVE_TARGET_PROMPT,
 } from "../../../testkit/fixtures/shared.ts";
 import { CheckpointStore } from "../../checkpointing/CheckpointStore.ts";
-import { makeProviderReplayGate } from "@t3tools/provider-testing/replayGate";
+import { withTurnStartLease } from "../../workspace/workspaceLease.ts";
 import { layerFromPath as makeSqlitePersistenceLive } from "../../persistence/Sqlite.ts";
 import { forkConversation } from "../../../testkit/ConversationForkCommand.ts";
 import {
@@ -786,8 +785,7 @@ it.live(
           },
           { type: "emit_inbound", label: "thread/revert/fork-baseline", frame: revertedFrame },
         );
-        const gate = makeProviderReplayGate([]);
-        yield* Effect.addFinalizer(() => Effect.sync(() => gate.releaseAll()));
+        let checkoutReleased = false;
         // SCIENT-FORK: the imported recording predates upstream's thread setup requests.
         const driverTranscript = {
           ...transcript,
@@ -795,7 +793,15 @@ it.live(
         };
         const driver = yield* CodexReplay.makeReplayDriver(driverTranscript, {
           beforeEmitInbound: (entry) =>
-            Effect.promise((signal) => gate.beforeEmit(entry.label, signal)),
+            // Make the copy wait for another turn to acquire the same checkout.
+            entry.label === "thread/fork"
+              ? withTurnStartLease(
+                  cwd,
+                  Effect.sync(() => {
+                    checkoutReleased = true;
+                  }),
+                ).pipe(Effect.timeoutOption("9 seconds"), Effect.asVoid)
+              : Effect.void,
         });
         const layer = makeOrchestratorV2ReplayLayerWithRegistry(
           { name, runtimePolicyOverride: { cwd } },
@@ -976,14 +982,11 @@ it.live(
             (yield* store.getThreadProjection(sourceId)).visibleTurnItems,
             source.visibleTurnItems,
           );
+          assert.isTrue(checkoutReleased);
           const replayState = yield* Ref.get(driver.state);
           assert.isNull(replayState.failure);
           assert.equal(replayState.cursor, driverTranscript.entries.length);
-        }).pipe(
-          Effect.ensuring(Effect.sync(() => gate.releaseAll())),
-          Effect.scoped,
-          Effect.provide(layer),
-        );
+        }).pipe(Effect.scoped, Effect.provide(layer));
       }),
     ).pipe(Effect.provide(NodeServices.layer)),
 );

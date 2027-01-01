@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalDate:off -- Synchronous lock reclamation uses filesystem wall-clock mtime and atomic Node operations.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-date -- Synchronous lock reclamation uses filesystem wall-clock mtime and atomic Node operations.
 import * as NodeFS from "node:fs";
 import * as NodeCrypto from "node:crypto";
 import * as NodePath from "node:path";

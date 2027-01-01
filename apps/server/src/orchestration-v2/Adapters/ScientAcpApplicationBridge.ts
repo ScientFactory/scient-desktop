@@ -47,7 +47,7 @@ export const scientAntigravityBridge = {
  * Awareness for flavors whose native launcher has a private prompt or rules
  * seam; the prompt then carries no awareness.
  */
-export const scientAcpAwarenessBridge = {
+const scientAcpAwarenessBridge = {
   scientAwareness: (capabilities) =>
     buildScientAwareness(capabilities === undefined ? undefined : toMcpCapabilities(capabilities)),
 } satisfies Pick<AcpAdapterV2ApplicationBridge, "scientAwareness">;

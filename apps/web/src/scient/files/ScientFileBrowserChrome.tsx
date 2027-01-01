@@ -1,4 +1,5 @@
-import type { EnvironmentId, ProjectDirectoryView } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ProjectDirectoryView } from "@t3tools/contracts/project";
 import {
   ChevronsDownUpIcon,
   ChevronsUpDownIcon,
@@ -263,6 +264,7 @@ export function FileSearchField({
   const renderSearchInput = (autoFocus = false) => (
     // Native search inputs clear on Escape even during IME composition.
     <InputGroupInput
+      dir="ltr"
       {...(autoFocus || !ref ? {} : { ref })}
       type="text"
       role="searchbox"

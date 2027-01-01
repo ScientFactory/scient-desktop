@@ -1,6 +1,8 @@
-// @effect-diagnostics globalTimers:off -- This CDP boundary owns and clears its evaluation deadline.
-import { SessionCookie, type PreviewAutomationStatus } from "@t3tools/contracts";
+// oxlint-disable effecttsgo/global-timers -- This CDP boundary owns and clears its evaluation deadline.
+import { SessionCookie } from "@t3tools/contracts/scient/accounts";
+import type { PreviewAutomationStatus } from "@t3tools/contracts/previewAutomation";
 import * as Schema from "effect/Schema";
+import { inSignOutTarget } from "@t3tools/shared/scientSiteMatch";
 import { cookieValueDigest } from "@t3tools/shared/scientCookieWriteBack";
 import {
   deleteCookies,
@@ -76,6 +78,9 @@ const WriteInput = Schema.Struct({
   cookie: Schema.optional(SessionCookie),
 });
 const decodeCookies = Schema.decodeUnknownSync(CookiesInput);
+const decodeClear = Schema.decodeUnknownSync(
+  Schema.Struct({ sites: Schema.optional(Schema.Array(Schema.String)) }),
+);
 const decodeWrite = Schema.decodeUnknownSync(WriteInput);
 const decodeWait = Schema.decodeUnknownSync(WaitInput);
 
@@ -1274,18 +1279,28 @@ const sessionUrls = (input: unknown) => {
   return urls;
 };
 
-/** Ends the sessions a tab's jar holds for these sites: what a sign-in that came too late made. */
+/**
+ * Ends the sessions a tab's jar holds for these pages, and for these Sign out targets on any of
+ * their hosts (`inSignOutTarget`): what a sign-in that came too late made.
+ */
 export async function clearAccountCookies(cdp: CDPSession, input: unknown) {
   try {
-    const result = await cdp.send("Network.getCookies", { urls: [...sessionUrls(input)] });
-    for (const cookie of result.cookies)
+    const { cookies } = await cdp.send("Network.getCookies", { urls: [...sessionUrls(input)] });
+    const { sites } = decodeClear(input);
+    const onSites = sites?.length
+      ? (await cdp.send("Network.getAllCookies")).cookies.filter((cookie) =>
+          sites.some((site) => inSignOutTarget(cookie.domain, site)),
+        )
+      : [];
+    const ending = [...cookies, ...onSites];
+    for (const cookie of ending)
       await cdp.send("Network.deleteCookies", {
         name: cookie.name,
         domain: cookie.domain,
         path: cookie.path,
         ...(cookie.partitionKey ? { partitionKey: cookie.partitionKey } : {}),
       });
-    return { cleared: result.cookies.length };
+    return { cleared: ending.length };
   } catch {
     throw new Error("The browser session could not be cleared.");
   }

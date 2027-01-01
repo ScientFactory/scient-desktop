@@ -1,4 +1,4 @@
-import { TextGenerationError } from "@t3tools/contracts";
+import { TextGenerationError } from "@t3tools/contracts/git";
 import { FxSettings } from "../settings.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
@@ -185,9 +185,6 @@ export const makeFxDriver = (
     const orchestrationAdapter = yield* makeLazyProviderAdapter({
       instanceId,
       driver: FX_DRIVER_KIND,
-      // SCIENT-FORK:START — the adapter accepts the host MCP session before it loads.
-      mcpSessionInjection: true,
-      // SCIENT-FORK:END
       getCapabilities: () => Effect.succeed(FxProviderCapabilities),
       planSelectionTransition: (transition) => Effect.succeed(acpSelectionTransition(transition)),
       loadModule: () => import("./adapter.ts"),

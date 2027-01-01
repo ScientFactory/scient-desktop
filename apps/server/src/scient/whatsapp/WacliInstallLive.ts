@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalFetchInEffect:off -- The reviewed download boundary for the pinned wacli release, as for Pandoc: a streamed body under a host allowlist over compile-time-constant URLs, hashed by the host.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-fetch-in-effect -- The reviewed download boundary for the pinned wacli release, as for Pandoc: a streamed body under a host allowlist over compile-time-constant URLs, hashed by the host.
 /**
  * Never run a PATH `wacli`. Size and SHA-256 are checked before unpacking and `wacli version`
  * before the record (the commit point) names a tree, so a failed install keeps the previous one.
@@ -344,7 +344,7 @@ const make = Effect.gen(function* () {
         new WacliInstallError({ reason: "unsupported-platform", message: lookup.message }),
       );
 
-  return WacliInstall.of({ supported: lookup.supported, executable });
+  return WacliInstall.of({ supported: lookup.supported, version: manifest.version, executable });
 });
 
 export const layer = Layer.effect(WacliInstall, make).pipe(

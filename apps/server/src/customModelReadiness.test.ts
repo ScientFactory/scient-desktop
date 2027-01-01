@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
-import { ProviderInstanceId, customModelAttachmentKey } from "@t3tools/contracts";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { customModelAttachmentKey } from "@t3tools/contracts/customModels";
 import * as Redacted from "effect/Redacted";
 import { assessModelConnections } from "./customModelReadiness.ts";
 import type { ResolvedModelConnection } from "./customModels.ts";

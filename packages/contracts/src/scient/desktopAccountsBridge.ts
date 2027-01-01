@@ -53,6 +53,18 @@ export interface DesktopCapturedSignIn {
   readonly usernameFrom: "form" | "earlier-step";
 }
 
+/**
+ * An ID the person typed beside an email on HUJI's texted-code tab, sent once HUJI matched the two
+ * and asked for the code it texted.
+ */
+export interface DesktopHujiIdTyped {
+  readonly tabId: string;
+  readonly profileId: string;
+  readonly url: string;
+  readonly hujiId: string;
+  readonly email: string;
+}
+
 export interface DesktopSignInPage {
   /** "done": past every username, password and code box, the page fully loaded. */
   readonly state: "loading" | "login" | "code" | "done";
@@ -95,6 +107,12 @@ export interface DesktopLoginForm {
   readonly userEdited: boolean;
   readonly hasPassword: boolean;
   readonly hasValues: boolean;
+  /**
+   * The username the page itself put beside an empty password box, as Microsoft's password step
+   * does, where that form plainly signs one person in and nobody typed there: only that login's
+   * password may go in (`DesktopSignInFill.usernameExpected`). Absent on older desktops.
+   */
+  readonly prefilledUsername?: string;
   /** The page's username box, then its second one: what each accepts. */
   readonly boxes: ReadonlyArray<DesktopLoginBox>;
   /** The page also offers something to keep: a 2FA setup's key. Absent from older desktops. */
@@ -108,6 +126,11 @@ export interface DesktopLoginForm {
   readonly code?: true;
   /** That code box says it takes a one-time code (`autocomplete="one-time-code"`). */
   readonly oneTimeCode?: true;
+  /**
+   * HUJI's sign-in on its "With temporary code" tab (an ID and an email) or its "With OTP" tab (an
+   * ID, then the PIN and code). Its first box takes the ID; absent on older desktops.
+   */
+  readonly hujiStep?: "sms" | "otp";
 }
 
 /**
@@ -149,6 +172,11 @@ export interface DesktopSignInFill {
   /** Submit a complete sign-in after filling it. */
   readonly submit?: boolean;
   readonly username?: string;
+  /**
+   * In place of `username`: the page's own (`DesktopLoginForm.prefilledUsername`), left as it is.
+   * Only the password goes in, and only while that form still stands and holds exactly this.
+   */
+  readonly usernameExpected?: string;
   /** Another saved username for the page's second box: an email beside an ID, or the reverse. */
   readonly otherUsername?: string;
   readonly password?: string;
@@ -168,6 +196,16 @@ export interface DesktopSignInFill {
    * in its current box. Sent only to a desktop whose form reports carry `newPassword`.
    */
   readonly newPassword?: string;
+  /**
+   * The HUJI code tab this fill is for (`DesktopLoginForm.hujiStep`), filled only while it shows
+   * untouched: ID, email or PIN-and-code. A code on the texted-code tab chooses "With OTP" once.
+   * `hujiCodeExpected`: a fresher code goes only over that earlier one, still as Scient typed it.
+   */
+  readonly hujiStep?: "sms" | "otp";
+  readonly hujiId?: string;
+  readonly hujiEmail?: string;
+  readonly hujiCode?: string;
+  readonly hujiCodeExpected?: string;
 }
 
 /** Scient Accounts members of the desktop bridge (`ScientDesktopBridge.accounts`). */
@@ -309,7 +347,67 @@ export type DesktopChromeSetup =
   | { readonly status: "ready"; readonly folder: string }
   | { readonly status: "missing" | "outdated" | "invalid" | "failed" };
 
+export type DetailFocus = {
+  tabId: string;
+  origin: string;
+  profileId: string;
+  token: string;
+  event: "focus" | "dismiss" | "edited";
+  field?: {
+    kind: import("./accounts.ts").DetailKind;
+    /** This label occurs more than once in its section. Never reuse a field preference. */
+    ambiguous?: boolean;
+    label: string;
+    type: string;
+    autocomplete: string;
+    task: string;
+    required: boolean;
+    x: number;
+    y: number;
+    bottom: number;
+    width: number;
+    height: number;
+  };
+};
+/** The found codes drawn at a tab's code box, in Scient's own frame around the page. */
+export interface DesktopCodeOffer {
+  readonly buttons: ReadonlyArray<{
+    readonly id: string;
+    /** Where the code came from. */
+    readonly label: string;
+    /** The same in fewer words, for a box with less room. */
+    readonly short: string;
+    /** The code itself; absent for one the server makes when pressed, or from an older server. */
+    readonly code?: string | undefined;
+    readonly note?: string | undefined;
+  }>;
+  readonly dir: "ltr" | "rtl";
+  /** Rises after each press, so the buttons can be pressed again when nothing else changed. */
+  readonly attempt: number;
+}
+
+/** `shown`: the code box is in view, so its codes are too. `pressed`: the id of one. */
+export type DesktopCodeOfferEvent =
+  | { readonly tabId: string; readonly shown: boolean }
+  | { readonly tabId: string; readonly pressed: string };
+
 export interface DesktopAccountsBridge {
+  /**
+   * Keeps these codes in the tab's code box, or beside it, as it moves, drawn over the page where
+   * the site can't read them; without buttons it only says whether the box is in view. Null ends it.
+   * Absent on older desktops.
+   */
+  readonly offerCodes?: (tabId: string, offer: DesktopCodeOffer | null) => Promise<void>;
+  readonly onCodeOffer?: (listener: (event: DesktopCodeOfferEvent) => void) => () => void;
+  readonly onDetailFocus?: (listener: (message: DetailFocus) => void) => () => void;
+  readonly insertDetail?: (
+    input: Pick<DetailFocus, "tabId" | "origin" | "profileId" | "token"> & {
+      delivery: string;
+      review: boolean;
+    },
+  ) => Promise<
+    { preview: string } | "stale" | "invalid" | "changed" | "filled" | "unknown" | "timeout"
+  >;
   /** Set only when fill enforces expectedOrigin in the native guest before applying values. */
   readonly originBoundFill?: true;
   /**
@@ -475,7 +573,7 @@ export interface DesktopAccountsBridge {
     trialId: string;
     success: boolean;
     stop?: HujiTrialStop;
-  }) => Promise<void>;
+  }) => Promise<void | "retry">;
   readonly pageSecrets?: (
     tabId: string,
     offer: AccountPageOffer,
@@ -488,6 +586,8 @@ export interface DesktopAccountsBridge {
   readonly seekPasswordPage?: (tabId: string, origin: string) => Promise<boolean>;
   readonly onLoginFormDetected?: (listener: (form: DesktopLoginForm) => void) => () => void;
   readonly onSignInCaptured: (listener: (capture: DesktopCapturedSignIn) => void) => () => void;
+  /** Optional for older desktops. */
+  readonly onHujiIdTyped?: (listener: (typed: DesktopHujiIdTyped) => void) => () => void;
   /** The one writer of Scient's copies into Main; null when refused. Optional for older desktops. */
   readonly fillMain?: (input: DesktopFillMainInput) => Promise<DesktopFillMainResult | null>;
   /** Accounts' Sign out on Main, under the same lock as every copy into it. */

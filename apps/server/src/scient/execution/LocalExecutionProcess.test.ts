@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- integration fixture probes its captured child PID.
 import * as NodeProcess from "node:process";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -12,14 +11,14 @@ import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import { ChildProcessSpawner } from "effect/process";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { ExecutionProcess, layer, untilExited } from "./LocalExecutionProcess.ts";
 import {
   descendantFixture,
   processExists,
-  successfulParentWithDescendantFixture,
   successfulParentWithResistantDescendantFixture,
+  successfulParentWithDescendantFixture,
 } from "./LocalProcessTestSupport.ts";
 
 const Live = layer.pipe(Layer.provideMerge(NodeServices.layer));

@@ -1,26 +1,28 @@
-// @effect-diagnostics nodeBuiltinImport:off -- a real project folder for the workspace receipt.
+// oxlint-disable effecttsgo/node-builtin-import -- a real project folder for the workspace receipt.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import { initializeScientProject } from "@scientfactory/project-init";
 import { expect, it } from "@effect/vitest";
-import {
-  ProviderInstanceId,
-  ThreadId,
-  type NotebookCellView,
-  type NotebookOutputView,
-  type NotebookView,
-} from "@t3tools/contracts";
-import { notebookCodeHash } from "@t3tools/shared/notebookStaleness";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  NotebookCellView,
+  NotebookOutputView,
+  NotebookView,
+} from "@t3tools/contracts/scientNotebook";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 
 import { computeWorkspaceResolverForTest } from "../../../scient/compute/ComputeWorkspaceTestUtils.ts";
 import { AgentInvocationContext } from "../../../scient/operations/AgentInvocationContext.ts";
 import { WorkspaceBindingResolver } from "../../../scient/projectScope/WorkspaceBindingResolver.ts";
+import { computeToolFailure, markComputeFailure } from "../../../telemetry/ComputeFailures.ts";
+import { unstartedFreshRun } from "../../../telemetry/NotebookRunAnalytics.ts";
 import { ComputeMcpGateway } from "./ComputeMcpGateway.ts";
 import { readScientNotebook, runScientNotebook } from "./notebookHandlers.ts";
+import { notebookCodeHash } from "@t3tools/shared/notebookStaleness";
 
 const PATH = "analysis.ipynb";
 const imagesOf = (result: object) => ("images" in result ? result.images : undefined);
@@ -99,7 +101,7 @@ it.effect("does not present another run's saved output or figures as this run's"
   const submitted = new Map<string, string>();
   const gateway = {
     readNotebook: () => Effect.succeed(view),
-    listSessions: () =>
+    ownedSessions: () =>
       Effect.succeed([
         {
           sessionId: "session-1",
@@ -295,7 +297,7 @@ const runGateway = (
   const submitted = new Map<string, string>();
   return {
     readNotebook: () => Effect.sync(() => view),
-    listSessions: () =>
+    ownedSessions: () =>
       Effect.succeed([
         {
           sessionId: "session-1",
@@ -560,51 +562,6 @@ it.effect("reads a deferred figure's text in a selected read without attaching i
   });
 });
 
-const imageRun = (order: ReadonlyArray<string>, reads: string[]) => {
-  const pngOutput = JSON.stringify({ output_type: "display_data", data: { "image/png": PNG } });
-  const deferredPng = {
-    outputType: "display_data",
-    mediaTypes: ["image/png"],
-    bytes: 1000,
-    json: null,
-    token: "t",
-  };
-  return runGateway(
-    { revision: "r1", language: "python", cells: order.map((id) => codeCell(id)) },
-    {
-      status: () => "succeeded",
-      record: (cellId, executionId) => ({
-        executionCount: 2,
-        run: ranRun(executionId),
-        outputs:
-          cellId === "a"
-            ? [deferredPng]
-            : cellId === "b"
-              ? Array.from({ length: 6 }, () => deferredPng)
-              : Array.from({ length: 6 }, () => inline(JSON.parse(pngOutput))),
-      }),
-      readNotebookOutput: (input) => {
-        reads.push(`${input.cellId}:${input.index}`);
-        return Effect.succeed(
-          input.cellId === "a" ? { json: null, stale: true } : { json: pngOutput },
-        );
-      },
-    },
-  );
-};
-
-it.effect("reads no deferred figure once inline ones fill every place", () => {
-  const reads: string[] = [];
-  return Effect.gen(function* () {
-    const result = yield* scoped(
-      imageRun(["c", "b"], reads),
-      runScientNotebook({ path: PATH, waitSeconds: 0 }),
-    );
-    expect(imagesOf(result)).toHaveLength(6);
-    expect(reads).toEqual([]);
-  });
-});
-
 it.effect("fills every image place with usable figures, counting inline ones", () => {
   const pngOutput = JSON.stringify({ output_type: "display_data", data: { "image/png": PNG } });
   const deferredPng = {
@@ -717,5 +674,35 @@ it.effect("an empty image takes no image place", () => {
     expect(imagesOf(result)).toEqual(
       Array.from({ length: 6 }, () => ({ mediaType: "image/png", data: PNG })),
     );
+  });
+});
+
+// regression: a fresh run that found no Python after its call returned gave no way forward.
+it.effect("says how to add a Python when a fresh run ended after its call stopped waiting", () => {
+  const start = computeToolFailure(
+    markComputeFailure(
+      { _tag: "ComputeOperationError", operation: "start", reason: "runtime-missing" },
+      { languageId: "python", step: "discovery", runtimeChoice: "automatic" },
+    ),
+  )!;
+  const outcome = unstartedFreshRun(start, "The notebook stopped.");
+  const gateway = {
+    readNotebook: () =>
+      Effect.succeed({ revision: "r1", language: "python", cells: [codeCell("c1")] }),
+    runNotebookFresh: () => Effect.succeed({ runId: "run" }),
+    waitNotebookFresh: () => Effect.never,
+    notebookFreshStatus: () => Effect.succeed({ runId: "run", outcome }),
+  };
+  const advice = { message: expect.stringContaining("scient_compute_setup") };
+  return Effect.gen(function* () {
+    expect(
+      yield* scoped(gateway, readScientNotebook({ path: PATH, includeFreshRun: true })),
+    ).toMatchObject({ freshRun: { outcome: advice } });
+    // It ended between the wait and the read of its status.
+    const run = yield* scoped(
+      { ...gateway, waitNotebookFresh: () => Effect.undefined },
+      runScientNotebook({ path: PATH, fresh: true }),
+    );
+    expect(run).toMatchObject({ freshRun: { outcome: advice }, publication: advice });
   });
 });

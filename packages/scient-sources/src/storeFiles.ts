@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Shared filesystem rules of the project and library stores.
+// oxlint-disable effecttsgo/node-builtin-import -- Shared filesystem rules of the project and library stores.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";

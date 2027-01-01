@@ -22,7 +22,7 @@ import type {
   ProviderRuntimeDiagnostics,
   ProviderRuntimePlan,
   ProviderRuntimeSummary,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerLifecycle";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveCommandPath, resolveSpawnCommand } from "@t3tools/shared/shell";
 import * as Effect from "effect/Effect";
@@ -461,10 +461,16 @@ export const makeManagedProviderRuntimeResolution = Effect.fn(
   /**
    * The latest look at the configured runtime. The first one, above, decided
    * which runtime this instance launches; the tool can be upgraded, installed
-   * or removed outside Scient afterwards, so an install looks again
-   * (`prepareAction`) and summaries describe what was seen last.
+   * or removed outside Scient afterwards. Managed actions and completed
+   * vendor installs both refresh it. Ordinary catalog reads stay cheap.
    */
   const latestConfiguredRuntime = yield* Ref.make(configuredRuntimeVersionOutput);
+  const refreshConfiguredRuntime =
+    input.configuredRuntimeProbeAllowed === false || hasCustomRuntime
+      ? Effect.void
+      : probeConfiguredRuntime.pipe(
+          Effect.flatMap((result) => Ref.set(latestConfiguredRuntime, result)),
+        );
   const configuredExecutable = configuredRuntimeHealthy
     ? yield* resolveCommandPath(input.configuredBinaryPath, {
         env: environment,
@@ -613,8 +619,7 @@ export const makeManagedProviderRuntimeResolution = Effect.fn(
     // instance's tool, leaving its system state unknown.
     const replacesUnselected = isDownload && !hasCustomRuntime && managed?.selected !== true;
     const probeAllowed = input.configuredRuntimeProbeAllowed !== false;
-    if (replacesUnselected && probeAllowed)
-      yield* Ref.set(latestConfiguredRuntime, yield* probeConfiguredRuntime);
+    if (replacesUnselected) yield* refreshConfiguredRuntime;
     // The same release decides whether the action is offered at all.
     const summary = yield* summarize(candidateArtifact);
     // A copy that was never explicitly selected is offered Repair and Update
@@ -768,7 +773,7 @@ export const makeManagedProviderRuntimeResolution = Effect.fn(
     effectiveBinaryPath,
     usesManagedPath: initialPolicy.useManagedPath,
     summary,
-    actions: { getSummary, plan, run },
+    actions: { getSummary, refreshConfiguredRuntime, plan, run },
   };
 });
 

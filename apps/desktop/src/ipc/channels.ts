@@ -5,26 +5,35 @@ export const KEEP_AWAKE_CHANNEL = "scient:keep-awake";
 export const GET_AUTOMATIC_UPDATES = "scient:automatic-updates:get";
 export const SET_AUTOMATIC_UPDATES = "scient:automatic-updates:set";
 export const UPDATE_NOTICE = "scient:automatic-updates:notice";
+export const UPDATE_DISMISS_READY_CARD_CHANNEL = "scient:update:dismiss-ready-card";
+export const UPDATE_FOREGROUND_RETURN_CHANNEL = "scient:update:foreground-return";
+export const UPDATE_USER_ACTIVITY_CHANNEL = "scient:update:user-activity";
 export const GET_KEEP_RUNNING_IN_BACKGROUND_CHANNEL = "scient:background-running:get";
 export const SET_KEEP_RUNNING_IN_BACKGROUND_CHANNEL = "scient:background-running:set";
 // SCIENT-FORK:END
 export const PICK_FOLDER_CHANNEL = "desktop:pick-folder";
 export const TO_LOCAL_BACKEND_PATH_CHANNEL = "desktop:to-local-backend-path";
 export const SET_NOTIFICATION_BADGE_CHANNEL = "desktop:set-notification-badge";
+export const SHOW_THREAD_NOTIFICATION_CHANNEL = "desktop:show-thread-notification";
+export const CLOSE_THREAD_NOTIFICATION_CHANNEL = "desktop:close-thread-notification";
+export const THREAD_NOTIFICATION_READY_CHANNEL = "desktop:thread-notification-ready";
+export const THREAD_NOTIFICATION_EVENT_CHANNEL = "desktop:thread-notification-event";
 export const PICK_PROJECT_FAVICON_CHANNEL = "desktop:pick-project-favicon";
 export const SAVE_ASSET_COPY_CHANNEL = "desktop:save-asset-copy";
 export const REVEAL_SAVED_ASSET_CHANNEL = "desktop:reveal-saved-asset";
 export const PICK_THEME_FILES_CHANNEL = "desktop:pick-theme-files";
 export const SET_THEME_CHANNEL = "desktop:set-theme";
 export const COPY_PNG_TO_CLIPBOARD_CHANNEL = "desktop:copy-png-to-clipboard";
-export const CONTEXT_MENU_CHANNEL = "desktop:context-menu";
 export const OPEN_EXTERNAL_CHANNEL = "desktop:open-external";
 export const READ_MEDIA_CHANNEL = "desktop:read-media";
+export const TAKE_WSL_IMAGE_PASTE_CHANNEL = "desktop:take-wsl-image-paste";
 export const WRITE_CLIPBOARD_PNG_CHANNEL = "desktop:write-clipboard-png";
+export const COPY_FILE_CHANNEL = "desktop:copy-file";
 export const OPEN_SYSTEM_SETTINGS_CHANNEL = "desktop:open-system-settings";
 export const PROBE_REMOTE_EDITORS_CHANNEL = "desktop:probe-remote-editors";
 export const GET_WINDOW_FULLSCREEN_STATE_CHANNEL = "desktop:get-window-fullscreen-state";
 export const WINDOW_FULLSCREEN_STATE_CHANNEL = "desktop:window-fullscreen-state";
+export const WINDOW_HIDDEN_STATE_CHANNEL = "desktop:window-hidden-state";
 export const MENU_ACTION_CHANNEL = "desktop:menu-action";
 export const RELOAD_MAIN_WINDOW_CHANNEL = "desktop:reload-main-window";
 export const RELOAD_BLOCKED_CHANNEL = "desktop:reload-blocked";
@@ -124,6 +133,7 @@ export const PREVIEW_STOP_FIND_IN_PAGE_CHANNEL = "desktop:preview-stop-find-in-p
 export const PREVIEW_SET_SHOWN_CHANNEL = "desktop:preview-set-shown";
 export const PREVIEW_SET_CAPTURE_DRAWN_CHANNEL = "desktop:preview-set-capture-drawn";
 export const PREVIEW_OPEN_DEVTOOLS_CHANNEL = "desktop:preview-open-devtools";
+export const PREVIEW_CLOSE_DEVTOOLS_CHANNEL = "desktop:preview-close-devtools";
 export const PREVIEW_CLEAR_COOKIES_CHANNEL = "desktop:preview-clear-cookies";
 export const PREVIEW_CLEAR_CACHE_CHANNEL = "desktop:preview-clear-cache";
 export const PREVIEW_GET_CONFIG_CHANNEL = "desktop:preview-get-config";
@@ -185,6 +195,10 @@ export const CANCEL_OPENED_CONVERSATION_FILE_UPLOAD_CHANNEL =
   "scient:conversation-import:cancel-upload-opened";
 export const RELEASE_OPENED_CONVERSATION_FILE_CHANNEL = "scient:conversation-import:release-opened";
 // SCIENT-FORK:END
+// SCIENT-FORK:START — Scient Browser: the downloads list.
+export const BROWSER_DOWNLOADS_CHANNEL = "scient:browser-downloads";
+export const BROWSER_DOWNLOADS_CHANGED_CHANNEL = "scient:browser-downloads:changed";
+// SCIENT-FORK:END
 // SCIENT-FORK:START — several app windows share one desktop process.
 export const WINDOW_THREAD_CHANNEL = "scient:window:thread";
 export const LOCATE_TAB_DROP_CHANNEL = "scient:window:locate-tab-drop";
@@ -223,6 +237,7 @@ export const OPEN_PROVIDER_CHROME = "desktop:open-provider-chrome";
 // SCIENT-FORK:END
 export const RECEIVE_PROVIDER_AUTH_CALLBACK_CHANNEL = "desktop:receive-provider-auth-callback";
 export const CANCEL_PROVIDER_AUTH_CALLBACK_CHANNEL = "desktop:cancel-provider-auth-callback";
+export const FLUSH_LOCAL_STORAGE_CHANNEL = "desktop:flush-local-storage";
 
 export const RESTART_AUDIO_SERVICE_CHANNEL = "desktop:restart-audio-service";
 

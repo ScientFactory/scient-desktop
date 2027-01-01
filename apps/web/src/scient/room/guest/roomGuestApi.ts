@@ -1,8 +1,5 @@
-import {
-  OrchestrationV2ThreadHistoryPage,
-  ROOM_ROUTE_PREFIX,
-  RoomParticipantId,
-} from "@t3tools/contracts";
+import { OrchestrationV2ThreadHistoryPage } from "@t3tools/contracts/orchestrationV2";
+import { ROOM_ROUTE_PREFIX, RoomParticipantId } from "@t3tools/contracts/scient/threadRoom";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { getMessages, msg } from "gt-react";

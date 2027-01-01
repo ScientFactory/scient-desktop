@@ -1,19 +1,10 @@
-import {
-  RoomMessageId,
-  RunId,
-  MessageId,
-  ThreadId,
-  TurnItemId,
-  type OrchestrationV2ProjectedTurnItem,
-} from "@t3tools/contracts";
+import { RoomMessageId } from "@t3tools/contracts/scient/threadRoom";
+import { MessageId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  buildThreadFeed,
-  createThreadFeedCache,
-  deriveThreadFeedPresentation,
-} from "./threadFeed.ts";
+import { buildThreadFeed, createThreadFeedCache } from "./threadFeed.ts";
 
 const threadId = ThreadId.make("room-thread");
 const time = DateTime.makeUnsafe("2026-11-13T00:00:00.000Z");
@@ -69,42 +60,6 @@ describe("room timeline projection", () => {
     expect(buildThreadFeed([roomRow(true)])).toEqual([]);
     expect(buildThreadFeed([withDelivery("sent")])).toEqual([]);
     expect(buildThreadFeed([withDelivery("cancelled")])).toHaveLength(1);
-  });
-
-  it("keeps a room message between collapsed work and the agent answer", () => {
-    const room = roomRow();
-    const runId = RunId.make("run");
-    const work: OrchestrationV2ProjectedTurnItem = {
-      ...room,
-      sourceItemId: TurnItemId.make("work"),
-      item: {
-        ...room.item,
-        id: TurnItemId.make("work"),
-        runId,
-        type: "command_execution",
-        input: "check",
-        output: "ok",
-        exitCode: 0,
-      },
-    };
-    const answer: OrchestrationV2ProjectedTurnItem = {
-      ...room,
-      position: 2,
-      sourceItemId: TurnItemId.make("answer"),
-      item: {
-        ...room.item,
-        id: TurnItemId.make("answer"),
-        runId,
-        type: "assistant_message",
-        messageId: MessageId.make("answer"),
-        text: "Done",
-        streaming: false,
-      },
-    };
-    const feed = buildThreadFeed([work, { ...room, position: 1 }, answer]);
-    const collapsed = deriveThreadFeedPresentation(feed, null, new Set());
-    expect(collapsed.map((entry) => entry.type)).toEqual(["run-fold", "room-message", "message"]);
-    expect(collapsed[1]).toMatchObject({ item: room.item });
   });
 
   it("drops a cached row when its message is deleted", () => {

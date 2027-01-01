@@ -1,6 +1,6 @@
 import { render as _fixtureRender, act } from "../../../test/render";
 
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -113,7 +113,7 @@ async function mount(_fixture: _Fixture) {
   _fixture.cleanups.push(async () => {
     await act(async () => await root.unmount());
   });
-  const render = async (text: string, options: { sourceControlMedia?: boolean } = {}) =>
+  const render = async (text: string, options: { sourceControlContent?: boolean } = {}) =>
     await act(
       async () =>
         await root.rerender(
@@ -124,7 +124,7 @@ async function mount(_fixture: _Fixture) {
             text={text}
             parseRawHtml
             isStreaming={false}
-            sourceControlMedia={options.sourceControlMedia ?? false}
+            sourceControlContent={options.sourceControlContent ?? false}
           />,
         ),
     );
@@ -345,14 +345,14 @@ describe("web images in chat", () => {
 
     const { host, render, images } = await mount(_fixture);
     const markdown = "![shot](https://github.com/user-attachments/assets/0123-abcd)";
-    await render(markdown, { sourceControlMedia: true });
+    await render(markdown, { sourceControlContent: true });
 
     expect(host.querySelector('[role="group"]')).toBeNull();
     expect(requestedImageSources(images, host)).toEqual(["https://signed.test/asset.png"]);
     await images.release(host);
 
     testState.assetState = "failure";
-    await render(`${markdown}\n`, { sourceControlMedia: true });
+    await render(`${markdown}\n`, { sourceControlContent: true });
 
     expect(remoteRequests(images, host).filter((src) => src.includes("github.com"))).toEqual([]);
     expect(host.querySelector('[role="group"]')?.getAttribute("aria-label")).toBe(

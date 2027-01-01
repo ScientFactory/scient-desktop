@@ -1,4 +1,5 @@
-import type { PreviewAutomationStatus, PreviewTabId } from "@t3tools/contracts";
+import type { PreviewAutomationStatus } from "@t3tools/contracts/previewAutomation";
+import type { PreviewTabId } from "@t3tools/contracts/preview";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -196,4 +197,17 @@ export const historyHeld = Effect.fn("AccountsAgent.historyHeld")(function* (tab
   return !(yield* holdUntilClear(tabId, held, false, HELD_WAIT_MS).pipe(
     Effect.provideService(PreviewAutomationBroker, broker.value),
   ));
+});
+
+/**
+ * Before Scient itself reads the person's tab: whether its page now is shown clear of the codes
+ * typed in it. A page loaded anew where one went in is private too until then, its address
+ * included. Unlike `historyHeld`, a page that isn't clear starts no hold: nobody asked to see it.
+ */
+export const historyClear = Effect.fn("AccountsAgent.historyClear")(function* (
+  tabId: PreviewTabId,
+) {
+  const { privateHistory } = yield* (yield* AccountsService).signInAttempts;
+  const held = privateHistory.get(tabId);
+  return held === undefined || (!held.holding && (yield* prove(tabId, held, false)));
 });

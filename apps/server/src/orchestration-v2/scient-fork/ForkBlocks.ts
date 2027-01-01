@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- shared blocks use a digest over ordered membership.
+// oxlint-disable effecttsgo/node-builtin-import -- shared blocks use a digest over ordered membership.
 import * as NodeCrypto from "node:crypto";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";

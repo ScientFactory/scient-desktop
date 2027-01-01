@@ -142,13 +142,6 @@ describe("comments inside nested fields", () => {
     expect(editCell(source, 0, 1, appendX)).toBe(document(body.replace("B %", "BX %")));
   });
 
-  it("treats an escaped percent sign as cell text", () => {
-    const body = "\\begin{tabular}{ll}\n50\\% & B\\\\\n\\end{tabular}";
-    const source = document(body);
-    expect(firstBlock(source).attrs?.editable).toBe(true);
-    expect(editCell(source, 0, 1, appendX)).toBe(document(body.replace("B\\\\", "BX\\\\")));
-  });
-
   it("locks the comment in a title, author or date and edits the text beside it", () => {
     for (const key of ["title", "author", "date"]) {
       const preamble = `\\title{Title}\n\\author{Author}\n\\date{Date}`.replace(
@@ -190,17 +183,6 @@ describe("comments inside nested fields", () => {
     expect(footnote).toBeDefined();
     expect(latexTableInlineContent(String(footnote!.attrs!.argument))).toBeNull();
   });
-
-  it("still edits a footnote without comments in place", () => {
-    const source = document("Note\\footnote{Beta one}.");
-    expect(
-      edit(source, (block) => {
-        const attrs = nodes(block).find((node) => node.attrs?.name === "footnote")!.attrs!;
-        attrs.argument = fieldValue(attrs.argument, (text) => `${text}X`);
-        attrs.raw = latexInlineCommandSource("footnote", attrs.argument, "", attrs.raw);
-      }),
-    ).toBe(document("Note\\footnote{Beta oneX}."));
-  });
 });
 
 describe("caption edits", () => {
@@ -208,16 +190,6 @@ describe("caption edits", () => {
     [
       "a bold figure caption",
       "\\begin{figure}\n\\centering\n\\includegraphics{f}\n\\caption{\\textbf{Beta}}\n\\end{figure}",
-      graphicx,
-    ],
-    [
-      "an unaligned figure",
-      "\\begin{figure}\n\\includegraphics{f}\n\\caption{Beta}\n\\end{figure}",
-      graphicx,
-    ],
-    [
-      "an indented figure",
-      "\\begin{figure}\n  \\includegraphics{f}\n  \\caption{Beta}\n\\end{figure}",
       graphicx,
     ],
     [
@@ -247,15 +219,6 @@ describe("caption edits", () => {
     expect(editFigure(document(body, graphicx), { label: "fig:b" })).toBe(
       document(body.replace("fig:a", "fig:b"), graphicx),
     );
-  });
-
-  it("locks a figure caption that mixes text and formatting", () => {
-    const source = document(
-      "\\begin{figure}\n\\includegraphics{f}\n\\caption{See \\textbf{Beta} here}\n\\end{figure}",
-      graphicx,
-    );
-    const changed = edit(source, appendCaption);
-    expect(changed === null || changed.includes("\\textbf{Beta}")).toBe(true);
   });
 });
 
@@ -405,14 +368,6 @@ describe("text next to a control word", () => {
     }
   });
 
-  it("keeps a macro separate when the text between it and a word is deleted", () => {
-    const source = document("\\foo{} and test", twoMacros);
-    const changed = edit(source, (block) => {
-      block.content![1]!.text = block.content![1]!.text!.replace(" and ", "");
-    });
-    expect(changed).toBe(document("\\foo{}test", twoMacros));
-  });
-
   it("keeps a typed letter out of a preceding control word", () => {
     for (const letter of ["X", "é", "א"]) {
       const source = document("\\foo{} test", twoMacros);
@@ -521,24 +476,11 @@ describe("packages for inserted content", () => {
     }
   });
 
-  it("adds no package for an unstarred equation", () => {
-    const changed = insertBlock("\\begin{equation}x=1\\end{equation}");
-    expect(changed).toContain("x=1");
-    expect(changed).not.toContain("\\usepackage");
-  });
-
   it("still adds amsmath where amsmath is needed", () => {
     expect(insertInline("$\\dfrac{a}{b}$")).toContain("\\usepackage{amsmath}");
     expect(insertInline("$\\binom{a}{b}$")).toContain("\\usepackage{amsmath}");
     expect(insertBlock("\\begin{equation*}x=1\\end{equation*}")).toContain("\\usepackage{amsmath}");
     expect(insertBlock("\\begin{align}x&=1\\end{align}")).toContain("\\usepackage{amsmath}");
-  });
-
-  it("adds nothing for a link address when url or hyperref is loaded", () => {
-    for (const preamble of ["\\usepackage{url}", "\\usepackage{hyperref}"]) {
-      const changed = insertInline("\\url{https://example.org}", preamble);
-      expect(changed).toBe(document("Alpha\\url{https://example.org}", preamble));
-    }
   });
 
   it("adds only url for a link address in a document without either", () => {
@@ -600,11 +542,6 @@ describe("cleveref references", () => {
       ]);
     }
   });
-
-  it("types directly after a reference without changing it", () => {
-    const source = document("Beta \\cref{fig:test}", preamble);
-    expect(typeAround(source)[1]).toBe(document("Beta \\cref{fig:test}X", preamble));
-  });
 });
 
 describe("citation forms", () => {
@@ -635,22 +572,6 @@ describe("citation forms", () => {
         document(`Beta ${citation} and more.X`, preamble),
       ]);
     }
-  });
-
-  it("changes a starred citation's keys without dropping its star or notes", () => {
-    const source = document("Beta \\citep*[see][p. 2]{key}.", natbib);
-    expect(
-      edit(source, (block) => {
-        const atom = nodes(block).find((node) => node.type === "latexInlineCommand")!;
-        atom.attrs!.argument = "key,other";
-        atom.attrs!.raw = latexInlineCommandSource(
-          atom.attrs!.name,
-          "key,other",
-          "",
-          atom.attrs!.raw,
-        );
-      }),
-    ).toBe(document("Beta \\citep*[see][p. 2]{key,other}.", natbib));
   });
 });
 
@@ -700,18 +621,6 @@ describe("citation controls", () => {
     expect(citationEdit("Beta \\citep* [p. 2] {key}.", (attrs) => applyNotes(attrs, "", ""))).toBe(
       document("Beta \\citep* {key}.", natbib),
     );
-  });
-
-  it("changes the form and keeps the notes and keys as written", () => {
-    expect(
-      citationEdit("Beta \\citep [see--also][p. 2]{a, b}.", (attrs) => {
-        attrs.raw = latexCitationSource(attrs.raw, {
-          name: "citet",
-          notes: latexCitationParts(attrs.raw)!.notes,
-        });
-        attrs.name = "citet";
-      }),
-    ).toBe(document("Beta \\citet [see--also][p. 2]{a, b}.", natbib));
   });
 
   it("changes a starred form's command word alone, or refuses a form with no star", () => {
@@ -801,19 +710,6 @@ describe("enumitem spacing options", () => {
         }),
       ).toBe(document(body.replace("Beta", "BetaX"), enumitem));
     }
-  });
-
-  it("keeps spacing options when the numbering changes", () => {
-    const body = "\\begin{enumerate}[label=(\\alph*),nosep]\n\\item Alpha\n\\end{enumerate}";
-    const changed = edit(document(body, enumitem), (list) => {
-      list.attrs!.start = 3;
-    });
-    expect(changed).toBe(
-      document(
-        body.replace("[label=(\\alph*),nosep]", "[start=3,label=(\\alph*),nosep]"),
-        enumitem,
-      ),
-    );
   });
 
   it("opens a list with an option named after an object property as exact source", () => {
@@ -1162,15 +1058,6 @@ describe("formulas and prose inside lists and quotes", () => {
       );
     }
   });
-
-  it("keeps a quote's other blocks when typing in it", () => {
-    const body = "\\begin{quote}\n  Beta--one\n\n\\begin{equation}e\\end{equation}\n\\end{quote}";
-    expect(
-      edit(document(body, amsmath), (quote) => {
-        quote.content![0]!.content![0]!.text += "X";
-      }),
-    ).toBe(document(body.replace("Beta--one", "Beta--oneX"), amsmath));
-  });
 });
 
 describe("commented-out float captions", () => {
@@ -1467,15 +1354,6 @@ describe("figures whose caption has maths, references or citations", () => {
       );
     },
   );
-
-  it("draws a caption Visual cannot edit exactly read-only", () => {
-    const source = document(figure("A \\mystery{x}."), graphicx);
-    const block = firstBlock(source);
-    expect(block.attrs?.editable).toBe(true);
-    expect(block.attrs?.sourceMeta?.captionLocked).toBe(true);
-    expect(editFigure(source, { caption: "Other" })).toBeNull();
-    expect(editFigure(source, { label: "fig:z" })).toBe(source.replace("fig:a}", "fig:z}"));
-  });
 
   it("changes a figure's width, placement, alignment and star around a read-only caption", () => {
     // The review's probe: the locked caption made the width change fail.

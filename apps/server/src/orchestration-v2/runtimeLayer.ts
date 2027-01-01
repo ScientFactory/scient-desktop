@@ -73,6 +73,7 @@ import * as RunExecutionService from "./RunExecutionService.ts";
 import * as RunFinalizationService from "./RunFinalizationService.ts";
 import * as ResourceCleanupService from "./ResourceCleanupService.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
+import * as AgentPullRequestEnds from "./AgentPullRequestEnds.ts";
 import * as RuntimeRequestService from "./RuntimeRequestService.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
@@ -88,6 +89,7 @@ import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as FeedbackStore from "../feedback/FeedbackStore.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
+import * as AgentSourceControlEnvironment from "../sourceControl/AgentSourceControlEnvironment.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 // SCIENT-FORK:START — Scient Accounts: one-time answers are encrypted at rest.
 import { secretRequestStoreLayer } from "../scient/accounts/AccountsSecretStore.ts";
@@ -104,6 +106,7 @@ const layerWorkspaceFoldersProvided = WorkspaceFolders.layer.pipe(
 
 const layerRuntimePolicyProvided = RuntimePolicy.layerFromProjectStore.pipe(
   Layer.provide(layerWorkspaceFoldersProvided),
+  Layer.provide(AgentSourceControlEnvironment.layer),
   Layer.provide(ProjectStore.layer),
 );
 
@@ -172,9 +175,11 @@ const layerContextHandoffServiceProvided = ContextHandoffService.layer.pipe(
   Layer.provide(Layer.merge(IdAllocator.layer, contextHandoffSettings)),
 );
 
+// The server provides this same layer to PullRequestWatchReactor; memoized, they share one map.
 const layerProviderSessionManagerProvided = ProviderSessionManager.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
+      AgentPullRequestEnds.layer,
       layerEventSink,
       IdAllocator.layer,
       layerProviderEventIngestorProvided,
@@ -404,7 +409,9 @@ const layerThreadWorkspaceServiceProvided = ThreadWorkspaceService.layer.pipe(
   ),
 );
 const layerProviderContinuationWorkerProvided = ProviderContinuationService.layer.pipe(
-  Layer.provide(Layer.merge(layerThreadManagementProvided, IdAllocator.layer)),
+  Layer.provide(
+    Layer.mergeAll(layerThreadManagementProvided, IdAllocator.layer, EffectOutbox.layer),
+  ),
 );
 const layerThreadTitleRegenerationProvided = ThreadTitleRegenerationService.layer.pipe(
   Layer.provide(Layer.merge(layerThreadManagementProvided, ProjectStore.layer)),
@@ -525,9 +532,8 @@ export const layerForManualContinuations = layerServices.pipe(Layer.provideMerge
 
 export const layer = layerCore.pipe(Layer.provideMerge(layerLeaves));
 
-export const layerScheduledTask = layerScheduledTaskProvided.pipe(Layer.provide(layerLeaves));
-
 export const layerProduction = Layer.mergeAll(
+  layerCommandReceiptStoreProvided,
   WorktreeBranchSync.layer.pipe(Layer.provide(layerThreadManagementProvided)),
   layerCore,
   layerManagedProjectFoldersProvided,

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalConsole:off
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console -- reason not recorded before the move to Oxlint
 // Runs only the test suites affected by this branch's changes (including uncommitted and
 // untracked files), reusing the same ownership map and fail-closed gates as CI.
 //
@@ -144,9 +144,10 @@ export function selectNodeTests(files: ReadonlyArray<string>, root: string): str
             selected.add(candidate);
           }
         }
-        // Shared helper changes (lockfile-impact, ci-comparison-base, ci-changes)
+        // Shared helper changes (ci-gate-inputs, lockfile-impact, ci-comparison-base, ci-changes)
         // affect multiple gate scripts, so run the full .github/scripts Node suite.
         if (
+          stem === "ci-gate-inputs" ||
           stem === "lockfile-impact" ||
           stem === "ci-comparison-base" ||
           stem === "ci-changes" ||

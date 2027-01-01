@@ -1,10 +1,6 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Owns a small state file beside the server browser's other files.
-import {
-  BrowserProfileId,
-  INCOGNITO_BROWSER_PROFILE_ID,
-  NonNegativeInt,
-  TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+// oxlint-disable effecttsgo/node-builtin-import -- Owns a small state file beside the server browser's other files.
+import { BrowserProfileId, INCOGNITO_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile";
+import { NonNegativeInt, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import * as Schema from "effect/Schema";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";

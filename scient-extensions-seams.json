@@ -1,8 +1,13 @@
 {
   "schemaVersion": 2,
   "owner": "ScientFactory",
-  "ownedRoots": ["apps/server/src/scient/extensions", "apps/web/src/scient/extensions"],
+  "ownedRoots": [
+    "apps/mobile/src/features/settings/extensions",
+    "apps/server/src/scient/extensions",
+    "apps/web/src/scient/extensions"
+  ],
   "ownedFiles": [
+    "packages/client-runtime/src/scientExtensions.ts",
     "apps/server/scripts/connector-skills-pilot.ts",
     "apps/server/src/scient/skills/BuiltInDocumentLabSkillSources.ts",
     "apps/web/src/scient/skills/skillCategoryCopy.ts",
@@ -13,8 +18,10 @@
     "apps/server/src/orchestration-v2/Adapters/PluginKeyOverrides.scient.test.ts",
     "apps/server/src/provider/Drivers/PluginKeyProviderConfig.ts",
     "apps/server/src/provider/Drivers/PluginKeyProviderConfig.test.ts",
+    ".github/scripts/shared-test-files.mjs",
     "apps/server/src/testUtils/pureUnitFiles.json",
     "apps/server/src/testUtils/ScientRpcServices.test-support.ts",
+    "apps/web/src/testUtils/pureUnitFiles.json",
     "apps/web/src/testUtils/shardWeights.json",
     "packages/contracts/src/scient/extensions.ts",
     "packages/contracts/src/scient/extensionRpcs.ts",
@@ -44,6 +51,7 @@
     "scripts/generate-extension-brand-icons.mjs",
     "scripts/generate-claude-connectors.mjs",
     "scripts/scient-extension-brands.json",
+    "packages/contracts/src/scient/agentPlugin.ts",
     "packages/contracts/src/scient/pluginContents.ts",
     "packages/contracts/src/scient/pluginKeys.ts",
     "apps/server/src/scient/extensions/brandIcons/NOTICE",
@@ -55,7 +63,9 @@
     "scripts/dev-identity.mjs",
     "apps/server/src/mcpApps/ThreadMcpStatusRegistry.ts",
     "apps/mobile/src/features/threads/ThreadMcpStatusRequests.tsx",
-    "packages/shared/src/settingsServerDelivery.ts"
+    "packages/shared/src/settingsServerDelivery.ts",
+    "apps/server/src/scient/ScientMcpGatewayGate.ts",
+    "apps/web/src/scient/accounts/credentialRepair.ts"
   ],
   "extensionsDiffSignals": [
     "ConnectorRuntime",
@@ -81,6 +91,26 @@
     }
   ],
   "upstreamMounts": [
+    {
+      "path": "apps/mobile/src/Stack.tsx",
+      "anchor": "screen: SettingsExtensionsRouteScreen,",
+      "purpose": "Register connector list and detail pages for a saved environment."
+    },
+    {
+      "path": "apps/mobile/src/features/settings/SettingsEnvironmentDetailRouteScreen.tsx",
+      "anchor": "navigation.navigate(\"SettingsExtensions\"",
+      "purpose": "Open Extensions for this environment."
+    },
+    {
+      "path": "packages/client-runtime/package.json",
+      "anchor": "./scient-extensions",
+      "purpose": "Share connector status and agent eligibility with mobile."
+    },
+    {
+      "path": "apps/web/src/components/ChatView.tsx",
+      "anchor": "useHookSwitchBannerItem",
+      "purpose": "Tell the person, above the composer, when switching to an agent that won't run the hooks of their plugins."
+    },
     {
       "path": "apps/web/src/components/chat/TimelineWorkEntryRow.tsx",
       "anchor": "connectorRecoveryTarget",
@@ -147,6 +177,11 @@
       "purpose": "Carry the MCP server names a Claude query registered, so connectors named like a native server are withheld (ClaudeAdapter.scient.test.ts)."
     },
     {
+      "path": "apps/server/src/provider/CodexProvider.ts",
+      "anchor": "omitPluginKeywords(child.stdout)",
+      "purpose": "Drop unused plugin keywords from Codex's directory so it fits the client's message limit (CodexCatalogStream.test.ts)."
+    },
+    {
       "path": "packages/effect-codex-app-server/src/_generated/schema.gen.ts",
       "anchor": "EXPERIMENTAL - list available apps/connectors.",
       "purpose": "Generated Codex app-server protocol, regenerated from upstream; Scient's Codex plugin and connector inventory reads its app and connector methods."
@@ -198,18 +233,28 @@
     },
     {
       "path": "apps/web/src/components/settings/SettingsSidebarNav.tsx",
-      "anchor": "/settings/extensions",
-      "purpose": "Link Settings \u2192 Extensions from the maintained Settings shell."
+      "anchor": "SCIENT_SETTINGS_SECTION_ICONS",
+      "purpose": "Spread Scient's page icons, Extensions among them, into the maintained Settings navigation."
+    },
+    {
+      "path": "apps/server/src/mcp/toolkits/environment/tools.ts",
+      "anchor": "scient_connector_add",
+      "purpose": "Point agents that would add a settings server to connectors."
+    },
+    {
+      "path": "apps/web/src/components/settings/ToolsSettingsPanel.tsx",
+      "anchor": "AddAgentServerDialog",
+      "purpose": "Add a server found in an agent's config as a connector instead of a settings server."
     },
     {
       "path": "apps/web/src/components/settings/settingsSearch.ts",
       "anchor": "/settings/extensions",
-      "purpose": "Make Settings \u2192 Extensions discoverable through Settings search."
+      "purpose": "Make Settings → Extensions discoverable through Settings search."
     },
     {
       "path": "apps/web/src/routeTree.gen.ts",
       "anchor": "SettingsExtensionsRouteImport",
-      "purpose": "Generated registration for the fork-owned Settings \u2192 Extensions routes. Regenerated from apps/web/src/routes, never hand-edited, so it intentionally carries no SCIENT-FORK markers."
+      "purpose": "Generated registration for the fork-owned Settings → Extensions routes. Regenerated from apps/web/src/routes, never hand-edited, so it intentionally carries no SCIENT-FORK markers."
     },
     {
       "path": "packages/client-runtime/src/rpc/client.ts",
@@ -217,8 +262,8 @@
       "purpose": "Treat the extensions change feed as a subscription stream in the shared RPC client."
     },
     {
-      "path": "packages/contracts/src/index.ts",
-      "anchor": "./scient/extensions.ts",
+      "path": "packages/contracts/package.json",
+      "anchor": "./src/scient/extensions.ts",
       "purpose": "Export the fork-owned extensions and vault-reference contracts."
     },
     {
@@ -255,6 +300,11 @@
       "path": "packages/provider-cursor/src/server/adapter.ts",
       "anchor": "session.connectors",
       "purpose": "Deliver connectors to Cursor as additional mcpServers entries."
+    },
+    {
+      "path": "packages/provider-copilot/src/server/adapter.ts",
+      "anchor": "mcp?.connectors, // SCIENT-FORK",
+      "purpose": "Deliver connectors to GitHub Copilot as additional MCP servers."
     },
     {
       "path": "packages/provider-muse/src/server/adapter.ts",
@@ -307,7 +357,7 @@
       "purpose": "T3's \"use in another app (MCP)\" palette action lists \"connector\" as a search word; Scient only hides the action without cloud public config. Not part of Scient Extensions."
     },
     {
-      "path": "patches/@cursor__sdk@1.5.5.patch",
+      "path": "patches/@cursor__sdk@1.7.0.patch",
       "anchor": "createLocalExecutor",
       "purpose": "T3's patch to Cursor's bundled SDK; Cursor's minified code names its own connectors. Not part of Scient Extensions."
     },
@@ -335,6 +385,11 @@
       "path": "knip.jsonc",
       "anchor": "generate-claude-connectors.mjs",
       "purpose": "Register the manual refresh script for the claude.ai connectors Scient links to."
+    },
+    {
+      "path": "apps/server/src/provider/acp/AntigravityAcpSupport.ts",
+      "anchor": "connectorMcpServers: [...connectors.values()]",
+      "purpose": "Keep connector identity on the same thread-scoped server objects Antigravity receives, including when several threads share a process."
     },
     {
       "path": "apps/server/src/orchestration-v2/Adapters/AntigravityAdapter.ts",
@@ -377,6 +432,21 @@
       "purpose": "Send a finished assistant answer to a WhatsApp chat Talk to Scient uses, after the user picks and sees the destination."
     },
     {
+      "path": "apps/web/src/components/threadActionMenu.logic.ts",
+      "anchor": "SCIENT-FORK:START — the conversation's WhatsApp chats.",
+      "purpose": "Place the conversation's WhatsApp item in the thread menu while Talk to Scient is on."
+    },
+    {
+      "path": "apps/web/src/hooks/useThreadActionMenu.ts",
+      "anchor": "whatsAppMenuItem(threadRef, m)",
+      "purpose": "Offer and open the conversation's WhatsApp item from its menu."
+    },
+    {
+      "path": "apps/web/src/routes/__root.tsx",
+      "anchor": "<WhatsAppConnectDialogHost />",
+      "purpose": "Host the dialog that connects a conversation to a WhatsApp chat on any route."
+    },
+    {
       "path": "apps/server/src/cli/thread.ts",
       "anchor": "ThreadToolSessionConnector",
       "purpose": "T3's thread CLI MCP session hook; its name matches the connector signal but it carries no Scient connector."
@@ -385,9 +455,29 @@
       "path": "apps/server/src/cli/connect.ts",
       "anchor": "const hasManagedLink = ",
       "purpose": "T3's `mcp url` check for a live Connect tunnel connector; the word matches the connector signal but it carries no Scient connector."
+    },
+    {
+      "path": "packages/provider-pi/src/server/mcpExtension.ts",
+      "anchor": "const registerConnectorTools = () => {",
+      "purpose": "Register each delivered connector's tools in T3's typed Pi extension with a server prefix, following T3's tool exposure."
+    },
+    {
+      "path": "apps/mobile/src/features/settings/settings-search.ts",
+      "anchor": "`connector`,",
+      "purpose": "T3's own search keyword for the mobile Tools page; Scient adds nothing here. Classified so a later Scient edit is reviewed."
+    },
+    {
+      "path": "apps/mobile-nitro/src/features/settings/SettingsScreen.tsx",
+      "anchor": "SCIENT-FORK: Decision A keeps Tools out of navigation.",
+      "purpose": "Keep the Nitro Tools entry out of navigation while Scient uses its own connector relay."
     }
   ],
   "scientMounts": [
+    {
+      "path": "apps/web/src/scient/settings/settingsNavigationIcons.tsx",
+      "anchor": "/settings/extensions",
+      "purpose": "Give the Extensions page its Settings navigation icon."
+    },
     {
       "path": "evals/mcp-tool-use/cases/accounts.ndjson",
       "anchor": "account-explicit-signin",
@@ -451,7 +541,7 @@
     {
       "path": "apps/web/src/scient/settings/settingsPageScopes.ts",
       "anchor": "\"/settings/extensions\"",
-      "purpose": "Scope Settings \u2192 Extensions to one environment, like the other per-server settings pages."
+      "purpose": "Scope Settings → Extensions to one environment, like the other per-server settings pages."
     },
     {
       "path": "apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.wake.testkit.ts",
@@ -499,6 +589,16 @@
       "purpose": "Read Extensions connector summaries as read-only Accounts rows linked to their owning Settings page."
     },
     {
+      "path": "apps/web/src/scient/accounts/ConnectionReview.tsx",
+      "anchor": "ManageConnectorsLink",
+      "purpose": "Read connector summaries on the selected host and open the existing Extensions repair action."
+    },
+    {
+      "path": "apps/web/src/scient/accounts/accountContinuity.ts",
+      "anchor": "connectionRepairs",
+      "purpose": "List enabled connectors that need sign-in or a key, excluding requests already shown in Needs you."
+    },
+    {
       "path": "apps/server/src/scient/accounts/mailboxCodeSource.ts",
       "anchor": "runtime.callForCodes",
       "purpose": "Read sign-in codes from a connected mailbox the person allowed in Accounts, through the connector runtime's own call."
@@ -517,6 +617,11 @@
       "path": "apps/server/src/scient/accounts/AccountsConnectorCredentials.ts",
       "anchor": "AccountsConnectorCredentials.readOwned",
       "purpose": "Keep the Extensions credential port on the Accounts encrypted-envelope implementation."
+    },
+    {
+      "path": "apps/server/src/scient/sources/linkPreview.ts",
+      "anchor": "from \"../extensions/connectors/ConnectorOutbound.ts\"",
+      "purpose": "Link previews reuse the Extensions public-address check for page and thumbnail requests."
     },
     {
       "path": "apps/server/src/scient/accounts/agent/request.ts",
@@ -650,7 +755,7 @@
     },
     {
       "path": "apps/server/src/server.testkit.ts",
-      "anchor": "SCIENT-FORK:START \u2014 the real extensions owners, as the server composes them.",
+      "anchor": "SCIENT-FORK:START — the real extensions owners, as the server composes them.",
       "purpose": "Compose the real extensions owners into the shared server router test harness."
     },
     {
@@ -692,6 +797,36 @@
       "path": "apps/web/src/scient/accounts/AccountDialog.tsx",
       "anchor": "import { extensionsInventory } from \"~/scient/extensions/extensionsState\";",
       "purpose": "The key editor names the connectors bound to the key it edits."
+    },
+    {
+      "path": "apps/server/src/scient/accounts/taskPinRules.ts",
+      "anchor": "connectorIsSomeoneElse",
+      "purpose": "Refuse a pinned scheduled task a connector the person put with another account."
+    },
+    {
+      "path": "packages/shared/src/scientAccountIdentity.ts",
+      "anchor": "IdentityConnector",
+      "purpose": "Read which account a connector signs in to, from its public summary."
+    },
+    {
+      "path": "apps/web/src/scient/accounts/ServicesDialog.tsx",
+      "anchor": "updateConnector",
+      "purpose": "Show each account's connectors, with their switch, linked to their Extensions page."
+    },
+    {
+      "path": "apps/web/src/scient/accounts/accountServicesView.ts",
+      "anchor": "ConnectorSummary",
+      "purpose": "List connectors as ways into the account they sign in to."
+    },
+    {
+      "path": "apps/web/src/scient/accounts/accountSorting.ts",
+      "anchor": "ConnectorSummary",
+      "purpose": "Let the person say which account a connector is."
+    },
+    {
+      "path": "apps/web/src/scient/accounts/useAgentsAccess.ts",
+      "anchor": "updateConnector",
+      "purpose": "Turn an account's connectors off for agents with its other ways, and back on Undo."
     }
   ]
 }

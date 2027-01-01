@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off globalFetch:off -- Exercise real browser navigation headers, non-navigation fetches and loopback expiry.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers, effecttsgo/global-fetch -- Exercise real browser navigation headers, non-navigation fetches and loopback expiry.
 import * as NodeHttp from "node:http";
 import * as NodeTimers from "node:timers";
 import { expect, it, vi } from "vite-plus/test";

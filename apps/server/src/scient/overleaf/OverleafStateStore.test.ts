@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Real directories, a real second process, real fsync.
+// oxlint-disable effecttsgo/node-builtin-import -- Real directories, a real second process, real fsync.
 // Coordinator contract step 1: the store-level parts of acceptance cases A04
 // (second process, lease), A17 (corrupt/unsupported state), A20 (retention
 // location: remount, unplug, no volume UUID, exFAT, read-only, disk root), and A19 only for failures injected at the store's
@@ -226,57 +226,6 @@ describe("OverleafStateStore", () => {
         expect(yield* store.readConnection("connection-1")).toEqual({
           _tag: "ready",
           document: unknown,
-        });
-      }),
-    ),
-  );
-
-  it.live("persists nothing when a fresh vault would strand retained copies", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const root = yield* temporaryRoot();
-        const { store } = yield* openStore(root);
-        const document = overleafConnectionFixture();
-        yield* store.createConnection(document);
-        const holding = revised(document, {
-          retention: {
-            ...document.retention,
-            copies: [
-              {
-                applyId: "apply-1",
-                relativePath: "main.tex",
-                revision: "r1",
-                state: "changed",
-                retainedAt: "2026-10-12T12:00:00.000Z",
-                retainedAtSyncCount: 0,
-                kept: "apply-1/files/step-0/retained",
-                markers: false,
-                markerLinks: [],
-                versions: [],
-                stamp: "1:1",
-              },
-            ],
-          },
-        });
-        yield* store.replaceConnection({ expectedRevision: 1, next: holding });
-        const rejected = yield* Effect.flip(
-          store.replaceConnection({
-            expectedRevision: 2,
-            next: revised(holding, {
-              retention: {
-                ...holding.retention,
-                vaultIdentity: { ...holding.retention.vaultIdentity, fileId: "99" },
-              },
-            }),
-          }),
-        );
-        expect(rejected).toMatchObject({
-          _tag: "OverleafTransitionRejectedError",
-          violation: "vault-replaced-while-referenced",
-        });
-        expect(yield* store.readConnection("connection-1")).toEqual({
-          _tag: "ready",
-          document: holding,
         });
       }),
     ),

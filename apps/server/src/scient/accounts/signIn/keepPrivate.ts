@@ -1,10 +1,8 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Opaque hand-off ids use the operating system CSPRNG.
-import type {
-  AccountId,
-  PreviewAutomationStatus,
-  PreviewTabId,
-  ThreadId,
-} from "@t3tools/contracts";
+// oxlint-disable effecttsgo/node-builtin-import -- Opaque hand-off ids use the operating system CSPRNG.
+import type { AccountId } from "@t3tools/contracts/scient/accounts";
+import type { PreviewAutomationStatus } from "@t3tools/contracts/previewAutomation";
+import type { PreviewTabId } from "@t3tools/contracts/preview";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as NodeCrypto from "node:crypto";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";

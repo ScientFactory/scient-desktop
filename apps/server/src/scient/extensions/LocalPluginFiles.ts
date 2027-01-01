@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- bounded reads of agent-owned plugin metadata.
+// oxlint-disable effecttsgo/node-builtin-import -- bounded reads of agent-owned plugin metadata.
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as Effect from "effect/Effect";

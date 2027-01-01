@@ -1,10 +1,10 @@
-// @effect-diagnostics nodeBuiltinImport:off - Exercise the production ledger against a disposable project.
+// oxlint-disable effecttsgo/node-builtin-import -- Exercise the production ledger against a disposable project.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { expect, it } from "vite-plus/test";
-import type { RecordingSessionPart } from "@t3tools/contracts";
+import type { RecordingSessionPart } from "@t3tools/contracts/recordingSession";
 import { makeRecordingSessions, recordingContentHash } from "./RecordingSessions.ts";
 
 it("combines recordings atomically and keeps the cited transcript through reorder, split and Trash", async () => {

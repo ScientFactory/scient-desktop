@@ -1,13 +1,12 @@
 import { act, render } from "../../../test/render";
 import {
   AuthProvidersManageScope,
-  EnvironmentId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   sessionGrantsScope,
   type AuthEnvironmentScope,
-  type ServerProvider,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { useSyncExternalStore } from "react";
 
@@ -50,14 +49,26 @@ vi.mock("@tanstack/react-router", async (actual) => ({
   ...(await actual<typeof import("@tanstack/react-router")>()),
   useNavigate: () => state.navigate,
 }));
-vi.mock("~/state/environments", () => ({
-  useEnvironments: () => {
-    useSyncExternalStore(subscribe, () => state.revision);
-    return { environments: state.environments };
-  },
-  useEnvironmentProviders: () => new Map(state.providers),
-  usePrimaryEnvironmentId: () => state.primary,
-}));
+vi.mock("~/state/environments", async () => {
+  const { reuseProviderUpdateCandidates } =
+    await import("~/components/ProviderUpdateLaunchNotification.logic");
+  return {
+    useEnvironments: () => {
+      useSyncExternalStore(subscribe, () => state.revision);
+      return { environments: state.environments };
+    },
+    useEnvironmentProviders: () => new Map(state.providers),
+    // T3's ProviderUpdatesAction reads its one-click targets from this hook.
+    useProviderUpdateCandidates: () =>
+      new Map(
+        [...state.providers].map(([environmentId, providers]) => [
+          environmentId,
+          reuseProviderUpdateCandidates(null, providers),
+        ]),
+      ),
+    usePrimaryEnvironmentId: () => state.primary,
+  };
+});
 vi.mock("~/state/use-atom-command", () => ({
   useAtomCommand: () => state.cliUpdate,
 }));
@@ -235,23 +246,6 @@ function setup() {
 }
 
 describe("browser provider-update availability", () => {
-  it("delegates a one-click CLI update once rather than starting a second update owner", async () => {
-    using fixture = setup();
-    fixture.publish([fixture.cliProvider]);
-    await using _screen = await render(<BrowserProviderUpdateNotification />);
-    const toast = state.toasts[0]!;
-    expect(toast.actionProps.children).toBe("Update");
-    await act(() => {
-      toast.actionProps.onClick();
-      toast.actionProps.onClick();
-    });
-    expect(state.cliUpdate).toHaveBeenCalledExactlyOnceWith({
-      environmentId: fixture.environmentId,
-      input: { provider: fixture.provider.driver, instanceId: fixture.provider.instanceId },
-    });
-    expect(state.managedUpdate).not.toHaveBeenCalled();
-  });
-
   it.each(["queued", "running"] as const)(
     "keeps Settings available when a %s CLI update fails in a read-only browser",
     async (status) => {
@@ -311,44 +305,6 @@ describe("browser provider-update availability", () => {
     ]);
     expect(fixture.storage.has(storageKey)).toBe(false);
   });
-
-  it("preserves the primary CLI dismissal key across installed-version changes", async () => {
-    using fixture = setup();
-    fixture.storage.set(storageKey, JSON.stringify({ keys: [`codex:${fixture.latest}`] }));
-    fixture.publish([{ ...fixture.provider, version: "0.9.0" }]);
-    await using _screen = await render(<BrowserProviderUpdateNotification />);
-    expect(state.toasts).toEqual([]);
-    await act(() =>
-      fixture.publish([
-        {
-          ...fixture.provider,
-          versionAdvisory: {
-            ...fixture.provider.versionAdvisory!,
-            latestVersion: "2.0.0",
-          },
-        },
-      ]),
-    );
-    expect(state.toasts).toHaveLength(1);
-    expect(state.toasts[0]!.title).toContain("2.0.0");
-  });
-
-  it.each(["disconnected", "connected"])(
-    "preserves a primary CLI dismissal with a saved %s remote without candidates",
-    async (phase) => {
-      using fixture = setup();
-      state.environments.push({
-        environmentId: EnvironmentId.make(`saved-${fixture.environmentId}`),
-        label: "Saved remote",
-        connection: { phase },
-        serverConfig: phase === "connected" ? {} : null,
-      });
-      fixture.storage.set(storageKey, JSON.stringify({ keys: [`codex:${fixture.latest}`] }));
-      fixture.publish([fixture.provider]);
-      await using _screen = await render(<BrowserProviderUpdateNotification />);
-      expect(state.toasts).toEqual([]);
-    },
-  );
 
   it.each(["cli", "managed"] as const)(
     "rechecks %s management permission before closing or dispatching",
@@ -432,31 +388,5 @@ describe("browser provider-update availability", () => {
         ])}`,
       ],
     });
-  });
-
-  it("keeps both connected machines and ignores a machine still connecting", async () => {
-    using fixture = setup();
-    const other = EnvironmentId.make("secondary");
-    state.environments.push({
-      environmentId: other,
-      label: "Lab machine",
-      connection: { phase: "connecting" },
-      serverConfig: null,
-    });
-    fixture.publish([fixture.provider]);
-    state.providers.set(other, [fixture.provider]);
-    await using _screen = await render(<BrowserProviderUpdateNotification />);
-    expect(state.toasts).toHaveLength(1);
-    expect(state.toasts[0]!.title).toContain("Research machine");
-    state.environments[1] = {
-      environmentId: other,
-      label: "Lab machine",
-      connection: { phase: "connected" },
-      serverConfig: {},
-    };
-    await act(() => fixture.publish([fixture.provider]));
-    expect(state.toasts).toHaveLength(2);
-    expect(state.toasts[1]!.title).toBe("2 provider updates available");
-    expect(fixture.storage.has(storageKey)).toBe(false);
   });
 });

@@ -6,10 +6,10 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type { ThreadQueueWorkflowState } from "@t3tools/client-runtime/state/thread-workflows";
 import type { ThreadStructure } from "@t3tools/client-runtime/state/models";
-import type { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { msg, T, useMessages } from "gt-react";
 import { CircleAlertIcon } from "lucide-react";
-import { useRef, useState } from "react";
+import { useState } from "react";
 
 import { ComposerBanner } from "../../components/chat/ComposerBanner";
 import { Button } from "../../components/ui/button";
@@ -36,13 +36,23 @@ export function useScientQueueParts(input: {
   readonly projection: Projection | undefined;
   readonly workflow: ThreadQueueWorkflowState | null;
   readonly error: string | null | undefined;
+  readonly threadKey: string;
+  readonly isBusy: () => boolean;
   readonly setBusyRunId: (runId: RunId | null) => void;
 }) {
   const { projection, workflow } = input;
   const resume = useAtomCommand(threadEnvironment.resumeThreadQueue);
   const m = useMessages();
-  const [actionError, setActionError] = useState<string | null>(null);
-  const busyRef = useRef(false);
+  const [errors, setErrors] = useState<ReadonlyMap<string, string>>(() => new Map());
+  const setActionError = (message: string | null) => {
+    setErrors((previous) => {
+      if (message === null && !previous.has(input.threadKey)) return previous;
+      const next = new Map(previous);
+      if (message === null) next.delete(input.threadKey);
+      else next.set(input.threadKey, message);
+      return next;
+    });
+  };
   const queued = workflow?.queuedRuns ?? [];
   const head = queued[0];
 
@@ -62,8 +72,7 @@ export function useScientQueueParts(input: {
     runId: RunId,
     action: () => Promise<AtomCommandResult<unknown, unknown>>,
   ) => {
-    if (busyRef.current) return;
-    busyRef.current = true;
+    if (input.isBusy()) return;
     input.setBusyRunId(runId);
     setActionError(null);
     const settled = await settlePromise(action);
@@ -76,7 +85,6 @@ export function useScientQueueParts(input: {
           : m(msg("The queued message action failed. Try again.")),
       );
     }
-    busyRef.current = false;
     input.setBusyRunId(null);
   };
 
@@ -93,8 +101,8 @@ export function useScientQueueParts(input: {
 
   return {
     perform,
-    isBusy: () => busyRef.current,
-    notice: actionError ?? input.error ?? (failedHead ? FAILED_START_NOTICE : null),
+    setActionError,
+    notice: errors.get(input.threadKey) ?? input.error ?? (failedHead ? FAILED_START_NOTICE : null),
     retry,
   };
 }

@@ -4,8 +4,8 @@ import type {
   OrchestrationV2DomainEvent,
   OrchestrationV2StoredEvent,
   OrchestrationV2ThreadProjection,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -26,7 +26,7 @@ import type { ProviderEventIngestorV2Shape } from "../ProviderEventIngestor.ts";
 import type * as ProjectionStore from "../ProjectionStore.ts";
 import type * as ProjectStore from "../ProjectStore.ts";
 import type { ProviderEventRoutingState } from "../RunExecutionService.ts";
-import type { makeCommitPublication } from "./CommitPublication.ts";
+import type { CommitAndPublish } from "./CommitPublication.ts";
 
 /** The records that decide whether a captured owner still runs its thread. */
 const RUNNING_FORK_OWNER_FIELDS = [
@@ -61,6 +61,7 @@ export const readCurrentRunningForkOwner = Effect.fnUntraced(function* (
     {
       turnItemRunIds: [owner.runId],
       turnItemTypes: ["run_interrupt_request", "run_interrupt_result"],
+      turnItemStatuses: ["completed", "interrupted"],
     },
   );
   const project = yield* projectStore.get(current.thread.projectId);
@@ -241,9 +242,7 @@ export const makeRunningForkTextSnapshots = (input: {
  */
 export const makeRunningForkTextCapture = <EOwner, EAppend, ESequence>(deps: {
   /** Commits after queued provider snapshots of `threadIds`, then publishes. */
-  readonly commitAndPublishFor: (
-    threadIds: ReadonlyArray<ThreadId>,
-  ) => Effect.Success<ReturnType<typeof makeCommitPublication>>["commitAndPublish"];
+  readonly commitAndPublishFor: (threadIds: ReadonlyArray<ThreadId>) => CommitAndPublish;
   readonly readOwner: (owner: ProviderTextSnapshotOwner) => Effect.Effect<unknown, EOwner>;
   /** Normalizes, appends and applies the events inside the transaction. */
   readonly appendAndApply: (

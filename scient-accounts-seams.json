@@ -10,6 +10,7 @@
   ],
   "ownedFiles": [
     "apps/server/src/testUtils/pureUnitFiles.json",
+    "apps/web/src/testUtils/pureUnitFiles.json",
     "apps/web/src/testUtils/shardWeights.json",
     "evals/mcp-tool-use/cases/accounts.ndjson",
     "packages/contracts/src/scient/accounts.ts",
@@ -20,10 +21,18 @@
     "apps/web/src/routes/finish.tsx",
     "apps/server/src/scient/whatsapp/paperHandoff.testkit.ts",
     "packages/contracts/src/clientRpcPermissions.scient.test.ts",
+    "apps/server/src/mcp/toolkits/google/handlers.ts",
+    "apps/server/src/mcp/toolkits/google/operations.ts",
+    "apps/server/src/mcp/toolkits/google/tools.ts",
     "apps/server/src/mcp/toolkits/preview/handlers.scient.test.ts",
     "packages/shared/src/scientAccountSecretRequest.ts",
     "packages/shared/src/scientAccountAuthorization.ts",
+    "packages/shared/src/scientAccountIdentity.ts",
+    "packages/shared/src/scientAccountIdentity.test.ts",
     "packages/shared/src/scientAccountSignIn.ts",
+    "packages/shared/src/scientDetailField.ts",
+    "packages/shared/src/scientDetailSuggestions.ts",
+    "packages/shared/src/scientDetailSuggestions.test.ts",
     "packages/shared/src/scientSiteMatch.ts",
     "packages/shared/src/scientLoginFields.ts",
     "packages/shared/src/scientBrowserProfileChoice.ts",
@@ -41,7 +50,31 @@
     "apps/server/src/telemetry/AccountCredentialAnalytics.ts",
     "apps/server/src/telemetry/AccountCredentialAnalytics.test.ts",
     "apps/server/src/telemetry/CredentialInventories.ts",
-    "apps/server/src/telemetry/CredentialInventories.test.ts"
+    "apps/server/src/telemetry/CredentialInventories.test.ts",
+    "apps/mobile/src/features/browser/BrowserSignInKey.tsx",
+    "apps/mobile/src/features/settings/SettingsAccountsRouteScreen.tsx",
+    "apps/mobile/src/features/threads/accountRequests.ts",
+    "apps/mobile/src/features/threads/textedCodes.ts",
+    "apps/mobile/src/features/threads/useTextedCode.ts",
+    "apps/server/src/scient/sources/libraryKeys.ts",
+    "apps/server/src/scientServerSettings.ts",
+    "apps/web/src/components/settings/ModelConnectionEditor.tsx",
+    "apps/web/src/lib/finishSignInLink.ts",
+    "apps/web/src/scient/analytics/accountBrowserAnalytics.ts",
+    "apps/web/src/scient/extensions/ExtensionDetailPages.tsx",
+    "apps/web/src/scient/extensions/LocalSetupFields.tsx",
+    "apps/web/src/scient/sources/LibraryKeys.tsx",
+    "apps/web/src/scient/voice/cloudDictation.tsx",
+    "packages/shared/src/scientConnectorKeys.ts",
+    "packages/shared/src/scientCookieWriteBack.ts",
+    "packages/shared/src/scientLibraryKeys.ts",
+    "packages/shared/src/scientLoginIdentity.ts",
+    "packages/shared/src/scientPaperLinks.ts",
+    "packages/shared/src/scientSessionCookies.ts",
+    "packages/shared/src/scientSessionDelivery.ts",
+    "packages/shared/src/scientSessionQualify.ts",
+    "packages/shared/src/scientSetupQr.ts",
+    "packages/shared/src/scientUniversityGroups.ts"
   ],
   "accountsDiffSignals": [
     "scient/accounts",
@@ -91,6 +124,11 @@
       "path": "apps/desktop/src/preview-pick-preload.ts",
       "anchor": "installSignInCapture(",
       "purpose": "Install submitted sign-in capture and login-form reporting in preview guest preloads."
+    },
+    {
+      "path": "apps/desktop/src/preview/DesktopBrowserHost.ts",
+      "anchor": "const operation = openOperationWindow();",
+      "purpose": "Attach a disposable, isolated window for the private university setup test."
     },
     {
       "path": "apps/desktop/src/preview/Manager.ts",
@@ -179,8 +217,8 @@
     },
     {
       "path": "apps/web/src/components/settings/SettingsSidebarNav.tsx",
-      "anchor": "Scient Accounts: discover supported Accounts environments.",
-      "purpose": "Show Accounts in the first settings group only on a server that supports its snapshot."
+      "anchor": "useScientSettingsNavigation(pathname)",
+      "purpose": "Mount the navigation that shows Accounts, and its waiting mark, only on a server that supports its snapshot."
     },
     {
       "path": "apps/web/src/components/settings/SettingsBreadcrumb.tsx",
@@ -278,8 +316,8 @@
       "purpose": "Treat the Accounts change feed as a subscription stream in the shared RPC client."
     },
     {
-      "path": "packages/contracts/src/index.ts",
-      "anchor": "./scient/accounts.ts",
+      "path": "packages/contracts/package.json",
+      "anchor": "./src/scient/accounts.ts",
       "purpose": "Export the fork-owned Accounts contracts."
     },
     {
@@ -429,7 +467,7 @@
     },
     {
       "path": "apps/web/src/components/settings/AddProviderInstanceDialog.tsx",
-      "anchor": "SCIENT-FORK:START — Scient Accounts: offer the keys kept from an earlier agent of this kind.",
+      "anchor": "await keptKeys.applyTo(id);",
       "purpose": "Offer the keys Accounts kept from a removed agent when one of the same kind is added, and put them back after it is created."
     },
     {
@@ -498,8 +536,8 @@
       "purpose": "Provider error text never repeats the key a text generator sent, typed or from Accounts."
     },
     {
-      "path": "apps/web/src/components/settings/ProviderInstanceCard.tsx",
-      "anchor": "import { VariableAccountKey } from \"~/scient/accounts/VariableAccountKey\";",
+      "path": "apps/web/src/components/settings/ProviderEnvironmentSection.tsx",
+      "anchor": "<VariableAccountKey",
       "purpose": "A saved sensitive agent variable can follow a key in Accounts, through the shared key picker."
     },
     {
@@ -596,9 +634,29 @@
       "path": "packages/contracts/src/relay.ts",
       "anchor": "SCIENT-FORK:START — Scient Accounts: shown on the phone, never alerted (a notice's outcome).",
       "purpose": "Mark a code notice's outcome row as silent in the relay contract."
+    },
+    {
+      "path": "apps/web/src/components/settings/ScheduledTasksSettings.tsx",
+      "anchor": "SCIENT-FORK:START — the account the task runs as, which Accounts keeps.",
+      "purpose": "Choose the account a scheduled task runs as in its editor, set and released around the save."
     }
   ],
   "scientMounts": [
+    {
+      "path": "apps/web/src/scient/settings/useScientSettingsNavigation.tsx",
+      "anchor": "accountsAvailability(environmentId)",
+      "purpose": "Read Accounts support and waiting requests on the computer the Settings scope names, for the navigation and search."
+    },
+    {
+      "path": "apps/web/src/scient/settings/settingsNavigationVisibility.ts",
+      "anchor": "/settings/secrets",
+      "purpose": "Show Accounts where the server supports it, and Secrets only where it does not."
+    },
+    {
+      "path": "apps/web/src/scient/settings/settingsNavigationIcons.tsx",
+      "anchor": "AccountsIcon",
+      "purpose": "Give the Accounts page its Settings navigation icon."
+    },
     {
       "path": "apps/server/src/scient/whatsapp/WhatsAppTalk.ts",
       "anchor": "accounts.signInAttempts",
@@ -638,6 +696,11 @@
       "path": "apps/web/src/scient/browser/BrowserHome.tsx",
       "anchor": "~/scient/accounts/useAccounts",
       "purpose": "Show a university's Moodle on the empty tab from the addresses a profile signs in with."
+    },
+    {
+      "path": "apps/web/src/scient/browser/browserDownloadsState.ts",
+      "anchor": "~/scient/accounts/profileGenerations",
+      "purpose": "Show the downloads of a profile's current data, so a cleared profile starts a new list."
     },
     {
       "path": "apps/web/src/scient/browser/browserShortcuts.ts",
@@ -888,6 +951,26 @@
       "path": ".github/scripts/overleaf-windows-ci-gate.mjs",
       "anchor": "\"apps/server/src/scient/accounts/\",",
       "purpose": "Select Overleaf Windows CI qualification when desktop or server Accounts sources change."
+    },
+    {
+      "path": "apps/server/src/telemetry/ToolAnswers.ts",
+      "anchor": "scient_account_add: \"status\"",
+      "purpose": "Record what a person answered on an Accounts card the agent opened, as a closed status, never a value, name or site."
+    },
+    {
+      "path": "packages/scient-analytics/src/conformance.ts",
+      "anchor": "tool: \"scient_account_add\"",
+      "purpose": "Show the wire shape of an Accounts card answer on agent tool events."
+    },
+    {
+      "path": "packages/scient-analytics/fixtures/contract-v12.json",
+      "anchor": "\"tool\": \"scient_account_add\"",
+      "purpose": "Generated wire example of an Accounts card answer on agent tool events."
+    },
+    {
+      "path": "apps/server/src/scient/extensions/connectors/ConnectorProxyRoute.ts",
+      "anchor": "connectorIsSomeoneElse",
+      "purpose": "Refuse a pinned scheduled task's call to a connector the person put with another account."
     }
   ]
 }

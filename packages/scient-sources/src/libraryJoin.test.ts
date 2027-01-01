@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Joins real Libraries in temporary folders.
+// oxlint-disable effecttsgo/node-builtin-import -- Joins real Libraries in temporary folders.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";

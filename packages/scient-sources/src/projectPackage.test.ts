@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Package tests move real folders between projects and Libraries.
+// oxlint-disable effecttsgo/node-builtin-import -- Package tests move real folders between projects and Libraries.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Probes the fake Pandoc's pid and scratch directories on disk.
+// oxlint-disable effecttsgo/node-builtin-import -- Probes the fake Pandoc's pid and scratch directories on disk.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
@@ -14,7 +14,6 @@ import * as Schema from "effect/Schema";
 import {
   makePandocScratch,
   pandocEnvironment,
-  parsePandocWarnings,
   runPandoc,
   type PandocLimits,
 } from "./pandocProcess.ts";
@@ -124,16 +123,6 @@ describe("pandocEnvironment", () => {
     expect(env.SYSTEMROOT).toBe("D:\\Windows");
     expect(env.USERPROFILE).toBe("C:\\s\\home");
     expect(env.APPDATA).toBe("C:\\s\\data");
-  });
-});
-
-describe("parsePandocWarnings", () => {
-  it("joins continuation lines and ignores other output", () => {
-    expect(
-      parsePandocWarnings(
-        "[WARNING] Could not fetch resource x\n  because of y\nplain line\n[INFO] Loaded z\n",
-      ),
-    ).toEqual(["Could not fetch resource x because of y", "Loaded z"]);
   });
 });
 

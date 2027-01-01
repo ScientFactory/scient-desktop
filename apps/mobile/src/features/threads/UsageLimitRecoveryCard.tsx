@@ -1,16 +1,21 @@
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { limitRecoveryOwnsSnooze } from "@t3tools/client-runtime/state/thread-execution";
-import type { EnvironmentId } from "@t3tools/contracts";
+import {
+  limitRecoveryOwnsSnooze,
+  threadLimitNoticeResetAt,
+} from "@t3tools/client-runtime/state/thread-execution";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   CHATGPT_USAGE_LIMIT_CODE,
   CHATGPT_USAGE_URL,
   CHATGPT_WORKSPACE_ADMIN_REQUEST,
   CHATGPT_WORKSPACE_USAGE_LIMIT_CODE,
 } from "@t3tools/shared/usageLimits";
-import * as Clipboard from "expo-clipboard";
+// SCIENT-FORK:START
+import { openRouterLimitCopy } from "@t3tools/shared/usageLimitsCopy";
+// SCIENT-FORK:END
 import { useMessages, T, useGT } from "gt-react-native";
 
 import { useState } from "react";
@@ -18,8 +23,8 @@ import { Pressable, View } from "react-native";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { AppText as Text } from "../../components/ui/AppText";
-import { useDeadlinePassed } from "../../lib/clock";
-import { notifyClipboardWriteStart } from "../../lib/clipboardWriteObserver";
+import { useDeadlinePassed, useNowAfter } from "../../lib/clock";
+import { tryCopyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 
@@ -35,14 +40,18 @@ export function UsageLimitRecoveryCard({
   const updateMetadata = useAtomCommand(threadEnvironment.updateMetadata);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const resetAt = thread.runtime?.usageLimitResetAt ?? null;
+  const runId = thread.latestRun?.runId;
+  const recovery = thread.limitRecovery;
+  const nowMs = useNowAfter(thread.snoozedUntil ? Date.parse(thread.snoozedUntil) : null);
+  const resetAt = threadLimitNoticeResetAt(thread, nowMs);
   const canSchedule =
     thread.settledOverride !== "settled" &&
     resetAt !== null &&
-    Date.parse(resetAt) > Date.parse(thread.latestRun?.completedAt ?? thread.updatedAt);
+    Date.parse(resetAt) >
+      Date.parse(
+        thread.latestRun?.completedAt ?? thread.latestRun?.requestedAt ?? thread.updatedAt,
+      );
   const resetPassed = useDeadlinePassed(resetAt === null ? null : Date.parse(resetAt));
-  const runId = thread.latestRun?.runId;
-  const recovery = thread.limitRecovery;
   const scheduled =
     recovery?.runId === runId && recovery?.resetAt === resetAt && recovery?.autoResume;
   const displayAt =
@@ -60,6 +69,9 @@ export function UsageLimitRecoveryCard({
   // OpenAI's partner guidelines specify the ChatGPT notice and its action.
   const workspaceLimit = code === CHATGPT_WORKSPACE_USAGE_LIMIT_CODE;
   const chatGptLimit = workspaceLimit || code === CHATGPT_USAGE_LIMIT_CODE;
+  // SCIENT-FORK:START — a limit set in OpenRouter, not by the model's provider.
+  const openRouterLimit = openRouterLimitCopy(code, m);
+  // SCIENT-FORK:END
   if (
     thread.runtime?.status !== "failed" ||
     // Older servers report ChatGPT sharing limits as provider errors.
@@ -69,6 +81,8 @@ export function UsageLimitRecoveryCard({
     return null;
   const resumes = canSchedule && scheduled;
   const resumesUpcoming = resumes && !displayPassed;
+  const isRetry = resetAt !== (thread.runtime.usageLimitResetAt ?? null);
+  const retryPending = displayPassed && isRetry;
   const shownAt = resumesUpcoming ? displayAt : resetAt;
   const resetDate = shownAt
     ? new Date(shownAt).toLocaleString(undefined, {
@@ -78,8 +92,9 @@ export function UsageLimitRecoveryCard({
         minute: "2-digit",
       })
     : null;
-  const resetText =
-    resetDate === null
+  const resetText = retryPending
+    ? gt`Waiting to retry.`
+    : resetDate === null
       ? null
       : resumesUpcoming
         ? gt`Resumes ${{ date: resetDate }}.`
@@ -126,12 +141,11 @@ export function UsageLimitRecoveryCard({
           setError(null);
           setCopied(false);
           setActionPending(true);
-          notifyClipboardWriteStart();
-          void Clipboard.setStringAsync(CHATGPT_WORKSPACE_ADMIN_REQUEST)
-            .then(
-              () => setCopied(true),
-              () => setError(gt`Could not copy the request. Try again.`),
-            )
+          void tryCopyTextWithHaptic(CHATGPT_WORKSPACE_ADMIN_REQUEST, { target: "admin request" })
+            .then((didCopy) => {
+              if (didCopy) setCopied(true);
+              else setError(gt`Could not copy the request. Try again.`);
+            })
             .finally(() => setActionPending(false));
         },
       }
@@ -165,9 +179,16 @@ export function UsageLimitRecoveryCard({
             <T>ChatGPT usage limit reached</T>
           </Text>
         ) : null}
+        {/* SCIENT-FORK:START */}
+        {openRouterLimit ? (
+          <Text className="text-sm font-t3-medium text-foreground">{openRouterLimit.title}</Text>
+        ) : null}
+        {/* SCIENT-FORK:END */}
         <Text
           className={
-            chatGptLimit ? "text-sm text-foreground-muted" : "text-sm text-warning-foreground"
+            chatGptLimit || openRouterLimit
+              ? "text-sm text-foreground-muted"
+              : "text-sm text-warning-foreground"
           }
         >
           {workspaceLimit
@@ -176,14 +197,21 @@ export function UsageLimitRecoveryCard({
               : gt`You've reached your workspace's limit for using your ChatGPT plan in other apps. Copy a request to ask your workspace admin for increased usage limits.`
             : chatGptLimit
               ? (resetText ?? gt`Review your usage settings in ChatGPT.`)
-              : resetDate !== null
-                ? resumesUpcoming
-                  ? gt`Usage limit reached. Resumes ${{ date: resetDate }}.`
-                  : resetPassed
-                    ? gt`Usage limit reached. Reset ${{ date: resetDate }}.`
-                    : gt`Usage limit reached. Resets ${{ date: resetDate }}.`
-                : gt`Usage limit reached. The provider did not report a reset time. Retry manually when your limit is available.`}
+              : openRouterLimit
+                ? (resetText ?? openRouterLimit.hint)
+                : retryPending
+                  ? gt`Usage limit reached. Waiting to retry.`
+                  : resetDate !== null
+                    ? resumesUpcoming
+                      ? gt`Usage limit reached. Resumes ${{ date: resetDate }}.`
+                      : resetPassed
+                        ? gt`Usage limit reached. Reset ${{ date: resetDate }}.`
+                        : gt`Usage limit reached. Resets ${{ date: resetDate }}.`
+                    : gt`Usage limit reached. The provider did not report a reset time. Retry manually when your limit is available.`}
         </Text>
+        {workspaceLimit && isRetry && resumes && resetText !== null ? (
+          <Text className="text-sm text-foreground-muted">{resetText}</Text>
+        ) : null}
         {chatGptLimit || canSchedule ? (
           // The margins cancel the 44pt touch height so the links sit 8pt under the text.
           <View className="-mb-3 -mt-2 flex-row flex-wrap gap-x-4">
@@ -246,7 +274,7 @@ function RecoveryAction(props: {
         className={
           props.disabled
             ? "text-sm font-t3-medium text-foreground-muted"
-            : "text-sm font-t3-medium text-primary"
+            : "text-sm font-t3-medium text-primary-text"
         }
       >
         {props.label}

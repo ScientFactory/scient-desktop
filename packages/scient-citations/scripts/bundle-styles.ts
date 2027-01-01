@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- A maintainer script that writes the bundled style file.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console, effecttsgo/global-fetch -- A maintainer script that downloads pinned styles, writes the bundled style file and reports progress.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 

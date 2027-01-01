@@ -1,7 +1,7 @@
 import "fake-indexeddb/auto";
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { projectFileOperationKey } from "@t3tools/client-runtime/state/projects";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Cause from "effect/Cause";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { indexedDbMarkdownDrafts } from "~/scient/markdownEditor/persistence/markdownDraftCheckpoint";
@@ -245,6 +245,46 @@ describe("WorkspaceFileSessionRegistry durable leases", () => {
     await expect(lease.flush()).resolves.toBe(true);
     expect(disk.source).toBe("BC");
   });
+
+  it.each([
+    { views: 0, typedAfter: false, drops: 1 },
+    { views: 1, typedAfter: false, drops: 1 },
+    { views: 2, typedAfter: false, drops: 1 },
+    { views: 0, typedAfter: true, drops: 0 },
+  ])(
+    "drops the shared draft $drops time(s) with $views view(s) open, typed after the choice: $typedAfter",
+    async ({ views, typedAfter, drops }) => {
+      const sent: string[] = [];
+      const admitted = Promise.withResolvers<void>();
+      const reply = Promise.withResolvers<void>();
+      const onDiscarded = vi.fn();
+      const owner = registry();
+      const input = options({
+        persist: async (source) => {
+          sent.push(source);
+          admitted.resolve();
+          await reply.promise;
+          return AsyncResult.success({ revision: `r${source}` });
+        },
+        onDiscarded,
+      });
+      const leases = [owner.acquire(input), owner.acquire(input)];
+      await leases[0]!.ready();
+      leases[0]!.change("B");
+      const saving = leases[0]!.flush();
+      await admitted.promise;
+      leases[0]!.change("C");
+      leases[0]!.discardPending("rA", 1);
+      if (typedAfter) leases[0]!.change("D");
+      for (const lease of leases.slice(views)) lease.release();
+      expect(onDiscarded).not.toHaveBeenCalled();
+      reply.resolve();
+      await saving;
+      await vi.waitFor(() => expect(owner.entryCount).toBe(views === 0 ? 0 : 1));
+      expect(onDiscarded).toHaveBeenCalledTimes(drops);
+      expect(sent).toEqual(typedAfter ? ["B", "D"] : ["B"]);
+    },
+  );
 
   it("resends once per Try again click, however many views send it", async () => {
     let reachable = false;

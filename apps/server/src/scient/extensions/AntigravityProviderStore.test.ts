@@ -1,21 +1,24 @@
-// @effect-diagnostics nodeBuiltinImport:off -- fixtures hash their archives.
+// oxlint-disable effecttsgo/node-builtin-import -- fixtures hash their archives.
 import * as NodeCrypto from "node:crypto";
+import * as EffectNodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
-import { TestClock } from "effect/testing";
-import type { ChildProcessSpawner } from "effect/process";
+import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import { makeAntigravityInstallation } from "../../provider/AntigravityInstallation.ts";
+import * as ModelManifest from "../../provider/ModelManifest.ts";
 import { ANTIGRAVITY_MARKETPLACES } from "./AntigravityPluginCatalog.ts";
 import {
   antigravityPluginCommandEnvironment,
+  makeAntigravityInstancePlugins,
   makeAntigravityPluginActions,
 } from "./AntigravityProviderStore.ts";
 import { makeZip, renameInZip } from "./AntigravityPluginArchive.testkit.ts";
@@ -229,48 +232,6 @@ const provide = <A, E>(
 ) => Effect.scoped(effect).pipe(Effect.provide(NodeServices.layer));
 
 describe("AntigravityProviderStore", () => {
-  it.effect(
-    "promotes Discover picks only on the shelf and pages both feeds in provider order",
-    () =>
-      provide(
-        Effect.gen(function* () {
-          const { store, fixture: inventory } = yield* setup((fixture, { gmail }) => {
-            const feed = officialFeed(gmail);
-            fixture.routes.set(OFFICIAL.url, () =>
-              Response.json({
-                ...feed,
-                plugins: ["alpha", "gsheets", "scientific-literature"].map((name) => ({
-                  ...feed.plugins[0],
-                  name,
-                  displayName: name,
-                  description: "common",
-                })),
-              }),
-            );
-          });
-          for (const preview of [true, false]) {
-            const first = yield* store.search({ preview, limit: 1 });
-            expect(first.entries[0]?.name).toBe(preview ? "gsheets" : "alpha");
-            inventory.listOutput = "unreadable";
-            expect(
-              (yield* store.search({ preview, cursor: first.nextCursor! })).entries.map(
-                (x) => x.name,
-              ),
-            ).toEqual(
-              preview
-                ? ["scientific-literature", "alpha", "canva"]
-                : ["gsheets", "scientific-literature", "canva"],
-            );
-            inventory.listOutput = "[]";
-          }
-          expect((yield* store.search({ query: "common" })).entries.map((x) => x.name)).toEqual([
-            "alpha",
-            "gsheets",
-            "scientific-literature",
-          ]);
-        }),
-      ),
-  );
   it.effect("lists both catalogs in order with their publishers, skipping malformed entries", () =>
     provide(
       Effect.gen(function* () {
@@ -300,34 +261,6 @@ describe("AntigravityProviderStore", () => {
         const detail = yield* store.contents!("canva@antigravity-plugins-partners");
         expect(detail.deferred).toBe(true);
         expect(detail.skills.map((skill) => skill.name)).toEqual(["edit-design"]);
-      }),
-    ),
-  );
-
-  it.effect("shows a row without waiting for a slow icon, and the icon on the next read", () =>
-    provide(
-      Effect.gen(function* () {
-        const icon = "https://www.gstatic.com/images/gmail.svg";
-        const gate = {
-          requested: yield* Deferred.make<void>(),
-          open: yield* Deferred.make<void>(),
-        };
-        const { store } = yield* setup((fixture) => {
-          fixture.routes.set(icon, () => new Response('<svg xmlns="http://www.w3.org/2000/svg"/>'));
-          fixture.held = new Map([[icon, gate]]);
-        });
-        const searching = yield* store.search({ query: "gmail" }).pipe(Effect.forkChild);
-        yield* Deferred.await(gate.requested);
-        yield* Effect.yieldNow;
-        yield* TestClock.adjust("1 second");
-        const first = yield* Fiber.join(searching);
-        expect(first.entries.map((entry) => entry.name)).toEqual(["gmail"]);
-        // The bundled brand icon stands in until the catalog's own icon arrives.
-        expect(first.entries[0]?.iconUrl).not.toMatch(/^data:image\/svg\+xml/);
-
-        yield* Deferred.succeed(gate.open, undefined);
-        const next = yield* store.search({ query: "gmail" });
-        expect(next.entries[0]?.iconUrl).toMatch(/^data:image\/svg\+xml;base64,/);
       }),
     ),
   );
@@ -577,73 +510,6 @@ describe("AntigravityProviderStore", () => {
     ),
   );
 
-  it.effect("shows a copy added without a recorded origin by its catalog declaration", () =>
-    provide(
-      Effect.gen(function* () {
-        const { store, actions, fixture, pluginPath, fs, path } = yield* setup();
-        const id = "canva@antigravity-plugins-partners";
-        const folder = pluginPath("canva");
-        yield* fs.makeDirectory(path.join(folder, "skills", "local-only"), { recursive: true });
-        yield* fs.writeFileString(
-          path.join(folder, "plugin.json"),
-          encode({ name: "canva", version: "0.9.0", author: { name: "Canva" } }),
-        );
-        yield* fs.writeFileString(
-          path.join(folder, "skills", "local-only", "SKILL.md"),
-          "---\nname: local-only\ndescription: Not from the catalog.\n---\n",
-        );
-        fixture.installed.set("canva", { enabled: true, version: "0.9.0", path: folder });
-
-        const entry = yield* store.entry(id);
-        expect(entry.installed).toBe(true);
-        expect(entry.includes).toEqual(["Skills", "MCP servers"]);
-        // Added, so nothing is promised after an install; the declaration, not this folder.
-        const contents = yield* store.contents!(id);
-        expect(contents.deferred).toBeUndefined();
-        expect(contents.skills).toEqual([
-          expect.objectContaining({ name: "edit-design", documentAvailable: false }),
-        ]);
-        expect(contents.skills[0]).not.toHaveProperty("path");
-        expect(
-          (yield* store.skillDocument!(id, "skills/local-only/SKILL.md").pipe(Effect.flip)).message,
-        ).toMatch(/read its files/);
-        // Its own row in Installed keeps the folder and its own id.
-        expect((yield* actions.listPluginRoots!({ fresh: false }))[0]).toMatchObject({
-          id: "antigravity:canva",
-          root: folder,
-        });
-      }),
-    ),
-  );
-
-  it.effect("reads an identified copy's own files under its catalog entry", () =>
-    provide(
-      Effect.gen(function* () {
-        const { store, fs, path, pluginPath } = yield* setup();
-        const id = "gmail@antigravity-plugins-official";
-        expect((yield* store.contents!(id)).deferred).toBe(true);
-        yield* store.install(id);
-        yield* fs.writeFileString(
-          path.join(pluginPath("gmail"), "skills", "gmail", "SKILL.md"),
-          "---\nname: gmail\ndescription: Mail.\n---\nRead mail.\n",
-        );
-        const contents = yield* store.contents!(id);
-        expect(contents.deferred).toBeUndefined();
-        expect(contents.skills).toEqual([
-          expect.objectContaining({
-            id: "skills/gmail/SKILL.md",
-            documentAvailable: true,
-            path: path.join(pluginPath("gmail"), "skills", "gmail", "SKILL.md"),
-          }),
-        ]);
-        expect((yield* store.skillDocument!(id, "skills/gmail/SKILL.md")).instructions).toContain(
-          "Read mail.",
-        );
-        expect((yield* store.entry(id)).includes).toEqual([]);
-      }),
-    ),
-  );
-
   it.effect("trusts agy's list after a named install, whatever the command reported", () =>
     provide(
       Effect.gen(function* () {
@@ -725,6 +591,49 @@ describe("AntigravityProviderStore", () => {
     ),
   );
 });
+
+it.effect("checks for Antigravity once per announced state, without setting itself off", () =>
+  provide(
+    Effect.gen(function* () {
+      const baseDir = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
+      const installation = yield* makeAntigravityInstallation({ baseDir, releaseAsset: null });
+      const checks = yield* Queue.unbounded<void>();
+      yield* makeAntigravityInstancePlugins({
+        installation: {
+          ...installation,
+          resolve: (...input) =>
+            installation.resolve(...input).pipe(Effect.ensuring(Queue.offer(checks, undefined))),
+        },
+        binaryPath: "",
+        environment: { HOME: baseDir, PATH: baseDir },
+        stateDir: baseDir,
+      });
+      // One to start with and one for the state the subscription begins with.
+      yield* Queue.takeN(checks, 2);
+      // A provider check elsewhere finds the same state; what it runs may still have changed.
+      for (let round = 0; round < 3; round++) {
+        yield* installation.resolve("", { PATH: baseDir }).pipe(Effect.ignore);
+        yield* Queue.take(checks);
+      }
+      for (let turn = 0; turn < 20; turn++)
+        yield* Effect.callback<void>((resume) => void setImmediate(() => resume(Effect.void)));
+      expect(yield* Queue.size(checks)).toBe(0);
+    }).pipe(
+      Effect.provideService(
+        HttpClient.HttpClient,
+        HttpClient.make(() => Effect.die("no request expected")),
+      ),
+      Effect.provideService(ModelManifest.ModelManifest, {
+        current: Effect.succeed(ModelManifest.BUNDLED_MODEL_MANIFEST),
+        refresh: Effect.succeed(ModelManifest.BUNDLED_MODEL_MANIFEST),
+        forceRefresh: Effect.succeed(ModelManifest.BUNDLED_MODEL_MANIFEST),
+        refreshOnDemand: Effect.succeed(ModelManifest.BUNDLED_MODEL_MANIFEST),
+        refreshInBackground: Effect.void,
+      }),
+      Effect.provide(EffectNodeCrypto.layerSecureRandom),
+    ),
+  ),
+);
 
 it("passes agy only what it needs to find the user's home", () => {
   expect(

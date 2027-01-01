@@ -1,11 +1,13 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off - Effect has no incremental digest.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect has no incremental digest.
 import * as NodeCrypto from "node:crypto";
 import * as EffectNodeStream from "@effect/platform-node/NodeStream";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";

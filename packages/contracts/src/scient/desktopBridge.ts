@@ -19,6 +19,7 @@ import type {
   DesktopDocumentPageRenderOutcome,
 } from "../scientDocumentExport.ts";
 import type { ClientSettings } from "../settings.ts";
+import type { DesktopBrowserDownloadsBridge } from "./browserDownloads.ts";
 import type { DesktopAccountsBridge } from "./desktopAccountsBridge.ts";
 import type { DesktopFeedbackBridge } from "./feedback.ts";
 import type { DesktopVoiceBridge } from "./desktopVoiceBridge.ts";
@@ -87,6 +88,14 @@ export interface ScientDesktopBridge {
   getAutomaticUpdates?: () => boolean;
   setAutomaticUpdates?: (enabled: boolean) => Promise<void>;
   onUpdateNotice?: (listener: (visible: boolean) => void) => () => void;
+  /** Scient: dismiss the inline sidebar update ready card for 24h across all windows and restarts. */
+  dismissUpdateReadyCard?: (version: string) => Promise<void>;
+  /** Scient: notified when Scient returns to the foreground after being away/unfocused/sleeping. */
+  onForegroundReturn?: (
+    listener: (event: { readonly awayMs: number; readonly returnedAt: number }) => void,
+  ) => () => void;
+  /** Scient: reports recent in-app user interaction so background inactivity timers reset accurately. */
+  reportUserActivity?: () => Promise<void>;
   /** Scient: this machine's "Keep Scient running in the background" switch. */
   getKeepRunningInBackground?: () => boolean;
   setKeepRunningInBackground?: (enabled: boolean) => Promise<void>;
@@ -140,6 +149,8 @@ export interface ScientDesktopBridge {
   voice?: DesktopVoiceBridge;
   /** Scient Accounts: browser profile details, sign-in capture and fill. Desktop only. */
   accounts?: DesktopAccountsBridge;
+  /** Scient Browser: what people downloaded on this computer. Desktop only. */
+  browserDownloads?: DesktopBrowserDownloadsBridge;
   /** Scient: feedback and problem reports to the Scient team. Desktop only. */
   feedback?: DesktopFeedbackBridge;
   /**

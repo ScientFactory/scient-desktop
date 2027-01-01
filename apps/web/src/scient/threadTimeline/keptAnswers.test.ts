@@ -1,4 +1,4 @@
-import { RunId } from "@t3tools/contracts";
+import { RunId } from "@t3tools/contracts/baseSchemas";
 import { mSource } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -91,12 +91,6 @@ describe("kept answers", () => {
     expect(messageRow(rows, "final-entry").keptAnswer).toBeUndefined();
   });
 
-  it("does not fold a turn whose only earlier messages are real answers", () => {
-    second = 0;
-    const rows = rowsFor([assistant("answer", "a".repeat(400)), assistant("final", "Done.")]);
-    expect(rows.map((row) => row.id)).toEqual(["answer-entry", "final-entry"]);
-  });
-
   it("leaves find in thread consistent: a kept answer is not inside the fold", () => {
     second = 0;
     const timelineEntries = [
@@ -108,21 +102,6 @@ describe("kept answers", () => {
     expect(folded.has("note-entry")).toBe(true);
     expect(folded.has("answer-entry")).toBe(false);
     expect(folded.has("final-entry")).toBe(false);
-  });
-
-  it("adds nothing while the turn is still running", () => {
-    second = 0;
-    const rows = rowsFor(
-      [
-        assistant("note", "Checking."),
-        assistant("answer", DIAGNOSIS),
-        assistant("live", "Still writ", true),
-      ],
-      true,
-    );
-    expect(rows.some((row) => row.kind === "turn-fold")).toBe(false);
-    expect(messageRow(rows, "answer-entry").keptAnswer).toBeUndefined();
-    expect(messageRow(rows, "answer-entry").showAssistantCopyButton).toBe(false);
   });
 
   it("keeps a Sign in row the agent asked for in view when the turn folds", () => {

@@ -1,4 +1,3 @@
-import { undo, redo } from "prosemirror-history";
 import type { Node as ProseMirrorNode } from "prosemirror-model";
 import { NodeSelection } from "prosemirror-state";
 import type { EditorView, NodeView } from "prosemirror-view";
@@ -6,14 +5,17 @@ import { msg } from "gt-react";
 
 import { getClientSettings } from "~/hooks/useSettings";
 import type { MessageResolver } from "~/i18n/messages";
+import { isElementOfAnyWindow } from "~/lib/ownerWindow";
 import { mountCodeBlockActions } from "./codeBlockActions";
 
+import { fieldText, withLineEndsOf } from "../prosemirror/nestedFieldSource";
 import { leaveAtomEditor } from "../prosemirror/safeSelection";
-import {
-  createScientNestedCodeEditor,
-  type ScientNestedCodeEditor,
-  type ScientNestedCodeEditorRegistrar,
+import type {
+  ScientNestedCodeEditor,
+  ScientNestedCodeEditorRegistrar,
 } from "./codeMirrorCodeEditor";
+import { ScientNestedTextField } from "./nestedTextField";
+import { mountNodeViewCodeEditor } from "./nodeViewCodeEditor";
 
 export type ScientMarkdownRawSourceEditorRegistrar = (editor: HTMLTextAreaElement) => () => void;
 
@@ -38,9 +40,10 @@ class ScientRawBlockNodeView implements NodeView {
   private unmountActions: (() => void) | undefined;
   private wrapped = getClientSettings().wordWrap;
   private sourceEditor: HTMLTextAreaElement | null = null;
+  private sourceText: ScientNestedTextField | null = null;
   private codeEditorHost: HTMLDivElement | null = null;
   private nestedEditor: ScientNestedCodeEditor | null = null;
-  private unregisterEditor: (() => void) | undefined;
+  private unregisterTextarea: (() => void) | undefined;
   private node: ProseMirrorNode;
 
   constructor(
@@ -69,6 +72,7 @@ class ScientRawBlockNodeView implements NodeView {
         actions,
         () => String(this.node.attrs.source),
         this.setWordWrap,
+        view,
       );
     }
     this.dom.dataset.wrap = String(this.wrapped);
@@ -96,10 +100,10 @@ class ScientRawBlockNodeView implements NodeView {
 
   stopEvent(event: Event): boolean {
     return (
-      (event.target instanceof Element && event.target.closest("button") !== null) ||
-      event.target === this.sourceEditor ||
-      (event.target instanceof globalThis.Node && this.codeEditorHost?.contains(event.target)) ===
-        true
+      isElementOfAnyWindow(event.target) &&
+      (event.target.closest("button") !== null ||
+        event.target === this.sourceEditor ||
+        this.codeEditorHost?.contains(event.target) === true)
     );
   }
 
@@ -109,12 +113,13 @@ class ScientRawBlockNodeView implements NodeView {
 
   destroy(): void {
     this.unmountActions?.();
-    this.unregisterEditor?.();
-    this.unregisterEditor = undefined;
+    this.unregisterTextarea?.();
+    this.unregisterTextarea = undefined;
     this.nestedEditor?.destroy();
     this.nestedEditor = null;
     this.codeEditorHost?.removeEventListener("focus", this.handleCodeEditorHostFocus);
-    this.removeTextareaListeners();
+    this.sourceText?.destroy();
+    this.sourceEditor?.removeEventListener("keydown", this.handleKeyDown);
     this.dom.removeEventListener("mousedown", this.handleMouseDown);
   }
 
@@ -122,7 +127,7 @@ class ScientRawBlockNodeView implements NodeView {
     if (
       event.button !== 0 ||
       !this.view.editable ||
-      !(event.target instanceof globalThis.Node) ||
+      !isElementOfAnyWindow(event.target) ||
       (event.target !== this.sourceEditor && !this.codeEditorHost?.contains(event.target))
     ) {
       return;
@@ -138,36 +143,20 @@ class ScientRawBlockNodeView implements NodeView {
     );
   };
 
-  private readonly handleInput = (event: Event) => {
-    const sourceEditor = this.sourceEditor;
-    if (
-      !sourceEditor ||
-      sourceEditor.readOnly ||
-      !this.view.editable ||
-      (event instanceof InputEvent && event.isComposing)
-    ) {
-      return;
-    }
+  private readonly writeEdit = () => {
+    if (!this.sourceText || this.sourceEditor?.readOnly || !this.view.editable) return;
     const position = this.getPos();
     if (position === undefined) return;
     const currentNode = this.view.state.doc.nodeAt(position);
-    if (
-      !currentNode ||
-      currentNode.type !== this.node.type ||
-      sourceEditor.value === String(currentNode.attrs.source)
-    ) {
-      return;
-    }
-    this.view.dispatch(
-      this.view.state.tr.setNodeMarkup(position, undefined, {
-        ...currentNode.attrs,
-        source: sourceEditor.value,
-      }),
-    );
+    if (!currentNode || currentNode.type !== this.node.type) return;
+    const source = String(currentNode.attrs.source);
+    const current = fieldText(source);
+    const value = this.sourceText.takeEdit(current);
+    if (value !== current) this.replaceSource(withLineEndsOf(value, source));
   };
 
-  private readonly handleKeyDown = (event: Event) => {
-    if (!(event instanceof KeyboardEvent) || event.key !== "Escape") return;
+  private readonly handleKeyDown = (event: KeyboardEvent) => {
+    if (event.isComposing || event.key !== "Escape") return;
     event.preventDefault();
     leaveAtomEditor(this.view, this.getPos, this.node);
   };
@@ -192,43 +181,25 @@ class ScientRawBlockNodeView implements NodeView {
     host.tabIndex = -1;
     host.addEventListener("focus", this.handleCodeEditorHostFocus);
     this.dom.append(host);
-    this.codeEditorHost = host;
-    try {
-      const editor = createScientNestedCodeEditor({
-        ariaLabel: sourceKindLabel(kind, this.messages()),
-        parent: host,
-        code: String(this.node.attrs.source),
-        editable: this.view.editable,
-        language: kind,
-        wordWrap: this.wrapped,
-        historyCommands: {
-          undo: () => {
-            if (this.view.editable) undo(this.view.state, this.view.dispatch);
-            return true;
-          },
-          redo: () => {
-            if (this.view.editable) redo(this.view.state, this.view.dispatch);
-            return true;
-          },
-        },
-        onEscape: () => leaveAtomEditor(this.view, this.getPos, this.node),
-        onUserCodeChange: (source) => this.replaceSource(source),
-      });
-      let unregister: (() => void) | undefined;
-      try {
-        unregister = this.registerCodeEditor?.(editor);
-      } catch (error) {
-        editor.destroy();
-        throw error;
-      }
-      this.nestedEditor = editor;
-      this.unregisterEditor = unregister;
-    } catch {
-      host.removeEventListener("focus", this.handleCodeEditorHostFocus);
-      host.remove();
-      this.codeEditorHost = null;
-      this.mountTextarea();
+    this.nestedEditor = mountNodeViewCodeEditor({
+      view: this.view,
+      getPos: this.getPos,
+      node: () => this.node,
+      parent: host,
+      ariaLabel: sourceKindLabel(kind, this.messages()),
+      code: String(this.node.attrs.source),
+      language: kind,
+      wordWrap: this.wrapped,
+      register: this.registerCodeEditor,
+      onUserCodeChange: (source) => this.replaceSource(source),
+    });
+    if (this.nestedEditor) {
+      this.codeEditorHost = host;
+      return;
     }
+    host.removeEventListener("focus", this.handleCodeEditorHostFocus);
+    host.remove();
+    this.mountTextarea();
   }
 
   private mountTextarea(): void {
@@ -241,18 +212,11 @@ class ScientRawBlockNodeView implements NodeView {
     sourceEditor.tabIndex = this.node.attrs.sourceKind === "definition" ? 0 : -1;
     sourceEditor.dataset.scientMarkdownAtomEditor = "true";
     sourceEditor.readOnly = !this.view.editable;
-    sourceEditor.addEventListener("input", this.handleInput);
-    sourceEditor.addEventListener("compositionend", this.handleInput);
+    this.sourceText = new ScientNestedTextField(sourceEditor, this.writeEdit);
     sourceEditor.addEventListener("keydown", this.handleKeyDown);
     this.dom.append(sourceEditor);
     this.sourceEditor = sourceEditor;
-    this.unregisterEditor = this.registerSourceEditor?.(sourceEditor);
-  }
-
-  private removeTextareaListeners(): void {
-    this.sourceEditor?.removeEventListener("input", this.handleInput);
-    this.sourceEditor?.removeEventListener("compositionend", this.handleInput);
-    this.sourceEditor?.removeEventListener("keydown", this.handleKeyDown);
+    this.unregisterTextarea = this.registerSourceEditor?.(sourceEditor);
   }
 
   private readonly handleCodeEditorHostFocus = () => {
@@ -290,7 +254,7 @@ class ScientRawBlockNodeView implements NodeView {
       this.sourceEditor.setAttribute("aria-label", label);
       this.sourceEditor.rows = definition ? 1 : 3;
       this.sourceEditor.tabIndex = definition ? 0 : -1;
-      if (this.sourceEditor !== document.activeElement) this.sourceEditor.value = source;
+      this.sourceText?.show(fieldText(source));
     }
     this.nestedEditor?.replaceExternalCode(source, kind);
   }

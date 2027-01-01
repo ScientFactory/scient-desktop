@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Real Windows executables and security descriptors.
+// oxlint-disable effecttsgo/node-builtin-import -- Real Windows executables and security descriptors.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";

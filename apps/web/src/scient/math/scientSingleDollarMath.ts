@@ -336,7 +336,7 @@ export function remarkScientSingleDollarMath(this: UnifiedProcessorLike): void {
   // remark-parse reads `micromarkExtensions` from the processor's data; the
   // unified `Data` shape is module-augmented, so it is widened here instead
   // of depending on which augmentations this compilation happens to load.
-  // oxlint-disable-next-line oxc/no-this-in-exported-function -- unified invokes plugins with the processor bound as `this`; that is the plugin contract.
+  // unified invokes plugins with the processor bound as `this`; that is the plugin contract.
   const data = this.data() as { micromarkExtensions?: unknown[] };
   const extensions = (data.micromarkExtensions ??= []);
   extensions.push({ text: { [CODE_DOLLAR]: scientSingleDollarMathText() } });

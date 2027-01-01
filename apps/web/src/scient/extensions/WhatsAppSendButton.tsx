@@ -1,4 +1,6 @@
-import type { MessageId, ScopedThreadRef, WhatsAppTalkStatus } from "@t3tools/contracts";
+import type { MessageId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { WhatsAppTalkStatus } from "@t3tools/contracts/scient/whatsapp";
 import { useGT, useMessages } from "gt-react";
 import { CheckIcon, HouseIcon, MessageCircleIcon, SendIcon, UsersIcon } from "lucide-react";
 import { useState } from "react";
@@ -43,7 +45,9 @@ export function WhatsAppSendButton({
   readonly messageId: MessageId;
 }) {
   const { talk } = useWhatsAppTalkStatus(threadRef.environmentId);
-  const conversations = talk?.enabled ? orderWhatsAppConversations(talk.conversations ?? []) : [];
+  const conversations = talk?.enabled
+    ? orderWhatsAppConversations((talk.conversations ?? []).filter((c) => c.threadId))
+    : [];
   if (!conversations.length) return null;
   return <SendPopover threadRef={threadRef} messageId={messageId} conversations={conversations} />;
 }

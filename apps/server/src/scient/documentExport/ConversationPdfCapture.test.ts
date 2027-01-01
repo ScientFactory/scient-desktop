@@ -1,8 +1,10 @@
 import * as Orchestrator from "../../orchestration-v2/Orchestrator.ts";
-// @effect-diagnostics nodeBuiltinImport:off -- Tests read the real capture directory.
+// oxlint-disable effecttsgo/node-builtin-import -- Tests read the real capture directory.
 import * as NodeFSP from "node:fs/promises";
 
-import { ScientDocumentPageInput, ThreadId, type DocumentBundle } from "@t3tools/contracts";
+import { ScientDocumentPageInput } from "@t3tools/contracts/scientDocumentExport";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { DocumentBundle } from "@t3tools/contracts/scientConversationExport";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

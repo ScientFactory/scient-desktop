@@ -1,4 +1,4 @@
-import { trimUnescapedCliArgEdges } from "@t3tools/contracts";
+import { trimUnescapedCliArgEdges } from "@t3tools/contracts/baseSchemas";
 import { tokenizeCliArgs } from "@t3tools/shared/cliArgs";
 // SCIENT-FORK:START — Scient Extensions: settings servers reach Pi through its extension.
 import {
@@ -288,7 +288,7 @@ export const writePiSettingsServersBootstrap = Effect.fn("writePiSettingsServers
     const fs = yield* FileSystem.FileSystem;
     const directory = yield* fs.makeTempDirectoryScoped({ prefix: "scient-pi-" });
     const file = `${directory.replace(/\\/g, "/")}/settings-servers.json`;
-    // @effect-diagnostics-next-line globalJsonInEffect:off
+    // oxlint-disable-next-line effecttsgo/global-json-in-effect -- reason not recorded before the move to Oxlint
     yield* fs.writeFileString(file, JSON.stringify(servers), { mode: 0o600, flag: "wx" });
     return file;
   },

@@ -1,4 +1,4 @@
-// @effect-diagnostics globalConsole:off globalFetch:off -- A maintenance script that reads Zotero's published schema and prints differences.
+// oxlint-disable effecttsgo/global-console, effecttsgo/global-fetch -- A maintenance script that reads Zotero's published schema and prints differences.
 /**
  * Compares Scient's own statement of Zotero's data model (`src/zoteroSchema.ts`) with the one
  * Zotero publishes for apps. Reads the network, so it is run by hand, not in CI:

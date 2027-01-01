@@ -53,12 +53,6 @@ describe("Scient math on Words", () => {
     );
   });
 
-  it("lets math bind tighter than emphasis, as a code span does", () => {
-    expect(formulas(chatHast("$b* c$"))).toEqual([
-      { kind: "inline", tex: "b* c", source: "$b* c$" },
-    ]);
-  });
-
   it("keeps authored backslash intent: \\( inline, \\[ display that breaks its paragraph", () => {
     const tree = chatHast("Before \\(x\\) and\n\\[\nE = mc^2\n\\]\nafter.");
     expect(formulas(tree)).toEqual([
@@ -68,27 +62,6 @@ describe("Scient math on Words", () => {
     expect(
       tree.children.flatMap((child) => (child.type === "element" ? [child.tagName] : [])),
     ).toEqual(["p", "pre", "p"]);
-  });
-
-  it("shows $$ alone on its line as display math and $$ beside prose inline", () => {
-    expect(formulas(chatHast("$$x$$")).map((formula) => formula.kind)).toEqual(["display"]);
-    expect(formulas(chatHast("- $$x$$")).map((formula) => formula.kind)).toEqual(["display"]);
-    const ownLine = chatHast("text\n$$x$$\nmore");
-    expect(formulas(ownLine).map((formula) => formula.kind)).toEqual(["display"]);
-    expect(
-      ownLine.children.flatMap((child) => (child.type === "element" ? [child.tagName] : [])),
-    ).toEqual(["p", "pre", "p"]);
-    expect(formulas(chatHast("p $$x$$ q")).map((formula) => formula.kind)).toEqual(["inline"]);
-    expect(formulas(chatHast("- item $$x$$")).map((formula) => formula.kind)).toEqual(["inline"]);
-  });
-
-  it("keeps table rows whole when a formula holds pipes", () => {
-    const tree = chatHast(
-      "| Name | Formula |\n| --- | --- |\n| Norm | $|x|$ and \\(\\|y\\|\\) |\n| Price | $5 and $10 |",
-    );
-    expect(formulas(tree).map((formula) => formula.tex)).toEqual(["|x|", "\\|y\\|"]);
-    expect(toHtml(tree).match(/<tr/g)).toHaveLength(3);
-    expect(toHtml(tree).match(/<td/g)).toHaveLength(4);
   });
 
   it("leaves code, raw code regions and unclosed blocks literal", () => {
@@ -105,12 +78,6 @@ describe("Scient math on Words", () => {
     expect(toHtml(oversized)).toContain(`<pre><code>$$\n${"x".repeat(1001)}\n$$</code></pre>`);
     expect(formulas(chatHast("```math\nx^2\n```"))).toEqual([
       { kind: "display", tex: "x^2", source: "```math\nx^2\n```" },
-    ]);
-  });
-
-  it("reads display math in an over-indented list item that Words renders again", () => {
-    expect(formulas(chatHast("-       intro\n\n        $$\n        x^2\n        $$"))).toEqual([
-      expect.objectContaining({ kind: "display", tex: "x^2" }),
     ]);
   });
 

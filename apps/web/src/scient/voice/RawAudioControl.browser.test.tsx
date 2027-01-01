@@ -1,6 +1,7 @@
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { DEFAULT_CLIENT_SETTINGS, type EnvironmentId } from "@t3tools/contracts";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { expect, it, vi } from "vite-plus/test";
 import "~/index.css";
 
@@ -17,6 +18,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("../../state/session", () => ({
+  environmentSession: {},
   useEnvironmentScope: () => true,
   usePreparedConnection: (environmentId: string | null) => {
     if (environmentId !== ENVIRONMENT) return Option.none();
@@ -34,18 +36,28 @@ vi.mock("../../state/clientHostEnvironment", async () => {
 });
 vi.mock("../../state/environments", () => ({
   usePrimaryEnvironmentId: () => ENVIRONMENT,
-  useEnvironment: (environmentId: string | null) =>
-    environmentId === ENVIRONMENT
-      ? {
-          environmentId,
-          serverConfig: {
-            environment: {
-              capabilities: { voiceTranscription: true, cloudVoiceTranscription: false },
-            },
-          },
-        }
-      : null,
 }));
+vi.mock("../../state/presentation", async () => {
+  const { Atom } = await import("effect/reactivity");
+  return {
+    environmentPresentations: {
+      presentationAtom: (environmentId: string) =>
+        Atom.make(
+          environmentId === ENVIRONMENT
+            ? {
+                connection: { phase: "connected" },
+                entry: { target: { label: environmentId } },
+                serverConfig: {
+                  environment: {
+                    capabilities: { voiceTranscription: true, cloudVoiceTranscription: false },
+                  },
+                },
+              }
+            : null,
+        ),
+    },
+  };
+});
 vi.mock("../../hooks/useSettings", () => ({
   updateClientSettings: vi.fn(),
   getClientSettings: () => DEFAULT_CLIENT_SETTINGS,
@@ -122,7 +134,7 @@ it("draws the microphone level in the recording waveform", async () => {
         ownerKey="composer"
         disabled={false}
         presented
-        shortcut={{ keybindings: [], terminalOpen: false, modelPickerOpen: false }}
+        shortcut={{ keybindings: [], terminalOpen: false, isModelPickerOpen: () => false }}
         onBusyChange={() => {}}
         attachAudio={async () => {}}
       />,

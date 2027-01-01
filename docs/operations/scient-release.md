@@ -39,7 +39,7 @@ the stable scheduler and production gate.
   pinning scripts and the runner's toolchain, written only by `main`, and the
   packer verifies each receipt and every file before staging it.
 - Jobs wait only for the inputs they use. Each macOS package builds its own native
-  runtimes, so a release holds two macOS runners, not four. Linux and Windows
+  runtimes, so packaging holds two macOS runners, not four. Linux and Windows
   packages set up while their prerequisites build, then wait for their own
   target's. The remote server asset starts once every target's SyncTeX runtime
   and resource monitor exist, and fails if any is missing. The Windows payload
@@ -55,7 +55,11 @@ the stable scheduler and production gate.
   A failed API request during a wait is retried a few times before it fails the
   wait. An upload the endpoint still refuses two minutes after its first refusal,
   or after 30 polls, also fails it; each check is cut at 10 seconds.
-  Assembly still requires every job to succeed.
+  Assembly still requires every build job to succeed.
+- `Compute on Intel Mac` runs Compute's checks on the exact commit, because pull requests
+  mostly skip that computer. It starts with the builds and takes about as long as the
+  Intel package. Publication waits for it; if it failed on a download, rerun the failed
+  jobs.
 - The macOS updater ZIP uses 7-Zip Deflate level 5 rather than electron-builder's
   default 7: about 2.5 times faster for under 1% more bytes. Its blockmap and
   updater manifests are generated from the archive as before.
@@ -186,7 +190,10 @@ maps for debugging; archive filtering does not delete them or change map
 generation. Packaged launchers do not enable source-map loading. Preserve the
 corresponding source revision and build output when diagnosing bundled stacks.
 
-Resource monitor, SyncTeX, and `scient-file-publication` run from external Electron resources.
+Resource monitor, SyncTeX, `scient-file-publication`, the macOS native update
+helper (`update-helper/scient-update-helper`), and the Windows versioned-release
+updater tools (`windows-launcher/scient-win-launcher.exe` and arch-matched
+`windows-launcher/7z.exe` with `7z.dll`) run from external Electron resources.
 The T3 speech worker loads its native library from the unpacked server payload.
 Overleaf volume probes use that same publication helper.
 Their `apps/desktop/prod-resources` staging trees are excluded from `app.asar`
@@ -194,6 +201,44 @@ on every platform; Linux also excludes the KDE and Hyprland capture staging
 trees. Keep individual exclusions: Linux registration reads
 `apps/desktop/prod-resources/icon.png` from the archive, and other branding
 files must remain available.
+
+On macOS, `scripts/stage-mac-update-helper.ts` compiles `native/mac-update-helper/main.swift`
+for `arm64`, `x64`, or `universal`, and `scripts/sign-macos.ts` signs and
+verifies `Contents/Resources/update-helper/scient-update-helper` with hardened
+runtime, the matching Apple team ID, and receipt SHA-256 verification before
+notarization. On Windows, `scripts/stage-windows-update-tools.ts` builds
+`native/windows-launcher` for the target architecture and stages the pinned
+SHA-256 arch-matched `7z.exe` and `7z.dll` into `resources/windows-launcher/` (signed
+automatically by `scripts/lib/windows-jsign.ts` and enforced by
+`validateWindowsPackagedPayload`). `scripts/scient/windowsVersionedLayout.ts`
+wires safe `CopyFileW`/`MoveFileExW` NSIS migration macros into
+`apps/desktop/resources/installer.nsh` and `conversationAssociation.ts` so NSIS
+installs migrate legacy flat layouts to `$INSTDIR\releases\app-<version>\`
+with atomic `current.json` pointers while preserving shortcuts, pins, file/URL
+associations, protected ACLs, flat fallback, and clean uninstall.
+
+### Native update qualification & rollout gates
+
+`.github/workflows/desktop-update-qualification.yml` and
+`scripts/qualify-desktop-update.mjs` qualify installed upgrades across
+`upgrade-1..3`, `prepared-upgrade`, `large-profile-upgrade`,
+`repeated-launch-coordination`, `stale-session-recovery`, `ordinary-quit`,
+`automatic-quit`, `automatic-quit-reopen`, `checksum-recovery`, and
+`preparation-recovery`, with a `summarize` job separating prepared vs cold
+medians/p95 (>=20 samples required to claim p95) and requiring confirmed
+visible `clickToAckMs <= 100ms` on prepared upgrades against
+`QUALIFICATION_SLA_TARGETS` (baseline run `52485277206`: Apple Silicon 33–52s,
+Intel Mac 65–122s, Windows 48–55s; prepared targets: <5s median / <10s p95
+recent fast Mac, <10s / <20s ordinary Apple Silicon, <25s / <45s Intel Mac,
+<10s / <20s ordinary Windows, <20s / <40s slower Windows, <100ms visible ack).
+
+Background-inactivity quiet auto-installs (2 hours of Scient inactivity in the
+background) default **OFF** (`enabled: false`, `rolloutPercent: 0`) on every
+platform in `apps/desktop/src/scient/automaticUpdates/rollout.ts` until signed
+native qualification proves quiet fast activation on that platform. Platforms
+are enabled explicitly via `SCIENT_BACKGROUND_UPDATE_PLATFORMS` (with
+`SCIENT_BACKGROUND_UPDATE_ROLLOUT_PERCENT` percentage rollout and immediate
+`0%`/`none` kill switches) and require `preparedForRestart === true`.
 
 The artifact builder inspects emitted ASAR contents and checks every staged
 runtime file exists and is nonempty in external resources, including libraries,
@@ -289,7 +334,23 @@ tag or release already exists.
    enabled and disabled, and a corrupt-download/retry upgrade on separate disposable runners.
    Use a source build with the automatic update preference. With it on, verify the
    installed target on disk and the restored workspace on a separate, manual launch.
+   On macOS only, if the signed source remains installed after five minutes, require a
+   matching `native-unconfirmed` Quit with an unspent ready record and no running app.
+   One ordinary launch must then hand off, exit cleanly, install the signed target and
+   reopen exactly one usable, settled workspace without another Quit or click. Check the
+   restored workspace again on a separate launch. The receipt distinguishes `installedAt:
+   next-launch` from `installedAt: quit`. A timeout or an install error is not a pass.
    With it off, verify that quitting leaves the source version in place.
+   On each Mac architecture the second upgrade seeds the installed updater’s empty cache
+   with the signed source ZIP and its sealed blockmap. Its loopback URL selects
+   single-range requests. A full download or a reconstructed ZIP with a different
+   SHA-512 fails the run. The other two upgrades start with empty caches and must
+   each fetch the complete ZIP. Their JSON receipts include the target ZIP body
+   bytes, ranges, loopback transfer time and SHA-512 before restart. To exercise a
+   version skip, use an earlier rehearsal as `source_run_id` with the same `target_run_id`.
+   Both rehearsals must build the same product code, including the packaging
+   rules. Measuring a change in layout across shipped releases requires their
+   actual ZIPs and blockmaps.
    The harness checks candidate hashes and source commits, uses a loopback
    managed feed and synthetic project, drives the real restart controls, and
    temporarily freezes autosave to type and confirm an actual unsaved file edit,

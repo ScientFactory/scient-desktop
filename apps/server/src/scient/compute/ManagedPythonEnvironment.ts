@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- this is the app-private managed Python filesystem boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- this is the app-private managed Python filesystem boundary.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";

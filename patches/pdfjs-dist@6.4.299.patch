@@ -144,7 +144,27 @@ diff --git a/legacy/web/pdf_viewer.mjs b/legacy/web/pdf_viewer.mjs
          } catch (ex) {
            if (pdfDoc !== this._pdfDocument) {
              resolve();
-@@ -11228,7 +11267,9 @@
+@@ -10133,7 +10172,7 @@
+     } = this.pageView;
+     const visibleWidth = visibleArea.maxX - visibleArea.minX;
+     const visibleHeight = visibleArea.maxY - visibleArea.minY;
+-    const visiblePixels = visibleWidth * visibleHeight * OutputScale.pixelRatio ** 2;
++    const visiblePixels = visibleWidth * visibleHeight * this.pageView.pixelRatio ** 2;
+     const maxDetailToVisibleLinearRatio = Math.sqrt(OutputScale.capPixels(maxCanvasPixels, capCanvasAreaFactor) / visiblePixels);
+     const maxOverflowScale = (maxDetailToVisibleLinearRatio - 1) / 2;
+     let overflowScale = Math.min(1, maxOverflowScale);
+@@ -10230,9 +10269,7 @@
+       height
+     } = viewport;
+     const area = this.#detailArea;
+-    const {
+-      pixelRatio
+-    } = OutputScale;
++    const { pixelRatio } = this.pageView;
+     const transform = [pixelRatio, 0, 0, pixelRatio, -area.minX * pixelRatio, -area.minY * pixelRatio];
+     canvas.width = area.width * pixelRatio;
+     canvas.height = area.height * pixelRatio;
+@@ -11228,7 +11265,9 @@
      this.#selectionChangeAC = new AbortController();
      const signal = globalAbortSignal ? AbortSignal.any([this.#selectionChangeAC.signal, globalAbortSignal]) : this.#selectionChangeAC.signal;
      const reset = (end, textLayer) => {
@@ -155,3 +175,20 @@ diff --git a/legacy/web/pdf_viewer.mjs b/legacy/web/pdf_viewer.mjs
        end.style.width = "";
        end.style.height = "";
        textLayer.classList.remove("selecting");
+@@ -11939,12 +11978,16 @@
+       underlyingViewUpdated: true
+     });
+   }
++  get pixelRatio() {
++    return this.div.ownerDocument.defaultView?.devicePixelRatio || 1;
++  }
+   #computeScale() {
+     const {
+       width,
+       height
+     } = this.viewport;
+     const outputScale = this.outputScale = new OutputScale();
++    outputScale.sx = outputScale.sy = this.pixelRatio;
+     if (this.maxCanvasPixels === 0) {
+       const invScale = 1 / this.scale;
+       outputScale.sx *= invScale;

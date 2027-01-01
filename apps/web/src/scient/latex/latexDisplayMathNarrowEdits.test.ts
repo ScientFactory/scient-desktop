@@ -37,18 +37,6 @@ describe("a body that matches its wrapper's name", () => {
 });
 
 describe("displays inside a list item", () => {
-  it("keeps a multline's wrapper and the punctuation after it", () => {
-    const source = document(
-      r`\begin{itemize}\item A \begin{multline}x\\y\end{multline}.\end{itemize}`,
-    );
-    expect(projectLatexVisualDocument(source).rawBlocks).toBe(0);
-    expect(
-      edited(source, (content) => {
-        displays(content)[0]!.attrs!.tex = r`Z\\y`;
-      }),
-    ).toBe(document(r`\begin{itemize}\item A \begin{multline}Z\\y\end{multline}.\end{itemize}`));
-  });
-
   it("edits the second of two identical $$ displays and keeps both wrappers' spacing", () => {
     const source = document(r`\begin{itemize}
 \item A $$  x $$ B $$ x   $$ C

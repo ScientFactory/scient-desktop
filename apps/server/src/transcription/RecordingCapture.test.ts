@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Verifies the durable chunk files on disk.
+// oxlint-disable effecttsgo/node-builtin-import -- Verifies the durable chunk files on disk.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

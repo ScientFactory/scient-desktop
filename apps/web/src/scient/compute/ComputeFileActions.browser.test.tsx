@@ -5,10 +5,10 @@ import {
   ComputeLanguageId,
   ComputeSessionGeneration,
   ComputeSessionId,
-  EnvironmentId,
   type ComputeLanguageRuntimeInspection,
   type ComputeManagedRuntimeStatus,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient-compute";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { type ReactNode } from "react";
 
 import * as Cause from "effect/Cause";
@@ -120,7 +120,7 @@ function setRuntimeCandidates(candidates = [runtime("managed")], language = PYTH
 async function render(
   _fixture: _Fixture,
   candidates = [runtime("managed")],
-  contextId: ComputeContextId | undefined = undefined,
+  contextId?: ComputeContextId,
   language = PYTHON_COMPUTE_SOURCE,
 ) {
   setRuntimeCandidates(candidates, language);

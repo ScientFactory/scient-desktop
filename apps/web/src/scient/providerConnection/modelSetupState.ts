@@ -1,21 +1,24 @@
-import type { ServerProvider } from "@t3tools/contracts";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import { hasUsableModel } from "@t3tools/shared/model";
 
-import { providerConnectionKind } from "./providerConnectionPresentation";
+import {
+  isProviderRuntimeOptional,
+  providerConnectionKind,
+} from "./providerConnectionPresentation";
 import { scientAgentAccountOperation, scientAgentAccounts } from "./scientAgentAccountList";
 
 /**
- * Scient Agent or Oh My Pi, installed and checked, with no model yet. That is a setup step,
- * not a fault: both report it as a warning that needs no sign-in of their own.
+ * Scient Agent or Oh My Pi, installed, whose last check found no model that can run. A setup
+ * step, not a fault: both report it as a warning that needs no sign-in of their own.
  */
-export function needsFirstModel(provider: ServerProvider): boolean {
+export function needsUsableModel(provider: ServerProvider): boolean {
   return (
     (provider.driver === "scient" || provider.driver === "omp") &&
     provider.enabled &&
     provider.installed &&
     provider.status === "warning" &&
     provider.auth.required === false &&
-    provider.models.length === 0 &&
-    provider.modelsRetained !== true &&
+    !hasUsableModel(provider.models) &&
     provider.probePending !== true &&
     provider.connection?.operation?.status !== "failed" &&
     provider.connection?.runtime?.operation?.status !== "failed"
@@ -23,14 +26,30 @@ export function needsFirstModel(provider: ServerProvider): boolean {
 }
 
 /**
+ * This launch's check found the agent missing: a failed check, or managed Codex signed out. An
+ * unchecked agent (a warning, sign-in unknown) or an earlier launch's result may yet find it
+ * installed. Grok Build answers without its optional CLI.
+ */
+export function agentIsMissing(provider: ServerProvider): boolean {
+  return (
+    providerConnectionKind(provider) === "not-installed" &&
+    provider.probePending !== true &&
+    provider.statusFromCache !== true &&
+    !isProviderRuntimeOptional(provider) &&
+    (provider.status === "error" || provider.auth.status === "unauthenticated")
+  );
+}
+
+/**
  * Certain to fail if sent, with setup to offer. An unknown sign-in is not certain: some agents
- * only check it as they start. A selected custom model may need no account.
+ * only check it as they start. A selected custom model may need no account, but still needs the
+ * agent installed.
  */
 export function cannotAnswerUntilSetUp(
   provider: ServerProvider,
   selectedModel?: string | null,
 ): boolean {
-  if (needsFirstModel(provider)) return true;
+  if (agentIsMissing(provider) || needsUsableModel(provider)) return true;
   // Native multi-model agents have no driver-level default; when every visible model is gone
   // (e.g. hidden or unavailable), gate dispatch instead of sending a blank model slug.
   if (

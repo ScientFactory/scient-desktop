@@ -1,6 +1,7 @@
 // SCIENT-FORK:START — one required gate covers upstream lanes and Scient qualification.
 const GATED = {
   rust: ["rust"],
+  ghostty: ["ghostty"],
   release_smoke: ["release_smoke"],
   mobile_native_static_analysis: ["mobile_native"],
   overleaf_windows: ["windows_overleaf"],
@@ -18,7 +19,15 @@ const REPLACED_BY_NOTES = [
   "windows_packaging",
   "remote_server_packaging",
 ];
-const JOBS = ["queue_ci", "release_notes", ...STANDARD, ...Object.keys(GATED), ...REPORTERS];
+const JOBS = [
+  "queue_ci",
+  "fork_archives",
+  "release_notes",
+  "test_growth",
+  ...STANDARD,
+  ...Object.keys(GATED),
+  ...REPORTERS,
+];
 // Evidence and upkeep only: these run beside the gate and never block a merge.
 const ADVISORY = ["overleaf_macos", "main_caches"];
 
@@ -51,8 +60,12 @@ function jobFailures(needs, { eventName, qualifyingPr = false, receipt = false }
     const qualify = eventName === "merge_group" || (eventName === "pull_request" && qualifyingPr);
     let skip = false;
     if (job === "queue_ci") skip = !probes;
+    // Archive provenance runs on every checkout, including exact queue reuse.
+    else if (job === "fork_archives") skip = false;
     else if (job === "qualification") skip = !qualify;
     else if (job === "release_notes") skip = !notesOnly;
+    // Labels and descriptions belong to pull requests; the queue merges what one accepted.
+    else if (job === "test_growth") skip = eventName !== "pull_request";
     else if (notesOnly && REPLACED_BY_NOTES.includes(job)) skip = true;
     else if (reporting) skip = !reused;
     else if (job === "overleaf_windows")

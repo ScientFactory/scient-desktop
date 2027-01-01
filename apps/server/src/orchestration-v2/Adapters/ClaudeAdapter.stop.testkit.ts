@@ -1,13 +1,13 @@
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import type { SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
-  type ModelSelection,
   ProviderSessionId,
   ProviderTurnId,
   RunAttemptId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -71,7 +71,8 @@ const makeCapturedStopHarness = (name: string, closeFails = false) =>
       attachmentsDir,
       fileSystem: {
         ...fs,
-        readDirectory: (path) => awaitPause("prepare").pipe(Effect.andThen(fs.readDirectory(path))),
+        readDirectoryEntries: (path) =>
+          awaitPause("prepare").pipe(Effect.andThen(fs.readDirectoryEntries(path))),
       },
       path: yield* Path.Path,
       idAllocator: yield* IdAllocator.IdAllocatorV2,
@@ -138,6 +139,7 @@ const makeCapturedStopHarness = (name: string, closeFails = false) =>
                 Effect.die("No SDK flag settings mutation in captured Stop race"),
               stopTask: () => Effect.die("Unexpected workflow task stop in this fixture."),
               backgroundTasks: () => Effect.succeed(false),
+              hasListeningServer: Effect.succeed(false),
               mcpServerStatus: Effect.succeed([]),
               readMcpResource: () => Effect.die("unexpected MCP resource read"),
               mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),

@@ -1,9 +1,9 @@
+import type { AnalysisRunSummary } from "@t3tools/contracts/scientAnalysis";
 import type {
-  AnalysisRunSummary,
   ComputeExecutionRecord,
   ComputeRunHistoryResult,
   ComputeSessionRecord,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient-compute";
 
 export type ComputeFeedEntry =
   | {

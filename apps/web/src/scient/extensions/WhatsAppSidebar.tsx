@@ -1,5 +1,6 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import type { EnvironmentId, ProjectId, WhatsAppTalkStatus } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { WhatsAppTalkStatus } from "@t3tools/contracts/scient/whatsapp";
 import { useGT } from "gt-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 
@@ -22,13 +23,14 @@ export interface WhatsAppSidebarLayout {
 const byRecent = (a: Thread, b: Thread) => b.updatedAt.localeCompare(a.updatedAt);
 
 /** The WhatsApp project's threads by the chat each one answers. */
-export function whatsAppSidebarLayout(
+function whatsAppSidebarLayout(
   threads: readonly Thread[],
   conversations: NonNullable<WhatsAppTalkStatus["conversations"]>,
 ): WhatsAppSidebarLayout {
   const kindById = new Map<string, "home" | "group" | "direct">();
   for (const conversation of orderWhatsAppConversations(conversations)) {
-    if (!kindById.has(conversation.threadId))
+    // A thread several chats share is listed once, under the first of them.
+    if (conversation.threadId && !kindById.has(conversation.threadId))
       kindById.set(conversation.threadId, conversation.kind);
   }
   let home: Thread | null = null;

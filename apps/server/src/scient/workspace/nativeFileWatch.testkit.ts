@@ -175,7 +175,7 @@ export const awaitWatchHint = <A, E, R>(
       }),
     ),
     () =>
-      // @effect-diagnostics-next-line raceFirstWithSleepToTimeout:off -- the fallback must run while the watch is still open, and timeoutOrElse closes it first.
+      // oxlint-disable-next-line effecttsgo/race-first-with-sleep-to-timeout -- the fallback must run while the watch is still open, and timeoutOrElse closes it first.
       Effect.raceFirst(
         hint,
         Effect.sleep(`${2 * DEADLINE_SECONDS} seconds`).pipe(Effect.andThen(missed)),

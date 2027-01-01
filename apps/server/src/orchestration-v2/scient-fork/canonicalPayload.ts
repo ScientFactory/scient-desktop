@@ -1,8 +1,7 @@
 import {
-  OrchestrationV2ProviderThreadJson,
   OrchestrationV2SubagentJson,
   OrchestrationV2TurnItemJson,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
@@ -22,6 +21,5 @@ const canonical = <T, E>(schema: Schema.Codec<T, E>) => {
     );
 };
 
-export const canonicalProviderThreadPayload = canonical(OrchestrationV2ProviderThreadJson);
 export const canonicalTurnItemPayload = canonical(OrchestrationV2TurnItemJson);
 export const canonicalSubagentPayload = canonical(OrchestrationV2SubagentJson);

@@ -6,6 +6,7 @@ import { msg } from "gt-react";
 
 import type { MessageResolver } from "~/i18n/messages";
 import { guardPresentationMutations } from "../nodes/presentationMutations";
+import { changedTopLevelBlocksOf, changedTopLevelBlocksOfAll } from "./changedBlocks";
 import {
   resolveProseMirrorTableColumnDirections,
   resolveProseMirrorTableDirection,
@@ -159,14 +160,22 @@ export function markdownTablePlugin(): Plugin {
     filterTransaction(transaction) {
       if (!transaction.docChanged) return true;
       let supported = true;
-      transaction.doc.descendants((node) => {
+      const visit = (node: ProseMirrorNode) => {
         if (node.type.spec.tableRole === "cell" || node.type.spec.tableRole === "header_cell") {
           if (node.attrs.colspan !== 1 || node.attrs.rowspan !== 1 || node.attrs.colwidth !== null)
             supported = false;
         }
         // Cells hold inline content, so no cell sits inside a textblock.
         return supported && !node.isTextblock;
-      });
+      };
+      // Only a changed block can have gained a merged or sized cell.
+      const changed = changedTopLevelBlocksOf(transaction);
+      if (changed === null) transaction.doc.descendants(visit);
+      else
+        for (const block of changed) {
+          if (!supported) break;
+          if (visit(block.node)) block.node.descendants(visit);
+        }
       // This also covers pasted HTML and commands invoked outside the menus.
       // Reject the transaction rather than silently dropping covered cells.
       return supported;
@@ -174,7 +183,7 @@ export function markdownTablePlugin(): Plugin {
     appendTransaction(transactions, _oldState, state) {
       if (!transactions.some((transaction) => transaction.docChanged)) return null;
       const transaction = state.tr;
-      state.doc.descendants((table, tablePos) => {
+      const normalize = (table: ProseMirrorNode, tablePos: number) => {
         if (table.type.spec.tableRole !== "table") return !table.isTextblock;
         const alignments: unknown[] = [];
         table.forEach((row) =>
@@ -196,7 +205,15 @@ export function markdownTablePlugin(): Plugin {
           }),
         );
         return false;
-      });
+      };
+      // A table's header row and column alignments can only drift where a transaction changed it.
+      const changed = changedTopLevelBlocksOfAll(transactions, state.doc);
+      if (changed === null) state.doc.descendants(normalize);
+      else
+        for (const block of changed) {
+          if (normalize(block.node, block.position) !== false)
+            block.node.descendants((node, offset) => normalize(node, block.position + 1 + offset));
+        }
       return transaction.docChanged ? transaction.setMeta("addToHistory", false) : null;
     },
   });

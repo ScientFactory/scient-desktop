@@ -1,6 +1,7 @@
 import * as NodeModule from "node:module";
 
-import type { AntigravitySettings, ServerProviderUsageWindow } from "@t3tools/contracts";
+import type { AntigravitySettings } from "@t3tools/contracts/settings";
+import type { ServerProviderUsageWindow } from "@t3tools/contracts/providerUsageLimits";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Digest from "effect/crypto/Digest";
@@ -10,7 +11,10 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import {
   makeUnavailableUsageLimits,
@@ -71,6 +75,7 @@ const Summary = Schema.Struct({
     Schema.Array(
       Schema.Struct({
         displayName: Schema.optional(Schema.String),
+        description: Schema.optional(Schema.Unknown),
         buckets: Schema.optional(Schema.Array(Bucket)),
       }),
     ),
@@ -486,13 +491,51 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       }
       return [...windows.values()];
     });
-    const summary = yield* fetchWindows("retrieveUserQuotaSummary", antigravitySummaryWindows);
+    let administratorOnly = false;
+    const summary = yield* fetchWindows("retrieveUserQuotaSummary", (response, requestedAt) =>
+      decodeSummary(response).pipe(
+        Effect.map((report) => {
+          const { groups } = report;
+          if (
+            groups?.every((group) => group.buckets?.length === 0) &&
+            groups.some(
+              ({ description }) =>
+                typeof description === "string" &&
+                /contact your administrator for usage details/i.test(description),
+            )
+          )
+            administratorOnly = true;
+          return summaryWindows(report, requestedAt);
+        }),
+      ),
+    );
     const windows = summary.length
       ? summary
       : yield* fetchWindows("fetchAvailableModels", (response) =>
           decodeModels(response).pipe(Effect.map(modelWindows)),
         );
+    // Pay-as-you-go accounts report full per-model buckets without a window or reset.
+    const measured = windows.filter(
+      (window) =>
+        window.windowDurationMins !== undefined ||
+        window.resetsAt !== undefined ||
+        window.usedPercent > 0,
+    );
     if (windows.length === 0) {
+      if (administratorOnly) {
+        return {
+          ...makeUnavailableUsageLimits({
+            checkedAt,
+            reason: "unsupported",
+            message:
+              "Google does not report remaining quota for this account. Ask your administrator for usage details.",
+          }),
+          externalUsage: {
+            label: "Antigravity quota",
+            url: "https://docs.cloud.google.com/gemini-enterprise/client/team/admin/manage-antigravity",
+          },
+        };
+      }
       return makeUnavailableUsageLimits({
         checkedAt,
         reason: "probeFailed",
@@ -516,7 +559,9 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       };
     }
     return {
-      ...makeUsageLimits({ checkedAt, windows }),
+      ...(measured.length
+        ? makeUsageLimits({ checkedAt, windows: measured })
+        : makeUnavailableUsageLimits({ checkedAt, reason: "unsupported" })),
       credentialFingerprint: account,
       ...(source !== tokenPath && original !== undefined
         ? {

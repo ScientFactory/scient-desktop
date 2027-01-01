@@ -1,11 +1,11 @@
 // SCIENT-FORK:START — document rendering owns a narrow desktop request rail.
 import {
   ScientDocumentHostRequest,
-  type PreviewAutomationError,
   type ScientDocumentHost,
   type ScientDocumentHostResponse,
   type ScientDocumentHostStreamEvent,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientDocumentHost";
+import type { PreviewAutomationError } from "@t3tools/contracts/previewAutomation";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -15,11 +15,16 @@ import * as PreviewBroker from "../../mcp/PreviewAutomationBroker.ts";
 
 const decodeDocumentHostRequest = Schema.decodeUnknownEffect(ScientDocumentHostRequest);
 
-const documentHostOperations = [
+const legacyDocumentHostOperations = [
   "documentPdfRender",
   "documentPagePdfRender",
   "documentPdfPresent",
   "documentLatexPresent",
+] as const;
+const documentHostOperations = [
+  ...legacyDocumentHostOperations,
+  "documentFilePresent",
+  "documentWordView",
 ] as const;
 type DocumentOperation = (typeof documentHostOperations)[number];
 export type DocumentHostInvokeInput = Omit<
@@ -56,7 +61,7 @@ export const layer = Layer.effect(
           .connect({
             ...host,
             clientId: clientKey(host.clientId),
-            supportedOperations: (host.supportedOperations ?? documentHostOperations).filter(
+            supportedOperations: (host.supportedOperations ?? legacyDocumentHostOperations).filter(
               (operation) => documentHostOperations.includes(operation),
             ),
           })
@@ -85,7 +90,7 @@ export const layer = Layer.effect(
           .respond({ ...response, clientId: clientKey(response.clientId) })
           .pipe(Effect.as({ accepted: true }));
       }),
-      // @effect-diagnostics-next-line effectFnOpportunity:off - Effect.fn would erase the caller-selected result type.
+      // oxlint-disable-next-line effecttsgo/effect-fn-opportunity -- Effect.fn would erase the caller-selected result type.
       invoke: (input) =>
         Effect.suspend(() => {
           if (!documentHostOperations.some((operation) => operation === input.operation)) {

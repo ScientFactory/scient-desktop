@@ -3,10 +3,12 @@
  * requests and routes, and agents through tools. Never a read, refresh or subscription; only the
  * feature name and closed variants, never a path, id or text.
  */
-import { WS_METHODS } from "@t3tools/contracts";
+import { ANALYTICS_TEXT_INPUT_LIMIT } from "@scientfactory/analytics";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
-import { HttpRouter, HttpServerRequest } from "effect/http";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
 
 import { AnalyticsService } from "./AnalyticsService.ts";
 import { extensionHost, pluginFacts } from "./ExtensionAnalytics.ts";
@@ -50,7 +52,8 @@ const connectorTarget = (payload: Payload) => {
   const type = literal(target, "type");
   return {
     connectorSource: type,
-    connector: type === "registry" ? text(target, "name")?.slice(0, 128) : undefined,
+    connector:
+      type === "registry" ? text(target, "name")?.slice(0, ANALYTICS_TEXT_INPUT_LIMIT) : undefined,
     connectorHost: type === "local-bundle" ? undefined : extensionHost(text(target, "url")),
   };
 };
@@ -65,12 +68,45 @@ const providerPluginTarget = (payload: Payload) => {
   return {
     providerInstance: literal(payload, "instanceId"),
     ...pluginFacts(text(action, "pluginId") ?? text(action, "entryId")),
-    ...(server === undefined ? {} : { mcpServer: server.slice(0, 128) }),
+    ...(server === undefined ? {} : { mcpServer: server.slice(0, ANALYTICS_TEXT_INPUT_LIMIT) }),
   };
 };
 
+/** A podcast request: making or publishing an episode, or stopping it. Status and upload chunks are not. */
+const podcastJob = (payload: Payload): FeatureUsage | undefined => {
+  const narrator =
+    typeof payload.narrator === "object" && payload.narrator !== null
+      ? literal(payload.narrator as Payload, "provider")
+      : undefined;
+  switch (payload.action) {
+    case "start":
+      return use("podcast.generate", narrator ?? "staged");
+    case "publish-local":
+    case "publish-upload":
+      return use("podcast.publish", "desktop");
+    case "cancel":
+      return use("podcast.cancel");
+    default:
+      return undefined;
+  }
+};
+
+/** A change to the words transcription should know. Listing them is a read. */
+const transcriptionWords = (payload: Payload): FeatureUsage | undefined => {
+  switch (payload.action) {
+    case "words-add":
+      return use("transcription.words", "add");
+    case "words-remove":
+      return use("transcription.words", "remove");
+    case "words-accept":
+      return use("transcription.words", "accept");
+    default:
+      return undefined;
+  }
+};
+
 /** WebSocket requests that start a Scient feature. */
-const METHOD_FEATURES: Readonly<Record<string, (payload: Payload) => FeatureUsage>> = {
+const METHOD_FEATURES: Readonly<Record<string, (payload: Payload) => FeatureUsage | undefined>> = {
   // Compute and data
   [WS_METHODS.computeStartSession]: (payload) =>
     use("compute.session.start", literal(payload, "languageId")),
@@ -95,6 +131,9 @@ const METHOD_FEATURES: Readonly<Record<string, (payload: Payload) => FeatureUsag
   [WS_METHODS.accountsUniversityBrowse]: () => use("university.browse"),
   [WS_METHODS.accountsSetAgentAccess]: () => use("accounts.agent_access.set"),
   [WS_METHODS.accountsSetRenewAutomatically]: () => use("accounts.renew_automatically.set"),
+  [WS_METHODS.accountsSort]: () => use("accounts.sort"),
+  [WS_METHODS.accountsPinTask]: () => use("accounts.pin_task"),
+  [WS_METHODS.accountsSaveTask]: () => use("scheduled_task.save"),
   [WS_METHODS.accountsProfileChoose]: () => use("accounts.profile.choose"),
   [WS_METHODS.accountsApprovalRespond]: () => use("accounts.approval.respond"),
   [WS_METHODS.accountsOnePasswordConnect]: () => use("accounts.password_manager.connect"),
@@ -134,6 +173,9 @@ const METHOD_FEATURES: Readonly<Record<string, (payload: Payload) => FeatureUsag
   [WS_METHODS.serverTestCustomModel]: () => use("custom_model.test"),
   [WS_METHODS.documentsPrepareMarkdownPdf]: () => use("pdf.export", "markdown"),
   [WS_METHODS.documentsPrepareConversationPdf]: () => use("pdf.export", "conversation"),
+  // Podcasts and transcription
+  [WS_METHODS.projectsPodcastJob]: podcastJob,
+  [WS_METHODS.voiceManageWords]: transcriptionWords,
 };
 
 /** The Scient feature a WebSocket request uses, or undefined when it is not one. */
@@ -239,7 +281,11 @@ export const SCIENT_ACTION_TOOLS: ReadonlySet<string> = new Set([
   "whatsapp_messages",
   "whatsapp_chats",
   "whatsapp_contacts",
+  "whatsapp_group",
   "scient_compute_run",
+  // Running a project file is as much a run as a snippet; before this only its failures counted.
+  "scient_compute_run_file",
+  "scient_compute_save",
   "scient_compute_setup",
   "scient_compute_control",
   "scient_notebook_edit",
@@ -250,6 +296,9 @@ export const SCIENT_ACTION_TOOLS: ReadonlySet<string> = new Set([
   "scient_latex_build",
   "scient_pdf_build",
   "scient_document_export",
+  // Edits in Scient's Word editor. The editor that shows them records nothing for them.
+  "scient_word_edit",
+  "scient_word_undo",
   "scient_overleaf_connect",
   "scient_overleaf_sync",
   "scient_overleaf_undo",
@@ -270,6 +319,12 @@ export const SCIENT_ACTION_TOOLS: ReadonlySet<string> = new Set([
   "scient_account_sign_in",
   "scient_account_fill",
   "scient_account_request",
+  "scient_podcast_create",
+  "scient_podcast_edit",
+  "scient_podcast_start",
+  "scient_podcast_cancel",
+  "scient_transcription_start",
+  "scient_transcription_cancel",
   "scient_project_create",
   "scient_project_clone",
   "scient_skill_load",

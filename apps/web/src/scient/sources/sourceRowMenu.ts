@@ -1,4 +1,5 @@
-import type { ContextMenuItem, ScientSourcesOverviewResult } from "@t3tools/contracts";
+import type { ContextMenuItem } from "@t3tools/contracts/ipc";
+import type { ScientSourcesOverviewResult } from "@t3tools/contracts/scientSources";
 import { selectScientSourceMaterial } from "@scientfactory/scient-sources/material-selection";
 import { getMessages, msg } from "gt-react";
 

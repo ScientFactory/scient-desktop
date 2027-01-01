@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Agent Zotero import operation IDs use the system CSPRNG.
+// oxlint-disable effecttsgo/node-builtin-import -- Agent Zotero import operation IDs use the system CSPRNG.
 import * as NodeCrypto from "node:crypto";
 
 import {
@@ -13,7 +13,7 @@ import {
   summarizeNotBrought,
 } from "@scientfactory/scient-sources";
 import { listScientSourceRecords } from "@scientfactory/scient-sources/store";
-import { ProjectId } from "@t3tools/contracts";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 
 import { makeSourceImportAnalytics } from "../../../telemetry/SourceImportAnalytics.ts";
@@ -38,12 +38,15 @@ import {
   sendSourcesToZotero,
 } from "../../../scient/sources/ZoteroSync.ts";
 import type { ScientSourcesStore } from "../../../scient/sources/SourcesBackend.ts";
+import { ScientSourcesOutsideCall } from "./outside.ts";
 import {
   projectPinsByLibraryId,
   refreshProjectAfterLibraryChange,
   resolveLibrarySourceId,
 } from "../../../scient/sources/LibraryProjectSources.ts";
-import { resolveScientSourcesStore } from "./handlers.ts";
+import { readSourceImportParts } from "@scientfactory/scient-sources/store";
+import { libraryImportPinInstance } from "../../../scient/sources/LibraryImportPins.ts";
+import { resolveScientSourcesProject, resolveScientSourcesStore } from "./handlers.ts";
 import { ScientSourcesToolError } from "./tools.ts";
 
 const MAX_COLLECTIONS_SHOWN = 1_000;
@@ -58,15 +61,19 @@ const zoteroAttempt = <A>(run: () => Promise<A>) =>
       new ScientSourcesToolError({ code: "operation-failed", message: safeZoteroMessage(cause) }),
   });
 
-/** The store and the Zotero access an agent in this project has, following the Accounts switches. */
+/**
+ * The store and the Zotero access this agent has, following the Accounts switches of its own
+ * project: naming another project never borrows a key that project alone may use.
+ */
 const agentZotero = Effect.fn("ScientSourcesToolkit.zoteroAccess")(function* (
   access: "read" | "write",
   target: { readonly libraryId?: string; readonly projectId?: string } = {},
 ) {
   const store = yield* resolveScientSourcesStore(access, target);
+  const { projectId } = yield* resolveScientSourcesProject();
   const zotero: ZoteroAccess = {
     ...(yield* ZoteroTransports),
-    webKey: yield* zoteroKeyLookup({ actor: "agent", projectId: ProjectId.make(store.projectId) }),
+    webKey: yield* zoteroKeyLookup({ actor: "agent", projectId: ProjectId.make(projectId) }),
   };
   return { store, root: store.store, zotero };
 });
@@ -247,6 +254,25 @@ export const importZoteroForInvocation = Effect.fn("ScientSourcesToolkit.zoteroI
     }
     const { store, root, zotero } = yield* agentZotero("write", input);
     const { runId, itemKeys } = input;
+    // The run's record decides where its papers go; a call that names another place is refused
+    // before anything is brought, rather than answered as if they had gone there.
+    const outside = yield* ScientSourcesOutsideCall;
+    const named = input.projectId !== undefined || input.libraryId !== undefined;
+    if (runId !== undefined && store.kind === "library" && (named || outside)) {
+      const [begun] = yield* zoteroAttempt(() => readSourceImportParts(root, runId));
+      const here = yield* zoteroAttempt(() => libraryImportPinInstance(store.library, store.root));
+      // An outside client names a project on every call, so for papers going to My Library alone
+      // that name asks for nothing.
+      const asked = named || begun?.pinInstanceId !== undefined;
+      if (begun && asked && begun.pinInstanceId !== here) {
+        return yield* new ScientSourcesToolError({
+          code: "operation-failed",
+          message: begun.pinInstanceId
+            ? "This import adds to another project or sublibrary. Pass the one it began in."
+            : "This import adds to My Library only. Pass only the runId, then pin the papers.",
+        });
+      }
+    }
     // A run's own record says which Zotero library it reads and how.
     const connection =
       runId === undefined ? yield* readyConnection(zotero, input.connection) : undefined;

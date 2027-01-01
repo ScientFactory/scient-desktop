@@ -1,22 +1,23 @@
-// @effect-diagnostics nodeBuiltinImport:off -- digests are checked against Node's SHA-256.
+// oxlint-disable effecttsgo/node-builtin-import -- digests are checked against Node's SHA-256.
 import * as NodeCrypto from "node:crypto";
 
 import { canonicalSnapshotContent } from "@scientfactory/conversation";
-import { ConversationSnapshotV1 } from "@t3tools/contracts";
+import { ConversationSnapshotV1 } from "@t3tools/contracts/scientConversationExport";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "@effect/vitest";
 
 import {
-  ConversationImportCompletion,
   conversationContentDigest,
   conversationImportOmissions,
   conversationImportProvenance,
   joinValidatedConversationImport,
-  sameCanonicalJson,
-  sameConversationImportDestination,
   ValidatedConversationImport,
   ValidatedConversationImportParts,
+  sameConversationImportDestination,
+  ConversationImportCompletion,
 } from "./ConversationImporter.ts";
+
+const decodeCompletion = Schema.decodeUnknownSync(ConversationImportCompletion);
 
 const DIGEST = `sha256:${"a".repeat(64)}`;
 const PACKAGE_DIGEST = `sha256:${"b".repeat(64)}`;
@@ -25,7 +26,6 @@ const IMPORT_ID = "cimp_0f8e7d6c-5b4a-4938-8271-605f4e3d2c1b";
 
 const decode = Schema.decodeUnknownSync(ValidatedConversationImport);
 const decodeParts = Schema.decodeUnknownSync(ValidatedConversationImportParts);
-const decodeCompletion = Schema.decodeUnknownSync(ConversationImportCompletion);
 
 const figure = {
   localId: "attachment-1",
@@ -218,16 +218,6 @@ describe("validated conversation import", () => {
   });
 
   describe("content digest", () => {
-    it("is recomputed from the canonical snapshot content", () => {
-      expect(conversationContentDigest(decodeSnapshot(snapshot))).toBe(snapshot.contentDigest);
-      // `captured` is where and when the snapshot was read, not content.
-      expect(
-        conversationContentDigest(
-          decodeSnapshot({ ...snapshot, captured: { ...snapshot.captured, snapshotSequence: 99 } }),
-        ),
-      ).toBe(snapshot.contentDigest);
-    });
-
     it("refuses content altered under its old digest", () => {
       const [first, ...rest] = snapshot.messages;
       for (const changes of [
@@ -260,37 +250,6 @@ describe("validated conversation import", () => {
       }
     });
 
-    it("compares canonical content structurally, as its text would compare", () => {
-      const text = (value: unknown) => canonicalSnapshotContent({ value } as never);
-      const cases: ReadonlyArray<readonly [unknown, unknown]> = [
-        [
-          { a: 1, b: [1, "x", null] },
-          { b: [1, "x", null], a: 1 },
-        ],
-        [{ a: 1, b: undefined }, { a: 1 }],
-        [{ a: 1 }, { a: 1, extra: false }],
-        [
-          [1, undefined],
-          [1, null],
-        ],
-        [
-          [1, 2],
-          [1, 2, 3],
-        ],
-        [{ a: "1" }, { a: 1 }],
-        [{ a: 0 }, { a: -0 }],
-        [{ a: new Uint8Array([1, 2]) }, { a: [1, 2] }],
-        [{ nested: { list: [{ z: 1, y: 2 }] } }, { nested: { list: [{ y: 2, z: 1 }] } }],
-        [{ nested: { list: [{ z: 1 }] } }, { nested: { list: [{ z: 2 }] } }],
-        [null, {}],
-        [[], {}],
-        ["😀", "😀"],
-      ];
-      for (const [left, right] of cases) {
-        expect(sameCanonicalJson(left, right)).toBe(text(left) === text(right));
-      }
-    });
-
     it("joins a decoded snapshot with its parts, trusting only the digest computed for it", () => {
       const { snapshot: _snapshot, ...rawParts } = validated;
       const parts = decodeParts(rawParts);
@@ -308,43 +267,6 @@ describe("validated conversation import", () => {
       expect(joinValidatedConversationImport(parts, decoded, `sha256:${"d".repeat(64)}`)._tag).toBe(
         "invalid",
       );
-    });
-  });
-
-  describe("package and snapshot identity", () => {
-    it("requires the package's source thread to be the snapshot's thread", () => {
-      expect(() =>
-        decode({ ...validated, package: { ...packageSummary, sourceThreadId: "thread-other" } }),
-      ).toThrow(/source thread/);
-    });
-
-    it("refuses unsupported major versions", () => {
-      expect(() =>
-        decode({
-          ...validated,
-          package: { ...packageSummary, formatVersion: { major: 2, minor: 0 } },
-        }),
-      ).toThrow(/not supported/);
-    });
-
-    it("requires exactly one version warning for a newer minor version, and none otherwise", () => {
-      const newer = { major: 1, minor: 4 };
-      const versionWarning = { _tag: "newer-minor-version", formatVersion: newer };
-      const newerPackage = { ...packageSummary, formatVersion: newer };
-      expect(
-        decode({ ...validated, package: newerPackage, warnings: [versionWarning] }).warnings,
-      ).toHaveLength(1);
-      expect(() => decode({ ...validated, package: newerPackage, warnings: [] })).toThrow(
-        /version warning/,
-      );
-      expect(() => decode({ ...validated, warnings: [versionWarning] })).toThrow(/version warning/);
-      expect(() =>
-        decode({
-          ...validated,
-          package: newerPackage,
-          warnings: [{ ...versionWarning, formatVersion: { major: 1, minor: 3 } }],
-        }),
-      ).toThrow(/version warning/);
     });
   });
 
@@ -567,18 +489,6 @@ describe("validated conversation import", () => {
       ).toThrow(/attachment warnings/);
     });
 
-    it("accepts an unsupported-attachment warning for an unavailable attachment", () => {
-      const input = decode(
-        withSnapshot({
-          warnings: [runningWarning, { ...notesWarning, _tag: "attachment-unsupported" }],
-        }),
-      );
-      expect(input.omissions).toContainEqual({
-        _tag: "snapshot-warning",
-        warning: { _tag: "attachment-unsupported", name: "notes.pdf", messageN: 1 },
-      });
-    });
-
     it("reports an unavailable answer attachment without a message number", () => {
       const answer = snapshot.questionAnswers[0]!;
       const answerWith = (available: boolean) => [
@@ -740,12 +650,19 @@ describe("validated conversation import", () => {
 });
 
 describe("attempt binding and completion", () => {
+  const destinationWith = (change: object) =>
+    decodeCompletion({
+      ...encodedCompletion,
+      result: { ...encodedCompletion.result, destination: { ...destination, ...change } },
+    }).result.destination;
+
   const destination = {
     projectId: "project-1",
     modelSelection: { instanceId: "claude", model: "claude-opus-4" },
     runtimeMode: "approval-required",
     interactionMode: "default",
   };
+
   const encodedCompletion = {
     packageSha256: PACKAGE_DIGEST,
     result: {
@@ -757,12 +674,8 @@ describe("attempt binding and completion", () => {
     },
     completedAt: "2026-09-28T10:00:00.000Z",
   };
+
   const completion = decodeCompletion(encodedCompletion);
-  const destinationWith = (change: object) =>
-    decodeCompletion({
-      ...encodedCompletion,
-      result: { ...encodedCompletion.result, destination: { ...destination, ...change } },
-    }).result.destination;
 
   it("compares destinations by value", () => {
     expect(

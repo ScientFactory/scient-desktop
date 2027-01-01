@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- This contract test reads a repository workflow file.
+// oxlint-disable effecttsgo/node-builtin-import -- This contract test reads a repository workflow file.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
@@ -42,10 +42,7 @@ describe("managed provider runtime update workflow", () => {
     );
     expect(steps.map((step: { if: string }) => step.if)).toEqual([
       "inputs.provider == 'antigravity'",
-      "inputs.provider == 'antigravity' && runner.os == 'Linux'",
     ]);
-    expect(steps[1].run).toContain("alpine@sha256:");
-    expect(steps[1].run).toContain("qualify-managed-runtime-catalog.ts --provider antigravity");
   });
 
   it("keeps feature-branch qualification read-only and pins the caller's exact source", () => {

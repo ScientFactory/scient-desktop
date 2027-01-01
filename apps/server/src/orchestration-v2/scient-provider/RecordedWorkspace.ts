@@ -1,4 +1,4 @@
-import type { OrchestrationV2ProviderThread } from "@t3tools/contracts";
+import type { OrchestrationV2ProviderThread } from "@t3tools/contracts/orchestrationV2";
 
 /**
  * Turn start records the workspace a native thread is bound to. Adapters do not own that binding

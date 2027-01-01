@@ -8,7 +8,7 @@ import {
   serializeTableElementToCsv,
   serializeTableElementToHtml,
   serializeTableElementToMarkdown,
-} from "../../markdown-clipboard";
+} from "@t3tools/shared/markdownClipboard";
 import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { ScrollArea } from "../ui/scroll-area";
@@ -85,7 +85,7 @@ export function MarkdownTable({ children, dir, ...props }: ComponentProps<"table
       <ScrollArea
         radius="none"
         chainVerticalScroll
-        scrollFade
+        scrollFade="horizontal"
         className="w-full max-w-full"
         dir={tableDirection}
       >

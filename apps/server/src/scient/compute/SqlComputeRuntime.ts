@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- the SQL kernel is a file shipped beside the bridge.
+// oxlint-disable effecttsgo/node-builtin-import -- the SQL kernel is a file shipped beside the bridge.
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 

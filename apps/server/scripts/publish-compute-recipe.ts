@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalFetch:off -- bounded trusted CI publication CLI, outside the service runtime.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-fetch -- bounded trusted CI publication CLI, outside the service runtime.
 /** Trusted main-only publication, after native qualification. No dependency installation here. */
 import * as NodeChildProcess from "node:child_process";
 import * as NodePath from "node:path";

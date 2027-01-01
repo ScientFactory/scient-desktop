@@ -1,8 +1,16 @@
 import { cn } from "~/lib/utils";
 import { VoiceWaveform } from "~/components/chat/VoiceInputPill";
 import { isElectron } from "~/env";
+// SCIENT-FORK:START
+import {
+  FieldDictationControls,
+  FieldDictationLevels,
+  useFieldDictation,
+  type FieldDictation,
+} from "~/scient/voice/useFieldDictation";
+// SCIENT-FORK:END
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { useEffect, useRef, type ReactNode, type RefObject } from "react";
 
 import {
@@ -17,8 +25,7 @@ import {
   type VoiceInputPersistentDraft,
 } from "./useEnvironmentSpeechInput";
 
-/** Binds dictation to a plain textarea draft; the shortcut targets it only while it has focus. */
-export function useTextFieldSpeech(input: {
+type TextFieldSpeechInput = {
   readonly environmentId: EnvironmentId;
   readonly projectId?: ProjectId | null | undefined;
   readonly ownerKey: string;
@@ -28,7 +35,10 @@ export function useTextFieldSpeech(input: {
   readonly textareaRef: RefObject<HTMLTextAreaElement | null>;
   readonly onTextChange: (text: string) => void;
   readonly disabled?: boolean | undefined;
-}) {
+};
+
+/** Binds dictation to a plain textarea draft; the shortcut targets it only while it has focus. */
+function useBrowserTextFieldSpeech(input: TextFieldSpeechInput) {
   const latest = useRef(input);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes committed field callbacks to the asynchronous recording controller
   useEffect(() => {
@@ -43,7 +53,7 @@ export function useTextFieldSpeech(input: {
     ownerKey: input.ownerKey,
     label: input.label,
     persistentDraft: input.persistentDraft,
-    disabled: input.disabled || isElectron,
+    disabled: input.disabled,
     offerSetup: false,
     readDraft: () => {
       const field = latest.current.textareaRef.current;
@@ -64,18 +74,23 @@ export function useTextFieldSpeech(input: {
     },
   });
   const shortcutLabel = useDictationShortcut({
-    enabled: !isElectron,
     keybindings,
     speech,
-    disabled: input.disabled || isElectron,
+    disabled: input.disabled ?? false,
     terminalOpen: false,
-    modelPickerOpen: false,
     targetRef: input.textareaRef,
   });
-  return { ...speech, available: !isElectron && speech.available, shortcutLabel };
+  return { ...speech, shortcutLabel };
 }
 
-export type TextFieldSpeech = ReturnType<typeof useTextFieldSpeech>;
+type BrowserTextFieldSpeech = ReturnType<typeof useBrowserTextFieldSpeech>;
+
+// SCIENT-FORK:START — Scient owns desktop dictation, in these fields as in the composer.
+export type TextFieldSpeech = BrowserTextFieldSpeech | FieldDictation;
+
+export const useTextFieldSpeech: (input: TextFieldSpeechInput) => TextFieldSpeech = isElectron
+  ? useFieldDictation
+  : useBrowserTextFieldSpeech;
 
 export function TextFieldSpeechControls({
   speech,
@@ -83,6 +98,21 @@ export function TextFieldSpeechControls({
 }: {
   speech: TextFieldSpeech;
   disabled?: boolean;
+}) {
+  return "dictation" in speech ? (
+    <FieldDictationControls speech={speech} disabled={disabled} />
+  ) : (
+    <BrowserSpeechControls speech={speech} disabled={disabled} />
+  );
+}
+// SCIENT-FORK:END
+
+function BrowserSpeechControls({
+  speech,
+  disabled,
+}: {
+  speech: BrowserTextFieldSpeech;
+  disabled: boolean;
 }) {
   return (
     <>
@@ -146,16 +176,30 @@ export function SpeechTextField({
   return children(useTextFieldSpeech(input));
 }
 
-export function TextFieldDictationCover({
-  speech,
-  inset = "field",
-  children,
-}: {
-  speech: TextFieldSpeech | undefined;
+type DictationCoverProps = {
   /** `field` lines the bars up with a Textarea's text; `flush` with a bare, unpadded textarea. */
   inset?: "field" | "flush";
   children: ReactNode;
-}) {
+};
+
+// SCIENT-FORK:START
+export function TextFieldDictationCover({
+  speech,
+  ...props
+}: DictationCoverProps & { speech: TextFieldSpeech | undefined }) {
+  return speech && "dictation" in speech ? (
+    <FieldDictationLevels speech={speech} {...props} />
+  ) : (
+    <BrowserDictationCover speech={speech} {...props} />
+  );
+}
+// SCIENT-FORK:END
+
+function BrowserDictationCover({
+  speech,
+  inset = "field",
+  children,
+}: DictationCoverProps & { speech: BrowserTextFieldSpeech | undefined }) {
   const phase = speech?.state.phase;
   const hadText = speech?.draftHadText === true;
   const covers =

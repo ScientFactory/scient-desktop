@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Project files are published with native no-clobber links.
+// oxlint-disable effecttsgo/node-builtin-import -- Project files are published with native no-clobber links.
 import * as NodeCrypto from "node:crypto";
 import type * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";

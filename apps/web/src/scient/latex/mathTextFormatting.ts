@@ -2,6 +2,8 @@ import type { MathfieldElement, Style } from "mathlive";
 import { latexSourceArgument, latexSourceCommands } from "./latexSourceSyntax";
 import { mathColorInput, mathColorSource } from "./mathColorSyntax";
 import { mathOperatorRenderingInput, mathOperatorRenderingSource } from "./mathOperatorRendering";
+import { optionalMathInput } from "./mathOptionalMacros";
+import { quantityInput } from "./mathQuantities";
 
 export type MathTextFormat = "bold" | "italic" | "monospace";
 
@@ -390,6 +392,7 @@ export function mathTextFormattingInput(
   source: string,
   customCommands?: Readonly<Record<string, unknown>>,
 ): string {
+  source = optionalMathInput(quantityInput(source, customCommands), customCommands);
   source = mathOperatorRenderingInput(source, customCommands);
   source = mathColorInput(source, customCommands);
   source = emptyFormattingInput(source, customCommands);

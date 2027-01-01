@@ -16,6 +16,7 @@ import * as Sqlite from "./Sqlite.ts";
 
 const layer = DatabaseStorage.layer.pipe(
   Layer.provide(ProjectionMaintenance.layer),
+  Layer.provide(ServerSettings.layerTest()),
   Layer.provideMerge(Sqlite.layerConfig),
   Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "history-pause-" })),
   Layer.provide(NodeServices.layer),

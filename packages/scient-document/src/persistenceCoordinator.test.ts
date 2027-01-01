@@ -70,13 +70,27 @@ function fixture(
   };
 }
 
+/** Retained attention arrives with an ordered read of a clean file; typing after it stays local. */
+async function observeAttention(h: ReturnType<typeof fixture>, draftSource?: string) {
+  expect(await h.coordinator.refresh()).toBe(false);
+  expect(h.coordinator.getSnapshot().attention).toBe("recovery_required");
+  if (draftSource !== undefined) h.coordinator.change(draftSource);
+}
+
 describe("DocumentPersistenceCoordinator with an injected reconciliation", () => {
   it("passes the baseline, local draft, and verified disk bytes to the format's strategy", async () => {
     const h = fixture();
     h.setDisk("a=1\nb=agent\n");
     h.coordinator.change("a=mine\nb=1\n");
     expect(await h.coordinator.flushNow()).toBe(true);
-    expect(h.reconcile).toHaveBeenCalledWith("a=1\nb=1\n", "a=mine\nb=1\n", "a=1\nb=agent\n");
+    expect(h.reconcile).toHaveBeenCalledWith(
+      "a=1\nb=1\n",
+      "a=mine\nb=1\n",
+      "a=1\nb=agent\n",
+      expect.objectContaining({
+        localPatches: [{ start: 2, end: 3, removed: "1", replacement: "mine" }],
+      }),
+    );
     expect(h.disk().source).toBe("a=mine\nb=agent\n");
     expect(h.coordinator.getSnapshot()).toMatchObject({
       draftSource: "a=mine\nb=agent\n",
@@ -198,6 +212,43 @@ describe("DocumentPersistenceCoordinator flushes that stop on a conflict", () =>
     },
   );
 
+  it.each([
+    { read: "came back cut short", disk: { truncated: true } },
+    { read: "found the file read-only", disk: { readOnly: true } },
+    { read: "worked", disk: {} },
+  ])("writes nothing over the file after a background read that $read", async ({ disk }) => {
+    installSaveClock();
+    const h = fixture({
+      keepLocalOverConflicts: true,
+      reconcile: () => null,
+      trackSourceChanges: false,
+      classifyFailure: (error) => (error === "conflict" ? "conflict" : "disconnected"),
+    });
+    h.coordinator.change("a=mine\nb=1\n");
+    h.setDisk("a=theirs\nb=1\n");
+    h.read.mockRejectedValueOnce("offline");
+    expect(await h.coordinator.flushNow({ stopOnConflict: true })).toBe(false);
+    h.read.mockImplementationOnce(async () => ({ ...h.disk(), ...disk }));
+    h.coordinator.setConnected(true);
+    h.coordinator.noteFreshnessHint();
+    await vi.advanceTimersByTimeAsync(60_000);
+    h.coordinator.noteFreshnessHint();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(h.disk().source).toBe("a=theirs\nb=1\n");
+    expect(h.coordinator.getSnapshot()).toMatchObject({ pending: true, savePaused: true });
+    expect(h.coordinator.getSnapshot().error).not.toBeNull();
+
+    void h.coordinator.flushNow();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(h.disk().source).toBe("a=mine\nb=1\n");
+    expect(h.coordinator.getSnapshot()).toMatchObject({
+      pending: false,
+      savePaused: false,
+      error: null,
+      recoverySource: "a=theirs\nb=1\n",
+    });
+  });
+
   it("verifies the failed intent before publishing a later edit", async () => {
     installSaveClock();
     const h = fixture();
@@ -216,7 +267,13 @@ describe("DocumentPersistenceCoordinator flushes that stop on a conflict", () =>
     const h = fixture({ keepLocalOverConflicts: true });
     h.coordinator.change("a=mine\nb=1\n");
     h.setDisk("a=theirs\nb=1\n");
+    const paused: boolean[] = [];
+    h.coordinator.subscribe(() => {
+      const { conflict, savePaused } = h.coordinator.getSnapshot();
+      if (conflict !== null) paused.push(savePaused);
+    });
     expect(await h.coordinator.flushNow({ stopOnConflict: true })).toBe(false);
+    expect(paused[0]).toBe(true);
     expect(h.disk().source).toBe("a=theirs\nb=1\n");
     expect(h.write).toHaveBeenCalledTimes(1);
     // The review's step (M3): nothing is written once the flush has ended.
@@ -227,6 +284,98 @@ describe("DocumentPersistenceCoordinator flushes that stop on a conflict", () =>
     void h.coordinator.flushNow();
     await vi.waitFor(() => expect(h.disk().source).toBe("a=mine\nb=1\n"));
     expect(h.coordinator.getSnapshot().recoverySource).toBe("a=theirs\nb=1\n");
+  });
+});
+
+describe("DocumentPersistenceCoordinator offering what the local text replaced", () => {
+  const theirs = "a=theirs\nb=1\n";
+  /** The local text wins over `theirs`, and the write that puts it there fails once. */
+  async function failReplacing(landed: boolean) {
+    installSaveClock();
+    const h = fixture({ keepLocalOverConflicts: true });
+    h.setDisk(theirs);
+    h.coordinator.change("a=mine\nb=1\n");
+    h.write.mockRejectedValueOnce("conflict").mockImplementationOnce(async (intent) => {
+      if (landed) h.setDisk(intent.source);
+      throw "failed";
+    });
+    void h.coordinator.flushNow();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(h.coordinator.getSnapshot()).toMatchObject({
+      error: "failed",
+      conflict: null,
+      recoverySource: null,
+    });
+    return h;
+  }
+
+  const mine = "a=mine\nb=1\n";
+  const more = "a=more\nb=1\n";
+  const updated = "a=theirs\nb=2\n";
+  const merged = "a=mine\nb=2\n";
+  it.each([
+    { landed: false, typed: null, disk: null, saved: mine, offered: theirs },
+    { landed: false, typed: more, disk: null, saved: more, offered: theirs },
+    { landed: true, typed: null, disk: null, saved: mine, offered: theirs },
+    { landed: true, typed: more, disk: null, saved: more, offered: theirs },
+    { landed: false, typed: null, disk: updated, saved: merged, offered: updated },
+    { landed: true, typed: null, disk: merged, saved: merged, offered: theirs },
+    { landed: false, typed: theirs, disk: null, saved: theirs, offered: null },
+  ])(
+    "offers only displaced text after a retry (landed $landed, typed $typed, disk $disk)",
+    async ({ landed, typed, disk, saved, offered }) => {
+      const h = await failReplacing(landed);
+      if (typed !== null) h.coordinator.change(typed);
+      if (disk !== null) h.setDisk(disk);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(h.disk().source).toBe(saved);
+      expect(h.coordinator.getSnapshot()).toMatchObject({
+        pending: false,
+        error: null,
+        recoverySource: offered,
+        recoveryFromElsewhere: offered !== null,
+      });
+      // New typing clears the offer. A cancelled replacement must not resurface.
+      h.coordinator.change("a=later\nb=1\n");
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(h.coordinator.getSnapshot().recoverySource).toBeNull();
+    },
+  );
+
+  it("offers the outside version if a late write overtakes the next save", async () => {
+    const h = await failReplacing(false);
+    const save = h.write.getMockImplementation()!;
+    h.coordinator.change("a=mine\nb=2\n");
+    h.write.mockImplementationOnce(async (intent) => {
+      // The unanswered save lands after the retry read but before the newer write.
+      h.setDisk("a=mine\nb=1\n");
+      return save(intent);
+    });
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(h.disk().source).toBe("a=mine\nb=2\n");
+    expect(h.coordinator.getSnapshot()).toMatchObject({
+      pending: false,
+      recoverySource: theirs,
+      recoveryFromElsewhere: true,
+    });
+  });
+
+  it("still offers it when a further change merges into typing that went on", async () => {
+    installSaveClock();
+    const h = fixture({ keepLocalOverConflicts: true });
+    const save = h.write.getMockImplementation()!;
+    h.setDisk(theirs);
+    h.coordinator.change("a=mine\nb=1\n");
+    h.write.mockRejectedValueOnce("conflict").mockImplementationOnce(async (intent) => {
+      const saved = await save(intent);
+      h.coordinator.change("a=more\nb=1\n");
+      h.setDisk("a=mine\nb=2\n");
+      return saved;
+    });
+    void h.coordinator.flushNow();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(h.disk().source).toBe("a=more\nb=2\n");
+    expect(h.coordinator.getSnapshot()).toMatchObject({ pending: false, recoverySource: theirs });
   });
 });
 
@@ -309,23 +458,6 @@ describe("DocumentPersistenceCoordinator pending-input holds", () => {
     });
   });
 
-  it("does not advance a same-source revision from an in-flight read during a hold", async () => {
-    const firstRead = Promise.withResolvers<DocumentPersistenceReadResult>();
-    const read = vi
-      .fn<() => Promise<DocumentPersistenceReadResult>>()
-      .mockImplementationOnce(() => firstRead.promise)
-      .mockResolvedValue({ source: "a=1\nb=1\n", revision: "r2" });
-    const h = fixture({ read });
-    h.coordinator.noteFreshnessHint();
-    const release = h.coordinator.suspendExternalUpdates();
-    firstRead.resolve({ source: "a=1\nb=1\n", revision: "r1" });
-    await Promise.resolve();
-    expect(h.coordinator.getSnapshot().baselineRevision).toBe("r0");
-    release();
-    expect(await h.coordinator.flushNow()).toBe(true);
-    expect(h.coordinator.getSnapshot().baselineRevision).toBe("r2");
-  });
-
   it("stops adoption when a projection preparation acquires a hold synchronously", async () => {
     let release: (() => void) | undefined;
     const applyProjection = vi.fn();
@@ -393,6 +525,22 @@ describe("DocumentPersistenceCoordinator pending-input holds", () => {
     nextRead.resolve({ source: "a=newest\nb=1\n", revision: "r2" });
     expect(await h.coordinator.flushNow()).toBe(true);
     expect(h.coordinator.getSnapshot().draftSource).toBe("a=newest\nb=1\n");
+  });
+
+  it("hands late input to the kept draft only over the reviewed disk revision", async () => {
+    const h = fixture({
+      draftSource: "a=mine\nb=1\n",
+      initialConflict: { externalSource: "a=other\nb=1\n", externalRevision: "r1" },
+    });
+    h.setDisk("a=other\nb=1\n");
+    h.setDisk("a=newer\nb=1\n");
+    const commit = vi.fn(() => h.coordinator.change("a=mine plus typing\nb=1\n"));
+    expect(await h.coordinator.resolveWithLocal("r1", commit)).toBe(false);
+    expect(commit).not.toHaveBeenCalled();
+    expect(await h.coordinator.resolveWithLocal("r2", () => false)).toBe(false);
+    expect(h.write).not.toHaveBeenCalled();
+    expect(await h.coordinator.resolveWithLocal("r2", commit)).toBe(true);
+    expect(h.disk().source).toBe("a=mine plus typing\nb=1\n");
   });
 
   it("does not adopt a disk-resolution read while input is held", async () => {
@@ -463,21 +611,6 @@ describe("DocumentPersistenceCoordinator pending-input holds", () => {
     expect(h.disk().source).toBe("a=corrected\nb=agent\n");
   });
 
-  it("retains conflicting disk edits when corrected input is released", async () => {
-    const h = fixture();
-    const release = h.coordinator.suspendExternalUpdates();
-    h.setDisk("a=agent\nb=1\n");
-    h.coordinator.change("a=corrected\nb=1\n");
-    release();
-    expect(await h.coordinator.flushNow()).toBe(false);
-    expect(h.coordinator.getSnapshot()).toMatchObject({
-      draftSource: "a=corrected\nb=1\n",
-      conflict: { externalSource: "a=agent\nb=1\n" },
-    });
-    expect(h.write).not.toHaveBeenCalled();
-    expect(h.disk().source).toBe("a=agent\nb=1\n");
-  });
-
   it("waits for all holders, releases idempotently, and prevents clean eviction", async () => {
     const h = fixture();
     const firstRelease = h.coordinator.suspendExternalUpdates();
@@ -534,7 +667,7 @@ describe("DocumentPersistenceCoordinator.applyEdit", () => {
         basedOnVersion: version,
         patches: [{ start: 2, end: 3, replacement: "mine", expected: "1" }],
       }),
-    ).toEqual({ accepted: true });
+    ).toMatchObject({ accepted: true });
     expect(h.coordinator.getSnapshot()).toMatchObject({
       draftSource: "a=mine\nb=1\n",
       editVersion: version + 1,
@@ -599,24 +732,7 @@ describe("DocumentPersistenceCoordinator.applyEdit", () => {
         basedOnVersion: version,
         patches: [{ start: 2, end: 3, replacement: "mine" }],
       }),
-    ).toEqual({ accepted: true });
-  });
-
-  it("refuses a plan made before an outside change was merged in", async () => {
-    const h = fixture();
-    h.coordinator.change("a=mine\nb=1\n");
-    const planned = h.coordinator.getSnapshot().editVersion;
-    h.setDisk("a=1\nb=agent\n");
-    expect(await h.coordinator.flushNow()).toBe(true);
-    // The working source now holds both changes; the old plan no longer fits it.
-    expect(h.coordinator.getSnapshot().draftSource).toBe("a=mine\nb=agent\n");
-    expect(
-      h.coordinator.applyEdit({
-        basedOnVersion: planned,
-        patches: [{ start: 9, end: 10, replacement: "2" }],
-      }),
-    ).toEqual({ accepted: false, reason: "version" });
-    expect(h.coordinator.getSnapshot().draftSource).toBe("a=mine\nb=agent\n");
+    ).toMatchObject({ accepted: true });
   });
 
   it("keeps taking edits during a conflict, without publishing them", async () => {
@@ -632,7 +748,7 @@ describe("DocumentPersistenceCoordinator.applyEdit", () => {
         basedOnVersion: conflicted.editVersion,
         patches: [{ start: 9, end: 10, replacement: "2", expected: "1" }],
       }),
-    ).toEqual({ accepted: true });
+    ).toMatchObject({ accepted: true });
     expect(h.coordinator.getSnapshot()).toMatchObject({ draftSource: "a=mine\nb=2\n" });
     expect(h.coordinator.getSnapshot().conflict).not.toBeNull();
     expect(h.write.mock.calls.length).toBe(writes);
@@ -675,6 +791,34 @@ describe("DocumentPersistenceCoordinator.replaceIo", () => {
     expect(await h.coordinator.flushNow()).toBe(true);
     expect(io.write).toHaveBeenCalledOnce();
     expect(h.write).not.toHaveBeenCalled();
+  });
+
+  it("forgets a save sent to the old path", async () => {
+    installSaveClock();
+    const h = fixture({ keepLocalOverConflicts: true });
+    h.write.mockRejectedValueOnce("lost");
+    h.coordinator.change("a=2\nb=1\n");
+    await vi.advanceTimersByTimeAsync(debounceMs);
+    h.coordinator.change("a=1\nb=1\n");
+    await vi.advanceTimersByTimeAsync(1_000);
+    const release = h.coordinator.holdForRename()!;
+    const { write, read } = h;
+    expect(h.coordinator.replaceIo(release, { write, read, classifyFailure })).toBe(true);
+    release();
+    // The same text at the new path is someone else's.
+    h.setDisk("a=2\nb=1\n");
+    h.coordinator.noteFreshnessHint();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(h.coordinator.getSnapshot().draftSource).toBe("a=2\nb=1\n");
+    // So a change there merges with typing that goes on past the save it refuses.
+    h.write.mockImplementationOnce(async () => {
+      h.setDisk("a=2\nb=9\n");
+      h.coordinator.change("a=4\nb=1\n");
+      throw "conflict";
+    });
+    h.coordinator.change("a=3\nb=1\n");
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(h.disk().source).toBe("a=4\nb=9\n");
   });
 });
 
@@ -734,6 +878,47 @@ describe("DocumentPersistenceCoordinator mutation outcomes", () => {
     });
   });
 
+  it("goes on saving when another editor takes a draft whose conflict could not be replaced", async () => {
+    installSaveClock();
+    const h = fixture({
+      keepLocalOverConflicts: true,
+      draftSource: "a=2\nb=1\n",
+      initialConflict: { externalSource: "a=9\nb=1\n", externalRevision: "earlier" },
+    });
+    h.setDisk("a=8\nb=1\n");
+    h.coordinator.change("a=2\nb=3\n");
+    await vi.advanceTimersByTimeAsync(100);
+    expect(h.coordinator.getSnapshot().error).not.toBeNull();
+    h.coordinator.yieldToOtherEditor();
+    await vi.advanceTimersByTimeAsync(60_000);
+    // The other editor's "a" stands; only what was typed here is added.
+    expect(h.disk().source).toBe("a=8\nb=3\n");
+    expect(h.coordinator.getSnapshot()).toMatchObject({ pending: false, error: null });
+  });
+
+  it("asks, rather than bring back undone text, when an earlier session's save had landed", async () => {
+    const landed: DocumentSaveIntent = {
+      mutationId: "landed-before-restart",
+      source: "a=2\nb=1\n",
+      expectedRevision: "r0",
+      editVersion: 1,
+    };
+    // The person undid a=2 before the app closed, and another program then set b=9.
+    const h = fixture({
+      initialPublication: landed,
+      draftSource: "a=1\nb=1\n",
+      keepLocalOverConflicts: true,
+    });
+    h.setDisk("a=2\nb=9\n");
+    expect(await h.coordinator.flushNow()).toBe(false);
+    expect(h.disk().source).toBe("a=2\nb=9\n");
+    expect(h.coordinator.getSnapshot()).toMatchObject({
+      draftSource: "a=1\nb=1\n",
+      restoredDraft: true,
+      conflict: { externalSource: "a=2\nb=9\n" },
+    });
+  });
+
   it.each(["target_changed", "operation"] as const)(
     "goes on saving after %s, showing the failure only once it lasts",
     async (kind) => {
@@ -763,6 +948,61 @@ describe("DocumentPersistenceCoordinator mutation outcomes", () => {
     },
   );
 
+  it("backs off and shows a lasting failure once while the person goes on typing", async () => {
+    installSaveClock();
+    let full = true;
+    const h = fixture({ classifyFailure: () => "transient" });
+    const save = h.write.getMockImplementation()!;
+    h.write.mockImplementation((intent) => (full ? Promise.reject("full") : save(intent)));
+    const shown: unknown[] = [];
+    h.coordinator.subscribe(() => {
+      const { error } = h.coordinator.getSnapshot();
+      if (error !== (shown.at(-1) ?? null)) shown.push(error);
+    });
+    const typeFor = async (seconds: number) => {
+      for (let second = 0; second < seconds; second += 1) {
+        h.coordinator.change(`${h.coordinator.getSnapshot().draftSource}k${second}=1\n`);
+        await vi.advanceTimersByTimeAsync(1_000);
+      }
+    };
+    await typeFor(4);
+    expect(shown).toEqual([]);
+    await typeFor(56);
+    expect(h.write).toHaveBeenCalledTimes(6);
+    expect(shown).toEqual(["full"]);
+    full = false;
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(shown).toEqual(["full", null]);
+    expect(h.disk().source).toBe(h.coordinator.getSnapshot().draftSource);
+    // The next save that fails is a new one: quiet and quick again.
+    full = true;
+    h.write.mockClear();
+    await typeFor(4);
+    expect(h.write).toHaveBeenCalledTimes(3);
+    expect(shown).toEqual(["full", null]);
+    // So does text whose check fails before any save of it, asked for before or after typing.
+    full = false;
+    const read = h.read.getMockImplementation()!;
+    for (const check of [
+      () => h.coordinator.noteFreshnessHint(),
+      () => h.coordinator.noteMutationFailure("unknown"),
+    ]) {
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(h.coordinator.getSnapshot()).toMatchObject({ pending: false, error: null });
+      h.write.mockClear();
+      h.read.mockImplementation(() => Promise.reject("closed"));
+      check();
+      h.coordinator.change("a=2\n");
+      check();
+      await vi.advanceTimersByTimeAsync(4_500);
+      expect(h.write).not.toHaveBeenCalled();
+      h.read.mockImplementation(read);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(h.disk().source).toBe("a=2\n");
+      h.coordinator.change("a=3\n");
+    }
+  });
+
   it("goes on after a conflict meets a save already failing", async () => {
     installSaveClock();
     let attempts = 0;
@@ -785,6 +1025,137 @@ describe("DocumentPersistenceCoordinator mutation outcomes", () => {
       error: null,
       pending: false,
       baselineRevision: "saved",
+    });
+  });
+
+  // The save of a=2 fails, the person goes on, and the file meanwhile holds `theirs`.
+  it.each([
+    [
+      "changed nothing, so typing on merges",
+      ["unchanged"],
+      "a=1\nb=9\n",
+      "a=5\nb=1\n",
+      "a=5\nb=9\n",
+    ],
+    [
+      "changed nothing, so an undo takes the same text from elsewhere",
+      ["unchanged"],
+      "a=2\nb=1\n",
+      "a=1\nb=1\n",
+      "a=2\nb=1\n",
+    ],
+    ["changed nothing, so an undo merges", ["unchanged"], "a=1\nb=9\n", "a=1\nb=1\n", "a=1\nb=9\n"],
+    [
+      "may have landed, before another that changed nothing",
+      ["lost", "unchanged"],
+      "a=2\nb=9\n",
+      "a=1\nb=1\n",
+      "a=1\nb=1\n",
+    ],
+  ])("after a failed save that %s", async (_, failures, theirs, next, saved) => {
+    installSaveClock();
+    const h = fixture({
+      keepLocalOverConflicts: true,
+      classifyFailure: (error) => (error === "conflict" ? "conflict" : "transient"),
+      describeOutcome: (error) => (error === "unchanged" ? "unchanged" : null),
+    });
+    for (const failure of failures) h.write.mockRejectedValueOnce(failure);
+    h.coordinator.change("a=2\nb=1\n");
+    await vi.advanceTimersByTimeAsync(debounceMs);
+    if (failures.length > 1) {
+      h.coordinator.change("a=3\nb=1\n");
+      await vi.advanceTimersByTimeAsync(400);
+    }
+    expect(h.write).toHaveBeenCalledTimes(failures.length);
+    h.setDisk(theirs);
+    h.coordinator.change(next);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(h.disk().source).toBe(saved);
+    expect(h.coordinator.getSnapshot()).toMatchObject({
+      draftSource: saved,
+      pending: false,
+      // What a save replaced is offered back.
+      recoverySource: saved === next ? theirs : null,
+    });
+  });
+
+  it.each([
+    { since: "" },
+    { since: " and the app reconnected", reconnects: true },
+    { since: " and a check failed", checkFails: true },
+    { since: " and the edit was undone", next: "a=1\n" },
+  ])(
+    "settles once a merge the view put off twice is taken, after a save failed for long$since",
+    async ({ next = "a=3\n", reconnects = false, checkFails = false }) => {
+      installSaveClock();
+      let full = true;
+      let composing = true;
+      const h = fixture({
+        classifyFailure: () => "transient",
+        describeOutcome: () => "unchanged",
+        prepareExternalUpdate: () => (composing ? "defer" : () => {}),
+      });
+      const save = h.write.getMockImplementation()!;
+      h.write.mockImplementation((intent) => (full ? Promise.reject("full") : save(intent)));
+      h.coordinator.change("a=2\nb=1\n");
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(h.coordinator.getSnapshot().error).toBe("full");
+      h.coordinator.change(`${next}b=1\n`);
+      h.setDisk("a=1\nb=9\n");
+      full = false;
+      if (checkFails) h.read.mockRejectedValueOnce("unreadable");
+      if (reconnects) {
+        h.coordinator.setConnected(false);
+        h.coordinator.setConnected(true);
+      }
+      await vi.advanceTimersByTimeAsync(60_000);
+      h.coordinator.resumeExternalUpdates();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(h.write).toHaveBeenCalledTimes(4);
+      composing = false;
+      h.coordinator.resumeExternalUpdates();
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(h.disk().source).toBe(`${next}b=9\n`);
+      expect(h.coordinator.getSnapshot()).toMatchObject({
+        draftSource: `${next}b=9\n`,
+        pending: false,
+        error: null,
+      });
+    },
+  );
+
+  it.each([
+    ["the version", false],
+    ["the newest of two versions", true],
+  ])("offers back %s that a save replaced after failing for long", async (_, again) => {
+    installSaveClock();
+    let full = false;
+    const h = fixture({
+      keepLocalOverConflicts: true,
+      reconcile: () => null,
+      classifyFailure: (error) => (error === "conflict" ? "conflict" : "transient"),
+    });
+    const save = h.write.getMockImplementation()!;
+    h.write.mockImplementation((intent) => (full ? Promise.reject("full") : save(intent)));
+    h.setDisk("b=8\n");
+    h.read.mockImplementationOnce(async () => {
+      full = true;
+      return h.disk();
+    });
+    h.coordinator.change("a=2\n");
+    await vi.advanceTimersByTimeAsync(1_000);
+    if (again) {
+      h.setDisk("b=9\n");
+      h.coordinator.change("a=3\n");
+    }
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(h.coordinator.getSnapshot()).toMatchObject({ error: "full", recoverySource: null });
+    full = false;
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(h.disk().source).toBe(again ? "a=3\n" : "a=2\n");
+    expect(h.coordinator.getSnapshot()).toMatchObject({
+      pending: false,
+      recoverySource: again ? "b=9\n" : "b=8\n",
     });
   });
 
@@ -875,7 +1246,7 @@ describe("DocumentPersistenceCoordinator mutation outcomes", () => {
       pending: false,
     });
   });
-  it("does not infer a restarted matching disk snapshot is saved while retained attention exists", async () => {
+  it("does not infer a matching disk snapshot is saved while retained attention exists", async () => {
     const attention = {
       recoveryId: "recovery",
       mutationId: "save",
@@ -885,9 +1256,9 @@ describe("DocumentPersistenceCoordinator mutation outcomes", () => {
     const h = fixture({
       source: "C",
       revision: "rC",
-      initialPublicationAttention: attention,
       read: async () => ({ source: "C", revision: "rC", publicationAttention: attention }),
     });
+    await observeAttention(h);
     h.coordinator.noteFreshnessHint();
     h.coordinator.setConnected(false);
     h.coordinator.setConnected(true);
@@ -918,15 +1289,10 @@ describe("DocumentPersistenceCoordinator mutation outcomes", () => {
     });
     const h = fixture({
       source: "A",
-      draftSource: "D",
-      initialPublicationAttention: attention,
       read: async () => disk,
       resolve,
     });
-    expect(await h.coordinator.reviewRetainedCurrent("review")).toMatchObject({
-      source: "C",
-      revision: "rC",
-    });
+    await observeAttention(h, "D");
     expect(await h.coordinator.resolveRetainedAttention("review", "old-presented-revision")).toBe(
       false,
     );
@@ -946,7 +1312,7 @@ describe("DocumentPersistenceCoordinator mutation outcomes", () => {
     expect(h.write).not.toHaveBeenCalled();
   });
 
-  it("restarts from the durable authorized revision after confirmation disconnects without resolving twice", async () => {
+  it("confirms the durable authorized revision on a second try without resolving twice", async () => {
     const attention = {
       recoveryId: "review",
       mutationId: "old",
@@ -971,13 +1337,8 @@ describe("DocumentPersistenceCoordinator mutation outcomes", () => {
         ...(resolved ? {} : { publicationAttention: attention }),
       };
     };
-    const h = fixture({
-      source: "A",
-      draftSource: "D",
-      initialPublicationAttention: attention,
-      resolve,
-      read,
-    });
+    const h = fixture({ source: "A", resolve, read });
+    await observeAttention(h, "D");
     expect(await h.coordinator.resolveRetainedAttention("review", "rC")).toBe(false);
     const durable = h.checkpoint()!;
     expect(durable.authorizedCurrentReview).toEqual({
@@ -989,68 +1350,13 @@ describe("DocumentPersistenceCoordinator mutation outcomes", () => {
       draftSource: "D",
       publicationAttention: attention,
     });
-    const restarted = fixture({
-      source: durable.baselineSource,
-      revision: durable.baselineRevision,
-      draftSource: durable.draftSource,
-      initialPublicationAttention: durable.publicationAttention!,
-      initialAuthorizedCurrentReview: durable.authorizedCurrentReview!,
-      resolve,
-      read,
-    });
-    expect(await restarted.coordinator.resolveRetainedAttention("review", "rC")).toBe(true);
-    expect(restarted.checkpoint()).toMatchObject({
+    expect(await h.coordinator.resolveRetainedAttention("review", "rC")).toBe(true);
+    expect(h.checkpoint()).toMatchObject({
       authorizedCurrentReview: null,
       attention: null,
       baselineSource: "C",
       draftSource: "D",
       conflict: { externalSource: "C", externalRevision: "rC" },
-    });
-  });
-
-  it("acknowledges only a proven unchanged refusal against the displayed revision without replaying old intent", async () => {
-    const resolve = vi.fn(async () => ({ revision: "rC" }));
-    const h = fixture({
-      source: "A",
-      draftSource: "D",
-      initialAttention: "target_changed",
-      initialPublicationOutcome: "unchanged",
-      read: async () => ({ source: "C", revision: "rC" }),
-      resolve,
-    });
-    expect(await h.coordinator.reviewUnchangedRefusal("rB")).toBe(false);
-    expect(await h.coordinator.reviewUnchangedRefusal("rC")).toBe(true);
-    expect(resolve).not.toHaveBeenCalled();
-    expect(h.write).not.toHaveBeenCalled();
-    expect(h.coordinator.getSnapshot()).toMatchObject({
-      attention: null,
-      draftSource: "D",
-      baselineSource: "C",
-      conflict: { externalSource: "C", externalRevision: "rC" },
-    });
-  });
-
-  it("cannot use unchanged-refusal acknowledgement to release newly discovered retained disk attention", async () => {
-    const attention = {
-      recoveryId: "other",
-      mutationId: "other-op",
-      retainedPaths: ["/private/B"],
-      message: "Review another publication.",
-    };
-    const h = fixture({
-      source: "A",
-      draftSource: "D",
-      initialAttention: "target_changed",
-      initialPublicationOutcome: "unchanged",
-      read: async () => ({ source: "C", revision: "rC", publicationAttention: attention }),
-    });
-    expect(await h.coordinator.reviewUnchangedRefusal("rC")).toBe(false);
-    expect(h.coordinator.getSnapshot()).toMatchObject({
-      attention: "recovery_required",
-      publicationOutcome: "retained-attention",
-      publicationAttention: attention,
-      baselineSource: "A",
-      draftSource: "D",
     });
   });
 
@@ -1065,8 +1371,8 @@ describe("DocumentPersistenceCoordinator mutation outcomes", () => {
         message: "Review.",
       };
       let current: DocumentPersistenceCurrentReview = {
-        missing: true,
-        revision: null,
+        source,
+        revision: "r0",
         publicationAttention: attention,
       };
       const write = vi.fn(async (intent: DocumentSaveIntent) => {
@@ -1081,7 +1387,6 @@ describe("DocumentPersistenceCoordinator mutation outcomes", () => {
       });
       const h = fixture({
         source,
-        initialPublicationAttention: attention,
         write,
         resolve,
         readForReview: async () => current,
@@ -1090,10 +1395,8 @@ describe("DocumentPersistenceCoordinator mutation outcomes", () => {
           return current;
         },
       });
-      expect(await h.coordinator.reviewRetainedCurrent("absent")).toMatchObject({
-        missing: true,
-        revision: null,
-      });
+      await observeAttention(h);
+      current = { missing: true, revision: null, publicationAttention: attention };
       expect(await h.coordinator.resolveRetainedAttention("absent", null)).toBe(true);
       expect(h.coordinator.getSnapshot()).toMatchObject({
         baselineSource: source,
@@ -1150,9 +1453,12 @@ describe("DocumentPersistenceCoordinator mutation outcomes", () => {
     });
     const h = fixture({
       source: "key=A\n",
-      draftSource: "key=B\n",
-      initialPublicationAttention: attention,
       resolve,
+      read: async () => ({
+        source: "key=C\n",
+        revision: "present",
+        publicationAttention: attention,
+      }),
       readForReview: async () => {
         if (loseConfirmation) {
           loseConfirmation = false;
@@ -1163,6 +1469,7 @@ describe("DocumentPersistenceCoordinator mutation outcomes", () => {
           : current;
       },
     });
+    await observeAttention(h, "key=B\n");
     expect(await h.coordinator.resolveRetainedAttention("absence-replay", null)).toBe(false);
     expect(resolve).not.toHaveBeenCalled();
     current = { missing: true, revision: null };
@@ -1236,17 +1543,32 @@ describe("durable authorized current confirmation", () => {
     message: "Review.",
   };
 
-  it("does not move restored authorization to another revision or adopt changed current bytes", async () => {
+  /** The server accepted revision rC, but the read confirming it was lost. */
+  async function authorizedFixture(confirm: () => Promise<DocumentPersistenceReadResult>) {
+    let confirmations = 0;
+    const resolve = vi.fn(async () => ({ revision: "rC" }));
     const h = fixture({
       source: "A",
-      draftSource: "D",
-      initialPublicationAttention: attention,
-      initialAuthorizedCurrentReview: { recoveryId: "authorized", currentRevision: "rC" },
-      resolve: async () => {
-        throw new Error("Already resolved");
+      resolve,
+      read: async () => {
+        if (resolve.mock.calls.length === 0)
+          return { source: "C", revision: "rC", publicationAttention: attention };
+        confirmations += 1;
+        if (confirmations === 1) throw new Error("Disconnected");
+        return confirm();
       },
-      read: async () => ({ source: "new current", revision: "rNew" }),
     });
+    await observeAttention(h, "D");
+    expect(await h.coordinator.resolveRetainedAttention("authorized", "rC")).toBe(false);
+    expect(h.coordinator.getSnapshot().authorizedCurrentReview).toEqual({
+      recoveryId: "authorized",
+      currentRevision: "rC",
+    });
+    return { ...h, resolve };
+  }
+
+  it("does not move an authorization to another revision or adopt changed current bytes", async () => {
+    const h = await authorizedFixture(async () => ({ source: "new current", revision: "rNew" }));
     expect(await h.coordinator.resolveRetainedAttention("authorized", "rNew")).toBe(false);
     expect(await h.coordinator.resolveRetainedAttention("authorized", "rC")).toBe(false);
     expect(h.coordinator.getSnapshot()).toMatchObject({
@@ -1255,20 +1577,16 @@ describe("durable authorized current confirmation", () => {
       publicationAttention: attention,
       authorizedCurrentReview: { recoveryId: "authorized", currentRevision: "rC" },
     });
+    expect(h.resolve).toHaveBeenCalledOnce();
   });
 
   it("invalidates old authorization when confirmation discovers a new retained publication", async () => {
     const next = { ...attention, recoveryId: "new-recovery", mutationId: "new-mutation" };
-    const h = fixture({
-      source: "A",
-      draftSource: "D",
-      initialPublicationAttention: attention,
-      initialAuthorizedCurrentReview: { recoveryId: "authorized", currentRevision: "rC" },
-      resolve: async () => {
-        throw new Error("Already resolved");
-      },
-      read: async () => ({ source: "new current", revision: "rNew", publicationAttention: next }),
-    });
+    const h = await authorizedFixture(async () => ({
+      source: "new current",
+      revision: "rNew",
+      publicationAttention: next,
+    }));
     expect(await h.coordinator.resolveRetainedAttention("authorized", "rC")).toBe(false);
     expect(h.coordinator.getSnapshot()).toMatchObject({
       authorizedCurrentReview: null,
@@ -1277,6 +1595,7 @@ describe("durable authorized current confirmation", () => {
       draftSource: "D",
     });
     expect(await h.coordinator.resolveRetainedAttention("authorized", "rC")).toBe(false);
+    expect(h.resolve).toHaveBeenCalledOnce();
   });
 
   it("blocks confirmation at failed durable admission while retaining the resolved phase for retry", async () => {
@@ -1284,8 +1603,6 @@ describe("durable authorized current confirmation", () => {
     let failAdmission = true;
     const h = fixture({
       source: "A",
-      draftSource: "D",
-      initialPublicationAttention: attention,
       resolve: async () => {
         if (resolved) throw new Error("Resolution cannot be repeated");
         resolved = true;
@@ -1304,6 +1621,7 @@ describe("durable authorized current confirmation", () => {
         if (failAdmission) throw new Error("Quota");
       },
     });
+    await observeAttention(h, "D");
     expect(await h.coordinator.resolveRetainedAttention("authorized", "rC")).toBe(false);
     expect(h.coordinator.getSnapshot()).toMatchObject({
       authorizedCurrentReview: { recoveryId: "authorized", currentRevision: "rC" },
@@ -1324,18 +1642,9 @@ describe("durable authorized current confirmation", () => {
   it("settles the journal with newer typing made during guarded confirmation", async () => {
     const entered = Promise.withResolvers<void>();
     const confirmation = Promise.withResolvers<DocumentPersistenceReadResult>();
-    const h = fixture({
-      source: "A",
-      draftSource: "D",
-      initialPublicationAttention: attention,
-      initialAuthorizedCurrentReview: { recoveryId: "authorized", currentRevision: "rC" },
-      resolve: async () => {
-        throw new Error("Already resolved");
-      },
-      read: () => {
-        entered.resolve();
-        return confirmation.promise;
-      },
+    const h = await authorizedFixture(() => {
+      entered.resolve();
+      return confirmation.promise;
     });
     const accepting = h.coordinator.resolveRetainedAttention("authorized", "rC");
     await entered.promise;
@@ -1350,5 +1659,6 @@ describe("durable authorized current confirmation", () => {
       conflict: { externalSource: "C", externalRevision: "rC" },
     });
     expect(h.coordinator.getSnapshot().draftSource).toBe("new typing");
+    expect(h.resolve).toHaveBeenCalledOnce();
   });
 });

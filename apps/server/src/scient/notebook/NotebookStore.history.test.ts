@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Real files and File versions in a temporary project.
+// oxlint-disable effecttsgo/node-builtin-import -- Real files and File versions in a temporary project.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -7,7 +7,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Scope from "effect/Scope";
-import type { NotebookEdit } from "@t3tools/contracts";
+import type { NotebookEdit } from "@t3tools/contracts/scientNotebook";
 import { notebookCodeHash } from "@t3tools/shared/notebookStaleness";
 
 import * as WorkspaceFileSystem from "../../workspace/WorkspaceFileSystem.ts";

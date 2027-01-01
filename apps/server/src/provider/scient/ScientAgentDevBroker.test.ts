@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - The fixture binds a real Unix socket.
+// oxlint-disable effecttsgo/node-builtin-import -- The fixture binds a real Unix socket.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";

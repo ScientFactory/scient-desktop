@@ -5,10 +5,9 @@ import type {
   AccountApproval,
   AccountHandoff,
   AccountApprovalDecision,
-  EnvironmentId,
-  ThreadId,
-} from "@t3tools/contracts";
-import { resolveBrowserProfiles } from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { resolveBrowserProfiles } from "@t3tools/contracts/browserProfile";
 import { accountHandoffInstruction } from "@t3tools/shared/scientSignInPage";
 import { Button } from "~/components/ui/button";
 import { useClientSettings } from "~/hooks/useSettings";
@@ -84,7 +83,7 @@ export function AccountHandoffs({
                 </T>
               </span>
             ) : null}
-            {handoff.notLoaded ? (
+            {handoff.notLoaded && !handoff.tabId ? (
               <Button
                 variant="outline"
                 size="xs"
@@ -125,7 +124,7 @@ export function AccountHandoffs({
             <p className="border-t px-3 py-1.5 text-xs text-muted-foreground">{handoff.reason}</p>
           ) : null}
           {handoff.codes?.length ? (
-            <div className="flex flex-wrap gap-2 border-t px-3 py-1.5">
+            <div className="flex flex-wrap gap-2 border-t px-3 py-1.5 empty:hidden">
               <HandoffCodeButtons
                 environmentId={environmentId}
                 handoff={handoff}
@@ -141,20 +140,19 @@ export function AccountHandoffs({
                 tabId={handoff.tabId}
                 shownInPanel={handoff.tabId === panelTabId}
                 className="aspect-[16/10] max-h-[45dvh] w-full"
-                fallback={
-                  <div className="py-1.5 ps-3">
-                    <Button
-                      variant="outline"
-                      size="xs"
-                      disabled={!canWrite}
-                      onClick={() => void show({ handoffId: handoff.handoffId })}
-                    >
-                      <T>Open browser</T>
-                    </Button>
-                  </div>
-                }
+                fallback={null}
               />
-              <div className="px-3 py-1.5">
+              <div className="flex flex-wrap items-center gap-2 px-3 py-1.5">
+                {handoff.tabId !== panelTabId ? (
+                  <Button
+                    variant="outline"
+                    size="xs"
+                    disabled={!canWrite}
+                    onClick={() => void show({ handoffId: handoff.handoffId })}
+                  >
+                    <T>Open in browser</T>
+                  </Button>
+                ) : null}
                 <HandoffSignInLink
                   environmentId={environmentId}
                   handoff={handoff}

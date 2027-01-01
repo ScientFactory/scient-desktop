@@ -1,10 +1,9 @@
+import { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
-  ModelSelection,
   OrchestrationV2AppThread,
   OrchestrationV2ThreadProjection,
-  ProviderSessionId,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderSessionId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -161,7 +160,14 @@ export const layer: Layer.Layer<
           let targetWorkspace = keepsWorkspace
             ? currentWorkspace
             : (targetPolicy.cwd ?? currentSession?.cwd ?? "<unresolved-workspace>");
-          if (currentWorkspace !== targetWorkspace) {
+          // Spellings matter only against a session or thread to keep, and the placeholder names
+          // no folder. Skipping those lookups keeps a plain start free of filesystem waits.
+          if (
+            currentWorkspace !== targetWorkspace &&
+            (currentSession !== undefined || currentProviderThread !== undefined) &&
+            currentWorkspace !== "<unresolved-workspace>" &&
+            targetWorkspace !== "<unresolved-workspace>"
+          ) {
             const sameWorkspace = yield* Effect.all([
               fileSystem.realPath(currentWorkspace),
               fileSystem.realPath(targetWorkspace),

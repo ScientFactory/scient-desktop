@@ -1,16 +1,12 @@
 import { describe, expect, it } from "vite-plus/test";
-import {
-  DEFAULT_SERVER_SETTINGS,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  resolveIdleCompaction,
-} from "@t3tools/contracts";
+import { DEFAULT_SERVER_SETTINGS, resolveIdleCompaction } from "@t3tools/contracts/settings";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 
 import { providerClients } from "./providerDriverMeta";
 import {
   deriveProviderSettingsFields,
   nextProviderConfigWithFieldValue,
-} from "./ProviderSettingsForm";
+} from "@t3tools/client-runtime/provider-settings-form";
 
 describe("Scient Agent idle compaction setting", () => {
   it("resolves every choice in the form to the mode it names", () => {

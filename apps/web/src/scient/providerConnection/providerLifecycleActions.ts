@@ -1,5 +1,6 @@
 import { msg } from "gt-react";
-import type { ProviderManagedRuntimeAction, ServerProvider } from "@t3tools/contracts";
+import type { ProviderManagedRuntimeAction } from "@t3tools/contracts/providerLifecycle";
+import type { ServerProvider } from "@t3tools/contracts/server";
 
 import type { MessageResolver } from "~/i18n/messages";
 

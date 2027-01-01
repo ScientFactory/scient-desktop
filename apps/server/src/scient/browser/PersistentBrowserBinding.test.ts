@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The store's own file on disk, as a restart reads it.
+// oxlint-disable effecttsgo/node-builtin-import -- The store's own file on disk, as a restart reads it.
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";

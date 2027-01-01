@@ -1,28 +1,44 @@
 import { getClientSettings, useClientSettings } from "../../hooks/useSettings";
-// Dictation with ChatGPT: the recording goes to the environment's Scient Agent or Codex, which
-// sends it to ChatGPT's own transcription service with its ChatGPT sign-in.
+// Dictation with ChatGPT: the recording goes to a Scient Agent or Codex signed in to ChatGPT, which
+// sends it to ChatGPT's own transcription service. This computer's goes first, since the microphone
+// is here; the chat's computer takes over when this one has no sign-in or fails.
 import {
   type AtomCommandResult,
   createEnvironmentRpcCommand,
+  isEnvironmentRpcUnavailable,
 } from "@t3tools/client-runtime/state/runtime";
+import { isRpcClientError } from "@t3tools/client-runtime/rpc";
 import {
   ChatGptDictationError,
-  defaultInstanceIdForDriver,
+  type ChatGptDictationErrorReason,
   type DictationInput,
-  type EnvironmentId,
+} from "@t3tools/contracts/scient/chatGptDictation";
+import {
+  defaultInstanceIdForDriver,
   type ProviderInstanceId,
-  type ServerProvider,
-  voiceLanguageRequestFields,
-  WS_METHODS,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerInstance";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import { voiceLanguageRequestFields } from "@t3tools/contracts/voice";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import * as Cause from "effect/Cause";
-import { getMessages, msg } from "gt-react";
+import { getMessages, msg, useMessages } from "gt-react";
+import { useAtomValue } from "@effect/atom-react";
 
+import type { MessageResolver } from "../../i18n/messages.ts";
 import { connectionAtomRuntime } from "../../connection/runtime.ts";
-import { useEnvironmentProviders } from "../../state/environments.ts";
+import { appAtomRegistry } from "../../rpc/atomRegistry.ts";
+import {
+  readEnvironment,
+  readEnvironmentProviders,
+  useEnvironmentProviders,
+} from "../../state/environments.ts";
+import { localEnvironmentIdAtom } from "../../state/primaryEnvironment.ts";
 import { useAtomCommand } from "../../state/use-atom-command.ts";
 import { scientAgentChatGptSignedIn } from "../liveVoice/liveVoiceAvailability.ts";
+import { thisComputerAtom } from "./thisComputer.ts";
+import { dictationFailureReason } from "./voiceErrorPresentation.ts";
 import type { VoiceJobTranscriber } from "./voiceProcessing.ts";
 
 export const SIGN_IN_TO_DICTATE_MESSAGE = new ChatGptDictationError({ reason: "signed-out" })
@@ -57,23 +73,55 @@ function agentTooOldToDictate(provider: ServerProvider): boolean {
   );
 }
 
-/** Why no instance can dictate: an update when only an outdated Scient Agent is signed in. */
+/** A provider whose sign-in is not known: its check is still running, or did not finish. */
+function signInUnconfirmed(provider: ServerProvider): boolean {
+  if (!provider.enabled) return false;
+  if (provider.driver === "scient")
+    return (
+      provider.probePending === true ||
+      (provider.installed && scientAgentChatGptSignedIn(provider) === undefined)
+    );
+  return (
+    provider.driver === "codex" &&
+    (provider.probePending === true ||
+      (provider.installed &&
+        provider.auth.status === "unknown" &&
+        provider.auth.required !== false))
+  );
+}
+
+/** Why no instance can dictate: an update, a sign-in that is not confirmed yet, or a missing one. */
 export function chatGptDictationUnavailableMessage(
+  /** Undefined while a computer that could dictate has not listed its providers. */
   providers: ReadonlyArray<ServerProvider> | undefined,
+  m: MessageResolver,
 ): string {
-  return (providers ?? []).some(
-    (provider) => signedInToChatGpt(provider) && agentTooOldToDictate(provider),
-  )
-    ? UPDATE_TO_DICTATE_MESSAGE
+  if (providers?.some((provider) => signedInToChatGpt(provider) && agentTooOldToDictate(provider)))
+    return UPDATE_TO_DICTATE_MESSAGE;
+  return !providers || providers.some(signInUnconfirmed)
+    ? m(msg("Couldn't confirm your ChatGPT sign-in yet. Try again in a moment."))
     : SIGN_IN_TO_DICTATE_MESSAGE;
 }
 
-async function failureMessage(cause: Cause.Cause<unknown>): Promise<string> {
+/** The failure to show, with the reason `dictationFailureReason` reads as its cause. */
+async function dictationFailure(cause: Cause.Cause<unknown>): Promise<Error> {
+  const connectionLost = { cause: { reason: "connection" } };
   for (const reason of cause.reasons) {
     if (reason._tag === "Fail" && reason.error instanceof Error && reason.error.message)
-      return reason.error.message;
+      return new Error(
+        reason.error.message,
+        // A client defect is not a lost connection: the same recording could cause it again.
+        isEnvironmentRpcUnavailable(reason.error) ||
+          (isRpcClientError(reason.error) && reason.error.reason._tag !== "RpcClientDefect")
+          ? connectionLost
+          : { cause: reason.error },
+      );
   }
-  return (await getMessages())(msg("Dictation isn't responding. Try again."));
+  return new Error(
+    (await getMessages())(msg("Dictation isn't responding. Try again.")),
+    // Closing the session interrupts the request.
+    Cause.hasInterruptsOnly(cause) ? connectionLost : {},
+  );
 }
 
 export function makeDictationTranscriber<E>(
@@ -88,7 +136,12 @@ export function makeDictationTranscriber<E>(
   selection: DictationInput["selection"],
 ): VoiceJobTranscriber {
   return {
-    transcribe: async (request, signal) => {
+    transcribe: async (request, signal, onComputer) => {
+      onComputer?.({
+        transcribedOn:
+          environmentId === appAtomRegistry.get(localEnvironmentIdAtom) ? "local" : "linked",
+        switchedComputer: false,
+      });
       const target = {
         environmentId,
         input: {
@@ -107,18 +160,10 @@ export function makeDictationTranscriber<E>(
         },
       };
       const result = signal ? await run(target, { signal }) : await run(target);
-      if (result._tag === "Failure") throw new Error(await failureMessage(result.cause));
+      if (result._tag === "Failure") throw await dictationFailure(result.cause);
       return { text: result.value.text };
     },
   };
-}
-
-function makeChatGptDictationTranscriber<E>(
-  run: Parameters<typeof makeDictationTranscriber<E>>[0],
-  environmentId: EnvironmentId,
-  instanceId: ProviderInstanceId,
-): VoiceJobTranscriber {
-  return makeDictationTranscriber(run, environmentId, { kind: "chatgpt", instanceId });
 }
 
 export function resolveChatGptConnection(
@@ -158,35 +203,185 @@ export function resolveChatGptConnection(
   };
 }
 
+/** A signed-in ChatGPT connection and the environment it runs in. */
+export interface ChatGptDictationRoute {
+  readonly environmentId: EnvironmentId;
+  readonly instanceId: ProviderInstanceId;
+}
+
+interface ChatGptDictationComputers {
+  /** Null when this computer has none, undefined while that is not known. */
+  readonly localEnvironmentId: EnvironmentId | null | undefined;
+  /** The chat's environment; its active provider is preferred there. */
+  readonly environmentId: EnvironmentId | undefined;
+  /** A disconnected computer keeps its last provider list, so the list alone does not say. */
+  readonly environmentConnected: boolean;
+  readonly readProviders: (id: EnvironmentId) => ReadonlyArray<ServerProvider> | undefined;
+  readonly pinned: ProviderInstanceId | null;
+}
+
+/**
+ * The computers whose providers may dictate, this one first. A connection the user picked is the
+ * only one, on the first computer that has it: every computer calls its default ones the same, so
+ * one that is off, or whose list has not arrived, must not pass the recording on to its namesake.
+ * Null while this computer, which would come first, is not known.
+ */
+function eligibleComputers(input: ChatGptDictationComputers) {
+  const { localEnvironmentId, readProviders, pinned } = input;
+  const environmentId = input.environmentConnected ? input.environmentId : undefined;
+  if (pinned && localEnvironmentId === undefined) return null;
+  const computers: {
+    readonly environmentId: EnvironmentId;
+    readonly providers: ReadonlyArray<ServerProvider> | undefined;
+  }[] = [];
+  for (const id of new Set([localEnvironmentId, environmentId])) {
+    if (!id) continue;
+    const listed = readProviders(id);
+    const providers = pinned
+      ? listed?.filter((provider) => provider.instanceId === pinned)
+      : listed;
+    if (pinned && providers?.length === 0) continue;
+    computers.push({ environmentId: id, providers });
+    if (pinned) break;
+  }
+  return computers;
+}
+
+/** The connections that can transcribe now, in the order to try them. */
+export function chatGptDictationRoutes(
+  input: ChatGptDictationComputers & { readonly active: ProviderInstanceId | undefined },
+): ReadonlyArray<ChatGptDictationRoute> {
+  return (eligibleComputers(input) ?? []).flatMap(({ environmentId, providers }) => {
+    const { ready, selected } = resolveChatGptConnection(
+      providers ?? [],
+      input.pinned,
+      environmentId === input.environmentId ? input.active : undefined,
+    );
+    return ready && selected ? [{ environmentId, instanceId: selected.instanceId }] : [];
+  });
+}
+
+/** Providers the unavailable message speaks for; undefined while one computer's are unknown. */
+function eligibleDictationProviders(
+  input: ChatGptDictationComputers,
+): ReadonlyArray<ServerProvider> | undefined {
+  const computers = eligibleComputers(input);
+  return computers === null || computers.some(({ providers }) => providers === undefined)
+    ? undefined
+    : computers.flatMap(({ providers }) => providers ?? []);
+}
+
+/** Enough for nearly every clip at its length; past it the other computer is the better bet. */
+const switchAfterMs = (audioMs: number) => 8_000 + audioMs * 0.2;
+
+/** Sign-in, connection and response failures belong to a computer; any other would follow the clip. */
+const SWITCH_REASONS: ReadonlySet<string | undefined> = new Set<
+  ChatGptDictationErrorReason | "connection"
+>(["signed-out", "unavailable", "agent-unavailable", "connection"]);
+
+/**
+ * Transcribes with the first route that works. Routes are read when a recording is sent, so a retry
+ * uses a sign-in or connection that came back since.
+ */
+export function makeSwitchingTranscriber(
+  readRoutes: () => ReadonlyArray<ChatGptDictationRoute>,
+  transcriberFor: (route: ChatGptDictationRoute) => VoiceJobTranscriber,
+  unavailableMessage: () => Promise<string>,
+): VoiceJobTranscriber {
+  return {
+    transcribe: async (request, signal, onComputer) => {
+      const routes = readRoutes();
+      let firstFailure: unknown;
+      for (const [index, route] of routes.entries()) {
+        const deadline =
+          index < routes.length - 1
+            ? AbortSignal.timeout(switchAfterMs(request.durationMs))
+            : undefined;
+        const signals = [signal, deadline].filter((entry) => entry !== undefined);
+        try {
+          return await transcriberFor(route).transcribe(
+            request,
+            signals.length ? AbortSignal.any(signals) : undefined,
+            (computer) => onComputer?.({ ...computer, switchedComputer: index > 0 }),
+          );
+        } catch (error) {
+          const switches = deadline?.aborted || SWITCH_REASONS.has(dictationFailureReason(error));
+          if (signal?.aborted || !switches) throw error;
+          // The preferred computer's failure is the one worth fixing.
+          firstFailure ??= error;
+        }
+      }
+      throw firstFailure ?? new Error(await unavailableMessage());
+    },
+  };
+}
+
 export interface ChatGptDictation {
+  /** The connection in the given environment, whichever computer dictation would use. */
   readonly connection: ReturnType<typeof resolveChatGptConnection>;
   readonly pinned: ProviderInstanceId | null;
 
-  /** Null while no provider here can dictate with ChatGPT. */
+  /** Null while neither this computer nor the chat's can dictate with ChatGPT. */
   readonly transcriber: VoiceJobTranscriber | null;
   /** What to tell the user while `transcriber` is null. */
   readonly unavailableMessage: string;
 }
 
-/** ChatGPT dictation in this environment, through its Scient Agent or Codex. */
+/** ChatGPT dictation for a chat in this environment, on this computer or the chat's. */
 export function useChatGptDictation(
   environmentId: EnvironmentId | undefined,
   active?: ProviderInstanceId,
+  /** The chat's computer is not connected, so only this one can be offered. */
+  environmentUnavailable = false,
 ): ChatGptDictation {
+  const m = useMessages();
   const providersByEnvironment = useEnvironmentProviders();
+  const localEnvironmentId = useAtomValue(thisComputerAtom);
   const run = useAtomCommand(dictationCommand, { reportFailure: false });
-  const providers =
-    environmentId === undefined ? undefined : providersByEnvironment.get(environmentId);
   const pinned = useClientSettings((settings) => settings.voiceChatGptInstanceId) ?? null;
-  const connection = resolveChatGptConnection(providers ?? [], pinned, active);
-  const instanceId = connection.ready ? (connection.selected?.instanceId ?? null) : null;
+  const computers = {
+    localEnvironmentId,
+    environmentId,
+    environmentConnected: !environmentUnavailable,
+    readProviders: (id: EnvironmentId) => providersByEnvironment.get(id),
+    pinned,
+  };
+  // Read again when a recording is sent; the render that started it may be long gone.
+  const readComputers = () => ({
+    localEnvironmentId: appAtomRegistry.get(thisComputerAtom),
+    environmentId,
+    environmentConnected:
+      environmentId !== undefined &&
+      readEnvironment(environmentId)?.connection.phase === "connected",
+    readProviders: readEnvironmentProviders,
+    pinned: getClientSettings().voiceChatGptInstanceId ?? null,
+  });
   return {
-    connection,
+    connection: resolveChatGptConnection(
+      (environmentId === undefined ? undefined : providersByEnvironment.get(environmentId)) ?? [],
+      pinned,
+      active,
+    ),
     pinned,
     transcriber:
-      environmentId === undefined || instanceId === null
+      chatGptDictationRoutes({ ...computers, active }).length === 0
         ? null
-        : makeChatGptDictationTranscriber(run, environmentId, instanceId),
-    unavailableMessage: chatGptDictationUnavailableMessage(providers),
+        : makeSwitchingTranscriber(
+            () => chatGptDictationRoutes({ ...readComputers(), active }),
+            (route) =>
+              makeDictationTranscriber(run, route.environmentId, {
+                kind: "chatgpt",
+                instanceId: route.instanceId,
+              }),
+            async () =>
+              chatGptDictationUnavailableMessage(
+                eligibleDictationProviders(readComputers()),
+                await getMessages(),
+              ),
+          ),
+    unavailableMessage: chatGptDictationUnavailableMessage(
+      eligibleDictationProviders(computers),
+      m,
+    ),
   };
 }

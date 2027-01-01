@@ -3,15 +3,15 @@
  * thread and transfer, and Scient's frozen facts replace the live source link. Side chats keep
  * T3's own path.
  */
-import {
-  OrchestrationDispatchCommandError,
-  type OrchestrationV2ContextTransfer,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2ProviderTurn,
-  type OrchestrationV2Run,
-  type OrchestrationV2ThreadProjection,
-  type ScientConversationFork,
-} from "@t3tools/contracts";
+import { OrchestrationDispatchCommandError } from "@t3tools/contracts/orchestrationDispatch";
+import type {
+  OrchestrationV2ContextTransfer,
+  OrchestrationV2DomainEvent,
+  OrchestrationV2ProviderTurn,
+  OrchestrationV2Run,
+  OrchestrationV2ThreadProjection,
+} from "@t3tools/contracts/orchestrationV2";
+import type { ScientConversationFork } from "@t3tools/contracts/scientConversationFork";
 import {
   ProviderTextSnapshotError,
   type CapturedProviderText,
@@ -175,9 +175,7 @@ export const admitConversationFork = Effect.fn("ConversationForkDispatch.admit")
       projection: OrchestrationV2ThreadProjection,
       run: OrchestrationV2Run,
     ) => Effect.Effect<string, OrchestratorDispatchError>;
-    readonly runForSourcePoint: (
-      projection: OrchestrationV2ThreadProjection,
-    ) => OrchestrationV2Run | null;
+    readonly namedSourceRun: OrchestrationV2Run | null;
   },
   command: ThreadForkV2Command,
   effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
@@ -188,7 +186,7 @@ export const admitConversationFork = Effect.fn("ConversationForkDispatch.admit")
   if (command.scient !== undefined) boundary = command.scient.boundary;
   else {
     // Mobile and MCP name T3's source point: the fork stops after that settled run.
-    const run = deps.runForSourcePoint(projection);
+    const run = deps.namedSourceRun;
     if (run === null)
       return yield* deps.fail(
         `No stable source run was found for fork source ${command.sourcePoint.type}.`,

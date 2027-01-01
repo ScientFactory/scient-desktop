@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- reason not recorded before the move to Oxlint
 /**
  * Recovery after real process death. A child process runs the apply and kills
  * itself at a native publication hook; the test then resumes the same durable
@@ -30,9 +30,18 @@ let child: string;
 beforeAll(async () => {
   bundleDirectory = await NodeFSP.mkdtemp(NodePath.join(serverModules, ".scient-crash-"));
   child = NodePath.join(bundleDirectory, "child.mjs");
+  // The bundle has no source tree beside it, so it embeds the raw assets as the server pack does.
+  const sourceDir = NodePath.resolve(import.meta.dirname, "../..");
+  const assets: Record<string, string> = {};
+  for await (const file of NodeFSP.glob("**/*.raw.{html,js,mjs,cjs}", { cwd: sourceDir }))
+    assets[file.replaceAll("\\", "/")] = await NodeFSP.readFile(
+      NodePath.join(sourceDir, file),
+      "utf8",
+    );
   await Rolldown.build({
     input: NodePath.join(import.meta.dirname, "WorkspaceApplier.crash-child.ts"),
     platform: "node",
+    transform: { define: { __T3CODE_SERVER_ASSETS__: JSON.stringify(assets) } },
     output: { file: child, format: "esm", codeSplitting: false },
   });
 });

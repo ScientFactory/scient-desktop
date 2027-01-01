@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Real folders, Git and native publication.
+// oxlint-disable effecttsgo/node-builtin-import -- Real folders, Git and native publication.
 /**
  * A link can never trap a person: whatever happened to the project or the folder,
  * it can be seen, unlinked and made again. Field report, Windows, 2026-10-31.

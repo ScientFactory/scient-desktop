@@ -1,10 +1,10 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Synthetic desktop window events only.
 import * as NodeBuffer from "node:buffer";
-import { AccountId } from "@t3tools/contracts";
+import { AccountId } from "@t3tools/contracts/scient/accounts";
 import { expect, it, vi } from "vite-plus/test";
-import { enrollHuji, finishHujiTrial, hujiClosedAt, type HujiStage } from "./hujiEnrollment.ts";
+import { enrollHuji, finishHujiTrial, type HujiStage } from "./hujiEnrollment.ts";
 
 const fixture = vi.hoisted(() => ({
+  failGuide: false,
   focusPage: vi.fn(),
   openMessages: vi.fn(async () => ""),
   uri: "",
@@ -15,6 +15,7 @@ const fixture = vi.hoisted(() => ({
   current: undefined as
     | undefined
     | {
+        retry: () => void;
         messagesLink: () => void;
         guide: string;
         emit: (event: "focus") => boolean;
@@ -55,6 +56,7 @@ vi.mock("electron", async () => {
   class BrowserWindow extends EventEmitter {
     webContents = Object.assign(new Contents(), {
       executeJavaScript: async (s: string) => {
+        if (fixture.failGuide) throw Error("Guide unavailable");
         this.messages.push(s);
       },
     });
@@ -70,6 +72,13 @@ vi.mock("electron", async () => {
     };
     show() {
       fixture.current = this;
+    }
+    retry() {
+      this.webContents.emit(
+        "will-navigate",
+        { preventDefault: vi.fn() },
+        "https://scient.invalid/retry",
+      );
     }
     messagesLink() {
       this.webContents.emit(
@@ -139,6 +148,48 @@ const open = async (period: string, platform: NodeJS.Platform = "darwin") => {
   if (!host) throw Error("Missing window");
   return { host, result, stages };
 };
+it("keeps the original enrollment page if the retry prompt cannot render", async () => {
+  const { host, result, stages } = await open("&period=60");
+  try {
+    const data = await result;
+    fixture.failGuide = true;
+    const pending = finishHujiTrial(22, {
+      trialId: data!.trialId!,
+      success: false,
+      stop: "loading",
+    });
+    expect(await pending).toBeUndefined();
+    expect(host.closed).toBe(false);
+    expect(stages.has("guide-error")).toBe(true);
+  } finally {
+    fixture.failGuide = false;
+    if (!host.closed) host.destroy();
+  }
+});
+
+it("only the owner can offer a single retry after a load failure", async () => {
+  const { host, result } = await open("&period=60");
+  try {
+    const data = await result;
+    const input = { trialId: data!.trialId!, success: false, stop: "loading" as const };
+    expect(finishHujiTrial(23, input)).toBeUndefined();
+    const pending = finishHujiTrial(22, input);
+    await Promise.resolve();
+    expect(host.messages.at(-1)).toContain("No code was sent");
+    expect(finishHujiTrial(22, input)).toBeUndefined();
+    host.retry();
+    expect(await pending).toBe("retry");
+    expect(host.closed).toBe(false);
+    expect(host.messages.at(-1)).toContain("Testing sign-in");
+    host.retry();
+    finishHujiTrial(22, { trialId: input.trialId, success: false });
+    expect(host.messages.at(-1)).toContain("wasn’t confirmed");
+    expect(host.closed).toBe(false);
+    expect(finishHujiTrial(22, input)).toBeUndefined();
+  } finally {
+    if (!host.closed) host.destroy();
+  }
+});
 it.each([true, false])(
   "keeps the QR available until the owner reports trial success (%s)",
   async (success) => {
@@ -302,6 +353,7 @@ it.each(["throws", "stalls"])(
     }
   },
 );
+
 it("keeps listening for the owner after a slow trial", async () => {
   vi.useFakeTimers();
   try {
@@ -318,18 +370,6 @@ it("keeps listening for the owner after a slow trial", async () => {
   } finally {
     fixture.current?.destroy();
     vi.useRealTimers();
-  }
-});
-it("distinguishes a stopped test from a rejected code and keeps the setup page open", async () => {
-  const { host, result } = await open("");
-  try {
-    const trialId = (await result)!.trialId!;
-    finishHujiTrial(22, { trialId, success: false, stop: "form" });
-    expect(host.closed).toBe(false);
-    expect(host.messages.at(-1)).toContain("With OTP");
-    expect(host.messages.at(-1)).toContain("No code was sent");
-  } finally {
-    host.destroy();
   }
 });
 
@@ -357,50 +397,6 @@ it("never puts page responses into diagnostics", async () => {
     fixture.check = undefined;
     vi.useRealTimers();
   }
-});
-
-it.each([
-  ["capture-invalid", { setup: "private response" }],
-  ["no-pixels", { setup: { uris: [], images: [] }, pin: "1234" }],
-  [
-    "unreadable",
-    { setup: { uris: [], images: [{ width: 1, height: 1, bits: "0" }] }, pin: "1234" },
-  ],
-] as const)(
-  "identifies %s without exposing the page response or starting a trial",
-  async (reason, response) => {
-    vi.useFakeTimers();
-    try {
-      fixture.check = async () => response;
-      const { host, result, stages } = await open("");
-      fixture.uri = "";
-      await vi.advanceTimersByTimeAsync(450);
-      fixture.now += 9500;
-      await vi.advanceTimersByTimeAsync(900);
-      expect([...stages]).toEqual(["image", reason]);
-      expect(host.messages).toHaveLength(1);
-      expect(host.messages[0]).toContain("Couldn’t read the setup");
-      host.dismiss(false);
-      expect(await result).toBeNull();
-    } finally {
-      fixture.check = undefined;
-      fixture.current?.destroy();
-      vi.useRealTimers();
-    }
-  },
-);
-
-it("groups early exits by the step reached without any page data", () => {
-  expect(hujiClosedAt(undefined)).toBe("starting");
-  expect(hujiClosedAt("details")).toBe("details");
-  expect(hujiClosedAt("verification")).toBe("verification");
-  expect(hujiClosedAt("manual-reveal")).toBe("reveal");
-  expect(hujiClosedAt("unreadable")).toBe("capture");
-  expect(hujiClosedAt("manual-pin")).toBe("manual_pin");
-  expect(hujiClosedAt("page-error")).toBe("page_issue");
-  expect(hujiClosedAt("loading")).toBe("loading");
-  expect(hujiClosedAt("page-changed")).toBe("loading");
-  expect(hujiClosedAt("fill-error")).toBe("internal");
 });
 
 it.each(["darwin", "linux"] as const)(

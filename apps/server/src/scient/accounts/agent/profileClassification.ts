@@ -32,7 +32,8 @@ export function classifyProfilePage(
   if (/(?:^|[/_-])(?:log|sign)[\s_-]?(?:out|off)(?:[/_-]|$)/i.test(requested.pathname))
     return final.protocol === "https:" ? "opens" : "error";
   if (final.protocol !== "https:" || final.username || final.password) return "error";
-  if (page.deniedText) return "denied";
+  // The status refuses access in any language; the text covers sites that answer 200.
+  if (page.deniedText || page.status === 403) return "denied";
   const requestedHost =
     final.hostname === requested.hostname || final.hostname.endsWith(`.${requested.hostname}`);
   if (

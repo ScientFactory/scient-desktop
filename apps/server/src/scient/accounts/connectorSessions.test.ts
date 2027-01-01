@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Reads the session files the module writes in a scratch folder.
+// oxlint-disable effecttsgo/node-builtin-import -- Reads the session files the module writes in a scratch folder.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -10,13 +10,12 @@ import { AgentInvocationContext } from "../operations/AgentInvocationContext.ts"
 import { guardedSignIn, keepTyped } from "./agent/guardedSignIn.ts";
 import {
   defaultAccountControls,
-  ThreadId,
   type AccountSummary,
   AccountId,
   AccountsError,
-  EnvironmentId,
   type AccountsSnapshot,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import { ThreadId, EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { cookieValueDigest } from "@t3tools/shared/scientCookieWriteBack";
 import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
@@ -61,7 +60,7 @@ const cookie = (value: string) => ({
  * moment it acts, as Accounts' gate does.
  */
 const fakes = (
-  jar: { current: ReadonlyArray<ReturnType<typeof cookie>> },
+  jar: { current: ReadonlyArray<ReturnType<typeof cookie>>; readonly newTabs?: string },
   uses: { allowed: boolean } = { allowed: true },
   fence: { sequence: number; onOpen?: (opens: number) => void; onJar?: () => void } = {
     sequence: 0,
@@ -86,7 +85,7 @@ const fakes = (
         });
       switch (operation) {
         case "status":
-          return Effect.succeed({ tabs: [], defaultProfileId: "default" });
+          return Effect.succeed({ tabs: [], defaultProfileId: jar.newTabs ?? "default" });
         case "open":
           fence.onOpen?.(++opens);
           return Effect.succeed({ tabId: "tab-1", tabs: [] });
@@ -134,6 +133,8 @@ const fakes = (
       uses.allowed && scope.scheduledTaskId !== "task:pinned-elsewhere"
         ? Effect.void
         : Effect.fail(new AccountsError({ reason: "denied", message: "Access changed." })),
+    taskPinOf: (scheduledTaskId: string) =>
+      Effect.succeed(scheduledTaskId === "task:unpinned" ? undefined : {}),
     signOutSequence: Effect.sync(() => fence.sequence),
     unlessSignedOutSince: (
       _account: unknown,
@@ -155,7 +156,7 @@ const fakes = (
 };
 
 const setup = Effect.fn("setup")(function* (
-  jar: { current: ReadonlyArray<ReturnType<typeof cookie>> },
+  jar: Parameters<typeof fakes>[0],
   service?: AccountsService["Service"],
   uses?: { allowed: boolean },
   site?: {
@@ -267,7 +268,9 @@ describe("connector sessions", () => {
                 signedIn: false,
               } as A;
             }
-            if (request.operation === "accountWaitForLoad" && input.settleMs === 400) {
+            // The code card waits between polls on the server, outside the browser queue.
+            const browserDelay = scenario === "code" && polls >= 2 ? 0 : 400;
+            if (request.operation === "accountWaitForLoad" && input.settleMs === browserDelay) {
               polls++;
               if (polls === (scenario === "early check" ? 1 : 2)) {
                 yield* Deferred.succeed(reached, undefined);
@@ -486,7 +489,17 @@ describe("connector sessions", () => {
       expect(operations).not.toContain("open");
       expect(operations).not.toContain("accountCookies");
       jar.current = [cookie("first-session-value")];
-      yield* sessions.prepare(target);
+      yield* sessions.prepare({ ...target, scheduledTaskId: "task:pinned" });
+      // New tabs open in another profile than Main, where the pin's check looked: the row must say.
+      const work = yield* setup({ ...jar, newTabs: "work" });
+      yield* work.sessions.prepare({ ...target, scheduledTaskId: "task:unpinned" });
+      const before = work.operations.filter((operation) => operation === "open").length;
+      for (const ask of [work.sessions.prepare, work.sessions.signInAgain]) {
+        const refused = yield* ask({ ...target, scheduledTaskId: "task:pinned" }).pipe(Effect.flip);
+        // regression: the run took, or signed in to, that other profile's session.
+        expect(refused.message).toContain("Choose a browser profile for Course portal");
+      }
+      expect(work.operations.filter((operation) => operation === "open")).toHaveLength(before);
     }),
   );
 

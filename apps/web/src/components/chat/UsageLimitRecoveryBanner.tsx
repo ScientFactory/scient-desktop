@@ -1,11 +1,11 @@
 import { mSource, useMessages, T, Var, msg, useGT } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { MessageResolver } from "~/i18n/messages";
-import {
-  type OrchestrationV2LimitRecovery,
-  type OrchestrationV2LimitRecoveryUpdate,
-  type RunId,
-} from "@t3tools/contracts";
+import type { RunId } from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2LimitRecovery,
+  OrchestrationV2LimitRecoveryUpdate,
+} from "@t3tools/contracts/orchestrationV2";
 import { type TimestampFormat } from "@t3tools/contracts/settings";
 import { deadlineStore } from "@t3tools/client-runtime/clock";
 import { limitRecoveryOwnsSnooze } from "@t3tools/client-runtime/state/thread-execution";
@@ -13,6 +13,9 @@ import {
   CHATGPT_USAGE_LIMIT_CODE,
   CHATGPT_WORKSPACE_USAGE_LIMIT_CODE,
 } from "@t3tools/shared/usageLimits";
+// SCIENT-FORK:START
+import { openRouterLimitCopy } from "@t3tools/shared/usageLimitsCopy";
+// SCIENT-FORK:END
 import { GaugeIcon } from "lucide-react";
 import { useState } from "react";
 import { useDeadlinePassed } from "../../hooks/useDeadline";
@@ -28,6 +31,7 @@ type RecoveryProps = {
   runId: RunId;
   errorCode: string | null;
   resetAt: string | null;
+  isRetry: boolean;
   stoppedAt: string;
   settled: boolean;
   requestPending: boolean;
@@ -124,21 +128,26 @@ function usageLimitRecoveryBannerItem(
   const formattedTime = shownAt
     ? formatUpcomingTimestamp(shownAt, timestampFormat, undefined, undefined, resolve)
     : null;
+  // SCIENT-FORK:START — a limit set in OpenRouter, not by the model's provider.
+  const openRouterLimit = openRouterLimitCopy(errorCode, resolve);
+  // SCIENT-FORK:END
   const resetDescription =
-    formattedTime !== null
-      ? resumesUpcoming
-        ? resolve(msg`Resumes ${{ time: formattedTime }}`)
-        : resetPassed
-          ? resolve(msg`Reset ${{ time: formattedTime }}`)
-          : resolve(msg`Resets ${{ time: formattedTime }}`)
-      : resolve(msg("Reset time unavailable; retry manually"));
+    props.isRetry && displayPassed
+      ? resolve(msg("Waiting to retry"))
+      : formattedTime !== null
+        ? resumesUpcoming
+          ? resolve(msg`Resumes ${{ time: formattedTime }}`)
+          : resetPassed
+            ? resolve(msg`Reset ${{ time: formattedTime }}`)
+            : resolve(msg`Resets ${{ time: formattedTime }}`)
+        : (openRouterLimit?.hint ?? resolve(msg("Reset time unavailable; retry manually")));
   if (!chatGptLimit) {
     return {
       id: `usage-limit-recovery:${runId}`,
       variant: "warning",
       group: "environment",
       icon: <GaugeIcon />,
-      title: resolve(msg("Usage limit reached")),
+      title: openRouterLimit?.title ?? resolve(msg("Usage limit reached")),
       description: resetDescription,
       actions: recoveryActions,
     };
@@ -157,6 +166,9 @@ function usageLimitRecoveryBannerItem(
       : resetDescription,
     actions: (
       <>
+        {workspaceLimit && props.isRetry && resumes ? (
+          <span className="text-muted-foreground">{resetDescription}</span>
+        ) : null}
         {recoveryActions}
         {workspaceLimit ? (
           <Button size="xs" variant="ghost" onClick={copyAdminRequest}>

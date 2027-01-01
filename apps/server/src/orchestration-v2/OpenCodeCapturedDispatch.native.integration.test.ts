@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- reason not recorded before the move to Oxlint
 import * as NodeHttp from "node:http";
 import type * as NodeNet from "node:net";
 import { assert, it } from "@effect/vitest";
@@ -12,10 +12,10 @@ import {
   EventId,
   MessageId,
   ProjectId,
-  ProviderInstanceId,
   ThreadId,
-  type OrchestrationV2ThreadProjection,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -26,7 +26,7 @@ import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { HttpServer } from "effect/http";
+import * as HttpServer from "effect/http/HttpServer";
 import * as NetAddress from "effect/net/NetAddress";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -459,7 +459,11 @@ it.live(
           assert.include(prompt.system, buildScientAwareness());
           assert.include(
             prompt.system,
-            buildScientRuntimeInstructions({ harness: "OpenCode", model: selection.model }),
+            buildScientRuntimeInstructions({
+              harness: "OpenCode",
+              model: selection.model,
+              reasoningEffort: "high",
+            }),
           );
           assert.lengthOf(prompt.parts, 1);
           assert.include(prompt.parts[0]!.text, currentText);

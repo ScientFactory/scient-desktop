@@ -10,6 +10,7 @@ import { type EditorState, Plugin, PluginKey, type Transaction } from "prosemirr
 import { closeHistory } from "prosemirror-history";
 import { Decoration, DecorationSet } from "prosemirror-view";
 
+import { changedTopLevelBlocksOf } from "./changedBlocks";
 import { scientMarkdownSchema } from "./schema";
 
 /** One linked result in the document, as the editor holds it now. */
@@ -80,9 +81,15 @@ const tableRows = (table: ProseMirrorNode): ReadonlyArray<ReadonlyArray<string>>
   return rows;
 };
 
-export function editorResultReferences(doc: ProseMirrorNode): ReadonlyArray<EditorResultReference> {
-  const references: EditorResultReference[] = [];
-  doc.descendants((node, position, parent, index) => {
+/** Reads the references `node` holds; false where its children need no reading. */
+function readResultReferences(
+  node: ProseMirrorNode,
+  position: number,
+  parent: ProseMirrorNode,
+  index: number,
+  references: EditorResultReference[],
+): boolean {
+  {
     if (node.type === scientMarkdownSchema.nodes.paragraph && parent !== null && index > 0) {
       const table = parent.child(index - 1);
       const link = table.type === scientMarkdownSchema.nodes.table ? tableCaptionLink(node) : null;
@@ -130,8 +137,154 @@ export function editorResultReferences(doc: ProseMirrorNode): ReadonlyArray<Edit
       return false;
     }
     return true;
-  });
+  }
+}
+
+function collectResultReferences(
+  node: ProseMirrorNode,
+  position: number,
+  parent: ProseMirrorNode,
+  index: number,
+  references: EditorResultReference[],
+): void {
+  if (!readResultReferences(node, position, parent, index, references)) return;
+  node.forEach((child, offset, childIndex) =>
+    collectResultReferences(child, position + 1 + offset, node, childIndex, references),
+  );
+}
+
+export function editorResultReferences(doc: ProseMirrorNode): ReadonlyArray<EditorResultReference> {
+  const references: EditorResultReference[] = [];
+  doc.forEach((child, offset, index) =>
+    collectResultReferences(child, offset, doc, index, references),
+  );
   return references;
+}
+
+/** Where the reference was read: a table's caption paragraph, otherwise the node itself. */
+function readPosition(reference: EditorResultReference): number {
+  return reference.kind === "table" ? reference.captionPosition : reference.position;
+}
+
+function mapReference(
+  reference: EditorResultReference,
+  transaction: Transaction,
+): EditorResultReference | null {
+  const position = transaction.mapping.mapResult(reference.position, 1);
+  if (position.deleted) return null;
+  if (reference.kind !== "table")
+    return position.pos === reference.position
+      ? reference
+      : { ...reference, position: position.pos };
+  const caption = transaction.mapping.mapResult(reference.captionPosition, 1);
+  const atom = transaction.mapping.mapResult(reference.atomPosition, 1);
+  if (caption.deleted || atom.deleted) return null;
+  if (
+    position.pos === reference.position &&
+    caption.pos === reference.captionPosition &&
+    atom.pos === reference.atomPosition
+  )
+    return reference;
+  return {
+    ...reference,
+    position: position.pos,
+    captionPosition: caption.pos,
+    atomPosition: atom.pos,
+  };
+}
+
+interface ResultReferencesUpdate {
+  readonly references: ReadonlyArray<EditorResultReference>;
+  /**
+   * What changed besides moving: references no longer read where they were (at their mapped
+   * positions) and the ones read afresh. Null when the whole document was read again.
+   */
+  readonly delta: {
+    readonly removed: ReadonlyArray<EditorResultReference>;
+    readonly added: ReadonlyArray<EditorResultReference>;
+  } | null;
+}
+
+/**
+ * Reads references again only in the top-level blocks a transaction touched and the block after
+ * each (a table's caption follows it), and maps the rest. Null when the references did not change.
+ */
+function updateResultReferences(
+  transaction: Transaction,
+  previous: ReadonlyArray<EditorResultReference>,
+): ResultReferencesUpdate | null {
+  const doc = transaction.doc;
+  const changed = changedTopLevelBlocksOf(transaction);
+  if (changed === null) {
+    const rebuilt = editorResultReferences(doc);
+    return sameReferences(rebuilt, previous) ? null : { references: rebuilt, delta: null };
+  }
+  const reread: Array<{ index: number; position: number; node: ProseMirrorNode }> = [];
+  for (const block of changed) {
+    if (reread.at(-1)?.index !== block.index) reread.push(block);
+    const nextIndex = block.index + 1;
+    if (nextIndex < doc.childCount && !changed.some((other) => other.index === nextIndex))
+      reread.push({
+        index: nextIndex,
+        position: block.position + block.node.nodeSize,
+        node: doc.child(nextIndex),
+      });
+  }
+  reread.sort((left, right) => left.position - right.position);
+  const within = (position: number) =>
+    reread.some(
+      (block) => position >= block.position && position < block.position + block.node.nodeSize,
+    );
+  const kept: EditorResultReference[] = [];
+  const removed: EditorResultReference[] = [];
+  for (const reference of previous) {
+    const mapped = mapReference(reference, transaction);
+    if (mapped === null) {
+      // A table whose caption or link went keeps its node, and so its decoration.
+      const node = transaction.mapping.mapResult(reference.position, 1);
+      if (!node.deleted) removed.push({ ...reference, position: node.pos });
+      continue;
+    }
+    if (within(readPosition(mapped))) removed.push(mapped);
+    else kept.push(mapped);
+  }
+  const fresh: EditorResultReference[] = [];
+  for (const block of reread)
+    collectResultReferences(block.node, block.position, doc, block.index, fresh);
+  const delta = { removed, added: fresh };
+  if (fresh.length === 0 && kept.length === previous.length) {
+    return kept.every((reference, index) => reference === previous[index])
+      ? null
+      : { references: kept, delta };
+  }
+  // Both lists are in reading order; merge them by where each reference was read.
+  const merged: EditorResultReference[] = [];
+  let freshIndex = 0;
+  for (const reference of kept) {
+    while (freshIndex < fresh.length && readPosition(fresh[freshIndex]!) < readPosition(reference))
+      merged.push(fresh[freshIndex++]!);
+    merged.push(reference);
+  }
+  while (freshIndex < fresh.length) merged.push(fresh[freshIndex++]!);
+  return { references: merged, delta };
+}
+
+function sameReferences(
+  left: ReadonlyArray<EditorResultReference>,
+  right: ReadonlyArray<EditorResultReference>,
+): boolean {
+  return (
+    left.length === right.length &&
+    left.every((reference, index) => {
+      const other = right[index]!;
+      return (
+        reference.kind === other.kind &&
+        reference.position === other.position &&
+        resultMarkKey(reference) === resultMarkKey(other) &&
+        readPosition(reference) === readPosition(other)
+      );
+    })
+  );
 }
 
 const resultsKey = new PluginKey<ResultsPluginState>("scient-markdown-results");
@@ -139,6 +292,7 @@ const resultsKey = new PluginKey<ResultsPluginState>("scient-markdown-results");
 interface ResultsPluginState {
   readonly states: ReadonlyMap<string, ResultMarkState>;
   readonly decorations: DecorationSet;
+  readonly references: ReadonlyArray<EditorResultReference>;
 }
 
 /** Keyed by the reference's href and, for a value, its shown text. */
@@ -149,40 +303,130 @@ export const resultMarkKey = (reference: EditorResultReference) =>
       ? `${reference.href}\u0000${JSON.stringify(reference.rows)}`
       : reference.href;
 
-function decorate(doc: ProseMirrorNode, states: ReadonlyMap<string, ResultMarkState>) {
-  const decorations = editorResultReferences(doc).flatMap((reference) => {
-    const node = doc.nodeAt(reference.position);
-    if (node === null) return [];
-    const state = states.get(resultMarkKey(reference));
-    return [
-      Decoration.node(reference.position, reference.position + node.nodeSize, {
-        class: "scient-result",
-        "data-result-href": reference.href,
-        ...(state === undefined || state === "current" ? {} : { "data-result-state": state }),
-      }),
-    ];
-  });
-  return DecorationSet.create(doc, decorations);
+function resultDecoration(
+  reference: EditorResultReference,
+  node: ProseMirrorNode | null,
+  states: ReadonlyMap<string, ResultMarkState>,
+): Decoration[] {
+  if (node === null) return [];
+  const state = states.get(resultMarkKey(reference));
+  return [
+    Decoration.node(reference.position, reference.position + node.nodeSize, {
+      class: "scient-result",
+      "data-result-href": reference.href,
+      ...(state === undefined || state === "current" ? {} : { "data-result-state": state }),
+    }),
+  ];
+}
+
+/**
+ * Finds nodes by position with one pass over the top-level blocks: `doc.nodeAt` walks them from
+ * the start each time, which costs the document's length per reference.
+ */
+function nodeLocator(doc: ProseMirrorNode): (position: number) => ProseMirrorNode | null {
+  const starts: number[] = [];
+  doc.forEach((_child, offset) => starts.push(offset));
+  return (position) => {
+    let low = 0;
+    let high = starts.length - 1;
+    while (low < high) {
+      const middle = (low + high + 1) >> 1;
+      if (starts[middle]! <= position) low = middle;
+      else high = middle - 1;
+    }
+    if (starts.length === 0 || starts[low]! > position) return null;
+    const block = doc.child(low);
+    const offset = position - starts[low]!;
+    return offset === 0 ? block : block.nodeAt(offset - 1);
+  };
+}
+
+function decorate(
+  doc: ProseMirrorNode,
+  states: ReadonlyMap<string, ResultMarkState>,
+  references: ReadonlyArray<EditorResultReference>,
+) {
+  const nodeAt = nodeLocator(doc);
+  return DecorationSet.create(
+    doc,
+    references.flatMap((reference) =>
+      resultDecoration(reference, nodeAt(reference.position), states),
+    ),
+  );
+}
+
+/** Moves the decorations with the edit and redoes only those of the references read again. */
+function redecorate(
+  previous: DecorationSet,
+  transaction: Transaction,
+  states: ReadonlyMap<string, ResultMarkState>,
+  delta: NonNullable<ResultReferencesUpdate["delta"]>,
+): DecorationSet {
+  const doc = transaction.doc;
+  let decorations = previous.map(transaction.mapping, doc);
+  const stale = delta.removed.flatMap((reference) =>
+    decorations
+      .find(reference.position, reference.position)
+      .filter((decoration) => decoration.from === reference.position),
+  );
+  if (stale.length > 0) decorations = decorations.remove(stale);
+  if (delta.added.length > 0)
+    decorations = decorations.add(
+      doc,
+      delta.added.flatMap((reference) =>
+        resultDecoration(reference, doc.nodeAt(reference.position), states),
+      ),
+    );
+  return decorations;
 }
 
 export function scientMarkdownResultsPlugin(): Plugin<ResultsPluginState> {
   return new Plugin<ResultsPluginState>({
     key: resultsKey,
     state: {
-      init: (_config, state) => ({
-        states: new Map(),
-        decorations: decorate(state.doc, new Map()),
-      }),
+      init: (_config, state) => {
+        const references = editorResultReferences(state.doc);
+        return {
+          states: new Map(),
+          decorations: decorate(state.doc, new Map(), references),
+          references,
+        };
+      },
       apply: (transaction, previous) => {
         const states: ReadonlyMap<string, ResultMarkState> | undefined =
           transaction.getMeta(resultsKey);
-        if (states !== undefined) return { states, decorations: decorate(transaction.doc, states) };
+        const update = transaction.docChanged
+          ? updateResultReferences(transaction, previous.references)
+          : null;
+        const references = update?.references ?? previous.references;
+        if (states !== undefined)
+          return { states, decorations: decorate(transaction.doc, states, references), references };
         if (!transaction.docChanged) return previous;
-        return { states: previous.states, decorations: decorate(transaction.doc, previous.states) };
+        // Unchanged references: the decorations move with the mapping, without reading the document.
+        if (update === null)
+          return {
+            ...previous,
+            decorations: previous.decorations.map(transaction.mapping, transaction.doc),
+          };
+        return {
+          states: previous.states,
+          decorations:
+            update.delta === null
+              ? decorate(transaction.doc, previous.states, references)
+              : redecorate(previous.decorations, transaction, previous.states, update.delta),
+          references,
+        };
       },
     },
     props: { decorations: (state) => resultsKey.getState(state)?.decorations ?? null },
   });
+}
+
+/** The editor's linked results in reading order, kept up to date with each transaction. */
+export function scientMarkdownResultReferences(
+  state: EditorState,
+): ReadonlyArray<EditorResultReference> {
+  return resultsKey.getState(state)?.references ?? editorResultReferences(state.doc);
 }
 
 export function setResultMarks(

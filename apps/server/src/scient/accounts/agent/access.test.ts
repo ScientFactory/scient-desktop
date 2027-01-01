@@ -1,14 +1,12 @@
 import {
   AccountId,
-  BrowserProfileId,
-  DEFAULT_BROWSER_PROFILE_ID,
-  ProjectId,
-  ThreadId,
   defaultAccountControls,
   defaultBrowserProfileRecord,
   type AccountSummary,
-  type PreviewAutomationStatus,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import { BrowserProfileId, DEFAULT_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile";
+import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { PreviewAutomationStatus } from "@t3tools/contracts/previewAutomation";
 import * as Effect from "effect/Effect";
 import { it } from "@effect/vitest";
 import { expect } from "vite-plus/test";
@@ -198,6 +196,35 @@ it.effect("keeps a page autofill filled from agents that may not use its sign-in
     // A changed address on the same site may still hold the filled form.
     expect((yield* check(site, "https://example.com/other"))._tag).toBe("Failure");
     expect((yield* check(site, "https://other.example.org/"))._tag).toBe("Success");
+  }),
+);
+
+it.effect("says a tab isn't open, and blames profile access only for a tab that is", () =>
+  Effect.gen(function* () {
+    const refusal = (shown: PreviewAutomationStatus, tabId?: string, access?: "off") =>
+      authorizePreviewTab(scope, shown, tabId).pipe(
+        Effect.provideService(
+          AccountsService,
+          fakeAccounts({
+            profiles: [{ ...defaultBrowserProfileRecord(workId), ...(access ? { access } : {}) }],
+          }).service,
+        ),
+        Effect.flip,
+      );
+    // regression: after a restart closed its tab, an agent still using it was told to have an
+    // Allowed profile's access changed. The browser answers for such a tab with none.
+    const { tabs: _tabs, ...rest } = status;
+    const none = { ...rest, tabId: null };
+    for (const shown of [none, status]) {
+      const gone = yield* refusal(shown, "tab-before-restart");
+      expect(gone.reason).toBe("not-found");
+      expect(gone.message).toContain("tab-before-restart is not open");
+      expect(gone.message).toContain("preview_status");
+    }
+    expect((yield* refusal(none)).message).toContain("preview_open");
+    // An open tab in an Off profile, or one an older browser didn't list, is still an access refusal.
+    expect((yield* refusal(status, "tab-current", "off")).message).toContain("Accounts & secrets");
+    expect((yield* refusal(rest, "tab-current")).message).toContain("Accounts & secrets");
   }),
 );
 

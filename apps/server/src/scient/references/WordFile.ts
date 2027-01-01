@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- A Word file's parts are read from the zip's Node streams.
+// oxlint-disable effecttsgo/node-builtin-import -- A Word file's parts are read from the zip's Node streams.
 import * as NodePath from "node:path";
 import * as NodeStreamConsumers from "node:stream/consumers";
 

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- reason not recorded before the move to Oxlint
 /**
  * Test child: runs one apply on the folders a test names and kills its own
  * process at a native publication hook, so the test can recover from a real

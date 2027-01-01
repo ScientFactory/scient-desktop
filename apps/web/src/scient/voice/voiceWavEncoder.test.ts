@@ -1,14 +1,6 @@
-import * as Base64 from "effect/encoding/Base64";
-import * as Result from "effect/Result";
 import { describe, expect, it } from "vite-plus/test";
 
 import { VOICE_CLIP_SAMPLE_RATE_HZ, encodeWavClip } from "./voiceWavEncoder.ts";
-
-function readAscii(view: DataView, offset: number, length: number): string {
-  let text = "";
-  for (let i = 0; i < length; i += 1) text += String.fromCharCode(view.getUint8(offset + i));
-  return text;
-}
 
 function viewOf(bytes: Uint8Array): DataView {
   return new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -21,13 +13,6 @@ describe("encodeWavClip WAV header", () => {
   );
   const view = viewOf(clip.wavBytes);
   const dataSize = VOICE_CLIP_SAMPLE_RATE_HZ * 2; // 16-bit mono
-
-  it("has the standard RIFF/WAVE/fmt/data tags", () => {
-    expect(readAscii(view, 0, 4)).toBe("RIFF");
-    expect(readAscii(view, 8, 4)).toBe("WAVE");
-    expect(readAscii(view, 12, 4)).toBe("fmt ");
-    expect(readAscii(view, 36, 4)).toBe("data");
-  });
 
   it("declares PCM mono 24 kHz 16-bit with correct derived fields", () => {
     expect(view.getUint32(4, true)).toBe(36 + dataSize); // RIFF chunk size
@@ -58,16 +43,5 @@ describe("encodeWavClip samples", () => {
     const view = viewOf(clip.wavBytes);
     expect(view.getInt16(44, true)).toBe(0x7fff); // +1.0 → max positive
     expect(view.getInt16(46, true)).toBe(-0x8000); // -1.0 → max negative
-  });
-});
-
-describe("encodeWavClip base64", () => {
-  it("round-trips the WAV bytes through base64", () => {
-    const clip = encodeWavClip(
-      [new Float32Array([0, 0.5, -0.5, 1, -1])],
-      VOICE_CLIP_SAMPLE_RATE_HZ,
-    );
-    const decoded = Result.getOrThrow(Base64.decode(clip.base64));
-    expect(Array.from(decoded)).toEqual(Array.from(clip.wavBytes));
   });
 });

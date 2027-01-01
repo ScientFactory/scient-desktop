@@ -1,4 +1,5 @@
-import type { MessageId, ScopedThreadRef } from "@t3tools/contracts";
+import type { MessageId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { createContext } from "react";
 
 /** Only assistant responses expose citation actions, never arbitrary document previews. */

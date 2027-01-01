@@ -9,6 +9,221 @@ import type { ScientReleaseNote } from "./model";
  */
 export const SCIENT_RELEASE_NOTES = [
   {
+    version: "0.6.46",
+    publishedAt: "2026-12-31",
+    format: "paragraphs",
+    artwork: "office",
+    headline: "Edit Word documents, slides and spreadsheets in Scient",
+    highlights: [
+      {
+        id: "word-0646",
+        title: "Edit and review Word documents together",
+        description:
+          "Open a Word document directly in Scient to write, format text, insert tables and images, add comments and review tracked changes. Select a sentence and ask your agent to suggest a rewrite. You can accept or reject suggestions, undo edits and keep working while your changes save automatically.",
+      },
+      {
+        id: "powerpoint-0646",
+        title: "Edit PowerPoint presentations",
+        description:
+          "Revise text, move and resize objects, add pictures and create or duplicate slides without leaving Scient. Save changes directly to your presentation or recover unfinished edits when you return. Speaker notes, tables and charts remain view-only for now.",
+      },
+      {
+        id: "excel-0646",
+        title: "Try Excel editing in Labs",
+        description:
+          "Edit and format cells, write formulas, select ranges across sheets, insert rows and columns, and move cells while keeping their references intact. Scient indicates when a formula needs Excel to calculate its result.\n\nEnable Excel editing in Settings → Labs. This feature is experimental, so we recommend working on a copy of important workbooks.",
+      },
+      {
+        id: "dictation-0646",
+        title: "A much better dictation experience",
+        description:
+          "Dictate beyond three minutes, keep recording while switching conversations and see words appear as you speak with supported local models. If part of a recording fails, retry just the missing pieces.\n\nYou can also dictate with Apple Speech on macOS 26 or later, use ChatGPT across connected computers, and dictate directly into comments, reviews and browser annotations.",
+      },
+      {
+        id: "whatsapp-0646",
+        title: "Give Scient its own WhatsApp number",
+        description:
+          "Connect a separate WhatsApp number so Scient can reply under its own name. Link any WhatsApp chat to an existing Scient conversation, choose who can ask questions and decide whether Scient responds when mentioned, when it can help or to every message.\n\nOnly you can ask by default. Anyone you allow to participate can make requests using the connected conversation’s permissions.",
+      },
+      {
+        id: "memory-0646",
+        title: "Your projects remember where you left off",
+        description:
+          "Start a new conversation and ask “Where were we?”\n\nAgents can now maintain project notes covering progress, decisions, important findings and next steps. You can read and edit these notes yourself, so your project's knowledge carries forward between conversations.",
+      },
+      {
+        id: "accounts-0646",
+        title: "Personal details and smarter account management",
+        description:
+          "Save your contact details, addresses and other frequently used information in Accounts & secrets. Organize them into profiles and use them to fill forms in Scient’s browser. You control which projects can access your saved details.\n\nScheduled tasks can also run using a specific account, helping keep personal, university and work accounts separate.",
+      },
+      {
+        id: "latex-0646",
+        title: "A smoother LaTeX writing experience",
+        description:
+          "Select and copy equations alongside surrounding text, paste formulas directly into paragraphs and find text across formatting changes. Visual editing is more reliable across multiple project files, with better draft recovery, more precise PDF navigation and a steadier layout as equations and images load.",
+      },
+      {
+        id: "downloads-0646",
+        title: "Find and manage your downloads",
+        description:
+          "Open Downloads in Scient’s browser to check progress, pause or resume transfers and search by filename. Open a downloaded paper directly beside the website where you found it, even without a project.",
+      },
+    ],
+    alsoIncluded:
+      "An option to group conversations by project, safer Markdown editing and saving, improved Zotero compatibility, easier Antigravity setup, more reliable Python startup on Windows, improved update reminders and numerous performance and reliability improvements.",
+  },
+  {
+    version: "0.6.45",
+    publishedAt: "2026-12-28",
+    format: "paragraphs",
+    headline: "Your year in Scient, and better tools for your next one",
+    highlights: [
+      {
+        id: "wrapped-0645",
+        title: "Discover your 2026 Wrapped 🎁",
+        description:
+          "Open the colourful gift in the sidebar to look back at your year in Scient. Discover your busiest hours, your longest conversations, the agents you worked with most and your working style. Share your results without revealing project or computer names.",
+      },
+      {
+        id: "links-0645",
+        title: "Preview links and save papers directly from chat",
+        description:
+          "Hover over a link to see what's behind it. Academic papers show their title, authors, journal and publication year. Save the reference directly to your Library or add it to your current project. You can also preview websites, repositories and YouTube videos.",
+      },
+      {
+        id: "extensions-0645",
+        title: "One place for your extensions",
+        description:
+          "Discover services, plugins and skills in Extensions. Choose which agent to connect, see what's already available and manage your connections in one place. Install compatible Agent Plugins once and make their tools and skills available across your agents.",
+      },
+      {
+        id: "compute-0645",
+        title: "More reproducible scientific computing",
+        description:
+          "Agents can turn exploratory analyses into saved scripts and run them from a clean start. This helps catch results that depend on leftover variables. Python package installation is also more reliable and can record dependencies in your project's environment.",
+      },
+      {
+        id: "continuity-0645",
+        title: "Pick up where you left off",
+        description:
+          "Your browser tabs now survive restarts and updates. Each conversation remembers its pages and browser profiles. Drafts are also safer across windows, including when you add an attachment while another window sends a message.",
+      },
+      {
+        id: "threads-0645",
+        title: "More control over your conversations",
+        description:
+          "Choose which queued message to send next, resume a paused queue and stop an agent even while it's preparing to start. Thread groups are now available in the Sections view, and favorite stars stay in a consistent position.",
+      },
+      {
+        id: "agent-0645",
+        title: "Improvements to Scient Agent",
+        description:
+          "Use /loop to repeat a task a specified number of times, for a period of time or until a condition is met. Model availability, account switching and sign-in messages have also improved.",
+      },
+    ],
+    alsoIncluded:
+      "GitHub Copilot support, better PDF and conversation search, improved LaTeX editing, more reliable connections between computers, better management of shared conversations and automatic monitoring of GitHub Actions workflows.",
+  },
+  {
+    version: "0.6.44",
+    publishedAt: "2026-12-23",
+    format: "paragraphs",
+    headline: "Work across projects from one chat",
+    highlights: [
+      {
+        id: "library-0644",
+        title: "Search your whole Library",
+        description:
+          "Ask your agent to find papers across My Library and add the ones you choose to another project. For example, while working on a literature review, you can ask it to add three papers to your thesis without leaving the conversation.\n\nIf your thesis folder sits inside a larger research project, its papers also appear in that project’s Library. Each project keeps its own citation keys, notes and bibliography.",
+      },
+      {
+        id: "favorites-0644",
+        title: "Keep favorite conversations close",
+        description:
+          "Star a conversation, then choose Favorites in the project picker to see starred chats from all your projects. Even older, settled chats are easy to find. Favorites stay on this device.",
+      },
+      {
+        id: "university-0644",
+        title: "Get back into journal articles",
+        description:
+          "Choose which browser profiles use your university access. If your session expires and automatic sign-in is set up, Scient can sign you back in and reload the article you were opening.",
+      },
+      {
+        id: "files-0644",
+        title: "Open files without losing your place",
+        description:
+          "In Settings → Chat, choose whether file links open in the side panel or in a dialog over your conversation. On desktop, right-click a file link and choose Copy file to paste the file itself into another app.",
+      },
+      {
+        id: "claude-0644",
+        title: "Change direction while Claude works",
+        description:
+          "Use Steer to give Claude new instructions while a command or another agent is running. Claude can move that work into the background and read your message sooner. Background agents can also ask for approval after Claude has replied.",
+      },
+      {
+        id: "conversations-0644",
+        title: "Pick up long conversations faster",
+        description:
+          "Long chats open faster and take less time to stop or hand off to another agent. When you move a conversation to another folder, the agent resumes work there.",
+      },
+    ],
+    alsoIncluded:
+      "Better Hebrew text selection in PDFs, right-to-left paragraphs in Word previews, more accurate text extraction from attachments, voice model search by language and more reliable connections on Mac when Wi-Fi interrupts server lookups.",
+  },
+  {
+    version: "0.6.43",
+    publishedAt: "2026-12-20",
+    format: "paragraphs",
+    headline: "Work directly in Google Docs and Sheets",
+    highlights: [
+      {
+        id: "google-docs-sheets-0643",
+        title: "Edit Google Docs and Sheets with your agent",
+        description:
+          "Ask your agent to revise a document, suggest changes, respond to comments or update a spreadsheet. Scient can read formulas, work across sheets and update individual cells while preserving formatting.\n\nIt works through your signed-in Scient browser, including university accounts, without requiring a separate Google integration.",
+      },
+      {
+        id: "whatsapp-0643",
+        title: "A much more capable WhatsApp assistant",
+        description:
+          "Send several files together, forward messages, share videos or ask Scient to catch up on a group discussion. When you tag Scient, it can now understand the conversation leading up to your request.\n\nYour agent can also create polls, check votes, react to messages, send voice notes and manage your chats.",
+      },
+      {
+        id: "browser-0643",
+        title: "Keep working while your agent browses",
+        description:
+          "Your agent can work in background tabs while you do something else. If you step in to help, it waits and continues automatically when you’re done.\n\nScient also reuses your existing sign-ins more reliably, including for scheduled tasks. You can even finish a sign-in from another device.",
+      },
+      {
+        id: "large-files-0643",
+        title: "Send larger files between computers",
+        description:
+          "Attach datasets, videos and other files up to 2 GB each over Scient Connect. If part of an upload fails, Scient retries that part without starting over.",
+      },
+      {
+        id: "papers-0643",
+        title: "Pick up where you left off",
+        description:
+          "Switch between a PDF, your Library and other tabs without waiting for your paper to reload. When downloading several papers, Scient can continue with the others while one waits for you to sign in.",
+      },
+      {
+        id: "conversations-0643",
+        title: "Faster, more reliable conversations",
+        description:
+          "Long conversations open more efficiently and use less memory. Follow-up messages avoid unnecessary loading, and a slow conversation no longer holds up others.\n\nYour unsent drafts also survive more interruptions, including moving a conversation between computers.",
+      },
+      {
+        id: "models-0643",
+        title: "A simpler model picker",
+        description:
+          "Scient now shows a shorter selection of models tailored to your subscription. You can still choose which additional models appear.",
+      },
+    ],
+    alsoIncluded:
+      "Better Hebrew and right-to-left support, improved equation recognition in document attachments, more reliable dictation and transcription, smaller Mac updates, easier university sign-in, and fixes to the LaTeX editor, keyboard navigation and message sending.",
+  },
+  {
     version: "0.6.42",
     publishedAt: "2026-12-17",
     format: "paragraphs",

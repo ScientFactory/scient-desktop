@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalConsole:off - a local Node server for end-to-end runs.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console -- a local Node server for end-to-end runs.
 /**
  * The Worker's request handler on one loopback port, with SQLite and files on disk. Point a
  * development app at it with SCIENT_FEEDBACK_TEST_ENDPOINT=http://127.0.0.1:<port>.

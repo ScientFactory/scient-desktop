@@ -39,9 +39,16 @@ the current turn finishes successfully and its finalization settles. Ordinary
 completion never requires Resume. Native Stop, interruption and failed starts
 hold delivery. Becoming idle does not resume a held queue.
 
-Three things release a held queue, and each releases every queued run:
+A held queue can release one message or all of them.
 
-- **Send on a row.** While the queue is held and the thread is idle, every user
+- **Send during a turn.** When steering is available, **Send now** uses
+  `queued-message.promote-to-steer` to send only the selected message to the
+  running turn. A slash command or another message requiring its own turn
+  moves to the front instead. Setting or resuming a goal with `/goal` also stops
+  the current turn, as does pausing or clearing an active goal. During
+  compaction, **Send now** skips compaction and starts the message.
+  Other held messages stay held.
+- **Send while idle.** While the queue is held and the thread is idle, every user
   row offers **Send now** (on mobile too). It dispatches upstream's `queued-run.start`:
   the server starts the chosen message first, even ahead of a waiting automatic
   completion, and releases the rest in their current order. It refuses a run that
@@ -66,10 +73,10 @@ resumes the queue. Clients offer Send and leave that refusal to the server. Idle
 available, including before a provider session exists. Provider-start failure
 retains the queued message for Retry, which is Send on that message.
 Holds follow the exact attempt's original failure or interruption boundary.
-The terminal hold reaction treats a release written by `queue.resume`, `queued-run.start` or by a
-direct send's `message.dispatch` as newer than an earlier terminal, so a late
-reaction or a delayed checkpoint echo cannot hold the queue again; a failure or
-Stop after the release still holds it.
+For each released run, the terminal hold reaction recognizes the receipt from
+`queue.resume`, `queued-run.start`, `queued-message.promote-to-steer` or a
+direct send's `message.dispatch`. A delayed reaction or checkpoint from before
+the release cannot hold that run again. A later failure or Stop still can.
 Queue limits remain 20 items and 64 MiB, including actual owned attachment bytes.
 
 Pending admission previews belong only above the composer. A durable queued
@@ -156,14 +163,38 @@ skills recomputed from the edited `$skill` mentions, as a new send computes them
 `context: null` clears context; an explicit empty skill-selection list clears selections. Every
 accepted native edit discards the previous composer snapshot.
 
-An ordinary send carries a durable submission identity from
+A single composer send, including an explicit steer, carries a durable submission identity from
 [`submission.ts`](../../apps/web/src/scient/threadQueue/submission.ts), so an unknown
 acknowledgment retries the same command and message IDs instead of submitting twice. The server
 reconciles accepted command receipts before repeating upload claims or bootstrap side effects. A
 queued acknowledgment removes the optimistic message and releases local dispatch immediately. An
-ordinary send clears its draft when its optimistic message appears, as upstream does. A failure
-removes that message and returns the draft to an empty composer; otherwise a persistent toast
-restores the whole snapshot once the composer is empty.
+ordinary send clears its draft when its optimistic message appears, as upstream does. A known failure
+returns the message to an empty composer or offers recovery once the composer is empty.
+
+When a dispatched message loses its reply, the composer checks the original thread for the
+message ID. If the outcome remains unknown, the composer restores the message without sending
+it. If a newer draft exists, the warning offers manual recovery once the composer is empty.
+A restored draft saves its original message ID, environment, thread and delivery mode. A content
+edit prevents a late acknowledgment from clearing the edited draft. Upload progress and
+saving an image preserve automatic cleanup. After reload, a file may have no local bytes.
+For an unconfirmed send the journal also records a fingerprint of the host upload IDs, file
+metadata, text, context and settings. Undoing an edit back to that same submission can then
+reuse its pending ID. Rehydration keeps the submitted text intact. Acknowledgment retires
+both fingerprints together.
+
+Plain Enter retains the original delivery mode even if the thread has since started or
+finished a run. Resolve any visible approval separately before retrying. A retry cannot
+decline an approval or use the restored prompt as approval feedback. Losing the connection
+during a retry leaves the first attempt unconfirmed.
+
+A matching run, user message or steering item confirms admission only. It retires the journal
+entry and clears only the unchanged restored draft. A mounted composer resumes this check after
+dismissal or reload. Before reusing a journal entry for a newly written message, the composer
+checks whether the thread already shows the earlier admission. An explicit change of delivery
+mode requires checking the original send first. New-thread and worktree launches use a separate RPC.
+
+The host marks a text message as rejected in the first reply only after recording the rejection.
+If an older host omits that proof, the warning includes its reason and the retry keeps the ID.
 
 Queue attachment ownership participates in existing revert pruning and removal
 cleanup. Bytes still referenced by a queued item or projected message are retained.

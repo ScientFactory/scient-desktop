@@ -5,14 +5,10 @@
  */
 import { assert, it } from "@effect/vitest";
 import type { OpencodeClient } from "@opencode-ai/sdk/v2";
-import {
-  EnvironmentId,
-  ProviderInstanceId,
-  ProviderSessionId,
-  ThreadId,
-  type OrchestrationV2ProviderThread,
-  type ProviderOptionSelection,
-} from "@t3tools/contracts";
+import { EnvironmentId, ProviderSessionId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { OrchestrationV2ProviderThread } from "@t3tools/contracts/orchestrationV2";
+import type { ProviderOptionSelection } from "@t3tools/contracts/model";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import {
   EMPTY_MCP_PROVIDER_SESSION_TOOLS,
@@ -481,7 +477,11 @@ it.layer(testLayer)("OpenCodeAdapter (Scient)", (it) => {
         assert.include(prompt.system ?? "", "host-supplied test guidance");
         assert.include(
           prompt.system ?? "",
-          buildRuntimeInstructions({ harness: "OpenCode", model: "anthropic/claude-sonnet-4-5" }),
+          buildRuntimeInstructions({
+            harness: "OpenCode",
+            model: "anthropic/claude-sonnet-4-5",
+            reasoningEffort: explicitOptions ? "high" : undefined,
+          }),
         );
         assert.deepEqual(prompt.parts, [{ type: "text", text: "Fix it" }]);
       }),

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - a plain test that loads the presentation renderer binary.
+// oxlint-disable effecttsgo/node-builtin-import -- a plain test that loads the presentation renderer binary.
 // A PowerPoint show saved with macros (.ppsm) is the .pptx package with another main content type
 // and a VBA project part. The preview opens it through the .pptx path, which must render its slides.
 import * as NodeFS from "node:fs";

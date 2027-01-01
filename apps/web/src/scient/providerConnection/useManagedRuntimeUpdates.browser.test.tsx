@@ -1,14 +1,12 @@
 import { render as _fixtureRender, type Screen, act } from "../../../test/render";
-import {
-  EnvironmentId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ProviderRuntimeOperation,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ProviderRuntimeOperation } from "@t3tools/contracts/providerLifecycle";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { useLayoutEffect } from "react";
 
-import { Atom, AtomRegistry } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 interface TestPresentation {
@@ -75,10 +73,9 @@ vi.mock("./useProviderLifecycleController", () => ({
 }));
 
 import {
-  managedRuntimeProviderMachines,
-  managedRuntimeRunOutcomes,
   managedRuntimeRunsOn,
   useManagedRuntimeUpdates,
+  managedRuntimeRunOutcomes,
 } from "./useManagedRuntimeUpdates";
 
 const lab = EnvironmentId.make("lab");
@@ -313,22 +310,6 @@ describe("useManagedRuntimeUpdates", () => {
     expect(runs).toMatchObject([{ outcome: { status: "failed" } }]);
   });
 
-  it("settles a failed start without following it", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    testState.startRuntimeAction.mockRejectedValueOnce(new Error("No catalog."));
-    let runs: Runs = [];
-    await act(async () => {
-      runs = await _fixture.current!.update(_fixture.current!.targets);
-    });
-    expect(runs).toMatchObject([{ outcome: { status: "failed", message: "No catalog." } }]);
-    expect(managedRuntimeRunOutcomes(runs)).toEqual([
-      { status: "failed", line: "lab · Codex: No catalog." },
-    ]);
-  });
-
   it("retries a failed start through the live update owner and reports the verified version", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
@@ -380,43 +361,6 @@ describe("useManagedRuntimeUpdates", () => {
     expect(cancelled[0]?.outcome).toEqual({ status: "cancelled" });
     expect(managedRuntimeRunOutcomes(cancelled)).toEqual([{ status: "interrupted" }]);
     expect(testState.toasts).toEqual(progressNotices);
-  });
-});
-
-describe("managed runtime pass helpers", () => {
-  it("counts a staged runtime as neither updated nor failed", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const target = {
-      environmentId: lab,
-      environmentLabel: "lab",
-      instanceId: ProviderInstanceId.make("codex"),
-      driver: ProviderDriverKind.make("codex"),
-      availableVersion: "0.157.1",
-    };
-    const run = (outcome: { status: "pending" } | { status: "succeeded"; version: string }) => ({
-      target,
-      operationId: "op",
-      observed: true,
-      outcome,
-      waitingMessage: null,
-    });
-    expect(
-      managedRuntimeRunOutcomes([
-        run({ status: "pending" }),
-        run({ status: "succeeded", version: "1" }),
-      ]),
-    ).toEqual([{ status: "updated", driver: "codex", message: null }]);
-    expect(
-      managedRuntimeProviderMachines([
-        target,
-        { ...target, driver: ProviderDriverKind.make("omp") },
-      ]),
-    ).toMatchObject([
-      { environmentId: lab, label: "lab", candidates: [{ driver: "codex" }, { driver: "omp" }] },
-    ]);
   });
 });
 

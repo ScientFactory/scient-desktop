@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Tests mutate bundle directories on disk mid-read.
+// oxlint-disable effecttsgo/node-builtin-import -- Tests mutate bundle directories on disk mid-read.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
@@ -190,6 +190,39 @@ describe("plugin bundle snapshot boundary", () => {
       },
     });
     expect(snapshot.files.map((file) => file.relativePath)).toEqual(["a.txt", "b.txt"]);
+  });
+
+  it("reads links that stay inside, and never past one that leaves or loops", async () => {
+    const outside = await directoryWith({ "secret.txt": SECRET });
+    const root = await directoryWith({ "a/one.txt": "1", "b/two.txt": "2" });
+    const link = (target: string, path: string) =>
+      NodeFSP.symlink(target, NodePath.join(root, path), "junction");
+    await link(NodePath.join(root, "b"), "a/b");
+    await link(NodePath.join(root, "a"), "b/a");
+    await link(root, "b/root");
+    await link(outside, "outside");
+    await link(NodePath.join(root, "gone"), "broken");
+    expect(await rejection(snapshotBundle(root))).toContain("symbolic link");
+    const read: string[] = [];
+    const snapshot = await snapshotBundle(root, {
+      links: "inside",
+      beforeRead: async (relativePath) => void read.push(relativePath),
+    });
+    expect(snapshot.files.map((file) => file.relativePath)).toEqual([
+      "a/b/two.txt",
+      "a/one.txt",
+      "b/a/one.txt",
+      "b/two.txt",
+    ]);
+    expect(snapshot.leftOutLinks).toEqual([
+      { path: "a/b/a", reason: "loop" },
+      { path: "a/b/root", reason: "loop" },
+      { path: "b/a/b", reason: "loop" },
+      { path: "b/root", reason: "loop" },
+      { path: "broken", reason: "broken" },
+      { path: "outside", reason: "outside" },
+    ]);
+    expect(read.some((path) => path.startsWith("outside"))).toBe(false);
   });
 
   it("rejects hard links, including one to a file outside the bundle", async () => {

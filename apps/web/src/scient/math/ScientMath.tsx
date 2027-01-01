@@ -1,5 +1,6 @@
 import { msg, useMessages } from "gt-react";
 import { Suspense, use, useLayoutEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 
 import { RenderErrorBoundary } from "~/components/RenderErrorBoundary";
 import type { MessageResolver } from "~/i18n/messages";
@@ -62,10 +63,77 @@ interface ScientMathProps {
   isStreaming: boolean;
   focusable: boolean;
   readAloudRange?: ScientMathReadAloudRange | undefined;
+  find?: { readonly source: string; readonly text: string } | undefined;
 }
 
 // SCIENT-FORK:START — shared clipboard metadata and keyboard access stay on the Scient surface.
-/** Math is reading, not a control: only a formula too wide to show needs keyboard scrolling. */
+interface LiveMathSurface {
+  readonly surface: HTMLElement;
+  readonly measure: () => void;
+  /** A fresh observation reports once the surface is rendered, even at its old size. */
+  readonly observeAgain: () => void;
+}
+
+/** Each document's font set, listened to only while it shows formulas. */
+const fontWatches = new Map<
+  FontFaceSet,
+  { readonly surfaces: Set<LiveMathSurface>; readonly remeasure: () => void }
+>();
+
+/**
+ * A loaded font can widen a formula inside a box that keeps its size (a capped inline surface,
+ * a display literal's long token), which no observer reports. Rendered formulas are read together
+ * before any updates; skipped and hidden ones are observed again, to be measured once rendered.
+ */
+function watchFontLoads(live: LiveMathSurface): () => void {
+  const fonts = live.surface.ownerDocument.fonts;
+  if (!fonts) return () => {};
+  let watch = fontWatches.get(fonts);
+  if (!watch) {
+    const surfaces = new Set<LiveMathSurface>();
+    const remeasure = () => {
+      const rendered: LiveMathSurface[] = [];
+      for (const live of surfaces) {
+        if (live.surface.checkVisibility?.({ contentVisibilityAuto: true }) ?? true) {
+          rendered.push(live);
+        } else {
+          live.observeAgain();
+        }
+      }
+      flushSync(() => {
+        for (const { measure } of rendered) measure();
+      });
+    };
+    watch = { surfaces, remeasure };
+    fontWatches.set(fonts, watch);
+    fonts.addEventListener("loadingdone", remeasure);
+  }
+  const { surfaces, remeasure } = watch;
+  surfaces.add(live);
+  return () => {
+    surfaces.delete(live);
+    if (surfaces.size > 0) return;
+    fonts.removeEventListener("loadingdone", remeasure);
+    fontWatches.delete(fonts);
+  };
+}
+
+/**
+ * Boxes whose size changes whenever the formula starts or stops overflowing: the surface itself
+ * (an inline surface shrink-wraps up to its cap) and, for display math, the KaTeX row, which is
+ * `fit-content` with a 100% minimum and so grows past the surface only while it overflows.
+ */
+function mathOverflowTargets(surface: HTMLElement): Element[] {
+  const row = surface.classList.contains("scient-math-display")
+    ? surface.querySelector(":scope > .katex-display > .katex > .katex-html")
+    : null;
+  return row ? [surface, row] : [surface];
+}
+
+/**
+ * Only overflowing formulas need a keyboard stop. Batch reads on resize and font load.
+ * Reading during each React root's commit forced repeated layout across the document.
+ */
 function useMathOverflow<T extends HTMLElement>(focusable: boolean, content: string) {
   const resolve = useMessages();
   const ref = useRef<T>(null);
@@ -75,11 +143,18 @@ function useMathOverflow<T extends HTMLElement>(focusable: boolean, content: str
     const surface = ref.current;
     if (!focusable || !surface) return;
     const measure = () => setOverflows(surface.scrollWidth > surface.clientWidth);
-    measure();
-    // Fonts and streamed TeX change the formula's width without resizing its box.
-    const formula = surface.firstElementChild;
-    return observeResize(formula ? [surface, formula] : surface, measure);
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- New content replaces the formula element, so it needs a new measure and observer.
+    const targets = mathOverflowTargets(surface);
+    let stopResize = observeResize(targets, measure);
+    const observeAgain = () => {
+      stopResize();
+      stopResize = observeResize(targets, measure);
+    };
+    const stopFonts = watchFontLoads({ surface, measure, observeAgain });
+    return () => {
+      stopResize();
+      stopFonts();
+    };
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- New content replaces the formula element, so it needs a new observation.
   }, [focusable, content]);
   return { ref, scrollable: focusable && overflows, resolve };
 }
@@ -90,12 +165,15 @@ function mathSurfaceProps(
   scrollable: boolean,
   resolve: MessageResolver,
   readAloudRange: ScientMathReadAloudRange | undefined,
+  find: ScientMathProps["find"],
 ) {
   return {
     className: displayMode ? "scient-math-display" : "scient-math-inline",
     dir: "ltr" as const,
     "data-markdown-math": displayMode ? "display" : "inline",
     "data-markdown-copy": mathMarkdownCopySource(tex, displayMode),
+    "data-thread-find-math": find?.text,
+    "data-scient-math-source": find?.source,
     "data-math-start": readAloudRange?.start,
     "data-math-end": readAloudRange?.end,
     role: scrollable ? "group" : undefined,
@@ -114,10 +192,14 @@ function ScientMathLiteral({
   displayMode,
   focusable,
   readAloudRange,
+  find,
 }: Omit<ScientMathProps, "isStreaming">) {
   const { ref, scrollable, resolve } = useMathOverflow<HTMLElement>(focusable, tex);
   return (
-    <code ref={ref} {...mathSurfaceProps(tex, displayMode, scrollable, resolve, readAloudRange)}>
+    <code
+      ref={ref}
+      {...mathSurfaceProps(tex, displayMode, scrollable, resolve, readAloudRange, find)}
+    >
       {`$$${tex}$$`}
     </code>
   );
@@ -129,13 +211,14 @@ function ScientMathHtml({
   displayMode,
   focusable,
   readAloudRange,
+  find,
 }: Omit<ScientMathProps, "isStreaming"> & { html: string }) {
   const { ref, scrollable, resolve } = useMathOverflow<HTMLSpanElement>(focusable, html);
   // KaTeX's escaped, untrusted-command-disabled output is the only injected markup.
   return (
     <span
       ref={ref}
-      {...mathSurfaceProps(tex, displayMode, scrollable, resolve, readAloudRange)}
+      {...mathSurfaceProps(tex, displayMode, scrollable, resolve, readAloudRange, find)}
       dangerouslySetInnerHTML={{ __html: html }}
     />
   );
@@ -185,6 +268,7 @@ interface ScientMathElementProps {
   isStreaming?: boolean;
   focusable?: boolean;
   readAloudRange?: ScientMathReadAloudRange | undefined;
+  find?: { readonly source: string; readonly text: string } | undefined;
 }
 
 export function ScientInlineMath({

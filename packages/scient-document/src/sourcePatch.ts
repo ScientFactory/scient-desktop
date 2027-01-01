@@ -1,3 +1,6 @@
+import type { DocumentHistoryMode } from "./documentHistory.ts";
+import type { DocumentSelection, DocumentSourceChange } from "./sourceChange.ts";
+
 /** One exact replacement of a range of a document's source. */
 export interface DocumentSourcePatch {
   /** Inclusive UTF-16 source offset, as used by String#slice. Never a byte offset. */
@@ -21,7 +24,7 @@ export type DocumentSourcePatchProblem =
   | "crlf"
   | "stale";
 
-// @effect-diagnostics-next-line extendsNativeError:off - @scientfactory/scient-document has no Effect runtime; callers branch on instanceof and problem.
+// oxlint-disable-next-line effecttsgo/extends-native-error -- @scientfactory/scient-document has no Effect runtime; callers branch on instanceof and problem.
 export class DocumentSourcePatchError extends Error {
   readonly problem: DocumentSourcePatchProblem;
   constructor(problem: DocumentSourcePatchProblem, message: string) {
@@ -112,7 +115,7 @@ export function applyDocumentSourcePatches(
  * document's persistence owner. The planner decides which ranges the edit
  * owns; the owner decides whether the plan still fits the working source.
  */
-export interface DocumentSourceEdit {
+export interface DocumentSourceEdit extends DocumentChangeOptions {
   /**
    * `editVersion` of the working source the patches were planned against. It
    * advances on every local edit and on every adopted or merged outside change,
@@ -122,8 +125,26 @@ export interface DocumentSourceEdit {
   readonly patches: ReadonlyArray<DocumentSourcePatch>;
 }
 
+/** How a local change is attributed and grouped in the document's one undo history. */
+export interface DocumentChangeOptions {
+  /** Which view or tool made the change, e.g. "source" or "rendered". Default "edit". */
+  readonly origin?: string;
+  /** See `DocumentHistoryMode`. Default "auto". */
+  readonly history?: DocumentHistoryMode;
+  /** Selection before the change, in source offsets of the text before it. */
+  readonly selectionBefore?: DocumentSelection;
+  /** Selection after the change, in source offsets of the text after it. */
+  readonly selectionAfter?: DocumentSelection;
+}
+
 export type DocumentSourceEditOutcome =
-  | { readonly accepted: true }
+  | {
+      readonly accepted: true;
+      /** The working source's `editVersion` after the edit. */
+      readonly version: number;
+      /** The exact change recorded, or null when the edit changed nothing. */
+      readonly change: DocumentSourceChange | null;
+    }
   | {
       readonly accepted: false;
       /**

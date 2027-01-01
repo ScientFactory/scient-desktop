@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- native codesign verification runs only on signed macOS builds.
+// oxlint-disable effecttsgo/node-builtin-import -- native codesign verification runs only on signed macOS builds.
 import { SCIENT_DESKTOP_IDENTITY } from "@t3tools/shared/scientDesktopIdentity";
 import { publicationDigest } from "@t3tools/shared/scientPublicationArtifact";
 import * as NodeChildProcess from "node:child_process";
@@ -17,9 +17,29 @@ const publicationEntitlements = NodePath.resolve(
   import.meta.dirname,
   "../native/file-exchange/entitlements.mac.plist",
 );
+const updateHelperEntitlements = NodePath.resolve(
+  import.meta.dirname,
+  "../native/mac-update-helper/entitlements.mac.plist",
+);
 
 function publicationPath(app: string): string {
   return NodePath.resolve(app, "Contents/Resources/file-exchange/scient-file-publication");
+}
+
+function updateHelperPath(app: string): string {
+  return NodePath.resolve(app, "Contents/Resources/update-helper/scient-update-helper");
+}
+
+export function verifySignedMacUpdateHelper(app: string): void {
+  const helper = updateHelperPath(app);
+  if (!NodeFS.existsSync(helper)) return;
+  const result = NodeChildProcess.spawnSync("codesign", ["--verify", "--strict", helper], {
+    encoding: "utf8",
+    timeout: 10_000,
+  });
+  if (result.status !== 0 || signingTeam(helper) !== signingTeam(app)) {
+    throw new Error("macOS update helper signature does not match the app.");
+  }
 }
 
 export function verifySignedFilePublication(app: string): void {
@@ -175,6 +195,34 @@ export function verifySignedConversationPreview(app: string): void {
   verifyPreviewEntitlements(extension, extensionTeam, childId);
 }
 
+const DATA_DIRECTORIES = [
+  "/Contents/Resources/server-compile-cache/",
+  "/Contents/Resources/app.asar.unpacked/apps/server/dist/client/assets/",
+];
+
+// Thin and universal Mach-O magic numbers in either byte order.
+const MACH_O_MAGICS = new Set([
+  0xfeedface, 0xcefaedfe, 0xfeedfacf, 0xcffaedfe, 0xcafebabe, 0xbebafeca, 0xcafebabf, 0xbfbafeca,
+]);
+
+function isMachO(file: string): boolean {
+  const descriptor = NodeFS.openSync(file, "r");
+  try {
+    const magic = Buffer.alloc(4);
+    return (
+      NodeFS.readSync(descriptor, magic, 0, 4, 0) === 4 && MACH_O_MAGICS.has(magic.readUInt32BE())
+    );
+  } finally {
+    NodeFS.closeSync(descriptor);
+  }
+}
+
+// osx-sign gives every binary-looking file its own timestamped signature. The app's signature
+// already seals its resources, so hundreds of data files only cost about 35s per build.
+function isSealedDataFile(file: string): boolean {
+  return DATA_DIRECTORIES.some((directory) => file.includes(directory)) && !isMachO(file);
+}
+
 export default async function sign(options: SignOptions): Promise<void> {
   const helper = publicationPath(options.app);
   if (NodeFS.existsSync(helper)) {
@@ -201,10 +249,39 @@ export default async function sign(options: SignOptions): Promise<void> {
       }) + "\n",
     );
   }
+  const updateHelper = updateHelperPath(options.app);
+  const hasUpdateHelper = NodeFS.existsSync(updateHelper);
+  if (hasUpdateHelper) {
+    if (!options.identity)
+      throw new Error("Signing the macOS update helper requires an explicit identity.");
+    NodeChildProcess.execFileSync("codesign", [
+      "--force",
+      "--sign",
+      options.identity,
+      "--options",
+      "runtime",
+      "--entitlements",
+      updateHelperEntitlements,
+      ...(options.identity === "-" ? [] : ["--timestamp"]),
+      ...(options.keychain ? ["--keychain", options.keychain] : []),
+      updateHelper,
+    ]);
+    const receipt = NodePath.join(NodePath.dirname(updateHelper), "helper-artifact.json");
+    if (NodeFS.existsSync(receipt)) {
+      NodeFS.writeFileSync(
+        receipt,
+        JSON.stringify({
+          ...JSON.parse(NodeFS.readFileSync(receipt, "utf8")),
+          sha256: publicationDigest(NodeFS.readFileSync(updateHelper)),
+        }) + "\n",
+      );
+    }
+  }
   const configured = conversationPreviewSignOptions(options);
   if (!NodeFS.existsSync(helper) && process.env.SCIENT_FILE_PUBLICATION_EXPECTED === "1")
     throw new Error("Missing required file publication helper in packaged app.");
-  const priorIgnore = configured.ignore;
+  const { ignore } = configured;
+  const publicationHelper = NodeFS.existsSync(helper);
   await signApplication({
     ...configured,
     optionsForFile: (file, context) =>
@@ -217,18 +294,14 @@ export default async function sign(options: SignOptions): Promise<void> {
             ),
           }
         : (configured.optionsForFile?.(file, context) ?? {}),
-    // Seal the final receipt without signing the helper a second time.
-    ...(NodeFS.existsSync(helper)
-      ? {
-          ignore: (file: string) =>
-            NodePath.resolve(file) === helper ||
-            (typeof priorIgnore === "function"
-              ? priorIgnore(file)
-              : ((typeof priorIgnore === "string" ? [priorIgnore] : priorIgnore)?.some((pattern) =>
-                  new RegExp(pattern).test(file),
-                ) ?? false)),
-        }
-      : {}),
+    // Seal the final receipt without signing the helpers a second time.
+    ignore: (file) =>
+      (publicationHelper && NodePath.resolve(file) === helper) ||
+      (hasUpdateHelper && NodePath.resolve(file) === updateHelper) ||
+      isSealedDataFile(file) ||
+      (typeof ignore === "function"
+        ? ignore(file)
+        : [ignore ?? []].flat().some((pattern) => file.match(pattern) !== null)),
     batchCodesignCalls: true,
   });
   const appId = SCIENT_DESKTOP_IDENTITY.appId;
@@ -256,4 +329,5 @@ export default async function sign(options: SignOptions): Promise<void> {
     throw new Error("Scient Credentials signature does not match the app.");
   verifySignedConversationPreview(options.app);
   verifySignedFilePublication(options.app);
+  verifySignedMacUpdateHelper(options.app);
 }

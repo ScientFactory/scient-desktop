@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  latexmkErrorSummary,
+  latexErrorClass,
   parseLatexLog,
   summarizeLatexFailure,
   transcriptFailureDiagnostic,
@@ -30,11 +30,6 @@ const REFUSED_RERUN_TRANSCRIPT = [
 ].join("\n");
 
 describe("parseLatexLog", () => {
-  it("preserves warning severity when a package location has no message", () => {
-    expect(parseLatexLog("warning: algorithm.sty:11:\n")).toEqual([
-      { severity: "warning", file: "algorithm.sty", line: 11, message: "TeX warning" },
-    ]);
-  });
   it("does not attach the next diagnostic or engine note to a file-line warning", () => {
     expect(
       parseLatexLog(
@@ -232,27 +227,6 @@ describe("parseLatexLog", () => {
       "main.tex:4: LaTeX Error: File `comment.sty' not found.",
     );
   });
-
-  it("keeps a long message whole now that builds raise max_print_line", () => {
-    // TeX wraps at 79 columns unless `max_print_line` says otherwise, which
-    // used to split one error across lines; the service sets it, so the
-    // transcript arrives unwrapped and the message survives in one piece.
-    const message = `Undefined control sequence \\${"verylongmacroname".repeat(4)} in the preamble.`;
-    const diagnostics = parseLatexLog(`./main.tex:12: ${message}\n\n`);
-
-    expect(diagnostics).toHaveLength(1);
-    expect(diagnostics[0]?.message).toBe(message);
-    expect((diagnostics[0]?.message ?? "").length).toBeGreaterThan(79);
-  });
-});
-
-describe("latexmkErrorSummary", () => {
-  it("reads the driver's own verdict, which is all a refused rerun prints", () => {
-    expect(latexmkErrorSummary(REFUSED_RERUN_TRANSCRIPT)).toBe(
-      "pdflatex: gave an error in previous invocation of latexmk.",
-    );
-    expect(latexmkErrorSummary("This is pdfTeX\nOutput written on main.pdf (3 pages).")).toBeNull();
-  });
 });
 
 describe("transcriptFailureDiagnostic", () => {
@@ -320,17 +294,29 @@ describe("summarizeLatexFailure", () => {
 
     expect(summary).toBe("LaTeX Error: File `comment.sty' not found.");
   });
+});
 
-  it("still reports the fatal verdict when it is the only thing the run said", () => {
-    expect(
-      summarizeLatexFailure([
-        {
-          severity: "error",
-          file: null,
-          line: null,
-          message: "==> Fatal error occurred, no output PDF file produced!",
-        },
-      ]),
-    ).toBe("==> Fatal error occurred, no output PDF file produced!");
+describe("latexErrorClass", () => {
+  const error = (message: string) => ({ severity: "error" as const, file: null, line: 3, message });
+  it("names what TeX stopped on from its own wording", () => {
+    expect(latexErrorClass(parseLatexLog("! Undefined control sequence.\nl.120 \\badcmd\n"))).toBe(
+      "undefined_control_sequence",
+    );
+    expect(latexErrorClass([error("LaTeX Error: File `private-lab.sty' not found.")])).toBe(
+      "missing_package",
+    );
+    expect(latexErrorClass([error("LaTeX Error: File `figures/private.pdf' not found.")])).toBe(
+      "missing_file",
+    );
+    expect(latexErrorClass([error("Missing $ inserted.")])).toBe("missing_dollar");
+    expect(latexErrorClass([error("LaTeX Error: Environment privatebox undefined.")])).toBe(
+      "undefined_environment",
+    );
+    expect(latexErrorClass([error("Package inputenc Error: Unicode character é")])).toBe(
+      "unicode_character",
+    );
+    expect(latexErrorClass([error("Package natbib Error: something private")])).toBe(
+      "package_error",
+    );
   });
 });

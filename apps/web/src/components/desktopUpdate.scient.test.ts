@@ -1,14 +1,12 @@
 import { resolveProviderAppUpdateAction } from "~/scient/desktopUpdate/providerAppUpdate.logic";
-import type { DesktopUpdateState } from "@t3tools/contracts";
+import type { DesktopUpdateState } from "@t3tools/contracts/ipc";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   getDesktopUpdateActionError,
-  getDesktopUpdateBackgroundTooltip,
   getDesktopUpdateDownloadedVersion,
   getDesktopUpdateReleaseHistoryUrl,
   getDesktopUpdateReleaseUrl,
-  isBackgroundDesktopUpdate,
   canCheckForUpdate,
   getDesktopUpdateButtonTooltip,
   isDesktopUpdateButtonDisabled,
@@ -36,54 +34,7 @@ const downloaded: DesktopUpdateState = {
   canRetry: true,
 };
 
-describe("Scient update labels", () => {
-  it("keeps the desktop's own download behind the idle control", () => {
-    const available: DesktopUpdateState = {
-      ...downloaded,
-      status: "available",
-      downloadedVersion: null,
-      downloadPercent: null,
-      canRetry: false,
-      availableVersion: "1.1.0",
-    };
-    const downloading: DesktopUpdateState = {
-      ...available,
-      status: "downloading",
-      downloadPercent: 42.7,
-    };
-    expect(isBackgroundDesktopUpdate(available, false)).toBe(true);
-    expect(isBackgroundDesktopUpdate(downloading, false)).toBe(true);
-    expect(getDesktopUpdateBackgroundTooltip(downloading)).toBe(
-      "Downloading update 1.1.0 in the background (42%)",
-    );
-    // A failed download offers Retry, and a download the user started shows its progress.
-    expect(isBackgroundDesktopUpdate({ ...available, errorContext: "download" }, false)).toBe(
-      false,
-    );
-    expect(isBackgroundDesktopUpdate(downloading, true)).toBe(false);
-    // Ready and idle states are never background work.
-    expect(
-      isBackgroundDesktopUpdate(
-        { ...available, status: "downloaded", downloadedVersion: "1.1.0" },
-        false,
-      ),
-    ).toBe(false);
-    expect(isBackgroundDesktopUpdate({ ...available, status: "idle" }, false)).toBe(false);
-  });
-});
-
 describe("Scient release links", () => {
-  it("falls back to Scient for an invalid configured repository", () => {
-    for (const repository of ["../repo", "owner#notes/repo"]) {
-      expect(getDesktopUpdateReleaseHistoryUrl(repository)).toBe(
-        "https://github.com/ScientFactory/scient-desktop/releases",
-      );
-      expect(getDesktopUpdateReleaseUrl("1.2.3", repository)).toBe(
-        "https://github.com/ScientFactory/scient-desktop/releases/tag/v1.2.3",
-      );
-    }
-  });
-
   it("links Beta release notes and history to the isolated repository", () => {
     expect(getDesktopUpdateReleaseUrl("0.6.23-beta.20261010.1")).toBe(
       "https://github.com/ScientFactory/scient-desktop-beta/releases/tag/v0.6.23-beta.20261010.1",

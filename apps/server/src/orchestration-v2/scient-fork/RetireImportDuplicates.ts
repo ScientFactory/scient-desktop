@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- cumulative identity receipt for retired import rows.
+// oxlint-disable effecttsgo/node-builtin-import -- cumulative identity receipt for retired import rows.
 import * as NodeCrypto from "node:crypto";
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";

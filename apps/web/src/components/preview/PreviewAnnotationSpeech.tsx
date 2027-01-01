@@ -2,11 +2,12 @@ import { useAtomValue } from "@effect/atom-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type {
   DesktopPreviewAnnotationVoiceConfig,
   DesktopPreviewAnnotationVoiceEvent,
-  ScopedThreadRef,
-} from "@t3tools/contracts";
+  DesktopPreviewAnnotationVoiceState,
+} from "@t3tools/contracts/ipc";
 import { useNavigate } from "@tanstack/react-router";
 import { useGT, useMessages } from "gt-react";
 import { useEffect, useRef } from "react";
@@ -21,6 +22,12 @@ import { useEnvironmentSpeechInput } from "~/speech/useEnvironmentSpeechInput";
 import { useProject } from "~/state/entities";
 import { environmentThreadShells } from "~/state/threads";
 import { previewBridge } from "./previewBridge";
+// SCIENT-FORK:START — the desktop app dictates with Scient's own engines.
+import { isElectron } from "~/env";
+import { useAnnotationDictation } from "~/scient/voice/useAnnotationDictation";
+
+const useAnnotationSpeech = isElectron ? useAnnotationDictation : useEnvironmentSpeechInput;
+// SCIENT-FORK:END
 
 /**
  * The annotation editor lives inside the preview guest, which only forwards trusted gestures
@@ -61,7 +68,8 @@ export function PreviewAnnotationSpeech({
       window.removeEventListener("focusin", onFocus);
     };
   }, []);
-  const speech = useEnvironmentSpeechInput({
+  const speech = useAnnotationSpeech({
+    // SCIENT-FORK
     environmentId: threadRef.environmentId,
     projectId,
     projectName: project?.title,
@@ -72,6 +80,8 @@ export function PreviewAnnotationSpeech({
       text: draft.current.text,
       selection: { start: draft.current.cursor, end: draft.current.selectionEnd },
     }),
+    // SCIENT-FORK: only the guest knows what was typed while this update was in flight.
+    appendTranscript: (append: string) => void publish(current.current.voiceState, { append }),
     commitDraft: (next, selection) => {
       draft.current = { text: next, cursor: selection.start, selectionEnd: selection.end };
       void publish(current.current.voiceState, { text: next, cursor: selection.start });
@@ -88,7 +98,6 @@ export function PreviewAnnotationSpeech({
     speech,
     disabled: false,
     terminalOpen: false,
-    modelPickerOpen: false,
     previewFocus: true,
     ownsFocus: () => guestFocused.current,
     subscribeKeys,
@@ -113,7 +122,7 @@ export function PreviewAnnotationSpeech({
     current.current = { speech, voiceState };
   });
   const publish = useStableCallback(
-    async (voice: typeof voiceState, nextDraft: { text: string; cursor: number } | null) => {
+    async (voice: typeof voiceState, nextDraft: DesktopPreviewAnnotationVoiceState["draft"]) => {
       try {
         await previewBridge?.annotationVoice.update({ ...voice, draft: nextDraft });
       } catch (error) {
@@ -160,6 +169,12 @@ export function PreviewAnnotationSpeech({
               value.cancel();
               break;
             case "settings":
+              // SCIENT-FORK:START — a failed recording waits for a retry after the fix.
+              if ("settingsPath" in value) {
+                void navigate({ to: value.settingsPath });
+                break;
+              }
+              // SCIENT-FORK:END
               value.cancel();
               void navigate({ to: "/settings/transcription" });
               break;
@@ -181,6 +196,8 @@ export function PreviewAnnotationSpeech({
       ),
     [tabId, config.sessionId, publish, navigate],
   );
+  // SCIENT-FORK — Scient's models are chosen in the composer and Settings.
+  if (speech.setup === null) return null;
   return (
     <VoiceInputSetup
       environmentId={speech.transcriptionEnvironmentId}

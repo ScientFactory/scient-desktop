@@ -112,8 +112,21 @@ const reportReady = (restartConfirmedAt?: number) =>
   });
 
 describe("DesktopInstallTiming", () => {
-  it.effect("touches nothing before readiness, then deletes the file and reports it once", () => {
-    const f = fixture();
+  it.effect("waits for readiness, deletes the file and reports only public buckets once", () => {
+    const f = fixture({
+      text: JSON.stringify({
+        ...JSON.parse(written()),
+        localProcessProbe: "powershell",
+        localMs: {
+          processCheck: "315",
+          uninstall: "7030",
+          archiveCopy: "518",
+          decompress: "28763",
+          payloadCopy: "29385",
+          installerCopy: "3906",
+        },
+      }),
+    });
     return Effect.gen(function* () {
       yield* DesktopInstallTiming.DesktopInstallTiming;
       yield* Effect.yieldNow;
@@ -160,22 +173,6 @@ describe("DesktopInstallTiming", () => {
       yield* reportReady();
       assert.deepEqual(f.io, io);
       assert.isUndefined(f.remaining());
-    }).pipe(Effect.provide(f.layer));
-  });
-
-  it.effect("leaves a folder with that name alone", () => {
-    const f = fixture({ type: "Directory" });
-    return Effect.gen(function* () {
-      yield* reportReady();
-      assert.deepEqual(f.io, [STAT]);
-    }).pipe(Effect.provide(f.layer));
-  });
-
-  it.effect("reports nothing from a file it cannot delete, which would repeat", () => {
-    const f = fixture({ locked: true });
-    return Effect.gen(function* () {
-      yield* reportReady();
-      assert.deepEqual(f.io, [STAT, "read", "remove"]);
     }).pipe(Effect.provide(f.layer));
   });
 

@@ -1,18 +1,17 @@
 import * as AllocatorCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { ChatAttachmentId } from "@t3tools/contracts/chatAttachment";
 import {
-  ChatAttachmentId,
   CommandId,
   EventId,
   MessageId,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ThreadId,
   TurnItemId,
   type RunId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Deferred from "effect/Deferred";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -596,7 +595,8 @@ it.live.each(
         if (Option.isNone(held)) return assert.fail("Queued failure did not settle truthfully");
         const heldRun = held.value.runs.find((run) => run.id === queued.id);
         assert.ok(heldRun);
-        assert.equal(heldRun.queuePosition, queued.queuePosition);
+        // Send now moved this run to the front. A failed start keeps that position.
+        assert.equal(heldRun.queuePosition, 1);
         assert.equal(
           held.value.attempts.find((entry) => entry.id === queued.activeAttemptId)?.status,
           "failed",

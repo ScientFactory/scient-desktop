@@ -1,11 +1,8 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import {
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ProviderInstallState,
-} from "@t3tools/contracts";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ProviderInstallState } from "@t3tools/contracts/providerSetup";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
@@ -65,6 +62,11 @@ function instance(kind = driver, id = instanceId): ProviderInstance {
 const makeHarness = Effect.fn("providerInstallation.test.makeHarness")(function* (
   input: {
     instance?: ProviderInstance;
+    // SCIENT-FORK:START
+    finishedVendor?: "claudeAgent" | "codex";
+    otherInstances?: ReadonlyArray<ProviderInstance>;
+    observeRuntime?: (version: string | null) => void;
+    // SCIENT-FORK:END
     settings?: Parameters<typeof ServerSettings.layerTest>[0];
     /** The states an install passes through, whoever started it. */
     installStates?: ReadonlyArray<ProviderInstallState>;
@@ -102,7 +104,7 @@ const makeHarness = Effect.fn("providerInstallation.test.makeHarness")(function*
         return ProviderInstanceRegistry.ProviderInstanceRegistry.of({
           getInstance: (id) =>
             Effect.succeed(id === configured.instanceId ? configured : undefined),
-          listInstances: Effect.succeed([configured]),
+          listInstances: Effect.succeed([configured, ...(input.otherInstances ?? [])]),
           listUnavailable: Effect.succeed([]),
           streamChanges: Stream.fromPubSub(changes),
           subscribeChanges: PubSub.subscribe(changes),
@@ -115,6 +117,32 @@ const makeHarness = Effect.fn("providerInstallation.test.makeHarness")(function*
         const registry = yield* ProviderRegistry.ProviderRegistry;
         return ProviderRegistry.ProviderRegistry.of({
           ...registry,
+          // SCIENT-FORK:START
+          getProviderManagedRuntimeActionsForInstance: () =>
+            Effect.succeed({
+              refreshConfiguredRuntime: Effect.sync(() => {
+                calls.push("probe");
+              }),
+              getSummary: Effect.succeed({
+                source: "scient_managed" as const,
+                supportTier: "fully_assisted" as const,
+                target: "darwin-arm64",
+                actions: [],
+                managedVersion: "1.6.5",
+                previousManagedVersion: null,
+                operation: null,
+                message: "Managed by Scient.",
+              }),
+              plan: () => Effect.die("unexpected plan"),
+              run: () => Effect.die("unexpected install"),
+            }),
+          setProviderManagedRuntimeSummary: ({ runtime }) =>
+            Effect.sync(() => {
+              if (input.finishedVendor) calls.push("publish");
+              input.observeRuntime?.(runtime?.managedVersion ?? null);
+              return [];
+            }),
+          // SCIENT-FORK:END
           refreshInstance: () =>
             Effect.sync(() => {
               calls.push("refresh");
@@ -152,7 +180,12 @@ const makeHarness = Effect.fn("providerInstallation.test.makeHarness")(function*
             phase: input.vendorPhase ?? "idle",
           }),
         changes: (vendorDriver) =>
-          Stream.succeed({ ...state, driver: ProviderDriverKind.make(vendorDriver) }),
+          vendorDriver === input.finishedVendor
+            ? Stream.succeed({
+                ...installed("vendor", "succeeded"),
+                driver: ProviderDriverKind.make(vendorDriver),
+              }).pipe(Stream.ensuring(Deferred.succeed(observed, undefined)))
+            : Stream.succeed({ ...state, driver: ProviderDriverKind.make(vendorDriver) }),
       }),
     ),
     Layer.effect(
@@ -205,9 +238,11 @@ const makeHarness = Effect.fn("providerInstallation.test.makeHarness")(function*
                 : null,
             ),
           // Ends after its last state is handled, so `observed` marks the end of the service's watch.
-          changes: Stream.fromIterable(input.installStates ?? [state]).pipe(
-            Stream.ensuring(Deferred.succeed(observed, undefined)),
-          ),
+          changes: input.finishedVendor
+            ? Stream.empty
+            : Stream.fromIterable(input.installStates ?? [state]).pipe(
+                Stream.ensuring(Deferred.succeed(observed, undefined)),
+              ),
           remove: (paths) =>
             Effect.sync(() => {
               protectedPaths = paths ?? [];
@@ -238,6 +273,48 @@ const installed = (operationId: string, phase: ProviderInstallState["phase"]) =>
 });
 
 describe("provider installation routing", () => {
+  // SCIENT-FORK:START — uses this file's private router harness.
+  it.effect.each(["claudeAgent", "codex"] as const)(
+    "rechecks %s before publishing a vendor installation",
+    (kind) =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness({
+          instance: Object.assign(
+            instance(ProviderDriverKind.make(kind), ProviderInstanceId.make(kind)),
+            { enabled: true },
+          ),
+          finishedVendor: kind,
+        });
+        yield* Deferred.await(harness.observed);
+        assert.deepStrictEqual(harness.calls, ["probe", "publish", "refresh"]);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+  it.effect(
+    "publishes the new runtime before rechecking the account, once per successful install",
+    () =>
+      Effect.gen(function* () {
+        const events: (string | null)[] = [];
+        const harness = yield* makeHarness({
+          installStates: [
+            installed("a", "cancelled"),
+            installed("b", "succeeded"),
+            installed("b", "succeeded"),
+          ],
+          observeRuntime: (version) => events.push(version),
+          otherInstances: [instance(driver, ProviderInstanceId.make("another-account"))],
+          instance: Object.assign(instance(), {
+            enabled: true,
+            refreshModels: () =>
+              Effect.sync(() => {
+                events.push("account");
+              }),
+          }),
+        });
+        yield* Deferred.await(harness.observed);
+        assert.deepStrictEqual(events, ["1.6.5", "1.6.5", "account"]);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+  // SCIENT-FORK:END
   it.effect.each([
     { phase: "succeeded", checkFails: false, expectedChecks: 1 },
     { phase: "succeeded", checkFails: true, expectedChecks: 1 },

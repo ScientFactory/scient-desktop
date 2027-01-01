@@ -1,19 +1,18 @@
 import { useStableCallback } from "~/hooks/useStableCallback";
+import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
-import type {
-  EnvironmentFileLinkResolution,
-  EnvironmentId,
-  ScopedThreadRef,
-} from "@t3tools/contracts";
+import type { EnvironmentFileLinkResolution } from "@t3tools/contracts/fileOpening";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 
 import {
   BrowserPreviewUnavailableError,
   type OpenPreviewMutation,
 } from "~/browser/openFileInPreview";
 import { workspaceFileHostPath } from "~/components/files/filePath";
-import { rightPanelHostRef, useRightPanelStore } from "~/rightPanelStore";
+import { rightPanelHostRef, startPanelOpen, useRightPanelStore } from "~/rightPanelStore";
 import type { usePreparedConnection } from "~/state/session";
 import { isAbsolutePath, resolveWorkspaceFilePath } from "@t3tools/shared/path";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
@@ -115,10 +114,17 @@ export function useChatFileLinkOpening(input: {
     path: string,
     isCurrent?: () => boolean,
   ) => OpenInPreviewResult;
+  /** Shows a file where the surface opens its links: the side panel, or a dialog over the chat. */
+  readonly openFileLink: (
+    threadRef: ScopedThreadRef,
+    relativePath: string,
+    line: number | undefined,
+  ) => void;
 }) {
   const {
     threadRef,
     cwd,
+    openFileLink,
     readPanelRoot,
     environmentId,
     changedFiles,
@@ -160,44 +166,49 @@ export function useChatFileLinkOpening(input: {
     panelPath: string,
     line: number | undefined,
     authoredHomeRelative: boolean,
+    isDirectory: boolean,
     findWorkspaceMatch?: () => Promise<string | null>,
   ) => {
     if (!threadRef) return;
     const isCurrentClick = claimFileLinkClick(threadRef);
+    const openPanel = startPanelOpen();
     void (async () => {
       const deadline = Date.now() + FILE_LINK_RESOLVE_WAIT_MS;
       const match = findWorkspaceMatch
         ? await settleWithin(findWorkspaceMatch(), FILE_LINK_RESOLVE_WAIT_MS, null)
         : null;
       if (!isCurrentClick()) return;
-      const target = match ?? panelPath;
+      const target = match === null ? panelPath : projectPanelPath(match);
       const { plan, location } = await planFileLinkOpen(
         authoredHomeRelative ? target : workspaceLocatorAskPath(target, cwd),
         authoredHomeRelative ? clientPlacedLinkPath(target, cwd) : target,
         Math.max(0, deadline - Date.now()),
       );
       if (!isCurrentClick()) return;
-      const openPath = plan.kind === "resolved" ? plan.path : location;
+      const openPath = plan.kind === "resolved" ? projectPanelPath(plan.path) : location;
       // Markdown rendered in another checkout (a pull request body) names paths in that checkout.
       const panelRoot = readPanelRoot();
-      useRightPanelStore
-        .getState()
-        .openFile(
-          threadRef,
-          cwd && panelRoot !== undefined && cwd !== panelRoot
-            ? resolveWorkspaceFilePath(openPath, cwd)
-            : openPath,
-          line,
-        );
+      const shownPath =
+        cwd && panelRoot !== undefined && cwd !== panelRoot
+          ? resolveWorkspaceFilePath(openPath, cwd)
+          : openPath;
+      openPanel(() => {
+        if (isDirectory) useRightPanelStore.getState().openFile(threadRef, shownPath);
+        else openFileLink(threadRef, shownPath, line);
+      });
     })();
   };
   const openFileInPanel = (
     panelPath: string,
     line: number | undefined,
+    isDirectory: boolean,
     findWorkspaceMatch?: () => Promise<string | null>,
-  ) => openLinkInPanel(panelPath, line, false, findWorkspaceMatch);
-  const openHomeRelativeLinkInPanel = (panelPath: string, line: number | undefined) =>
-    openLinkInPanel(panelPath, line, true);
+  ) => openLinkInPanel(panelPath, line, false, isDirectory, findWorkspaceMatch);
+  const openHomeRelativeLinkInPanel = (
+    panelPath: string,
+    line: number | undefined,
+    isDirectory: boolean,
+  ) => openLinkInPanel(panelPath, line, true, isDirectory);
   // Outside media opens in the media viewer when its file exists. A missing
   // one gets the same treatment as any other link, in the file panel. A link
   // the environment takes as written opens the host file it names, which can
@@ -213,6 +224,7 @@ export function useChatFileLinkOpening(input: {
       return;
     }
     const isCurrentClick = claimFileLinkClick(threadRef);
+    const openPanel = startPanelOpen();
     void (async () => {
       const { plan, location } = await planFileLinkOpen(homeRelativePath ?? filePath, filePath);
       if (!isCurrentClick()) return;
@@ -222,12 +234,11 @@ export function useChatFileLinkOpening(input: {
         // other workspace media, otherwise in the media viewer.
         if (location === filePath) openMarkdownMedia(mediaPath, resolveHostFilePath);
         else if (isAbsolutePath(location)) openMarkdownMedia(location, async () => location);
-        else useRightPanelStore.getState().openFile(threadRef, location);
+        else openPanel(() => useRightPanelStore.getState().openFile(threadRef, location));
         return;
       }
-      useRightPanelStore
-        .getState()
-        .openFile(threadRef, plan.kind === "resolved" ? plan.path : location);
+      const shownPath = plan.kind === "resolved" ? projectPanelPath(plan.path) : location;
+      openPanel(() => useRightPanelStore.getState().openFile(threadRef, shownPath));
     })();
   };
   // An HTML link opens in the integrated browser: the page the link names, or
@@ -241,11 +252,12 @@ export function useChatFileLinkOpening(input: {
     const superseded = AsyncResult.success<void, never>(undefined);
     if (!threadRef) return openEnvironmentHtmlInPreview(filePath);
     const isCurrentClick = claimFileLinkClick(threadRef);
+    const openPanel = startPanelOpen();
     const clientPath = workspaceRelativePath ?? filePath;
     const { plan, location } = await planFileLinkOpen(homeRelativePath ?? filePath, clientPath);
     if (!isCurrentClick()) return superseded;
     if (plan.kind === "missing") {
-      useRightPanelStore.getState().openFile(threadRef, location);
+      openPanel(() => useRightPanelStore.getState().openFile(threadRef, location));
       return superseded;
     }
     try {

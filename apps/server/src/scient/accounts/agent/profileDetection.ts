@@ -10,8 +10,13 @@ export const ProfileDetection = Schema.Struct({
   signOutLink: Schema.optional(Schema.Boolean),
   signInLink: Schema.optional(Schema.Boolean),
   limited: Schema.optional(Schema.Boolean),
-  /** Who the page says is signed in, from a site's own tag (GitHub, Overleaf). */
+  /** Who the page says is signed in: a site's own tag (GitHub, Overleaf) or Google's account button. */
   identity: Schema.optional(Schema.String),
+  /**
+   * The HTTP status of the document's load. A page refusing access (Google's "Access required"
+   * among them) answers 403 in every language its text may be in.
+   */
+  status: Schema.optional(Schema.Int),
 });
 export type ProfileDetection = typeof ProfileDetection.Type;
 
@@ -22,9 +27,13 @@ export const profileDetectionScript = String.raw`(() => {
   };
   const { signInLink, signOutLink } = (${sessionControlsSource})(visible);
   const passwords = Array.from(document.querySelectorAll('input[type="password"]')).filter(visible);
-  const identity = document.querySelector('meta[name="user-login"],meta[name="ol-usersEmail"]')?.getAttribute("content")?.trim().slice(0, 256);
+  // Google's bar links its account button to the account's sign-out choices, labelled with its address in any language.
+  const googleAccount = document.querySelector('a[href*="accounts.google.com/SignOutOptions"][aria-label]')?.getAttribute("aria-label")?.match(/[^\s()<>@]+@[^\s()<>@]+\.[^\s()<>@]+/)?.[0];
+  const identity = (document.querySelector('meta[name="user-login"],meta[name="ol-usersEmail"]')?.getAttribute("content") ?? googleAccount)?.trim().slice(0, 256);
+  const status = performance.getEntriesByType("navigation")[0]?.responseStatus;
   return {
     ...(identity ? { identity } : {}),
+    ...(Number.isInteger(status) && status > 0 ? { status } : {}),
     limited: new RegExp(${JSON.stringify(SITE_LIMITED_TEXT)}, "i").test(document.body?.innerText ?? ""),
     signInLink, signOutLink,
     finalUrl: location.href,

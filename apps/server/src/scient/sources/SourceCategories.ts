@@ -1,4 +1,4 @@
-// @effect-diagnostics globalDate:off -- Stored categories carry an interoperable ISO lookup time.
+// oxlint-disable effecttsgo/global-date -- Stored categories carry an interoperable ISO lookup time.
 import {
   canonicalConnectorIdentifier,
   isStudyDesignHeading,
@@ -510,8 +510,12 @@ const categorizationPass = makeCoalescingPass();
 let lookupsEnabled = false;
 let readKeys = (): Promise<ResearchKeys> => Promise.resolve({});
 
-export function enableSourceCategoryLookups(): void {
+/** Returns what turns the lookups off again, for tests: they share one process. */
+export function enableSourceCategoryLookups(): () => void {
   lookupsEnabled = true;
+  return () => {
+    lookupsEnabled = false;
+  };
 }
 
 /** Where background passes read the user's research keys, again at each pass. */

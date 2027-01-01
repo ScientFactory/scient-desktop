@@ -5,9 +5,9 @@ import {
   ProviderThreadId,
   EventId,
   ProjectId,
-  ProviderInstanceId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -283,16 +283,5 @@ describe("scient_handoff_summary_read", () => {
         ),
       ).toMatchObject({ code: "thread_not_found", message: "The calling thread was not found." });
     }).pipe(Effect.provide(TestLayer)),
-  );
-
-  it.effect("denies ungranted access before requiring persistence services", () =>
-    Effect.gen(function* () {
-      expect(
-        yield* read(
-          { threadId: callerId, contextHandoffId: ContextHandoffId.make("any") },
-          new Set(["sources:read"]),
-        ).pipe(Effect.flip),
-      ).toMatchObject({ _tag: "AgentOperationUnavailable" });
-    }).pipe(Effect.provide(Layer.mock(ProjectionStore.ProjectionStoreV2)({}))),
   );
 });

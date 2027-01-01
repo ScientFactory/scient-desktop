@@ -1,6 +1,7 @@
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
-import { EnvironmentId, type CliPasswordStoreInput } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { CliPasswordStoreInput } from "@t3tools/contracts/scient/accounts";
 import { render } from "../../../test/render";
 import { CliPasswordStoreRow } from "./CliPasswordStores";
 

@@ -1,11 +1,11 @@
+import type { ClientSettings } from "@t3tools/contracts/settings";
 import {
-  type ClientSettings,
   DesktopPodcastNarrator,
   DESKTOP_PODCAST_NARRATOR_NAMES,
   type CloudDictationChoice,
-  type EnvironmentId,
   type PodcastLanguage,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/chatGptDictation";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { AddCloudEngine, useCloudRecordingChoices } from "./cloudDictation";
 import { Link } from "@tanstack/react-router";
 import { useGT } from "gt-react";
@@ -38,6 +38,7 @@ import {
   useClientSettings,
 } from "../../hooks/useSettings";
 import { TranscriptionSelect } from "./TranscriptionSelect";
+import { useVoiceLanguageLabels } from "./useVoiceLanguageLabels";
 import { Switch } from "~/components/ui/switch";
 import { usePhononProvider } from "../podcast/usePodcastVoices";
 import {
@@ -299,6 +300,7 @@ function PhononModelCard({
   onVoices: () => void;
 }) {
   const gt = useGT();
+  const { recommendationFor } = useVoiceLanguageLabels();
   const name = gt`Phonon 31M`;
   const agent = usePhononProvider(environmentId);
   const setup = usePodcastModelSetup("phonon", async () => {
@@ -326,7 +328,7 @@ function PhononModelCard({
           <span className="text-xs text-muted-foreground tabular-nums">{gt`About 65 MB`}</span>
           <Badge variant="info" size="sm">
             <StarIcon />
-            {gt`Recommended for English`}
+            {recommendationFor("en")}
           </Badge>
         </>
       }

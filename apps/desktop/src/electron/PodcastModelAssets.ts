@@ -1,7 +1,8 @@
-// @effect-diagnostics nodeBuiltinImport:off - Hash large files incrementally and check ctime, which Effect stat omits.
+import type * as Path from "effect/Path";
+import type * as FileSystem from "effect/FileSystem";
+// oxlint-disable effecttsgo/node-builtin-import -- Hash large files incrementally and check ctime, which Effect stat omits.
 import * as Effect from "effect/Effect";
-import type { FileSystem } from "effect/FileSystem";
-import type { Path } from "effect/Path";
+
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { app, net } from "electron";
@@ -9,9 +10,9 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import {
   DEFAULT_PHONON_PODCAST_VOICES,
-  PHONON_VOICE_CATALOGUE,
   DesktopPodcastNarrator,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/chatGptDictation";
+import { PHONON_VOICE_CATALOGUE } from "@t3tools/contracts/scient/phononVoiceCatalogue";
 import {
   podcastPythonAssets,
   podcastPythonModelFiles,
@@ -111,7 +112,7 @@ async function* downloadModelChunks(source: string, asset: string, bytes: number
   }
 }
 
-export function makePodcastModelAssetHandler(fileSystem: FileSystem, path: Path) {
+export function makePodcastModelAssetHandler(fileSystem: FileSystem.FileSystem, path: Path.Path) {
   const downloadByAsset = new Map<string, Promise<void>>();
   const bytesByAsset = new Map<string, number>();
   const installing = new Map<string, Promise<void>>();

@@ -9,6 +9,39 @@ a key. Search also finds apps and connected GitHub accounts. Browser profiles ar
 separately. Search stays on this device and skips secret values and notes. Open **Saved passwords**
 or **API keys** to see the matches. Clearing the search in either list shows all its entries.
 
+## Personal details
+
+On desktop, open **Settings → Accounts & secrets → Personal details**. Select **Add detail** and choose a type. Save an email, phone number, address or any other detail once. Give it a short label and an optional note describing when to use it.
+
+- Choose **By type** to see all your emails, phone numbers or IDs together, including those without a profile.
+- Choose **By profile** to see what belongs together. A phone number can belong to Personal and University. Inside University you can give one email the role Research and another Teaching. Choose **Unassigned** for details that stand alone.
+- Select a profile and choose **Add detail** to link an existing item or save a new one. To start a profile, add or edit a detail and choose **Add to profile**. You can also link a browser profile separately to help with website suggestions.
+- Editing a value updates every profile that uses it. Removing a role keeps the detail under the parent profile. Removing a profile leaves the original detail and its access settings intact. Deleting a detail removes it from all profiles.
+
+Choose **Custom text** for a sign-off or reference. Use **Private note**, **ID number** or **Signature image** for items that agents cannot look up. Scient stores a resized PNG for a signature. Choose **Show** to see it or save a copy. Keep passwords in Accounts and link the sign-in to the detail if useful.
+
+Details start private on this computer. Under **Agent access**, choose the projects whose agents can read an ordinary detail. They can read the value, label, profile names, roles, use note and links available to them. This includes scheduled tasks and subagents in those projects. Editing a shared note or adding a profile changes what these agents can see. A note helps an agent choose. Use access settings to enforce a restriction. Removing access stops future lookups. It cannot recall earlier answers or chat history.
+
+### Check connections and outstanding requests
+
+Open **Used by** in Accounts to see known connections on this computer. Search for a project or account to find linked details, task sign-ins, keys and browser preferences. Open the relevant item to make a change. A running program may need restarting. A file or another device may retain a copy.
+
+**Needs you** brings together pending requests, including Library sign-in. Where available, open a waiting task from the request. **Connections to review** lists repairs separately. A Google check applies to the addresses in that browser profile. A failed check cannot tell you whether the account is signed out.
+
+### Fill a form in the Scient browser
+
+1. In a regular profile on this computer, click an empty field on an HTTPS page or use Tab to reach it. The list opens near the field. Type normally or press Escape to dismiss it.
+2. Check the site and the reason beside the suggestion. For instance, a field labelled “Invoice email” can bring a detail marked “Billing” to the top. A generic email field may use the form heading, your linked sign-in or browser profile instead. If several choices fit, pick the one you want.
+3. Select a detail to fill this field. The site can read the answer immediately. Check the form before submitting it yourself.
+
+Select **Remember for this field and profile** to remember a manual choice for the site, browser profile, project, field and form section. It still takes a click. The option is hidden for indistinguishable repeated fields. It does not choose an agent's answer. If an older choice no longer matches, choose it again. You can clear a detail's choices with **Forget remembered fields**.
+
+For **ID number** or **Signature image**, review the destination, field and masked ID or marked thumbnail, then choose **Fill once** or **Attach once**. Cancel leaves the field alone. Each use needs approval. Tab to a visible signature upload that accepts PNG to avoid opening the system file chooser. This attaches an image. It cannot draw on a canvas or sign a PDF. Complete the form yourself after filling a detail that isn't shared with this project. Agent access to the tab stops until you close it.
+
+Use **Custom text** with the exact field label for a city, first name, postal code or another separate component. Scient won't guess how to split a full name or address. Suggestions are limited to supported fields in the main page. Incognito, recorded tabs, embedded frames, sign-in forms and fields with existing values may have no suggestions. If the page changes or rejects the value, check the field before trying again.
+
+You can ask an agent to use your shared details for a form and leave it open for review. The agent can suggest only details shared with this project. It should ask you when several fit. If you need an ID or a signature, select the field in the browser yourself to approve it.
+
 ## Keys and passwords
 
 For a value you need in a script, choose **+ → Add an account… → Secret**. Give it a name and enter
@@ -103,6 +136,22 @@ When you remove several copies together or change their access, Scient reports h
 succeeded if some failed. **Retry** tries only the failed copies. **Undo** restores only the
 copies that were removed. If a copy changed, review it before trying again.
 
+## Services
+
+**Services** shows everything Scient can use at one service in one place: each account there, and
+every way into it (a saved sign-in, a browser session, a key, a connector, Source Control's GitHub
+login), wherever it is kept. Search finds a service, an account or a website.
+
+Scient puts ways with the same username at one service together. That is a guess, for you to look at:
+it never signs in as someone on the strength of it. When it's wrong, a way's menu has **Same account
+as…** and **Not the same account**. Both move nothing, and the note they show has **Undo**. Once you
+have sorted an account, a sign-in you save later joins it only when you say so.
+
+**Turn off for agents**, beside an account with several ways in, turns off every way listed under it
+except Source Control's GitHub login, which keeps its own settings, and **Undo** puts each back as
+it was. Each way also keeps its own setting. A browser profile where you are signed in stays open to
+agents that may use the profile; the way says so.
+
 ## What agents may use
 
 Open a saved login to see agent access for its browser profiles. Turning off a saved password
@@ -133,7 +182,7 @@ Agents never see a hidden value: Scient types it, sends it or writes it to a pri
 | `scient_account_sign_in`         | Sign in through the browser, codes included.                    |
 | `scient_account_credentials`     | Write private credential files for readable accounts.           |
 | `scient_account_request`         | Make an HTTPS request with a hidden key.                        |
-| `scient_account_find_profile`    | Check which profiles can open a page, optionally by ID.         |
+| `scient_account_find_profile`    | Check which profile and Google account can open pages.          |
 | `scient_account_browser_session` | Give scripts a site's browser session.                          |
 | `scient_account_add`             | Ask you for a key, password or 2FA key, or to sign in.          |
 | `scient_account_check`           | Check an account without changing it.                           |
@@ -170,7 +219,7 @@ that browser until it's back on. A computer managed by your organisation may blo
 everything. On first start Scient fills Main once and opens new tabs in it; **Use for new tabs**
 changes it. Copies show **Copied** until seen
 working, and only fill a site Main has nothing for or was signed out of. **Sign out** in Main is
-remembered. Your university signs in in Main. Signing in through Google, your university or another
+remembered. Your university signs in in Main by default. Signing in through Google, your university or another
 sign-in service adds that site to the profile, with Undo.
 
 Only a profile agents may use in every project gives Main its sign-ins. Turn a profile **Off** or
@@ -194,6 +243,12 @@ the profile for new tabs. The profile menu says why. If an agent reaches a
 sign-in page, Scient can use a matching saved login. On a new Scient tab
 without a chosen account or profile, it can also try up to eight other
 Allowed profiles. When you choose a profile, the agent stays there.
+For supported Google pages, a link can specify the exact address to use.
+On a new tab with no profile selected, Scient can look for that address in
+other allowed Scient profiles. It checks which account the page shows again
+when it opens. A successful retry leaves your default profile alone. If only you
+can get past a sign-in or "Verify it's you", Scient shows the tab in the browser
+panel and the agent waits for you to finish there.
 
 To check a page in specific profiles, ask the agent to try them in order, for example
 “Check the journal in University, then Lab. Leave my other profiles alone.” The agent can
@@ -247,14 +302,14 @@ and change pages, and transfer files using your sign-ins. Private windows and
 discarded tabs stay separate. The relay trusts processes on this computer.
 
 You can watch or move the pointer without interrupting the agent in Chrome
-or Scient. Click or type to pause it on that tab. It waits five seconds
-after a click, or 15 seconds after your last edit if the cursor stays in
+or Scient. Click or type to pause it on that tab. It waits one second
+after a click, or three seconds after your last edit if the cursor stays in
 a text field. It waits while you compose text. Leave the tab to end the
 pause immediately.
 
-The agent then reads the page again and continues from your edits. You don't
-need to send a message or hand the page back, and **Take over** works the same
-way. Choose **Hand back** if you want the agent to continue right away. A page
+On an agent’s tab, **Take over** (on a phone, **Take control**) also ends automatically
+when you pause or leave. **Hand back** lets the agent continue right away. After a
+longer interaction or a page change, the agent looks again before acting. A page
 you opened yourself in Scient stays yours until you hand it over. Chrome tabs
 you used stay open, even if the agent opened them.
 
@@ -271,7 +326,8 @@ with the saved password, or you may need to sign in there once.
 
 You stay signed in across restarts and updates, on this computer and on remote ones. The server
 looks at one sign-in every ten minutes, each about once a day, in its own profile, and signs back in
-with the saved password and 2FA key when it finds you signed out. It runs with no window open,
+with the saved password and 2FA key when it finds you signed out. A university whose session has
+ended is moved ahead when Scient can sign in there by itself. It runs with no window open,
 never makes a burst of visits, never signs back in where you used **Sign out**, and stops at the
 first lockout, rate-limit or CAPTCHA page. A login saved in several profiles is paused in all of
 them when a sign-in in one fails, until that clears. It ticks "Remember me" beside saved sign-ins, so codes
@@ -302,9 +358,25 @@ A row that's signed out, or whose last sign-in didn't go through, shows **Sign i
 Scient won't sign it back in by itself; point at its status to see why, such as "Scient waits for
 a password that works" or when it tries again.
 
-A scheduled task an agent pins to a sign-in runs only as that sign-in, in its profile, on this
-computer. Before each run Scient checks the sign-in still works there, signing back in by itself
-when it can. For Google sessions it uses Google's report for that address. On other sites it
+A scheduled task can run as one account. Choose it under **Runs as** when you edit the task, or ask
+an agent to pin the task. **Any account** leaves the choice to the task.
+Choosing an account limits the whole run to one browser profile and one saved website login,
+even if the task visits several sites. Other sessions may already be open in that profile. Before each run Scient
+checks that the sign-in you chose still works in its profile on this computer, signing back in by
+itself when it can. When it doesn't work, the run uses another saved sign-in into the same account,
+if one is signed in and you allow agents to use it and its profile. That is the same username at the
+same site saved in another profile, or a sign-in you marked **Same account as…**, never a guess. A Google
+session kept without a password isn't switched to: only Google can say who it is. If you also keep another account with
+that username at the same site, such as one for each organization, only the sign-in you chose is used, until you say they are one account.
+**Only** one sign-in keeps the task to that one. A sign-in or profile set to **Ask me** isn't used,
+because nobody is there to answer: allow it for the task's project, or everywhere. If the sign-in check shows another person, the task stops.
+When a page names a different account at that site, Scient refuses the browser action.
+A page that hides its account can still be ambiguous. Use a separate profile for those sites.
+Scient also refuses a Source Control connector reporting a different username there. The run also can't use a connector you said is another account there, or one you sorted
+and then signed in again or gave another key: choose **Same account as…** for it once more. **Services** lists the tasks under
+the account they run as.
+
+For Google sessions it uses Google's report for that address. On other sites it
 checks which user the site shows. If the site doesn't show a username, Scient can recognize
 an unchanged session it started with the pinned username and password. Otherwise the task
 waits for you. An existing pin may need a fresh sign-in with the saved login in that profile.
@@ -327,6 +399,8 @@ it can.
 
 Saved sign-ins fill login forms as they appear, without replacing what you type, and submit by
 themselves only to sign you back in where they worked before. The toolbar chip picks another.
+Where a page already shows your username and asks only for the password, as Microsoft's often does,
+Scient fills the password saved for that username and leaves it for you to submit.
 Incognito never fills, and an agent's tab gets only the sign-ins that agent may use. After you
 submit a new or changed password, Scient offers to save it. On the web and the phone, a tab Scient's
 server runs has the same key: Scient signs you in there, and the password never reaches that device.
@@ -378,23 +452,31 @@ A CAPTCHA or passkey needs the desktop. A page that stays blank says **Page didn
 
 ### Verification codes
 
-Open **Verification codes** to see logins with an authenticator saved in Scient. Choose **Show**
-to see the current code and how long it lasts, or **Copy** to paste it yourself. The code hides
-when it expires or you leave the window. For HUJI, this shows the rotating digits only.
+Open **Verification codes** to see each current code and how long it lasts. The codes refresh
+automatically and stay visible when you switch windows. Choose **Copy** to paste a code yourself.
+For HUJI, only the rotating digits appear. Close the dialog when you're done.
 
 ### Codes from messages and mail
 
 Codes come from, in order: the saved 2FA key; **Codes from this Mac**, Messages and Mail on the
 computer Scient's server runs on; a code an agent reads from your own mail; and you. **Codes from
-messages and mail** shows the status on that computer. On that Mac, select **Open Full Disk Access**.
+messages and mail** shows each app’s status on that computer. **Not set up** means Scient couldn’t find a local
+message database. Open Messages or Mail on that Mac and check that the messages are there.
+**Couldn't check** means Scient couldn’t determine the status. You can still enter the code
+yourself. If you see **Access denied**, select **Open Full Disk Access** on that Mac.
 Drag Scient from the helper into the list. If Scient is already listed, turn on its switch.
 When you return, Scient checks access again. Restart only if
 prompted. On another computer, the dialog names the Mac where you need to allow access. It's on unless you turn it off. Texts reach
 the Mac through Text Message Forwarding on your iPhone.
 
-While you wait, the sign-in prompt tells you if a connected source timed out, was unavailable,
+While you wait, the sign-in prompt tells you if a source timed out, was unavailable,
 or found no matching code. If several codes arrive, choose the one for this sign-in. You can
 always enter the code yourself.
+
+If a text or email arrived just before Scient noticed the code field, it can still offer a
+matching code from the last minute on the first step. Check the sender and choose the code
+you just requested. A new code step clears the old offers. If messages are missing, check
+that they reached this Mac or the connected service and that its switch is on.
 
 Scient can also take codes from a mailbox you connected in **Settings → Extensions** and from
 WhatsApp linked in Scient, on any computer. Each has its own switch in **Codes from messages and mail**, off until
@@ -424,9 +506,11 @@ before (remembered across restarts), mailed to your login's address when it is m
 code from a sender, and one
 from a sender many services share, is one click. A text bound to another site, or a card
 payment's code, is never offered for a sign-in.
-Otherwise
-**Insert code** appears on the chat card, in the browser toolbar for that tab, in **Needs you** and
-on the phone: one click, and the server types it, so the code never reaches that device. A code
+Scient shows a suggestion such as **From Messages 314159** inside the code box when it fits.
+For a tight box or several codes, look below or above the box. If the suggestion would cover
+a button or link in both places, use the browser toolbar. Click the suggestion to insert the code.
+It disappears when you type. The site sees the digits only after insertion. **Insert code** is also in **Needs you** and on the phone, and while the
+box is out of view, in the browser toolbar and on the chat card; there the digits aren't shown. A code
 mailed to another of your addresses is never offered. Scient types at most one found code by
 itself for each code the site asks for; if the site refuses it, the next one waits for your click.
 If a code Scient typed can't be cleared from the page, the tab stays with you, out of agents'
@@ -434,15 +518,17 @@ reach, until you clear it or the tab closes. Scient never types a code while the
 any of your devices, phone included; agents never see a code Scient found.
 
 The same holds when you sign in by hand in any Scient tab, or autofill signs you in, on a site with
-one saved login: when the site asks for a sign-in code, **Insert code** shows in that tab's toolbar,
-in **Needs you** and on the phone, and a code Scient is sure of goes in by itself, unless you've
+one saved login: when the site asks for a sign-in code, the code shows in the box,
+and **Insert code** in **Needs you** and on the phone, and a code Scient is sure of goes in by itself, unless you've
 started typing in the box, the login keeps one session, you signed out of it on purpose or
 **Renew sign-ins automatically** is off; then it waits for your click. Scient types nothing else
-there and leaves the page where it is. While
-it waits for the code, agents can't see that tab. A checkout's ZIP, card security code, promo or
+there and leaves the page where it is. If the site rejects a message code, you can pick a new
+one in the same tab when it arrives. After the first message code, Scient waits for your click
+on any further code during that sign-in, even when the site shows a new box.
+While it waits for the code, agents can't see that tab. A checkout's ZIP, card security code, promo or
 gift card box is not a sign-in code, and Scient leaves it alone.
 When the login has a saved two-factor key and the page asks for an authenticator's code,
-**Insert authenticator code** shows there too; it types the key's current code into that box, and
+**Authenticator code** shows there too; it types the key's current code into that box, and
 never into one that says the code was texted or mailed. In your own tab, after Scient types any
 code there, the tab goes back to agents only once nothing on the page shows that code, in any form
 or frame; if the page still shows it, or Scient can't tell, the tab stays with you, out of agents'
@@ -536,16 +622,23 @@ passkey, a phone or a security key), cancel it and choose **Try another way** on
 Google then offers your password or another way it knows, such as a phone prompt. You don't need
 an authenticator app for this.
 
-A Google sign-in copied into Scient, from the window or from a browser import, is a copy: Google
-may stop accepting it, sooner where Google ties sign-ins to the browser that made them, which
-Chrome does on Windows. After the window copies a Google sign-in, Scient asks Google right away
-and says whether Google accepted it; after a browser import, the profile's row shows it at the
-next check. When it stops working, the profile's row says so and offers **Refresh from Chrome**
-or the window again. For Google you use all day, your own browser is the reliable place.
+A Google sign-in copied into Scient can stop working while Chrome is still signed in.
+Scient checks with Google at startup, when you return to the app, after a sign-in and
+when you check your accounts. If Google does not answer, Scient marks the check as inconclusive.
+When an address first appears to be signed out, Scient checks that profile again
+after a minute before reporting the sign-out. While it checks, you can still recover
+other addresses already confirmed as signed out.
 
-Scient asks Google itself whether each profile's Google sign-in still works: at startup, when you
-come back to the app, when you check, and soon after a Google page you use shows you signed in.
-An answer it couldn't get, or one that contradicts the profile, changes nothing.
+If an address stops working, go to **Settings → Accounts & secrets → Browser profiles**
+and choose **Check Google sign-in**. Scient shows which addresses still work in that profile.
+If Google doesn’t answer, choose **Check again**. If another Google account is still active,
+choose **New profile** if available to keep that account signed in.
+
+- To use the original Chrome session, choose **Connect Chrome** if available. Share the profile
+  you want and ask your agent to use that profile. You can also use a profile you already shared.
+- To restore a copy in Scient, choose **New Google sign-in** or refresh from the source browser
+  when offered. Refresh from this dialog includes the profile’s other sign-ins and leaves saved
+  passwords alone. Google can decline a copy even when the refresh finishes.
 
 ## Other computers
 
@@ -573,16 +666,36 @@ through OpenAthens and takes your university's name. An article you open at a jo
 may reload once through your university. Being on campus never counts as signed in, and scripts can't
 take your university sign-in's session.
 
+**University access** chooses where Scient opens journal articles through the university.
+Choose it before selecting a university or change it later in **Accounts & secrets → Edit**.
+New connections include Main and a single browser profile whose imported email matches the
+university login. **Selected profiles** lets you choose additional profiles. **All browser profiles**
+includes future profiles and excludes private browsing. Existing connections keep their sign-in
+profile until you change the setting. A university that allows only one session stays in that profile.
+
+If the university's session has ended when you open an article and its status says **Ready**, Scient
+signs back in first, in the background, then reloads the article through the university. If that takes more
+than a minute, or you've moved on, the page stays as it is and the next article uses the new session.
+If you're already signing in there yourself, Scient waits for that instead. A journal it brought you
+into in the last six hours isn't reloaded again: it usually still knows you.
+A university turned **Off** for agents isn't signed in to this way.
+
+Each profile signs in separately when you open an article. Scient can use an existing session or
+try a saved password when automatic renewal is on. You may still need to finish a university
+challenge. Changing the selection leaves existing sessions and password autofill alone.
+**Get PDF** and permitted agents keep using the connection's sign-in profile.
+
 Opening the crest shows the last known status immediately. Scient checks quietly in the background.
 The menu lists each university once, however many ways in it has: an old library link and
 its directory entry are one university with two routes, and a student and a staff username are two
 memberships of it. Each line says where the university stands, from the computer that runs it, on
 every window: **Signing in…** while a sign-in runs, then how it ended (signed in, needs you,
 cancelled, failed or timed out), and **Couldn't check** when a quick look couldn't tell. A
-university whose session has ended says **Ready** while Scient can sign you in again by itself the
-moment a paper needs it. This requires **Renew sign-ins automatically**, a saved password or a
+university whose session has ended says **Ready · Signs in when needed** while Scient can sign you
+in again by itself, the moment a paper or an article you open needs it. You don't need to do anything;
+**Sign in now** in the menu signs in at once. This requires **Renew sign-ins automatically**, a saved password or a
 tested HUJI PIN and code, and no pause on sign-in. Any extra step must be one Scient can complete
-with a saved 2FA key. The session state appears beside **Ready**. If you need to help, the menu
+with a saved 2FA key. If the last sign-in failed, **Ready** says so. If you need to help, the menu
 says **Sign in needed**.
 
 When you connect from the Library, Scient shows **Signing in…** while it checks the session. The browser
@@ -628,7 +741,12 @@ If you’ve already set it up, choose **Manage sign-in**. If a code was refused,
   On HUJI’s page, select **Send verification code**. Enter the code sent to your phone or email.
   If your device suggests a code, you can select it. On a Mac, **Open Messages** switches to Messages.
   Return to HUJI to enter the code yourself. Scient doesn’t search your inbox during setup.
-  Scient reads the setup and tests one sign-in automatically.
+  Scient reads the setup and tests one sign-in automatically in a fresh private browser.
+  On a connected desktop this uses Scient’s built-in browser. You don’t need Python or Compute.
+  If the page fails to load before a code was sent, choose **Try again** once in the guide.
+  Keep the QR and PIN safe if the test fails. HUJI may already have replaced the old setup.
+  You can reuse the same setup for up to ten minutes before submission. After an uncertain
+  submission, check the result before starting again. Scient does not silently send another code.
   If the QR stays hidden, scroll down and choose **Show QR**. You don’t need to scan it. If Scient can’t read the PIN, note it on the page and choose **Continue** to enter it.
   On success, setup closes and **Automatic sign-in is ready** appears briefly on the university row. To leave the
   HUJI window, choose **×** or press **Escape**. Closing it won’t undo a test already underway.
@@ -658,7 +776,7 @@ asking you to sign in affects that paper. You stay connected to your university.
 When Google closes the connection during sign-in, the tab offers the Chrome window, and the sign-in continues once you're back.
 
 **Sign out** in the menu, or on the university's row in **Settings → Accounts & secrets**, signs
-you out of the university's own sites in each browser profile it lives in, and out of OpenAthens
+you out of the university's own sites in the sign-in profile and currently enabled profiles, and out of OpenAthens
 where it signs in through OpenAthens, never out of Google or Microsoft. A library link on a
 vendor's site signs out of that address alone, never the vendor's other sites. A sign-in already
 under way finishes first, and a paper waiting to go through the university doesn't. Until every

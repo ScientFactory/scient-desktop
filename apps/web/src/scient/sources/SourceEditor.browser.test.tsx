@@ -1,6 +1,7 @@
 import "../../index.css";
 
-import { EnvironmentId, type ScientSourceDetailResult } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScientSourceDetailResult } from "@t3tools/contracts/scientSources";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 

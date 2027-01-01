@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- reason not recorded before the move to Oxlint
 /** Local application only: no network, editor authority, or publication entry point. */
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";

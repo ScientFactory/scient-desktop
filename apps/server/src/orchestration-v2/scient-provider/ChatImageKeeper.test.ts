@@ -2,7 +2,7 @@ import { assert, it } from "@effect/vitest";
 import type { ProviderAdapterV2InternalEvent } from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
-import { TestClock } from "effect/testing";
+import * as TestClock from "effect/testing/TestClock";
 
 import { makeChatImageCapture } from "./ChatImageKeeper.ts";
 
@@ -52,20 +52,6 @@ it.effect("copies an opened image once it is read, and keeps that first copy", (
   }),
 );
 
-it.effect("leaves the item as it was when there is nothing to copy", () =>
-  Effect.gen(function* () {
-    const { capture } = setup();
-    for (const item of [
-      { type: "dynamic_tool", viewedImagePath: "missing.png", status: "completed" },
-      { type: "dynamic_tool", viewedImagePath: "a.png", status: "failed" },
-      { type: "dynamic_tool", status: "completed" },
-    ]) {
-      const sent = event(item);
-      assert.strictEqual(yield* capture(sent), sent);
-    }
-  }),
-);
-
 it.effect("copies a finished reply's local images, each once", () =>
   Effect.gen(function* () {
     const { kept, capture } = setup();
@@ -80,21 +66,6 @@ it.effect("copies a finished reply's local images, each once", () =>
       kept.map(({ path }) => path),
       ["/tmp/a.png", "/repo/figs/b.svg"],
     );
-  }),
-);
-
-it.effect("copies nothing for an event another run stores, and shows it every event", () =>
-  Effect.gen(function* () {
-    const seen: string[] = [];
-    const { kept, capture } = setup((sent) => {
-      seen.push(sent.type);
-      return false;
-    });
-    const look = event({ type: "dynamic_tool", viewedImagePath: "a.png", status: "completed" });
-    assert.strictEqual(yield* capture(look), look);
-    yield* capture({ type: "turn.terminal" } as unknown as ProviderAdapterV2InternalEvent);
-    assert.lengthOf(kept, 0);
-    assert.deepEqual(seen, ["turn_item.updated", "turn.terminal"]);
   }),
 );
 

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Paths are joined as the module joins them, per platform.
+// oxlint-disable effecttsgo/node-builtin-import -- Paths are joined as the module joins them, per platform.
 import * as NodePath from "node:path";
 
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";

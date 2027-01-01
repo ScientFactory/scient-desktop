@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The cover boundary only decodes bounded downloaded bytes.
+// oxlint-disable effecttsgo/node-builtin-import -- The cover boundary only decodes bounded downloaded bytes.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeSea from "node:sea";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -88,7 +88,10 @@ export async function shrinkJournalCover(
   }
 }
 
-function declaredSize(bytes: Buffer): { readonly width: number; readonly height: number } | null {
+/** The dimensions a picture's header states, read without decoding it. */
+export function declaredSize(
+  bytes: Buffer,
+): { readonly width: number; readonly height: number } | null {
   if (bytes.length >= 24 && bytes.subarray(0, 4).equals(Buffer.from([137, 80, 78, 71]))) {
     return { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) };
   }

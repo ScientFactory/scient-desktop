@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Metadata only; never open a placeholder's data.
+// oxlint-disable effecttsgo/node-builtin-import -- Metadata only; never open a placeholder's data.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeUtil from "node:util";

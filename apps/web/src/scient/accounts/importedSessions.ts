@@ -2,8 +2,8 @@ import {
   ACCOUNTS_PROTOCOL_1,
   GOOGLE_SITE,
   type AccountSummary,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { universityDetails } from "@t3tools/shared/scientPaperLinks";
 import { isIdentityPage } from "@t3tools/shared/scientSignInPage";
 

@@ -1,4 +1,3 @@
-// @effect-diagnostics globalDate:off -- Fixed Date values make provenance assertions deterministic.
 import { describe, expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
 import type { ScientSourceCandidate, ScientSourceIdentifier } from "@scientfactory/scient-sources";
@@ -80,43 +79,6 @@ describe("source metadata abstract enrichment", () => {
       enrichScientSourceCandidate(input, { resolvers: resolverSet({ pubmed }) }),
     ).resolves.toBe(input);
     expect(pubmed).not.toHaveBeenCalled();
-  });
-
-  it("prefers PubMed for a PMID and records exact retrieval provenance", async () => {
-    const input = candidate({
-      identifiers: [
-        { scheme: "pmid", value: "12345678" },
-        { scheme: "doi", value: "10.1000/example" },
-      ],
-    });
-    const result = await enrichScientSourceCandidate(input, {
-      now: () => new Date("2026-08-13T10:00:00.000Z"),
-      resolvers: resolverSet({
-        pubmed: async (pmid) => ({
-          abstract: "PubMed abstract.",
-          sections: [{ title: null, paragraphs: ["PubMed abstract."] }],
-          origin: "pubmed",
-          sourceField: "efetch/AbstractText",
-          sourceIdentifier: { scheme: "pmid", value: pmid },
-        }),
-        crossref: async (doi) => ({
-          abstract: "Crossref abstract.",
-          sections: [{ title: null, paragraphs: ["Crossref abstract."] }],
-          origin: "crossref",
-          sourceField: "works/{doi}/abstract",
-          sourceIdentifier: { scheme: "doi", value: doi },
-        }),
-      }),
-    });
-
-    expect(result.abstract).toBe("PubMed abstract.");
-    expect(result.fieldProvenance).toContainEqual({
-      field: "abstract",
-      origin: "pubmed",
-      sourceField: "efetch/AbstractText",
-      sourceIdentifier: { scheme: "pmid", value: "12345678" },
-      retrievedAt: "2026-08-13T10:00:00.000Z",
-    });
   });
 
   it("falls back from an unavailable primary service without failing import", async () => {

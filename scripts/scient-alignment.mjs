@@ -5,6 +5,7 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
+import { carryForward, retentionReport } from "./scient-alignment-retention.mjs";
 
 import {
   LOG_NAME as CATALOG_LOG,
@@ -230,6 +231,76 @@ export function untrackedInTheWay(worktree, target) {
   return [...found].sort();
 }
 
+const releaseWorkflow = ".github/workflows/release.yml";
+
+// AUTO_MERGE holds ort's original conflict text, before rerere or any hand edits.
+// Only replace complete, ordinary text conflicts. Keep Git's index unmerged for review.
+export function prepareOwnedConflicts(root) {
+  const prepared = [];
+  const manual = [];
+  const candidates = nulPaths(
+    git(root, ["diff", "--name-only", "--diff-filter=U", "-z", "--", "docs/user/", releaseWorkflow])
+      .stdout,
+  );
+  for (const path of candidates) {
+    const file = NodePath.join(root, path);
+    const object = (spec) => {
+      const result = git(root, ["rev-parse", "-q", "--verify", spec], { allowConflict: true });
+      return result.status === 0 ? result.stdout.trim() : null;
+    };
+    const stages = nulPaths(git(root, ["ls-files", "-u", "-z", "--", `:(literal)${path}`]).stdout);
+    const [base, ours, theirs] = [1, 2, 3].map((stage) => object(`:${stage}:${path}`));
+    const original = object(`AUTO_MERGE:${path}`);
+    const stat = NodeFS.lstatSync(file, { throwIfNoEntry: false });
+    if (
+      !base ||
+      !ours ||
+      !theirs ||
+      !original ||
+      !stat?.isFile() ||
+      stat.nlink !== 1 ||
+      NodeFS.realpathSync(file) !== NodePath.join(NodeFS.realpathSync(root), path) ||
+      !stages.every((entry) => entry.startsWith("100644 ")) ||
+      ours !== object(`HEAD:${path}`) ||
+      theirs !== object(`MERGE_HEAD:${path}`) ||
+      base !== object(output(root, ["merge-base", "HEAD", "MERGE_HEAD"]) + ":" + path) ||
+      original !== output(root, ["hash-object", "--no-filters", "--", path])
+    ) {
+      manual.push(path);
+      continue;
+    }
+    // Use only the marker regions. Re-merging whole blobs could lose clean hunks
+    // produced by the user's merge strategy, attributes or diff algorithm.
+    const source = NodeFS.readFileSync(file);
+    const text = source.toString("utf8");
+    const target = output(root, ["rev-parse", "MERGE_HEAD"]);
+    const markers = text.match(/^(?:<{7}|>{7}|={7}|[|]{7}).*$/gmu) ?? [];
+    const expected = ["<<<<<<< HEAD", "=======", ">>>>>>> " + target];
+    if (
+      !markers.length ||
+      markers.length % 3 ||
+      markers.some((m, i) => m !== expected[i % 3]) ||
+      !Buffer.from(text).equals(source) ||
+      text.includes("\0") ||
+      text.includes("\r")
+    ) {
+      manual.push(path);
+      continue;
+    }
+    const proposed = text.replace(
+      /^<<<<<<< HEAD\n([\s\S]*?)^=======\n[\s\S]*?^>>>>>>> [^\n]*\n/gmu,
+      (_, owned) => owned,
+    );
+    if (proposed.includes("<<<<<<< HEAD")) {
+      manual.push(path);
+      continue;
+    }
+    NodeFS.writeFileSync(file, proposed);
+    prepared.push(path);
+  }
+  return { prepared, manual };
+}
+
 /**
  * Runs the upstream merge of `target` in `worktree` with the translation-catalog driver enabled for
  * this one command, then keeps replaced T3 files deleted and reports catalogs that need a person.
@@ -281,6 +352,7 @@ function upstreamMerge(worktree, target, { from = "HEAD" } = {}) {
     throw new Error("Merge failed without unresolved paths");
   }
   const replaced = resolveReplacedPaths(worktree);
+  const ownedConflicts = prepareOwnedConflicts(worktree);
   const catalogs = reportCatalogs(worktree);
   const unmergedPaths = unmerged();
   return {
@@ -289,6 +361,7 @@ function upstreamMerge(worktree, target, { from = "HEAD" } = {}) {
         ? "awaiting-review"
         : "needs-resolution",
     unmergedPaths,
+    ownedConflicts,
     keptDeleted: replaced.removed,
     replacedKept: replaced.kept,
     replacedUnclassified: replaced.unclassified,
@@ -375,10 +448,17 @@ function impactSignals(root, previous, target, paths) {
 function argumentsFor(argv) {
   const [command, ...rest] = argv;
   if (command === "facts") {
-    if (rest.length !== 2 || rest[0] !== "--merge" || !rest[1] || rest[1].startsWith("--")) {
-      throw new Error("facts requires exactly --merge <upstream-merge-commit>");
+    const full = rest.length === 3 && rest[2] === "--full";
+    const pending = rest.length === 3 && rest[2] === "--pending";
+    if (
+      (!full && !pending && rest.length !== 2) ||
+      rest[0] !== "--merge" ||
+      !rest[1] ||
+      rest[1].startsWith("--")
+    ) {
+      throw new Error("facts requires --merge <upstream-merge-commit> [--full|--pending]");
     }
-    return { command, args: { "--merge": rest[1] } };
+    return { command, args: { "--merge": rest[1], full, pending } };
   }
   if (command === "replaced") {
     if (rest.length > 0) throw new Error("replaced takes no arguments");
@@ -592,6 +672,16 @@ export function inspectAlignment(argv, { cwd = process.cwd() } = {}) {
     replacedUnclassified: unclassifiedPaths(officialPaths),
     replacedChanges: replacedPathCommits(root, previous, target),
     helpChanges: helpPageChanges(root, base, previous, target),
+    releaseChanges: output(root, [
+      "log",
+      "--reverse",
+      "--format=%h %s",
+      `${previous}..${target}`,
+      "--",
+      releaseWorkflow,
+    ])
+      .split("\n")
+      .filter(Boolean),
     catalogMergeLog: conflicts.catalogLog,
     worktree: args["--worktree"],
     branch: args["--branch"],
@@ -816,6 +906,23 @@ function printPlan(plan, result) {
       process.stdout.write(`  - ${change.commit}: ${pages} — \n`);
     }
   }
+  if (plan.releaseChanges.length)
+    process.stdout.write(
+      "Incoming release workflow changes (review each, including clean edits):\n",
+    );
+  for (const commit of plan.releaseChanges) {
+    process.stdout.write(
+      `  - ${commit}: ${releaseWorkflow} — review build and publication safeguards, record decision\n`,
+    );
+  }
+  if (result) {
+    for (const path of result.ownedConflicts.prepared)
+      process.stdout.write(
+        `Prepared Scient conflict hunks, still unmerged. Review discarded text before staging:\n  git diff AUTO_MERGE -- '${path.replaceAll("'", "'\\''")}'\n`,
+      );
+    for (const path of result.ownedConflicts.manual)
+      process.stdout.write(`Manual review required, left untouched: ${path}\n`);
+  }
   const review = catalogReview(plan.catalogMergeLog);
   process.stdout.write(
     `Translation catalogs merge key by key: ${countDisputes(plan.catalogMergeLog)} key(s) changed ` +
@@ -923,8 +1030,51 @@ export function runAlignment(argv = process.argv.slice(2), options) {
   const { command, args } = argumentsFor(argv);
   if (command === "facts") {
     const facts = alignmentFacts(args["--merge"], options);
-    printFacts(facts);
-    return { facts };
+    if (!args.pending) printFacts(facts);
+    const extension = facts.laterMerges.filter((m) => m.kind === "official-extension").at(-1);
+    process.stderr.write("Checking upstream retention against committed HEAD…\n");
+    let report;
+    try {
+      report = retentionReport(options?.cwd ?? process.cwd(), {
+        ...facts,
+        target: extension?.merged ?? facts.target,
+      });
+    } catch (error) {
+      throw new Error("Retention report unavailable: " + error.message, { cause: error });
+    }
+    const { findings } = report;
+    if (args.pending) {
+      const pending = carryForward(report);
+      for (const [key, entry] of Object.entries(report.decisions)) {
+        if (!(key in pending))
+          process.stderr.write(
+            `Review resolved, moved or renamed scope before dropping ${key}: ${JSON.stringify(entry)}\n`,
+          );
+      }
+      process.stdout.write(JSON.stringify(pending, null, 2) + "\n");
+      return { facts, findings };
+    }
+    const selected = args.full
+      ? findings
+      : findings.filter((f) => f.status || f.shorterCall || f.kind !== "inherited");
+    process.stdout.write(
+      `\nUpstream retention (advisory, official lines). Showing ${selected.length} of ${findings.length}. Use --full for inherited differences.\n`,
+    );
+    for (const f of selected) {
+      const signal = f.shorterCall ? `fewer arguments to ${f.shorterCall}, ` : "";
+      const label = f.status === "changed" ? `changed, ${f.kind}` : (f.status ?? f.kind);
+      const reason = f.previousReason ? "prior review: " + f.previousReason : f.reason;
+      process.stdout.write(
+        `- ${signal}${label} ${f.path}:${f.line} ${f.scope} [${f.id}] ${f.sample}${reason ? " — " + reason.replaceAll(/\s+/gu, " ") : ""}\n`,
+      );
+    }
+    const count = selected.filter(
+      (f) => f.status === "changed" || (!f.status && (f.kind === "new" || f.shorterCall)),
+    ).length;
+    process.stdout.write(
+      `${count} unclassified new losses, shorter calls or changed scopes. ${selected.filter((f) => f.status === "open").length} open. Use --pending to export outstanding scopes.\n`,
+    );
+    return { facts, findings };
   }
   if (command === "replaced") return resolveReplaced(options);
   if (command === "extend") {

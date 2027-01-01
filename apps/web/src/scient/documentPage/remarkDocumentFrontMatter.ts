@@ -17,7 +17,7 @@ interface MarkdownTree {
 export function remarkDocumentFrontMatter(this: UnifiedProcessorLike) {
   // remark-parse reads these lists from the processor's data; the unified
   // `Data` shape is module-augmented, so it is widened here.
-  // oxlint-disable-next-line oxc/no-this-in-exported-function -- unified invokes plugins with the processor bound as `this`; that is the plugin contract.
+  // unified invokes plugins with the processor bound as `this`; that is the plugin contract.
   const data = this.data() as {
     micromarkExtensions?: unknown[];
     fromMarkdownExtensions?: unknown[];

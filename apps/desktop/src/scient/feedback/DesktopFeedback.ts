@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalDate:off globalDateInEffect:off globalJsonInEffect:off -- small files this process owns, read and written whole with wall-clock stamps.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-date, effecttsgo/global-date-in-effect, effecttsgo/global-json-in-effect -- small files this process owns, read and written whole with wall-clock stamps.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
@@ -18,7 +18,8 @@ import {
   type FeedbackScreenshot,
   type FeedbackSubmitRequest,
   type FeedbackSubmitResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/feedback";
+import { analyticsRunRef } from "@t3tools/shared/scientAnalyticsRunRef";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -421,7 +422,18 @@ export const layer = Layer.effect(
             ...request.details,
             ...(installationIdForReport ? { installationId: installationIdForReport } : {}),
           },
-          ...(request.error === null ? {} : { error: request.error }),
+          ...(request.error === null
+            ? {}
+            : {
+                error: {
+                  ...request.error,
+                  ...(installationIdForReport &&
+                  request.source === "turn-error" &&
+                  request.failedRunId
+                    ? { runRef: analyticsRunRef(request.failedRunId) }
+                    : {}),
+                },
+              }),
           attachments: parts.map((part) => ({ kind: part.kind, bytes: part.bytes.length })),
         };
         let reportText: string;

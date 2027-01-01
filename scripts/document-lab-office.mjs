@@ -1,10 +1,10 @@
 #!/usr/bin/env node
-// Pinned LibreOffice for Document Lab jobs: `provision --dest <dir>`, `setup` (dev candidate
-// receipt; `--use-installed <soffice>` for an unverified install of the pinned version) and
-// `qualify --soffice <path> [--evidence <dir>]`. Archives with another size or digest are refused.
+// Provisions, sets up and qualifies the pinned LibreOffice for Document Lab jobs. Archives with
+// another size or digest are refused; `--use-installed <soffice>` records an install of the pinned
+// version whose bytes were not checked. Usage and sources:
+// docs/operations/document-lab-office-mirror.md and docs/internals/scient-documents.md.
 
 import * as NodeChildProcess from "node:child_process";
-import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -15,6 +15,12 @@ import {
   isPinnedOfficeVersion,
   officePlatformArch,
 } from "../apps/server/src/scient/documents/docxJob/officeToolchainManifest.ts";
+import {
+  archiveSources,
+  downloadFrom,
+  obtainArchive,
+  verifyArchive,
+} from "./lib/document-lab-office-archive.ts";
 import { resolveLocalDevAppPaths } from "./local-dev-app.mjs";
 
 // oxlint-disable-next-line t3code/no-global-process-runtime -- This standalone script serves the real host.
@@ -56,24 +62,18 @@ function currentAsset() {
   return { platformArch, asset: OFFICE_TOOLCHAIN.assets[platformArch] };
 }
 
-async function sha256File(file) {
-  const hash = NodeCrypto.createHash("sha256");
-  for await (const chunk of NodeFS.createReadStream(file)) hash.update(chunk);
-  return hash.digest("hex");
+/** To stderr, as stdout carries the result. CI shows it on the run, or a dead mirror goes unseen. */
+function warn(message) {
+  console.error(process.env.GITHUB_ACTIONS === "true" ? `::warning::${message}` : message);
 }
 
-async function download(asset, file) {
-  const response = await fetch(asset.url, { redirect: "error" });
-  if (!response.ok || response.body === null)
-    throw new Error(`Download failed: ${response.status}`);
-  if (!OFFICE_TOOLCHAIN.allowedHosts.includes(new URL(response.url).hostname)) {
-    throw new Error("The download came from an unexpected host.");
-  }
-  const out = NodeFS.createWriteStream(file, { flags: "wx", mode: 0o600 });
-  for await (const chunk of response.body) {
-    if (!out.write(chunk)) await new Promise((resolve) => out.once("drain", resolve));
-  }
-  await new Promise((resolve, reject) => out.end((error) => (error ? reject(error) : resolve())));
+function downloadOptions(args) {
+  const index = args.indexOf("--source-minutes");
+  if (index === -1) return { warn };
+  const minutes = Number(args[index + 1]);
+  if (!(minutes > 0 && minutes <= 120))
+    throw new Error("--source-minutes needs a number of minutes, at most 120.");
+  return { warn, sourceTimeoutMs: minutes * 60_000 };
 }
 
 function findFile(root, relativeEnd, depth = 6) {
@@ -169,22 +169,34 @@ function probe(soffice) {
   }
 }
 
-async function provision(dest, archiveOption) {
+async function provision(dest, args) {
   const { platformArch, asset } = currentAsset();
+  const archiveOption = option(args, "--archive");
+  const cacheOption = option(args, "--archive-cache");
+  if (archiveOption !== undefined && cacheOption !== undefined)
+    throw new Error("Use --archive or --archive-cache, not both.");
+  const options = downloadOptions(args);
   NodeFS.mkdirSync(dest, { recursive: true });
   const work = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "scient-office-"));
   try {
-    const archive = archiveOption ?? NodePath.join(work, asset.fileName);
-    if (archiveOption === undefined) await download(asset, archive);
-    if (NodeFS.statSync(archive).size !== asset.sizeBytes)
-      throw new Error("The archive size is not the pinned size.");
-    const digest = await sha256File(archive);
-    if (digest !== asset.sha256) throw new Error("The archive digest is not the pinned digest.");
+    // A named archive is used as it is or refused; nothing is downloaded in its place.
+    if (archiveOption !== undefined) await verifyArchive(archiveOption, asset);
+    const { file: archive, source } =
+      archiveOption === undefined
+        ? await obtainArchive(asset, cacheOption ?? work, options)
+        : { file: archiveOption, source: "file" };
     const soffice = unpack(asset, archive, dest);
     if (soffice === undefined) throw new Error("The unpacked archive has no soffice.");
     const printed = probe(soffice);
-    if (!isPinnedOfficeVersion(printed)) throw new Error(`Unexpected engine: ${printed}`);
-    return { platformArch, sofficePath: soffice, archiveSha256: digest, engine: printed };
+    if (!isPinnedOfficeVersion(printed, platformArch))
+      throw new Error(`Unexpected engine: ${printed}`);
+    return {
+      platformArch,
+      sofficePath: soffice,
+      archiveSha256: asset.sha256,
+      archiveSource: source,
+      engine: printed,
+    };
   } finally {
     NodeFS.rmSync(work, { recursive: true, force: true });
   }
@@ -199,7 +211,8 @@ async function setup(args) {
   if (installed !== undefined) {
     const { platformArch } = currentAsset();
     const printed = probe(installed);
-    if (!isPinnedOfficeVersion(printed)) throw new Error(`Not the pinned engine: ${printed}`);
+    if (!isPinnedOfficeVersion(printed, platformArch))
+      throw new Error(`Not the pinned engine: ${printed}`);
     receipt = {
       platformArch,
       sofficePath: installed,
@@ -209,7 +222,7 @@ async function setup(args) {
   } else {
     const dest = NodeFS.mkdtempSync(NodePath.join(officeRoot, "runtime-"));
     try {
-      const done = await provision(dest, option(args, "--archive"));
+      const done = await provision(dest, args);
       receipt = { ...done, provisioning: "pinned-archive" };
     } catch (error) {
       NodeFS.rmSync(dest, { recursive: true, force: true });
@@ -223,7 +236,7 @@ async function setup(args) {
       version: 1,
       engine: OFFICE_TOOLCHAIN.engine,
       engineVersion: OFFICE_TOOLCHAIN.version,
-      buildId: OFFICE_TOOLCHAIN.buildId,
+      buildId: OFFICE_TOOLCHAIN.assets[receipt.platformArch].buildId,
       platformArch: receipt.platformArch,
       provisioning: receipt.provisioning,
       archiveSha256: receipt.archiveSha256,
@@ -280,15 +293,45 @@ function qualify(args) {
   console.log(`All ${QUALIFICATION_CASES} real-engine cases passed.`);
 }
 
+const mirroredAssets = Object.values(OFFICE_TOOLCHAIN.assets);
+
+/** Downloads every archive from the mirror alone, as an anonymous client. */
+async function mirrorCheck(args) {
+  const options = downloadOptions(args);
+  const work = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "scient-office-mirror-"));
+  let failed = false;
+  try {
+    for (const asset of mirroredAssets) {
+      const file = NodePath.join(work, asset.fileName);
+      const mirror = archiveSources(asset).find(({ name }) => name === "mirror");
+      try {
+        await downloadFrom(mirror, asset, file, options);
+        console.log(`ok     ${asset.fileName}`);
+      } catch (error) {
+        failed = true;
+        console.log(`FAILED ${asset.fileName} ${error.message}`);
+      }
+      NodeFS.rmSync(file, { force: true });
+    }
+  } finally {
+    NodeFS.rmSync(work, { recursive: true, force: true });
+  }
+  if (failed) throw new Error("The mirror does not serve every pinned archive.");
+}
+
 const [command, ...args] = process.argv.slice(2);
 if (command === "provision") {
   const dest = option(args, "--dest");
   if (dest === undefined) throw new Error("provision needs --dest <dir>.");
-  console.log(JSON.stringify(await provision(dest, option(args, "--archive"))));
+  console.log(JSON.stringify(await provision(dest, args)));
 } else if (command === "setup") {
   await setup(args);
 } else if (command === "qualify") {
   qualify(args);
+} else if (command === "archive-key") {
+  console.log(`key=document-lab-office-${currentAsset().asset.sha256}`);
+} else if (command === "mirror-check") {
+  await mirrorCheck(args);
 } else {
-  throw new Error("Use provision, setup or qualify.");
+  throw new Error("Use provision, setup, qualify, archive-key or mirror-check.");
 }

@@ -20,6 +20,7 @@ import * as ProviderRuntimeRequests from "./providerLifecycle/ProviderRuntimeReq
 import * as ManagedRuntimeCatalogReconciler from "./providerLifecycle/ManagedRuntimeCatalogReconciler.ts";
 import * as ProviderModelFreshness from "./providerLifecycle/ProviderModelFreshness.ts";
 import * as ScientAgentBackgroundRuntime from "./providerLifecycle/ScientAgentBackgroundRuntime.ts";
+import * as NameLookupFallback from "./nameLookup/NameLookupFallback.ts";
 import * as ToolDiscovery from "./compute/ToolDiscovery.ts";
 import * as AgentShellPython from "./compute/agentShell/AgentShellPython.ts";
 import * as AnalysisService from "./analysis/AnalysisService.ts";
@@ -32,6 +33,7 @@ import * as ComputeProjectOutputObserver from "./compute/ComputeProjectOutputObs
 import * as NotebookRunJobs from "./notebook/NotebookRunJobs.ts";
 import * as NotebookRunRecorder from "./notebook/NotebookRunRecorder.ts";
 import * as NotebookStore from "./notebook/NotebookStore.ts";
+import * as OfficeStore from "./office/OfficeStore.ts";
 import * as BrowserHistory from "./browserHistory/BrowserHistory.ts";
 import * as AnalysisRunIndex from "./analysis/AnalysisRunIndex.ts";
 import * as LocalDuplexProcess from "./execution/LocalDuplexProcess.ts";
@@ -103,6 +105,7 @@ export const WorkspaceBindingResolverLayerLive = WorkspaceBindingResolver.layer.
 export const ScientProviderLifecycleLive = Layer.mergeAll(
   ScientAgentBackgroundRuntime.layer,
   ProviderRuntimeRecovery.layer,
+  NameLookupFallback.layer,
 ).pipe(
   Layer.provideMerge(
     Layer.mergeAll(
@@ -276,7 +279,7 @@ export function makeScientRouteServices<
       Layer.provide(ComputeSessionServiceLive),
       Layer.provide(DataTables.layer),
       Layer.provide(NotebookRunJobs.layer),
-      Layer.provide(NotebookStore.layer),
+      Layer.provide(Layer.mergeAll(NotebookStore.layer, OfficeStore.layer)),
       Layer.provide(ScientificRuntimePreferencesLive),
       Layer.provide(RegistryContactLive),
       Layer.provide(ScientLatexServicesLive),

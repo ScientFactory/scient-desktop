@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Real folders, Git and native publication.
+// oxlint-disable effecttsgo/node-builtin-import -- Real folders, Git and native publication.
 /**
  * Publication (contract sections 5 and 6, acceptance A03, A07–A09, A12–A15, A31)
  * against a real local bare repository standing in for Overleaf, with real fetch

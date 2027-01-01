@@ -1,55 +1,13 @@
 import "~/index.css";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
-import { EnvironmentId, defaultBrowserProfileRecord } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { defaultBrowserProfileRecord } from "@t3tools/contracts/scient/accounts";
 import { render, stubGlobal } from "../../../test/render";
 import { ChromeProfiles } from "./ChromeProfiles";
 
 vi.mock("~/scient/sameHost", () => ({ sameHostEnvironmentIdsAtom: Atom.make(new Set(["local"])) }));
-
-it("discovers only when opened, manages the selected profile and refreshes on return", async () => {
-  const chromeProfiles = vi.fn(async () => [
-    { id: "a", name: "University" as string | null },
-    { id: "b", name: null },
-  ]);
-  const openChromeSettings = vi.fn(async () => true);
-  const prepareChromeExtension = vi.fn();
-  const existingChromeExtension = vi.fn(async () => "/existing/extension");
-  using _bridge = stubGlobal("desktopBridge", {
-    accounts: {
-      chromeProfiles,
-      openChromeSettings,
-      prepareChromeExtension,
-      existingChromeExtension,
-    },
-  });
-  await using _screen = await render(
-    <ChromeProfiles environmentId={EnvironmentId.make("local")} disabled={false} />,
-  );
-  expect(chromeProfiles).not.toHaveBeenCalled();
-  await page.getByRole("button", { name: "Connect Chrome" }).click();
-  const manage = page.getByRole("button", { name: "Open sharing settings for University" });
-  await expect.element(manage).toBeVisible();
-  expect(openChromeSettings).not.toHaveBeenCalled();
-  await page.getByRole("button", { name: "Add another profile" }).click();
-  await expect.element(page.getByText("/existing/extension")).toBeVisible();
-  expect(prepareChromeExtension).not.toHaveBeenCalled();
-  await manage.click();
-  expect(openChromeSettings).toHaveBeenCalledWith("a");
-  openChromeSettings.mockResolvedValueOnce(false);
-  chromeProfiles.mockResolvedValueOnce([{ id: "c", name: "Lab" }]);
-  await manage.click();
-  await expect.element(page.getByRole("alert")).toBeVisible();
-  await expect
-    .element(page.getByRole("button", { name: "Open sharing settings for Lab" }))
-    .toBeVisible();
-  await expect.element(manage).not.toBeInTheDocument();
-  chromeProfiles.mockResolvedValue([]);
-  window.dispatchEvent(new Event("focus"));
-  await expect.element(page.getByRole("button", { name: "Prepare extension" })).toBeVisible();
-  await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
-});
 
 it("guides manual loading and opens only the profile chosen after discovery", async () => {
   const chromeProfiles = vi

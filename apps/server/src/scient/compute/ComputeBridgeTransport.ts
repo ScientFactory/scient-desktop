@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- transport hashes validated PNG bytes and owner tokens.
+// oxlint-disable effecttsgo/node-builtin-import -- transport hashes validated PNG bytes and owner tokens.
 import * as NodeCrypto from "node:crypto";
 
 import {
@@ -57,6 +57,12 @@ import {
   type VariablesPayload,
   type WarningPayload,
 } from "./BridgeProtocol.ts";
+import {
+  computeRuntimeProblem,
+  markComputeFailure,
+  spawnProblem,
+  type ComputeRuntimeProblem,
+} from "../../telemetry/ComputeFailures.ts";
 import { inspectComputeStaticImage } from "./ComputeStaticImage.ts";
 
 const DEFAULT_STARTUP_TIMEOUT_MS = 30_000;
@@ -67,6 +73,17 @@ const DEFAULT_TABLE_TIMEOUT_MS = 35_000;
 const DEFAULT_SHUTDOWN_TIMEOUT_MS = 15_000;
 const DEFAULT_FINALIZER_SHUTDOWN_MS = 5_000;
 const DEFAULT_MAX_EVENT_QUEUE_BYTES = 32 * 1024 * 1024;
+/** One start plus the retries it may spend when another process takes a kernel port first. */
+const MAX_START_ATTEMPTS = 3;
+/**
+ * How a kernel reports a port it could not bind: the system's wording, ZeroMQ's on Windows, and
+ * Windows' own.
+ */
+const PORT_TAKEN_PATTERN = /address (?:already )?in use|only one usage of each socket address/iu;
+/** The ports an output line names, as in `127.0.0.1:80`, `:80` or `port 80`, but not a time. */
+const NAMED_PORT_PATTERN = /(?:\d+\.\d+\.\d+\.\d+|(?<!\d)):(\d{1,5})\b|\bport:?\s+(\d{1,5})\b/giu;
+/** How long a Windows bridge that lost a kernel port may take to end by itself. */
+const WINDOWS_BRIDGE_EXIT_GRACE = "3 seconds";
 const MAX_LOST_REASON_LENGTH = 4096;
 const MAX_STDERR_TAIL_BYTES = 64 * 1024;
 const MAX_PNG_DECODED_BYTES = 8 * 1024 * 1024;
@@ -114,6 +131,36 @@ interface PendingResponse {
   readonly deferred: Deferred.Deferred<BridgeMessage, ComputeTransportError>;
 }
 
+/**
+ * Whether a kernel's output says it could not bind a port. `"own"` names one of `ports`;
+ * `"unnamed"` names no port, as some kernels do. Another program's port does not count.
+ */
+function takenPortReport(output: string, ports: KernelPortsPayload): "own" | "unnamed" | null {
+  const { ip: _ip, ...numbers } = ports;
+  const own = new Set(Object.values(numbers).map(String));
+  let unnamed = false;
+  for (const line of output.split("\n")) {
+    if (!PORT_TAKEN_PATTERN.test(line)) continue;
+    const named = Array.from(line.matchAll(NAMED_PORT_PATTERN), (match) => match[1] ?? match[2]!);
+    if (named.some((port) => own.has(port))) return "own";
+    unnamed ||= named.length === 0;
+  }
+  return unnamed ? "unnamed" : null;
+}
+
+/** The end of `text`, as much as a diagnostic may keep. */
+function boundedTail(text: string): string {
+  const bytes = Buffer.from(text, "utf8");
+  return bytes.byteLength <= MAX_STDERR_TAIL_BYTES
+    ? text
+    : bytes.subarray(bytes.byteLength - MAX_STDERR_TAIL_BYTES).toString("utf8");
+}
+
+/** The kernel could not bind its ports, and it is confirmed gone. */
+class KernelPortsTaken extends Schema.TaggedError<KernelPortsTaken>()("KernelPortsTaken", {
+  error: ComputeTransportError,
+}) {}
+
 function transportError(
   operation: ComputeTransportError["operation"],
   message: string,
@@ -125,6 +172,12 @@ function transportError(
     ...(cause === undefined ? {} : { cause }),
   });
 }
+
+/** A start failure marked with why the runtime did not become ready, for telemetry. */
+const startProblem = (
+  problem: ComputeRuntimeProblem,
+  ...error: Parameters<typeof transportError>
+): ComputeTransportError => markComputeFailure(transportError(...error), { problem });
 
 function estimateTextBytes(value: string): number {
   return Buffer.byteLength(value, "utf8");
@@ -329,11 +382,52 @@ function pendingKey(
   return `${type}:${requestId ?? ""}:${generation}`;
 }
 
+/**
+ * A kernel binds its ports itself, so the reservations must be let go shortly before it does, and
+ * another process can take one in between. Start again with new ports rather than fail the session.
+ * Every attempt shares the one startup deadline.
+ */
 export function makeComputeBridgeTransport(
   processes: DuplexProcessPort,
   options: ComputeBridgeTransportOptions,
 ): ComputeTransport {
   const startupTimeoutMs = options.startupTimeoutMs ?? DEFAULT_STARTUP_TIMEOUT_MS;
+  const bridge = makeBridgeAttempts(processes, options, startupTimeoutMs);
+  return {
+    open: Effect.fn("ComputeBridgeTransport.open")(function* (request) {
+      const deadline = (yield* Clock.currentTimeMillis) + startupTimeoutMs;
+      const outOfTime = Clock.currentTimeMillis.pipe(Effect.map((now) => now >= deadline));
+      let taken: ComputeTransportError | null = null;
+      for (let attempt = 1; ; attempt += 1) {
+        const channel = yield* bridge.open(request, deadline).pipe(
+          Effect.catchTags({
+            KernelPortsTaken: Effect.fnUntraced(function* ({ error }: KernelPortsTaken) {
+              if (attempt === MAX_START_ATTEMPTS || (yield* outOfTime)) return yield* error;
+              taken = error;
+              yield* Effect.logWarning("another process took a kernel port; starting again", {
+                sessionId: request.sessionId,
+                attempt,
+              });
+              return null;
+            }),
+            // A retry cut short by the deadline would hide why the time ran out.
+            ComputeTransportError: (error) =>
+              outOfTime.pipe(
+                Effect.flatMap((late) => Effect.fail(late && taken !== null ? taken : error)),
+              ),
+          }),
+        );
+        if (channel !== null) return channel;
+      }
+    }),
+  };
+}
+
+function makeBridgeAttempts(
+  processes: DuplexProcessPort,
+  options: ComputeBridgeTransportOptions,
+  startupTimeoutMs: number,
+) {
   const maxEventQueueBytes = options.maxEventQueueBytes ?? DEFAULT_MAX_EVENT_QUEUE_BYTES;
   /**
    * Where dropping output stops, as opposed to where it starts.
@@ -345,102 +439,152 @@ export function makeComputeBridgeTransport(
   const resumeEventQueueBytes = Math.floor(maxEventQueueBytes / 2);
 
   return {
-    open: Effect.fn("ComputeBridgeTransport.open")(function* (
+    open: Effect.fn("ComputeBridgeTransport.attempt")(function* (
       request: ComputeTransportOpenRequest,
+      startupDeadline: number,
     ) {
       const ownerToken = NodeCrypto.randomBytes(32).toString("hex");
-      const { cleanupOwnedProcess, endpointLease, handle } = yield* Effect.uninterruptible(
-        Effect.gen(function* () {
-          const endpointLease = options.prepareKernelEndpoints
-            ? yield* options.prepareKernelEndpoints(request)
-            : null;
-          const cleanupGate = yield* Semaphore.make(1);
-          const cleanupComplete = MutableRef.make(false);
-          const handleRef = MutableRef.make<DuplexProcessHandle | null>(null);
+      /**
+       * Set from the port handoff until the kernel is ready: only then can another program take a
+       * port. The bridge's own earlier stderr says nothing about the kernel, so it is not here.
+       */
+      const kernelStart = MutableRef.make<{
+        readonly platform: string;
+        readonly stderr: string;
+      } | null>(null);
+      /** The bridge exited and said that no kernel is left. */
+      const kernelGone = MutableRef.make(false);
+      const { cleanupOwnedProcess, endpointLease, handle, takenPort } =
+        yield* Effect.uninterruptible(
+          Effect.gen(function* () {
+            const endpointLease = options.prepareKernelEndpoints
+              ? yield* options.prepareKernelEndpoints(request)
+              : null;
+            const takenPort = () => {
+              const start = MutableRef.get(kernelStart);
+              return start === null || endpointLease === null
+                ? null
+                : takenPortReport(start.stderr, endpointLease.ports);
+            };
+            const cleanupGate = yield* Semaphore.make(1);
+            const cleanupComplete = MutableRef.make(false);
+            const handleRef = MutableRef.make<DuplexProcessHandle | null>(null);
 
-          const cleanupOwnedProcess = (
-            operation: ComputeTransportError["operation"],
-          ): Effect.Effect<void, ComputeTransportError> =>
-            Effect.uninterruptible(
-              cleanupGate.withPermits(1)(
-                Effect.suspend(() => {
-                  if (MutableRef.get(cleanupComplete)) return Effect.void;
-                  const handle = MutableRef.get(handleRef);
-                  const cleanup =
-                    handle === null
-                      ? (endpointLease?.release ?? Effect.void)
-                      : handle.cancelProcessTree.pipe(
-                          Effect.mapError((cause) =>
-                            transportError(
-                              operation,
-                              "Failed to stop the compute bridge process tree.",
-                              cause,
-                            ),
-                          ),
-                          Effect.tap(() => endpointLease?.release ?? Effect.void),
-                        );
-                  return cleanup.pipe(
-                    Effect.tap(() =>
-                      Effect.sync(() => {
-                        MutableRef.set(cleanupComplete, true);
-                      }),
-                    ),
-                  );
-                }),
-              ),
-            );
-
-          const setup = Effect.gen(function* () {
-            const handle = yield* processes
-              .start({
-                processId: DuplexProcessId.make(request.sessionId),
-                executable: request.launch.executable,
-                args: [...request.launch.args],
-                cwd: request.launch.cwd,
-                environment: request.launch.environment,
-                extendEnv: false,
-              })
-              .pipe(
+            /**
+             * Stops the bridge and learns from its exit code what became of its kernel, which runs in
+             * its own process group. Only 0 says that the kernel is gone.
+             */
+            const stopBridge = Effect.fn("ComputeBridgeTransport.stopBridge")(function* (
+              handle: DuplexProcessHandle,
+              operation: ComputeTransportError["operation"],
+            ) {
+              // Windows has no signal that asks the bridge to stop. One whose kernel died of a taken
+              // port is about to end by itself, and unlike a killed one it can report on the kernel.
+              if (MutableRef.get(kernelStart)?.platform === "win32" && takenPort() !== null) {
+                yield* Effect.interruptible(handle.exitCode).pipe(
+                  Effect.timeoutOption(WINDOWS_BRIDGE_EXIT_GRACE),
+                  Effect.ignore,
+                );
+              }
+              yield* handle.cancelProcessTree.pipe(
                 Effect.mapError((cause) =>
-                  transportError("open", "Failed to start the bridge process.", cause),
+                  transportError(
+                    operation,
+                    "Failed to stop the compute bridge process tree.",
+                    cause,
+                  ),
                 ),
               );
-            MutableRef.set(handleRef, handle);
+              const exit = yield* Effect.exit(handle.exitCode);
+              MutableRef.set(kernelGone, Exit.isSuccess(exit) && exit.value === 0);
+            });
 
-            // Registered before startup becomes interruptible. If a caller
-            // leaves while the protocol handshake is pending, the bridge
-            // tree is still stopped before its private ports are unprotected.
-            yield* Effect.addFinalizer(() =>
-              cleanupOwnedProcess("shutdown").pipe(
-                Effect.tapError((cause) =>
+            const cleanupOwnedProcess = (
+              operation: ComputeTransportError["operation"],
+            ): Effect.Effect<void, ComputeTransportError> =>
+              Effect.uninterruptible(
+                cleanupGate.withPermits(1)(
+                  Effect.suspend(() => {
+                    if (MutableRef.get(cleanupComplete)) return Effect.void;
+                    const handle = MutableRef.get(handleRef);
+                    const cleanup =
+                      handle === null
+                        ? (endpointLease?.release ?? Effect.void)
+                        : stopBridge(handle, operation).pipe(
+                            Effect.tap(() => endpointLease?.release ?? Effect.void),
+                          );
+                    return cleanup.pipe(
+                      Effect.tap(() =>
+                        Effect.sync(() => {
+                          MutableRef.set(cleanupComplete, true);
+                        }),
+                      ),
+                    );
+                  }),
+                ),
+              );
+
+            const setup = Effect.gen(function* () {
+              // Reserving ports can wait behind other work, and a bridge started now would only be
+              // stopped again.
+              if ((yield* Clock.currentTimeMillis) >= startupDeadline) {
+                return yield* startProblem("start-timeout", "open", "Startup ran out of time.");
+              }
+              const handle = yield* processes
+                .start({
+                  processId: DuplexProcessId.make(request.sessionId),
+                  executable: request.launch.executable,
+                  args: [...request.launch.args],
+                  cwd: request.launch.cwd,
+                  environment: request.launch.environment,
+                  extendEnv: false,
+                })
+                .pipe(
+                  Effect.mapError((cause) =>
+                    startProblem(
+                      spawnProblem(cause),
+                      "open",
+                      "Failed to start the bridge process.",
+                      cause,
+                    ),
+                  ),
+                );
+              MutableRef.set(handleRef, handle);
+
+              // Registered before startup becomes interruptible. If a caller
+              // leaves while the protocol handshake is pending, the bridge
+              // tree is still stopped before its private ports are unprotected.
+              yield* Effect.addFinalizer(() =>
+                cleanupOwnedProcess("shutdown").pipe(
+                  Effect.tapError((cause) =>
+                    Effect.logWarning(
+                      "compute process cleanup failed; retaining private endpoint protection",
+                      { cause, sessionId: request.sessionId },
+                    ),
+                  ),
+                  // Finalizers cannot expose a typed error, but cleanup failure
+                  // must still fail `Scope.close`; the session layer catches
+                  // that cause and retains its host reservation.
+                  Effect.orDie,
+                ),
+              );
+              return handle;
+            });
+            const setupExit = yield* Effect.exit(setup);
+            if (Exit.isFailure(setupExit)) {
+              yield* cleanupOwnedProcess("open").pipe(
+                Effect.catch((cause) =>
                   Effect.logWarning(
-                    "compute process cleanup failed; retaining private endpoint protection",
+                    "compute startup cleanup failed; retaining private endpoint protection",
                     { cause, sessionId: request.sessionId },
                   ),
                 ),
-                // Finalizers cannot expose a typed error, but cleanup failure
-                // must still fail `Scope.close`; the session layer catches
-                // that cause and retains its host reservation.
-                Effect.orDie,
-              ),
-            );
-            return handle;
-          });
-          const setupExit = yield* Effect.exit(setup);
-          if (Exit.isFailure(setupExit)) {
-            yield* cleanupOwnedProcess("open").pipe(
-              Effect.catch((cause) =>
-                Effect.logWarning(
-                  "compute startup cleanup failed; retaining private endpoint protection",
-                  { cause, sessionId: request.sessionId },
-                ),
-              ),
-            );
-            return yield* Effect.failCause(setupExit.cause);
-          }
-          return { cleanupOwnedProcess, endpointLease, handle: setupExit.value };
-        }),
-      );
+              );
+              return yield* Effect.failCause(setupExit.cause);
+            }
+            return { cleanupOwnedProcess, endpointLease, handle: setupExit.value, takenPort };
+          }),
+        );
 
       const decoder = makeComputeFrameDecoder();
       const inboundSequence = makeBridgeSequenceTracker("bridge-to-server");
@@ -543,9 +687,17 @@ export function makeComputeBridgeTransport(
             return failPending(error).pipe(Effect.ignore);
           }
           MutableRef.set(lost, true);
-          const lostEvent: ComputeTransportEvent = { _tag: "lost", reason: lostReason(error) };
+          const reason = lostReason(error);
+          const lostEvent: ComputeTransportEvent = { _tag: "lost", reason };
           const byteLength = estimateEventBytes(lostEvent);
-          return failPending(error).pipe(
+          // A command waiting on the bridge, the startup handshake above all, reports this failure
+          // instead of the event stream, so it carries the bridge's stderr too: that is where a
+          // kernel that could not start explains why.
+          const problem = computeRuntimeProblem(error);
+          const answer = transportError(error.operation, reason, error.cause);
+          return failPending(
+            problem === undefined ? answer : markComputeFailure(answer, { problem }),
+          ).pipe(
             Effect.andThen(Queue.offer(events, { event: lostEvent, byteLength })),
             Effect.andThen(Queue.fail(events, error)),
             Effect.andThen(cleanupOwnedProcess("shutdown").pipe(Effect.ignore)),
@@ -577,7 +729,9 @@ export function makeComputeBridgeTransport(
               Effect.timeoutOrElse({
                 duration: timeoutMs,
                 orElse: () =>
-                  Effect.fail(transportError(operation, `Timed out waiting for ${type}.`)),
+                  Effect.fail(
+                    startProblem("start-timeout", operation, `Timed out waiting for ${type}.`),
+                  ),
               }),
               Effect.ensuring(
                 Effect.sync(() => {
@@ -831,7 +985,7 @@ export function makeComputeBridgeTransport(
 
           case "fatal": {
             const payload = message.payload as { reason: string };
-            return yield* transportError("receive", payload.reason);
+            return yield* startProblem("kernel-failed", "receive", payload.reason);
           }
         }
 
@@ -892,7 +1046,9 @@ export function makeComputeBridgeTransport(
           Effect.suspend(() =>
             MutableRef.get(closed) || MutableRef.get(stopping)
               ? Effect.void
-              : Effect.fail(transportError("receive", "Bridge stdout closed unexpectedly.")),
+              : Effect.fail(
+                  startProblem("start-exited", "receive", "Bridge stdout closed unexpectedly."),
+                ),
           ),
         ),
         Effect.catch((error) => lose(error)),
@@ -900,16 +1056,23 @@ export function makeComputeBridgeTransport(
       yield* Effect.forkScoped(readStdout);
 
       yield* Stream.runForEach(handle.stderr, (chunk) =>
-        Effect.sync(() => {
+        Effect.suspend(() => {
           const text = new TextDecoder().decode(chunk);
-          const combined = MutableRef.get(stderrTail) + text;
-          const bytes = Buffer.from(combined, "utf8");
-          MutableRef.set(
-            stderrTail,
-            bytes.byteLength <= MAX_STDERR_TAIL_BYTES
-              ? combined
-              : bytes.subarray(bytes.byteLength - MAX_STDERR_TAIL_BYTES).toString("utf8"),
-          );
+          MutableRef.set(stderrTail, boundedTail(MutableRef.get(stderrTail) + text));
+          const start = MutableRef.get(kernelStart);
+          if (start === null) return Effect.void;
+          MutableRef.set(kernelStart, { ...start, stderr: boundedTail(start.stderr + text) });
+          // ipykernel can hang on its way out of this error, waiting to close the ports it did
+          // bind. The bridge then sees a live kernel until the startup budget is spent.
+          return takenPort() === "own"
+            ? lose(
+                startProblem(
+                  "ports-taken",
+                  "handshake",
+                  "Another program took a port this kernel needs.",
+                ),
+              )
+            : Effect.void;
         }),
       ).pipe(Effect.ignore, Effect.forkScoped);
 
@@ -919,7 +1082,8 @@ export function makeComputeBridgeTransport(
             MutableRef.get(closed) || MutableRef.get(stopping)
               ? Effect.void
               : lose(
-                  transportError(
+                  startProblem(
+                    "start-exited",
                     "receive",
                     `Bridge process exited unexpectedly with code ${code}.`,
                   ),
@@ -930,7 +1094,7 @@ export function makeComputeBridgeTransport(
           Effect.suspend(() =>
             MutableRef.get(closed) || MutableRef.get(stopping)
               ? Effect.void
-              : lose(transportError("receive", "Bridge process terminated.", cause)),
+              : lose(startProblem("start-exited", "receive", "Bridge process terminated.", cause)),
           ),
         ),
         Effect.forkScoped,
@@ -1021,9 +1185,12 @@ export function makeComputeBridgeTransport(
        * promised bound; an outer racing timer makes diagnostics nondeterministic. Let the stalled
        * step report the remaining-budget timeout.
        */
-      const startupDeadline = (yield* Clock.currentTimeMillis) + startupTimeoutMs;
       const remainingStartupMs = Clock.currentTimeMillis.pipe(
-        Effect.map((now) => Math.max(1, startupDeadline - now)),
+        Effect.flatMap((now) =>
+          now < startupDeadline
+            ? Effect.succeed(startupDeadline - now)
+            : Effect.fail(startProblem("start-timeout", "handshake", "Startup ran out of time.")),
+        ),
       );
 
       const handshake = commandGate
@@ -1046,21 +1213,28 @@ export function makeComputeBridgeTransport(
             );
             const ackPayload = ack.payload as HelloAckPayload;
             if (ackPayload.ownerToken !== ownerToken) {
-              return yield* transportError("handshake", "Owner token mismatch.");
+              return yield* startProblem("bridge-mismatch", "handshake", "Owner token mismatch.");
             }
             // On Windows a virtual environment's python.exe is a launcher that starts the real
             // Python, so the two processes differ. The owner token above still proves the peer.
             if (ackPayload.platform !== "win32" && ackPayload.pid !== handle.pid) {
-              return yield* transportError("handshake", "Bridge PID mismatch.");
+              return yield* startProblem("bridge-mismatch", "handshake", "Bridge PID mismatch.");
             }
             if (!hasCapabilities(ackPayload.capabilities, request.requiredCapabilities)) {
-              return yield* transportError("handshake", "Bridge capabilities are incomplete.");
+              return yield* startProblem(
+                "bridge-mismatch",
+                "handshake",
+                "Bridge capabilities are incomplete.",
+              );
             }
 
             // The reservations stay bound until the bridge is authenticated.
             // Protection was registered while the ports were reserved, so from this
             // handoff onward the scanner can never race the private protocol.
-            if (endpointLease !== null) yield* endpointLease.handoff;
+            if (endpointLease !== null) {
+              yield* endpointLease.handoff;
+              MutableRef.set(kernelStart, { platform: ackPayload.platform, stderr: "" });
+            }
 
             const ready = yield* requestResponse(
               "handshake",
@@ -1101,6 +1275,7 @@ export function makeComputeBridgeTransport(
               runtimeProcessId: payload.kernelPid,
             };
             MutableRef.set(runtimeIdentity, runtime);
+            MutableRef.set(kernelStart, null);
             yield* emit({
               _tag: "ready",
               runtime,
@@ -1111,7 +1286,19 @@ export function makeComputeBridgeTransport(
             });
           }),
         )
-        .pipe(Effect.tapError(() => cleanupOwnedProcess("handshake").pipe(Effect.ignore)));
+        .pipe(
+          Effect.catch((error) =>
+            Effect.exit(cleanupOwnedProcess("handshake")).pipe(
+              Effect.flatMap((cleanup) =>
+                Effect.fail(
+                  Exit.isSuccess(cleanup) && MutableRef.get(kernelGone) && takenPort() !== null
+                    ? new KernelPortsTaken({ error })
+                    : error,
+                ),
+              ),
+            ),
+          ),
+        );
       yield* handshake;
 
       const ensureGeneration = (

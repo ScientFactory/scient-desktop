@@ -2,29 +2,37 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import {
-  ANTIGRAVITY_DEFAULT_MODEL,
   EnvironmentId,
   MessageId,
   NodeId,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderSessionId,
   RunAttemptId,
   RunId,
   ThreadId,
-  type AntigravitySettings,
-  type ProviderInstallState,
-  type ServerProvider,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ANTIGRAVITY_DEFAULT_MODEL } from "@t3tools/contracts/model";
+import {
+  ProviderDriverKind,
+  ProviderInstanceId,
+  type ProviderUsageAccess,
+} from "@t3tools/contracts/providerInstance";
+import type { ProviderInstallState } from "@t3tools/contracts/providerSetup";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import type { AntigravitySettings } from "@t3tools/contracts/settings";
+import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { collectLimitNotices } from "@t3tools/shared/usageLimits";
 import * as DateTime from "effect/DateTime";
-// SCIENT-FORK: Cause, Exit and knownProviderFailureMessage served the removed version-refusal and update-phase tests.
+import * as Cause from "effect/Cause";
+// SCIENT-FORK: Exit served the removed update-phase tests.
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -40,7 +48,12 @@ import {
   ANTIGRAVITY_AUTH_STDOUT_PREFIX,
   resolveAntigravityInstanceDirectories,
 } from "../antigravityAuthSupport.ts";
+import {
+  resolveProviderStatusCachePath,
+  writeProviderStatusCache,
+} from "../providerStatusCache.ts";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
+import { knownProviderFailureMessage } from "@t3tools/provider-core/server/failure";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ModelCatalog from "@t3tools/provider-core/server/ModelCatalog";
 import * as ModelManifest from "../ModelManifest.ts";
@@ -49,11 +62,13 @@ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter"
 import { resolveProviderCompatibility } from "../providerCompatibility.ts";
 import { AntigravityDriver } from "./AntigravityDriver.ts";
 import * as ProviderHostLive from "../ProviderHostLive.ts";
+import { makeProviderInstanceRegistry } from "../ProviderInstanceRegistry.ts";
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 // SCIENT-FORK:START — Scient's driver also reads quotas over HTTP, keeps a legacy PTY runtime,
 // checks provider releases and lists the ACP runtime's release.
 import * as PtyAdapter from "@t3tools/shared/PtyAdapter";
-import { HttpClient, HttpClientResponse } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import { bundledAntigravityAcpAsset } from "../../scient/providerLifecycle/antigravityAcpCatalog.ts";
 // SCIENT-FORK:END
@@ -147,6 +162,8 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     readonly defaultChatModel?: string;
     /** Whether the user allows usage reads. Absent leaves the driver default. */
     readonly usageAccess?: Effect.Effect<boolean>;
+    /** Creates the instance through the registry with this saved answer. */
+    readonly savedUsageAccess?: ProviderUsageAccess;
     /** Write a Google token so `agy usage` would run if the driver probed. */
     readonly signedIn?: boolean;
     /** Version reported by the acquired executable for usage-probe tests. */
@@ -232,9 +249,11 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
   const controls: {
     selected: AntigravityInstallation.AntigravityExecutable;
     failResolution: boolean;
+    spawnErrorCode: string | undefined;
   } = {
     selected: first,
     failResolution: false,
+    spawnErrorCode: undefined,
   };
   if (options.usageVersion !== undefined) {
     controls.selected = { ...controls.selected, version: options.usageVersion };
@@ -312,6 +331,16 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     Effect.gen(function* () {
       if (command._tag !== "StandardCommand")
         return yield* Effect.die("Unexpected process pipeline.");
+      if (controls.spawnErrorCode !== undefined) {
+        return yield* PlatformError.systemError({
+          _tag: "Unknown",
+          module: "ChildProcess",
+          method: "spawn",
+          cause: Object.assign(new Error(`spawn node ${controls.spawnErrorCode}`), {
+            code: controls.spawnErrorCode,
+          }),
+        });
+      }
       const handle = yield* spawner.spawn(command);
       const environment = command.options.env ?? {};
       const env = (name: string) => {
@@ -347,11 +376,10 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
       }),
     );
   }
-  const instance = yield* AntigravityDriver.create({
+  const createInput = {
     instanceId,
     displayName: "Google test account",
     enabled: true,
-    ...(options.usageAccess !== undefined ? { usageAccess: options.usageAccess } : {}),
     config: { ...AntigravityDriver.defaultConfig(), ...options.config },
     environment: [
       { name: "HOME", value: home },
@@ -366,7 +394,31 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
       { name: "BROWSER", value: "must-not-run" },
       ...(options.environment?.filter(({ name }) => name !== "HOME") ?? []),
     ].map((variable) => ({ ...variable, sensitive: false })),
-  }).pipe(
+  };
+  const { savedUsageAccess } = options;
+  const create =
+    savedUsageAccess === undefined
+      ? AntigravityDriver.create({
+          ...createInput,
+          ...(options.usageAccess !== undefined ? { usageAccess: options.usageAccess } : {}),
+        })
+      : Effect.gen(function* () {
+          const { instanceId: _instanceId, ...entry } = createInput;
+          const { registry } = yield* makeProviderInstanceRegistry({
+            drivers: [AntigravityDriver],
+            configMap: {
+              [instanceId]: {
+                ...entry,
+                driver: AntigravityDriver.driverKind,
+                config: { ...entry.config, enabled: true },
+                usageAccess: savedUsageAccess,
+              },
+            },
+          });
+          const created = yield* registry.getInstance(instanceId);
+          return created ?? (yield* Effect.die("The registry did not create Antigravity."));
+        });
+  const instance = yield* create.pipe(
     Effect.provideService(AntigravityInstallation.AntigravityInstallation, installation),
     Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, observedSpawner),
     Effect.provideService(
@@ -460,6 +512,7 @@ const layerDeps = ServerConfig.layerTest(process.cwd(), {
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
 );
 const layerTest = ProviderHostLive.layer.pipe(
+  Layer.provideMerge(SecretResolver.layer({ drivers: [], secretProviders: Effect.succeed({}) })),
   Layer.provideMerge(ServerSecretStore.layer),
   Layer.provideMerge(layerDeps),
 );
@@ -585,31 +638,41 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
             elicitation: { form: {} },
           },
         ]);
+      }),
+  );
 
+  it.effect.skipIf(windowsHost)(
+    "references linked global skills without widening permissions in any runtime mode",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const userHome = yield* fs.makeTempDirectoryScoped();
+        const skillSource = path.join(userHome, "dotfiles", "skills", "review");
+        const configSkills = path.join(userHome, ".gemini", "config", "skills");
+        yield* fs.makeDirectory(skillSource, { recursive: true });
+        yield* fs.writeFileString(path.join(skillSource, "SKILL.md"), "---\nname: review\n---\n");
+        yield* fs.makeDirectory(configSkills, { recursive: true });
+        yield* fs.symlink(skillSource, path.join(configSkills, "review"));
+        const h = yield* makeHarness({ environment: [{ name: "HOME", value: userHome }] });
+        const workspace = yield* fs.makeTempDirectoryScoped();
+        const modelSelection = { instanceId: h.instance.instanceId, model: "gemini-test-low" };
+        const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
         // The agy CLI rejects `yolo` and `auto_edit`; it stays in `default` and T3 answers its requests.
         h.controls.selected = {
           ...(yield* h.makeExecutable("runtime cli", { initialMode: "auto_edit" })),
           harnessPath: null, // SCIENT-FORK: no paired harness selects Scient's `agy acp` CLI launch.
         };
-        // SCIENT-FORK:START — only a profile with enabled MCP servers needs a startup log.
+        // SCIENT-FORK: each launch gets its own startup log.
         const cliLogs = new Set<string>();
-        const mcpConfig = h.path.join(h.home, ".gemini", "config", "mcp_config.json");
-        for (const [runtimeMode, withMcp] of [
-          ["full-access", false],
-          ["full-access", true],
-          ["auto-accept-edits", true],
+        for (const runtimeMode of [
+          "full-access",
+          "auto-accept-edits",
+          "auto",
+          "approval-required",
         ] as const) {
-          if (withMcp && !(yield* h.fs.exists(mcpConfig))) {
-            yield* h.fs.makeDirectory(h.path.dirname(mcpConfig), { recursive: true });
-            yield* h.fs.writeFileString(
-              mcpConfig,
-              JSON.stringify({ mcpServers: { fixture: { command: "fixture" } } }),
-            );
-          }
-          const suffix = `${runtimeMode}-${withMcp ? "mcp" : "plain"}`;
-          // SCIENT-FORK:END
           const requestsBefore = (yield* h.readRequests).length;
-          const cliThreadId = ThreadId.make(`thread-antigravity-cli-${suffix}`);
+          const cliThreadId = ThreadId.make(`thread-antigravity-cli-${runtimeMode}`);
           const cliPolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
             runtimeMode,
             interactionMode: "default",
@@ -617,7 +680,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           });
           const cliSession = yield* h.instance.orchestrationAdapter.openSession({
             threadId: cliThreadId,
-            providerSessionId: ProviderSessionId.make(`provider-session-cli-${suffix}`),
+            providerSessionId: ProviderSessionId.make(`provider-session-cli-${runtimeMode}`),
             modelSelection,
             runtimePolicy: cliPolicy,
           });
@@ -629,23 +692,39 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           // SCIENT-FORK: Intel upgrades use this stored marker to recognize ACP sessions.
           expect(cliThread.nativeMetadata?.itemIdentityVersion).toBe(2);
           expect(cliThread.nativeThreadRef?.strength).toBe("strong");
+          // agy denies skill reads through profile config links that point outside --gemini-dir.
+          expect(
+            yield* decodeJson(
+              yield* fs.readFileString(path.join(h.profileDirectory, "config", "skills.json")),
+            ),
+          ).toEqual({
+            entries: [{ path: configSkills }],
+          });
+          expect(
+            yield* decodeJson(
+              yield* fs.readFileString(
+                path.join(h.profileDirectory, "antigravity-acp", "settings.json"),
+              ),
+            ),
+          ).not.toHaveProperty("permissions");
           expect(h.launches.at(-1)?.args).toEqual([
             "acp",
             "--gemini-dir",
             h.profileDirectory,
             "--app-data-dir",
             "antigravity-acp",
-            ...(withMcp ? ["--log-file", expect.any(String)] : []),
+            "--log-file",
+            expect.stringMatching(/[/\\]antigravity-acp[/\\]log[/\\]acp-server-t3-[^/\\]+\.log$/),
           ]);
-          if (withMcp) {
-            const log = h.launches.at(-1)!.args.at(-1)!;
-            expect(h.path.dirname(log)).toBe(
-              h.path.join(h.profileDirectory, "antigravity-acp", "log"),
-            );
-            expect(h.path.basename(log)).toMatch(/^acp-server-t3-[0-9a-f-]{36}\.log$/u);
-            expect(cliLogs.has(log)).toBe(false);
-            cliLogs.add(log);
-          }
+          // SCIENT-FORK:START
+          const log = h.launches.at(-1)!.args.at(-1)!;
+          expect(h.path.dirname(log)).toBe(
+            h.path.join(h.profileDirectory, "antigravity-acp", "log"),
+          );
+          expect(h.path.basename(log)).toMatch(/^acp-server-t3-[0-9a-f-]{36}\.log$/u);
+          expect(cliLogs.has(log)).toBe(false);
+          cliLogs.add(log);
+          // SCIENT-FORK:END
           expect(
             (yield* h.readRequests)
               .slice(requestsBefore)
@@ -736,7 +815,64 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
       }),
   );
 
+  it.effect.skipIf(windowsHost)(
+    "says system resources are unavailable when the OS refuses to launch the browser helper",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness();
+        h.controls.spawnErrorCode = "EAGAIN";
+        const modelSelection = { instanceId: h.instance.instanceId, model: "gemini-test-low" };
+        const error = yield* h.instance.orchestrationAdapter
+          .openSession({
+            threadId: ThreadId.make("thread-antigravity-no-resources"),
+            providerSessionId: ProviderSessionId.make("provider-session-antigravity-no-resources"),
+            modelSelection,
+            runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy.make({
+              runtimeMode: "approval-required",
+              interactionMode: "default",
+              cwd: h.profileDirectory,
+            }),
+          })
+          .pipe(Effect.scoped, Effect.flip);
+        expect(knownProviderFailureMessage(error)).toBe(
+          "Antigravity's helper process could not start because system resources are temporarily unavailable. Try again shortly.",
+        );
+        expect(Cause.pretty(Cause.fail(error))).toContain("spawn node EAGAIN");
+      }),
+  );
+
   // SCIENT-FORK: Scient keeps the qualified 1.4.5 runtime, so it refuses no PATH 1.4.5 or 1.5.0 agent here.
+
+  it.effect.skipIf(windowsHost)(
+    "says the configuration blocks Google sign-in instead of asking to retry (#69771)",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness();
+        const gateway = yield* h.makeExecutable("runtime gateway");
+        // Output and exit code of `agy acp --login` 1.6.6 with AGY_LLM_GATEWAY_URL set.
+        yield* h.fs.writeFileString(
+          gateway.executablePath,
+          [
+            "#!/bin/sh",
+            `printf '\\n%s\\n\\n' "interactive Google sign-in isn't available in this configuration"`,
+            "exit 1",
+            "",
+          ].join("\n"),
+        );
+        h.controls.selected = { ...gateway, harnessPath: null, version: "1.6.6" };
+        const auth = h.instance.auth;
+        if (!auth) return yield* Effect.die("Antigravity does not expose sign-in.");
+        yield* auth.start("owner");
+        const failed = yield* auth.subscribe("owner").pipe(
+          Stream.filter((state) => state.phase === "failed"),
+          Stream.runHead,
+          Effect.map(Option.getOrThrow),
+        );
+        expect(failed.message).toMatch(/configuration/i);
+        expect(failed.message).not.toContain("Start sign-in again");
+        yield* h.assertClosed;
+      }),
+  );
 
   it.effect.skipIf(windowsHost)(
     "closes refresh processes and clears account metadata when Google sign-in is required",
@@ -834,6 +970,67 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           status: "current",
           latestVersion: "1.5.18",
         });
+      }),
+  );
+
+  it.effect.skipIf(windowsHost)(
+    "a disabled instance does not pair the remembered PATH version with the managed runtime's update (#59214)",
+    () =>
+      Effect.gen(function* () {
+        const config = yield* ServerConfig.ServerConfig;
+        const managedBehind: ProviderInstallState = {
+          ...outdatedManagedRuntime,
+          installedVersion: "1.5.26",
+          version: "1.6.0",
+        };
+        const h = yield* makeHarness({ installState: managedBehind });
+        h.controls.selected = {
+          ...(yield* h.makeExecutable("path-agy", { agentVersion: "1.6.0" })),
+          source: "path",
+          version: "1.6.0",
+          managedVersionDirectory: null,
+        };
+        yield* h.instance.snapshot.refresh;
+        const enabled = yield* h.instance.snapshot.getSnapshot;
+        expect(enabled.version).toBe("1.6.0");
+        expect(enabled.versionAdvisory?.status).not.toBe("behind_latest");
+        yield* writeProviderStatusCache({
+          filePath: yield* resolveProviderStatusCachePath({
+            cacheDir: config.providerStatusCacheDir,
+            instanceId: h.instance.instanceId,
+          }),
+          provider: enabled,
+        });
+
+        const disabled = yield* AntigravityDriver.create({
+          instanceId: h.instance.instanceId,
+          displayName: "Google test account",
+          enabled: false,
+          config: AntigravityDriver.defaultConfig(),
+          environment: [],
+        }).pipe(
+          Effect.provideService(
+            AntigravityInstallation.AntigravityInstallation,
+            makeTestInstallation(config.stateDir, {
+              state: Effect.succeed(managedBehind),
+              latestVersion: Effect.succeed("1.6.0"),
+              // SCIENT-FORK:START — Scient's driver resolves its runtime on create.
+              resolve: () =>
+                Effect.fail(
+                  new AntigravityInstallation.AntigravityInstallationError({
+                    operation: "resolve",
+                    detail: "The runtime summary is not under test.",
+                  }),
+                ),
+              // SCIENT-FORK:END
+            }),
+          ),
+        );
+        const snapshot = yield* disabled.snapshot.getSnapshot;
+        // The provider card draws the update arrow beside `snapshot.version`, so both must
+        // describe the same installation.
+        expect(snapshot.versionAdvisory?.currentVersion ?? snapshot.version).toBe(snapshot.version);
+        yield* h.assertClosed;
       }),
   );
 
@@ -1391,6 +1588,28 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
       expect(snapshot.usageLimits?.needsUsageAccess).toBe(true);
       expect(snapshot.auth.email).toBeUndefined();
       expect(h.launches.filter((launch) => launch.args.includes("usage"))).toEqual([]);
+      yield* h.assertClosed;
+    }),
+  );
+
+  it.effect.skipIf(windowsHost)("shows no limits notice after the user turns usage off", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness({ savedUsageAccess: "denied" });
+      const provider = yield* h.instance.snapshot.refresh;
+      expect(provider).toMatchObject({ enabled: true, installed: true });
+      expect(
+        collectLimitNotices(
+          new Map([
+            [
+              EnvironmentId.make("env-a"),
+              {
+                entry: { target: { label: "Laptop" } },
+                serverConfig: { providers: [provider] },
+              },
+            ],
+          ]),
+        ),
+      ).toEqual([]);
       yield* h.assertClosed;
     }),
   );

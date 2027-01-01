@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Full text is part of Scient's explicit source store filesystem boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- Full text is part of Scient's explicit source store filesystem boundary.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 

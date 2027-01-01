@@ -5,15 +5,29 @@ import {
   downloadEnvironmentSpeechModel,
   getEnvironmentSpeechModels,
   getEnvironmentSpeechStatus,
+  getEnvironmentSpeechStreamUrl,
+  openSpeechStream,
 } from "@t3tools/client-runtime/voice-input";
 import { chooseSetupSpeechModel } from "@t3tools/shared/speech";
-import { WS_METHODS, type VoiceLanguagePreference } from "@t3tools/contracts";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import {
+  DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+  type EnvironmentSpeechModel,
+  type EnvironmentSpeechStatus,
+  type SpeechStreamText,
+} from "@t3tools/contracts/speech";
+import type {
+  VoiceLanguagePreference,
+  VoiceTranscribeRequest,
+  VoiceTranscriptionLanguage,
+} from "@t3tools/contracts/voice";
 import * as Option from "effect/Option";
 
 import { isElectron } from "../../env";
 import { useEnvironment } from "../../state/environments";
 import { connectionAtomRuntime } from "../../connection/runtime";
 import { useStableCallback } from "../../hooks/useStableCallback";
+import { PcmResampler } from "../../speech/pcmResampler";
 import {
   getClientSettings,
   updateClientSettings,
@@ -25,7 +39,10 @@ import { localEnvironmentIdAtom } from "../../state/primaryEnvironment";
 import { usePreparedConnection } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { dictationCommand, makeDictationTranscriber } from "./chatGptDictation";
+import type { VoiceJobTranscriber } from "./voiceProcessing";
+import { chooseDictationEngine } from "./dictationEngine";
 import { getVoiceBridge, type VoiceSetupClient } from "./voiceClient";
+import { VOICE_CLIP_SAMPLE_RATE_HZ, decodeWavSamples } from "./voiceWavEncoder";
 
 const dictationWaitCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "environment-data:voice:dictation-wait",
@@ -45,6 +62,40 @@ export function legacyDictationCatalogModel(
   return language === "he" || (language === "auto" && preferred[0] === "he")
     ? HEBREW_TURBO
     : MULTILINGUAL_TURBO;
+}
+
+/** Live text that trails the speaker by more than this distracts instead of helping. */
+const LIVE_MAX_SECONDS_PER_30S = 10;
+
+/** Whether this computer runs a streaming model fast enough to follow speech. */
+export function followsSpeech(
+  status: EnvironmentSpeechStatus,
+  model: Pick<EnvironmentSpeechModel, "supportsStreaming" | "benchmark"> | undefined,
+): boolean {
+  if (!status.supported || !status.supportsStreamModel || !model?.supportsStreaming) return false;
+  const seconds = model.benchmark?.secondsPer30s[status.benchmarkTier];
+  return seconds == null
+    ? status.benchmarkTier === "accelerated"
+    : seconds <= LIVE_MAX_SECONDS_PER_30S;
+}
+
+/** One request may not run longer than the two minutes after which either side gives up. */
+const WHOLE_MAX_TRANSCRIPTION_SECONDS = 90;
+const WHOLE_MAX_MS = 600_000;
+
+/**
+ * How much audio a model hears as one recording, or null to send its pieces one by one. Models that
+ * cannot stream, such as ivrit.ai's Hebrew ones, read context across the whole recording.
+ */
+export function wholeRecordingMaxMs(
+  status: EnvironmentSpeechStatus,
+  model: Pick<EnvironmentSpeechModel, "supportsStreaming" | "benchmark"> | undefined,
+): number | null {
+  if (!status.supported || !status.supportsStreamModel || !model || model.supportsStreaming)
+    return null;
+  const seconds = model.benchmark?.secondsPer30s[status.benchmarkTier];
+  if (!seconds) return null;
+  return Math.min(WHOLE_MAX_MS, (WHOLE_MAX_TRANSCRIPTION_SECONDS / seconds) * 30_000);
 }
 
 export function useCatalogDictation(language: VoiceLanguagePreference): {
@@ -111,9 +162,43 @@ export function useCatalogDictation(language: VoiceLanguagePreference): {
     };
   };
 
-  const select = (id: string) =>
-    updateClientSettings({ voiceCatalogModelId: id, voiceDictationEngine: "local" });
-  const forModel = (id: string) => {
+  const select = (id: string) => chooseDictationEngine("local", { voiceCatalogModelId: id });
+  const capabilities = async (id: string) => {
+    const [status, catalog] = await Promise.all([
+      runEnvironmentSpeech(getEnvironmentSpeechStatus(prepared)),
+      runEnvironmentSpeech(getEnvironmentSpeechModels(prepared, true)),
+    ]);
+    return { status, model: catalog.models.find((model) => model.id === id) };
+  };
+  const openStream = async (input: {
+    readonly modelId: string;
+    readonly language: VoiceTranscriptionLanguage | undefined;
+    readonly hints?: VoiceTranscribeRequest["hints"];
+    readonly signal: AbortSignal;
+    readonly onText?: (text: SpeechStreamText) => void;
+  }) => {
+    const url = await runEnvironmentSpeech(getEnvironmentSpeechStreamUrl(prepared), {
+      signal: input.signal,
+    });
+    return openSpeechStream({
+      url,
+      modelId: input.modelId,
+      audioEncoding: "pcm16",
+      partialText: input.onText !== undefined,
+      options: {
+        ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+        speechLanguage: input.language ?? "auto",
+        speechSilenceFiltering: getClientSettings().speechSilenceFiltering,
+        speechRemoveFillerWords: getClientSettings().speechRemoveFillerWords,
+        ...(input.hints?.length ? { speechHints: input.hints } : {}),
+      },
+      signal: input.signal,
+      canSend: () => true,
+      onText: (text) => input.onText?.(text),
+      onError: () => undefined,
+    });
+  };
+  const forModel = (id: string): VoiceJobTranscriber => {
     const transcriber = makeDictationTranscriber(run, environmentId, {
       kind: "local",
       modelId: id,
@@ -129,6 +214,37 @@ export function useCatalogDictation(language: VoiceLanguagePreference): {
       waitingForWorker: async (signal: AbortSignal) => {
         const result = await wait({ environmentId, input: undefined }, { signal });
         return result._tag === "Success" && result.value.waiting;
+      },
+      openLive: async ({ language: spoken, signal, onText }) => {
+        if (!getClientSettings().speechStreaming) return null;
+        const { status, model } = await capabilities(id);
+        if (signal.aborted || !followsSpeech(status, model)) return null;
+        if (spoken && !model?.languages.includes(spoken)) return null;
+        return openStream({ modelId: id, language: spoken, signal, onText });
+      },
+      openWhole: async ({ hints, language: spoken }, signal) => {
+        const { status, model } = await capabilities(id);
+        const maxMs = wholeRecordingMaxMs(status, model);
+        if (maxMs === null) return null;
+        return {
+          maxMs,
+          transcribe: async (pieces) => {
+            const stream = await openStream({
+              modelId: id,
+              language: spoken,
+              ...(hints ? { hints } : {}),
+              signal,
+            });
+            const resampler = new PcmResampler(VOICE_CLIP_SAMPLE_RATE_HZ);
+            for (const piece of pieces) {
+              const samples = decodeWavSamples(new Uint8Array(await piece.arrayBuffer()));
+              stream.feed(resampler.push(samples));
+              await stream.drained();
+            }
+            stream.feed(resampler.flush());
+            return stream.finish();
+          },
+        };
       },
     };
   };

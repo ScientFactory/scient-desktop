@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Real profile folders stand in for a profile whose browser stopped answering.
+// oxlint-disable effecttsgo/node-builtin-import -- Real profile folders stand in for a profile whose browser stopped answering.
 import * as NodeEvents from "node:events";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";

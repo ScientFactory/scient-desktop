@@ -282,6 +282,7 @@ import {
   GuestShareCreateError,
   GuestShareCreateInput,
   GuestShareCreateResult,
+  GuestShareListResult,
 } from "./guestShare.ts";
 import { PullRequestReviewGuideResult } from "./pullRequestReviewGuide.ts";
 import {
@@ -430,6 +431,7 @@ import {
   PreviewStopLocalServerError,
   PreviewStopLocalServerInput,
   PreviewOpenInput,
+  PreviewReportOffscreenInput,
   PreviewReportStatusInput,
   PreviewResizeInput,
   PreviewAdjustInput,
@@ -486,6 +488,10 @@ import {
   ServerProcessResourceHistoryResult,
   ServerSignalProcessInput,
   ServerSignalProcessResult,
+  ServerSetTelemetryTierInput,
+  ServerReportClientErrorInput,
+  ServerTelemetryStatus,
+  TelemetryLockedError,
   ServerUpsertKeybindingInput,
   ServerUpsertKeybindingResult,
 } from "./server.ts";
@@ -502,6 +508,7 @@ import {
   ProviderConsumeResetCreditResult,
 } from "./providerUsageLimits.ts";
 import { UsagePricing, UsageReadError, UsageSummary, UsageSummaryInput } from "./usage.ts";
+import { WrappedHistory, WrappedReadError } from "./wrapped.ts";
 import {
   StorageCleanupReport,
   DatabaseReclaimError,
@@ -630,6 +637,7 @@ import {
   WsExtensionsConnectorImportableRpc,
   WsExtensionsConnectorUndoRpc,
   WsExtensionsConnectorExportRpc,
+  WsExtensionsSettingsServerMoveRpc,
   WsExtensionsConnectorUpdateRpc,
   WsExtensionsDeliveryReceiptRpc,
   WsExtensionsDiscoverCatalogRpc,
@@ -660,12 +668,15 @@ import {
   WsAccountsApprovalRespondRpc,
   WsAccountsHandoffCancelRpc,
   WsAccountsHandoffInsertCodeRpc,
+  WsAccountsHandoffShowCodesRpc,
   WsAccountsNeedsYouDismissRpc,
   WsAccountsHandoffShowRpc,
   WsAccountsSignInLinkRpc,
   WsAccountsHandoffAccessRpc,
   WsAccountsHandoffUseSavedRpc,
   WsAccountsFillValuesRpc,
+  WsAccountsRememberHujiIdRpc,
+  WsAccountsDetailsRpc,
   WsAccountsRevealRpc,
   WsAccountsUsePasswordRpc,
   WsAccountsRemovePasswordVersionRpc,
@@ -715,6 +726,9 @@ import {
   WsAccountsSetAgentAccessRpc,
   WsAccountsSetControlsRpc,
   WsAccountsSetRenewAutomaticallyRpc,
+  WsAccountsSortRpc,
+  WsAccountsPinTaskRpc,
+  WsAccountsSaveTaskRpc,
   WsAccountsExternalIdentitiesRpc,
   WsAccountsSnapshotRpc,
   WsAccountsSubscribeChangesRpc,
@@ -1095,12 +1109,15 @@ export const WS_METHODS = {
   serverGetResourceTelemetryHistory: "server.getResourceTelemetryHistory",
   serverRetryResourceTelemetry: "server.retryResourceTelemetry",
   serverCheckOtlpEndpoint: "server.checkOtlpEndpoint",
+  serverSetTelemetryTier: "server.setTelemetryTier",
+  serverReportClientError: "server.reportClientError",
   serverListTextGeneratorModels: "server.listTextGeneratorModels",
   serverPrepareTriage: "server.prepareTriage",
   serverSignalProcess: "server.signalProcess",
   serverReportClientActivity: "server.reportClientActivity",
   serverGetUsageSummary: "server.getUsageSummary",
   serverRefreshUsageRates: "server.refreshUsageRates",
+  serverGetWrappedHistory: "server.getWrappedHistory",
 
   // Scient-owned optional voice transcript correction.
   voiceManageWords: "voice.manageWords",
@@ -1131,6 +1148,7 @@ export const WS_METHODS = {
   secretsStorePasted: "secrets.storePasted",
   agentFeedbackAnswerRequest: "agentFeedback.answerRequest",
   guestShareCreate: "guestShare.create",
+  guestShareList: "guestShare.list",
   scheduledTasksListWebhookDeliveries: "scheduledTasks.listWebhookDeliveries",
   scheduledTasksGetWebhookDelivery: "scheduledTasks.getWebhookDelivery",
 
@@ -1487,11 +1505,14 @@ const WsThreadHandoffOptionsRpc = Rpc.make(WS_METHODS.threadHandoffOptions, {
   // SCIENT-FORK:START — `conversationOnly` asks where the conversation alone could go. The reply
   // echoes it, so a client knows this server read it: an older one ignores the field.
   payload: Schema.Struct({ threadId: ThreadId, conversationOnly: ThreadHandoffConversationOnly }),
+  // SCIENT-FORK:END
   success: Schema.Struct({
     options: Schema.Array(ThreadHandoffOption),
+    scratch: Schema.optionalKey(Schema.Boolean),
+    // SCIENT-FORK:START
     conversationOnly: ThreadHandoffConversationOnly,
+    // SCIENT-FORK:END
   }),
-  // SCIENT-FORK:END
   error: Schema.Union([ThreadHandoffError, EnvironmentAuthorizationError]),
 });
 
@@ -1777,6 +1798,19 @@ const WsServerCheckOtlpEndpointRpc = Rpc.make(WS_METHODS.serverCheckOtlpEndpoint
   error: EnvironmentAuthorizationError,
 });
 
+const WsServerSetTelemetryTierRpc = Rpc.make(WS_METHODS.serverSetTelemetryTier, {
+  payload: ServerSetTelemetryTierInput,
+  success: ServerTelemetryStatus,
+  error: Schema.Union([TelemetryLockedError, ServerSettingsError, EnvironmentAuthorizationError]),
+});
+
+/** Answers whether the report was queued; false below Full or when throttled. */
+const WsServerReportClientErrorRpc = Rpc.make(WS_METHODS.serverReportClientError, {
+  payload: ServerReportClientErrorInput,
+  success: Schema.Boolean,
+  error: EnvironmentAuthorizationError,
+});
+
 const WsServerListTextGeneratorModelsRpc = Rpc.make(WS_METHODS.serverListTextGeneratorModels, {
   payload: ListTextGeneratorModelsInput,
   success: ListTextGeneratorModelsResult,
@@ -1799,6 +1833,12 @@ const WsServerRefreshUsageRatesRpc = Rpc.make(WS_METHODS.serverRefreshUsageRates
   payload: Schema.Struct({}),
   success: UsagePricing,
   error: EnvironmentAuthorizationError,
+});
+
+const WsServerGetWrappedHistoryRpc = Rpc.make(WS_METHODS.serverGetWrappedHistory, {
+  payload: Schema.Struct({}),
+  success: WrappedHistory,
+  error: Schema.Union([EnvironmentAuthorizationError, WrappedReadError]),
 });
 
 const WsServerSignalProcessRpc = Rpc.make(WS_METHODS.serverSignalProcess, {
@@ -2789,7 +2829,7 @@ const WsPreviewReportProfilesRpc = Rpc.make(WS_METHODS.previewReportProfiles, {
 });
 
 const WsPreviewReportStatusRpc = Rpc.make(WS_METHODS.previewReportStatus, {
-  payload: PreviewReportStatusInput,
+  payload: Schema.Union([PreviewReportStatusInput, PreviewReportOffscreenInput]),
   error: Schema.Union([PreviewError, EnvironmentAuthorizationError]),
 });
 
@@ -3126,6 +3166,12 @@ export const WsSubscribeServerConfigRpc = Rpc.make(WS_METHODS.subscribeServerCon
     discoveryDeltas: Schema.optional(Schema.Boolean),
     /** Send checkedAt-only provider and usage-limit polls as `checkStampsUpdated`; older clients reject the event type. */
     checkStampDeltas: Schema.optional(Schema.Boolean),
+    /**
+     * Digest from `serverConfigSnapshotDigest` of the `ServerConfig` this client already holds.
+     * When it matches, the server replies with `snapshotUnchanged` instead of resending the
+     * snapshot; older servers ignore it and send the full snapshot.
+     */
+    knownConfigDigest: Schema.optional(TrimmedNonEmptyString),
   }),
   success: ServerConfigStreamEvent,
   error: Schema.Union([KeybindingsConfigError, ServerSettingsError, EnvironmentAuthorizationError]),
@@ -3263,6 +3309,12 @@ const WsGuestShareCreateRpc = Rpc.make(WS_METHODS.guestShareCreate, {
   error: Schema.Union([GuestShareCreateError, EnvironmentAuthorizationError]),
 });
 
+const WsGuestShareListRpc = Rpc.make(WS_METHODS.guestShareList, {
+  payload: Schema.Struct({}),
+  success: GuestShareListResult,
+  error: Schema.Union([OrchestrationV2GetShellSnapshotError, EnvironmentAuthorizationError]),
+});
+
 const WsSecretsAnswerRequestRpc = Rpc.make(WS_METHODS.secretsAnswerRequest, {
   payload: SecretRequestAnswerInput,
   error: Schema.Union([SecretRequestError, EnvironmentAuthorizationError]),
@@ -3367,6 +3419,7 @@ export const WsConversationRpcGroup = RpcGroup.make(
   WsScheduledTasksRunNowRpc,
   WsScheduledTasksRotateWebhookTokenRpc,
   WsGuestShareCreateRpc,
+  WsGuestShareListRpc,
   WsSecretsAnswerRequestRpc,
   WsSecretsStorePastedRpc,
   WsAgentFeedbackAnswerRequestRpc,
@@ -3489,10 +3542,13 @@ export const WsServerManagementRpcGroup = RpcGroup.make(
   WsServerGetProcessResourceHistoryRpc,
   WsServerGetResourceTelemetryHistoryRpc,
   WsServerCheckOtlpEndpointRpc,
+  WsServerSetTelemetryTierRpc,
+  WsServerReportClientErrorRpc,
   WsServerListTextGeneratorModelsRpc,
   WsServerPrepareTriageRpc,
   WsServerGetUsageSummaryRpc,
   WsServerRefreshUsageRatesRpc,
+  WsServerGetWrappedHistoryRpc,
   WsServerRetryResourceTelemetryRpc,
   WsServerSignalProcessRpc,
   WsServerReportClientActivityRpc,
@@ -3756,6 +3812,7 @@ export const WsExtensionsRpcGroup = RpcGroup.make(
   WsExtensionsConnectorImportableRpc,
   WsExtensionsConnectorUndoRpc,
   WsExtensionsConnectorExportRpc,
+  WsExtensionsSettingsServerMoveRpc,
   WsExtensionsDiscoverSearchRpc,
   WsExtensionsBrandIconRpc,
   WsExtensionsProviderStoreSearchRpc,
@@ -3783,12 +3840,15 @@ export const WsAccountsRpcGroup = RpcGroup.make(
   WsAccountsApprovalRespondRpc,
   WsAccountsHandoffCancelRpc,
   WsAccountsHandoffInsertCodeRpc,
+  WsAccountsHandoffShowCodesRpc,
   WsAccountsNeedsYouDismissRpc,
   WsAccountsHandoffShowRpc,
   WsAccountsSignInLinkRpc,
   WsAccountsHandoffAccessRpc,
   WsAccountsHandoffUseSavedRpc,
   WsAccountsFillValuesRpc,
+  WsAccountsRememberHujiIdRpc,
+  WsAccountsDetailsRpc,
   WsAccountsRevealRpc,
   WsAccountsUsePasswordRpc,
   WsAccountsRemovePasswordVersionRpc,
@@ -3838,6 +3898,9 @@ export const WsAccountsRpcGroup = RpcGroup.make(
   WsAccountsSetAgentAccessRpc,
   WsAccountsSetControlsRpc,
   WsAccountsSetRenewAutomaticallyRpc,
+  WsAccountsSortRpc,
+  WsAccountsPinTaskRpc,
+  WsAccountsSaveTaskRpc,
   WsAccountsExternalIdentitiesRpc,
   WsAccountsSnapshotRpc,
   WsAccountsSubscribeChangesRpc,

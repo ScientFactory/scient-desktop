@@ -12,12 +12,13 @@ import * as Stream from "effect/Stream";
 
 import * as SqlClient from "effect/sql/SqlClient";
 
-import type { OrchestrationV2DomainEvent } from "@t3tools/contracts";
+import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
+import { PHONE_ALERT_HOLD_MS } from "../relay/AgentAwarenessRelay.ts";
 import { windowsPowerShellPath } from "@t3tools/shared/windowsSystem";
 // SCIENT-FORK:START — busy means Scient's executing work, not any open run.
 import * as ScientKeepAwakeWork from "../scient/keepAwake/KeepAwakeService.ts";
@@ -26,8 +27,25 @@ import { forkParked } from "../serverActivation.ts";
 import * as Settings from "../serverSettings.ts";
 import { holdWindowsSleepInhibitorNative } from "./windowsKeepAwake.ts";
 
-// Bridges gaps between back-to-back runs, so a long-idle machine does not sleep mid-queue.
-const RELEASE_GRACE = Duration.seconds(60);
+// Bridges gaps between back-to-back runs, so a long-idle machine does not sleep mid-queue. Outlasts
+// a held phone alert, which would otherwise go out only once the machine wakes.
+const RELEASE_GRACE = Duration.millis(PHONE_ALERT_HOLD_MS + 30_000);
+
+// Events that can change whether a run, native subagent, background task or watch is holding work.
+const workEvents: ReadonlySet<OrchestrationV2DomainEvent["type"]> = new Set([
+  "run.created",
+  "run.updated",
+  "provider-thread.updated",
+  "subagent.updated",
+  "thread.pull-request-synced",
+  "thread.pull-request-link-updated",
+  // Carries a pull request unlink made through `thread.metadata.update`.
+  "thread.metadata-updated",
+  "thread.archived",
+  "thread.unarchived",
+  "thread.settled",
+  "thread.deleted",
+]);
 
 // ES_CONTINUOUS | ES_SYSTEM_REQUIRED, held by the calling thread until the script ends.
 // SCIENT-FORK: the Scient namespace for the PowerShell type.
@@ -136,6 +154,7 @@ const retryWithBackoff =
   <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     effect.pipe(
       Effect.tapCause((cause) => Effect.logWarning(message, { cause })),
+      // oxlint-disable-next-line t3code/no-unbounded-retry -- background supervisor: reads, the event subscription and the inhibitor must come back; the capped backoff runs until the service's fiber is interrupted
       Effect.retry(backoff),
     );
 
@@ -179,23 +198,8 @@ export const acquireTranscriptionHold = Effect.fn("KeepAwake.acquireTranscriptio
   },
 );
 
-// Events that can change whether any run, background task or checks-pending watch is holding work.
-const workEvents: ReadonlySet<OrchestrationV2DomainEvent["type"]> = new Set([
-  "run.created",
-  "run.updated",
-  "provider-thread.updated",
-  "thread.pull-request-synced",
-  "thread.pull-request-link-updated",
-  // Carries a pull request unlink made through `thread.metadata.update`.
-  "thread.metadata-updated",
-  "thread.archived",
-  "thread.unarchived",
-  "thread.settled",
-  "thread.deleted",
-]);
-
-// Background work `backgroundWorkHoldsCompletion` holds a thread for.
-const pendingBackgroundWork = (sql: SqlClient.SqlClient) => sql`
+// Background work `backgroundWorkHoldsCompletion` holds a thread for, or a running native subagent.
+const backgroundWork = (sql: SqlClient.SqlClient) => sql`
       EXISTS (
         SELECT 1 FROM orchestration_v2_projection_provider_threads AS provider_thread
           INDEXED BY orchestration_v2_projection_provider_threads_pending_tasks_idx
@@ -217,6 +221,7 @@ const pendingBackgroundWork = (sql: SqlClient.SqlClient) => sql`
               OR json_extract(task.value, '$.kind') IN ('subagent', 'background_task')
           )
       )
+      OR EXISTS (${ScientKeepAwakeWork.runningNativeAgents(sql)})
 `;
 
 /**
@@ -230,8 +235,11 @@ export const hasProviderWork = Effect.gen(function* () {
       EXISTS (
         SELECT 1 FROM orchestration_v2_projection_runs
         WHERE status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
+          -- A held message waits until the queue resumes.
+          AND NOT (status = 'queued' AND json_valid(payload_json)
+            AND json_extract(payload_json, '$.queueHeld') IS 1)
       )
-      OR ${pendingBackgroundWork(sql)}
+      OR ${backgroundWork(sql)}
     ) AS active
   `.pipe(NodeSqliteClient.readOnly);
   return rows[0]?.active === 1;
@@ -251,16 +259,41 @@ export const activeWork = Effect.fn("KeepAwake.activeWork")(function* (
   return Stream.unwrap(
     events.latestApplicationSequence.pipe(
       retryWithBackoff("keep-awake could not read the event cursor"),
-      Effect.map((afterSequence) =>
-        Stream.concat(
+      Effect.map((afterSequence) => {
+        const runningAgents = new Set<string>();
+        return Stream.concat(
           Stream.succeed(undefined),
+          // Filter before the live buffer so streaming message updates are never queued or sized.
           events
-            .streamApplicationEvents({ afterSequence })
+            .streamProjectedApplicationEvents({
+              afterSequence,
+              filter: (stored) => "event" in stored && workEvents.has(stored.event.type),
+              project: (stored) => ({
+                sequence: stored.sequence,
+                agent:
+                  "event" in stored && stored.event.type === "subagent.updated"
+                    ? {
+                        id: stored.event.payload.id,
+                        running: stored.event.payload.status === "running",
+                      }
+                    : undefined,
+              }),
+            })
             .pipe(
-              Stream.filter((stored) => "event" in stored && workEvents.has(stored.event.type)),
+              // An agent also updates on every progress note; only starting or ending changes work.
+              Stream.filter(({ agent }) => {
+                if (agent === undefined) return true;
+                if (!agent.running) {
+                  runningAgents.delete(agent.id);
+                  return true;
+                }
+                const started = !runningAgents.has(agent.id);
+                runningAgents.add(agent.id);
+                return started;
+              }),
             ),
-        ),
-      ),
+        );
+      }),
     ),
   ).pipe(
     Stream.mapEffect(() => hasWork),
@@ -305,10 +338,13 @@ export const layer = Layer.effectDiscard(
             Stream.succeed(undefined),
             // SCIENT-FORK:START — any thread event can change Scient's work; see scientWork.
             Stream.merge(
-              events.streamApplicationEvents({ afterSequence }).pipe(
-                Stream.filter((stored) => "event" in stored),
-                Stream.groupedWithin(10_000, "1 second"),
-              ),
+              events
+                .streamProjectedApplicationEvents({
+                  afterSequence,
+                  filter: (stored) => "event" in stored,
+                  project: ({ sequence }) => ({ sequence }),
+                })
+                .pipe(Stream.groupedWithin(10_000, "1 second")),
               Stream.tick("1 minute").pipe(Stream.drop(1)),
             ),
             // SCIENT-FORK:END

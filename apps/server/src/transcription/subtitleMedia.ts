@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Shares the media pipeline's Promise process boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- Shares the media pipeline's Promise process boundary.
 import * as NodeCrypto from "node:crypto";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";

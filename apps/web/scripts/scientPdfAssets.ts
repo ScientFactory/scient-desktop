@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Vite build plugin copies immutable package assets.
+// oxlint-disable effecttsgo/node-builtin-import -- Vite build plugin copies immutable package assets.
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";

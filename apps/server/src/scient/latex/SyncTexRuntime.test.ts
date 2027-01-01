@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- native receipt fixture hashing.
+// oxlint-disable effecttsgo/node-builtin-import -- native receipt fixture hashing.
 import * as NodeCrypto from "node:crypto";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -29,6 +29,7 @@ const runtimeLayer = (command: string, cwd: string) => {
   );
 };
 const encodeUnknownJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+const isWindows = HostProcess.Platform.defaultValue() === "win32";
 
 describe("SyncTexRuntime", () => {
   it.effect("finds a helper staged after an earlier missing-runtime request", () =>
@@ -59,7 +60,11 @@ describe("SyncTexRuntime", () => {
           ],
         });
         yield* fileSystem.writeFileString(path.join(root, "provenance.json"), receipt);
-        expect(yield* runtime.resolve).toEqual({ command: executable, source: "bundled" });
+        expect(yield* runtime.resolve).toEqual({
+          command: executable,
+          source: "bundled",
+          inversePerResultInput: false,
+        });
       }).pipe(Effect.provide(runtimeLayer(executable, root)));
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
@@ -78,6 +83,7 @@ describe("SyncTexRuntime", () => {
         component: "synctex",
         cliVersion: "1.7",
         parserVersion: "1.31",
+        inversePerResultInput: true,
         platformKey: "darwin-arm64",
         files: [
           {
@@ -93,8 +99,14 @@ describe("SyncTexRuntime", () => {
         Effect.flatMap((runtime) => runtime.resolve),
         Effect.provide(runtimeLayer(executable, root)),
       );
-      expect(resolved).toEqual({ command: executable, source: "bundled" });
-      expect((yield* fileSystem.stat(executable)).mode & 0o777).toBe(0o555);
+      expect(resolved).toEqual({
+        command: executable,
+        source: "bundled",
+        inversePerResultInput: true,
+      });
+      if (!isWindows) {
+        expect((yield* fileSystem.stat(executable)).mode & 0o777).toBe(0o555);
+      }
 
       yield* fileSystem.chmod(executable, 0o755);
       yield* fileSystem.writeFileString(executable, "modified");
@@ -107,7 +119,7 @@ describe("SyncTexRuntime", () => {
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
-  it.effect("restores execute bits only after verifying a copied POSIX helper", () =>
+  it.effect.skipIf(isWindows)("restores execute bits on a verified POSIX helper", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;

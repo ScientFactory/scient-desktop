@@ -85,7 +85,7 @@ function computeRepresentationByteLength(representation: ComputeRepresentation):
   }
 }
 
-export function computeRepresentationBundleByteLength(bundle: {
+function computeRepresentationBundleByteLength(bundle: {
   readonly representations: ReadonlyArray<ComputeRepresentation>;
   readonly metadataJson: string | null;
 }): number {

@@ -192,8 +192,8 @@ export const LatexReadingAnchor = Extension.create<{ readonly syncLayout: () => 
             const box = scroll.getBoundingClientRect();
             const paper = view.dom.getBoundingClientRect();
             // Nothing above can move the reading position, unless blocks are loading there.
-            if (paper.top >= box.top && !above) return;
-            const target = readLatexVisibleReadingTarget(view, box, paper);
+            if (paper.top >= box.top + scroll.clientTop && !above) return;
+            const target = readLatexVisibleReadingTarget(view, scroll, box, paper);
             if (!target) return;
             const { element, left, top: y } = target;
             // The line itself: within a long paragraph, content above it can
@@ -392,8 +392,9 @@ export const LatexReadingAnchor = Extension.create<{ readonly syncLayout: () => 
           };
           // ProseMirror redraws a block whose attributes change under it; this
           // marker is ours, so its observer is paused while it is written.
-          const observer = (view as EditorView & { domObserver: { stop(): void; start(): void } })
-            .domObserver;
+          const observer = (
+            view as EditorView & { domObserver: { stop(): void; start(): void; flush(): void } }
+          ).domObserver;
           const unobserved = (change: () => void) => {
             observer.stop();
             try {
@@ -402,9 +403,16 @@ export const LatexReadingAnchor = Extension.create<{ readonly syncLayout: () => 
               observer.start();
             }
           };
+          // Chromium settles where a press put the caret only when it is first read, and in a block
+          // hidden again that is the block's start. So the editor reads it while the block is drawn.
+          const hideTarget = (target: Element) => {
+            observer.flush();
+            unobserved(() => target.removeAttribute("data-latex-measure"));
+          };
           // Right after scrolling an opening slice into view, Chromium can hit the
           // paragraph but report offset zero for every word until its next paint.
-          // Render the pointed block for both hit tests, before and after loading.
+          // Render the pointed block until the next frame: the browser places a press's caret, and
+          // ProseMirror reads a drop, only after this listener and its microtasks have run.
           const revealTarget = (event: Event) => {
             if (!view.dom.hasAttribute("data-latex-loading")) return;
             let block = event.target instanceof Element ? event.target : null;
@@ -413,9 +421,8 @@ export const LatexReadingAnchor = Extension.create<{ readonly syncLayout: () => 
             if (!block || block === view.dom || block.hasAttribute("data-latex-measure")) return;
             const target = block;
             unobserved(() => target.setAttribute("data-latex-measure", ""));
-            queueMicrotask(() => {
-              if (!disposed && target.parentElement === view.dom)
-                unobserved(() => target.removeAttribute("data-latex-measure"));
+            requestAnimationFrame(() => {
+              if (!disposed && target.parentElement === view.dom) hideTarget(target);
             });
           };
           view.dom.addEventListener("drop", revealTarget, true);
@@ -545,6 +552,15 @@ export const LatexReadingAnchor = Extension.create<{ readonly syncLayout: () => 
               type === "insertFromDrop"
             )
               return;
+            // The first page plan can set this line on another page or column.
+            if (!latexPagedKey.getState(view.state)?.plan) {
+              const { head } = view.state.selection;
+              const box = scroller()?.getBoundingClientRect();
+              const top = view.coordsAtPos(head).top;
+              if (box && top >= box.top && top < box.bottom)
+                anchorLatexReadingLine(view, head, top);
+              return;
+            }
             const line = writingLine(view.state);
             if (!line) return;
             const same = (other: typeof declined) =>

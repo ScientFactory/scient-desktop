@@ -1,4 +1,5 @@
-import type { RecordingSession, ScopedThreadRef } from "@t3tools/contracts";
+import type { RecordingSession } from "@t3tools/contracts/recordingSession";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useGT } from "gt-react";
 import { lazy, Suspense, useState } from "react";
 import { useRightPanelStore } from "../../rightPanelStore";

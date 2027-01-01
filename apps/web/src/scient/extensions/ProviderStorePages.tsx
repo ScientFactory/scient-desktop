@@ -1,16 +1,15 @@
+import { useSearchAction } from "../analytics/useSearchAction";
 import { useListState, useRememberListPage } from "./extensionHistory";
 import { PluginContents } from "./PluginContents";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
-import {
-  ProviderInstanceId,
-  type DiscoverEntry,
-  type ProviderStoreEntry,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { DiscoverEntry, ProviderStoreEntry } from "@t3tools/contracts/scient/extensions";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { Link } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
 import { type Ref, useContext, useImperativeHandle, useRef } from "react";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import * as Option from "effect/Option";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
@@ -35,6 +34,7 @@ import {
   extensionsProviderStoreEntry,
   extensionsProviderStorePage,
 } from "./extensionsState";
+import { ConnectStoreEntry } from "./ConnectService";
 import { StoreCompatibility, storeTitle } from "./StoreHeading";
 import { PluginSetup } from "./PluginSetup";
 import {
@@ -47,6 +47,8 @@ import {
 } from "./extensionsView";
 import {
   type AccountService,
+  TELEGRAM_CLAUDE_PLUGIN,
+  telegramClaudeDescription,
   isAccountServiceStoreEntry,
   storeEntryAudience,
 } from "./accountServices";
@@ -72,10 +74,43 @@ const storePageInput = (
   instanceId,
   query,
   preview,
-  // A preview shelf shows six; spares replace entries a service row already lists.
-  limit: preview ? 12 : 30,
+  // A preview shelf shows six; spares replace entries Discover already lists above.
+  limit: preview ? 24 : 30,
   ...(cursor ? { cursor } : {}),
 });
+
+/** A plugin in an agent's store, on a shelf, in the full store or on a category page. */
+export function StoreEntryRow({
+  provider,
+  entry,
+  showPublisher,
+}: {
+  readonly showPublisher?: boolean;
+  readonly provider: ServerProvider;
+  readonly entry: ProviderStoreEntry;
+}) {
+  const gt = useGT();
+  const { providers } = useExtensionsEnvironment();
+  const telegram = entry.kind === "shared" && entry.id === TELEGRAM_CLAUDE_PLUGIN;
+  const tagline = telegram
+    ? gt`Anthropic · Text Claude Code in a terminal with --channels`
+    : showPublisher && (entry.publisher || entry.marketplace)
+      ? [entry.publisher || entry.marketplace, entry.description].filter(Boolean).join(" · ")
+      : entry.description;
+  // The agent's own list knows of a plugin just connected before the store is read again.
+  const installed = entry.installed || installedStorePlugin(provider, entry.id) !== undefined;
+  return (
+    <ExtensionRow
+      target={{ kind: "provider-store", instanceId: provider.instanceId, entryId: entry.id }}
+      audience={telegram ? null : storeEntryAudience(provider, entry, providers)}
+      name={entry.displayName}
+      iconUrl={entry.iconUrl}
+      tagline={tagline}
+      status={installed ? gt`Added` : null}
+      trailing={<ConnectStoreEntry provider={provider} entry={entry} installed={installed} />}
+    />
+  );
+}
 
 interface HomeRows {
   readonly services: readonly AccountService[];
@@ -100,12 +135,7 @@ function StoreList({
 }) {
   const gt = useGT();
   const title = storeTitle(kind, useMessages());
-  const {
-    environmentId,
-    providers: allProviders,
-    catalog,
-    catalogError,
-  } = useExtensionsEnvironment();
+  const { environmentId, catalog, catalogError } = useExtensionsEnvironment();
   const connectors =
     shown?.entries ?? catalog?.sections.flatMap((section) => section.entries) ?? [];
   const registry = useContext(RegistryContext);
@@ -203,6 +233,18 @@ function StoreList({
   const empty = !loading && rows.length === 0 && messages.length === 0;
   if (preview && empty && addStoreTo === undefined && !shown) return null;
   const visible = waitingForHome ? [] : preview ? rows.slice(0, 6) : rows;
+  // The page the first plugin came from says how it was chosen; another agent's may differ.
+  const order = Option.getOrNull(
+    AsyncResult.value(
+      pages.find(({ provider }) => provider === visible[0]?.provider)?.result ??
+        AsyncResult.initial(),
+    ),
+  )?.order;
+  const counts = new Map<string, number>();
+  for (const { entry } of visible) {
+    const name = entry.displayName.toLowerCase();
+    counts.set(name, (counts.get(name) ?? 0) + 1);
+  }
   const contents = (
     <>
       {loading && visible.length === 0 ? (
@@ -238,14 +280,11 @@ function StoreList({
       <ActionFeedback feedback={lock.feedback} />
       <ExtensionGrid label={title}>
         {visible.map(({ provider, entry }) => (
-          <ExtensionRow
+          <StoreEntryRow
             key={`${entry.kind}:${entry.id}`}
-            target={{ kind: "provider-store", instanceId: provider.instanceId, entryId: entry.id }}
-            audience={storeEntryAudience(provider, entry, allProviders)}
-            name={entry.displayName}
-            iconUrl={entry.iconUrl}
-            tagline={entry.description}
-            status={entry.installed ? gt`Added` : null}
+            provider={provider}
+            entry={entry}
+            showPublisher={searching || (counts.get(entry.displayName.toLowerCase()) ?? 0) > 1}
           />
         ))}
       </ExtensionGrid>
@@ -277,6 +316,15 @@ function StoreList({
   if (!preview) return contents;
   return (
     <ExtensionsSection
+      note={
+        searching || order === undefined || !visible.length
+          ? undefined
+          : order === "installs"
+            ? gt`Most installed`
+            : order === "featured"
+              ? gt`Featured by OpenAI`
+              : gt`Suggested by Scient`
+      }
       action={
         <StoreCompatibility
           kind={kind}
@@ -288,6 +336,7 @@ function StoreList({
         <Link
           to="/settings/extensions/store/$instanceId"
           params={{ instanceId: providers[0]!.instanceId }}
+          search={query ? { q: query } : {}}
           className={SECTION_TITLE_LINK_CLASS}
         >
           {title}
@@ -332,11 +381,18 @@ function canReadStore(provider: ServerProvider) {
   return provider.driver === "codex" ? codexStoreReady(provider) : providerAvailable(provider);
 }
 
-function Store({ instanceId }: { readonly instanceId: string }) {
+function Store({
+  instanceId,
+  initialQuery,
+}: {
+  readonly instanceId: string;
+  readonly initialQuery: string;
+}) {
   const gt = useGT();
   const { environmentId, providers } = useExtensionsEnvironment();
   const provider = providers.find((item) => item.instanceId === instanceId);
-  const [search, setSearch] = useListState("search", "");
+  const [search, setSearch] = useListState("search", initialQuery);
+  const searchAction = useSearchAction("providers.search.edited");
   const query = useDebouncedValue(search.trim(), 300);
   const refreshPages = useRef<() => void>(null);
   const act = useAtomCommand(actOnProviderPlugin);
@@ -371,7 +427,11 @@ function Store({ instanceId }: { readonly instanceId: string }) {
           aria-label={gt`Search plugins`}
           placeholder={gt`Search plugins`}
           value={search}
-          onChange={(event) => setSearch(event.currentTarget.value)}
+          onBlur={searchAction.blurred}
+          onChange={(event) => {
+            searchAction.changed(event.currentTarget.value);
+            setSearch(event.currentTarget.value);
+          }}
         />
         {provider ? (
           <Button
@@ -411,10 +471,16 @@ function Store({ instanceId }: { readonly instanceId: string }) {
     </>
   );
 }
-export function ProviderStorePage({ instanceId }: { readonly instanceId: string }) {
+export function ProviderStorePage({
+  instanceId,
+  query = "",
+}: {
+  readonly instanceId: string;
+  readonly query?: string | undefined;
+}) {
   return (
     <ExtensionsPage>
-      <Store instanceId={instanceId} />
+      <Store instanceId={instanceId} initialQuery={query} />
     </ExtensionsPage>
   );
 }
@@ -508,6 +574,7 @@ function ConnectedStoreDetail({
   useWindowFocusRefresh(() => registry.refresh(atom));
   if (!result.data) return <MutedLine>{result.error ?? gt`Loading plugin…`}</MutedLine>;
   const entry = result.data;
+  const telegram = entry.kind === "shared" && entry.id === TELEGRAM_CLAUDE_PLUGIN;
   // The Scient connector for the same service, which every agent gets from one Add.
   const connector = catalog?.sections
     .flatMap((section) => section.entries)
@@ -520,7 +587,7 @@ function ConnectedStoreDetail({
           name={entry.displayName}
           iconUrl={entry.iconUrl}
           developer={entry.publisher}
-          tagline={entry.tagline}
+          tagline={telegram ? undefined : entry.tagline}
           actions={
             <StoreInstall
               provider={provider}
@@ -530,7 +597,7 @@ function ConnectedStoreDetail({
           }
         />
       }
-      description={entry.description}
+      description={telegram ? messages(telegramClaudeDescription) : entry.description}
     >
       {entry.disabledReason ? <MutedLine>{entry.disabledReason}</MutedLine> : null}
       {isThirdPartyPlugin(entry) && !entry.installed ? <ThirdPartyNotice entry={entry} /> : null}
@@ -548,16 +615,18 @@ function ConnectedStoreDetail({
       />
       <AboutCard
         rows={[
-          entry.kind === "codex" && !entry.apps.length
-            ? [gt`Works with`, codexPluginCompatibility(entry.id, messages)]
-            : [
-                // Who this listing's copy reaches; other agents' copies are under Your agents.
-                gt`This version`,
-                <WorksWithValue
-                  key="works-with"
-                  audience={storeEntryAudience(provider, entry, providers)}
-                />,
-              ],
+          telegram
+            ? [gt`Works with`, "Claude Code"]
+            : entry.kind === "codex" && !entry.apps.length
+              ? [gt`Works with`, codexPluginCompatibility(entry.id, messages)]
+              : [
+                  // Who this listing's copy reaches; other agents' copies are under Your agents.
+                  gt`This version`,
+                  <WorksWithValue
+                    key="works-with"
+                    audience={storeEntryAudience(provider, entry, providers)}
+                  />,
+                ],
           connector
             ? [
                 gt`Also available`,

@@ -22,6 +22,24 @@ export const handoffMetadataSql = (
     ELSE ${payload} END
 `;
 
+// Keep only what T3 renders before measuring a reference. Runless imports and
+// inherited tools carry the actual activity, which Scient retains as inert text.
+export const handoffReferenceCasesSql = (
+  sql: SqlClient.SqlClient,
+  payload: Statement.Fragment,
+  viewThreadId: Statement.Fragment,
+) => sql`
+    WHEN 'dynamic_tool' THEN CASE
+      WHEN json_extract(${payload}, '$.runId') IS NOT NULL
+        AND json_extract(${payload}, '$.threadId') = ${viewThreadId}
+      THEN json_set(json_remove(${payload}, '$.output'), '$.input', NULL)
+      ELSE ${payload} END
+    WHEN 'web_search' THEN json_set(${payload}, '$.results', json((
+      SELECT json_group_array(json_object('url',json_extract(value,'$.url')))
+      FROM json_each(${payload}, '$.results') WHERE json_type(value,'$.url') = 'text'
+    )))
+`;
+
 // json_valid is also false past SQLite's nesting limit; such a row still decodes as it is.
 export const turnItemMetadataSql = (sql: SqlClient.SqlClient, payload: Statement.Fragment) => sql`
   CASE WHEN NOT json_valid(${payload}) THEN ${payload}

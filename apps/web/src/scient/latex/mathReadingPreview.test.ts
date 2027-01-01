@@ -166,3 +166,56 @@ it("keeps the worker and the remaining queue when a later sent formula is cancel
   for (const { id, source } of worker.messages) worker.receive({ id, markup: source });
   expect(received).toEqual(["a", "c", "d"]);
 });
+
+it("reprioritizes on scroll, shared subscriber cancellation and new visibility", async () => {
+  let show!: (target: Element) => void;
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      constructor(callback: (entries: { target: Element; isIntersecting: boolean }[]) => void) {
+        show = (target) => callback([{ target, isIntersecting: true }]);
+      }
+      observe() {}
+      unobserve() {}
+    },
+  );
+  const { observeMathReadingPriority } = await import("./mathReadingPriority");
+  const { mathReadingPreview } = await import("./mathReadingPreview");
+  const elements = Array.from({ length: 48 }, () => ({}) as Element);
+  const release = elements.map((element) => observeMathReadingPriority(element));
+  const done = vi.fn();
+  const macros = {};
+  const cancel = elements.map((element, i) =>
+    mathReadingPreview(String(i), false, macros, undefined, done, element),
+  );
+  const worker = PreviewWorker.instances[0]!;
+  const drain = () => {
+    for (const message of worker.messages.slice(-8))
+      worker.receive({ id: message.id, markup: message.source });
+  };
+  worker.receive({ ready: true });
+  show(elements[47]!);
+  drain();
+  expect(worker.messages[8]!.source).toBe("47");
+  expect(worker.messages[9]!.source).toBe("8");
+  const extra = vi.fn();
+  const unsubscribe = mathReadingPreview("46", false, macros, undefined, extra, elements[47]!);
+  cancel[15]!();
+  drain();
+  expect(worker.messages[16]!.source).toBe("46");
+  expect(worker.messages[17]!.source).toBe("16");
+  unsubscribe();
+  const drop = mathReadingPreview("45", false, macros, undefined, extra, elements[47]!);
+  drop();
+  drain();
+  expect(worker.messages[24]!.source).toBe("23");
+  for (const message of worker.messages.slice(24, 32))
+    worker.receive({ id: message.id, markup: message.source });
+  for (let i = 32; i < worker.messages.length; i++) {
+    const message = worker.messages[i]!;
+    worker.receive({ id: message.id, markup: message.source });
+  }
+  expect(done).toHaveBeenCalledTimes(47);
+  expect(extra).not.toHaveBeenCalled();
+  for (const stop of release) stop();
+});

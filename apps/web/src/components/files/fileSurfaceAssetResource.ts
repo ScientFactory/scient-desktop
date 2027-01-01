@@ -1,4 +1,5 @@
-import { EnvironmentFilePath, type ThreadId } from "@t3tools/contracts";
+import { EnvironmentFilePath } from "@t3tools/contracts/fileOpening";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 
 import { isAbsolutePath } from "@t3tools/shared/path";
 

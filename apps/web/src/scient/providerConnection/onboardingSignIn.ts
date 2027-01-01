@@ -1,4 +1,5 @@
-import type { ProviderConnectionOperation, ServerProvider } from "@t3tools/contracts";
+import type { ProviderConnectionOperation } from "@t3tools/contracts/providerLifecycle";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { createContext } from "react";
 import type { ProviderSignInKey } from "./providerSignInRequests";
 
@@ -8,6 +9,7 @@ export interface OnboardingSignIn {
     field: "operation" | "accountOperation",
   ) => (operation: ProviderConnectionOperation | null | undefined) => void;
   readonly hasOtherLogin?: (instanceId: ProviderSignInKey["instanceId"]) => boolean;
+  readonly usesSystemBrowser?: boolean;
   readonly chromeProfile: string | null | undefined;
   readonly requested: (key: ProviderSignInKey, id: string, hasDesktopReturn?: boolean) => void;
   readonly installed: (key: ProviderSignInKey) => void;

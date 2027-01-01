@@ -1,10 +1,11 @@
-import { AccountId, type AccountSummary } from "@t3tools/contracts";
+import { AccountId, type AccountSummary } from "@t3tools/contracts/scient/accounts";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 
 import {
   attemptKeys,
   hasSavedSignIn,
+  hujiTabLogin,
   automaticSignInBlocks,
   type AutomaticSignInCaller,
   refusalCounts,
@@ -303,5 +304,97 @@ describe("the one rule for automatic sign-ins", () => {
         siteBudget: "site-failed",
       }),
     ).toEqual(["limited", "one-session", "renewal-off", "site-failed"]);
+  });
+});
+
+describe("HUJI in every profile", () => {
+  const at = "2026-12-18T00:00:00.000Z";
+  const field = { source: { type: "scient" as const } };
+  const huji = {
+    sites: ["huji.ac.il", "https://idp.cc.huji.ac.il"],
+    institution: { name: "HUJI", domain: "huji.ac.il", entityId: "https://idp.cc.huji.ac.il/e" },
+  };
+  const proven = { hujiId: field, hujiPin: field, hujiKey: { ...field, verifiedAt: at } };
+  const unproven = { hujiId: field, hujiPin: field, hujiKey: field };
+  /** A HUJI login saved in `profileId`, as `username` when it has one. */
+  const login = (
+    id: string,
+    profileId: string,
+    secrets: object,
+    username: string | null = "ada@mail.huji.ac.il",
+  ) =>
+    ({
+      // The fixture's default username is cleared for a row saved without one.
+      ...row(id, { ...huji, profileId, username: username ?? undefined, hujiOtp: 60 }),
+      secrets,
+    }) as unknown as AccountSummary;
+  // The university connected in Main, with its proven code setup and no password.
+  const connected = login("uni", "default", proven);
+  // Another profile's older copy from HUJI's page: a password row, no code setup.
+  const older = row("older", {
+    sites: ["https://idp.cc.huji.ac.il"],
+    profileId: "lab",
+    username: "ada@mail.huji.ac.il",
+  });
+
+  it("fills a tab in any profile with the connection's ID, email and proven codes", () => {
+    for (const profileId of ["default", "lab", "fresh"])
+      expect(hujiTabLogin([connected, older], profileId)).toEqual({
+        account: connected,
+        codes: true,
+        email: "ada@mail.huji.ac.il",
+      });
+    // Unproven or refused codes: the ID and email alone. A password row isn't a HUJI login.
+    expect(hujiTabLogin([login("u", "default", unproven)], "lab")?.codes).toBe(false);
+    const refused = { ...proven, hujiKey: { ...field, verifiedAt: at, refusedAt: at } };
+    expect(hujiTabLogin([login("r", "default", refused)], "lab")?.codes).toBe(false);
+    expect(hujiTabLogin([older], "lab")).toBeUndefined();
+    // A username that isn't a HUJI address fills no email box.
+    expect(hujiTabLogin([login("n", "default", proven, "000000018")], "lab")?.email).toBe(
+      undefined,
+    );
+  });
+
+  it("never mixes two people's logins: codes come only with the same saved username", () => {
+    const bo = (secrets: object, username: string | null = null) =>
+      login("bo", "lab", secrets, username);
+    // The lab's own person, unproven, refused or with a password alone: never Main's codes.
+    for (const own of [
+      bo(unproven, "bo@mail.huji.ac.il"),
+      bo({ ...proven, hujiKey: { ...field, verifiedAt: at, refusedAt: at } }, "bo@mail.huji.ac.il"),
+      bo({ password: field }, "bo@mail.huji.ac.il"),
+    ])
+      expect(hujiTabLogin([connected, own], "lab")).toEqual({
+        account: own,
+        codes: false,
+        email: "bo@mail.huji.ac.il",
+      });
+    // Rows without a username say nothing of whose they are: each profile keeps its own.
+    for (const [local, other] of [
+      [bo(unproven), login("main", "default", proven, null)],
+      [bo(unproven), connected],
+      [bo(unproven, "bo@mail.huji.ac.il"), login("main", "default", proven, null)],
+    ] as const) {
+      expect(hujiTabLogin([other, local], "lab")).toMatchObject({ account: local, codes: false });
+      // A fresh profile can't tell the two apart: nothing fills.
+      expect(hujiTabLogin([other, local], "fresh")).toBeUndefined();
+    }
+    // The same username in the lab: Main's proven codes go in, and the lab's own email.
+    expect(hujiTabLogin([connected, bo(unproven, "ada@mail.huji.ac.il")], "lab")).toEqual({
+      account: connected,
+      codes: true,
+      email: "ada@mail.huji.ac.il",
+    });
+    // Two people saved in a fresh profile's view: nothing fills.
+    expect(hujiTabLogin([connected, bo(proven, "bo@mail.huji.ac.il")], "fresh")).toBeUndefined();
+    // A profile signing in to HUJI's page as somebody else, by a password saved there: not Main's
+    // login. One saved without a username says nothing; other profiles still get Main's.
+    const plain = (username?: string) =>
+      row("plain", { sites: ["https://idp.cc.huji.ac.il"], profileId: "lab", username });
+    expect(hujiTabLogin([connected, plain("bo@mail.huji.ac.il")], "lab")).toBeUndefined();
+    expect(hujiTabLogin([connected, plain("bo@mail.huji.ac.il")], "fresh")?.account).toBe(
+      connected,
+    );
+    expect(hujiTabLogin([connected, plain()], "lab")?.account).toBe(connected);
   });
 });

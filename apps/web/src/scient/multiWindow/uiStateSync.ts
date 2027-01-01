@@ -13,6 +13,7 @@ const UI_STATE_FIELDS = [
   "projectExpandedById",
   "projectOrder",
   "sidebarProjectScopeKeys",
+  "sidebarExcludedEnvironmentIds",
   "threadLastVisitedAtById",
   "defaultAdvertisedEndpointKey",
   "pullRequestMergeMethod",
@@ -50,6 +51,7 @@ function mergeUiState(
     ),
     projectOrder: value("projectOrder"),
     sidebarProjectScopeKeys: value("sidebarProjectScopeKeys"),
+    sidebarExcludedEnvironmentIds: value("sidebarExcludedEnvironmentIds"),
     threadLastVisitedAtById: mergeWindowEntries(
       local.threadLastVisitedAtById,
       synced.threadLastVisitedAtById,

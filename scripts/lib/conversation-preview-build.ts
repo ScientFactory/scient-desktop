@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- subprocess adapter for the native artifact builder.
+// oxlint-disable effecttsgo/node-builtin-import -- subprocess adapter for the native artifact builder.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";

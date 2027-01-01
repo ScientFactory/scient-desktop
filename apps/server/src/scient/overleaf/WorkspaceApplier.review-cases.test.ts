@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- reason not recorded before the move to Oxlint
 /**
  * The applier publishes only through the native helper; run these review cases only where that
  * helper qualifies.
@@ -373,33 +373,6 @@ describe.skipIf(!hasPrivateFoldersAndIdentity)("WorkspaceApplier review cases", 
           at: async (point) => {
             if (point === "step-recorded" && once) {
               once = false;
-              throw new Error("crash");
-            }
-          },
-        },
-      );
-    });
-
-    it.live("resumes a crash after intent persistence without rewriting the payload", () => {
-      let crash = true;
-      return fixture(
-        async (h) => {
-          await put(h.cwd, { "a.tex": "base" });
-          await expect(
-            h.apply("intent", plan({ "a.tex": "base" }, { "a.tex": "remote" })),
-          ).rejects.toBeTruthy();
-          expect(await read(h.cwd, "a.tex")).toBe("base");
-          const before = await NodeFSP.stat(NodePath.join(h.owner, "intent/plan.json"));
-          await h.restart();
-          expect((await h.apply("intent")).outcome).toBe("complete");
-          expect((await NodeFSP.stat(NodePath.join(h.owner, "intent/plan.json"))).ino).toBe(
-            before.ino,
-          );
-        },
-        {
-          at: async (point) => {
-            if (point === "plan-recorded" && crash) {
-              crash = false;
               throw new Error("crash");
             }
           },

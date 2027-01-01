@@ -1,9 +1,6 @@
-import type {
-  AnalysisRunId,
-  ComputeExecutionId,
-  ComputeSessionId,
-  ScopedThreadRef,
-} from "@t3tools/contracts";
+import type { AnalysisRunId } from "@t3tools/contracts/scientAnalysis";
+import type { ComputeExecutionId, ComputeSessionId } from "@t3tools/contracts/scient-compute";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { create } from "zustand";
 
 import { useRightPanelStore } from "~/rightPanelStore";

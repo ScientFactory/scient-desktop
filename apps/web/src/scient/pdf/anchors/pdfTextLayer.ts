@@ -2,6 +2,7 @@ import { PDF_TARGET_LIMITS } from "@scientfactory/document-artifacts";
 import type { PDFPageView } from "pdfjs-dist/types/web/pdf_page_view";
 
 import { PDF_OCR_ENGINE, PDF_OCR_LAYER_ID } from "../ocr/pdfOcrText";
+import { sourceSpan } from "../pdfReadingOrder";
 import type { ScientPdfRuntime } from "../pdfRuntime";
 
 /**
@@ -80,18 +81,37 @@ export function renderedTextLayer(view: PDFPageView | undefined): HTMLElement | 
   return layer && layer.isConnected && !layer.hidden ? layer : null;
 }
 
-function textPieces(layer: HTMLElement): TextPiece[] | null {
+function textPieces(layer: HTMLElement, sourceOrder = false): TextPiece[] | null {
   const pieces: TextPiece[] = [];
   const walker = layer.ownerDocument.createTreeWalker(
     layer,
     NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT,
   );
+  let replaced: Element | undefined;
   let nodes = 0;
   let characters = 0;
   while (walker.nextNode()) {
     if (++nodes > MAX_PAGE_NODES) return null;
     const node = walker.currentNode;
     if ((node instanceof Element ? node : node.parentElement)?.closest(".endOfContent")) continue;
+    // Find can split a positioned span into several text nodes. Read the live
+    // descendants of its counterpart when replaying an extraction-order target.
+    if (sourceOrder) {
+      if (replaced?.contains(node)) continue;
+      replaced = undefined;
+      const source = node instanceof Element ? sourceSpan(node) : undefined;
+      if (source && node instanceof Element) {
+        const group = textPieces(source);
+        if (!group) return null;
+        replaced = node;
+        for (const part of group) {
+          characters += part.text.length;
+          if (characters > MAX_PAGE_CHARACTERS) return null;
+          pieces.push(part);
+        }
+        continue;
+      }
+    }
     const text =
       node.nodeType === Node.TEXT_NODE
         ? (node.textContent ?? "")
@@ -106,8 +126,8 @@ function textPieces(layer: HTMLElement): TextPiece[] | null {
 }
 
 /** The page's text in the target profile, or null when it is too large to read. */
-export function textLayerText(layer: HTMLElement): string | null {
-  const pieces = textPieces(layer);
+export function textLayerText(layer: HTMLElement, sourceOrder = false): string | null {
+  const pieces = textPieces(layer, sourceOrder);
   return pieces ? pieces.map((piece) => piece.text).join("") : null;
 }
 
@@ -206,8 +226,13 @@ export function readPdfTextSelection(
  * DOM ranges covering `[start, end)` of a rendered page's text layer, for
  * painting a highlight. Empty when the offsets no longer fit its text.
  */
-export function textRangeDomRanges(layer: HTMLElement, start: number, end: number): Range[] {
-  const pieces = textPieces(layer);
+export function textRangeDomRanges(
+  layer: HTMLElement,
+  start: number,
+  end: number,
+  sourceOrder = false,
+): Range[] {
+  const pieces = textPieces(layer, sourceOrder);
   if (!pieces || start >= end) return [];
   const ranges: Range[] = [];
   let offset = 0;

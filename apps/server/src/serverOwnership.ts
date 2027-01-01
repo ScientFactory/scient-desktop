@@ -1,11 +1,12 @@
-// @effect-diagnostics nodeBuiltinImport:off - The ownership lock is a native SQLite handle held for the server's lifetime.
+// oxlint-disable effecttsgo/node-builtin-import -- The ownership lock is a native SQLite handle held for the server's lifetime.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 
-import { SERVER_EXIT_CODE_STATE_DIR_OWNED } from "@t3tools/contracts";
+import { SERVER_EXIT_CODE_STATE_DIR_OWNED } from "@t3tools/contracts/desktopBootstrap";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -13,6 +14,7 @@ import * as Option from "effect/Option";
 import * as Runtime from "effect/Runtime";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
+import * as CliError from "effect/cli/CliError";
 
 import {
   BOOT_SERVICE_LAUNCHD_LABEL,
@@ -34,6 +36,7 @@ import {
   legacyOwnerStartTimeCommand,
 } from "./legacyServerOwner.ts";
 import * as ProcessRunner from "./processRunner.ts";
+import { lockOwnerMachine } from "./serverOwnerMachine.ts";
 import {
   clearPersistedServerRuntimeState,
   isProcessAlive,
@@ -52,6 +55,10 @@ export class ServerAlreadyRunningError extends Schema.TaggedError<ServerAlreadyR
   override get message(): string {
     return `A Scient server already owns ${this.stateDir}. Stop that server, or use a separate Scient data directory and pair with it, then retry. No server was stopped. server-owner.sqlite is the ownership lock; do not delete it while a server is running.`;
   }
+
+  override get [CliError.userMessage]() {
+    return this.message;
+  }
 }
 
 export class OlderBootServiceError extends Schema.TaggedError<OlderBootServiceError>()(
@@ -63,6 +70,10 @@ export class OlderBootServiceError extends Schema.TaggedError<OlderBootServiceEr
   override get message(): string {
     return `A Scient background service set up for ${this.baseDir} may still run a release without the ownership lock. On that machine, use the owning installation's supported recovery procedure, preserving this data directory. Stop the older service or update it to a release with the ownership lock, then retry. This build does not enable standalone service installation or updates. No server was stopped.`;
   }
+
+  override get [CliError.userMessage]() {
+    return this.message;
+  }
 }
 
 export class BootServiceUpdatingError extends Schema.TaggedError<BootServiceUpdatingError>()(
@@ -73,6 +84,10 @@ export class BootServiceUpdatingError extends Schema.TaggedError<BootServiceUpda
 
   override get message(): string {
     return `The Scient background service for ${this.baseDir} is updating. Wait for the update to finish or roll back, then retry.`;
+  }
+
+  override get [CliError.userMessage]() {
+    return this.message;
   }
 }
 
@@ -336,6 +351,22 @@ export const holdServerOwnershipLock = Effect.fn("holdServerOwnershipLock")(func
     Effect.sync(() => db.close()),
   );
 });
+
+/** Name this machine as the owner's until the scope closes. Only a server does: a command holds the home briefly. */
+export const claimServerOwnerMachine = Effect.fn("claimServerOwnerMachine")(function* (
+  statePath: string,
+) {
+  const hostname = yield* HostProcess.Hostname;
+  yield* Effect.acquireRelease(
+    Effect.sync(() => lockOwnerMachine(NodePath.dirname(statePath), hostname)),
+    (lock) => Effect.sync(() => lock?.close()),
+  );
+});
+
+export class ServerOwnership extends Context.Service<
+  ServerOwnership,
+  Effect.Success<ReturnType<typeof acquireServerOwnership>>
+>()("t3/serverOwnership") {}
 
 /** Hold an exclusive lock on the state directory until the scope closes. */
 export const acquireServerOwnership = Effect.fn("acquireServerOwnership")(function* (

@@ -1,13 +1,13 @@
-// @effect-diagnostics nodeBuiltinImport:off -- This injectable Promise transport owns a synchronous per-process HMAC cache key.
-// @effect-diagnostics globalTimers:off -- This injected Promise/fetch API owns and clears its transport deadline.
-// @effect-diagnostics globalDate:off -- Injectable epoch clock records portable ISO evidence timestamps.
+// oxlint-disable effecttsgo/node-builtin-import -- This injectable Promise transport owns a synchronous per-process HMAC cache key.
+// oxlint-disable effecttsgo/global-timers -- This injected Promise/fetch API owns and clears its transport deadline.
+// oxlint-disable effecttsgo/global-date -- Injectable epoch clock records portable ISO evidence timestamps.
 import * as NodeCrypto from "node:crypto";
 import * as Schema from "effect/Schema";
+import type { CustomModelProtocol } from "@t3tools/contracts/customModels";
 import type {
-  CustomModelProtocol,
   ModelReasoningLevel,
   ModelReasoningMetadata,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/modelReasoning";
 
 export interface ModelReasoningResolveInput {
   baseUrl: string;

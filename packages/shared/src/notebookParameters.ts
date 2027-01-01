@@ -1,4 +1,4 @@
-import type { NotebookCellView } from "@t3tools/contracts";
+import type { NotebookCellView } from "@t3tools/contracts/scientNotebook";
 
 type Literal = string | number | boolean | Literal[];
 type Language = "python" | "r" | "julia";

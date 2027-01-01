@@ -1,7 +1,8 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import { EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -82,6 +83,58 @@ it.effect("keeps browser and document leases independent", () =>
     Effect.scoped,
     Effect.provide(
       Layer.merge(PreviewBroker.layer, DocumentBroker.layer).pipe(
+        Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      ),
+    ),
+  ),
+);
+
+it.effect("only sends file opens to an opted-in document host and carries its receipt back", () =>
+  Effect.gen(function* () {
+    const documents = yield* DocumentBroker.DocumentHostBroker;
+    const relativePath = "paper/עברית.docx";
+    const open = documents.invoke<{ readonly relativePath: string }>({
+      scope,
+      operation: "documentFilePresent",
+      input: { relativePath },
+    });
+    for (const clientId of ["legacy", "current"]) {
+      const ready = yield* Deferred.make<void>();
+      const events = yield* documents.connect({
+        clientId,
+        environmentId: scope.environmentId,
+        ...(clientId === "current"
+          ? { supportedOperations: ["documentFilePresent" as const] }
+          : {}),
+      });
+      yield* Stream.runForEach(events, (event) => {
+        if (event.type === "connected")
+          return Deferred.succeed(ready, undefined).pipe(Effect.asVoid);
+        expect(clientId).toBe("current");
+        expect(event.request).toMatchObject({
+          operation: "documentFilePresent",
+          threadId: scope.threadId,
+          input: { relativePath },
+        });
+        return documents
+          .respond({
+            clientId,
+            connectionId: event.connectionId,
+            requestId: event.request.requestId,
+            ok: true,
+            result: { relativePath },
+          })
+          .pipe(Effect.asVoid);
+      }).pipe(Effect.forkScoped);
+      yield* Deferred.await(ready);
+      if (clientId === "legacy")
+        expect((yield* Effect.flip(open))._tag).toBe("PreviewAutomationNoAvailableHostError");
+    }
+    expect(yield* open).toEqual({ relativePath });
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(
+      DocumentBroker.layer.pipe(
         Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
       ),
     ),

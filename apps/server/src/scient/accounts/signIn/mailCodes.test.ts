@@ -1,10 +1,10 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Builds a synthetic Mail index.
+// oxlint-disable effecttsgo/node-builtin-import -- Builds a synthetic Mail index.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 import { expect, it } from "vite-plus/test";
-import { mailReadable, readMailCodes } from "./mailCodes.ts";
+import { mailStatus, readMailCodes } from "./mailCodes.ts";
 
 it("reads mailed codes only from the site's domain, saying whether they reached the login", () => {
   const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "mail-"));
@@ -42,7 +42,7 @@ it("reads mailed codes only from the site's domain, saying whether they reached 
     path,
   );
   // Mail from another site is left out; what's left says whether it reached this login.
-  expect(found.map(({ key, sender, toAccount }) => [key, sender, toAccount])).toEqual([
+  expect(found?.map(({ key, sender, toAccount }) => [key, sender, toAccount])).toEqual([
     ["mail:1", "no-reply@mail.example.com", true],
     ["mail:2", "no-reply@mail.example.com", false],
   ]);
@@ -54,6 +54,15 @@ it("says Mail can't be read, rather than failing, when even finding its index is
   // A file where the Mail folder should be: listing it throws, as a refusal by macOS does.
   const root = NodePath.join(directory, "Mail");
   NodeFS.writeFileSync(root, "");
-  expect(mailReadable(root)).toBe(false);
+  expect(mailStatus(root)).toBe("unknown");
   NodeFS.rmSync(directory, { recursive: true });
+});
+
+it("distinguishes an absent Mail index from an empty search", () => {
+  const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "mail-"));
+  try {
+    expect(readMailCodes(0, [], { sites: [] }, NodePath.join(directory, "absent"))).toBeUndefined();
+  } finally {
+    NodeFS.rmSync(directory, { recursive: true });
+  }
 });

@@ -3,7 +3,7 @@ import type {
   FeedbackErrorContext,
   FeedbackScreen,
   FeedbackSource,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/feedback";
 import { msg, plural, part, type Msg } from "gt-react";
 
 import type { MessageResolver } from "~/i18n/messages";
@@ -15,6 +15,7 @@ export interface FeedbackPreviewInput {
   readonly email: string;
   readonly details: FeedbackAppDetails;
   readonly includeInstallationId: boolean;
+  readonly includeFailedRun?: boolean;
   readonly error: FeedbackErrorContext | null;
   readonly screenshot: boolean;
   readonly logs: boolean;
@@ -109,7 +110,9 @@ export function feedbackPreviewRows(
   if (input.includeInstallationId) {
     rows.push({
       label: resolve(msg("Installation")),
-      value: resolve(msg("Installation ID")),
+      value: input.includeFailedRun
+        ? resolve(msg("Installation ID and a reference to this failed turn in usage data"))
+        : resolve(msg("Installation ID")),
     });
   }
   rows.push(

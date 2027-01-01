@@ -1,6 +1,7 @@
-// @effect-diagnostics nodeBuiltinImport:off -- opaque keys keep chat and account IDs out of paths.
+// oxlint-disable effecttsgo/node-builtin-import -- opaque keys keep chat and account IDs out of paths.
 import * as NodeCrypto from "node:crypto";
-import { RunId, ThreadId, type ModelSelection } from "@t3tools/contracts";
+import { RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -52,7 +53,10 @@ const decisions = Schema.fromJsonString(
 type Sample = { readonly request: string; readonly at: number; readonly runId: RunId };
 const key = (...parts: string[]) =>
   NodeCrypto.createHash("sha256").update(JSON.stringify(parts)).digest("hex");
-export const memoryKey = (self: string, project: string, thread: string, chat: string) =>
+/** A chat keeps its notes whichever thread answers in it. */
+export const memoryKey = (self: string, chat: string) => key(self, chat);
+/** Where notes were kept while they belonged to one thread of the WhatsApp project. */
+export const threadMemoryKey = (self: string, project: string, thread: string, chat: string) =>
   key(self, project, thread, chat);
 export const safeNote = (s: string) =>
   s.length > 0 &&
@@ -67,11 +71,6 @@ export function memoryCommand(text: string) {
 }
 
 type MemoryCommand = NonNullable<ReturnType<typeof memoryCommand>>;
-export const newChatNoteResponse = (cmd: MemoryCommand) => {
-  if (cmd.action === "memory" || cmd.action === "forget") return "No notes for this chat.";
-  if (!safeNote(cmd.value)) return invalidNote;
-  return;
-};
 const invalidNote = "Use a short note without sensitive details (up to 300 characters).";
 
 // Store only short, attributable owner excerpts. Generated prose and model supplied
@@ -133,6 +132,11 @@ export const makeTalkMemory = Effect.gen(function* () {
       yield* fs.writeFileString(tmp, yield* encode(notes), { mode: 0o600 });
       yield* fs.rename(tmp, file(id));
     }).pipe(Effect.ensuring(fs.remove(tmp, { force: true }).pipe(Effect.ignore)));
+  });
+  /** Moves notes kept for a thread to its chat, unless the chat has notes of its own. */
+  const adopt = Effect.fn("WhatsApp.memory.adopt")(function* (from: string, to: string) {
+    if ((yield* fs.exists(file(from))) && !(yield* fs.exists(file(to))))
+      yield* fs.rename(file(from), file(to));
   });
   const display = (n: Note) =>
     DateTime.formatIso(DateTime.makeUnsafe(n.at)).slice(0, 10) +
@@ -228,6 +232,6 @@ export const makeTalkMemory = Effect.gen(function* () {
     });
     return yield* consolidate(notes, requests, result.transcription, maintenance);
   });
-  return { context, command, review, write, read };
+  return { context, command, review, write, read, adopt };
 });
 export type TalkMemory = Effect.Success<typeof makeTalkMemory>;

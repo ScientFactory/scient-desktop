@@ -1,12 +1,12 @@
 import {
   type AccountsSnapshot,
-  type EnvironmentId,
   type ProfileImportCause,
   type ProfileOperation,
   type ProfileStoreOutcome,
-  DEFAULT_BROWSER_PROFILE_ID,
   linksBrowserProfile,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { DEFAULT_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile";
 import { previewBridge } from "~/components/preview/previewBridge";
 import { importBrowserCookiesIntoTarget } from "~/components/settings/IntegrationsSettings";
 import { loadSourceProfiles, sitesToKeep } from "./accountsView";

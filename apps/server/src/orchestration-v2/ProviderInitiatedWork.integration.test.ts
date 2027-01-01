@@ -7,20 +7,20 @@ import {
   EventId,
   MessageId,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
   ThreadId,
-  type OrchestrationV2ThreadProjection,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { layerMemory as SqlitePersistenceMemory } from "../persistence/Sqlite.ts";
 import * as ProviderInstances from "../provider/ProviderInstanceRegistry.ts";
 import { CheckpointStore } from "../checkpointing/CheckpointStore.ts";
@@ -45,6 +45,7 @@ import { layerFromAdaptersEffect as makeLayerEffect } from "./ProviderAdapterReg
 import { layerWithRegistry as makeOrchestratorV2ReplayLayerWithRegistry } from "../../testkit/ProviderReplayHarness.ts";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import * as ServerSettings from "../serverSettings.ts";
+import * as AgentSourceControlEnvironment from "../sourceControl/AgentSourceControlEnvironment.ts";
 
 const driver = ProviderDriverKind.make("pi");
 const instanceId = ProviderInstanceId.make("pi-initiated-fixture");
@@ -113,6 +114,7 @@ const withInitiatedWork = <A, E, R>(
           }),
         ),
         Layer.provide(ServerSettings.layerTest().pipe(Layer.orDie)),
+        Layer.provide(AgentSourceControlEnvironment.layerNone),
         Layer.provide(
           Layer.mergeAll(
             projectsLayer,

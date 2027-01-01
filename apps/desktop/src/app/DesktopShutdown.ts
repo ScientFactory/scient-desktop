@@ -12,6 +12,8 @@ export class DesktopShutdown extends Context.Service<
     readonly markComplete: Effect.Effect<void>;
     readonly awaitComplete: Effect.Effect<void>;
     readonly isComplete: Effect.Effect<boolean>;
+    // SCIENT-FORK: startup stops once shutdown is requested, as after an install at launch.
+    readonly isRequested: Effect.Effect<boolean>;
   }
 >()("@t3tools/desktop/app/DesktopShutdown") {}
 
@@ -29,6 +31,8 @@ const make = Effect.gen(function* () {
     ),
     awaitComplete: Deferred.await(completed),
     isComplete: Ref.get(completedRef),
+    // SCIENT-FORK: startup stops once shutdown is requested, as after an install at launch.
+    isRequested: Deferred.isDone(requested),
   });
 });
 

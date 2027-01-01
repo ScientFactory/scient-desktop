@@ -1,16 +1,17 @@
-import type { AccountsSnapshot, AccountSummary } from "@t3tools/contracts";
+import type { AccountsSnapshot, AccountSummary } from "@t3tools/contracts/scient/accounts";
 import { universityGroups } from "@t3tools/shared/scientUniversityGroups";
 import { describe, expect, it } from "vite-plus/test";
 import {
   failedSaying,
   holdEnds,
-  readySession,
+  readyDetail,
+  READY_DETAIL,
+  UNIVERSITY_STATUS_LABELS,
   lastEndOf,
   openSignOut,
   signingIn,
   unclearedHost,
   recentEnd,
-  shownUniversities,
   signInRow,
   universityStatus,
   universityWaiting,
@@ -147,7 +148,7 @@ describe("the Library's word on a university", () => {
     expect(status(codes, { ...able, renewAutomatically: false })).toBe("sign-in-needed");
     expect(status(codes, { ...able, signInFactors: { acc_huji: "code" } })).toBe("sign-in-needed");
     expect(signInRow(group(row("acc_other", ended), codes))).toBe(codes);
-    expect(readySession(group(saved(ended)), { signInEnds: [] })).toBe("signed-out");
+    expect(readyDetail(group(saved(ended)), { signInEnds: [] })).toBe(READY_DETAIL);
     expect(universityWaiting("ready")).toBe(false);
     // The saved 2FA key answers the second step by itself; with the key cleared, the person does.
     const totp = { ...able, signInFactors: { acc_huji: "totp" as const } };
@@ -185,7 +186,7 @@ describe("the Library's word on a university", () => {
     expect(holdEnds({ accounts: [failedNow] })).toEqual([Date.parse("2026-12-08T09:20:00.000Z")]);
     const later = Date.parse("2026-12-08T09:21:00.000Z");
     expect(universityStatus(group(failedNow), attemptEnded, undefined, false, later)).toBe("ready");
-    expect(readySession(group(failedNow), attemptEnded)).toBe("failed");
+    expect(readyDetail(group(failedNow), attemptEnded)).toBe(UNIVERSITY_STATUS_LABELS.failed);
     expect(failedSaying(group(failedNow), attemptEnded)).toBe(
       "idp.cc.huji.ac.il: “Service unavailable.”",
     );
@@ -238,7 +239,7 @@ describe("the Library's word on a university", () => {
       Date.parse("2026-12-08T09:29:00.000Z"),
     );
     expect(at("2026-12-08T09:30:00.000Z")).toBe("ready");
-    expect(readySession(group(failed), snapshot)).toBe("failed");
+    expect(readyDetail(group(failed), snapshot)).toBe(UNIVERSITY_STATUS_LABELS.failed);
     // The login's own tab submit not yet settled leaves Ready: the person's tab settles it.
     const signedOut = {
       ...failed,
@@ -277,11 +278,5 @@ describe("the Library's word on a university", () => {
       legacy,
     );
     expect(recentEnd(lookedAgain, failed)).toBe("failed");
-  });
-
-  it("groups only against a server that speaks it; an older one keeps a line per row", () => {
-    const accounts = [row("acc_huji"), { ...row("acc_huji_library"), name: "HUJI library" }];
-    expect(shownUniversities({ accounts, accountsProtocol: 2 })).toHaveLength(1);
-    expect(shownUniversities({ accounts })).toHaveLength(2);
   });
 });

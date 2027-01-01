@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Bounded shell-free processes call user-installed CLIs.
+// oxlint-disable effecttsgo/node-builtin-import -- Bounded shell-free processes call user-installed CLIs.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeFS from "node:fs";
@@ -11,8 +11,10 @@ import {
   type CliPasswordSource,
   type CliPasswordItem,
   type CliPasswordStoreInput,
-} from "@t3tools/contracts";
-import { Effect, Redacted, Schema } from "effect";
+} from "@t3tools/contracts/scient/accounts";
+import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
+import * as Schema from "effect/Schema";
 const text = Schema.optional(Schema.NullOr(Schema.String));
 const BwStatus = Schema.Struct({
   status: Schema.Literals(["unauthenticated", "locked", "unlocked"]),

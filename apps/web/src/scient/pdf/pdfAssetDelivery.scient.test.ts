@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Qualifies the Vite plugin's real local HTTP and package-file boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- Qualifies the Vite plugin's real local HTTP and package-file boundary.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeHttp from "node:http";
 import * as NodeModule from "node:module";

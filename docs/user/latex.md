@@ -80,7 +80,7 @@ service is required for the writing workflow.
 ### Save and manage personal templates
 
 Open the document's main `.tex` file, then choose **Document > Save as template…**
-in Visual, or **More > Save as template…** in the other views. Enter a name and
+in Visual, or **More > Save as template…** in any view. Enter a name and
 choose **Save**. If that name already exists, the action becomes **Replace**.
 The saved template clears its supported title field for the next document.
 When this file is associated with a personal template, **Update “name”** replaces
@@ -118,10 +118,26 @@ change the right pane, and drag the divider to resize it. Choosing a view also
 updates the device preference used when opening other LaTeX files. Newly created
 LaTeX documents open in Visual.
 
-PDF, Visual and Split share one header row: build status and search, the view
-switch, sidebar/page/zoom controls, then Rebuild and More. Split also offers its
-PDF/Visual selector. In narrow panes some controls move into More. Source keeps
-the view switch in the same position.
+PDF, Visual and Split share one header row. On the left: the view switch,
+Split's PDF/Visual selector beside it, then search and the sidebar, page and
+zoom controls. PDF and Visual leave the selector's place empty, so going to or
+from Split moves nothing else in the row. At the right end: the build messages,
+Rebuild and More. Source shows the view switch, the build messages, Rebuild and
+More in the same places.
+A longer build message moves nothing else, and selecting a count opens the
+messages under it, at the right. While a build runs, the messages say so
+(Building…, with Previous PDF while the last PDF stays on screen) and Rebuild's
+icon turns; pointing at Rebuild or reaching it with the keyboard shows its
+cross, with the word Cancel when the header has room. In narrow panes some controls move into More, and the build
+messages give way first: Rebuild then shows the state itself, with a dot when
+the PDF is out of date (its tooltip gives the reason). A save never moves
+the other controls. A problem that stops the build or asks for something (no
+document or several to compile, build status unavailable, Overleaf conflicts, a
+failed save, a missing LaTeX toolchain or its installation) is said once, in a
+band under the header row, which moves the document down until it is settled.
+The first build of a document that needs LaTeX packages says there which
+packages it installs, since that can take a few minutes; later installs take
+seconds and show as the build's progress.
 
 The sidebar's **Outline** navigates document headings. Visual's page controls use
 its current browser layout; PDF's controls use the compiled PDF. Clicking a
@@ -133,14 +149,19 @@ In Visual's main text, press Ctrl+Home or Ctrl+End to move to the first or
 last editable text. On a Mac, use Command+Up or Command+Down. Hold Shift to
 select to that point. Inside a table cell, the keys stay within the cell.
 
-Visual tries to reopen at your reading position during the current session. The
-initial screen loads first, and the rest of the document loads around it in steps. Typing,
-pasting or entering a field before then loads the rest at once, so nothing you type is lost;
-in a long document that first key can take a moment. The writing toolbar becomes available
-once the whole document is loaded. Large or complex documents can take longer; loading speed
-is not guaranteed by a particular page count. Formulas render in the background,
-visible ones first; a formula that cannot render shows its LaTeX. Visual adjusts scrolling to
-retain the reading line as formulas, images and edited content change size.
+Visual tries to reopen where you left off during the current session. For a
+paper with several files, Scient first finds and reads the included chapters.
+It shows the text around your reading position once the formulas on that
+screen are drawn. The rest of the paper loads in steps and stays open as you
+scroll. Two papers with the same page count can take different amounts of
+time to open, depending on their files, formulas and layout.
+
+If you type, paste or enter a field during loading, Visual loads the remaining
+text first. That first keystroke can take a moment in a long paper. The
+writing toolbar becomes available once the whole document has loaded.
+Formulas render in the background, with visible ones first. If a formula
+cannot render, Visual shows its LaTeX. Visual adjusts scrolling to keep your
+reading line in view as formulas, images and edited content change size.
 On a single-column page, Visual tries to hold the line you're typing on when
 the spacing above it changes. If you can still see the previous page, Visual
 keeps that page steady. Complex layouts and delayed restoration can still move the view.
@@ -189,6 +210,12 @@ Subscript, superscript and small caps are written `\textsubscript{…}`,
 `\textsuperscript{…}` and `\textsc{…}`. Inside math only Bold, Italic and
 Monospace apply. Clear formatting removes character styles, sizes, fonts and
 colours, and keeps links, language and direction.
+
+To copy just bold and italic, select text with one consistent style and
+choose **Text > Formatting > Copy bold and italic**. Select another stretch
+of text with one style and choose **Apply copied formatting** in the same
+menu. This adds or removes bold and italic to match the first selection.
+Other formatting stays in place.
 
 Older papers written with `{\bf …}`, `{\it …}`, `{\em …}` and the other two-letter
 switches (`\rm`, `\sc`, `\sl`, `\tt`, `\sf`) show their formatting and stay
@@ -449,22 +476,29 @@ as Figure and Table are.
 Babel and custom language setups show their current language but stay controlled
 in Source. Compiler and font configuration can also be edited there. Changing a
 document's language does not change the language default for new documents.
-Use **Document > Compiler** in Visual, or **More > Compiler** in the other views,
+Use **Document > Compiler** in Visual, or **More > Compiler** in any view,
 for this document's compiler.
 
 ### Find and replace
 
 Click the header search field or press Ctrl/Cmd+F. Type a query to show the
 match count and navigation arrows; Enter advances, and Escape clears the search
-and returns to the text. Visual's **Document > Find & Replace** opens the full
-bar under the writing toolbar, with Replace and Replace all. The menu items
-**Find & Replace** and **Symbols & structures** have the same names and shortcuts
-as in the Markdown editor.
+and returns to the text. In a narrow header the field gets shorter, then becomes
+a magnifier icon that opens it; there the count and arrows are left out, and
+Enter and Shift+Enter still move between matches. Visual's **Document > Find &
+Replace** opens the full bar under the writing toolbar, with Replace and Replace
+all. The menu items **Find & Replace** and **Symbols & structures** have the
+same names and shortcuts as in the Markdown editor.
 
 Visual search covers text in the main document editor. It does not search every
 visible field: titles, captions, table cells and other nested object fields are
 excluded. Use Source search when you need to locate commands or text in those
 fields, and check included files separately.
+
+Find can highlight words across a change of formatting. Replace works only
+within one stretch of text with the same formatting in a paragraph or
+heading. It skips inline code. If a match crosses from plain text into bold
+text, edit the two parts separately or use **Source**.
 
 Replace all works backward through one text block at a time, with each block as
 its own undo step. It stops if you type, undo, begin composition, close the bar,
@@ -497,11 +531,12 @@ numbering and label controls. Quotes have no separate footer.
 
 ## Write mathematics
 
-Click a rendered formula to activate its math editor, then wait for the editing
-caret before typing, pasting or using an input method. Simple keypresses can be
-buffered during preparation, but paste, drop and composition input are not
-retained reliably before admission. A stalled editor keeps the readable formula
-and offers **Retry**.
+Click where you want to type in a formula. While the editor opens, Visual
+can hold text you type, paste as plain text or confirm with an input method.
+Wait for the caret before dragging content into the formula.
+If Visual cannot place your input, choose **View**, copy the held text,
+then click the intended spot and paste it. If the editor stalls, the
+formula stays visible and you can choose **Retry**.
 
 Once active, click a symbol to place the caret or drag to select an expression.
 Inline and display math share the top Math menu and contextual footer. New
@@ -512,6 +547,25 @@ needed. Tab and arrows navigate structural slots and return to text at a boundar
 Backspace or Delete in a completely empty equation removes it. Clicking outside
 math dismisses its controls. MathLive's separate menu and virtual keyboard are
 hidden.
+
+### Select and paste equations
+
+Click a formula to place the caret. Drag within it to select part of the
+expression. Drag from the formula into prose, or from prose across a formula,
+to include the whole equation in the selection. Alt-click (Option-click on
+Mac) selects a whole object without entering its editor.
+
+To paste an equation between words, put the caret in the paragraph. An inline
+formula stays in the line. A display equation splits the paragraph and gets
+its own space. When a selection includes text on both sides of a display,
+the copied text joins the words at the destination.
+
+If a supported numbered equation already has a label in this document, Visual
+gives the copy a free key such as `eq:update-copy` or `eq:update-copy-2`.
+References copied with it follow the new key. References already in the
+paper keep pointing to the original. Cutting and moving the equation keeps
+its key if it is free at the destination. Check **Source** for custom labels
+or labels defined in another file.
 
 ### Insert or change a math structure
 
@@ -573,9 +627,11 @@ The top **Math** menu provides placement, brackets, matrices, cases and Symbols.
 Display math and equations share a compact footer with **Edit LaTeX** and a
 **Numbered** toggle. **Label** appears only when numbering is on; its small field
 commits on Enter or blur and rejects invalid or duplicate labels. Turning numbering
-on converts an ordinary display into an equation; turning it off retains any
-existing outer label for later reuse. Existing align/gather blocks keep their row
-numbering scope. **Rows & columns** opens its small menu only when the caret is in
+on converts an ordinary display into an equation. Turning it off also removes
+the equation's label. If Visual finds a reference to that label, it keeps
+both the number and the label. Remove or redirect the reference first.
+Existing align/gather blocks keep their row numbering scope.
+**Rows & columns** opens its small menu only when the caret is in
 a matrix, cases or aligned cell. Fixed column counts, minimum sizes and imported
 row metadata restrict its actions. The source editor opens above the footer.
 Symbols, brackets and insertion actions stay in the top **Math** menu. Wide formulas
@@ -587,12 +643,16 @@ Besides `equation`, `align` and `gather`, you can edit `multline`, `multline*`,
 `flalign`, `flalign*` and `displaymath` displays. An edit changes only the
 characters you typed; spacing, line breaks and other rows stay as written. A
 `multline` can switch between numbered and unnumbered but cannot become inline
-or another kind of display. `alignat`, `eqnarray`, displays with a `%` comment
-inside, displays with `\intertext`, and a `subequations` group holding one display
-are shown with their numbers, but only Source changes them. Selecting one selects
-it for copying or deleting; it does not open the equation editor. A `subequations`
-group with more than one display stays as source. `$$ … $$` inside a paragraph
-shows as its own display when it closes in the same paragraph.
+or another kind of display.
+
+In supported `alignat` and `eqnarray` displays, you can edit a cell while
+keeping the column structure. You can also edit a single supported display
+inside `subequations`, or change the math beside a comment or `\intertext`.
+Use **Source** to change the grouping, column count, comments or intervening
+text. A display with more columns than it declares can be read-only.
+A `subequations` group with several displays stays as source.
+When both `$$` delimiters occur in one paragraph, Visual shows the math
+between them as a separate display.
 
 Supported numbered equations show their number at the right edge. A `multline`
 takes one number on its last line; `subequations` numbers its rows 2a, 2b, and
@@ -608,10 +668,21 @@ the compiled PDF remains authoritative. Table references also show the derived
 caption number and navigate to their labelled table. The label must exist in the
 document; an unlabelled nonfloating table does not create a reference target.
 
-Choose **Edit LaTeX** to edit the formula body above the footer. Supported edits
-update the equation and document as you type; there are no Apply or Cancel
-buttons. Escape or Ctrl/Cmd+Enter returns to the formula. The body editor preserves
-outer wrappers and metadata, including protected `\label`, `\tag`, `\notag` and
+After following a reference, use **Back to reference** in the footer to
+return. Clicking elsewhere clears the return action and highlight.
+
+Direct visual edits update the document as you type. To edit the code, click
+the formula and choose the **Edit LaTeX** code icon in the footer. This opens
+a separate draft with a local preview. **Apply** or Ctrl/Cmd+Enter commits
+a valid change and returns a caret to the document. **Cancel** or Escape
+discards an unapplied change. **View LaTeX** indicates a read-only selection.
+For example, a saved verbatim block opens read-only. Use Source to change or
+remove it. A locked caption or table cell also protects the whole object in
+the local panel. You can still edit an unlocked cell by selecting it directly.
+When you edit link text, Visual preserves its reference target.
+In exam documents, a recognized answer switch appears in the margin. Open it to
+change `\printanswers` or `\noprintanswers`. Use Source to edit the surrounding condition.
+Visual protects structure and numbering metadata, including `\label`, `\tag`, `\notag` and
 `\nonumber` commands in imported rows. Row count, placement and row metadata for
 such imported structures remain Source operations. Edits crossing an interior
 numbering command, nested numbering or commented equations can be refused.
@@ -720,16 +791,22 @@ declarations from the root preamble,
 including the starred form, so `\DeclareMathOperator{\rank}{rank}` makes `\rank`
 render as an upright operator without changing the command in source. Simple
 `\newcommand`, `\renewcommand`, `\providecommand`, `\DeclareRobustCommand`, and
-undelimited `\def`/`\gdef` math definitions support required arguments. Macro
-calls generally remain single units in the formula. One-argument delimiter
-wrappers such as `\newcommand{\norm}[1]{\left\lVert #1\right\rVert}` allow
-editing inside the delimiters directly; argument edits retain `\norm{...}` in
-source. Changing the delimiters expands that occurrence into ordinary math.
-Use Edit LaTeX for arguments of other macro shapes.
+undelimited `\def`/`\gdef` math definitions support required arguments.
+
+You can edit inside some macro calls without expanding them in the file.
+For example, if you define `\newcommand{\pair}[2]{({#1, #2})}`, changing
+the second coordinate of `\pair{i}{j}` to `k` saves `\pair{i}{k}`. Visual
+also supports some fractions, square roots, delimiter pairs and calls with
+an optional argument. Changing the delimiters themselves can expand that
+occurrence into ordinary math.
+
+If a macro repeats or reorders its arguments, Visual may select the whole
+call. Choose **Edit LaTeX** to change the arguments directly. Use **Source**
+to change the definition.
+
 Preamble changes update the shared math setup without adding definitions to each
-included file. Optional/default arguments, conditional or recursive definitions,
-paired-delimiter declarations and commands requiring TeX execution remain
-controlled in Source and PDF.
+included file. For conditional or recursive definitions, paired-delimiter
+declarations and other commands that require TeX to run, check the PDF.
 
 A definition in the body, after `\begin{document}`, no longer turns the rest of
 the paper into source. This covers a line, or a run of lines, of `\newcommand`,
@@ -776,7 +853,8 @@ item keeps its own opening, such as `\item[…]`, `\question[5]` or
 `\CorrectChoice`; into a list of another kind nothing is written. Visual still
 refuses an edit that would change a piece inside, format across it or join text
 to it (a cut or drag that would join a command such as `\LaTeX` to the word
-after it included), a paste that would define a label key a second time (by
+after it included), a paste that would still define a label key a second time
+after the equation-copy rule above (by
 `\label`, `\label[type]` or a listing's `label=`), a table pasted into a table
 cell or caption, and pasted LaTeX it would keep as source; make those in Source.
 A label key defined twice numbers no reference to it, and while the project has
@@ -1303,10 +1381,13 @@ Cross-references, including `\cref` and `\Cref`, have a searchable **Target**
 menu for a reference with one key. A reference to several targets, or with a
 comment in its argument, keeps its source and has no **Target** choice. Package-specific citation styles
 remain compiler-owned. Bibliographies have no separate footer.
-`\printbibliography` shows the bibliography heading; its biblatex entries appear
-only in the PDF. With options such as `heading=none` or `title=`, it is kept for
-the compiler, like `\printindex`, `\printglossary` and `\appendix`, without a
-box of source on the page.
+
+With a plain `\printbibliography`, Visual can preview cited entries from
+linked `.bib` files. Build the PDF to check the final biblatex formatting
+and order. If `\printbibliography` has options such as `heading=none`
+or `title=`, Visual leaves the command for the compiler and hides it on the
+page, as it does for `\printindex`, `\printglossary` and `\appendix`.
+
 Open **Document > References** to search, add, edit and remove entries in a side
 panel. It reads the first 24 explicitly linked `.bib` files and existing `\bibitem` lists;
 use Source for bibliography files beyond that panel limit. These files remain
@@ -1355,11 +1436,16 @@ file/style availability and the final bibliography are resolved during compilati
 Abstract and Table of contents select an existing block in the open file instead
 of adding another one.
 
-For BibTeX documents, a successful PDF build supplies the printed bibliography
-and citation numbers in Visual. Use Document > References to edit the original
-`.bib` entries, then rebuild the PDF to refresh the bibliography. No generated
-`.bbl` file needs to be copied into the project. Older builds need one rebuild
-to supply this presentation data. Visual does not run BibTeX itself.
+Before the first build, Visual can show a preview of the cited entries from
+linked `.bib` files. Treat the numbers as provisional. For example, `unsrt`
+uses citation order and `plain` sorts by author. Some styles show citation
+keys instead. If a key is missing or appears in more than one entry, check
+the linked files in **Document > References**.
+
+For BibTeX, Visual can keep showing the last printed bibliography while it
+still covers the cited keys. After editing an entry or changing the style,
+rebuild the PDF to refresh the printed text and check the final numbers.
+You don't need to copy a generated `.bbl` file into the project.
 
 The Scient Library is a separate reference library; adding a source there does
 not by itself create a manuscript citation or synchronize an existing `.bib` file.
@@ -1520,17 +1606,11 @@ slide is not applied either; select the whole box to delete it.
 Protection applies to those specific regions, not every possible unsupported
 TeX program.
 
-Click a source-only block to edit its source in place. **Apply LaTeX** and
-**Cancel** appear inside it; Ctrl/Cmd+Enter applies and Escape cancels, also
-after you have clicked back into the text. Apply checks whether the document
-changed underneath the draft. **Delete** in the block header explicitly removes
-the block and any open draft, with document undo. The arrow keys select a block,
-and Backspace or Delete then removes it, also undoable. Copying a selected block
-copies its LaTeX source, also into apps that paste rich text. Resize its field down to one line when needed; longer text remains
-scrollable. **Source** opens the owning file. These blocks have no object footer.
-Their LaTeX is shown left to right in a monospace face and one size, also on a
-title page or in right-to-left text; hold the pointer over a block to see why
-Visual keeps it as source.
+Click a source-only block and use the code icon in the footer to inspect
+its LaTeX. For editable blocks, **Apply** checks the draft against the
+current document. If the source changed underneath it, copy the draft before
+reopening the block. **Open Source** takes you to the owning file. Where
+available, **Delete** asks for confirmation before removing the block.
 
 Edits that cannot be written back remain local and are marked unsaved. Resolve
 that state before building, exporting or leaving the document. Block insertion
@@ -1560,12 +1640,20 @@ The file's version menu opens file history: saves keep copies of replaced conten
 and a rename carries that history along. History is not every keystroke or an
 independent backup; review a version before relying on it.
 
-If the file changes outside Scient while you have unsaved edits, Scient's
-ordinary save keeps your current accepted text and preserves the displaced
-version in file history. A document with no unsaved edits adopts the new file.
-Choose **Review changes** to compare the two. **Use the other version** restores the previous text. LaTeX does not use
-Markdown's automatic block merge. This automatic choice is separate from
-Overleaf sync, where conflicts stop for an explicit decision.
+If the file changes elsewhere while you have no unsaved edits, Scient
+loads the changed file. If both versions changed, saving pauses. Open
+**File changed on disk. Compare versions** to read **Your draft** and
+**On disk** side by side. Copy any text you want from both before choosing.
+
+- **Save my draft over this version** replaces the file with your draft.
+- **Use disk and keep my previous draft for this session** loads the file.
+  To bring your text back in the same session, open **Review previous draft**
+  and choose **Restore previous draft**.
+
+If either version changes while you compare them, check the latest text
+before choosing again. For a linked `.bib` file, open **Review changes**
+and choose **Keep my draft** or **Use the file**. Overleaf sync handles
+its own conflicts separately.
 
 If the current file was deleted while the editor held unsaved text, the notice
 can offer **Recreate file**. Check the intended folder before
@@ -1613,14 +1701,25 @@ single file, open it in Source or Split. Linked
 `.bib` source and References form drafts have no ordinary recovery offer after an
 app restart.
 
+If another window blocks a save, keep both windows open until your edits
+are safe. For LaTeX and `.bib` source, Scient tries to keep a separate local
+copy of the blocked edits. If the window closes unexpectedly, reopen the file
+on the same device, in the original workspace and at the original path.
+Moving or deleting the file outside Scient can leave the copy inaccessible.
+Under **Earlier edits available**, choose **Review changes**.
+**Save a copy** downloads that earlier text without replacing the open file.
+Check the download before choosing **Discard**. If storage is full, the copy
+may be missing or out of date.
+
 If a recovered copy cannot be stored safely, keep the document open and use Copy
 before deciding what to use or discard. Closing can lose that unstored copy.
 Unapplied source-block text is recovered separately, including incomplete LaTeX:
 **View** and **Copy** retrieve it without replacing a whole document. Cancel
 removes only unapplied text from that interaction. After Apply accepts a block
 edit, its recovery copy is retained until the accepted source has a journal
-checkpoint. If that checkpoint fails, the source field becomes read-only; Apply,
-Cancel or Escape retries the checkpoint without applying the edit twice.
+checkpoint. If that fails, the source field becomes read-only. Choose
+**Retry checkpoint**. Cancel and Escape also retry storing the accepted
+change. They cannot undo it or apply it twice.
 
 Quitting the desktop app does not wait for these document-saving checks. Finish
 save and recovery notices, wait for pending field input to be accepted, and
@@ -1641,7 +1740,8 @@ fragment on its own. A single, unambiguous static dependency is enough; common
 
 If the source belongs to more than one document, or Scient cannot safely infer
 the root (for example, because an input is computed by a TeX macro or uses an
-unsupported inclusion command), choose the document in the LaTeX toolbar.
+unsupported inclusion command), choose the document in the band under the
+header row.
 Scient will not guess between possible roots.
 You can also state the root explicitly near the top of the included file:
 
@@ -1904,14 +2004,15 @@ and save. Active composition, unconverted input or a failed save can stop that
 preparation. Overleaf conflicts require a decision; ordinary local-save conflict
 handling does not authorize sync to overwrite a collaborator's changes.
 
-While this file has Overleaf conflict marks, the build status explains how many
-conflicts need settling. See [Overleaf](./overleaf.md) for linking, syncing and
+While this file has Overleaf conflict marks, the band under the header row says
+how many conflicts need settling. See [Overleaf](./overleaf.md) for linking, syncing and
 conflict resolution.
 
 ## Build and review
 
 Choose **Rebuild PDF** to build after the current source has been saved. When a
-build can be cancelled, that header action becomes **Cancel**. It requests
+build can be cancelled, pointing at that header action, or reaching it with the
+keyboard, shows a cross, and **Cancel** when the header has room. It requests
 cancellation; it does not delete the last successful PDF or promise an immediate
 stop.
 **Settings → Documents → LaTeX → PDF compilation** offers **Auto-compile**, **On save**,
@@ -1932,8 +2033,9 @@ The last successful PDF stays readable while building.
 A failed unchanged revision is not retried automatically; change the source or
 choose Rebuild. Compile errors leave the last successful PDF readable.
 
-Open build errors and warnings from their counts in the header, or from
-**Build failed · View details**; each one shows
+Open build errors and warnings from their counts in the header. A failed build
+with no error count shows **Build failed · View details** instead, which opens
+the same messages; each one shows
 the file and line it came from when the compiler reported one. Click a message
 that names a project file to open that file at the reported line.
 
@@ -1961,8 +2063,8 @@ were read, not visual identity between PDF and Visual.
 
 ### Save a PDF copy
 
-Choose **Document > Export > PDF** in Visual or **More > Export > PDF** in the
-other views. The file-header download action offers the same export. Export first
+Choose **Document > Export > PDF** in Visual or **More > Export > PDF** in any
+view. The file-header download action offers the same export. Export first
 finishes pending document input and saves, then rechecks the build; update the PDF
 if the action is unavailable or asks for a rebuild. Export does not turn an old
 PDF into a current one.
@@ -1973,8 +2075,8 @@ LaTeX export error, so a closed export action alone is not proof of delivery.
 
 ## Export to Word
 
-Save the source, choose the document root in the LaTeX toolbar if Scient has not
-found one, then select **Document > Export > Word** in Visual, or
+Save the source, choose the document root in the band under the header row if
+Scient has not found one, then select **Document > Export > Word** in Visual, or
 **More > Export > Word** in the other views.
 Word export waits for the same document saves and field completion as Rebuild
 PDF. Scient converts the selected LaTeX
@@ -2036,14 +2138,16 @@ document's source mapping and does not require a PDF build.
 
 The PDF keeps your place across rebuilds: your page, zoom, scroll position, and
 search query stay put while a new version comes in. The LaTeX header shows
-**Rebuild required** when the source is newer than the compiled PDF, and
-**Previous PDF** while a rebuild is running. If the replacement cannot be
+**Rebuild required** when the source is newer than the compiled PDF and a
+rebuild can start (not while a problem under the header blocks it), and
+**Previous PDF** while a rebuild is running; in a narrow header, Rebuild shows
+them with a dot and a turning icon. If the replacement cannot be
 authorized or loaded, the previous PDF stays readable and **Try again** retries
 the update without discarding your place.
 
 ## Choose a LaTeX engine
 
-**Document > Compiler** in Visual, or **More > Compiler** in the other views,
+**Document > Compiler** in Visual, or **More > Compiler** in any view,
 offers **Automatic**, **Tectonic**, **pdfLaTeX**, **XeLaTeX** (recommended for Hebrew), and **LuaLaTeX**.
 Choosing an engine first saves pending document edits, updates
 the root's portable compiler directive, saves it, and rebuilds:

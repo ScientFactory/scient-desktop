@@ -1,5 +1,5 @@
 /* oxlint-disable t3code/no-global-process-runtime -- Runs in the packaged engine before an Effect runtime exists. */
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- drives Node's compile cache with node:module, v8 and zlib before an Effect runtime exists
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeModule from "node:module";
@@ -8,7 +8,9 @@ import * as NodeZlib from "node:zlib";
 import * as NodeURL from "node:url";
 import { enableRuntimeCompileCache } from "./compile-cache.ts";
 // SCIENT-FORK:START — use the same file budget as payload validation.
+import * as NodeCrypto from "node:crypto";
 import { WINDOWS_SERVER_COMPILE_CACHE_FILE_LIMIT } from "./windows-payload.ts";
+import { seedWindowsCache, type WindowsCacheEntry } from "./windows-server-compile-cache.ts";
 // SCIENT-FORK:END
 
 export const runtimeIdentity = () =>
@@ -22,10 +24,22 @@ export const runtimeIdentity = () =>
 
 // Node 24's portable key is CRC32 of the one-byte ESM type followed by the relative filename.
 // Generation verifies this against files produced by the packaged engine before shipping them.
-export const cacheKey = (active: string, filename: string) =>
-  NodeZlib.crc32(NodePath.relative(active, filename), NodeZlib.crc32(Buffer.from([1])))
+// SCIENT-FORK:START — across Windows drives, compile_cache.cc's lexically_relative is empty,
+// so GetOrInsert retains the original ESM URL passed by module_wrap.cc, not an absolute path.
+export const cacheKey = (
+  active: string,
+  filename: string,
+  paths: NodePath.PlatformPath = NodePath,
+) => {
+  const relative = paths.relative(active, filename);
+  const portable = paths.isAbsolute(relative)
+    ? NodeURL.pathToFileURL(filename, { windows: true }).href
+    : relative;
+  return NodeZlib.crc32(portable, NodeZlib.crc32(Buffer.from([1])))
     .toString(16)
     .padStart(8, "0");
+};
+// SCIENT-FORK:END
 
 export function seedPreparedCache(prepared: string, active: string, runtime: string): boolean {
   try {
@@ -44,6 +58,10 @@ export function seedPreparedCache(prepared: string, active: string, runtime: str
       manifest.entries.length === 0
     )
       return false;
+    // SCIENT-FORK:START — validate Windows manifest syntax before changing any cached bytes.
+    const windows: WindowsCacheEntry[] | undefined = process.platform === "win32" ? [] : undefined;
+    // SCIENT-FORK:END
+    let checkExisting = false;
     for (const entry of manifest.entries) {
       if (
         typeof entry?.module !== "string" ||
@@ -53,17 +71,29 @@ export function seedPreparedCache(prepared: string, active: string, runtime: str
       )
         return false;
       const source = NodePath.join(prepared, entry.file);
-      const destination = NodePath.join(
-        active,
-        cacheKey(active, NodePath.join(NodePath.dirname(prepared), entry.module)),
-      );
+      // SCIENT-FORK:START — stable portable keys are not build identities on Windows.
+      const key = cacheKey(active, NodePath.join(NodePath.dirname(prepared), entry.module));
+      if (windows) {
+        const digest: unknown = entry.digest;
+        if (digest !== undefined && (typeof digest !== "string" || !/^[a-f0-9]{64}$/.test(digest)))
+          return false;
+        windows.push({ source, key, digest });
+        continue;
+      }
+      const destination = NodePath.join(active, key);
+      // SCIENT-FORK:END
+      if (checkExisting && NodeFS.existsSync(destination)) continue;
       try {
         // Node replaces cache files atomically. A directory link would instead allow writes into signed resources.
-        if (process.platform === "win32") NodeFS.linkSync(source, destination);
-        else NodeFS.symlinkSync(source, destination);
-      } catch {}
+        NodeFS.symlinkSync(source, destination); // SCIENT-FORK: Windows links are published below.
+      } catch {
+        // Once a link already exists, check the remaining destinations before trying to create them.
+        checkExisting = true;
+      }
       if (!NodeFS.existsSync(destination)) return false;
     }
+    // SCIENT-FORK: Windows links and volume-crossing copies share the same update receipt.
+    if (windows) seedWindowsCache(active, windows);
     return true;
   } catch {
     return false;
@@ -153,12 +183,12 @@ export async function generatePreparedServerCache(resourcesInput: string): Promi
   if (result.status !== NodeModule.constants.compileCacheStatus.ENABLED)
     throw new Error("Cannot enable release compile cache");
   const files = NodeFS.readdirSync(dist);
-  const cli = files.find((file) => /^binCli-.*\.mjs$/.test(file));
+  const clis = files.filter((file) => /^binCli-.*\.mjs$/.test(file));
+  if (clis.length > 1) throw new Error("Ambiguous bundled CLI entry");
+  const cli = clis[0];
   if (!cli) throw new Error("Missing bundled server CLI");
-  const servers = files.filter((file) => /^server-.*\.mjs$/.test(file));
-  if (servers.length > 1) throw new Error("Ambiguous bundled server entry");
-  const server = servers[0];
-  if (!server) throw new Error("Missing bundled server entry");
+  const server = "server.mjs";
+  if (!files.includes(server)) throw new Error("Missing bundled server entry");
   await import(NodeURL.pathToFileURL(NodePath.join(dist, cli)).href);
   // The CLI loads the server dynamically; importing its declarative layers does not launch them.
   await import(NodeURL.pathToFileURL(NodePath.join(dist, server)).href);
@@ -167,14 +197,19 @@ export async function generatePreparedServerCache(resourcesInput: string): Promi
   // SCIENT-FORK:START — reserve one Windows payload file for manifest.json.
   const isWindows = process.platform === "win32";
   const candidates = isWindows ? new Set([cli, server, ...files.toSorted()]) : files;
-  const entries: Array<{ module: string; file: string }> = [];
+  // Fingerprint the prepared bytes once at packaging time, never on the user's startup path.
+  const entries: Array<{ module: string; file: string; digest?: string }> = [];
   for (const file of candidates) {
     if (!file.endsWith(".mjs")) continue;
     const key = cacheKey(active, NodePath.join(dist, file));
     const source = NodePath.join(active, key);
     if (!NodeFS.existsSync(source)) continue;
     NodeFS.copyFileSync(source, NodePath.join(prepared, key));
-    entries.push({ module: `${archive}/apps/server/dist/${file}`, file: key });
+    entries.push({
+      module: `${archive}/apps/server/dist/${file}`,
+      file: key,
+      ...(isWindows ? { digest: NodeCrypto.hash("sha256", NodeFS.readFileSync(source)) } : {}),
+    });
     if (isWindows && entries.length === WINDOWS_SERVER_COMPILE_CACHE_FILE_LIMIT - 1) break;
   }
   // SCIENT-FORK:END

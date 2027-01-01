@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// @effect-diagnostics nodeBuiltinImport:off - Standalone release metadata is resolved before an application runtime exists.
+// oxlint-disable effecttsgo/node-builtin-import -- Standalone release metadata is resolved before an application runtime exists.
 import * as NodeFS from "node:fs";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import {

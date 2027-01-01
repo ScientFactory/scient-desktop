@@ -3,6 +3,11 @@ import * as Rpc from "effect/rpc/Rpc";
 
 import { EnvironmentAuthorizationError } from "../auth.ts";
 import {
+  ScheduledTaskError,
+  ScheduledTaskMutationResult,
+  ScheduledTaskUpsertInput,
+} from "../scheduledTask.ts";
+import {
   AccountBrowserSessions,
   CliPasswordStoreInput,
   CliPasswordStoreResult,
@@ -18,9 +23,14 @@ import {
   AccountSignInLinkResult,
   AccountHandoffUseSavedInput,
   AccountHandoffInsertCodeInput,
+  AccountHandoffShowCodesInput,
+  AccountHandoffShowCodesResult,
   AccountNeedsYouDismissInput,
   AccountFillValues,
   AccountFillValuesInput,
+  AccountRememberHujiIdInput,
+  PersonalDetailsInput,
+  PersonalDetailsResult,
   AccountRevealInput,
   AccountRemovePasswordVersionResult,
   AccountRestorePasswordVersionInput,
@@ -35,6 +45,7 @@ import {
   AccountSaveInput,
   AccountSaveResult,
   AccountSetControlsInput,
+  AccountSetControlsResult,
   AccountCodeSources,
   AccountGoogleSessions,
   AccountId,
@@ -97,7 +108,9 @@ import {
   AccountsCheckInput,
   AccountsError,
   AccountsSetAgentAccessInput,
+  AccountsPinTaskInput,
   AccountsSetRenewAutomaticallyInput,
+  AccountsSortInput,
   AccountsExternalIdentitiesResult,
   AccountsSnapshot,
   AccountKeyCheck,
@@ -165,6 +178,9 @@ export const SCIENT_ACCOUNT_WS_METHODS = {
   accountsMoveVaultToKeychain: "accounts.moveVaultToKeychain",
   accountsSetAgentAccess: "accounts.setAgentAccess",
   accountsSetRenewAutomatically: "accounts.setRenewAutomatically",
+  accountsSort: "accounts.sort",
+  accountsPinTask: "accounts.pinTask",
+  accountsSaveTask: "accounts.saveTask",
   accountsProfileUpdate: "accounts.profiles.update",
   accountsProfileRemove: "accounts.profiles.remove",
   accountsProfilesStoreDone: "accounts.profiles.storeDone",
@@ -198,6 +214,7 @@ export const SCIENT_ACCOUNT_WS_METHODS = {
   accountsHandoffAccess: "accounts.handoffs.access",
   accountsHandoffCancel: "accounts.handoffs.cancel",
   accountsHandoffInsertCode: "accounts.handoffs.insertCode",
+  accountsHandoffShowCodes: "accounts.handoffs.showCodes",
   accountsNeedsYouDismiss: "accounts.needsYou.dismiss",
   accountsHandoffUseSaved: "accounts.handoffs.useSaved",
   accountsApprovalRespond: "accounts.approvals.respond",
@@ -207,6 +224,8 @@ export const SCIENT_ACCOUNT_WS_METHODS = {
   accountsOnePasswordDisconnect: "accounts.onePassword.disconnect",
   accountsImportPasswords: "accounts.importPasswords",
   accountsFillValues: "accounts.fillValues",
+  accountsRememberHujiId: "accounts.rememberHujiId",
+  accountsDetails: "accounts.details",
   accountsReveal: "accounts.reveal",
   accountsUsePassword: "accounts.usePassword",
   accountsRemovePasswordVersion: "accounts.passwordVersions.remove",
@@ -306,7 +325,11 @@ export const WsAccountsSignInSeenRpc = Rpc.make(SCIENT_ACCOUNT_WS_METHODS.accoun
 
 export const WsAccountsGoogleSessionsSeenRpc = Rpc.make(
   SCIENT_ACCOUNT_WS_METHODS.accountsGoogleSessionsSeen,
-  { payload: AccountGoogleSessions, success: Empty, error: AccountsRpcError },
+  {
+    payload: AccountGoogleSessions,
+    success: Schema.Struct({ recheckAfterMs: Schema.optional(Schema.Int) }),
+    error: AccountsRpcError,
+  },
 );
 
 export const WsAccountsSessionEndedRpc = Rpc.make(SCIENT_ACCOUNT_WS_METHODS.accountsSessionEnded, {
@@ -458,7 +481,7 @@ export const WsAccountsRestoreKeptKeysRpc = Rpc.make(
 
 export const WsAccountsSetControlsRpc = Rpc.make(SCIENT_ACCOUNT_WS_METHODS.accountsSetControls, {
   payload: AccountSetControlsInput,
-  success: Empty,
+  success: AccountSetControlsResult,
   error: AccountsRpcError,
 });
 
@@ -476,6 +499,34 @@ export const WsAccountsSetRenewAutomaticallyRpc = Rpc.make(
   SCIENT_ACCOUNT_WS_METHODS.accountsSetRenewAutomatically,
   { payload: AccountsSetRenewAutomaticallyInput, success: Empty, error: AccountsRpcError },
 );
+
+export const WsAccountsSortRpc = Rpc.make(SCIENT_ACCOUNT_WS_METHODS.accountsSort, {
+  payload: AccountsSortInput,
+  success: Empty,
+  error: AccountsRpcError,
+});
+
+export const WsAccountsPinTaskRpc = Rpc.make(SCIENT_ACCOUNT_WS_METHODS.accountsPinTask, {
+  payload: AccountsPinTaskInput,
+  success: Empty,
+  error: AccountsRpcError,
+});
+
+/** A scheduled task saved together with the account it runs as (`AccountsPinTaskInput`). */
+export const AccountsSaveTaskInput = Schema.Struct({
+  task: ScheduledTaskUpsertInput,
+  accountId: Schema.NullOr(AccountId),
+  only: Schema.optional(Schema.Boolean),
+  was: Schema.NullOr(Schema.String),
+  as: Schema.optional(Schema.String),
+});
+export type AccountsSaveTaskInput = typeof AccountsSaveTaskInput.Type;
+
+export const WsAccountsSaveTaskRpc = Rpc.make(SCIENT_ACCOUNT_WS_METHODS.accountsSaveTask, {
+  payload: AccountsSaveTaskInput,
+  success: ScheduledTaskMutationResult,
+  error: Schema.Union([AccountsError, ScheduledTaskError, EnvironmentAuthorizationError]),
+});
 
 export const WsAccountsProfileUpdateRpc = Rpc.make(
   SCIENT_ACCOUNT_WS_METHODS.accountsProfileUpdate,
@@ -567,6 +618,16 @@ export const WsAccountsFillValuesRpc = Rpc.make(SCIENT_ACCOUNT_WS_METHODS.accoun
   error: AccountsRpcError,
 });
 
+export const WsAccountsRememberHujiIdRpc = Rpc.make(
+  SCIENT_ACCOUNT_WS_METHODS.accountsRememberHujiId,
+  { payload: AccountRememberHujiIdInput, success: Schema.Boolean, error: AccountsRpcError },
+);
+
+export const WsAccountsDetailsRpc = Rpc.make(SCIENT_ACCOUNT_WS_METHODS.accountsDetails, {
+  payload: PersonalDetailsInput,
+  success: PersonalDetailsResult,
+  error: AccountsRpcError,
+});
 export const WsAccountsRevealRpc = Rpc.make(SCIENT_ACCOUNT_WS_METHODS.accountsReveal, {
   payload: AccountRevealInput,
   success: AccountRevealResult,
@@ -627,6 +688,15 @@ export const WsAccountsNeedsYouDismissRpc = Rpc.make(
 export const WsAccountsHandoffInsertCodeRpc = Rpc.make(
   SCIENT_ACCOUNT_WS_METHODS.accountsHandoffInsertCode,
   { payload: AccountHandoffInsertCodeInput, success: Empty, error: AccountsRpcError },
+);
+
+export const WsAccountsHandoffShowCodesRpc = Rpc.make(
+  SCIENT_ACCOUNT_WS_METHODS.accountsHandoffShowCodes,
+  {
+    payload: AccountHandoffShowCodesInput,
+    success: AccountHandoffShowCodesResult,
+    error: AccountsRpcError,
+  },
 );
 
 export const WsAccountsHandoffUseSavedRpc = Rpc.make(

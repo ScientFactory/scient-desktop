@@ -5,10 +5,12 @@ vi.mock("./catalogDictation", () => ({
 import { render as _fixtureRender, type Screen, act } from "../../../test/render";
 
 import { describe, expect, it, vi } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
 import type { VoicePhase } from "./useScientVoiceController.ts";
 
 const state = vi.hoisted(() => ({
   phase: "idle" as VoicePhase,
+  language: "en",
   bridge: vi.fn(() => ({})),
   activate: vi.fn(),
   cancel: vi.fn(),
@@ -28,7 +30,22 @@ vi.mock("./useScientVoiceController.ts", async (original) => ({
     errorMessage: null,
     microphonePermissionDenied: false,
     downloadPercent: 0,
-    modelSnapshot: null,
+    modelSnapshot:
+      state.phase === "setup-prompt"
+        ? {
+            runtimeAvailable: true,
+            recommendation: { modelId: "local", language: state.language },
+            models: [
+              {
+                id: "local",
+                displayName: "Local",
+                description: "Dictation",
+                byteSize: 1048576,
+                state: { state: "missing" },
+              },
+            ],
+          }
+        : null,
     activate: state.activate,
     cancel: state.cancel,
     stop: state.stop,
@@ -76,6 +93,22 @@ describe("voice presentation lifetime", () => {
     expect(button).toBeDefined();
     await act(() => button!.click());
   }
+
+  it.each([
+    ["fr", "en", "Recommandé (anglais)"],
+    ["ja", "tl", "タガログ語におすすめ"],
+    ["en", "fil", "Recommended for Filipino"],
+  ])("shows the %s setup recommendation for %s", async (locale, language, expected) => {
+    const previous = { phase: state.phase, language: state.language };
+    using _restore = { [Symbol.dispose]: () => Object.assign(state, previous) };
+    state.phase = "setup-prompt";
+    state.language = language;
+    await using _screen = await _fixtureRender(
+      <ScientVoiceComposerControl onTranscript={onTranscript} />,
+      { locale },
+    );
+    await expect.element(page.getByText(expected, { exact: true })).toBeVisible();
+  });
 
   it("retains one bridge and busy ownership through every processing state", async () => {
     await using _fixture = _createFixture();

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The index walks the server-owned workspace.
+// oxlint-disable effecttsgo/node-builtin-import -- The index walks the server-owned workspace.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
@@ -10,12 +10,13 @@ import type {
   ScientLatexResolutionIncompleteReason,
   ScientLatexRootCandidate,
   ScientLatexRootEvidenceKind,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientLatex";
 
 import {
   latexFileName,
   latexFileSpelling,
   latexOpensConditional,
+  maskLatexSavedVerbatim,
 } from "@scientfactory/scient-document/latex";
 
 import { isLatexSourcePath, resolveLatexRoot } from "./latexRoot.ts";
@@ -131,7 +132,7 @@ async function isSafeWorkspaceSourceFile(
 
 /** Removes syntax regions where dependency-looking text is literal rather than executable TeX. */
 function latexDependencySource(source: string): string {
-  const withoutComments = source
+  const withoutComments = maskLatexSavedVerbatim(source)
     .split(/\r?\n/u)
     .map((line) => {
       let output = "";

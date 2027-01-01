@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// @effect-diagnostics nodeBuiltinImport:off - Standalone Git release preflight runs before an Effect application runtime exists.
+// oxlint-disable effecttsgo/node-builtin-import -- Standalone Git release preflight runs before an Effect application runtime exists.
 
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";

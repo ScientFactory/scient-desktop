@@ -1,8 +1,8 @@
 import {
   ScientDocumentPdfExportError,
-  type DocumentBundle,
   type ScientDocumentPdfPrepared,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientDocumentExport";
+import type { DocumentBundle } from "@t3tools/contracts/scientConversationExport";
 import * as Effect from "effect/Effect";
 
 import { documentLogicalKey, writeDocumentCapture } from "./DocumentCapture.ts";

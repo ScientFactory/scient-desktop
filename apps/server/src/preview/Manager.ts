@@ -6,13 +6,14 @@ import {
   type PreviewListInput,
   type PreviewListResult,
   type PreviewOpenInput,
+  type PreviewReportOffscreenInput,
   type PreviewReportStatusInput,
   type PreviewResizeInput,
   type PreviewAdjustInput,
   FILL_PREVIEW_VIEWPORT,
   PreviewSessionLookupError,
   type PreviewSessionSnapshot,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/preview";
 import {
   isPreviewUrlNormalizationError,
   newPreviewTabId,
@@ -21,6 +22,7 @@ import {
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
@@ -30,7 +32,10 @@ import * as SynchronizedRef from "effect/SynchronizedRef";
 // SCIENT-FORK:START — Scient Accounts: private setup trials.
 import { isHujiTrial } from "../scient/accounts/hujiTrial.ts";
 // SCIENT-FORK:END
-import { PreviewControlRequiredError } from "@t3tools/contracts";
+// SCIENT-FORK:START — Scient Browser: a restart keeps each conversation's tabs.
+import { SavedTabs } from "../scient/browser/SavedTabs.ts";
+// SCIENT-FORK:END
+import { PreviewControlRequiredError } from "@t3tools/contracts/preview";
 
 export class PreviewManager extends Context.Service<
   PreviewManager,
@@ -48,13 +53,18 @@ export class PreviewManager extends Context.Service<
       },
     ) => Effect.Effect<PreviewSessionSnapshot, PreviewError>;
     readonly reportStatus: (
-      input: PreviewReportStatusInput & { readonly serverControlled?: boolean },
+      input:
+        | (PreviewReportStatusInput & { readonly serverControlled?: boolean })
+        | PreviewReportOffscreenInput,
     ) => Effect.Effect<void, PreviewError>;
     /** Records that a server tab runs headless. It stays headless until it closes. */
     readonly markHeadless: (
       input: PreviewCloseInput & { readonly tabId: string },
     ) => Effect.Effect<void, PreviewError>;
-    /** Publishes the tab's unchanged snapshot again, for clients that dropped the tab. */
+    /**
+     * Publishes the tab's unchanged snapshot again, for clients that dropped the tab.
+     * SCIENT-FORK: a tab asleep since a restart wakes, so the desktop draws it.
+     */
     readonly announce: (
       input: PreviewCloseInput & { readonly tabId: string },
     ) => Effect.Effect<void, PreviewError>;
@@ -66,7 +76,7 @@ export class PreviewManager extends Context.Service<
         readonly reveal?: boolean;
       },
       // SCIENT-FORK:END
-    ) => Effect.Effect<void, PreviewError>;
+    ) => Effect.Effect<{ readonly offscreen: Effect.Effect<void> }, PreviewError>;
     readonly resize: (
       input: PreviewResizeInput,
     ) => Effect.Effect<PreviewSessionSnapshot, PreviewError>;
@@ -84,19 +94,17 @@ export class PreviewManager extends Context.Service<
       profileId: string,
     ) => Effect.Effect<ReadonlyArray<{ readonly threadId: string; readonly tabId: string }>>;
     // SCIENT-FORK:END
+    // SCIENT-FORK:START — Scient Browser: a restart keeps each conversation's tabs.
+    /** Every conversation's open tabs. */
+    readonly sessions: Effect.Effect<ReadonlyArray<PreviewSessionSnapshot>>;
+    // SCIENT-FORK:END
     readonly events: Stream.Stream<PreviewEvent>;
     readonly subscribeEvents: Effect.Effect<PubSub.Subscription<PreviewEvent>, never, Scope.Scope>;
   }
 >()("t3/preview/Manager/PreviewManager") {}
 
-interface PreviewSessionState {
-  readonly threadId: string;
-  readonly tabId: string;
-  readonly snapshot: PreviewSessionSnapshot;
-}
-
 interface ManagerState {
-  readonly sessions: ReadonlyMap<string, PreviewSessionState>;
+  readonly sessions: ReadonlyMap<string, PreviewSessionSnapshot>;
   readonly revision: number;
 }
 
@@ -110,11 +118,16 @@ type PreviewEventDraft = PreviewEvent extends infer Event
 
 const compositeKey = (threadId: string, tabId: string): string => `${threadId}\u0000${tabId}`;
 
+// SCIENT-FORK:START — Scient Browser: a restart keeps each conversation's tabs.
+const awake = ({ asleep: _asleep, ...session }: PreviewSessionSnapshot): PreviewSessionSnapshot =>
+  session;
+// SCIENT-FORK:END
+
 const sessionsForThread = (
   state: ManagerState,
   threadId: string,
-): ReadonlyArray<PreviewSessionState> => {
-  const out: PreviewSessionState[] = [];
+): ReadonlyArray<PreviewSessionSnapshot> => {
+  const out: PreviewSessionSnapshot[] = [];
   for (const session of state.sessions.values()) {
     if (session.threadId === threadId) out.push(session);
   }
@@ -148,9 +161,43 @@ const currentIsoTimestamp = DateTime.now.pipe(Effect.map(DateTime.formatIso));
 export const make = Effect.gen(function* PreviewManagerMake() {
   const random = yield* SecureRandom.SecureRandom;
   const serverEpoch = yield* random.uuidV4();
-  const stateRef = yield* SynchronizedRef.make<ManagerState>(initialState);
+  // SCIENT-FORK:START — Scient Browser: a restart keeps each conversation's tabs.
+  const saved = yield* (yield* SavedTabs).load;
+  const stateRef = yield* SynchronizedRef.make<ManagerState>({
+    ...initialState,
+    sessions: new Map(saved.map((tab) => [compositeKey(tab.threadId, tab.tabId), tab])),
+  });
+  // SCIENT-FORK:END
   const eventsPubSub = yield* PubSub.unbounded<PreviewEvent>();
-  const events: Stream.Stream<PreviewEvent> = Stream.fromPubSub(eventsPubSub);
+  // SCIENT-FORK:START — Scient Browser: a restart keeps each conversation's tabs.
+  const allSessions = Effect.map(SynchronizedRef.get(stateRef), ({ sessions }) => [
+    ...sessions.values(),
+  ]);
+  /** A desktop tab's id is only a count from one, so a tab from before the restart may have it. */
+  const unusedTabId = Effect.map(allSessions, (sessions) => {
+    const used = new Set(sessions.map((session) => session.tabId));
+    let tabId = newPreviewTabId();
+    while (used.has(tabId)) tabId = newPreviewTabId();
+    return tabId;
+  });
+  // SCIENT-FORK:END
+  // One desktop cannot answer for another client that may be opening a stream.
+  let previewClients = 0;
+  const events = Stream.unwrap(
+    Effect.acquireRelease(
+      Effect.sync(() => {
+        previewClients++;
+      }),
+      () =>
+        Effect.sync(() => {
+          previewClients--;
+        }),
+    ).pipe(Effect.as(Stream.fromPubSub(eventsPubSub))),
+  );
+  const offscreenReplies = new WeakMap<
+    NonNullable<PreviewSessionSnapshot["revealRequest"]>,
+    Deferred.Deferred<void>
+  >();
   const beforeClose = new Set<
     (snapshots: ReadonlyArray<PreviewSessionSnapshot>) => Effect.Effect<void>
   >();
@@ -165,20 +212,18 @@ export const make = Effect.gen(function* PreviewManagerMake() {
     threadId: string,
     tabId: string,
     mutator: (
-      session: PreviewSessionState,
-    ) => Effect.Effect<{ next: PreviewSessionState; emit: PreviewEventDraft | null; result: R }, E>,
-  ): Effect.Effect<R, E | PreviewSessionLookupError> => {
-    type ModifyResult =
-      | { kind: "fail"; error: PreviewSessionLookupError }
-      | { kind: "ok"; result: R };
-
-    return SynchronizedRef.modifyEffect(stateRef, (state) => {
+      session: PreviewSessionSnapshot,
+    ) => Effect.Effect<
+      { next: PreviewSessionSnapshot; emit: PreviewEventDraft | null; result: R },
+      E
+    >,
+  ): Effect.Effect<R, E | PreviewSessionLookupError> =>
+    SynchronizedRef.modifyEffect(stateRef, (state) => {
       const session = state.sessions.get(compositeKey(threadId, tabId));
       if (!session) {
-        return Effect.succeed([
-          { kind: "fail", error: new PreviewSessionLookupError({ threadId, tabId }) },
-          state,
-        ] as readonly [ModifyResult, ManagerState]);
+        return Effect.fail<E | PreviewSessionLookupError>(
+          new PreviewSessionLookupError({ threadId, tabId }),
+        );
       }
       return mutator(session).pipe(
         Effect.flatMap(
@@ -193,25 +238,18 @@ export const make = Effect.gen(function* PreviewManagerMake() {
             }
             const sessions = new Map(state.sessions);
             sessions.set(compositeKey(threadId, tabId), next);
-            return [{ kind: "ok", result } as ModifyResult, { sessions, revision }] as readonly [
-              ModifyResult,
-              ManagerState,
-            ];
+            return [result, { sessions, revision }] as const;
           }),
         ),
       );
-    }).pipe(
-      Effect.flatMap((modify) =>
-        modify.kind === "fail" ? Effect.fail(modify.error) : Effect.succeed(modify.result),
-      ),
-    );
-  };
+    });
 
   const open: PreviewManager["Service"]["open"] = Effect.fn("PreviewManager.open")(
     function* (input) {
       const runtime = input.runtime;
       // Persisted client surfaces must not bind to a different tab after a server restart.
-      const tabId = `${newPreviewTabId()}${runtime === "server" ? `_${serverEpoch}` : ""}`;
+      // SCIENT-FORK: unusedTabId, past the tabs kept from before the restart.
+      const tabId = `${yield* unusedTabId}${runtime === "server" ? `_${serverEpoch}` : ""}`;
       const updatedAt = yield* currentIsoTimestamp;
       const snapshot: PreviewSessionSnapshot = {
         threadId: input.threadId,
@@ -246,11 +284,7 @@ export const make = Effect.gen(function* PreviewManagerMake() {
         Effect.gen(function* () {
           const revision = state.revision + 1;
           const sessions = new Map(state.sessions);
-          sessions.set(compositeKey(input.threadId, tabId), {
-            threadId: input.threadId,
-            tabId,
-            snapshot,
-          });
+          sessions.set(compositeKey(input.threadId, tabId), snapshot);
           input.beforePublish?.(snapshot);
           yield* PubSub.publish(eventsPubSub, {
             type: "opened",
@@ -275,15 +309,24 @@ export const make = Effect.gen(function* PreviewManagerMake() {
       input.threadId,
       input.tabId,
       Effect.fn("PreviewManager.reportSessionStatus")(function* (session) {
-        if (session.snapshot.runtime === "server" && !input.serverControlled)
+        if ("offscreenRevealId" in input) {
+          const request = session.revealRequest;
+          if (request?.id === input.offscreenRevealId && previewClients === 1) {
+            const reply = offscreenReplies.get(request);
+            if (reply) yield* Deferred.succeed(reply, undefined);
+          }
+          return { next: session, emit: null, result: undefined };
+        }
+        if (session.runtime === "server" && !input.serverControlled)
           return yield* new PreviewControlRequiredError({ tabId: input.tabId });
         const updatedAt = yield* currentIsoTimestamp;
         const snapshot: PreviewSessionSnapshot = {
-          ...session.snapshot,
+          // SCIENT-FORK: its page is back.
+          ...awake(session),
           navStatus: input.navStatus,
           canGoBack: input.canGoBack,
           canGoForward: input.canGoForward,
-          viewport: session.snapshot.viewport ?? FILL_PREVIEW_VIEWPORT,
+          viewport: session.viewport ?? FILL_PREVIEW_VIEWPORT,
           updatedAt,
         };
         const emit: PreviewEventDraft =
@@ -311,7 +354,7 @@ export const make = Effect.gen(function* PreviewManagerMake() {
                 snapshot,
               };
         return {
-          next: { ...session, snapshot },
+          next: snapshot,
           emit,
           result: undefined as void,
         };
@@ -326,14 +369,14 @@ export const make = Effect.gen(function* PreviewManagerMake() {
       input.threadId,
       input.tabId,
       Effect.fn("PreviewManager.markSessionHeadless")(function* (session) {
-        if (session.snapshot.headless) return { next: session, emit: null, result: undefined };
+        if (session.headless) return { next: session, emit: null, result: undefined };
         const snapshot: PreviewSessionSnapshot = {
-          ...session.snapshot,
+          ...session,
           headless: true,
           updatedAt: yield* currentIsoTimestamp,
         };
         return {
-          next: { ...session, snapshot },
+          next: snapshot,
           emit: {
             type: "resized",
             threadId: session.threadId,
@@ -353,14 +396,16 @@ export const make = Effect.gen(function* PreviewManagerMake() {
         input.threadId,
         input.tabId,
         Effect.fn("PreviewManager.announceSession")(function* (session) {
+          // SCIENT-FORK
+          const snapshot = awake(session);
           return {
-            next: session,
+            next: snapshot,
             emit: {
               type: "resized",
               threadId: session.threadId,
               tabId: session.tabId,
               createdAt: yield* currentIsoTimestamp,
-              snapshot: session.snapshot,
+              snapshot,
             },
             result: undefined,
           };
@@ -377,12 +422,12 @@ export const make = Effect.gen(function* PreviewManagerMake() {
         Effect.fn("PreviewManager.resizeSession")(function* (session) {
           const updatedAt = yield* currentIsoTimestamp;
           const snapshot: PreviewSessionSnapshot = {
-            ...session.snapshot,
+            ...session,
             viewport: input.viewport,
             updatedAt,
           };
           return {
-            next: { ...session, snapshot },
+            next: snapshot,
             emit: {
               type: "resized",
               threadId: session.threadId,
@@ -405,7 +450,7 @@ export const make = Effect.gen(function* PreviewManagerMake() {
         Effect.fn("PreviewManager.adjustSession")(function* (session) {
           const updatedAt = yield* currentIsoTimestamp;
           const snapshot: PreviewSessionSnapshot = {
-            ...session.snapshot,
+            ...session,
             ...(input.colorScheme === undefined ? {} : { colorScheme: input.colorScheme }),
             ...(input.zoomFactor === undefined ? {} : { zoomFactor: input.zoomFactor }),
             updatedAt,
@@ -420,7 +465,7 @@ export const make = Effect.gen(function* PreviewManagerMake() {
                 }
               : {};
           return {
-            next: { ...session, snapshot },
+            next: snapshot,
             emit: {
               ...request,
               type: "resized",
@@ -442,14 +487,10 @@ export const make = Effect.gen(function* PreviewManagerMake() {
       const current = yield* SynchronizedRef.get(stateRef);
       const targets = input.tabId
         ? [current.sessions.get(compositeKey(input.threadId, input.tabId))].filter(
-            (entry): entry is PreviewSessionState => entry !== undefined,
+            (entry): entry is PreviewSessionSnapshot => entry !== undefined,
           )
         : sessionsForThread(current, input.threadId);
-      yield* Effect.forEach(
-        [...beforeClose],
-        (handler) => handler(targets.map((target) => target.snapshot)),
-        { discard: true },
-      );
+      yield* Effect.forEach([...beforeClose], (handler) => handler(targets), { discard: true });
       const createdAt = yield* currentIsoTimestamp;
       yield* SynchronizedRef.modifyEffect(stateRef, (state) => {
         const eventsToEmit: PreviewEvent[] = [];
@@ -484,8 +525,8 @@ export const make = Effect.gen(function* PreviewManagerMake() {
   const profileTabs: PreviewManager["Service"]["profileTabs"] = (profileId) =>
     SynchronizedRef.get(stateRef).pipe(
       Effect.map((state) =>
-        [...state.sessions.values()].flatMap(({ threadId, tabId, snapshot }) =>
-          (snapshot.profileId ?? "default") === profileId ? [{ threadId, tabId }] : [],
+        [...state.sessions.values()].flatMap(({ threadId, tabId, profileId: tabProfileId }) =>
+          (tabProfileId ?? "default") === profileId ? [{ threadId, tabId }] : [],
         ),
       ),
     );
@@ -494,9 +535,9 @@ export const make = Effect.gen(function* PreviewManagerMake() {
     function* (input) {
       return yield* SynchronizedRef.get(stateRef).pipe(
         Effect.map((state): PreviewListResult => ({
-          sessions: sessionsForThread(state, input.threadId)
-            .map((s) => s.snapshot)
-            .toSorted((a, b) => a.updatedAt.localeCompare(b.updatedAt)),
+          sessions: sessionsForThread(state, input.threadId).toSorted((a, b) =>
+            a.updatedAt.localeCompare(b.updatedAt),
+          ),
           serverEpoch,
           revision: state.revision,
         })),
@@ -507,12 +548,12 @@ export const make = Effect.gen(function* PreviewManagerMake() {
   const requestReveal: PreviewManager["Service"]["requestReveal"] = Effect.fn(
     "PreviewManager.requestReveal",
   )(function* (input) {
-    yield* mutateExistingSession(
+    return yield* mutateExistingSession(
       input.threadId,
       input.tabId,
       Effect.fn("PreviewManager.revealSession")(function* (session) {
         const snapshot = {
-          ...session.snapshot,
+          ...session,
           // SCIENT-FORK:START — omission preserves the upstream positive reveal default.
           reveal: input.reveal ?? true,
           // SCIENT-FORK:END
@@ -522,8 +563,10 @@ export const make = Effect.gen(function* PreviewManagerMake() {
           },
           updatedAt: yield* currentIsoTimestamp,
         };
+        const reply = input.force && previewClients === 1 ? yield* Deferred.make<void>() : null;
+        if (reply) offscreenReplies.set(snapshot.revealRequest, reply);
         return {
-          next: { ...session, snapshot },
+          next: snapshot,
           emit: {
             type: "navigated" as const,
             threadId: session.threadId,
@@ -531,7 +574,7 @@ export const make = Effect.gen(function* PreviewManagerMake() {
             createdAt: snapshot.updatedAt,
             snapshot,
           },
-          result: undefined,
+          result: { offscreen: reply ? Deferred.await(reply) : Effect.never },
         };
       }),
     );
@@ -551,6 +594,8 @@ export const make = Effect.gen(function* PreviewManagerMake() {
     // SCIENT-FORK:START — Scient Accounts: a profile's open tabs, before it is removed.
     profileTabs,
     // SCIENT-FORK:END
+    // SCIENT-FORK: Scient Browser: a restart keeps each conversation's tabs.
+    sessions: allSessions,
     events,
     subscribeEvents: PubSub.subscribe(eventsPubSub),
   });

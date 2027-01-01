@@ -1,8 +1,8 @@
 import {
   ComputeGatewayError,
   TERMINAL_COMPUTE_EXECUTION_STATUSES,
-  type NotebookView,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient-compute";
+import type { NotebookView } from "@t3tools/contracts/scientNotebook";
 import { notebookCellRun } from "@t3tools/shared/notebookStaleness";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";

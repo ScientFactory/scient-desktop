@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalConsole:off - a build step run before deploy.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console -- a build step run before deploy.
 /** Builds the share page app into share/dist when its Vite entry exists; the Worker serves it. */
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";

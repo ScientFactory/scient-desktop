@@ -5,13 +5,15 @@ import {
 } from "@scientfactory/scient-markdown";
 import {
   DOCUMENT_ASSET_URL_PREFIX,
-  SCIENT_DOCUMENT_MAX_MARKDOWN_LENGTH,
-  ScientDocumentPdfExportError,
   type DocumentAsset,
   type DocumentBundle,
   type DocumentWarning,
   type Sha256Digest,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientConversationExport";
+import {
+  SCIENT_DOCUMENT_MAX_MARKDOWN_LENGTH,
+  ScientDocumentPdfExportError,
+} from "@t3tools/contracts/scientDocumentExport";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";

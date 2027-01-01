@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- reads the operating system's process table and signals processes.
+// oxlint-disable effecttsgo/node-builtin-import -- reads the operating system's process table and signals processes.
 /**
  * An agent's descendants in process groups of their own escape a group kill and lose their link to
  * the agent when it exits, so its tree is sampled while it lives. Afterwards, recorded processes

@@ -278,7 +278,7 @@ repaired without guessing.
 Run focused web tests from `apps/web`:
 
 ```sh
-pnpm exec vp test run --project unit src/scient/diagrams src/scient/wordExport/captureDiagrams.test.ts src/scient/wordExport/diagramSafety.test.ts
+pnpm exec vp test run --project "unit*" src/scient/diagrams src/scient/wordExport/captureDiagrams.test.ts src/scient/wordExport/diagramSafety.test.ts
 pnpm exec vp test run --project browser src/scient/diagrams src/components/chat/MermaidDiagram.browser.test.tsx src/scient/wordExport/captureDiagrams.browser.test.ts src/scient/documentPage/ScientDocumentPage.diagrams.browser.test.tsx src/scient/documentPage/ScientDocumentPage.browser.test.tsx
 ```
 

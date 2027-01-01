@@ -59,6 +59,11 @@ export const ProviderConnectionAccount = Schema.Struct({
   /** A sign-in is stored for it, so signing out has something to remove. */
   canDisconnect: Schema.Boolean,
   /**
+   * Not signed in, but the provider offers its models anyway, as for a local server that usually
+   * asks for no key. A server may still refuse; a turn that proves it does clears this.
+   */
+  signInOptional: Schema.optionalKey(Schema.Literal(true)),
+  /**
    * Another entry of the list whose account this one signs in to: the two keep
    * one stored sign-in (ChatGPT's browser and device flows), so they share
    * their status and their sign-out, and the account is shown once.
@@ -162,6 +167,9 @@ export const ProviderConnectionOperation = Schema.Struct({
   // Match the native provider-auth handoff; OAuth URLs must never be truncated.
   authorizationUrl: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(16_384))),
   authorizationUrlKind: Schema.optionalKey(ProviderAuthorizationUrlKind),
+  /** Deadline of this answer only. Omitted on older hosts. */
+  responseExpiresAt: Schema.optionalKey(IsoDateTime),
+  authorizationConfirmed: Schema.optionalKey(Schema.Boolean),
   /** True only while the live provider process can accept a pasted one-time code. */
   acceptsAuthorizationCode: Schema.optionalKey(Schema.Boolean),
   /** The provider may require a complete OAuth redirect URL instead of a code. */
@@ -466,6 +474,8 @@ export const ProviderConnectionStartInput = Schema.Struct({
   /** Required when the provider lists accounts: the entry to sign in to. */
   account: Schema.optionalKey(ProviderConnectionAccountId),
   signInRequestId: Schema.optionalKey(ProviderSignInRequestId),
+  /** Request the local desktop system browser for initial Antigravity Google sign-in. */
+  antigravityBrowser: Schema.optionalKey(Schema.Boolean),
   desktopReturn: Schema.optionalKey(
     Schema.String.check(
       Schema.isPattern(/^http:\/\/127\.0\.0\.1:[1-9]\d{3,4}\/return\/[a-f0-9]{32}$/),
@@ -489,6 +499,8 @@ export const ProviderSignInPageClaimInput = Schema.Struct({
   instanceId: ProviderInstanceId,
   operationId: TrimmedNonEmptyString,
   signInRequestId: ProviderSignInRequestId,
+  /** Ephemeral renderer id, retained only while this operation is active. */
+  openingId: Schema.optionalKey(ProviderSignInRequestId),
 });
 export type ProviderSignInPageClaimInput = typeof ProviderSignInPageClaimInput.Type;
 

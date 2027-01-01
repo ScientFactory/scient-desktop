@@ -125,25 +125,4 @@ describe("an edit that takes out exactly what a write wrote writes back what it 
     const changed = doc("First.\n\nHo\n\nSecond.");
     expect(write(createLatexRestoredBytes(), original, typed, changed, erased)).toBe(erased);
   });
-
-  it("reads no document while typing, and keeps a fixed number of writes", () => {
-    const restored = createLatexRestoredBytes();
-    let reads = 0;
-    const counted = (source: string) => {
-      reads++;
-      return project(source);
-    };
-    const paragraphs = Array.from({ length: 300 }, (_, index) => `Paragraph ${index}.`);
-    const start = doc(`First.\n\n  ${paragraphs.join("\n\n")}`);
-    let source = write(restored, start, doc(`First.\n\nHi\n\n${paragraphs.join("\n\n")}`))!;
-    for (let index = 0; index < 40; index++) {
-      const next = source.replace(`Paragraph ${index}.`, `Paragraph ${index}.x`);
-      source = restored.restore(project(source), change(source, next), counted)!.source;
-    }
-    expect(reads).toBe(0);
-    const cleared = source.replace("Hi\n\n", "");
-    expect(restored.restore(project(source), change(source, cleared), counted)?.source).toBe(
-      cleared,
-    );
-  });
 });

@@ -16,8 +16,8 @@ To require confirmation before unpinning, enable **Settings → General → Unpi
 confirmation applies to the sidebar controls, thread menus, and the `mod+shift+p` shortcut.
 On web and desktop, **New thread** opens the project picker when you have more than one
 open project in the default or project-grouped sidebar. Archived projects don't count. **Shift-click** to start in
-the current project, or use a project's own new-thread action. A new thread carries
-your model and mode selections, unless the destination project has its own model default.
+the current project, or use a project's own new-thread action. A new thread keeps your last mode.
+See [how Scient chooses a model](./composer.md#model-defaults).
 Its branch and workspace mode come from your configured defaults. To continue in
 an existing worktree, use **New thread in this worktree** from the branch toolbar.
 A worktree needs a commit to start from. In a Git repository with no commits, no
@@ -36,7 +36,8 @@ thread also settles when its pull request closes. An open pull request blocks in
 Active work, pending input, and live background work keep the thread active. Scient settles from a
 closed or merged pull request only when its timestamp is not older than the user's latest activity.
 If that timestamp is not available, the inactivity rule still applies. A manual un-settle also keeps
-the thread active.
+the thread active. An agent that merges a pull request, or is woken by its merge or close, can keep
+the thread open while work or a question for you is left.
 
 **Settled** lists threads by when their work finished, newest first. A thread you settle yourself
 sorts by the moment you settled it. A thread that settled on its own sorts by its last message or
@@ -70,8 +71,9 @@ choose a project every time.
 
 ## Move a thread on the same machine
 
-Choose **Move to project…** from an idle thread's menu or the command palette. The thread keeps
-its conversation and link. The next message runs in the destination project folder. Files stay in
+Choose **Move to project…** from an idle thread's menu or the command palette. Choose the destination in the project picker. On web and desktop, dropping a thread on another
+project folder puts that project first in the picker. The conversation keeps its link. Its side chats, subagents and their scheduled tasks move with it.
+Wait for any active side chats or subagents to finish. A subagent with its own worktree blocks the move. The next message runs in the destination project folder. Files stay in
 the folder where you left them.
 
 If a turn fails because its workspace folder is missing, Scient pauses sending and shows recovery
@@ -92,7 +94,7 @@ laptop lid can still put it to sleep. To cover one thread with the setting off, 
 choice ends by itself about a minute after the thread and its subagents finish, and
 it covers the thread's next run if nothing is running yet.
 
-Work means a run or a background command, including one the agent left running, such
+Work includes a run, an agent still working in the background, or a command left running, such
 as a dev server, so stop those to let the computer sleep. The computer can sleep while
 a thread waits for an approval, an answer or a secret, watches a pull request, or waits
 for a usage limit to reset, even if it has a background command running. A run that has
@@ -203,7 +205,9 @@ above both groups; Snoozed and Settled keep their existing shelves.
 Opening a Done thread clears its unread status as usual but keeps its place while you
 read. Three seconds after you leave, an inactive thread moves to the first inactive
 position, below the upper group. Reopening it restarts that delay; new work cancels
-it. Other newly inactive threads can subsequently land above it.
+it. Other newly inactive threads can subsequently land above it. A thread that worked
+while the other view was showing, or while Scient was closed, takes its place there
+the next time you see the list.
 
 You can still drag threads within the inbox, within or between sections, and move whole
 sections. A drop keeps the place you choose, with one limit: active work always gets the top back.
@@ -226,7 +230,8 @@ keep moving. Its threads are rechecked when it is back.
 
 Turning the setting off reveals the saved manual order and cancels pending movements.
 Manual moves made while it was on remain saved. Turning it back on groups current
-active threads in saved order, then follows subsequent transitions. The switch and
+active threads at the top and lists the others by last activity, with threads you moved
+kept below the thread they were under. The switch and
 automatic positions belong to this client; section membership and manual order remain
 shared through the server. Refresh preserves local positions, and revalidates current
 status before moving threads. Filtering projects or collapsing a section never counts
@@ -294,7 +299,7 @@ then the sections by name; when there are many, the ones you used most recently 
 If no section has the name you typed, choose **Create “name”** to make it and file the thread in
 one step. With one project selected, the picker lists that project's sections; searching also
 finds other projects' sections, under **Other projects**. A fork of a thread in a section starts
-in the same section. With several threads selected, **Move to section** files them together.
+in the same section, and so does a thread that an agent in that section starts on the same machine. With several threads selected, **Move to section** files them together.
 Each move shows **Undo** in the sidebar, and `mod+z` restores the previous section.
 
 Click **Group by section** next to search to see the sidebar by section; the button stays
@@ -302,8 +307,7 @@ highlighted while it is on. Click it again to return to the default Pinned and A
 Sections view:
 
 - Each section lists its pinned threads first, then the rest in your arranged order. Threads
-  without a section, including new ones, appear in **General**, which comes first until you move
-  it. You can drag **General** like any section, but not rename or delete it.
+  without a section appear in **General**, which comes first until you move it. You can drag **General** like any section, but not rename or delete it.
 - Snoozed and settled threads stay on their own shelves. A settled or snoozed thread keeps its
   section and returns to it when you un-settle or wake it.
 - Drag a thread to a spot in any section to file it there at that position, or onto a section's
@@ -323,6 +327,12 @@ Sections view:
   that project was selected. A section holding threads from two projects appears under both, each
   time with that project's threads only.
 - **New section**, after the last section, adds one at the end.
+- With [thread groups](#thread-groups-beta) on, a group shows its heading inside the section. If
+  its threads are in several sections, each section shows its own part. Drag the heading to move
+  that part to another section or place. Drop a thread under a heading or between the group's
+  threads to add it. Drag it elsewhere in the same section to take it out. A thread you move to
+  another section stays in its group. Older settled threads this device has not loaded stay where
+  they are when you drag a heading.
 - Section names start with a capital letter, capitalized as you type. A first word that mixes case
   on purpose, such as _mRNA_ or _iOS_, is kept as written: paste it, or type it and then change the
   first letter back.
@@ -413,36 +423,41 @@ Enable **Settings → Labs → Thread groups** for each machine. The setting bel
 - **Add threads** (web/desktop): Open a thread's sidebar menu and choose **Add to group…**. When the menu has more organize actions, it is under **Organize**. In the dialog, pick a group, or type a name and click **Create group**. **Remove from group** takes a thread out.
 - **Add threads** (mobile): Long press a thread and open **More** (iOS) or **More → Organize** (Android). **Add to group** lists the groups to join and **New group…**, which asks for a name. When there is no group to join, **Add to group…** asks for a name right away. For a thread already in a group, **More → Group** (iOS) lists the other groups, **New group…**, and **Remove from group**; on Android, **Move to group** and **Remove from group** show.
 - **Add several threads** (web/desktop): Select the threads and right-click one of them. Choose **Add to group**, then pick a group or **New group…**. When there is no group to join, **Add to group…** opens the same dialog. In both menus, **Add** becomes **Move** when the thread, or any selected thread, is already in a group.
-- **Start a thread in a group** (web/desktop): Choose **New thread in group** in the group's **⋯** menu. It opens a draft that joins the group when you send it. When the group's threads are in more than one project or on more than one machine, pick where the thread starts. The draft is separate from the project's normal new-thread draft.
-- **Drag** (web/desktop): In **Pinned** and **Active**, drop a thread on a group's heading or between its threads to add it. Drag a thread out of the group to remove it. Drag the heading to move the whole group. In **Active**, groups list above ungrouped threads.
+- **Start a thread in a group**: Choose **New thread in group** in the group's **⋯** menu. It opens a draft that joins the group when you send it. When the group's threads are in more than one project or on more than one machine, pick where the thread starts. The draft is separate from the project's normal new-thread draft.
+- **Drag** (web/desktop): In **Pinned** and **Active**, drop a thread on a group's heading or between its threads to add it. Drag a thread out of the group to remove it. Drag the heading to move the whole group. In **Active**, groups list above ungrouped threads. See [Group threads into sections](#group-threads-into-sections) for dragging in the Sections view.
 - **Threads an agent starts**: When a thread starts another thread, the new thread joins its group. If the first thread has no group, both join a new group named after it. This also applies to a thread started on a linked machine when both machines have the setting on. A fork joins the group of the thread you forked, and a thread with no group joins a new group with its first fork. Subagents, side chats, delegated tasks, and workflow steps do not join groups, and a thread one of them starts gets no new group. A thread you take out of a group stays out. If you take the first thread out, the next thread it starts joins a new group with it.
 - **Ask an agent**: Agents can read each thread's group and add or remove threads, on this machine and on linked machines. Ask one to organize your threads, or schedule a task that keeps them organized. Agents can also choose an icon for a group.
 - **What each row shows**: On web and desktop, grouped rows follow your sidebar row settings and show the provider icon without the model name. On mobile, rows show only the details that differ between the group's threads.
 - **Collapse a group**: Click or tap its heading. Groups in **Snoozed** and **Settled** start collapsed. On web and desktop, a collapsed group shows its most urgent thread status in place of the count. Mobile shows a status dot. Working and waiting threads take priority over unread results. The thread you have open stays visible. Each device remembers which groups you opened or closed.
-- **Act on the group on mobile**: Long press the group's heading or tap its **⋯** to rename the group or ungroup its threads.
-- **Act on the group** (web/desktop): Right-click the group's heading or open its **⋯** menu. It ungroups the group's threads, or opens **Edit group** to change its name and icon. Pin, settle, reopen, snooze, and wake act on the threads under that heading. **Unpin group** in **Pinned** unpins every pinned thread in the group, also threads in other projects and snoozed threads. Snoozed threads stay snoozed. A group with threads in more than one section has a heading in each. Each thread still has its own menu and hover controls. **Settled** lists a large group one page at a time: a count such as **10+** means more of the group's settled threads are below **Show more**.
+- **Open the group menu** with **⋯** in the heading. You can also right-click on desktop and web or press and hold on mobile. Choose **Edit group** to change the name or icon, or ungroup the threads to list them separately.
+- **Pin, settle, reopen, snooze or wake** the threads under that heading. If a group appears in several sections, each section has its own heading. **Unpin group** in **Pinned** is the exception. It unpins every pinned thread in the group across projects, including snoozed threads. They stay snoozed.
+- **See more settled threads** with **Show more**. A count like **10+** means there are more to load. Each thread still has its own controls.
 - **Order**: A group stays in place while its threads run, ask for input, or finish, also with the **Working** section on. The first thread in the group lists first, and new threads join below the others. Snoozed and settled threads stay in their sections.
 - **Snoozed groups**: A thread you add to a group whose open threads on that machine are all snoozed is snoozed with them, until the latest wake time set when it joins. Settled and archived threads do not count, and a thread that waits on you stays awake.
 
 While the setting is off for a machine, its threads list as normal threads on every device, and its agents cannot see or change groups. The threads keep their groups, which show again when you turn the setting on. A group with threads on several machines shows only the threads from machines that have it on.
 
-Mobile cannot start a thread in a group, drag threads, add several selected threads to a group, or pin, settle, or snooze a whole group; use web or desktop for those. Threads on a machine with an older server cannot join a group until you update it. Rename and ungroup do not reach archived threads, or older settled threads this device has not loaded.
+Use web or desktop to drag threads or add several selected threads at once. Threads on a machine with an older server cannot join a group until you update it. Rename and ungroup do not reach archived threads, or older settled threads this device has not loaded.
 
-### Group threads by project (beta)
+### Group threads by project
 
-Turn on **Settings → Labs → Boring sidebar (group by project)** on web and desktop to put active
+Turn on **Settings → General → Boring sidebar (group by project)** on web, desktop or mobile to put active
 threads in a folder for each project. Pinned projects come first. A project with no active
 threads has no folder unless it is pinned or you pick it in the project filter. An archived
 project's folder comes last and shows only while it has active threads. Click a folder to open or
 close it. A closed folder shows how many threads it holds, and a dot when one of them
 needs you. Use the pen button on a folder, or right-click it, to start a thread in that project.
-Pinned threads stay above the folders, and Snoozed and Settled stay below them. In this mode you
-can drag a thread onto the composer to mention it, but not within the sidebar, and the Working
-section is off. Each device keeps its own choice.
+You can reorder pinned threads above the folders. Snoozed and Settled stay below them. On web and desktop you
+can drag a thread onto the composer to mention it or onto a project folder to move it.
+Manual ordering of active threads and the Working section are off. Each device keeps its own choice.
 
 On web and desktop, set **Settings → General → Project order** to **Manual**, then drag a project heading onto another heading to move the folder and its threads. Pinned projects stay above unpinned projects.
 
 ## Settle finished work
+
+You can ask an agent to merge a pull request and keep the thread open. When the agent uses
+Scient’s merge tool, the pull request stays linked and its merge won't settle the thread.
+The inactivity rule still applies.
 
 Choose **Settle thread** from its menu to move finished work out of the active list
 without deleting the conversation. **Un-settle thread** restores it to active work
@@ -530,6 +545,12 @@ When you open, check out or link a pull request in a thread, merging or closing 
 settle the thread. This also applies to pull requests in the same stack. Unlink an
 unrelated pull request to keep it from settling your work.
 
+An agent that starts a separate thread to review a pull request can mark that pull request as the
+thread's review. Merging or closing it can then settle the review thread, even when the review
+runs in its own worktree. A forked thread keeps the pull request link but not the review mark.
+Asking for a review in an existing thread, or an agent linking a pull request for context, does
+not mark it.
+
 ## Resize or hide the sidebar
 
 On web and desktop, drag the sidebar's right edge to resize it. Continue left past its minimum
@@ -567,6 +588,34 @@ rail above **Settings**; see [Update Scient](updating.md).
 The rail is on by default. Turn off **Settings → Labs → Sidebar icon rail** to put these buttons
 back in a row at the bottom of the sidebar. **Accounts & secrets** has no button there; open it
 from **Settings**. Each device keeps its own choice.
+
+## Filter the thread list
+
+On web and desktop, **Projects** beside Search limits the sidebar to the projects you check. With
+more than one environment, it also lists your environments under **All environments**: uncheck one
+to hide its threads, drafts, and search results, and check **All environments** to show everything
+again. Each device keeps its own choices, and a newly connected environment shows by default. If
+you hide every environment that holds the project you picked, the filter returns to **All
+projects**; when you uncheck every environment, Scient keeps that project and picks it again once
+you show an environment that holds it. A dot on **Projects** shows while environments are hidden.
+
+Click a project's name to show only that project. To combine several, click the icon or the circle
+after it on each row you want, or **Shift-click** or **Shift+Enter** a row, then **Done**. A check
+marks each chosen row. **All projects** clears the filter.
+
+### Favorite threads
+
+Star a thread to keep it in **Favorites**. Hover a thread and click its star, or choose **Add to
+favorites** from its context menu; with several threads selected, the menu stars them all. A starred
+thread shows a filled star; click it to remove the thread from favorites. Starring doesn't move a
+thread: it stays pinned, active, snoozed or settled as before, and keeps its project.
+
+**Favorites** sits below **All projects** in **Projects**. Choose it alone to show your starred
+threads from every project. Add projects to it to show every thread in those projects plus your
+starred threads elsewhere; a starred thread in a chosen project appears once. Search and section
+lists follow the same selection. Starred threads that settled long ago are fetched when you choose
+**Favorites**, so they still appear under **Settled**. Favorites are saved on this device and survive reloads, but they
+don't sync to your other devices.
 
 ## Find threads
 
@@ -643,6 +692,15 @@ usage limits** in **Settings → Threads** to schedule limit stops by default.
 The environment must be running when the reset arrives; it resumes overdue
 continuations after a restart. Stopping the thread, sending a new message,
 archiving, or settling it prevents a pending continuation from starting.
+If the provider refuses the continuation right after the reset without giving a
+new reset time, Scient tries again after 2, 5, and 15 minutes, and the thread
+shows **Waiting to retry** in between. Choose **Cancel auto-resume** or stop the
+thread to cancel the next try.
+
+A delegated task can wait up to five minutes for a known reset. For a longer wait,
+the parent thread gets the limit and reset time. Settling or archiving the parent
+stops automatic retries for local subagents. An explicit **Resume at reset** on
+the child still applies. Workflow steps follow the workflow’s retry settings.
 
 Choose **Snooze until reset** to hide the thread until its allowance returns.
 Snooze and auto-resume are independent: snooze alone wakes the thread without
@@ -663,6 +721,10 @@ starts, and you can always open it yourself.
 On mobile, open a subagent from its conversation card or **Agents**. On iOS
 layouts with an inspector, its thread opens beside the parent. Maximize it to
 fill the screen; close the full-screen view to return to the parent and inspector.
+To delete a finished subagent, open it in the main view and choose **Delete** from its
+title menu. On mobile, press and hold it in **Agents** and choose **Delete**. It leaves
+the lineage view too.
+
 Stop on a thread also stops the subagents it delegated to.
 Before archiving the parent, wait for its delegated tasks to finish or cancel them.
 
@@ -746,7 +808,7 @@ chat opens as a tab there, with its own composer. Side chats do not show in the
 sidebar. Find one again under **Side chats** in thread details, where it opens
 [like a subagent does](#open-a-thread-beside-the-one-you-are-in).
 
-To ask about a passage, select text in an assistant message and choose **Ask in side chat**.
+To ask about a passage, select text in an assistant message or a visual reply and choose **Ask in side chat**.
 The quote joins the open side chat's composer, or a new side chat's when none is open; see
 [Quote an assistant response](./composer.md#quote-an-assistant-response). Nothing is sent
 until you send it, and the thread's own draft stays as it is.
@@ -755,6 +817,9 @@ A side chat works in the same folder as the thread and starts with the permissio
 model, and reasoning level shown in the thread's composer, including for its first
 reply. Change them for an individual side chat in its composer. Later changes to the
 parent do not change existing side chats.
+
+A side chat moves with its parent. You can't move it on its own or detach it from the project. To take its conversation elsewhere, fork it from a response, then move the new
+thread. The fork's **Context from** link points to the thread that gave the side chat its context.
 
 To use what you learned, choose **Add to chat** at the top of the side chat, or type
 `@` and a word from its title in the thread's composer. The thread's message gets a

@@ -3,8 +3,8 @@ import {
   ProviderDriverKind,
   ProviderInstanceEnvironment,
   ProviderInstanceId,
-  type ProviderRegistryInstallation,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerInstance";
+import type { ProviderRegistryInstallation } from "@t3tools/contracts/providerLifecycle";
 import { AcpRegistrySettings } from "@t3tools/provider-acp-registry/settings";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";

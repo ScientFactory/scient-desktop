@@ -1,3 +1,4 @@
+// oxlint-disable effecttsgo/node-builtin-import -- a maintainer command run with node that calls the LaTeX and image tools on local files.
 // Renders the first page of each built-in LaTeX template to
 // src/scient/documents/previews/<id>.png, the picture a template's card shows.
 // Run after changing a template: `node apps/web/scripts/render-template-previews.ts`.

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- seeks within a file far larger than memory.
+// oxlint-disable effecttsgo/node-builtin-import -- seeks within a file far larger than memory.
 import * as NodeBuffer from "node:buffer";
 import * as NodeFSP from "node:fs/promises";
 

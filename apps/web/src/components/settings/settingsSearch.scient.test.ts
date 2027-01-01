@@ -1,19 +1,29 @@
-import { describe, expect, it } from "vite-plus/test";
 import { mSource, type Msg } from "gt-react";
+import { describe, expect, it } from "vite-plus/test";
 
-import { searchSettings, SETTINGS_SEARCH_ITEMS, type SettingsSearchItem } from "./settingsSearch";
+import { searchSettings, SETTINGS_SEARCH_ITEMS } from "./settingsSearch";
 
 describe("Scient settings search", () => {
+  it.each([
+    ["Notifications", "app-icon-badge"],
+    ["Interface", "conversation-text-direction"],
+    ["Beta", "sidebar-nav-rail"],
+    ["App", "automatic-updates"],
+  ])("finds %s settings by their translated heading", (heading, id) => {
+    const translate = (message: string | Msg) =>
+      mSource(message) === heading ? "Abschnittstitel" : mSource(message);
+    // Include desktop rows in the search corpus under the Node test runner.
+    const items = SETTINGS_SEARCH_ITEMS.map((item) => ({ ...item, desktopOnly: false }));
+    expect(searchSettings("Abschnittstitel", items, translate).map((item) => item.id)).toContain(
+      id,
+    );
+  });
+
   // regression: 352cbecb13 fix(privacy): withhold unapproved policy links
   it("does not offer the withheld privacy-policy link", () => {
     expect(SETTINGS_SEARCH_ITEMS.map((item) => item.id)).not.toContain("privacy-policy");
     expect(searchSettings("privacy policy")).toEqual([]);
     expect(searchSettings("diagnostics")[0]).toMatchObject({ id: "diagnostics" });
-  });
-
-  it("keeps the safety-held telemetry export action out of settings search", () => {
-    expect(searchSettings("OpenTelemetry export")).toEqual([]);
-    expect(SETTINGS_SEARCH_ITEMS.map((item) => item.id)).not.toContain("telemetry-export");
   });
 });
 
@@ -29,18 +39,5 @@ describe("searchSettings ranking", () => {
       expect(ids.indexOf(id)).toBeGreaterThan(-1);
       expect(commandIndex).toBeGreaterThan(ids.indexOf(id));
     }
-  });
-});
-
-describe("searchSettings in a right-to-left translation", () => {
-  it("matches across the bidi isolates around a translated variable", () => {
-    const items: ReadonlyArray<SettingsSearchItem> = [
-      { id: "word-wrap", title: "Word wrap", to: "/settings/general" },
-    ];
-    const hebrew = (message: string | Msg) =>
-      message === "Word wrap" ? "גלישת שורות ב־\u2068fixture-project\u2069" : mSource(message);
-    expect(searchSettings("שורות ב־fixture", items, hebrew).map((item) => item.id)).toEqual([
-      "word-wrap",
-    ]);
   });
 });

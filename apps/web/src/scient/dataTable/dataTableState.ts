@@ -5,7 +5,9 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { EnvironmentRegistry } from "@t3tools/client-runtime/connection";
 import { request, runStream } from "@t3tools/client-runtime/rpc";
-import { WS_METHODS, type DataProfileEvent, type EnvironmentId } from "@t3tools/contracts";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import type { DataProfileEvent } from "@t3tools/contracts/scientData";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { EnvironmentRpcInput } from "@t3tools/client-runtime/rpc";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";

@@ -4,7 +4,7 @@ import { render as _fixtureRender, type Screen, act } from "../../../test/render
 import { createRef, useLayoutEffect, useRef, useState, type ComponentProps } from "react";
 
 import { describe, expect, it, vi } from "vite-plus/test";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { EditorView as CodeMirrorView } from "@codemirror/view";
 import {
   collectComposerCitations,
@@ -14,7 +14,9 @@ import {
   ComposerPromptEditorTiptap as ComposerPromptEditor,
   type ComposerPromptEditorHandle,
 } from "~/components/ComposerPromptEditorTiptap";
+import { PortalContainerContext } from "~/components/ui/portal-container";
 import { collapseExpandedComposerCursor, formatCitationForComposer } from "~/composer-logic";
+import { OwnerWindowContext } from "~/lib/ownerWindow";
 import { MarkdownCitationActions } from "./MarkdownCitationActions";
 import { ScientMarkdownEditorView } from "./prosemirror/view";
 
@@ -167,7 +169,8 @@ describe("select Markdown -> Ask in chat -> real composer", () => {
     ).not.toBeNull();
     expect(_fixture.host.querySelectorAll("[data-file-citation-chip]")).toHaveLength(1);
     expect(expandComposerCitationsForProvider(value)).toContain('"text": "selected"');
-    expect(_fixture.controller.createSaveIntent()).toBeNull();
+    const { draftSource, baselineSource } = _fixture.controller.session.session;
+    expect(draftSource).toBe(baselineSource);
     expect(onUserSourceChange).not.toHaveBeenCalled();
     const addToChat = [...document.querySelectorAll<HTMLButtonElement>("button")].find(
       (button) => button.firstChild?.textContent?.trim() === "Add to chat",
@@ -182,6 +185,49 @@ describe("select Markdown -> Ask in chat -> real composer", () => {
     await act(() => remove.click());
     expect(collectComposerCitations(_fixture.editor.current!.readSnapshot().value)).toHaveLength(0);
     expect(_fixture.editor.current!.readSnapshot().value.startsWith("My question.")).toBe(true);
+  });
+
+  it("offers Ask in chat for a selection in a popped-out window", async () => {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+    const frame = document.createElement("iframe");
+    frame.style.cssText = "width:820px;height:600px;border:0";
+    document.body.append(frame);
+    _fixture.cleanup.defer(() => frame.remove());
+    const popout = frame.contentDocument!;
+    // As a thread pop-out does, so its nodes are made by this page.
+    popout.createElement = document.createElement.bind(document);
+    popout.body.append(_fixture.host);
+
+    await act(
+      async () =>
+        await _fixture.root0.rerender(
+          <OwnerWindowContext value={popout.defaultView}>
+            <PortalContainerContext value={popout.body}>
+              <Fixture fixture={_fixture} />
+            </PortalContainerContext>
+          </OwnerWindowContext>,
+        ),
+    );
+    const node = _fixture.controller.view!.dom.querySelector("p")!.firstChild!;
+    // The new window's own resize dismisses the bar until a gesture; a keyboard selection is one.
+    await new Promise((resolve) => popout.defaultView!.requestAnimationFrame(resolve));
+    await act(() => {
+      node.parentElement!.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Shift", bubbles: true }),
+      );
+      popout.getSelection()!.setBaseAndExtent(node, 2, node, 10);
+      popout.dispatchEvent(new Event("selectionchange"));
+    });
+    const cite = await vi.waitFor(() => {
+      const button = popout.querySelector<HTMLButtonElement>('[aria-label="Ask in chat"]');
+      expect(button).not.toBeNull();
+      return button!;
+    });
+    await act(() => cite.click());
+    const quotes = collectComposerCitations(_fixture.host.querySelector("output")!.textContent!);
+    expect(quotes.map(({ citation }) => citation)).toMatchObject([{ text: "selected" }]);
   });
 
   it("keeps the source selection and draft when the composer refuses insertion", async () => {
@@ -253,7 +299,8 @@ describe("select Markdown -> Ask in chat -> real composer", () => {
       path: "notes.md",
       text: "one",
     });
-    expect(_fixture.controller.createSaveIntent()).toBeNull();
+    const { draftSource, baselineSource } = _fixture.controller.session.session;
+    expect(draftSource).toBe(baselineSource);
     expect(onUserSourceChange).not.toHaveBeenCalled();
   });
 });

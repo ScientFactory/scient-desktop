@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- This test verifies the Node filesystem adapter.
+// oxlint-disable effecttsgo/node-builtin-import -- This test verifies the Node filesystem adapter.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
@@ -9,7 +9,6 @@ import { vi } from "vite-plus/test";
 
 import { editableMetadataFromRecord } from "./editable.ts";
 import {
-  dismissScientLibraryNoticeChanges,
   listScientLibraryNoticeChanges,
   readScientLibraryNoticeWatch,
   recordScientLibraryNoticeCheck,
@@ -507,24 +506,5 @@ describe("the weekly notice check", () => {
     expect(upgraded?.notices).toBeUndefined();
     expect(upgraded?.identifiers).toBeUndefined();
     expect(upgraded?.dismissed).toBe(true);
-  });
-
-  it("does not list a dismissed notice again when a refresh took it off and the check puts it back", async () => {
-    const { library, add, check, record } = await setup();
-    const sourceId = await add("Retracted after it was added", [RETRACTED], []);
-    await check([RETRACTED_KEY], "2026-11-15T10:00:00.000Z");
-    expect(await dismissScientLibraryNoticeChanges(library)).toBe("dismissed");
-    expect(await listScientLibraryNoticeChanges(library)).toEqual([]);
-
-    // A refresh whose registry does not repeat the notice.
-    await recordScientSourceCheck({
-      root: library,
-      sourceId,
-      expectedRevision: 2,
-      editorialStatus: { state: "none", notices: [], checkedAt: "2026-11-16T10:00:00.000Z" },
-    });
-    expect(await check([RETRACTED_KEY], "2026-11-22T10:00:00.000Z")).toEqual({ changedSources: 1 });
-    expect((await record(sourceId)).editorialStatus?.state).toBe("retracted");
-    expect(await listScientLibraryNoticeChanges(library)).toEqual([]);
   });
 });

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Real folders, Git and native publication.
+// oxlint-disable effecttsgo/node-builtin-import -- Real folders, Git and native publication.
 /** Undo of an accepted send puts back Overleaf's earlier bytes as a recorded
  * local intent that never publishes; an ordinary sync then sends it. Real
  * folders, private repository and applier. */

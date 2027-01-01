@@ -1,8 +1,12 @@
-import { ClientSettingsSchema, type ClientSettings } from "@t3tools/contracts";
+import { ClientSettingsSchema, type ClientSettings } from "@t3tools/contracts/settings";
 // SCIENT-FORK:START — one-time resets of saved client preferences.
-import { applyClientSettingsResets, CLIENT_SETTINGS_RESET_REVISION } from "@t3tools/contracts";
+import {
+  applyClientSettingsResets,
+  CLIENT_SETTINGS_RESET_REVISION,
+} from "@t3tools/contracts/scientClientSettingsResets";
 import * as Schema from "effect/Schema";
 // SCIENT-FORK:END
+import { SavedClientSettings } from "@t3tools/shared/clientSettingsFile";
 
 import { getLocalStorageItem, setLocalStorageItem } from "./hooks/useLocalStorage";
 
@@ -31,7 +35,7 @@ export function readBrowserClientSettings(): ClientSettings | null {
   }
 
   // SCIENT-FORK:START — one-time resets of saved client preferences.
-  const settings = getLocalStorageItem(CLIENT_SETTINGS_STORAGE_KEY, ClientSettingsSchema);
+  const settings = getLocalStorageItem(CLIENT_SETTINGS_STORAGE_KEY, SavedClientSettings);
   return settings === null ? null : applyClientSettingsResets(settings, readSavedResetRevision());
   // SCIENT-FORK:END
 }

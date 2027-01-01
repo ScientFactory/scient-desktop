@@ -1,4 +1,4 @@
-import { Schema } from "effect";
+import * as Schema from "effect/Schema";
 import { NonNegativeInt, PositiveInt, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { BROWSER_PROFILE_MAX_COUNT, BrowserProfile, BrowserProfileId } from "./browserProfile.ts";
 
@@ -192,6 +192,10 @@ export const PreviewSessionSnapshot = Schema.Struct({
   revealRequest: Schema.optional(Schema.Struct({ id: Schema.String, force: Schema.Boolean })),
   /** The tab whose page opened this one as a popup; clients return to it when the popup closes. */
   openerTabId: Schema.optional(PreviewTabId),
+  // SCIENT-FORK:START — Scient Browser: a restart keeps each conversation's tabs.
+  /** Open since before a server restart; its page loads again once someone shows or uses it. */
+  asleep: Schema.optional(Schema.Boolean),
+  // SCIENT-FORK:END
   updatedAt: Schema.String,
 });
 export type PreviewSessionSnapshot = typeof PreviewSessionSnapshot.Type;
@@ -216,6 +220,14 @@ export const PreviewReportStatusInput = Schema.Struct({
   canGoForward: Schema.Boolean,
 });
 export type PreviewReportStatusInput = typeof PreviewReportStatusInput.Type;
+
+/** A reply to one reveal, independent of the page's navigation and visibility reports. */
+export const PreviewReportOffscreenInput = Schema.Struct({
+  threadId: ThreadId,
+  tabId: PreviewTabId,
+  offscreenRevealId: TrimmedNonEmptyString,
+});
+export type PreviewReportOffscreenInput = typeof PreviewReportOffscreenInput.Type;
 
 export const PreviewResizeInput = Schema.Struct({
   threadId: ThreadId,

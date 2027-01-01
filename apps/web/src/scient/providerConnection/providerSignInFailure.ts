@@ -1,8 +1,6 @@
-import type {
-  FeedbackErrorContext,
-  ProviderConnectionOperation,
-  ServerProvider,
-} from "@t3tools/contracts";
+import type { FeedbackErrorContext } from "@t3tools/contracts/scient/feedback";
+import type { ProviderConnectionOperation } from "@t3tools/contracts/providerLifecycle";
+import type { ServerProvider } from "@t3tools/contracts/server";
 
 /** Why a provider needs its sign-in repaired, as a closed code a report carries. */
 export type ProviderSignInFailureCode =

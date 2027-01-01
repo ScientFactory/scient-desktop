@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The restore drill runs real Library steps in temporary folders.
+// oxlint-disable effecttsgo/node-builtin-import -- The restore drill runs real Library steps in temporary folders.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";

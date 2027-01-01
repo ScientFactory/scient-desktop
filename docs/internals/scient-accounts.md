@@ -313,6 +313,46 @@ compares fixed-length SHA-256 digests with `timingSafeEqual`, returning only `ne
 `password-changed` or `same` and the matching account id. Optional `profileId` separates accounts
 with the same origin and username in different profiles.
 
+### Whose account a way is
+
+An account belongs to its service; Scient holds ways into it (rows and connectors).
+`@t3tools/shared/scientAccountIdentity` computes which ways are one account, on every read. Nothing
+about identity is written on a row, and two relations are never mixed:
+
+- **Shown together** (`accountServices`), to look at only: one service (`serviceOf`, the registrable
+  domain and a short alias table) and one username, its domain forms included. A connector sits with
+  the row it acts as, and keys of one value together.
+- **Confirmed** (`confirmedWays`), which may be acted on: the same non-empty username, exactly the same
+  sites and the same sign-in address, query and fragment included (`signInAddress`: a tenant can be only there); a
+  connector whose only credential is that row (`usesAccounts`); or ways the person put together. A university's row is
+  never confirmed by likeness. Each way is in exactly one confirmed account.
+
+The person's sorting is the only thing stored: `accountSets`, written by `accounts.sort`. A way in a
+set is no longer guessed about; a set of one is an account of its own. A set is all there is to its
+account: a copy of one of its rows, kept out before or saved later, joins only when the person says so,
+or the first connector put beside a row they set apart would bring back what they set it apart from.
+A row nobody sorted brings its own copies along when it is first sorted (`sameAccount`). A connector and
+the one row it uses are always sorted together (`inseparable`), so one given another key later is known to
+have been put somewhere. A way left
+alone when the rest of its set is taken away stays an account of its own (`withSorting`). A set also keeps
+the `services` its rows, and the sets they came from, were at, since a connector names none of them. Each member keeps what it was
+(`as`: username and tenant; for a key, which key it holds, by the hint Scient shows and when Scient last wrote another
+(`changedAt`), since two keys can end alike; for a connector, its
+`authRevision` and the rows it uses; the steps of it that only said a local program restarted or lists
+other tools are counted apart, `toolsRevision`, and change nothing). Once that differs the way is confirmed no
+longer. A row put with others also leaves them on screen, since it says who it is now; a connector, which
+says no name, is still shown there. "Same account as…" lists confirmed accounts (`accountTargets`), never
+the guesses shown with them, so two tenants with one username are two choices, told apart by name, site,
+address or profile (`tellApart`, as "Runs as" does). It joins the way that names the one chosen, and keeps
+what was said of that way only while it is who that was said of. A sorting names the sets it saw (`was`) and is refused when they
+changed since, so an Undo pressed late never overwrites a newer choice.
+
+**Services** (`ServicesDialog.tsx`, protocol 14) shows the first relation. Its "Turn off for agents"
+writes each listed way's own control (Source Control's login is only listed: it is managed there), so there is no second, account-level permission to combine, and
+a way added later follows its own setting. Its Undo puts each way back only while it is still at the
+version this change wrote (`useAgentsAccess`). Tasks use only the second relation, and agents see it as
+`sameAccount` in `scient_accounts_list`. Papers, sign-ins and shares choose rows as before.
+
 ### Browser profiles
 
 Profiles are upstream T3 (`browserProfile.ts`, client settings `browserProfiles`). Scient keeps a
@@ -467,16 +507,44 @@ classification as `scient_account_find_profile`. A new tab without an explicit p
 switch to the first other Allowed profile that opens the URL, checking at most eight profiles.
 The final open preserves the caller's show flags, rechecks the grant without prompting, and
 closes the failed tab. Explicit profiles and existing tabs, including `preview_navigate`, receive
-an `accountsNote` directing the agent to profile discovery instead. No matching profile yields
-sign-in/settings guidance. Detection and discovery errors leave the normal preview status intact;
+an `accountsNote` directing the agent to profile discovery instead. A document load answering 403
+counts as access denied in any language, so Google's localized "Access required" page never
+counts as opening. Only a profile seen to open the page is switched to; when none does, the tab
+stays in its profile and the note lists which profiles were denied, need a sign-in or weren't
+tried. Detection and discovery errors leave the normal preview status intact;
 page text is never included in the note.
+
+For an explicit Google address (`authuser=email`), profile discovery checks only
+permitted sessions for that address. The automatic retry covers ordinary HTTPS views
+listed in `googleRequest`. It skips actions, unknown parameters and sign-in redirects.
+A fresh tab without a selected login or profile can recover using another permitted
+Scient profile. It requires a matching visible account on the same origin during
+discovery and again in the reopened tab. This leaves the site default unchanged.
+Chrome tabs still require explicit selection. An imported browser name cannot
+identify a shared Chrome profile.
+
+Without an explicit address, Google pages are tried by account address. A `/u/N` path counts only one browser's
+order of its accounts, so each try drops it and names the account with `authuser=<email>`: first
+the tab's own profile's other Google accounts, then each other profile's (its signed-in Google rows
+from `ListAccounts`, oldest first, at most three). The note names only an account the page's own
+account button shows. Google can show another of the profile's accounts than the one `authuser`
+asked for; the account shown is the one reported and reopened. A page that shows no account is
+reported as unverified (`unverifiedAccount` in discovery), never as the account asked for.
+
+When no profile or saved sign-in can pass a sign-in or "Verify it's you" page, an attended agent's
+`preview_open` or `preview_navigate` shows the tab in the panel and waits up to 25 seconds, the
+same as for a person editing the tab, for the person to finish. The tab stays marked
+(`SignInAttempts.personSignIns`) and each later `preview_snapshot` of it waits again before reading
+it. Unattended runs, job stores and pages the agent asked to be a sign-in page don't wait.
 
 Without a selection, discovery checks the site's identities first, then the remaining profiles
 in browser order. With `profileIds`, it checks only those IDs, once each in the order supplied.
 Get IDs and access from `scient_accounts_list`. If Desktop misses a temporary tab, the result
 marks that profile with `desktopMissed` and returns `profileWarning` once for the search.
 The check can still succeed in the separate server browser. A result of `opens` describes page access only. Verify the signed-in identity.
-To continue, open a new tab with `profileId` set to `best` and `reuseExistingTab` set to false.
+To continue, open a new tab with `profileId` set to `best` and `reuseExistingTab` set to false,
+at the result's `openUrl` when it names a Google account. With `urls` (up to ten) instead of `url`,
+one call returns `pages`, each with its own `best`, `account` and `openUrl`.
 
 ### Browser password import
 
@@ -848,16 +916,21 @@ tab. Both require current sharing, account authorization and exclusive ownership
 a borrowed tab in place. Once a person has used the tab, Desktop leaves it
 open even if it created it.
 
-A click or edit pauses only that tab. Leaving ends the pause. Otherwise
-allow five quiet seconds, or 15 with an editor focused. Keep waiting during
-composition or a held press. Navigation starts a fresh quiet period.
+A click or edit makes only that tab the person's while they use it, and the
+agent waits instead of being refused (owner decision, December 18, superseding
+the December 17 refuse-then-snapshot behavior). The use ends when they leave,
+or after one quiet second, three with an editor focused. Composition, a held
+press and a page load keep it going. The agent's next step, and any of its input
+already on the way, is held where it starts and where the transport dispatches it,
+and goes on once the person pauses. A short use asks nothing more of the agent.
 
-An interrupted preview action, navigation or evaluation can wait up to
-25 seconds outside the input queue, as can a snapshot. After checking the
-profile and sign-in again, return a fresh page snapshot to the active
-caller. If editing continues, the caller can take another snapshot to wait.
-Never queue the old action for replay or start a new turn. Stop and revoked
-access still win.
+A use of ten seconds or more, or one that changed the page, hands the agent's
+step back instead of sending it: the held input is dropped, never sent late, and
+the agent must take a fresh snapshot before it acts. Input from an action that
+ended meanwhile is dropped too. Such a step can wait up to 25 seconds outside
+the input queue, as can a snapshot, then returns a fresh page snapshot to the
+active caller. Never queue the old action for replay or start a new turn. Stop
+and revoked access still win.
 
 Only an agent has to look again. Scient's own work (`scientOwnWork`: papers,
 checks, connectors, and clearing or closing after a sign-in) goes on as soon
@@ -866,14 +939,15 @@ In a tab the person opened, what Scient runs for them (a code fill, opening an
 article through their university) never pauses: it answers what they just did.
 A sign-in still joins an agent's tab while the person's streamed view holds it
 (its join only observes), and types once they pause. A page dialog the person
-left open is the agent's to answer once they pause: the first answer is refused
-with the dialog's kind and text, the next goes through, and anything else still
-needs a fresh snapshot. Typing a prompt's answer happens in the viewer, not the
+left open after a long use is the agent's to answer once they pause: the first
+answer is refused with the dialog's kind and text, the next goes through, and
+anything else still needs a fresh snapshot. Typing a prompt's answer happens in the viewer, not the
 page, so the viewer sends a content-free `dialogEdit` that keeps them busy. An
 HTTP sign-in dialog stays the person's.
 
-**Take over** on an agent's tab is the same pause started by a button: it ends by
-the same quiet period, when the person leaves, or with **Hand back**. A streamed
+**Take over** on an agent's tab is the same use started by a button: the owner's
+next step takes the tab back after the same quiet period, when the person leaves,
+or with **Hand back**. A streamed
 tab with no agent owner stays the person's until they release it. Hiding the
 stream leaves the tab once the input already sent has landed. The server marks
 its control messages with `gestures`; on an older server a click takes nothing,
@@ -906,10 +980,36 @@ new tab while it still has control. If the connection is lost, the page can
 remain open. Turning off access or excluding the current project in Accounts
 ends live Desktop control immediately and leaves the page open.
 
+## Personal details
+
+The desktop bootstrap session with settings write access manages local details through `accounts.details`. The `cards` array contains profile names and optional roles separated by `/`. Browser profile references are separate. The two browse modes project the same detail IDs. A profile rename updates matching memberships in one revision. Removing a role retains its parent. Save includes a valid profile draft. Editing an ordinary detail can tolerate an unrelated revision change when the item version still matches. A conflicting edit offers reload, while an unreadable value permits replacement. A link never grants access. Profiles are local groupings and convey no verified affiliation.
+
+The encrypted `personal-details-v1` entry now contains a format 2 metadata index with immutable value references. Each value has two separately sealed local records. Reads of lists and suggestions avoid opening values after migration. A selected record can recover from one damaged copy. If both copies are lost, the owner can replace or remove that record. Other values remain independently readable. This is local redundancy. Loss of the device, key or both indexes requires independent recovery.
+
+The writer prepares new values, retires the previous index mirror and publishes the new index before recreating the mirror. A pending cleanup list permits removal of unreferenced files after interruption. If cleanup metadata is unreadable, ordinary reads remain available and some orphan files may remain. The first read converts the old single record while retaining detail IDs, versions and sharing settings. Older builds reject the new format. Never switch to a previous writer after conversion. Vault migration repairs a damaged replica from its independently authenticated peer in the staging area. If neither copy authenticates, the migration stops before publication. A damaged cleanup list alone can be reset after verifying the vault. An unmarked vault still requires proof of the existing key before recovery. Development identity imports leave these records local.
+
+`scient_personal_details` derives its project from the invoking thread and checks the Accounts switch and the detail's project list on every lookup. Browse with optional `type`, `informationProfile` (a parent includes roles, empty means unassigned), `accountId` and `profileId`. The last filter refers to a browser profile. Results include the note, memberships and session-visible links. Browse returns eight metadata records at a time. A unique keyword match, explicit ID or qualifying field lookup can return shared text. Field and keyword matching exclude recognized negative purpose clauses. A billing request needs positive evidence. Treat these language hints as suggestions only. Project grants control access. Protected items are excluded. A lookup grants no permission to sign, submit or share further.
+
+### Browser suggestions and one-use fills
+
+The desktop preview preload uses the dependency-light `scientDetailField.ts`. Keep runtime Accounts imports out of that module. Electron wraps the sandboxed preload with its own globals and a bundled runtime declaring the same global can prevent every preload listener from loading. Verify the bundled guest in Electron in addition to testing the classifier.
+
+On trusted interaction the isolated main frame reports a short field label, type, autocomplete, required state, geometry and a task hint (legend, form label, heading or page title). Only HTTPS and local loopback HTTP are eligible. The main process resolves the registered persistent guest, origin, profile and owner window. The active local host draws the list outside the page. The native browser surface clips around it. Do not use the guest's document visibility as the visibility of a native surface. Recordings suppress suggestions. Focus alone grants no read or fill to page scripts.
+
+`rankDetails` considers field purpose, explicit role and task, then weak hints from the signed-in account, profile and host. A generic field name alone earns no purpose bonus. Negative wording and subject checks are conservative hints with a limited vocabulary. Custom text requires a normalized label match. Manual memory reorders compatible candidates or moves a remembered alternative ahead of other conflicting options. Up to 256 choices use a digest of origin, browser profile, field kind, lowercased label, section and project. Unscoped older keys will not override scoped choices. Equivalent repeated fields disable memory. Agent lookup never reads this preference or resolves a semantic tie from a weak hint.
+
+`scient_personal_details` accepts a field label, optional task and browser tab ID. Tab context comes from authorized preview status. Project and global access checks precede retrieval. Only a single qualifying result includes a value. Ties provide metadata. Use `none_shared_here` without telling the agent whether the book contains an unshared record. A purpose conflict gives `purpose_mismatch`. A private ID or signature gives `manual` irrespective of the contents of the book. An agent can use existing form tools for a shared value. Hand the private step to the person and leave the form unsubmitted.
+
+The owner chooses the item, then confirms each ID or PNG separately. Notes never fill. Before releasing a value outside the project's shared set the server reserves the tab through PrivateSignIns and revokes ordinary viewers. The browser's existing private-history check withholds an in-flight agent result or error when a tab becomes private. Only a proven no-write for the original attempt can release a clean tab. A changed value, missing receipt or timeout keeps it private until close. A second reservation cannot undo the first. Keep the profile and project separate. A browser link confers no access.
+
+The server seals a single-use delivery bound to the selected revision, runtime, origin, profile, field and review state. Desktop checks the registered guest and consumes the approval on insertion. The owner UI receives a masked ID or a reduced, marked signature thumbnail during review. The thumbnail remains recognizable. The original goes through the desktop process to the selected field. An explicit Show in settings remains a separate owner action. A one-use token expires after 60 seconds. The preload rechecks the same connected, visible, empty, active node, label, URL, form and field constraints. It checks a clone before setting text or attaches a PNG File, dispatches input and change and rechecks after 80 ms. Sites may react immediately, including by uploading or submitting on change. Never retry an uncertain delivery automatically. Protected inputs are excluded from sign-in capture. Never log the payload, take a screenshot of a real private fill or use a real account for this smoke test.
+
+For a release check, use synthetic details on an isolated desktop. Exercise invoice and academic emails, an ambiguous email, a second profile, and a supervisor field. Check the preference after changing the saved value and after removing a grant. Test cancellation, a field changed during review, keyboard access to a PNG upload, an incompatible input, scrolling, dark mode and closing the tab. Run the shared suggestion, desktop loginForm, server personalDetails, PrivateSignIns and analytics contract suites. See the [analytics guide](scient-product-analytics.md#personal-details-and-autofill).
+
 ## Agent tools
 
 Family `accounts`, capability `accounts`, granted to every provider session by
-`prepareMcpSession`. Values never appear in tool output, thread items, logs, errors or exports.
+`prepareMcpSession`. Keep credential values out of tool output, thread items, logs, errors and exports. Project-shared ordinary personal details are explicitly readable and can enter the conversation.
 
 | Tool                             | What it does                                                                                                                                                                                                                                                                                           |
 | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -918,7 +1018,7 @@ Family `accounts`, capability `accounts`, granted to every provider session by
 | `scient_account_fill`            | Types one saved field into the agent's own tab on a page of the account's sites; the agent handles the page, in any language. One password fill per account every 15 minutes                                                                                                                           |
 | `scient_account_credentials`     | Readable accounts only: writes owner-only files for this session and returns their paths and how to use them                                                                                                                                                                                           |
 | `scient_account_request`         | Brokered HTTP with a hidden API key, only to the account's sites; read-only allows `GET`/`HEAD`                                                                                                                                                                                                        |
-| `scient_account_find_profile`    | Checks up to eight Allowed, in-scope non-incognito profiles without prompting. Returns access labels and the first that opens. With optional `profileIds`, reports `uncheckedProfileIds` for skipped selections. Otherwise reports skipped names.                                                      |
+| `scient_account_find_profile`    | Checks up to eight Allowed, in-scope non-incognito profiles and their Google accounts without prompting; `urls` checks several pages. Returns access labels and the first that opens. With `profileIds`, reports `uncheckedProfileIds` for skipped ones.                                               |
 | `scient_account_browser_session` | A profile's cookies for one site as a cookie-jar file, for scripts; needs `scriptSignIn`                                                                                                                                                                                                               |
 | `scient_account_add`             | The private Accounts card: `api-key` saves a key; `website`/`university` with `secret` save a password or 2FA key on that login (replace by `accountId`); without `secret`, the person signs in in the conversation's card. Returns the id and usage                                                   |
 | `scient_account_check`           | Read-only, as the agent, only what it may use now without asking (its profile included): a website in a hidden tab, never signing in, or a key against its service (`checkKey`: one read-only request where one is known, else the saved value); returns state, reason, last worked, profile, hold     |
@@ -1087,7 +1187,7 @@ writes a Netscape cookie jar. It needs the profile's `scriptSignIn`, on by defau
 ## The user's side
 
 - **Settings → Accounts & secrets**: the global switch and the sign-ins added on purpose, then one
-  row each for lists that grow on their own (Saved passwords, API keys, Apps and connectors you
+  row each for lists that grow on their own (Services, Saved passwords, API keys, Apps and connectors you
   sign in to in Claude, Codex, Droid, Source Control or Extensions), each opening a dialog; then browser profiles, each opening
   its sites (its sign-in rows with access and status, then other cookie sites), and password stores. The route stays `/settings/accounts`.
   Built from the existing settings components; labels say what a thing is and status appears only
@@ -1108,14 +1208,22 @@ writes a Netscape cookie jar. It needs the profile's `scriptSignIn`, on by defau
   prompt offers available stores; nothing is kept unless the user saves.
 - **Autofill**: the persistent desktop guest reports a visible login form after load. One watcher
   per environment (`accountAutofill.ts`, started by `accountWatchers.ts`) fills every
-  desktop tab, shown or hidden, the user's or an agent's, once per document, only when fields remain
-  empty and nobody typed. In the user's tabs agent access does not gate it
+  desktop tab, shown or hidden, the user's or an agent's, each box once, only when the login boxes
+  are empty (but for a page's own username, below) and nobody typed. In the user's tabs agent access does not gate it
   (owner, 2026-10-30); in a tab an agent controls (`automationOwner`) only sign-ins that agent may
   use fill, since its scripts can read the page. Exact-origin accounts rank before bare-domain matches, then most recently used.
   Each saved username goes only into a box it fits (`fillChoice`, `loginValueFits`): an email box,
   by its type, autocomplete, name or a label that names only an email, takes only an email, so an
   ID login never fills a university's email tab. When no saved username fits the username box,
-  nothing fills: a password never goes in without its own username. An email box in a form that only
+  nothing fills: a password never goes in without its own username. A username the page itself put
+  beside an empty password box (`prefilledUsername`; Microsoft keeps it in a box out of sight) takes
+  only the password saved for that username. The report and the fill both ask `prefilledSignIn`,
+  which takes one plain sign-in form: never boxes outside a form, a second identity or password box,
+  a code box, or a form that changes a password. Nor one where a button, its name, its address, or
+  the page's address or title says in English that it signs up, even beside a button that signs in:
+  told apart by wording, some sign-up form always passed. One that says none of that looks the same
+  and can fill. It is never submitted by itself, since a page
+  confirming something else looks the same. An email box in a form that only
   signs up or subscribes takes no saved username (`joins` in `scientLoginFields.ts`). A connection's
   dialog tab is the person's (`agentControlsTab`), but a code there is left to its own sign-in. The address bar's key still
   offers every login, and the person's choice there goes in whole.
@@ -1246,6 +1354,22 @@ unless turned off and readable only with Full Disk Access; a `code` the agent pa
 (`askCode`), which reaches every device and never completes when no one can answer. Gmail's Atom
 feed is not a source: it answers 401 even with the inbox open in the same profile.
 
+On the desktop the found codes are offered at the page's code box. The guest preload (`codeBox.ts`)
+reports only the empty box's rectangle, the part of it free of the page's words and icons, and
+whether its text is light, or null; `codeOffers.ts` draws the codes in Scient's own frame around the
+page (`codeOfferView.ts`), which the site can neither read nor press: inside the box when there is
+one code and it fits, else just under it or above it, where it covers none of the page's links and
+buttons, including the form's submit button. The toolbar remains available if neither side fits.
+The digits stay out of the Accounts snapshot, which every client gets. The app window at the page (`CodesAtPage.tsx`) asks for them with
+`accounts.handoffs.showCodes` (protocol 15, `AuthSettingsWriteScope`), gets none whose source was
+turned off, and passes them to that frame alone; an older server leaves the line without digits.
+Insert still sends only an id. An accepted choice wakes the matching handoff. For every code card,
+including one with only a saved key, the server waits between page checks outside the browser's
+command queue. A click triggers a fresh inspection. Authenticator entry still requires two
+stable readings of the prompt. While the suggestions show, the
+toolbar, the chat card and the pop-up leave them out (`codesBesideBox.ts`); a box in an
+embedded frame, out of view or with something typed in it leaves them in the toolbar.
+
 A code box in the person's own tab gets the same handler (`agent/tabCodes.ts`). The desktop reports
 a page whose only login box is a code box (`DesktopLoginForm.code`), unless the box's autocomplete
 names other data by a real autofill name (`postal-code`, `cc-*`, `street-address`, `address-*`,
@@ -1258,12 +1382,19 @@ marked `new-password` is no code box to the field kit at all. Autofill never fil
 password box showed in the same tab on the same registrable site in the last five minutes. With
 neither, the server reads the page first and goes on only if it says the code was texted or mailed
 (`via: "text"`, `otpSent`) or names an authenticator (`otpApp`); `otpContext` is no evidence, since
-"ZIP code" and "Promo code" say "code". The server takes it only for a tab no attempt holds, not an
+"ZIP code" and "Promo code" say "code". The server first asks for a page where a
+code went in before to be shown clear (`historyClear`), since the browser gives no address until then.
+It takes it only for a tab no attempt holds, not an
 agent's or a private window's, on the reported https origin, whose profile has logins of exactly
 one identity there. It runs the engine with `codeOnly` on that tab as a resume of the person's
 submit (`requestedAt` is now): nothing but a code is typed, the tab never moves, and the run ends at
 the first step that isn't a code (`codeTaken` when a code Scient typed took the page past it, on
-the site and asking nothing). Releasing the person's tab after a code is a proof of absence: every
+the site and asking nothing). If the same site returns a code box after a message code,
+the engine keeps that tab private and offers a replacement on a fresh card. The old
+message stays spent. Each later message code in that tab attempt requires a click, even on
+a redrawn or genuinely different field. The previous refusal cannot reject the next explicit
+choice or credit the message for a manual completion.
+Releasing the person's tab after a code is a proof of absence: every
 code Scient typed there is cleared with `absent` on every outcome, signed in included, and the tab
 goes back only once nothing in it shows the code; when that can't be shown it stays private
 (`keepPrivateUntil`). The clear empties the box while it still holds the code; past the step
@@ -1355,10 +1486,11 @@ whether or not its source can be read this moment, so a code already shown stays
 WhatsApp syncs or a connector's status flips: Insert checks it, and the engine's entry checks the
 chosen code's own switch (`sourceOn`). Only sources on and `ready` are read, through
 `readConnectedCodes`, in a background fiber per sign-in (`agent/signInCodes.ts`), tied to the code
-step that asked (`sinceMs`): at most every 10 s, at once for a new code step, again after any
-switch change (`codeSourcesVersion`), each listing and read cut off after 5 s (the connector's
-request is aborted). A new step drops the earlier step's codes and replaces its read, whose late
-answer is discarded, and only codes after the step's `sinceMs` are offered. A source that fails or
+step that asked (`sinceMs`). Read immediately on a new step or switch change
+(`codeSourcesVersion`). If every connected reader returned empty without an error, allow
+one retry after 3 s. Otherwise wait at least 10 s between starts. Each listing and read
+has a separate 5 s deadline. Each reader can publish its answer while others are pending. A new step drops the earlier step's codes and replaces its read, whose late
+answer is discarded, and the next step starts with its own time window. A source that fails or
 doesn't answer keeps the codes it gave earlier in the same step. The look never waits on a read;
 it uses the latest read's codes, so a hung connector holds up neither the person's Insert nor the
 deadline. Each candidate carries its `sourceId` (`mailbox:<connectorId>`, `whatsapp`, none for this
@@ -1378,21 +1510,23 @@ picks one folder and can't leave Junk Email out, and searching only the Inbox wo
 rules move. `connectorMailCodes` reads outlook-mcp's summary (`from_email`, `received` as Python's
 `str(datetime)`) and Graph's own shape, and applies Mail's rules again (`mailCandidate`, shared with
 Mail on a Mac): sender domain, naming, recipient, time. outlook-mcp's `$select` returns no
-recipients, so its codes have `toAccount` unknown and are offered, never typed alone. Codes match
+recipients. Connected codes always need a click, even if the reader supplies the recipient. Codes match
 the login's own registrable sites only, so a university login's code from a shared provider's domain
 (`microsoft.com`) isn't offered. Other mail connectors are listed as `unsupported`, and services
 that only send an app's mail (SendGrid, Resend and the like) aren't listed; an Outlook-named
 connector or a mailbox provider (IMAP, Gmail) that also sends is still a mailbox; Gmail apps that belong to a
 provider (Claude's, ChatGPT's) are not Scient connectors and can't be reached. WhatsApp reads at
-most five one-to-one chats with a message since the wait began and keeps only codes whose message
+most five one-to-one chats in the time window, prioritizing service names then recency. It keeps only codes whose message
 names the service (the chat's name as the person saved it, else the sender's, or the text), never
 one that names nothing; wacli exposes no business
 flag, so that is the business test. A chat names no recipient, so a WhatsApp code is never typed by
 itself, and its card names the chat (`from`). Its hand-off code is `source: "messages"` with
 `app: "whatsapp"`, which clients before it still decode.
 
-A reader returns every message that names the service (`namedCodeInText`) since the wait began (−10 s
-for a phone's clock, for offering only); mail only from the site's registrable domain. A message's
+Mac Messages and Mail report read errors separately from an empty search. The first step in
+a person's tab or a wait with no observed submit can offer service-specific or bound matches
+up to 60 s before the watch began. The usual clock allowance is 10 s. Neither allowance
+qualifies an earlier message for automatic use. Mail must match the site's registrable domain. A message's
 code (`codeInText`) is its one 4–8 digit number that is no date, price, phone number or unnamed year; among
 several, the one a code word names ("code is 200653. Ref 4471"), marked `ambiguous`, which is only
 offered: its hand-off code carries `ambiguous: true` (never its digits), and the web card and Needs
@@ -1435,8 +1569,10 @@ right before the submit, where a change clears the typed code unsent. A claimed 
 to its code across looks. Scient's own code and the person's Insert claim the
 hand-off atomically (`claimHandoffCode`); the loser is refused. Otherwise the candidates go on the
 hand-off as `codes` (ids, source and time); `accounts.handoffs.insertCode` records the person's
-choice until the wait's `expiresAt`, and the engine takes it before it looks again. Digits never
-leave the engine; a used message and its digits stay used for an hour (`usedCodes`). A found code
+choice until the wait's `expiresAt`, and the engine takes it before it looks again. The
+digits go with the hand-off but never into its published form: only the window at the page reads them
+(`accounts.handoffs.showCodes`, below), and a code id stands for its digits, so an edited message is
+a new offer; a used message and its digits stay used for an hour (`usedCodes`). A found code
 the site refuses is a `found` submission, so the step waits for the next candidate instead of ending
 as `code-rejected`; one the person chose ends the attempt as before. Inside one sign-in the engine
 sends a password and a code once each; a second of either that Scient sends by itself (a found or
@@ -1499,10 +1635,14 @@ Mac and the step.
 Messages and Mail are read only by a short-lived process (`sign-in-codes-worker.mjs`, beside the
 server bundle; `signIn/codeSourcesHelper.ts`), one per check and per code look: macOS may keep a
 long-running process's earlier denial, and a new one is asked afresh, so a grant works with no
-restart. It prints whether each source reads, or the matched codes with their message key, sender,
-time and recipient match, never a message's text. Snapshots reuse an answer for 2 s after a denial
-and a minute after access; the row's return re-check saves the switch as it is, which always asks
-a new process. If that still says no, the row offers only **Restart Scient**. A single-executable
+restart. The availability check distinguishes ready, missing, denied and unknown for each
+index. An OS open before SQLite distinguishes a missing file from a permission error.
+Only EPERM or EACCES triggers permission guidance. A failed worker or an unreadable
+schema is unknown. Snapshots also carry the old booleans for older clients. Code lookups
+return matched codes with message key, sender, time and recipient match, never message text.
+Snapshots reuse the answer for two seconds if neither index reads and a minute otherwise.
+Returning from System Settings checks again without rewriting any switch. A confirmed
+denial after the check offers **Restart Scient**. A single-executable
 server has no worker beside it and reads nothing.
 
 **Needs you** is one store (`AccountsService.setNeedsYou` / `clearNeedsYou`, persisted in Accounts
@@ -1598,11 +1738,18 @@ Renewal runs on the server (`renewal.ts`), not in a window, so it works with no 
 ten minutes it takes the one row most overdue (`dueRenewals`): a row whose login is held never
 (`loginHeld`: `signInHeld` on the newest sign-in among the login's copies, the engine's own hold,
 so a stop on one copy holds every copy and a newer success on any copy lifts an older stop); a row
-whose own stop has lifted at once, unless renewal tried it since; any other a day after its own last
-look or renewal (each copy's session is its profile's, so another copy's sign-in doesn't count),
-or, never seen, once used; used rows first. A deferred row and a row a task waits on obey the same
+whose own stop has lifted at once, unless renewal tried it since; any other a day after it was last
+seen working or renewed (each copy's session is its profile's, so another copy's sign-in doesn't
+count), or, never seen, once used; used rows first. A look that finds the session ended, or can't
+tell, never dates the row: it once did, and each look put the renewal off another day. A
+university found signed out that Scient can sign back in to alone (`restoresAlone`) is due an hour
+after its last renewal rather than a day. Four lanes take turns (`LANES`): those universities,
+deferred rows, rows a task waits on, then the rest, each row in its first lane only, so rows that
+keep coming back in one lane starve no other. A deferred row and a row a task waits on obey the same
 hold. Each finished turn is recorded (`renewedAt`, persisted), and
-an unreachable browser is retried next turn, three times at most. It skips every Google site and
+an unreachable browser is retried next turn, three times at most. A defect in a turn counts as
+that and is logged by kind and code file only (`crashSite`); before, it ended the loop, and nothing was renewed again
+until the server restarted. It skips every Google site and
 rows signed out on purpose. It runs Check's look in the row's profile, else Main (`renewAccount`,
 OpenAthens asked for its own answer) and, if signed out, one sign-in as caller `renewal`: automatic,
 so every stop and the moments-ago guard apply, and an unattended sign-in that reaches Google's
@@ -1923,15 +2070,20 @@ own write when the row changed since. The desktop window's quiet visits
 `automaticSignInOnHold` stops it, because something keeps ending it.
 
 **Pinned scheduled tasks** (`taskPins.ts`, rules in `taskPinRules.ts`).
-`scient_account_manage pin_task` keeps a pin (`taskPins`, persisted) until an explicit unpin. A
-pin records:
+The task editor's "Runs as" (`accounts.saveTask`), Services (`accounts.pinTask`) and
+`scient_account_manage pin_task` keep a pin (`taskPins`, persisted) until an explicit unpin; all go
+through `pinTask.ts`. A pin records:
 
 - the task;
-- the row, its profile and its username (a row with none can't be pinned);
+- the row, its profile, its username (a row with none can't be pinned), its sites and its sign-in
+  address. The row may open more sites since, never others;
+- `anyWay`, unless the task is held to this row (`only`). Pins made before it are held;
 - this server's environment;
 - the project that made it.
 
-A pin binds only that project's tasks, and only that project can replace or remove it. Stored pins
+A pin holds only in the project it was made in. A task moved to another project by anything but its
+editor, which saves the account with it, stops until its account is chosen again (`PINNED_ELSEWHERE`).
+An agent can replace or remove only its own project's pins. Stored pins
 are read one by one (`readTaskPins`). One that can't be read, such as an earlier shape, never
 stops Accounts loading: its task stays blocked until it is pinned again, and Activity names it
 once.
@@ -1941,8 +2093,11 @@ once.
 
 - the sign-in is on another computer, or was removed;
 - it moved to another profile;
-- it is now someone else (`loginUserKey`);
-- it is Off, or out of the task's project.
+- it is now someone else (`loginUserKey`), or signs in at another address or to other sites;
+- it or its profile is Off, or out of the task's project.
+
+A row or profile set to Ask, and not approved for the project or thread, is `not-allowed` too, before
+any visit: nobody is there to answer.
 
 It reads `signed-out` without a visit from an open `sign-in:` entry or a sign-out on purpose. It
 uses Google's per-address session report for Google session rows. For other rows it visits the
@@ -1961,6 +2116,50 @@ failed navigation (the browser's `navigation_network` failure of the open itself
 a page that never loads or a sign-in that failed otherwise is `unreachable`. The class comes from
 this visit, not the row: a university that keeps its last signed-in through a failed visit is still
 `unreachable` for the run.
+
+**Another way in.** When the chosen row is signed out, out of reach or not usable by the task, and the
+pin has `anyWay`, the gate looks at its `otherWays`: confirmed the same account, opening every site the
+chosen row does at the same sign-in address, and usable by the task's project without asking, profile
+included, so one set to Ask counts only once approved for the project. It is looked at in its own profile but where the chosen row is checked (`lookBeforeRun`'s `insteadOf`),
+since it can list its sites in another order. One counts for nothing while another row here, not confirmed
+the same, has its username where a look could show it (`showTogether`: one's site holds or lies under
+the other's, or both are asked on one page, as all of Microsoft's are): the look reads a username, so it could
+take one tenant for the other. Google's own session rows are never another way: their state is what Google last
+said, which no look can renew. Someone else in the chosen profile, nobody certain, or a site limiting access stops the run
+instead. Another way that shows someone else is only passed over: it is never used, and which way is
+looked at first must not decide whether the task runs. These looks never type, so they spend no attempt and no code. The first one signed in and verified as its username becomes the pin's `using`,
+written with the verdict. Only a look that worked changes `using`; a failed one leaves it. A run therefore has one row and one profile: `pinInUse` gives every check
+below the way its gate verified, and a `using` that is a way no longer is refused (`WAY_GONE`), never
+swapped. The chosen row passing clears it. A chosen row that changed stops the task whatever else is
+saved; one that was removed hands the pin to another way in the same write (`withPinsMoved`), and a run
+already going stops, since nothing has looked at that way, as it is saved now, for it. A wait for the removed row, and what
+still asks the person about it, goes to the new one if it was seen signed out; otherwise the task waits
+for a `check` of it. Earlier builds ignore these fields
+and hold the task to its chosen row. They also drop `accountSets` when they save, so what the person
+sorted has to be sorted again after going back to one.
+
+**Saving a task with its account** (`accounts.saveTask`, `saveTaskAs`) is one server operation in the
+task's edit lane (`withTaskEdit`), which its gate waits for: no run starts in between. The pin and the
+task live in two stores, so while both are written the pin is `held`: an entry that says no account,
+which reads as one that can't be read and blocks the task. A refused save puts the old pin back; a stop
+half way, or a pin that can't be written, leaves the task waiting to be pinned, never running as the
+wrong account. A save that lets go of the account writes the task first (`LettingGo` lets it become
+webhook-run) and drops the pin after. It takes the settings permission and the one an ordinary task
+save takes.
+
+Changing only how a task runs as its sign-in ("Only with…") edits its pin, so a run still waiting for
+that sign-in goes on waiting. Every pin write waits for a save going on (`updateTaskPin` runs in the
+task's edit lane), so none, a run's own verdict included, takes the held pin for no pin.
+
+Every change from the person's own screens names the pin it replaces (`was`, an `AccountTaskPin.mark`)
+and is refused once it is another, as a save over a newer task revision is. Undo of an unpin also names
+the pin it gives back (`undo`) and is refused when the sign-in is by then someone else's, and a new
+choice who the sign-in was when it was chosen (`as`, its `choiceMark`: profile and sites too). One that names nobody only changes
+how the task runs as who it already does. A pin whose row is someone else's by now is shown with no
+account ("Sign-in unavailable"), never under whoever the row is. A task edited
+or paused while its gate looked never starts with what was read before: the row's `updated_at` is
+compared as the run is marked started, and the task is read and looked at again. One that became
+webhook-run by then sends nothing: only a delivery runs it.
 
 Once a pin was read, a check that fails, a defect included, never lets the run through: it
 returns `CHECK_FAILED` as the run's reason. When `taskPinOf` itself fails (other than
@@ -1991,9 +2190,10 @@ until the task waits anew; the same holds for the `sign-in:` entry. A sign-in wa
 finds the row signed out again starts a new wait, and asks once more: the sign-in that answered it
 settled its entry. A blocked run that changes nothing on the pin writes nothing, so it publishes
 no change. `withNeedsYouSettled` keeps that entry only while the pin waits for one
-of those, so a settled wait, a new reason, an unpin or a deleted task's dropped pin takes it.
+of those, or its pin can't be read, so a settled wait, a new reason, an unpin or a deleted task's dropped pin takes it.
 Renewal looks at a row a `computer` or `check` wait of an enabled task its pin binds is on
-(`pinWaitsOf`) in its front lane: in the first turn after the wait began, then once an hour
+(`pinWaitsOf`) in its front lane, a saved password never used here included (its first look
+never types it): in the first turn after the wait began, then once an hour
 (`PIN_WAIT_LOOK_MS`) while it lasts, after the rows a person came back for. One such row a turn,
 the least recently looked at first, and a turn after one spent on such a row a row due its renewal
 goes first, so waits never starve renewals.
@@ -2004,8 +2204,23 @@ profile or username changed (reason `pinned`). `forSession` lists only the pinne
 run's tabs, existing ones included, are in it. Papers the run asks for carry the task
 (`PaperRequester.scheduledTaskId`, kept with queued papers). Connectors the run calls get it from
 the proxy route, so their linked grant is checked against the pin before Scient reads the jar or
-signs in. A run whose records the route can't read is `UNKNOWN_RUN`, which no website row or
-profile serves. API keys aren't bound.
+signs in, and a saved sign-in a connector uses is held to the pin on each request, a warm copy's too. A
+copy running for another run, a chat's included, holds that run's session: a request whose task and pin
+(`runsAs`) aren't the ones it was started for never reaches it. That copy stops, with what it still had
+running, and the request starts its own in the same agent session, as after any stop
+(`ensureProcess`), or gets the reason it may not have one. A
+connector has one session, so a run whose row names no profile is refused while new tabs open in another
+profile than Main, where the pin's check looked. A connector the person put with another account at the pin's service is refused
+(`connectorIsSomeoneElse`): sorted, not confirmed as the pinned row's now, and it or the account it was
+put with or set apart from (`services`) at a service that row opens. Removing or renaming the row it was
+put with frees nothing, and signed in again or given another key it is nobody's until the person says whose it
+is. The runtime asks it of the record the request goes out with (`refuses`). A Source Control connector reporting a different login at that service is refused even before sorting.
+Other unsorted connectors may be anyone's and stay usable; one that sends several keys is asked of each, since any may be another account's. A plugin's own server that sends a saved key is asked the same by that key's row
+(`registerPluginKeyHttp`'s `usesAccounts`), though it is in no inventory to sort. Every setting its headers take is
+held to the binding it had when the server was prepared, one the plugin no longer declares a key included; a server
+with a setting that had none then is not offered, and one prepared after a setting was bound anew is a registration of its own. With a pin or a run that can't be read, or a pinned row removed or changed since, every sorted one is refused, and every connector while Accounts can't be read. An agent that lists its
+tools once a session (OMP) may keep the empty list of a refused run until its session starts again. A run whose records
+the route can't read is `UNKNOWN_RUN`, which no website row or profile serves. API keys aren't bound.
 
 Pinning checks the task where it lives: it must be this project's and not webhook-run, since a
 skipped delivery can't be replayed. The scheduler refuses an edit that makes a pinned task
@@ -2037,8 +2252,9 @@ pin it read already carried the claim, so that earlier run never takes the sign-
 Any other refusal waits for the next sign-in. The gate writes its verdict only onto the pin it decided on, and
 the renewal look returns the settled state, so a sign-in it made counts. Every resume pass drops the
 pins whose task is gone, waiting or not, and with them their task entries, and a stored pin that
-can't be read once the task it names is gone (`dropUnreadable`); it reads the pins before listing
-the tasks, so a pin written for a task just made is never taken for a deleted one. The phone's Needs you card has
+can't be read once the task it names is gone (`dropUnreadable`); it lists the
+tasks again in that task's edit lane, so a pin written just before its new task is never taken for a
+deleted one's. The phone's Needs you card has
 **Sign in** for a sign-in entry: `signInAsPerson` beside the entry's chat, else on the phone's own
 thread id, so its hand-off (push number, codes, the computer's tab) shows on the phone's list.
 
@@ -2115,18 +2331,26 @@ redirects. Nothing opens by itself. Server-hosted tabs report nothing.
 the way Chrome's `GaiaAuthFetcher` asks it, as a form POST from `https://www.google.com`) through
 `googleSessionsSeen`. `recordCheck` ignores Google rows, so cookie presence
 (`endedWebsiteSessions`), a bounced quiet visit (`accountsSessionEnded`), an agent's Check and a
-pinned run's look never write one. Those two take Google's last answer instead of looking. A row
-not already signed out, a new one included, that is answered absent or not valid keeps its state
-until a second answer, at least a minute later, says the same. `readGoogleSessions` answers `null`, unknown,
-in four cases:
+pinned run's look never write one. Those two take Google's last answer instead of looking. For an address previously active or new, one negative answer records
+`unknown` with `googlePending` and a timestamp. The server requests one follow-up for that
+profile a minute later. A second negative between one minute and one hour confirms sign-out.
+A positive clears the pending check. A lost answer records `unknown` with `unreachable` and
+resets the confirmation. A manual result supersedes an older background read. Deliberate
+sign-outs stay quiet. `readGoogleSessions` returns `null` in four cases:
 
 - the probe fails or doesn't answer within 15 s;
 - the answer can't be parsed, or any entry lacks its address or a 0/1 validity field;
 - Google lists no account while the jar still holds `SID` or `__Secure-1PSID`/`3PSID`;
 - the jar has no `accounts.google.com` cookie but still holds one of those.
 
-The watcher bounds each profile's read to 20 s, so one hung profile holds no other. It asks
-again in these cases:
+The watcher checks up to two profiles concurrently, with a 20 s deadline for each.
+It ignores answers from an earlier observed copy. **Check Google sign-in** requests
+a fresh result for one profile. It compares individual addresses and distinguishes
+a failed check from a missing session. While any address works, the dialog keeps
+replacement actions out of the way. A pending confirmation leaves positive matches visible.
+Recovery refresh stays in the selected profile. A targeted status check defers tab selection
+until the agent has rechecked the original tab, the visible address and access to the profile.
+The watcher checks again in these cases:
 
 - at startup;
 - after a sign-in, a row's Check or Check my accounts;
@@ -2393,7 +2617,9 @@ sign-in) or, for one model account, `clearProviderAccountAuthenticationFailure`.
   A setup that specifies 60 seconds keeps it. Never retry a refusal with a different interval.
   For imports without an interval, including bare keys and migration exports, match a phone sample locally to a single interval, allowing a code from the preceding interval.
   The settings reveal command can return one current code with its remaining lifetime
-  for a Scient-held authenticator. This action records activity and excludes the PIN and key.
+  for a Scient-held authenticator. The open Verification codes dialog refreshes each row at expiry.
+  Each login records one Activity entry per view, including a fresh entry on reopening or after a
+  long pause. The view ID only groups entries. Each read checks access and excludes the PIN and key.
   The window stays open for recovery during the trial. A missing PIN requires manual confirmation. Only the owning
   window can signal completion for that trial. Success closes the guide. Failure leaves the
   original page open until the person closes it, subject to HUJI's own expiration.
@@ -2438,6 +2664,41 @@ sign-in) or, for one model account, `clearProviderAccountAuthenticationFailure`.
   keeps the choice bound to the login and revision. A different username never replaces it.
   An explicit verification skips the two-minute glance cache. Only a confirmed result continues
   that login's waiting papers. Opening the menu only looks.
+- **HUJI in the person's own tab**: HUJI's sign-in (`idp.cc.huji.ac.il/simplesaml/module.php/hujicc/`)
+  shows the tabs each service allows. Moodle offers only **With temporary code** (`hujicc-tz9`, the
+  ID masked as a password, beside `hujicc-sms-email`) and **With OTP** (`hujicc-otp-username`, then
+  `hujicc-otp-password` for the PIN and code). Other services may add a password tab
+  (`hujicc-username`, `hujicc-password-input`), which fills and captures like any site.
+  `collectLoginFields` reports the ID box as the username box and the email beside it as the
+  second box, never as a password, with `hujiStep` (`sms` or `otp`). It never reports the PIN-and-code
+  box. Capture never keeps these tabs as a login. Each submission there goes as `huji-id`: with
+  `hujiId` and the email beside it when the person typed a 9-digit ID on the texted-code tab, and
+  empty otherwise (Scient's own fill, "With OTP", no ID), which drops any earlier one. The desktop
+  holds the last one per tab, with the document that sent it. The next HUJI document in that tab
+  settles it: the code step (`hujicc-form-sms-verify`, `huji-confirmed`), which HUJI shows only
+  when the ID and email match, sends it to `rememberHujiId` once. Any other HUJI document
+  (`huji-page`), a page reached by Back, Forward or reload, leaving HUJI, three minutes, or closing the tab
+  drops it; the sending document's own late load decides nothing. The server saves it in Scient
+  as `hujiId` on each HUJI login whose username is that email and that has no codes setup, and
+  replaces an older ID. Such a `hujiId` must be a 9-digit value kept in Scient, and changing the
+  login's username clears it. Removing the codes setup removes its ID; the next one HUJI confirms
+  is kept again. HUJI's code
+  step itself is any site's code step, as before 0.6.42. Scient's own sign-in
+  passes `skipHujiIdBoxes` and reads these forms by id, so it never sends a text by itself.
+  On a `hujiStep` form in the person's own tab, any profile, autofill asks `hujiTabLogin` with a
+  server at `ACCOUNTS_PROTOCOL_12` or later. It picks the tab profile's own HUJI login, else the only
+  one saved, and never chooses between two people. Rows without a username are each their own
+  person. Another copy's proven codes are used only when it has the same saved username.
+  `fillValues` with `hujiTab` reads only the HUJI fields and returns `hujiId`. Without one, the
+  texted-code tab gets the email alone. With codes HUJI accepted and has not refused since, it also returns
+  `hujiCode` (the PIN and the authenticator's current code) and `hujiPeriod`. The desktop's own HUJI
+  fill (`hujiStep`, `hujiId`, `hujiEmail`, `hujiCode`) fills only the boxes of the tab the values
+  were meant for, while that tab still shows and nothing in its form was typed. That is the ID box,
+  plus the email box on the texted-code tab or the PIN-and-code box on "With OTP". With a code on the
+  texted-code tab, it clicks "With OTP" once per page, so a person who goes back keeps the texted
+  code. Each period a fresher code replaces only Scient's own earlier one (`hujiCodeExpected`). The
+  person presses Enter: nothing is submitted, and only Scient's own sign-in signs in by itself. A
+  saved username never goes into an ID box.
   Other failures may carry a redacted form notice to the person's press only. A failed page
   left open for inspection closes on the next press only while still on the original host. A tab the web client opened for a press
   remembers the panel tab the press came from (`returnTo` on the browser surface); when it closes
@@ -2453,8 +2714,9 @@ sign-in) or, for one model account, `clearProviderAccountAuthenticationFailure`.
   password, last second step `none` in `snapshot.signInFactors`, or `totp` with the 2FA key still
   saved, and no block from the one rule (`automaticSignInBlocks`, `unattended`, over
   `snapshot.accounts`) with the row's unexpired hour from `snapshot.signInHours` (`signInHourOf`),
-  but `site-busy`: the person's own tab settles that. The session's state ("Signed out",
-  "Couldn't check") shows beside it; the row in Settings follows the same rule. Both screens look
+  but `site-busy`: the person's own tab settles that. "Signs in when needed" shows beside it,
+  never "Signed out", which read as a connection to mend; the row in Settings follows the same rule
+  and keeps Sign in to its menu. Both screens look
   again when a hold or an hour ends (`holdEnds`, `useNowPast`): a failed attempt end gives way to
   "Ready" once its row's hold and hour have lifted, and stays beside it ("Ready · Sign-in failed"). The quiet check's cache is per membership, route and profile (`glanceKey`).
 - **Attempt ends and sign-out**: the server keeps each row's last person sign-in end in memory
@@ -2485,21 +2747,42 @@ sign-in) or, for one model account, `clearProviderAccountAuthenticationFailure`.
   a sign-in only looks (`checkAccountNow`), so it never starts a second sign-in inside the first's
   lock, and its own answer decides.
 - **Browsing access**: `accounts.universities.browse` (`universityBrowsing.ts`) runs 2.5 s after a
-  tab settles on an `https` address, only for a university signed in and living in that tab's
-  profile, never for private or local hosts. If the loaded page names a DOI or a journal for
+  tab settles on an `https` address, only for a university enabled in that tab's profile and signed
+  in, or signed out and `restoresAlone` (`articleUniversities`), never for private or local hosts. If the loaded page names a DOI or a journal for
   indexers, it is reloaded once per profile, account and journal host (six hours, kept only after
   the reroute happened; a definite "no way in" is kept an hour) through the university: for
   OpenAthens, the server asks `go.openathens.net/redirector/<domain>` with the article's address
   minus query and fragment, without following redirects, and uses the journal route it answers
   with; otherwise the library link or a known platform's institutional link. The tab is reread just
-  before navigating and left alone if the person moved on. Pages that aren't articles never leave
-  the machine.
+  before navigating and left alone if the person moved on. An ended session is opened again between
+  finding the way in and navigating: `reconnectUniversity`, the renewal look in the connection's own
+  profile, queued with every other look, so articles opened together share one sign-in. The page
+  waits a minute at most for it; the sign-in goes on without the page. A way in read from a row
+  edited meanwhile isn't used. Pages that aren't articles never leave the machine.
+- **Renewal beside the person**: renewal's look holds its login's lock (`exclusive`) for the whole
+  visit (`renewalLook`), so a university's Sign out waits for it and the person's sign-in follows
+  it. It never waits for that lock itself: a login being signed in to is left for another turn, and
+  an article waits for that sign-in outside the look queue and adds none of its own. A row
+  that names another login by the time Scient would sign in gets no sign-in. Sign-outs of a site by
+  itself take no lock: renewal opens nothing where one stands, and a renewal look that one overtakes
+  clears the session its late answer left, on every host the sign-out covers in that profile
+  (`lateSession`), as long as the sign-out
+  still stands. Neither cleanup touches a site someone
+  signed back in to since that site's own latest sign-out (`notSignedInSince`), on whatever row that
+  was kept. `recordCheck` takes the
+  `signOutSequence` a look began at and drops it if a sign-in was acted on, or the site signed out
+  of, since. The sequence, not the clock, orders them; a look inside a sign-in uses the sign-in's.
 - **Papers**: `scient_paper_get` and `scient_papers_queue` go through one queue. Universities are
   tried in `routeUniversities` order, among those the request may use: the group that last
   delivered at this publisher, else the most recently signed in, then at most one other; each
   group's signed-in rows first, and one address once per profile. Article browsing walks the same
-  route steps among rows signed in in the tab's profile, the publisher's last working row and route
-  first. An article returning to the same tab confirms routing. A proxy rewrite still needs
+  route steps among connections enabled in the tab's profile, the publisher's last working row and route
+  first. Protocol 13 adds `universityProfiles` for journal browsing. A local university row takes
+  precedence, including a deliberate sign-out. A shared route uses the destination tab's own
+  browser session. It neither copies cookies nor moves the Library, agent or renewal profile.
+  A verified password may be submitted once on the university's known sign-in origin in the
+  routed tab within two minutes, subject to the usual holds. A success there cannot establish
+  a session in the connection's original profile. HUJI's ID tabs still wait for Enter. An article returning to the same tab confirms routing. A proxy rewrite still needs
   the proxy for later raw links. Only a download verifies access to a PDF. Routes reaching one login page in one profile
   (`routeLogin`: OpenAthens for a domain, a proxy's origin with its port and path, a sign-in
   service) are one try. Only a second university route that actually asks for a sign-in calls

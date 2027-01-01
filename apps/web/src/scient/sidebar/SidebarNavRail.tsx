@@ -46,11 +46,14 @@ import { toastManager } from "../../components/ui/toast";
 import { stackedThreadToast } from "../../components/ui/toastHelpers";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../../components/ui/tooltip";
 import { SidebarSettingsIcon } from "./SidebarSettingsIcon";
+import { WrappedIcon } from "./WrappedIcon";
 import { useSidebarUtilityActions } from "./useSidebarUtilityActions";
 import "./sidebarNavRail.css";
 import { registerRailOtherUpdatesSlot } from "./railOtherUpdatesSlot";
 import { readCodeReviewPage } from "../codeReview/codeReviewPage";
 import { CollectionMenuItems } from "./CollectionMenuItems";
+import { useRecordScientAnalytics } from "../analytics/client";
+import { sidebarEntryEvent, type SidebarEntry } from "../analytics/viewCategories";
 
 const ScheduledTasksRailIcon = createLucideIcon("scheduled-tasks-rail", [
   ["circle", { cx: "12", cy: "12", r: "10", key: "face" }],
@@ -78,6 +81,7 @@ type RailPage =
   | "accounts"
   | "code-review"
   | "usage"
+  | "wrapped"
   | "cloud"
   | "settings";
 
@@ -92,6 +96,7 @@ function railPageFor(pathname: string): RailPage | null {
   if (pathname === "/pull-requests" || pathname === "/issues") return "code-review";
   if (pathname === "/recordings") return "recordings";
   if (pathname === "/usage") return "usage";
+  if (pathname === "/wrapped") return "wrapped";
   if (pathname === "/cloud" || pathname.startsWith("/cloud/")) return "cloud";
   return null;
 }
@@ -175,7 +180,9 @@ function useOpenCollection() {
       }
     }
     if (locationKey() !== clickedAt) return;
-    const started = await handleNewThread(scopeProjectRef(project.environmentId, project.id));
+    const started = await handleNewThread(scopeProjectRef(project.environmentId, project.id), {
+      collectionDraft: true,
+    });
     if (!started) return;
     const threadRef = scopeThreadRef(project.environmentId, started.threadId);
     if (collection === "library") openWholeLibrary({ threadRef, root: project.workspaceRoot });
@@ -235,16 +242,25 @@ export function SidebarNavRail({ collapsed }: { collapsed: boolean }) {
   );
   const openCollection = useOpenCollection();
   const pinned = useRef(false);
-  const pickCollection = (name: Parameters<typeof openCollection>[0]) => () => {
-    actions.closeMobileSidebar();
-    void openCollection(name);
+  const record = useRecordScientAnalytics();
+  /** Records which destination was pressed, by its stable key, then opens it. */
+  const opened = (entry: SidebarEntry, open: () => void) => () => {
+    record(sidebarEntryEvent(entry, collapsed));
+    open();
   };
-  const go =
-    (to: "/" | "/settings/scheduled-tasks" | "/settings/extensions" | "/settings/accounts") =>
-    () => {
+  const pickCollection = (name: Parameters<typeof openCollection>[0]) =>
+    opened(name, () => {
+      actions.closeMobileSidebar();
+      void openCollection(name);
+    });
+  const go = (
+    entry: SidebarEntry,
+    to: "/" | "/settings/scheduled-tasks" | "/settings/extensions" | "/settings/accounts",
+  ) =>
+    opened(entry, () => {
       actions.closeMobileSidebar();
       void navigate({ to });
-    };
+    });
 
   const nav = (
     <nav
@@ -260,7 +276,7 @@ export function SidebarNavRail({ collapsed }: { collapsed: boolean }) {
         <RailItem
           icon={<HouseIcon />}
           label={gt`Home`}
-          onClick={go("/")}
+          onClick={go("home", "/")}
           active={page === "home"}
         />
         <SidebarMenuItem className="shrink-0">
@@ -305,20 +321,20 @@ export function SidebarNavRail({ collapsed }: { collapsed: boolean }) {
         <RailItem
           icon={<ScheduledTasksRailIcon />}
           label={gt`Scheduled tasks`}
-          onClick={go("/settings/scheduled-tasks")}
+          onClick={go("scheduled_tasks", "/settings/scheduled-tasks")}
           active={page === "scheduled-tasks"}
         />
         <RailItem
           icon={<ExtensionsRailIcon />}
           label={gt`Extensions`}
-          onClick={go("/settings/extensions")}
+          onClick={go("extensions", "/settings/extensions")}
           active={page === "extensions"}
         />
         {accountsAvailable ? (
           <RailItem
             icon={<AccountsIcon />}
             label={gt`Accounts & secrets`}
-            onClick={go("/settings/accounts")}
+            onClick={go("accounts", "/settings/accounts")}
             active={page === "accounts"}
           />
         ) : null}
@@ -326,24 +342,33 @@ export function SidebarNavRail({ collapsed }: { collapsed: boolean }) {
           <RailItem
             icon={<PullRequestGlyph.pullRequest />}
             label={gt`Code review`}
-            onClick={() => {
+            onClick={opened("code_review", () => {
               // Reopens whichever page the title switch last showed.
               if (showIssues && (readCodeReviewPage() === "issues" || !showPullRequests)) {
                 actions.handleIssuesClick();
               } else {
                 actions.handlePullRequestsClick();
               }
-            }}
+            })}
             active={page === "code-review"}
           />
         ) : null}
+      </SidebarMenu>
+      {/* On its own, midway between the two groups. */}
+      <SidebarMenu className="shrink-0 items-center">
+        <RailItem
+          icon={<WrappedIcon />}
+          label={gt`Wrapped 2026`}
+          onClick={actions.handleWrappedClick}
+          active={page === "wrapped"}
+        />
       </SidebarMenu>
       <SidebarMenu className="shrink-0 items-center">
         {actions.cloudAvailable ? (
           <RailItem
             icon={<CloudIcon />}
             label={gt`Cloud conversations`}
-            onClick={actions.handleCloudClick}
+            onClick={opened("cloud", actions.handleCloudClick)}
             active={page === "cloud"}
           />
         ) : null}
@@ -355,14 +380,14 @@ export function SidebarNavRail({ collapsed }: { collapsed: boolean }) {
         <RailItem
           icon={<SidebarSettingsIcon />}
           label={gt`Settings`}
-          onClick={actions.handleSettingsClick}
+          onClick={opened("settings", actions.handleSettingsClick)}
           active={page === "settings"}
         />
         {!hiddenEntries.includes("usage") ? (
           <RailItem
             icon={<ChartNoAxesColumnIcon />}
             label={gt`Usage`}
-            onClick={actions.handleUsageClick}
+            onClick={opened("usage", actions.handleUsageClick)}
             active={page === "usage"}
           />
         ) : null}
@@ -370,13 +395,13 @@ export function SidebarNavRail({ collapsed }: { collapsed: boolean }) {
           <RailItem
             icon={<FeedbackIcon />}
             label={gt`Send feedback`}
-            onClick={actions.handleFeedbackClick}
+            onClick={opened("feedback", actions.handleFeedbackClick)}
           />
         ) : null}
         <RailItem
           icon={<ImportIcon />}
           label={gt`Import conversation`}
-          onClick={actions.handleImportClick}
+          onClick={opened("import", actions.handleImportClick)}
         />
         <Suspense fallback={null}>
           <T3ConnectRailAccount />

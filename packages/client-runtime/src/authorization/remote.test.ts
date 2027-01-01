@@ -5,15 +5,19 @@ import * as Fiber from "effect/Fiber";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 
-import { EnvironmentAuthInvalidError } from "@t3tools/contracts";
+import { EnvironmentAuthInvalidError } from "@t3tools/contracts/environmentHttp";
 import {
   bootstrapRemoteBearerSession,
+  directWebSocketUrl,
   exchangeRemoteDpopAccessToken,
   issueRemoteDpopWebSocketTicket,
   issueRemoteWebSocketTicket,
+  resolveDirectDpopWebSocketConnection,
+  resolveDirectBearerWebSocketConnection,
   resolveRemoteDpopWebSocketConnectionUrl,
 } from "./remote.ts";
 import { fetchRemoteEnvironmentDescriptor } from "../environment/descriptor.ts";
+import * as ClientCapabilities from "../platform/capabilities.ts";
 import * as RpcHttp from "../rpc/http.ts";
 
 const isEnvironmentAuthInvalidError = Schema.is(EnvironmentAuthInvalidError);
@@ -218,6 +222,28 @@ describe("remote environment authorization", () => {
     }),
   );
 
+  it.effect("puts a DPoP credential in the upgrade headers and keeps it out of the URL", () =>
+    Effect.gen(function* () {
+      const proofs: Array<{ method: string; url: string; accessToken: string }> = [];
+      const result = yield* resolveDirectDpopWebSocketConnection({
+        url: yield* directWebSocketUrl({ wsBaseUrl: "ws://192.168.1.50:3773/" }),
+        accessToken: "dpop-access-token",
+        createProof: (input) => {
+          proofs.push(input);
+          return Effect.succeed("upgrade-proof");
+        },
+      });
+
+      expect(proofs).toEqual([
+        { method: "GET", url: "http://192.168.1.50:3773/ws", accessToken: "dpop-access-token" },
+      ]);
+      expect(result).toEqual({
+        socketUrl: "ws://192.168.1.50:3773/ws?connectionMethod=direct",
+        socketHeaders: { authorization: "DPoP dpop-access-token", dpop: "upgrade-proof" },
+      });
+    }),
+  );
+
   it.effect("falls back to the bare ticket path on a server without the audience route", () =>
     Effect.gen(function* () {
       const fetch = recordedFetch(
@@ -269,12 +295,13 @@ describe("remote environment authorization", () => {
   it.effect("hedges a hung descriptor request and keeps waiting for a success", () =>
     Effect.gen(function* () {
       const attempts: Array<{
+        readonly cache: RequestCache | undefined;
         readonly resolve: (response: Response) => void;
         readonly reject: (error: unknown) => void;
       }> = [];
-      const fetchFn = (() =>
+      const fetchFn = ((_input, init) =>
         new Promise<Response>((resolve, reject) => {
-          attempts.push({ resolve, reject });
+          attempts.push({ cache: init?.cache, resolve, reject });
         })) satisfies typeof fetch;
       const fiber = yield* fetchRemoteEnvironmentDescriptor({
         httpBaseUrl: "http://remote.example.com/",
@@ -284,6 +311,8 @@ describe("remote environment authorization", () => {
       expect(attempts).toHaveLength(1);
       yield* TestClock.adjust(Duration.millis(1));
       expect(attempts).toHaveLength(2);
+      // Chrome holds a second cacheable GET until the first one settles.
+      expect(attempts.map(({ cache }) => cache)).toEqual([undefined, "no-store"]);
 
       // A failure after the hedge starts must not cancel the attempt that is about to succeed.
       attempts[0]?.reject(new TypeError("Network request failed"));
@@ -297,6 +326,45 @@ describe("remote environment authorization", () => {
         }),
       );
       expect(yield* Fiber.join(fiber)).toMatchObject({ environmentId: "environment-remote" });
+    }),
+  );
+
+  it.effect("keeps analytics out of the handshake when consent is missing or withdrawn", () =>
+    Effect.gen(function* () {
+      let enabled = false;
+      let reads = 0;
+      const connect = resolveDirectBearerWebSocketConnection({
+        wsBaseUrl: "wss://remote.example.com/",
+        bearerToken: "bearer-token",
+        clientMetadata: { label: "Test", surface: "mobile", deviceType: "mobile" },
+        connectionMethod: "direct",
+      }).pipe(
+        Effect.provideService(ClientCapabilities.CloudSession, {
+          identity: Effect.succeedSome({ accountId: "user_connect" }),
+          clerkToken: Effect.succeed("clerk-token"),
+        }),
+        Effect.provideService(ClientCapabilities.AnalyticsDevice, {
+          enabled: () => enabled,
+          id: Effect.gen(function* () {
+            reads++;
+            return yield* Effect.succeedSome("device-1");
+          }),
+        }),
+      );
+      const expected = {
+        socketUrl: "wss://remote.example.com/ws",
+        socketHeaders: { authorization: "Bearer bearer-token" },
+      };
+      expect(yield* connect).toEqual(expected);
+      expect(reads).toBe(0);
+      // SCIENT-FORK:START — with consent, the device ID is still never read or sent.
+      enabled = true;
+      const { searchParams } = new URL((yield* connect).socketUrl);
+      expect(searchParams.get("clientSurface")).toBe("mobile");
+      expect(searchParams.has("clientOwner")).toBe(false);
+      expect(searchParams.has("clientDevice")).toBe(false);
+      expect(reads).toBe(0);
+      // SCIENT-FORK:END
     }),
   );
 });

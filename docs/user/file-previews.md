@@ -6,6 +6,15 @@ first. You can edit an existing text file in another folder directly in Files.
 Changes save to the original file on the connected computer. Its folder stays
 outside the project. HTML links open in the integrated browser.
 
+Ask an agent to open a project file in the desktop app, for example “Open
+manuscript.docx.” Scient selects the file in the conversation’s side panel,
+reusing its tab if it’s already open. If the agent can’t confirm the tab opened,
+it gives you a link. Name the other app if you want to open the file there.
+
+Files linked in chat open in the side panel. To open them in a dialog over the chat instead, change
+**Settings → Chat → Open file links in**. In the dialog, **Open in panel** moves the file to the
+side panel.
+
 A connection limited to project writes can only view files elsewhere. Protected
 files, symbolic links to files and files the computer won't let
 you write also open read-only. You can still select text in a Markdown document
@@ -41,6 +50,34 @@ shown in its summary. Use **Cancel** to stop a profile in progress.
 - **At least** means the profile reached its limit for tracking distinct
   values or shortened long values. Common values can be limited to the
   tracked values.
+
+## Edit an Excel workbook
+
+Excel editing is experimental and off by default. Work on a copy of any workbook you can't
+replace. Turn on **Settings → Labs → Excel editing**, then open a project `.xlsx` file. Choose
+**Read** in the file header to go back to the table. Excel files then open there until you choose
+**Edit**.
+
+Type in a cell or in the bar above the grid, which shows the selected cell's formula or full value.
+While you write a formula, click or drag over cells to put them in it, also on another sheet.
+Right-click a cell or the heading of a row or column to add or delete rows and columns. Formulas,
+charts and tables follow, and Scient refuses when it can't move something in the workbook.
+A chart can't follow edits while its range has an empty cell or text. It then says so.
+A question mark in a cell means that only Excel can work out its result.
+Cut, paste, fill and undo as in Excel, then choose **Save**. Formulas follow the cells you cut and
+paste. Scient writes to the same file.
+The bar also sets how the selected cells look: number format, decimals, bold, italic, underline,
+colors and alignment. In a narrow panel these are behind **Format**. In a filtered sheet, only the
+rows on show change.
+Unsaved edits stay on this computer when you choose **Read**, close the file or turn the setting
+off. If they can't be stored when you choose **Read** or turn the setting off, the workbook stays
+open and says so. To go on with stored edits, choose **Recover edits**, or open the file again. If
+the file changed in the meantime, Scient asks whether to keep or discard them. Unsaved formatting
+can't be combined with a changed file yet. You can then download your version or discard your edits.
+
+Scient tells you when it can't take an edit, and why. Some formulas are left for Excel to work
+out the next time you open the workbook there. New column widths aren't saved. Formulas that fill
+several cells at once can't be entered yet.
 
 ## Save and reuse a data view
 
@@ -258,7 +295,59 @@ not yet relocate an already open file automatically.
 - If the integrated browser is unavailable or an HTML preview fails, Scient
   opens the source instead.
 
-Word (`.docx`) and PowerPoint (`.pptx`) files open in a reader with the PDF reader's
+Open a project Word file (`.docx`) to edit it in the side panel. Changes save automatically.
+To only read it, choose **Read** in the file header. Word files then open in the reader until you
+choose **Edit**. To turn editing off, use **Settings → Labs → Word editing** or **PowerPoint
+editing**. Files still open in the reader. A document that is open for editing closes once its
+changes are safe. Agents can read Word files but cannot change them with Scient's Word editor.
+
+Beside the filename, choose **Editing**, **Suggesting** or **Viewing**. The speech bubble
+shows or hides comments and tracked changes. Pinch over the page or use Ctrl+scroll to zoom.
+Click the zoom percentage and choose **Automatic** to follow panel size again.
+
+To move text, select it and drag from inside the selection. To copy it, hold
+**Option** on macOS or **Ctrl** on Windows and Linux while dragging. A copy
+leaves comments on the original text. To move a bookmarked phrase, select
+the whole phrase in **Editing** mode. Drop whole paragraphs at the start of
+another paragraph to keep their formatting.
+
+Drop beside a link or form field. Dropping inside one could strip formatting,
+citations or footnotes, so Scient leaves the text in place. Keep both ends
+of the drag outside multi-paragraph fields such as a generated bibliography.
+If the source paragraph contains a tracked move, accept or reject that move
+before dragging text from the paragraph.
+Scient also stops moves that would lose a discussion, break a bookmark or
+section, or accept a pending suggestion. A hidden bookmark may mark the target
+of a cross-reference. If another writer changes the document during a drag,
+check the selection and try again.
+
+On the formatting bar, **Insert** adds tables, images, footnotes, page breaks and other items.
+For a table, choose **Insert → Table**. Move toward the edge of the grid to expand it
+from 8 × 8 to 15 × 15. The number of columns comes first. Click a square to insert the table.
+Use the alignment icon next to **Insert** to change alignment or text direction. Choose
+**Line spacing options** there to adjust paragraph and line spacing. For Hebrew, choose
+**Right-to-left text** for reading order and **Align Right** for the right margin.
+Click the font color or highlighter icon to open its palette, then pick a color to apply it.
+When there’s room, the line spacing button appears on the main bar. Choose **…** to see
+the remaining tools. They stay open while you type. Choose **…** again or press **Escape**
+to hide them. If a menu is open, **Escape** closes that menu first.
+
+To change a project PowerPoint file (`.pptx`), choose **Edit** in the file header.
+Click a text box to type. Press **Escape** to finish typing. Drag the top handle
+to move an object or its corner to resize it. The toolbar adds slides, text
+boxes and pictures. Open **…** for more tools, including duplicate, move and
+delete slide. Decks with sections or custom shows keep their existing slide
+list. Speaker notes, tables, charts and some complex objects are
+view-only. Check slide layout and fonts in PowerPoint before presenting.
+
+Press **⌘S** on macOS or **Ctrl+S** on Windows and Linux to save to the same
+project file. Choose **Read** to return to the reader. If you leave a draft,
+choose **Recover edits** on the same device. If the project file changed
+elsewhere, choose **Download edited copy** to keep your work separately.
+**Read** followed by **Discard** removes the local draft. If local recovery is
+unavailable, save or download a copy before closing.
+
+PowerPoint files (`.pptx`) and Word files in the read-only preview use the PDF reader's
 controls: the page number and steps, zoom (buttons, pinch, the PDF reader's zoom keys,
 **Fit width** and actual size), a sidebar of pages, and search (**⌘F**), which marks every
 match. Their text can be

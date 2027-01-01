@@ -1,5 +1,6 @@
-import { INCOGNITO_BROWSER_PROFILE_ID } from "@t3tools/contracts";
-import { constVoid } from "effect/Function";
+import * as Function from "effect/Function";
+import { INCOGNITO_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile";
+
 import type { BrowserContext } from "playwright-core";
 
 /** After this long a waiting tab or clear asks the copy to stop. */
@@ -98,11 +99,11 @@ export class ProfileContextLeases {
           if (options?.discard || (opened && !lease.wanted)) {
             if (contexts.get(key) === pending) contexts.delete(key);
             await new Promise<void>((resolve) => {
-              // @effect-diagnostics-next-line globalTimers:off -- Playwright resources live outside Effect.
+              // oxlint-disable-next-line effecttsgo/global-timers -- Playwright resources live outside Effect.
               const timer = setTimeout(resolve, LEASE_CLOSE_DEADLINE_MS);
               void context
                 .close()
-                .catch(constVoid)
+                .catch(Function.constVoid)
                 .finally(() => {
                   clearTimeout(timer);
                   resolve();
@@ -125,7 +126,7 @@ export class ProfileContextLeases {
     const lease = this.leases.get(key);
     if (!lease) return Promise.resolve();
     lease.wanted = true;
-    // @effect-diagnostics-next-line globalTimers:off -- Playwright resources live outside Effect.
+    // oxlint-disable-next-line effecttsgo/global-timers -- Playwright resources live outside Effect.
     const timer = setTimeout(() => (lease.stopping = true), LEASE_WAIT_MS);
     return lease.done.then(() => clearTimeout(timer));
   }

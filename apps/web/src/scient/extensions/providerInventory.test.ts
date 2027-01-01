@@ -1,9 +1,5 @@
-import {
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ServerProvider,
-  type ServerProviderWorkspaceSnapshot,
-} from "@t3tools/contracts";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider, ServerProviderWorkspaceSnapshot } from "@t3tools/contracts/server";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -64,6 +60,7 @@ describe("page-owned provider inventory", () => {
       publish: output.publish,
       read: async (input) => {
         expect(input.workspaceSnapshotsOnDemand).toBe(false);
+        expect(input.omitProviders).toBe(false);
         expect(input.fresh).toBeUndefined();
         expect(input.refreshModels).toBe(false);
         expect(input.refreshManagedRuntimeCatalog).toBe(false);

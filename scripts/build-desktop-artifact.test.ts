@@ -1,5 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off - Tests use Node's glob matcher to verify electron-builder exclusions.
-
+// oxlint-disable effecttsgo/node-builtin-import -- Tests use Node's glob matcher and module resolution to inspect electron-builder.
+import * as NodeModule from "node:module";
 import * as NodePath from "node:path";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -14,6 +14,7 @@ import * as Path from "effect/Path";
 
 import {
   buildDesktopBundles,
+  bundleWindowsUndici,
   BundleNotSelfContainedError,
   BuildCommandFailedError,
   readWorkspaceConfig,
@@ -27,6 +28,7 @@ import {
   resolveMacPasskeySigningConfiguration,
   resolveMergedStageDependencies,
   StagePackageMutationOutsideStageError,
+  stageWindowsServerDist,
   validateLinuxPackagedPayload,
   validateMacPackagedPayload,
   validateWindowsPackagedPayload,
@@ -296,6 +298,43 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     }),
   );
 
+  // StdUtils 1.14 frees msvcrt's argv at exit, so any installer or uninstaller that parses its
+  // arguments through it dies with 0xC0000374 where heap termination is on.
+  it.effect("keeps StdUtils argument parsing out of the Windows installer scripts", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const requireFromDesktop = NodeModule.createRequire(
+        NodePath.join(import.meta.dirname, "../apps/desktop/package.json"),
+      );
+      const requireFromBuilder = NodeModule.createRequire(
+        requireFromDesktop.resolve("electron-builder"),
+      );
+      const generatorPath = requireFromBuilder.resolve(
+        "app-builder-lib/out/targets/nsis/nsisScriptGenerator.js",
+      );
+      const { NsisScriptGenerator } = requireFromBuilder(generatorPath) as {
+        NsisScriptGenerator: new () => { flags(names: string[]): void; build(): string };
+      };
+      const generator = new NsisScriptGenerator();
+      generator.flags(["updated"]);
+      const templatesDir = NodePath.join(
+        NodePath.dirname(generatorPath),
+        "../../../templates/nsis",
+      );
+      const scripts: Record<string, string> = { "generated flags": generator.build() };
+      for (const file of yield* fs.readDirectory(templatesDir, { recursive: true })) {
+        if (!/\.(?:nsh|nsi)$/.test(file) || NodePath.basename(file) === "StdUtils.nsh") continue;
+        scripts[file] = yield* fs.readFileString(NodePath.join(templatesDir, file));
+      }
+      const argvParsing = /\$\{StdUtils\.(?:Get|Test)Parameter\}|StdUtils::(?:Get|Test)Parameter\b/;
+      assert.isAbove(Object.keys(scripts).length, 10);
+      assert.deepStrictEqual(
+        Object.keys(scripts).filter((name) => argvParsing.test(scripts[name] ?? "")),
+        [],
+      );
+    }),
+  );
+
   it("stages only the externals of both bundles in merged packages", () => {
     assert.deepStrictEqual(
       resolveMergedStageDependencies({
@@ -424,6 +463,56 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       assert.isFalse(excludes("universal", file), file);
     }
   });
+
+  it.effect("bundles the staged Windows dispatcher without changing its hard-linked source", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped();
+        const stage = path.join(root, "server");
+        const dir = path.join(stage, "node_modules/undici");
+        const original = path.join(root, "store.js");
+        const source = 'module.exports = require("./proxy.js");';
+        yield* fs.makeDirectory(dir, { recursive: true });
+        yield* fs.writeFileString(original, source);
+        yield* fs.link(original, path.join(dir, "index.js"));
+        const proxy = path.join(dir, "proxy.js");
+        yield* fs.writeFileString(proxy, "module.exports = class EnvHttpProxyAgent {};");
+
+        yield* bundleWindowsUndici(stage, path.join(root, "server.asar"));
+        yield* fs.remove(proxy);
+        const requireFromStage = NodeModule.createRequire(path.join(stage, "server.cjs"));
+        assert.equal(requireFromStage("undici").name, "EnvHttpProxyAgent");
+        assert.equal(yield* fs.readFileString(original), source);
+      }),
+    ),
+  );
+
+  it.effect("copies an untrusted Windows preview without resolving its imports", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped();
+        const source = path.join(root, "shared");
+        const stage = path.join(root, "stage");
+        const archive = path.join(root, "server.asar");
+        const code = 'import "../outside-the-bundle.mjs";';
+        yield* fs.makeDirectory(source);
+        yield* fs.writeFileString(path.join(source, "bin.mjs"), code);
+        yield* stageWindowsServerDist(source, stage, archive);
+        yield* bundleWindowsUndici(stage, archive);
+        assert.equal(yield* fs.readFileString(path.join(stage, "bin.mjs")), code);
+      }),
+    ).pipe(
+      Effect.provide(
+        ConfigProvider.layer(
+          ConfigProvider.fromEnv({ env: { T3CODE_DESKTOP_UNTRUSTED_BUNDLE: "true" } }),
+        ),
+      ),
+    ),
+  );
 
   it.effect("unpacks target Windows natives while excluding the other architecture", () =>
     Effect.scoped(

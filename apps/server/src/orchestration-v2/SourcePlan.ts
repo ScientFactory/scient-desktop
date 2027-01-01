@@ -1,13 +1,11 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Pure admission guards compare stable persisted plan fingerprints synchronously.
+// oxlint-disable effecttsgo/node-builtin-import -- Pure admission guards compare stable persisted plan fingerprints synchronously.
 import * as NodeCrypto from "node:crypto";
 import type {
   OrchestrationV2PlanArtifact,
   OrchestrationV2Run,
   OrchestrationV2ThreadShell,
-  PlanId,
-  ProjectId,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type { PlanId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 
 /** Status and consumption change at acceptance; the selected plan content does not. */
 export const sourcePlanFingerprint = (

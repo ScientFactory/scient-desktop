@@ -5,13 +5,11 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import {
-  type EditorId,
-  type EnvironmentFilePrepareResult,
-  type EnvironmentId,
-  type ResolvedKeybindingsConfig,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+import type { EditorId } from "@t3tools/contracts/editor";
+import type { EnvironmentFilePrepareResult } from "@t3tools/contracts/fileOpening";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { AlertTriangle, Download, Globe, LoaderCircle, Music2 } from "lucide-react";
 import { getMessages, msg, T, useGT, useMessages, Var } from "gt-react";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
@@ -27,6 +25,7 @@ import { ScientTooltip } from "../presentation/ScientTooltip";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
 import { useClientSettings } from "~/hooks/useSettings";
 import { useTheme } from "~/hooks/useTheme";
+import { shortcutLabelForCommand } from "~/keybindings";
 import { DIFF_SURFACE_THEME_UNSAFE_CSS, resolveDiffThemeName } from "~/lib/diffRendering";
 import { environmentPdfSource } from "~/scient/pdf/pdfSource";
 import { scientificSourceLanguageOverride } from "~/scient/presentation/sourceLanguage";
@@ -647,7 +646,10 @@ export default function EnvironmentFilePreview(props: {
         {file && props.environmentId === primaryEnvironmentId ? (
           <OpenInPicker
             environmentId={props.environmentId}
-            keybindings={props.keybindings}
+            openFavoriteEditorShortcutLabel={shortcutLabelForCommand(
+              props.keybindings,
+              "editor.openFavorite",
+            )}
             availableEditors={props.availableEditors}
             openInCwd={file.canonicalPath}
             compact

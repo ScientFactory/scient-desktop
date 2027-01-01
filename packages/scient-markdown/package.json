@@ -8,6 +8,10 @@
       "types": "./src/index.ts",
       "import": "./src/index.ts"
     },
+    "./ledger": {
+      "types": "./src/ledger.ts",
+      "import": "./src/ledger.ts"
+    },
     "./fonts": {
       "types": "./src/fonts.ts",
       "import": "./src/fonts.ts"
@@ -19,7 +23,6 @@
   },
   "dependencies": {
     "@scientfactory/scient-document": "workspace:*",
-    "diff": "9.0.0",
     "mdast-util-from-markdown": "2.0.3",
     "mdast-util-frontmatter": "2.0.1",
     "mdast-util-gfm": "3.1.0",

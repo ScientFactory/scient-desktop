@@ -4,16 +4,17 @@ import {
   type AccountPendingInput,
   type AccountPendingSecret,
   type AccountSummary,
-  type EnvironmentId,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
+  paperRequestLine,
   accountApprovalQuestion,
   accountHandoffInstruction,
 } from "@t3tools/shared/scientSignInPage";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
-import { AsyncResult, type AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { getMessages, msg } from "gt-react";
 import { toastManager } from "~/components/ui/toast";
 import type { MessageResolver } from "~/i18n/messages";
@@ -242,6 +243,40 @@ export function watchAccountNotifications(
               : {}),
           });
         }
+        // Several papers can share the publisher step. A changing count must not
+        // re-alert the person, and separate browser profiles must never be combined.
+        const paperNotices = new Set<string>();
+        for (const queue of result.value.paperQueues ?? []) {
+          for (const request of queue.requests) {
+            if (
+              request.kind === "sign-in" &&
+              request.accountId &&
+              (result.value.handoffs?.some((h) => h.accountId === request.accountId) ||
+                result.value.needsYou?.some(
+                  (n) => n.accountId === request.accountId && n.action === "sign-in",
+                ))
+            )
+              continue;
+            const waitId =
+              "papers:" +
+              JSON.stringify([
+                queue.threadId,
+                request.kind,
+                request.site,
+                request.accountId,
+                request.profileId,
+              ]);
+            if (paperNotices.has(waitId)) continue;
+            paperNotices.add(waitId);
+            notices.push({
+              waitId,
+              version: "",
+              threadId: queue.threadId,
+              title: m(msg("Papers waiting")),
+              body: paperRequestLine(request, m),
+            });
+          }
+        }
         for (const entry of result.value.needsYou ?? []) {
           // A sign-in it asks for is a prompt to repair that login; the notice only leads there.
           const repair =
@@ -254,7 +289,11 @@ export function watchAccountNotifications(
               : undefined;
           notices.push({
             waitId: entry.needId,
-            version: `:${entry.detail}`,
+            version:
+              entry.needId.startsWith("browser-task:") ||
+              entry.needId.startsWith("connector-return:")
+                ? entry.since
+                : `:${entry.detail}`,
             threadId: entry.threadId,
             title: entry.name,
             body: entry.detail,

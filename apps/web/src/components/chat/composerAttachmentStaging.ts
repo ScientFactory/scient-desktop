@@ -1,12 +1,10 @@
 import { msg } from "gt-react";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  type EnvironmentId,
   getProviderAttachmentLimitError,
-  isProviderSendTurnSupportedImageMimeType,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/chatAttachment";
 
 import {
   type ComposerImageAttachment,
@@ -28,11 +26,7 @@ import { getPreparingComposerImages } from "./preparingComposerImages";
  */
 // The contract keeps its 80 MiB total private, so ask it about one image of that size.
 function imageTotalFits(bytes: number): boolean {
-  return (
-    getProviderAttachmentLimitError([
-      { type: "image", mimeType: "image/png", sizeBytes: bytes },
-    ]) === undefined
-  );
+  return getProviderAttachmentLimitError([{ type: "image", sizeBytes: bytes }]) === undefined;
 }
 
 /**
@@ -79,9 +73,6 @@ function draftImageBytes(draft: ComposerThreadDraftState | null): number {
   for (const image of draft.images) images.set(image.id, image.sizeBytes);
   let total = 0;
   for (const bytes of images.values()) total += bytes;
-  // A file keeps an image's type when it was retained, such as a queued message's photo.
-  for (const file of draft.files)
-    if (isProviderSendTurnSupportedImageMimeType(file.mimeType)) total += file.sizeBytes;
   return total;
 }
 

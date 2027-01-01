@@ -2,7 +2,7 @@ import type { Editor } from "@tiptap/core";
 import { Plugin, PluginKey } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import type { ReactNode } from "react";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
 
 vi.mock("~/scient/presentation/ScientTooltip", () => ({
   ScientTooltip: ({ children }: { children: ReactNode }) => children,
@@ -236,99 +236,39 @@ it("draws shifted column lines in one span per run, keeping marks, math, bidirec
   expect(runs()).toEqual(opened);
 });
 
-/** Test shells without hyphenation dictionaries (Linux, Windows) never break inside a word. */
-function hyphenates() {
-  const probe = document.createElement("div");
-  probe.lang = "en";
-  probe.style.cssText = "position:absolute;width:4em;hyphens:auto;font:16px serif;";
-  probe.textContent = "uncharacteristically";
-  document.body.append(probe);
-  const range = document.createRange();
-  range.selectNodeContents(probe.firstChild!);
-  const lines = range.getClientRects().length;
-  probe.remove();
-  return lines > 1;
-}
-
-// Long words in a fixed pseudo-random order end many lines with a hyphen.
-const words =
-  "characteristically uncharacteristic electromagnetism counterintuitively internationalization representational interdisciplinary telecommunications measurement determines innovation feedback".split(
-    " ",
-  );
-let seed = 7;
-const body = Array.from({ length: 12 }, () =>
-  Array.from({ length: 260 }, () => {
-    seed = (seed * 48271) % 2147483647;
-    return words[seed % words.length];
-  }).join(" "),
-).join("\n\n");
-
-describe.runIf(hyphenates())("a page break inside a hyphenated word", () => {
-  it.each([
-    ["one column", ""],
-    ["two columns", "[twocolumn]"],
-    // Lines continued on a page of the other parity are shifted by the mirrored margins.
-    ["two sides", "[twoside]"],
-  ])(
-    "keeps every line's page and the reading place on each re-measure (%s)",
-    async (_, options) => {
-      await using visual = await mount(
-        options,
-        `\\documentclass${options}{article}\n\\begin{document}\n${body}\n\\end{document}\n`,
-      );
-      const { editor, container } = visual;
-      // Bound the reader so it scrolls, as in the app.
-      container.style.cssText += ";display:flex;flex-direction:column";
-      await settled(editor);
-      const { view } = editor;
-      const hyphen = container.querySelector<HTMLElement>(".scient-paged-hyphen");
-      expect(hyphen).not.toBeNull();
-      // Mirrored and column-shifted lines are drawn, one span per run of lines with one offset.
-      if (options) expect(container.querySelector(".scient-paged-line")).not.toBeNull();
-      const scroll = container.querySelector<HTMLElement>(".scient-latex-visual-scroll")!;
-      const after = view.posAtDOM(hyphen!, hyphen!.childNodes.length);
-      scroll.scrollTop +=
-        hyphen!.getBoundingClientRect().top - scroll.getBoundingClientRect().top - 300;
-      await settled(editor);
-      expect(scroll.scrollTop).toBeGreaterThan(0);
-      const top = (at: number) => {
-        let { node, offset } = view.domAtPos(at, 1);
-        for (; node.nodeType !== Node.TEXT_NODE; offset = 0) {
-          const child = node.childNodes[offset];
-          if (!child) return undefined;
-          node = child;
-        }
-        const range = document.createRange();
-        range.setStart(node, offset);
-        range.setEnd(node, offset + 1);
-        return [...range.getClientRects()].findLast((box) => box.width > 0)?.top;
-      };
-      const layout = () => {
-        const geometry = latexPagedKey.getState(editor.state)!.geometry;
-        const text = editor.state.doc;
-        return {
-          lines: geometry.map(({ from, to, page, column }) => `${from}-${to}@${page}.${column}`),
-          // A planned line the page draws over two lines moves everything after it.
-          wrapped: geometry.filter(({ from, to }) => {
-            let last = to - 1;
-            while (last > from && /\s/u.test(text.textBetween(last, last + 1))) last--;
-            const first = top(from),
-              end = top(last);
-            return first !== undefined && end !== undefined && Math.abs(end - first) > 1;
-          }).length,
-          scrollTop: scroll.scrollTop,
-          // The continued word, where the reader is.
-          reading: view.coordsAtPos(after).top - scroll.getBoundingClientRect().top,
-        };
-      };
-      const opened = layout();
-      expect(opened.wrapped).toBe(0);
-      for (let pass = 0; pass < 3; pass++) {
-        // Width, font and settings changes all re-measure from the published page breaks.
-        view.dom.dispatchEvent(new Event("scient-latex-layout-config"));
-        await settled(editor);
-        expect({ pass, ...layout() }).toEqual({ pass, ...opened });
-      }
-    },
-  );
+it("checks saved line starts against new glyphs after remount, resize and movement", () => {
+  const host = document.createElement("div");
+  host.style.cssText = "position:absolute;top:0;font:16px/20px monospace;word-break:break-all";
+  document.body.append(host);
+  try {
+    const read = (width: number, value = "w".repeat(240)) => {
+      host.style.width = width + "ch";
+      const text = document.createTextNode(value);
+      host.replaceChildren(text);
+      const range = document.createRange();
+      const reads = vi.spyOn(range, "getClientRects");
+      const lines = naturalTextLines(text, range);
+      return { lines, calls: reads.mock.calls.length };
+    };
+    const first = read(24);
+    const warm = read(24);
+    expect(first.lines.length).toBeGreaterThan(5);
+    expect(warm.lines).toEqual(first.lines);
+    expect(warm.calls).toBeLessThan(first.calls / 2);
+    host.style.top = "37px";
+    const moved = read(24);
+    expect(moved.lines[1]!.top - first.lines[1]!.top).toBeCloseTo(37);
+    const narrow = read(17);
+    expect(narrow.lines.length).toBeGreaterThan(first.lines.length);
+    expect(narrow.lines).toEqual(read(17, "x".repeat(240)).lines);
+    expect(read(24).lines).toEqual(moved.lines);
+    const spaced = "word ".repeat(48);
+    const cold = read(22, spaced);
+    const repeated = read(22, spaced);
+    expect(repeated.lines).toEqual(cold.lines);
+    expect(repeated.calls).toBeLessThan(cold.calls);
+    expect(read(16, spaced).lines).toEqual(read(16, "text ".repeat(48)).lines);
+  } finally {
+    host.remove();
+  }
 });

@@ -5,8 +5,8 @@ import type {
   ProviderManagedRuntimeAction,
   ProviderRuntimeOperation,
   ProviderRuntimeSummary,
-  ServerProvider,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerLifecycle";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import type { MessageResolver } from "~/i18n/messages";
 
 const TERMINAL_CONNECTION_STATUSES = new Set<ProviderConnectionOperation["status"]>([

@@ -1,20 +1,18 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { createEnvironmentRpcCommand, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import {
-  type EnvironmentId,
-  type WhatsAppTalkCommand,
-  type WhatsAppTalkStatus,
-  WS_METHODS,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { WhatsAppTalkCommand, WhatsAppTalkStatus } from "@t3tools/contracts/scient/whatsapp";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Effect from "effect/Effect";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { useContext, useEffect } from "react";
 
 import { connectionAtomRuntime } from "../../connection/runtime";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
 
 /**
  * The last complete Talk status each environment answered with. Every command except the
- * group list, the verification test and conversation search answers with the whole status,
+ * ones that list or search something and the verification test answers with the whole status,
  * so the settings page, the sidebar and the send action share one copy.
  */
 const whatsAppTalkStatusAtom = Atom.family((environmentId: string) =>
@@ -26,8 +24,9 @@ const whatsAppTalkStatusAtom = Atom.family((environmentId: string) =>
 
 const partialAnswers: ReadonlySet<WhatsAppTalkCommand["action"]> = new Set([
   "groups",
-  "test",
   "search",
+  "findChats",
+  "people",
 ]);
 
 /**
@@ -47,6 +46,12 @@ export const whatsAppTalk = createEnvironmentRpcCommand(connectionAtomRuntime, {
       ? Effect.void
       : Effect.sync(() => registry.set(whatsAppTalkStatusAtom(environmentId), result)),
 });
+
+/** The status for a menu built when it opens; null until something has loaded it. */
+export const readWhatsAppTalkStatus = (environmentId: EnvironmentId) =>
+  appAtomRegistry.get(whatsAppTalk.permissionAtom(environmentId))
+    ? appAtomRegistry.get(whatsAppTalkStatusAtom(environmentId))
+    : null;
 
 const notPermitted = Atom.make(false).pipe(Atom.withLabel("whatsapp-talk:no-environment"));
 const noStatus = Atom.make<WhatsAppTalkStatus | null>(null).pipe(

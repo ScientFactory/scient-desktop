@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- reads the process table with `ps`.
+// oxlint-disable effecttsgo/node-builtin-import -- reads the process table with `ps`.
 /**
  * Memory over time that outlives a crash: each minute, available memory and the largest processes
  * by executable name (Scient's descendants and the machine's), plus upkeep runs. Names and numbers

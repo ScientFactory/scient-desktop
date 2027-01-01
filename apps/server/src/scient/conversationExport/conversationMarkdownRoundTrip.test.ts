@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- the Markdown reader reads the exported file from disk.
+// oxlint-disable effecttsgo/node-builtin-import -- the Markdown reader reads the exported file from disk.
 /**
  * Property-style round trip: generated histories exported as Scient
  * conversation Markdown v1 and read back by the Markdown import reader lose
@@ -15,17 +15,14 @@ import {
   parseConversationMarkdown,
   writeConversationMarkdown,
 } from "@scientfactory/conversation";
-import {
-  EventId,
-  MessageId,
-  ProviderInstanceId,
-  ThreadId,
-  TurnId,
-  type ConversationImportId,
-  type OrchestrationMessage,
-  type OrchestrationThread,
-  type OrchestrationThreadActivity,
-} from "@t3tools/contracts";
+import { EventId, MessageId, ThreadId, TurnId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ConversationImportId } from "@t3tools/contracts/scientConversationImport";
+import type {
+  OrchestrationMessage,
+  OrchestrationThreadActivity,
+} from "@t3tools/contracts/scientConversationView";
+import type { OrchestrationThread } from "@t3tools/contracts/scientOrchestrationSnapshot";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 

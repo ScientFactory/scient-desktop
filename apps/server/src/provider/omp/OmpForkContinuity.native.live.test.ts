@@ -1,5 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
-// @effect-diagnostics preferSchemaOverJson:off
+// oxlint-disable effecttsgo/node-builtin-import -- reason not recorded before the move to Oxlint
 import * as NodeFS from "node:fs";
 import * as NodeHttp from "node:http";
 import * as NodeOS from "node:os";
@@ -7,15 +6,9 @@ import * as NodePath from "node:path";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
-import {
-  CommandId,
-  EventId,
-  MessageId,
-  ProjectId,
-  ProviderInstanceId,
-  ThreadId,
-  type OrchestrationV2ThreadProjection,
-} from "@t3tools/contracts";
+import { CommandId, EventId, MessageId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -28,7 +21,11 @@ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderS
 import { EventSinkV2 } from "../../orchestration-v2/EventSink.ts";
 import { EventStoreV2 } from "../../orchestration-v2/EventStore.ts";
 import { OrchestratorV2 } from "../../orchestration-v2/Orchestrator.ts";
-import { applyToProjection, emptyProjection } from "../../orchestration-v2/ProjectionStore.ts";
+import {
+  applyToProjection,
+  emptyProjection,
+  ProjectionStoreV2,
+} from "../../orchestration-v2/ProjectionStore.ts";
 import { ProviderSessionManagerV2 } from "../../orchestration-v2/ProviderSessionManager.ts";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import { nativeOmpOrchestration } from "../testUtils/nativeOmpOrchestration.ts";
@@ -79,6 +76,11 @@ describe.runIf(ompQualifyBinary)("installed native OMP fork continuity", () => {
           );
           const requests: Array<Array<{ role: string; content: unknown }>> = [];
           const server = NodeHttp.createServer((request, response) => {
+            // Local provider discovery probes the endpoint before sending a chat request.
+            if (request.method === "GET") {
+              response.writeHead(404).end();
+              return;
+            }
             let raw = "";
             request.on("data", (chunk) => {
               raw += chunk;
@@ -291,10 +293,17 @@ describe.runIf(ompQualifyBinary)("installed native OMP fork continuity", () => {
                   status: "inline",
                   nativeThreadId: nativeId,
                 });
+                // A handoff can retain references instead of inline message bodies.
+                const retained = yield* ProjectionStoreV2.use((store) =>
+                  store.resolveContextHistory({
+                    handoffs: [complete.contextHandoffs[0]!],
+                    coverage: "Native fork continuity",
+                    budget: 64_000,
+                    alreadyDeliveredItemIds: new Set(),
+                  }),
+                );
                 expect(
-                  complete.contextHandoffs[0]?.history?.messages.filter((message) =>
-                    message.text.includes(marker),
-                  ),
+                  retained.messages.filter((message) => message.text.includes(marker)),
                 ).toHaveLength(1);
                 expect(requests).toHaveLength(index + 2);
                 expect(
@@ -358,7 +367,12 @@ describe.runIf(ompQualifyBinary)("installed native OMP fork continuity", () => {
               expect(replayed?.contextTransfers).toEqual(afterTen?.contextTransfers);
               expect(replayed?.contextHandoffs).toEqual(afterTen?.contextHandoffs);
               expect(replayed?.runs).toEqual(afterTen?.runs);
-              expect(replayed?.messages).toEqual(afterTen?.messages);
+              // The target event log stores local messages. The projection prepends
+              // the frozen source messages when it reads the fork.
+              expect(frozen.messages.map((message) => message.text)).toEqual(
+                source.messages.map((message) => message.text),
+              );
+              expect([...frozen.messages, ...replayed.messages]).toEqual(afterTen?.messages);
               yield* manager.shutdown;
               expect(launches).toBe(3);
               expect(shutdowns).toBe(3);

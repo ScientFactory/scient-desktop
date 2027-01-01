@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The choices file is read before any window opens and written from menu clicks, outside Effect.
+// oxlint-disable effecttsgo/node-builtin-import -- The choices file is read before any window opens and written from menu clicks, outside Effect.
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
@@ -11,6 +11,7 @@ import * as Schema from "effect/Schema";
 import { ElectronWindow } from "../../electron/ElectronWindow.ts";
 import { makeIpcMethod } from "../../ipc/DesktopIpc.ts";
 import { appWindowForSender } from "../multiWindow/appWindows.ts";
+import { WindowsStartup } from "../startupTiming/WindowsStartup.ts";
 import {
   NOTE_SPELLING_SAMPLE_CHANNEL,
   SPELLING_DICTIONARY_READY_CHANNEL,
@@ -59,6 +60,23 @@ export const configureSpelling = Effect.fn("scient.spelling.configure")(function
   yield* orLogged("Could not enable the system spelling languages", undefined, () =>
     startSpelling(environment.platform, NodePath.join(environment.stateDir, "scient", "spelling")),
   );
+  if (environment.platform === "win32" && suggester) {
+    // Chromium is already enabled. Only speculative Hunspell I/O and WASM wait.
+    yield* scheduleSuggestionWarmup(() => {
+      if (documentSpelling) suggester?.prepare(enabledCodes(documentSpelling));
+    });
+  }
+});
+
+export const scheduleSuggestionWarmup = Effect.fn("scient.spelling.scheduleWarmup")(function* (
+  prepare: () => void,
+) {
+  const startup = yield* WindowsStartup;
+  yield* Effect.forkScoped(
+    startup.awaitWarmup.pipe(
+      Effect.andThen(orLogged("Could not prepare spelling suggestions", undefined, prepare)),
+    ),
+  );
 });
 
 function startSpelling(platform: NodeJS.Platform, directory: string): void {
@@ -97,7 +115,6 @@ function startSpelling(platform: NodeJS.Platform, directory: string): void {
       },
       onError: logWarning,
     });
-    suggester.prepare(enabledCodes(spelling));
   }
   documentSpelling = spelling;
 }
@@ -131,7 +148,8 @@ export function spellingMenuItems(
   const spelling = contents.session === session.defaultSession ? documentSpelling : null;
   const items: Electron.MenuItemConstructorOptions[] = [];
   if (params.misspelledWord) {
-    // Retries a dictionary whose download failed, such as while offline.
+    // Starts a missing dictionary or retries a failed download. Loading is asynchronous: it
+    // warms subsequent menus, while this one uses Chromium and any already loaded dictionaries.
     if (spelling) suggester?.prepare(enabledCodes(spelling));
     const own = spelling
       ? (suggester?.suggest(params.misspelledWord, enabledCodes(spelling)) ?? [])

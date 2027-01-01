@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The fixture digests file bytes synchronously.
+// oxlint-disable effecttsgo/node-builtin-import -- The fixture digests file bytes synchronously.
 /**
  * An in-memory MCP server (`2026-07-28`, stateless) serving skills the way Cloudflare's API server
  * does (cloudflare/mcp `src/skills/handlers.ts`): full manifests, one page unless `pageSize` is

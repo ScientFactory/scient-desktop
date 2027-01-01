@@ -8,21 +8,21 @@ import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import type {
   DesktopPreviewAnnotationVoiceConfig,
   DesktopPreviewScreenshotArtifact,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/ipc";
 import { previewStreamDownloadUrl } from "@t3tools/client-runtime/preview/server-browser-stream";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import {
-  AuthOrchestrationOperateScope,
   FILL_PREVIEW_VIEWPORT,
-  type PreviewAnnotationPayload,
-  type ScopedThreadRef,
   DEFAULT_PREVIEW_ZOOM_FACTOR,
-  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   type PreviewAdjustInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/preview";
+import type { PreviewAnnotationPayload } from "@t3tools/contracts/ipc";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t3tools/contracts/chatAttachment";
 import {
   normalizePreviewUrl,
   isPreviewUrlNormalizationError,
@@ -43,6 +43,7 @@ import { type ComposerImageAttachment, useComposerDraftStore } from "~/composerD
 import { capturePreviewAnnotationScreenshot } from "~/lib/previewAnnotation";
 import { readComposerImageBytes } from "../chat/composerAttachmentFiles";
 import { ensureLocalApi } from "~/localApi";
+import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { getClientSettings } from "~/hooks/useSettings";
 import {
   previewNavStatus,
@@ -54,18 +55,15 @@ import {
   resolveDiscoveredServerUrl,
   resolveExternalServerUrl,
 } from "~/browser/browserTargetResolver";
+import { environmentCatalog } from "~/connection/catalog";
 import { useEnvironmentSupportsServerBrowser } from "~/state/entities";
-import {
-  useEnvironment,
-  useEnvironmentHttpBaseUrl,
-  usePrimaryEnvironmentId,
-} from "~/state/environments";
+import { useEnvironmentHttpBaseUrl, usePrimaryEnvironmentId } from "~/state/environments";
 import { previewEnvironment } from "~/state/preview";
 import { usePreviewStreamAccess } from "~/state/previewStream";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { browserMiniPlayerSource, usePreviewMiniPlayerStore } from "~/previewMiniPlayerStore";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
-import { useRightPanelStore } from "~/rightPanelStore";
+import { startPanelOpen, useRightPanelStore } from "~/rightPanelStore";
 
 import { effectiveShortcutsForCommand, shortcutLabelForCommand } from "~/keybindings";
 import { randomUUID } from "~/lib/utils";
@@ -124,7 +122,10 @@ import { SaveToLibraryMenuItem } from "~/scient/sources/SaveToLibraryMenuItem";
 import { PanelTabNewWindowItem } from "~/scient/multiWindow/PanelTabNewWindowItem";
 // SCIENT-FORK:END
 import { useComposerHandleContext } from "~/composerHandleContext";
-import { fileAttachmentTooLargeMessage } from "@t3tools/client-runtime/state/attachments";
+import {
+  fileAttachmentTooLargeMessage,
+  uploadTooLargeMessage,
+} from "@t3tools/client-runtime/state/attachments";
 import { observeResize } from "~/lib/observeResize";
 // SCIENT-FORK:START — Scient Accounts: browser profile switcher.
 import { ProfileSwitcher } from "~/scient/accounts/ProfileSwitcher";
@@ -144,12 +145,21 @@ import { useGoogleSignInBlocked } from "~/scient/accounts/googleSignInBlocked";
 // SCIENT-FORK:START — Scient: Google, apps and shortcuts on an empty tab.
 import { BrowserHome } from "~/scient/browser/BrowserHome";
 import { BrowserHistoryDialog } from "~/scient/browser/BrowserHistoryDialog";
+import { PRIMARY_LOCAL_ENVIRONMENT_ID } from "@t3tools/contracts/ipc";
+import { localEnvironmentIdAtom } from "~/state/primaryEnvironment";
+import { BrowserDownloads } from "~/scient/browser/BrowserDownloads";
+import { requestBrowserDownloads } from "~/scient/browser/browserDownloadsState";
 import { MenuItem } from "~/components/ui/menu";
 import { recordSiteVisit } from "~/scient/browser/browserShortcuts";
 import { useShowPreviewStartPage } from "~/scient/multiWindow/previewTabShown";
 import { parseUrl } from "@t3tools/shared/url";
 // SCIENT-FORK:END
+import { isEditableFocused } from "~/lib/editableFocus";
 import { useOwnerWindow } from "~/lib/ownerWindow";
+import { useEnvironmentMachine } from "~/state/environments";
+import { isHiddenFromPanel } from "./agentOpenedPreviews";
+import { toggleDesktopTabDevTools } from "~/browser/desktopTabLifetime";
+import { rendersServerTabNatively } from "~/browser/previewRuntime";
 
 type SavedCaptureArtifact = Pick<
   DesktopPreviewScreenshotArtifact | SavedBrowserRecording,
@@ -271,7 +281,10 @@ export function PreviewView({
   const environmentHttpBaseUrl = useEnvironmentHttpBaseUrl(threadRef.environmentId);
   const open = useAtomCommand(previewEnvironment.open);
   const closePreview = useAtomCommand(previewEnvironment.close, "preview close");
-  const environmentLabel = useEnvironment(threadRef.environmentId)?.label ?? null;
+  const environmentLabel = useAtomValue(
+    environmentCatalog.catalogValueAtom,
+    (catalog) => catalog.entries.get(threadRef.environmentId)?.target.label ?? null,
+  );
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const serverBrowser = useEnvironmentSupportsServerBrowser(threadRef.environmentId);
   const desktopLoadsLoopback = useDesktopLoadsLoopback(threadRef.environmentId);
@@ -361,12 +374,74 @@ export function PreviewView({
   // IPC interprets undefined profile ids as all profiles.
   const activeProfileId = snapshot?.profileId ?? browserDefaults.profileId;
   const activeProfileName = previewProfileName(browserDefaults.profiles, activeProfileId, messages);
+  // Desktop and server browsers keep separate cookies under the same profile name.
+  // Only the desktop app can show both.
+  const hasTabInOtherBrowser =
+    isElectron &&
+    snapshot !== null &&
+    Object.values(previewState.sessions).some(
+      (session) =>
+        !isHiddenFromPanel(session, previewState.closingTabIds) &&
+        isServerTab !==
+          (session.runtime === "server" &&
+            !rendersServerTabNatively(threadRef.environmentId, primaryEnvironmentId, session)),
+    );
+  const environmentMachine = useEnvironmentMachine(threadRef.environmentId);
+  const serverBrowserName =
+    (threadRef.environmentId === primaryEnvironmentId ? null : environmentLabel) ??
+    messages(msg("Server"));
+  const profileLocation =
+    !isElectron || snapshot === null
+      ? null
+      : isServerTab
+        ? serverBrowserName
+        : messages(msg("Desktop app"));
+  const profileLabel = (
+    <>
+      <bdi>{activeProfileName}</bdi>
+      {profileLocation === null ? null : (
+        <>
+          {" · "}
+          <bdi>{profileLocation}</bdi>
+        </>
+      )}
+    </>
+  );
   const panelRect = useBrowserSurfaceStore((state) =>
     runtimeTabId ? (state.byTabId[runtimeTabId]?.rect ?? null) : null,
   );
 
-  // SCIENT-FORK:START — Scient Browser: the History window.
+  // SCIENT-FORK:START — Scient Browser: the History window and the downloads list.
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [downloadsOpen, setDownloadsOpen] = useState(false);
+  // A streamed tab's files are on the computer that runs it, not this one.
+  const listsDownloads =
+    window.desktopBridge?.browserDownloads !== undefined && previewBridge !== null && !isServerTab;
+  const localEnvironmentId = useAtomValue(localEnvironmentIdAtom);
+  const previewDownload = async (path: string) => {
+    const open = startPanelOpen();
+    const desktop = window.desktopBridge;
+    const wsl = desktop
+      ?.getLocalEnvironmentBootstraps?.()
+      .find(
+        (entry) =>
+          entry.id === PRIMARY_LOCAL_ENVIRONMENT_ID && typeof entry.runningDistro === "string",
+      );
+    const localPath = wsl
+      ? await desktop?.toLocalBackendPath(wsl.id, path).catch(() => null)
+      : path;
+    if (!localPath) return false;
+    open(() => useRightPanelStore.getState().openFile(threadRef, localPath));
+    return true;
+  };
+  const openDownloads = () => {
+    void requestBrowserDownloads({
+      environmentId: threadRef.environmentId,
+      profileId: activeProfileId,
+      action: "view",
+    });
+    setDownloadsOpen(true);
+  };
   // SCIENT-FORK:END
 
   // SCIENT-FORK:START — Scient: shortcuts and Recently used skip incognito tabs.
@@ -398,9 +473,13 @@ export function PreviewView({
   // SCIENT-FORK:END
 
   // SCIENT-FORK:START — Scient: answers with the profile the page opened in, or null if it didn't.
-  const navigateToResolvedUrl = async (resolvedUrl: string, profileId?: string) => {
+  const navigateToResolvedUrl = async (
+    resolvedUrl: string,
+    profileId?: string,
+    keepEditableFocus = false,
+  ) => {
+    if (serverInputDisabled) return null;
     if (isServerTab && serverSurfaceRef.current) {
-      if (serverInputDisabled) return null;
       serverSurfaceRef.current.navigate(resolvedUrl);
       rememberPreviewUrl(threadRef, resolvedUrl);
       return activeProfileId;
@@ -408,9 +487,12 @@ export function PreviewView({
     if (runtimeTabId && previewBridge) {
       await previewBridge.navigate(runtimeTabId, resolvedUrl);
       rememberPreviewUrl(threadRef, resolvedUrl);
-      focusPreviewPage(runtimeTabId);
+      // A clicked card unmounts and focus recovery lands in the address field, so there a
+      // focused field does not mean the user is typing.
+      if (!keepEditableFocus || !isEditableFocused()) focusPreviewPage(runtimeTabId);
       return activeProfileId;
     }
+    const openPanel = startPanelOpen();
     const result = await openPreviewSession({
       openPreview: open,
       threadRef,
@@ -418,7 +500,7 @@ export function PreviewView({
       ...(profileId ? { profileId } : {}),
     });
     if (result._tag === "Success") {
-      useRightPanelStore.getState().openBrowser(threadRef, result.value.tabId);
+      openPanel(() => useRightPanelStore.getState().openBrowser(threadRef, result.value.tabId));
     } else if (!isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
       if (isBrowserSettingsReadError(error)) {
@@ -443,7 +525,7 @@ export function PreviewView({
         /^[a-z][a-z\d+.-]*:\/\//i.test(next.trim()) ? null : { url: resolved, text: next.trim() },
       );
       // SCIENT-FORK:END
-      const openedIn = await navigateToResolvedUrl(resolved, profileId);
+      const openedIn = await navigateToResolvedUrl(resolved, profileId, true);
       if (openedIn) countSiteVisit(resolved, openedIn);
     } catch (error) {
       // SCIENT-FORK:START — Scient Browser: the tab's own page explains a site that didn't load.
@@ -482,6 +564,8 @@ export function PreviewView({
   };
 
   const handleRefresh = () => {
+    // SCIENT-FORK: keyboard commands follow the toolbar while control attaches.
+    if (serverInputDisabled) return;
     if (isServerTab) serverSurfaceRef.current?.reload();
     else if (previewBridge && runtimeTabId) void previewBridge.refresh(runtimeTabId);
   };
@@ -592,11 +676,15 @@ export function PreviewView({
   };
 
   const handleBack = () => {
+    // SCIENT-FORK: keyboard commands follow the toolbar while control attaches.
+    if (serverInputDisabled) return;
     if (isServerTab) serverSurfaceRef.current?.history(-1);
     else if (previewBridge && runtimeTabId) void previewBridge.goBack(runtimeTabId);
   };
 
   const handleForward = () => {
+    // SCIENT-FORK: keyboard commands follow the toolbar while control attaches.
+    if (serverInputDisabled) return;
     if (isServerTab) serverSurfaceRef.current?.history(1);
     else if (previewBridge && runtimeTabId) void previewBridge.goForward(runtimeTabId);
   };
@@ -623,6 +711,7 @@ export function PreviewView({
       : gt`Open on this computer`;
   const handleMoveTab = async () => {
     if (!moveTarget || !tabId || !snapshot) return;
+    const openPanel = startPanelOpen();
     const result = await openPreviewSession({
       openPreview: open,
       threadRef,
@@ -648,7 +737,7 @@ export function PreviewView({
       });
       return;
     }
-    useRightPanelStore.getState().openBrowser(threadRef, result.value.tabId);
+    openPanel(() => useRightPanelStore.getState().openBrowser(threadRef, result.value.tabId));
     await closePreviewSession({ closePreview, snapshot, tabId, threadRef });
   };
 
@@ -676,7 +765,7 @@ export function PreviewView({
         clearCache: () => void adjustServerTab({ clear: "cache" }),
         ...(nativeServerTab && previewBridge
           ? {
-              openDevTools: desktopCall(previewBridge.openDevTools),
+              openDevTools: desktopCall((id) => toggleDesktopTabDevTools(threadRef, id)),
               toggleNativePictureInPicture: () => handleNativePictureInPicture(),
               ...(canFindInPage ? { find: handleFind } : {}),
             }
@@ -700,7 +789,7 @@ export function PreviewView({
             void previewBridge
               ?.clearCache(threadRef.environmentId, activeProfileId)
               .catch(() => undefined),
-          openDevTools: desktopCall(previewBridge.openDevTools),
+          openDevTools: desktopCall((id) => toggleDesktopTabDevTools(threadRef, id)),
           toggleNativePictureInPicture: () => handleNativePictureInPicture(),
           ...(canFindInPage ? { find: handleFind } : {}),
         }
@@ -751,9 +840,15 @@ export function PreviewView({
       if (await byPath) return null;
       // Any other agent gets an upload of the recorder's bytes, where the route takes the size.
       if (artifact.blob === undefined || artifact.sizeBytes > maxBytes) {
-        return "error" in limit
-          ? limit.error
-          : fileAttachmentTooLargeMessage(name, artifact.blob ? maxBytes : readableBytes, messages);
+        if ("error" in limit) return limit.error;
+        return artifact.blob
+          ? uploadTooLargeMessage(
+              { name, sizeBytes: artifact.sizeBytes },
+              maxBytes,
+              limit.indirectRoute,
+              messages,
+            )
+          : fileAttachmentTooLargeMessage(name, readableBytes, messages);
       }
       if (composerRef?.current?.getAttachmentTargetKey() !== draftKey) return wrongChat;
       file = new File([artifact.blob], name, { type: artifact.mimeType });
@@ -849,12 +944,9 @@ export function PreviewView({
               : gt`Unable to copy recording path`,
           description,
         });
-      if (!navigator.clipboard?.writeText) {
-        reportCopyFailure(gt`Clipboard API unavailable.`);
-        return;
-      }
-      void navigator.clipboard.writeText(artifact.path).then(
-        () => {
+      void writeTextToClipboard(artifact.path).then(
+        (copied) => {
+          if (!copied) return;
           pathCopied = true;
           renderCaptureToast();
           window.setTimeout(() => {
@@ -926,15 +1018,12 @@ export function PreviewView({
     let submitted = false;
     pickActiveRef.current = pickRequest;
     setPickActive(true);
-    // Scient owns desktop dictation. The web preview forwards only its dictation chords.
-    const voice: DesktopPreviewAnnotationVoiceConfig | null = isElectron
-      ? null
-      : {
-          sessionId: randomUUID(),
-          shortcuts: effectiveShortcutsForCommand(keybindings, "composer.dictation", {
-            context: { previewFocus: true, previewOpen: true, editableFocus: true },
-          }),
-        };
+    const voice: DesktopPreviewAnnotationVoiceConfig = {
+      sessionId: randomUUID(),
+      shortcuts: effectiveShortcutsForCommand(keybindings, "composer.dictation", {
+        context: { previewFocus: true, previewOpen: true, editableFocus: true },
+      }),
+    };
     setAnnotationVoice(voice);
     const finishPick = () => {
       const isCurrentPick = pickActiveRef.current === pickRequest;
@@ -1054,6 +1143,7 @@ export function PreviewView({
           return;
         case "focus-url":
           urlInputRef.current?.focus();
+          urlInputRef.current?.select();
           return;
         case "zoom-in":
           handleZoomIn();
@@ -1100,6 +1190,8 @@ export function PreviewView({
   const nativePage = desktopSlotShown && Boolean(window.desktopBridge?.previewSurface);
   const nativeFind = nativePage && find && canFindInPage && find.tabId === runtimeTabId;
   // SCIENT-FORK:END
+  const pageUnavailable =
+    showEmptyState || isUnreachable || (!isServerTab && !desktopOverlay?.hasWebContents);
   const pageOverlays = (
     <>
       {runtimeTabId &&
@@ -1156,7 +1248,7 @@ export function PreviewView({
       data-thread-key={scopedThreadKey(threadRef)}
       data-preview-view
     >
-      {!isElectron && pickActive && runtimeTabId && annotationVoice ? (
+      {pickActive && runtimeTabId && annotationVoice ? (
         <PreviewAnnotationSpeech
           key={annotationVoice.sessionId}
           threadRef={threadRef}
@@ -1206,19 +1298,17 @@ export function PreviewView({
         onRefresh={handleRefresh}
         onStopLoading={handleStopLoading}
         onSubmit={(next) => void handleSubmitUrl(next)}
-        onOpenInBrowser={tabId ? handleOpenInBrowser : undefined}
+        onOpenInBrowser={tabId && url ? handleOpenInBrowser : undefined}
         onCapture={previewBridge && tabId && !isServerTab ? handleCapture : undefined}
-        captureDisabled={!desktopOverlay || isUnreachable}
+        captureDisabled={recordingRuntimeTabId === null && pageUnavailable}
         recording={recordingRuntimeTabId !== null}
         onPictureInPicture={
           tabId && (isServerTab || previewBridge) ? handlePictureInPicture : undefined
         }
-        pictureInPictureDisabled={
-          isUnreachable || (!isServerTab && !desktopOverlay?.hasWebContents)
-        }
+        pictureInPictureDisabled={pageUnavailable}
         onPickElement={previewBridge && tabId && !isServerTab ? handlePickElement : undefined}
         pickActive={pickActive}
-        pickDisabled={!tabId || isUnreachable}
+        pickDisabled={!pickActive && pageUnavailable}
         pickDisabledReason={
           isUnreachable
             ? gt`Page didn't load. Pick is unavailable until the page renders`
@@ -1230,6 +1320,14 @@ export function PreviewView({
             threadRef={threadRef}
             url={url}
             activeProfileId={activeProfileId}
+            location={profileLocation}
+            machine={
+              isElectron &&
+              isServerTab &&
+              (activeProfileId !== browserDefaults.profileId || hasTabInOtherBrowser)
+                ? environmentMachine
+                : null
+            }
             onOpenInProfile={(profileId) =>
               void openPreviewSession({
                 openPreview: open,
@@ -1245,6 +1343,22 @@ export function PreviewView({
           />
           // SCIENT-FORK:END
         }
+        // SCIENT-FORK:START — Scient Browser: the downloads list.
+        downloads={
+          listsDownloads ? (
+            <BrowserDownloads
+              environmentId={threadRef.environmentId}
+              profileId={activeProfileId}
+              incognito={incognito}
+              open={downloadsOpen}
+              onOpenChange={setDownloadsOpen}
+              onPreview={
+                threadRef.environmentId === localEnvironmentId ? previewDownload : undefined
+              }
+            />
+          ) : null
+        }
+        // SCIENT-FORK:END
         trailingActions={
           moreMenuActions ? (
             // SCIENT-FORK:START — place Open in new window, Save to Library and PDF export in the preview menu.
@@ -1256,6 +1370,11 @@ export function PreviewView({
                       <T>History</T>
                     </MenuItem>
                   )}
+                  {listsDownloads ? (
+                    <MenuItem onClick={openDownloads}>
+                      <T>Downloads</T>
+                    </MenuItem>
+                  ) : null}
                   {previewBridge && tabId ? (
                     <>
                       <PanelTabNewWindowItem label={gt`Open in new Scient window`} plain />
@@ -1288,7 +1407,7 @@ export function PreviewView({
               {...(moveTarget
                 ? { move: { label: moveLabel, onMove: () => void handleMoveTab() } }
                 : {})}
-              profileName={activeProfileName}
+              profileLabel={profileLabel}
               findShortcutLabel={shortcutLabelForCommand(keybindings, "preview.find", {
                 context: { previewFocus: true },
               })}
@@ -1392,10 +1511,12 @@ export function PreviewView({
             configuredUrls={configuredUrls}
             recentEntries={recentHistoryEntries}
             onRemoveRecent={(url) => removeUrlForThread(threadRef, url)}
+            openDisabled={serverInputDisabled}
             onOpenUrl={(next) => void handleOpenServerUrl(next)}
             // SCIENT-FORK:START — Scient: these links open in the profile the toolbar shows.
             home={
               <BrowserHome
+                disabled={serverInputDisabled}
                 threadRef={threadRef}
                 profileId={activeProfileId}
                 incognito={incognito}

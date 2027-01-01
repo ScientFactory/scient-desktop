@@ -1,10 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
-import type {
-  BrowserProfile,
-  EnvironmentId,
-  KeybindingCommand,
-  ResolvedKeybindingsConfig,
-} from "@t3tools/contracts";
+import type { BrowserProfile } from "@t3tools/contracts/browserProfile";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { KeybindingCommand, ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 import {
   ChevronDown,
   FileDiff,

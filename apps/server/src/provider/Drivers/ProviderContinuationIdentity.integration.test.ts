@@ -1,10 +1,11 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { HttpClient } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as FileSystem from "effect/FileSystem";
@@ -190,7 +191,10 @@ it.layer(testLayer)("Configured native continuation identity", (it) => {
         const explicitSame = yield* create(2, inherited);
         const independent = yield* create(3, `${root}/independent`);
         assert.deepEqual(explicitSame.continuationIdentity, ambient.continuationIdentity);
-        assert.equal(ambient.continuationIdentity.continuationKey, `claude:home:${inherited}`);
+        assert.equal(
+          ambient.continuationIdentity.continuationKey,
+          `claude:sessions:${inherited}/projects`,
+        );
         assert.notEqual(
           independent.continuationIdentity.continuationKey,
           ambient.continuationIdentity.continuationKey,

@@ -1,14 +1,16 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Opaque attempt ids use the operating system CSPRNG.
+// oxlint-disable effecttsgo/node-builtin-import -- Opaque attempt ids use the operating system CSPRNG.
 import * as NodeCrypto from "node:crypto";
 import {
   BrowserProfileId,
   DEFAULT_BROWSER_PROFILE_ID,
   INCOGNITO_BROWSER_PROFILE_ID,
-  type AccountSummary,
-  type AccountTabCodeInput,
-  type AutomaticSignInBlock,
-  type PreviewAutomationStatus,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/browserProfile";
+import type {
+  AccountSummary,
+  AccountTabCodeInput,
+  AutomaticSignInBlock,
+} from "@t3tools/contracts/scient/accounts";
+import type { PreviewAutomationStatus } from "@t3tools/contracts/previewAutomation";
 import {
   attemptKeys,
   automaticSignInBlocks,
@@ -25,7 +27,9 @@ import { siteLimiting } from "../AccountDecisions.ts";
 import { AccountsService } from "../AccountsService.ts";
 import { SignInDetection, signInDetectionScript } from "../signIn/detection.ts";
 import { signIn, type SignInOptions } from "../signIn/engine.ts";
+import { historyClear } from "../signIn/privateHistory.ts";
 import { previewInvoker } from "./broker.ts";
+import { observeCodeAttempt } from "./codeAttempt.ts";
 import { signInCodes } from "./signInCodes.ts";
 
 /** A code step in the person's own tab waits this long, about as long as a sent code lasts. */
@@ -93,6 +97,8 @@ export const tabCodeLogin = Effect.fn("AccountsAgent.tabCodeLogin")(function* (
   const attempts = yield* accounts.attempts;
   if (attempts.some(({ tabId, threadId }) => tabId === input.tabId && threadId === input.threadId))
     return undefined;
+  // Signing in again where a code went in before: the browser names no address until it is clear.
+  if (!(yield* historyClear(input.tabId))) return undefined;
   const invoke = previewInvoker(yield* PreviewAutomationBroker, yield* AgentInvocationContext, {
     updateCurrentTab: false,
   });
@@ -164,7 +170,9 @@ export const answerTabCode = Effect.fn("AccountsAgent.answerTabCode")(function* 
     state: "person",
     profileId: BrowserProfileId.make(found.profileId),
   });
+  const observation = yield* observeCodeAttempt("manual_tab", codes.codes);
   const ran = yield* signIn(session, account, {}, input.tabId, {
+    observeCode: observation.observe,
     userRun: true,
     personTab: true,
     codeOnly: true,
@@ -189,6 +197,7 @@ export const answerTabCode = Effect.fn("AccountsAgent.answerTabCode")(function* 
               }),
         }),
   }).pipe(
+    Effect.onExit((exit) => observation.finish(exit)),
     Effect.ensuring(codes.codes.release.pipe(Effect.andThen(accounts.removeAttempt(attemptId)))),
   );
   if (codeAccepted(ran)) yield* codes.codes.worked;

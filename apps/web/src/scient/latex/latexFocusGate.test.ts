@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Static audit of the LaTeX editor's sources.
+// oxlint-disable effecttsgo/node-builtin-import -- Static audit of the LaTeX editor's sources.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";

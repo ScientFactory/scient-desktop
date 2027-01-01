@@ -2,6 +2,7 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeURL from "node:url";
 import { resolveComparisonBase } from "./ci-comparison-base.cjs";
+import { SHARED_BUILD_CONFIG, SHARED_GATE_SCRIPTS } from "./ci-gate-inputs.mjs";
 import { lockfileAffectsClosure, rootPackageAffectsScripts } from "./lockfile-impact.mjs";
 
 // Unit tests run in the ordinary test lanes and no native suite imports them, so
@@ -11,6 +12,12 @@ import { lockfileAffectsClosure, rootPackageAffectsScripts } from "./lockfile-im
 const ordinaryTest = (path) =>
   (/\.test\.tsx?$/.test(path) && !/\.(integration|live)\.test\.tsx?$/.test(path)) ||
   path === "apps/server/src/scient/compute/ComputeRpcServerTests.ts";
+
+// How Compute is installed or set up: managed Python and its recipes, the R, Julia and bridge
+// kernels, the shared download code, and the native jobs themselves. Only these run the Intel Mac
+// on a pull request or in the queue; it takes the longest, and the nightly run covers the rest.
+export const COMPUTE_SETUP =
+  /\/(?:managed-python\/|ManagedPython|PythonToolkit|ComputeRecipe|ArkKernel\.|RComputeRuntime\.|JuliaComputeRuntime\.|KernelComputeRuntime\.|PythonComputeRuntime\.|PythonPrivateKernel\.|BridgeHost\.|runtimeFiles\.|target\.|compute-recipes\.|publish-compute-recipe\.|scient-compute-recipes\.|scient-compute-python-kernel\.|compute-ci-gate\.mjs|compute-roles\.)/;
 
 export function computeQualificationSuites(paths, context = null) {
   // Only narrow inputs whose consumer is known. Shared runtime code (including
@@ -32,12 +39,12 @@ export function computeQualificationSuites(paths, context = null) {
     managedLock,
   ]);
   const exact = new Set([
+    ...SHARED_GATE_SCRIPTS,
     ".github/workflows/scient-compute-python-kernel.yml",
     ".github/scripts/match-windows-llvm.sh",
     ".github/scripts/compute-ci-gate.mjs",
     ".github/scripts/compute-ci-gate.test.mjs",
     ".github/scripts/compute-roles.mjs",
-    ".github/scripts/lockfile-impact.mjs",
     ".pnpmfile.cjs",
     "apps/server/vite.config.ts",
     "apps/server/src/atomicWrite.ts",
@@ -65,11 +72,9 @@ export function computeQualificationSuites(paths, context = null) {
   ];
   // Linux only: the nightly main run covers all four computers and catches what this misses.
   const broadExact = new Set([
+    ...SHARED_BUILD_CONFIG,
     ".github/workflows/ci.yml",
-    "pnpm-workspace.yaml",
     "apps/server/package.json",
-    "vite.config.ts",
-    "infra/task-cache/src/remoteCache.ts",
     "apps/server/src/config.ts",
     "apps/server/src/serverSettings.ts",
   ]);
@@ -78,6 +83,7 @@ export function computeQualificationSuites(paths, context = null) {
   let managedPython = false;
   let pythonProduct = false;
   let allPlatforms = false;
+  let intel = false;
   for (const path of paths) {
     if (ordinaryTest(path)) continue;
     if (path === "pnpm-lock.yaml") {
@@ -108,10 +114,12 @@ export function computeQualificationSuites(paths, context = null) {
       // The Linux data view tests install their DuckDB version from this lock.
       if (path === managedLock) pythonProduct = true;
       allPlatforms = true;
+      intel = true;
     } else if (exact.has(path) || prefixes.some((prefix) => path.startsWith(prefix))) {
       realKernel = true;
       managedPython = true;
       allPlatforms = true;
+      intel ||= COMPUTE_SETUP.test(path);
     } else if (path.startsWith(".github/actions/setup-apt-mirrors/")) {
       realKernel = true;
     } else if (broadExact.has(path) || broadPrefixes.some((prefix) => path.startsWith(prefix))) {
@@ -119,30 +127,14 @@ export function computeQualificationSuites(paths, context = null) {
       managedPython = true;
     }
   }
-  return {
-    realKernel,
-    managedPython,
-    pythonProduct,
-    platforms:
-      realKernel || managedPython || pythonProduct ? (allPlatforms ? "all" : "linux") : "none",
-  };
+  let platforms = "none";
+  if (allPlatforms) platforms = intel ? "all" : "no-intel";
+  else if (realKernel || managedPython || pythonProduct) platforms = "linux";
+  return { realKernel, managedPython, pythonProduct, platforms };
 }
 
-export function intelToolkitTier(paths) {
-  return paths.some((path) =>
-    /(?:managed-python\/|ManagedPython|PythonToolkit|ComputeRecipe|compute-recipe|compute-ci-gate|scient-compute-python-kernel|\.bench\.ts$)/i.test(
-      path,
-    ),
-  )
-    ? "full"
-    : "pairwise";
-}
-
-export function toolkitTransitions(tier = "full") {
-  if (tier === "full") return [1, 3, 2, 6, 7, 5, 4, 0];
-  if (tier === "pairwise") return [1, 3, 7, 6, 4, 0];
-  throw new Error(`Unknown managed toolkit tier: ${tier}`);
-}
+/** Every toolkit combination, one change at a time, ending back at the base environment. */
+export const TOOLKIT_TRANSITIONS = [1, 3, 2, 6, 7, 5, 4, 0];
 
 export function testGatePasses({ workspace, detection, changed, native }) {
   return (
@@ -171,10 +163,7 @@ function detectChanges() {
     )
       .split("\0")
       .filter(Boolean);
-    return {
-      ...computeQualificationSuites(paths, { base, head }),
-      intelTier: event.pull_request || event.merge_group ? intelToolkitTier(paths) : "full",
-    };
+    return computeQualificationSuites(paths, { base, head });
   } catch {
     console.warn("Could not establish the changed paths; running Compute qualification.");
     return {
@@ -182,7 +171,6 @@ function detectChanges() {
       managedPython: true,
       pythonProduct: true,
       platforms: "all",
-      intelTier: "full",
     };
   }
 }
@@ -193,7 +181,7 @@ if (process.argv[1] && import.meta.url === NodeURL.pathToFileURL(process.argv[1]
     const changed = suites.realKernel || suites.managedPython || suites.pythonProduct;
     NodeFS.appendFileSync(
       process.env.GITHUB_OUTPUT,
-      `changed=${changed}\nreal_kernel=${suites.realKernel}\nmanaged_python=${suites.managedPython}\npython_product=${suites.pythonProduct}\nplatforms=${suites.platforms}\nintel_tier=${suites.intelTier}\n`,
+      `changed=${changed}\nreal_kernel=${suites.realKernel}\nmanaged_python=${suites.managedPython}\npython_product=${suites.pythonProduct}\nplatforms=${suites.platforms}\n`,
     );
     console.log("Compute qualification:", suites);
   } else if (process.argv[2] === "check") {

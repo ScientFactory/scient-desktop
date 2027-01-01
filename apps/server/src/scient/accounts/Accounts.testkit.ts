@@ -1,19 +1,13 @@
 import { makeCliPasswordStores } from "./CliPasswordStores.ts";
-// @effect-diagnostics nodeBuiltinImport:off -- Tests generate synthetic material and keep it in memory.
+// oxlint-disable effecttsgo/node-builtin-import -- Tests generate synthetic material and keep it in memory.
 import * as NodeCrypto from "node:crypto";
 import {
   AccountId,
-  AuthSessionId,
-  RpcClientId,
-  type ClientActivityLease,
-  type HostPowerSnapshot,
   AccountsError,
-  BUILT_IN_BROWSER_PROFILES,
   defaultAccountControls,
   type AccountActivityEntry,
   type AccountHandoff,
   type AccountNeedsYou,
-  type BrowserProfileId,
   type AccountSignInAttempt,
   type AccountSignInEnd,
   type AccountSaveInput,
@@ -21,9 +15,23 @@ import {
   type AccountSummary,
   type BrowserProfileChoices,
   type BrowserProfileRecord,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import { AuthSessionId, RpcClientId } from "@t3tools/contracts/baseSchemas";
+import type { ClientActivityLease, HostPowerSnapshot } from "@t3tools/contracts/background";
+import {
+  BUILT_IN_BROWSER_PROFILES,
+  type BrowserProfileId,
+} from "@t3tools/contracts/browserProfile";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { Context, DateTime, Deferred, Effect, Layer, Option, Redacted, Ref, Stream } from "effect";
+import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Redacted from "effect/Redacted";
+import * as Ref from "effect/Ref";
+import * as Stream from "effect/Stream";
 import { ServerSecretStore, SecretStorePersistError } from "../../auth/ServerSecretStore.ts";
 import { ServerConfig } from "../../config.ts";
 import { ClientActivityLeases } from "./clientLeases.ts";
@@ -321,6 +329,7 @@ export function fakeAccounts(
     denied?: boolean;
     values?: Readonly<Record<string, string>>;
     filledTab?: { accountId: AccountId; url: string };
+    realCodeDelay?: boolean;
   } = {},
 ) {
   const claimed = new Set<string>();
@@ -345,9 +354,14 @@ export function fakeAccounts(
       message: "Not available in the synthetic account store.",
     }),
   );
+  // The simulated browser answers immediately unless a timing test asks for the real pause.
+  const signInAttempts = {
+    ...SignInAttemptsStore.makeSignInAttempts(),
+    ...(options.realCodeDelay ? {} : { codePollDelay: () => Effect.void }),
+  };
   const service = AccountsService.of({
     verifyVault: Effect.succeed(false),
-    signInAttempts: Effect.succeed(SignInAttemptsStore.makeSignInAttempts()),
+    signInAttempts: Effect.succeed(signInAttempts),
     setHandoff: (entry) =>
       Effect.sync(() => {
         handoffs.set(entry.handoffId, entry);
@@ -385,7 +399,12 @@ export function fakeAccounts(
       Effect.sync(() => {
         cancelled.add(id);
       }),
-    insertHandoffCode: (id, choice) => Effect.sync(() => void chosen.set(id, choice)),
+    insertHandoffCode: (id, choice) =>
+      Effect.gen(function* () {
+        chosen.set(id, choice);
+        yield* SignInAttemptsStore.wakeCodeWait(signInAttempts, id);
+      }),
+    showHandoffCodes: () => Effect.succeed([]),
     // As the service does: a click claims its hand-off when it's made, so Scient's own claim loses.
     claimHandoffCode: (id) =>
       Effect.sync(() => {
@@ -400,6 +419,7 @@ export function fakeAccounts(
     signedOut: Effect.sync(() => [...signOuts]),
     signOutSequence: Effect.sync(() => signOuts.length),
     signOutsSince: (sequence) => Effect.sync(() => signOuts.slice(sequence)),
+    notSignedInSince: (_sequence, _profileId, sites) => Effect.succeed(sites),
     unlessSignedOutSince: (account, sequence, publish) =>
       signedOutOfSite(account, signOuts) || signedOutOfSite(account, signOuts.slice(sequence))
         ? Effect.succeed(false)
@@ -426,6 +446,12 @@ export function fakeAccounts(
           codeSenders.set(site, (codeSenders.get(site) ?? new Set<string>()).add(sender));
       }),
     updateTaskPin: () => Effect.void,
+    hasReturnNotice: (threadId, completed) =>
+      Effect.sync(
+        () =>
+          needs.has("connector-return:" + threadId) ||
+          (completed && [...needs.keys()].some((key) => key.startsWith("browser-task:"))),
+      ),
     clearNeedsYou: (needId) => Effect.sync(() => void needs.delete(needId)),
     chosenHandoffCode: (id) =>
       Effect.sync(() => {
@@ -485,6 +511,7 @@ export function fakeAccounts(
     moveVaultToKeychain: unsupported,
     setAgentAccess: () => unsupported,
     setRenewAutomatically: () => unsupported,
+    sort: () => unsupported,
     renewAutomatically: Effect.succeed(true),
     updateProfile: () => unsupported,
     removeProfile: () => unsupported,
@@ -543,6 +570,7 @@ export function fakeAccounts(
     disconnectOnePassword: unsupported,
     importPasswords: () => unsupported,
     fillValues: () => unsupported,
+    rememberHujiId: () => unsupported,
     reveal: () => unsupported,
     usePassword: () => unsupported,
     removePasswordVersion: () => unsupported,

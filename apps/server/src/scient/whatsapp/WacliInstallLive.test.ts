@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The install is exercised against a local HTTP server serving a real tar.gz fixture.
+// oxlint-disable effecttsgo/node-builtin-import -- The install is exercised against a local HTTP server serving a real tar.gz fixture.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";

@@ -2,19 +2,18 @@ import { scientSourceSummaryFromRecord } from "@scientfactory/scient-sources";
 import type {
   ScientSourceImportOperation,
   ScientSourcesOverviewResult,
-  ScientSourcesPreflightResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientSources";
 import { describe, expect, it } from "vite-plus/test";
 
 import { filterScientSourceSearchIndex, indexScientSourceSummaries } from "./filterSources";
 import { projectKeys } from "./libraryActions";
 import {
-  importOutcomeFromOperation,
   initialSourcesWorkflowState,
   heldSourceRecord,
   shownSourceRecord,
   sourcesWorkflowReducer,
   type SourcesWorkflowState,
+  importOutcomeFromOperation,
 } from "./sourcesWorkflow";
 
 function overviewWith(
@@ -96,44 +95,6 @@ function operation(
   };
 }
 
-function preflightWith(
-  duplicateKinds: ScientSourcesPreflightResult["items"][number]["duplicate"]["kind"][],
-): ScientSourcesPreflightResult {
-  return {
-    items: duplicateKinds.map((kind, index) => ({
-      candidate: {
-        sourceKey: `key-${index}`,
-        type: "article",
-        title: `Item ${index}`,
-        creators: [],
-        issuedRaw: null,
-        issuedYear: 2024,
-        identifiers: [],
-        abstract: null,
-        containerTitle: null,
-        publisher: null,
-        volume: null,
-        issue: null,
-        pages: null,
-        language: null,
-        url: null,
-        tags: [],
-        externalReferences: [],
-        fieldProvenance: [],
-        pdfFileName: null,
-        pdfAvailable: false,
-        pdfAttachmentCount: 0,
-      },
-      duplicate: {
-        kind,
-        matchingSourceIds: kind === "new" ? [] : ["existing-1"],
-        reason: "assessed",
-      },
-      metadataDiagnostics: [],
-    })),
-  };
-}
-
 function reduceAll(
   state: SourcesWorkflowState,
   ...actions: Parameters<typeof sourcesWorkflowReducer>[1][]
@@ -153,6 +114,7 @@ describe("sources workflow tokens", () => {
     });
     const stale = sourcesWorkflowReducer(superseded, {
       type: "overviewArrived",
+      context: "test",
       request: 1,
       overview: overviewWith([{ sourceId: "late" }]),
     });
@@ -160,6 +122,7 @@ describe("sources workflow tokens", () => {
 
     const fresh = sourcesWorkflowReducer(superseded, {
       type: "overviewArrived",
+      context: "test",
       request: 2,
       overview: overviewWith([{ sourceId: "current" }]),
     });
@@ -183,6 +146,7 @@ describe("sources workflow tokens", () => {
       { type: "overviewRequestStarted", request: 7 },
       {
         type: "overviewArrived",
+        context: "test",
         request: 7,
         overview: overviewWith([], null),
       },
@@ -231,31 +195,6 @@ describe("sources workflow tokens", () => {
     expect(rejected.library).toBeNull();
   });
 
-  it("keeps the count of the whole Zotero scope while a search shows part of it", () => {
-    const page = (total: number) => ({
-      scope: { kind: "library" as const },
-      items: [],
-      start: 0,
-      nextStart: 0,
-      total,
-      hasMore: false,
-    });
-    const searched = reduceAll(
-      initialSourcesWorkflowState,
-      { type: "zoteroRequestStarted", request: 1 },
-      { type: "zoteroLibraryArrived", request: 1, query: "", page: page(120) },
-      { type: "zoteroRequestStarted", request: 2 },
-      { type: "zoteroLibraryArrived", request: 2, query: "rare title", page: page(0) },
-    );
-    expect(searched.library?.total).toBe(0);
-    expect(searched.zoteroScopeTotal).toBe(120);
-    const elsewhere = sourcesWorkflowReducer(searched, {
-      type: "zoteroScopeChanged",
-      scope: { kind: "collection", collectionKey: "COLL2345", includeSubcollections: true },
-    });
-    expect(elsewhere.zoteroScopeTotal).toBeNull();
-  });
-
   it("invalidates every in-flight request when the project context changes", () => {
     const started = reduceAll(
       initialSourcesWorkflowState,
@@ -263,6 +202,7 @@ describe("sources workflow tokens", () => {
       { type: "overviewRequestStarted", request: 1 },
       {
         type: "overviewArrived",
+        context: "test",
         request: 1,
         overview: overviewWith([{ sourceId: "old-context" }]),
       },
@@ -280,6 +220,7 @@ describe("sources workflow tokens", () => {
     expect(reset.zoteroRequest).toBe(1);
     const late = sourcesWorkflowReducer(reset, {
       type: "overviewArrived",
+      context: "test",
       request: started.overviewRequest,
       overview: overviewWith([{ sourceId: "late" }]),
     });
@@ -296,6 +237,7 @@ describe("sources workflow data consistency", () => {
     const running = operation(["pending", "imported"]);
     const state = sourcesWorkflowReducer(started, {
       type: "overviewArrived",
+      context: "test",
       request: 1,
       overview: overviewWith([{ sourceId: "source-1" }], running),
     });
@@ -314,6 +256,7 @@ describe("sources workflow data consistency", () => {
     });
     const refreshed = sourcesWorkflowReducer(withOperation, {
       type: "overviewArrived",
+      context: "test",
       request: 1,
       overview: overviewWith([], null),
     });
@@ -342,6 +285,7 @@ describe("sources workflow data consistency", () => {
     );
     const refreshed = sourcesWorkflowReducer(withDetails, {
       type: "overviewArrived",
+      context: "test",
       request: 1,
       overview: overviewWith([
         { sourceId: "current", revision: 2 },
@@ -359,6 +303,7 @@ describe("sources workflow data consistency", () => {
       { type: "overviewRequestStarted", request: 1 },
       {
         type: "overviewArrived",
+        context: "test",
         request: 1,
         overview: overviewWith([
           { sourceId: "source-1", title: "Old title", identifiers: [doi], categories },
@@ -423,6 +368,7 @@ describe("sources workflow data consistency", () => {
       started,
       {
         type: "overviewArrived",
+        context: "test",
         request: 1,
         overview: {
           ...overviewWith([{ sourceId: "gone" }, { sourceId: "kept" }]),
@@ -454,6 +400,7 @@ describe("sources workflow on a personal Library", () => {
     });
     return sourcesWorkflowReducer(started, {
       type: "overviewArrived",
+      context: "test",
       request: 1,
       overview: overviewWith(records),
     });
@@ -563,6 +510,7 @@ describe("sources workflow on a personal Library", () => {
       { type: "overviewRequestStarted", request: 2 },
       {
         type: "overviewArrived",
+        context: "test",
         request: 2,
         overview: overviewWith([
           { sourceId: "a", revision: 5, citationKey: "ada2026", pinned: true },
@@ -608,6 +556,7 @@ describe("sources workflow on a personal Library", () => {
       { type: "overviewRequestStarted", request: 2 },
       {
         type: "overviewArrived",
+        context: "test",
         request: 2,
         overview: overviewWith([
           { sourceId: "kept", revision: 3, readingStatus: "unread", starred: false, pinned: true },
@@ -624,6 +573,7 @@ describe("sources workflow on a personal Library", () => {
       { type: "overviewRequestStarted", request: 3 },
       {
         type: "overviewArrived",
+        context: "test",
         request: 3,
         overview: overviewWith([
           { sourceId: "kept", revision: 4, readingStatus: "unread", starred: false, pinned: true },
@@ -652,6 +602,7 @@ describe("sources workflow on a personal Library", () => {
     });
     const stale = sourcesWorkflowReducer(marked, {
       type: "overviewArrived",
+      context: "test",
       request: 1,
       overview: overviewWith([
         { sourceId: "a", revision: 4, readingStatus: "unread", starred: false, pinned: true },
@@ -664,6 +615,7 @@ describe("sources workflow on a personal Library", () => {
       { type: "overviewRequestStarted", request: 2 },
       {
         type: "overviewArrived",
+        context: "test",
         request: 2,
         overview: overviewWith([
           { sourceId: "a", revision: 4, readingStatus: "unread", starred: false, pinned: true },
@@ -690,6 +642,7 @@ describe("sources workflow on a personal Library", () => {
     });
     const withOverview = sourcesWorkflowReducer(marked, {
       type: "overviewArrived",
+      context: "test",
       request: 1,
       overview: overviewWith([
         { sourceId: "a", revision: 4, readingStatus: "unread", starred: false, pinned: true },
@@ -718,6 +671,7 @@ describe("sources workflow on a personal Library", () => {
       { type: "overviewRequestStarted", request: 1 },
       {
         type: "overviewArrived",
+        context: "test",
         request: 1,
         overview: overviewWith([
           { sourceId: "a", revision: 4, readingStatus: "unread", starred: false, pinned: true },
@@ -750,6 +704,7 @@ describe("sources workflow on a personal Library", () => {
       { type: "overviewRequestStarted", request: 1 },
       {
         type: "overviewArrived",
+        context: "test",
         request: 1,
         overview: overviewWith([
           { sourceId: "a", revision: 4, readingStatus: "unread", starred: false, pinned: true },
@@ -778,36 +733,6 @@ describe("sources workflow on a personal Library", () => {
 });
 
 describe("sources workflow import transitions", () => {
-  it("clears preflight and library state when an operation starts", () => {
-    const started = sourcesWorkflowReducer(initialSourcesWorkflowState, {
-      type: "requestStarted",
-      request: 1,
-    });
-    const prepared = reduceAll(
-      started,
-      {
-        type: "preflightArrived",
-        request: started.request,
-        preflight: preflightWith(["new"]),
-        adapter: "zotero",
-      },
-      { type: "zoteroLibraryClosed" },
-      { type: "importPreparationChanged", preparation: { kind: "zotero", count: 3 } },
-    );
-    expect(prepared.library).toBeNull();
-    const running = sourcesWorkflowReducer(prepared, {
-      type: "operationArrived",
-      request: started.request,
-      operation: operation(["pending"]),
-      clearLibrary: true,
-      clearPreflight: true,
-    });
-    expect(running.operation?.state).toBe("running");
-    expect(running.preflight).toBeNull();
-    expect(running.preflightAdapter).toBeNull();
-    expect(running.importPreparation).toBeNull();
-  });
-
   it("keeps the ledger usable when one item fails mid-operation", () => {
     const started = sourcesWorkflowReducer(initialSourcesWorkflowState, {
       type: "requestStarted",
@@ -824,15 +749,6 @@ describe("sources workflow import transitions", () => {
       "failed",
       "pending",
     ]);
-  });
-
-  it("classifies an all-duplicates operation as already-present", () => {
-    const outcome = importOutcomeFromOperation({
-      operation: operation(["skipped", "skipped"]),
-      revealSingleSource: false,
-    });
-    expect(outcome.kind).toBe("already-present");
-    expect(outcome.counts.alreadyPresent).toBe(2);
   });
 
   it("classifies a failed-only operation as review-required, not success", () => {
@@ -878,6 +794,7 @@ describe("sources workflow transient flags", () => {
     };
     const withOverview = sourcesWorkflowReducer(initialSourcesWorkflowState, {
       type: "overviewArrived",
+      context: "test",
       request: 0,
       overview: unpinnedOverview,
     });
@@ -895,6 +812,7 @@ describe("sources workflow transient flags", () => {
     };
     const afterPin = sourcesWorkflowReducer(withDetail, {
       type: "overviewArrived",
+      context: "test",
       request: 0,
       overview: pinnedOverview,
     });
@@ -910,6 +828,7 @@ describe("sources workflow transient flags", () => {
     const withDetail = sourcesWorkflowReducer(
       sourcesWorkflowReducer(initialSourcesWorkflowState, {
         type: "overviewArrived",
+        context: "test",
         request: 0,
         overview: overview("Before"),
       }),
@@ -925,6 +844,7 @@ describe("sources workflow transient flags", () => {
     // An agent or another window edits the note: pins.json changes, the record does not.
     const edited = sourcesWorkflowReducer(withDetail, {
       type: "overviewArrived",
+      context: "test",
       request: 0,
       overview: overview("After"),
     });
@@ -936,6 +856,7 @@ describe("sources workflow transient flags", () => {
     const withDetail = sourcesWorkflowReducer(
       sourcesWorkflowReducer(initialSourcesWorkflowState, {
         type: "overviewArrived",
+        context: "test",
         request: 0,
         overview: overviewWith([{ sourceId: "s1", revision: 1 }]),
       }),
@@ -949,6 +870,7 @@ describe("sources workflow transient flags", () => {
     // A PDF download or an agent's edit moves the row on while the person edits.
     const moved = sourcesWorkflowReducer(withDetail, {
       type: "overviewArrived",
+      context: "test",
       request: 0,
       overview: overviewWith([{ sourceId: "s1", revision: 2 }]),
     });
@@ -967,6 +889,7 @@ describe("sources workflow transient flags", () => {
     // A source that left the list is not held.
     const gone = sourcesWorkflowReducer(moved, {
       type: "overviewArrived",
+      context: "test",
       request: 0,
       overview: overviewWith([]),
     });

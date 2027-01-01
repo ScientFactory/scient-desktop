@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off -- A real browser against a local page, timed as a person waits.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers -- A real browser against a local page, timed as a person waits.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeHttp from "node:http";

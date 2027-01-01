@@ -7,6 +7,32 @@ description: "Make me a Word document, edit this .docx, add tracked changes or c
 
 Deliver a Word file that preserves the source features the task depends on. Verify the saved content and layout affected by the task.
 
+## Existing project documents
+
+When the user means the open document or selected text, call `scient_word_context` without a path. Check visibility, path and version. Wait for pending typing to settle.
+
+For a direct replacement of selected text, prefer just two fields in `scient_word_edit`. Copy the visible editor's `selection.handle` string into `selection` and put the replacement string in `new`. Omit the path. No separate read is needed. Check the path, changed paragraph and saved status in the edit receipt. A `saved` flag from context describes the document when you checked it. It cannot confirm a later edit.
+
+If the handle is missing or expired, check `scient_word_context` without a path. Check for two visible editors, even on the same file. Compare the path, version and both endpoints with the original quote or selection before retrying. Identical text can occur twice. If the range moved, spans paragraphs or remains ambiguous, ask the user to reselect. If a bookmark, link, comment or content control prevents the edit, explain why and ask for a narrower selection. Never fall back to search, count duplicates or rewrite the paragraph.
+
+The handle supports direct replacements only. To suggest a change, format or comment on selected text, read the live paragraph and verify the version and exact selected range. Use the ordinary edit form only if the selected text is unique in that paragraph. Use `suggest: true` for a suggested replacement, or a `format` or `comment` operation as requested. Never make a direct change when the user asked for a suggestion. If the text repeats, ask for a unique selection. For broader requests use ordinary edits even when text is selected.
+
+For a trusted project DOCX, prefer `scient_word_read` when available. It includes edits that may be missing on disk. Use `query` with a distinctive phrase or an array of phrases to find any of them in one read. A string is always literal. For long passages, `compact: true` gives literal `[id, text]` rows with an optional third item for context, comments, revisions and read-only status. Check the actual wording and location of each match. Check for missing targets and truncated results before editing.
+
+Use the returned paragraph IDs with `scient_word_edit`. For one exact replacement, pass `path`, `paragraph`, `old`, `new` and optionally a one-based `occurrence`. Keep spaces in the matched text. For multiple changes, send one `edits` array instead. The batch succeeds or fails together.
+
+When an edit depends on other paragraphs, include their previously read IDs in the top-level `dependsOn` array. For example, guard a new claim in the abstract with the Results paragraph it came from. Each ID refers to its last read when the edit is submitted. Recheck the claim after rereading a changed source.
+
+For the same correction in several paragraphs, use `replaceAcross` with `paragraphs` set to their IDs and one exact `old` and `new` pair. Each ID counts toward the 100-edit limit. Use separate replacements if the wording or occurrence differs. Suggest changes when requested. Decide a pending revision only on explicit instruction.
+
+Verify the returned `changed` paragraphs and `saved` status. If saving failed, edits were superseded, or you need more context, reread the affected paragraphs together with `ids` or use `around` for nearby text. Report any unresolved save problem. If the paragraph changed, read again before retrying. If a reply was lost, repeat the identical request. Keep the edit ID for `scient_word_undo`. For long drafts, read the outline, tables, comments or changes first. Read around the target ID to confirm the wording. Check the section and one-based cell coordinates before changing a repeated value. Reread IDs after inserting blocks.
+
+Use `scient_word_view` on request and once per batch when appearance matters. Pass the current version and `around` a changed paragraph or request up to four pages by number. Inspect the pixels for wrapping, table overflow, misplaced headings, direction and punctuation. Check adjacent pages when content moves. Follow the edit's `inspect` hint as a starting point and cover other affected areas. Skip images for ordinary typo fixes and comments unless requested. For page counts and font warnings alone use `layoutOnly`. Report missing images, font substitutions or unavailable checks. A Scient render verifies only Scient's layout. For requested Word compatibility, also reopen the saved copy in Microsoft Word.
+
+## File workflow
+
+Use this for creation, attachments, visual checks and operations outside the live tools. Never overwrite an open draft with a script. If the file could be stale, confirm the current draft has been saved before working on a separate copy. Report any unverified differences.
+
 Call `scient_document_runtime` in this thread. When it returns `ready`, set the shell variables below to the returned paths. Run the commands from the workspace, with local input and output paths. An unavailable runtime leaves the corresponding checks unverified.
 
 ```sh

@@ -1,9 +1,10 @@
+import type { ProviderVersionAdvisory } from "@t3tools/client-runtime/provider-update";
 import {
   DEFAULT_PROVIDER_STARTING_MESSAGE,
-  type EnvironmentId,
   type ProviderManagedRuntimeAction,
-  type ServerProvider,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerLifecycle";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { msg, useMessages, type Msg } from "gt-react";
 
 import {
@@ -21,19 +22,11 @@ import type { MessageResolver } from "~/i18n/messages";
 import { hasExternalProviderUpdate } from "./providerLifecycleActions";
 import { useProviderSignInStartingHere } from "./providerSignInStarting";
 
-export interface ProviderSettingsVersionAdvisory {
-  readonly title: string;
-  readonly detail: string;
-  readonly updateCommand: string | null;
-  readonly emphasis: "normal" | "strong";
-  readonly targetVersion: string | null;
-}
-
 /** Managed copies keep compatibility guidance, with their lifecycle owner supplying updates. */
 export function managedVersionAdvisory(
-  advisory: ProviderSettingsVersionAdvisory | null,
+  advisory: ProviderVersionAdvisory | null,
   usesScientManagedRuntime: boolean,
-): ProviderSettingsVersionAdvisory | null {
+): ProviderVersionAdvisory | null {
   return usesScientManagedRuntime
     ? advisory
       ? { ...advisory, updateCommand: null, targetVersion: null }
@@ -224,7 +217,11 @@ export function providerSettingsLifecyclePresentation(
     };
   }
 
-  if (provider.connection?.runtime?.actions.includes("update")) {
+  if (
+    provider.connection?.runtime?.actions.includes("update") &&
+    !options.startingHere &&
+    !isActiveProviderConnectionOperation(provider.connection.operation)
+  ) {
     return {
       kind: "attention",
       statusLabel: r(msg({ context: "provider status" })`Update available`),

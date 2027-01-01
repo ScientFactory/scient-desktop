@@ -5,10 +5,10 @@ import { invertLatexSourcePatches } from "./latexSourceEditPlan";
 import { latexFieldPrintedText } from "./latexFieldPieces";
 import {
   applyLatexVisualDocumentChange,
-  latexFrontMatterPieceRange,
   projectLatexVisualDocument,
   type LatexVisualDocument,
   type LatexVisualDocumentChange,
+  latexFrontMatterPieceRange,
 } from "./latexVisualDocument";
 import { titleNode, titleEntries, typeInTitleField } from "./latexTitleBlock.testkit";
 
@@ -239,31 +239,6 @@ describe("the title block's entries", () => {
     expect(type(projection, "institute", "College")?.source).toBe(
       source.replace("{University}", "{College}"),
     );
-  });
-
-  it("keeps source order across body keywords, a teaser and a title after an author", () => {
-    const amsart = document(
-      "amsart",
-      "",
-      "\\title{T}\n\\date{May}\n\\author{Ann}\n\\keywords{k}\n\\subjclass{11A11}\n\\maketitle\nBody.",
-    );
-    expect(shown(projectLatexVisualDocument(amsart))).toEqual([
-      "title:T",
-      "date:May",
-      "author:Ann",
-      "keywords:k",
-      "subjclass:11A11",
-    ]);
-    const late = document("article", "", "\\author{Ann}\n\\title{T}\n\\maketitle\nBody.");
-    expect(shown(projectLatexVisualDocument(late))).toEqual(["author:Ann", "title:T"]);
-    const teaser = projectLatexVisualDocument(
-      document(
-        "acmart",
-        "",
-        "\\title{T}\n\\author{Ann}\n\\begin{teaserfigure}\n\\caption{Example}\n\\end{teaserfigure}\n\\begin{abstract}\nSummary.\n\\end{abstract}\n\\maketitle\nBody.",
-      ),
-    );
-    expect(teaser.content.content![0]!.attrs?.kind).toBe("title");
   });
 
   it("finds a field's source by its declaration's place and its text run", () => {

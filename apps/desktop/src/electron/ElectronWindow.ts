@@ -1,10 +1,11 @@
-// @effect-diagnostics nodeBuiltinImport:off -- This desktop-only service resolves its bundled helper beside the Electron entrypoint.
+// oxlint-disable effecttsgo/node-builtin-import -- This desktop-only service resolves its bundled helper beside the Electron entrypoint.
 
 import * as NodePath from "node:path";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import type * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
@@ -13,8 +14,14 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 
 import * as Electron from "electron";
+// SCIENT-FORK: Hidden account windows must never be selected as the main window.
+import { auxiliaryWindows } from "./auxiliaryWindows.ts";
 // SCIENT-FORK: update snapshots can be recovered independently by each window.
-import { UPDATE_NOTICE, UPDATE_STATE_CHANNEL } from "../ipc/channels.ts";
+import {
+  UPDATE_FOREGROUND_RETURN_CHANNEL,
+  UPDATE_NOTICE,
+  UPDATE_STATE_CHANNEL,
+} from "../ipc/channels.ts";
 
 import {
   activateWindowsForeground,
@@ -65,6 +72,9 @@ const ElectronWindowCreateOptions = Schema.Struct({
     webviewTag: Schema.NullOr(Schema.Boolean),
   }),
 });
+
+// Normally milliseconds. A hung page never answers, and quitting must not wait for it.
+const MAIN_WINDOW_CLOSE_TIMEOUT = Duration.seconds(1);
 
 const ElectronWindowOperation = Schema.Literals([
   "list-windows",
@@ -131,6 +141,7 @@ export class ElectronWindow extends Context.Service<
     readonly prepareReveal: (window: Electron.BrowserWindow) => Effect.Effect<boolean>;
     readonly reveal: (window: Electron.BrowserWindow) => Effect.Effect<void>;
     readonly sendAll: (channel: string, ...args: readonly unknown[]) => Effect.Effect<void>;
+    /** Closes the main window first, so its page can save what it still holds. */
     readonly destroyAll: Effect.Effect<void>;
     readonly syncAllAppearance: <E, R>(
       sync: (
@@ -157,7 +168,6 @@ export const make = Effect.gen(function* () {
   // SCIENT-FORK:START — app windows in most-recently-focused order; the head is main.
   const appWindowsRef = yield* Ref.make<ReadonlyArray<Electron.BrowserWindow>>([]);
   // SCIENT-FORK:END
-  const auxiliaryWindows = new WeakSet<Electron.BrowserWindow>();
   const titleBarOverlayWindows = new WeakSet<Electron.BrowserWindow>();
 
   const listWindows = Effect.try({
@@ -196,6 +206,25 @@ export const make = Effect.gen(function* () {
 
   const liveMain = Effect.map(liveAppWindows, (windows) => Option.fromNullishOr(windows[0]));
   // SCIENT-FORK:END
+  // `destroy()` skips `beforeunload`, where the page saves pending drafts.
+  const closeMain = Effect.gen(function* () {
+    // SCIENT-FORK:START — each app window has a separate composer to flush.
+    const windows = yield* liveAppWindows;
+    if (windows.length === 0) return;
+    yield* (
+      Effect.callback<void>((resume) => {
+        let remaining = windows.length;
+        for (const window of windows) {
+          window.once("closed", () => {
+            if (--remaining === 0) resume(Effect.void);
+          });
+          window.close();
+        }
+      })
+        // SCIENT-FORK:END
+        .pipe(Effect.timeoutOption(MAIN_WINDOW_CLOSE_TIMEOUT))
+    );
+  });
 
   const currentMainOrFirst = Effect.gen(function* () {
     const main = yield* liveMain;
@@ -365,7 +394,10 @@ export const make = Effect.gen(function* () {
       /* Window broadcasts run for streamed updates; avoid a span per broadcast. */
       Effect.fnUntraced(function* (channel, ...args) {
         // SCIENT-FORK:START — a closing window must not deprive later windows of an update.
-        const update = channel === UPDATE_STATE_CHANNEL || channel === UPDATE_NOTICE;
+        const update =
+          channel === UPDATE_STATE_CHANNEL ||
+          channel === UPDATE_NOTICE ||
+          channel === UPDATE_FOREGROUND_RETURN_CHANNEL;
         let noticeFailure: ElectronWindowOperationError | undefined;
         for (const window of yield* listWindows) {
           if (!update && (yield* isWindowDestroyed(window))) continue;
@@ -403,7 +435,10 @@ export const make = Effect.gen(function* () {
         // SCIENT-FORK:END
       }),
     destroyAll: Effect.gen(function* () {
-      let firstFailure: Cause.Cause<never> | undefined;
+      const closed = yield* Effect.exit(closeMain);
+      let firstFailure: Cause.Cause<never> | undefined = Exit.isFailure(closed)
+        ? closed.cause
+        : undefined;
       for (const window of yield* listWindows) {
         const exit = yield* Effect.exit(
           Effect.try({

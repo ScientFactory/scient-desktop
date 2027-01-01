@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - read synchronously by the preflight subprocess and at startup.
+// oxlint-disable effecttsgo/node-builtin-import -- read synchronously by the preflight subprocess and at startup.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
@@ -74,4 +74,23 @@ export function databaseMigrationHead(databasePath: string): number | undefined 
   return recorded === null || "message" in recorded
     ? undefined
     : Math.max(BUILD_MIGRATION_HEAD, ...recorded.map(({ id }) => id));
+}
+
+/** Bytes in pages SQLite uses, without the freelist. Undefined when the database cannot be read. */
+export function databaseLiveBytes(databasePath: string): number | undefined {
+  try {
+    const db = new NodeSqlite.DatabaseSync(databasePath, { readOnly: true });
+    try {
+      const row = db
+        .prepare(
+          "SELECT (page_count - freelist_count) * page_size AS bytes FROM pragma_page_count, pragma_freelist_count, pragma_page_size",
+        )
+        .get();
+      return row === undefined ? undefined : Number(row.bytes);
+    } finally {
+      db.close();
+    }
+  } catch {
+    return undefined;
+  }
 }

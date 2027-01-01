@@ -1,12 +1,14 @@
-import { SettingsGroup } from "./SettingsGroup";
+import { scopedSettingsAreMixed } from "@t3tools/client-runtime/scoped-settings";
+import { SETTINGS_ROW_DIVIDERS, SettingsGroup } from "./SettingsGroup";
 import { textDirection } from "../../textDirection";
-import { AuthSettingsWriteScope } from "@t3tools/contracts";
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import { usePrimaryEnvironmentId, usePrimaryEnvironment } from "../../state/environments";
 import { useEnvironmentScope, useEnvironmentsWithScope } from "../../state/session";
 import { useServerConfigs } from "../../state/entities";
 import { InfoIcon, Undo2Icon } from "lucide-react";
-import { isManagedSettingPath, type ServerSettings } from "@t3tools/contracts";
-import { useGT } from "gt-react";
+import { T, useGT } from "gt-react";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import {
   createContext,
@@ -23,6 +25,7 @@ import {
 import { cn } from "../../lib/utils";
 import { WorkspacePageContainer, type WorkspacePageWidth } from "../WorkspacePageContainer";
 import { Button } from "../ui/button";
+import { Spinner } from "../ui/spinner";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { useOptionalSettingsScope } from "./SettingsScopeContext";
@@ -33,7 +36,6 @@ import {
   overrideChangesField,
   type ProjectOverrideEntry,
   type ScopedSettingsTarget,
-  scopedSettingsAreMixed,
   scopedSettingsSource,
   type SettingField,
 } from "./scopedSettings";
@@ -280,7 +282,7 @@ export function SettingsSection({
             <div className="flex min-h-7 min-w-7 items-center justify-end">{headerAction}</div>
           ) : null}
           {description ? (
-            <p className="w-full text-xs text-muted-foreground">{description}</p>
+            <p className="w-full text-xs text-muted-foreground empty:hidden">{description}</p>
           ) : null}
         </div>
       )}
@@ -306,7 +308,9 @@ export function SettingsUnavailableGroup({
         <InfoIcon className="mt-0.5 size-3.5 shrink-0 text-warning" />
         <p>{message}</p>
       </div>
-      <div className="[&_h3]:opacity-64 [&_p]:opacity-64">{children}</div>
+      <div className={cn(SETTINGS_ROW_DIVIDERS, "[&_h3]:opacity-64 [&_p]:opacity-64")}>
+        {children}
+      </div>
     </div>
   );
 }
@@ -347,6 +351,9 @@ export function SettingsRow({
   onResetOverride,
   control,
   alignControl = "center",
+  // SCIENT-FORK:START — let short controls stay beside their label while both fit.
+  compactControl = false,
+  // SCIENT-FORK:END
   serverScoped = false,
   devicePreference = false,
   settingKeys = EMPTY_SETTING_KEYS,
@@ -366,6 +373,10 @@ export function SettingsRow({
   onResetOverride?: () => void;
   control?: ReactNode;
   alignControl?: "center" | "start";
+  // SCIENT-FORK:START — let short controls stay beside their label while both fit.
+  /** Short controls can sit beside the label until the two no longer fit. */
+  compactControl?: boolean;
+  // SCIENT-FORK:END
   serverScoped?: boolean;
   /** Saved on this device, so a project cannot override it and the row is read-only there. */
   devicePreference?: boolean;
@@ -461,7 +472,9 @@ export function SettingsRow({
       <SettingsInertControl
         reason={inertReason}
         labelledBy={titleId}
-        className="w-full @min-[32rem]/settings-row:w-auto"
+        // SCIENT-FORK:START — keep compact locked controls sized to content so they stay inline.
+        className={cn(compactControl ? "max-w-full" : "w-full", "@min-[32rem]/settings-row:w-auto")}
+        // SCIENT-FORK:END
       >
         {control}
       </SettingsInertControl>
@@ -505,6 +518,8 @@ export function SettingsRow({
         environments={context.connectedEnvironments}
         keys={settingKeys}
         field={settingField}
+        // Actions save together with their shortcuts, on their own page.
+        canApplyToAll={writable && !settingKeys.includes("defaultProjectScripts")}
         overridingProjects={overridingProjects}
         {...(canWriteSettings
           ? {
@@ -530,13 +545,27 @@ export function SettingsRow({
     >
       <div
         className={cn(
-          "flex flex-col gap-3 @min-[32rem]/settings-row:grid @min-[32rem]/settings-row:grid-cols-[minmax(0,1fr)_auto] @min-[32rem]/settings-row:gap-8",
+          // SCIENT-FORK:START — let short controls stay beside their label while both fit.
+          compactControl
+            ? alignControl === "start"
+              ? "flex flex-wrap items-start"
+              : "flex flex-wrap items-center"
+            : "flex flex-col",
+          // SCIENT-FORK:END
+          "gap-3 @min-[32rem]/settings-row:grid @min-[32rem]/settings-row:grid-cols-[minmax(0,1fr)_auto] @min-[32rem]/settings-row:gap-8",
           alignControl === "start"
             ? "@min-[32rem]/settings-row:items-start"
             : "@min-[32rem]/settings-row:items-center",
         )}
       >
-        <div className="min-w-0 flex-1 space-y-1">
+        <div
+          className={cn(
+            "min-w-0 space-y-1",
+            // SCIENT-FORK:START — flex-auto lets the label claim its width before wrapping a compact control.
+            compactControl ? "flex-auto" : "flex-1",
+            // SCIENT-FORK:END
+          )}
+        >
           <div className="flex min-h-5 items-center gap-1.5">
             <h3
               id={titleId}
@@ -578,7 +607,14 @@ export function SettingsRow({
           ) : null}
         </div>
         {renderedControl ? (
-          <div className="flex w-full min-w-0 shrink-0 items-center gap-2 @min-[32rem]/settings-row:w-auto @min-[32rem]/settings-row:justify-end @min-[32rem]/settings-row:[&_[data-slot=select-trigger]]:min-w-40">
+          <div
+            className={cn(
+              "flex min-w-0 shrink-0 items-center gap-2 @min-[32rem]/settings-row:w-auto @min-[32rem]/settings-row:justify-end @min-[32rem]/settings-row:[&_[data-slot=select-trigger]]:min-w-40",
+              // SCIENT-FORK:START — size compact controls to content when inline or wrapped.
+              compactControl ? "max-w-full" : "w-full",
+              // SCIENT-FORK:END
+            )}
+          >
             {renderedControl}
           </div>
         ) : null}
@@ -642,7 +678,7 @@ export function useSettingsControlLock({
     context !== null && (context.scope.kind === "project" || context.scope.kind === "checkout");
   const scopedKeys = settingKeys.filter(isProjectScopedSettingKey);
   const environmentWide = isProjectScope && serverScoped && scopedKeys.length === 0;
-  const deviceReadOnly = isProjectScope && devicePreference;
+  const deviceReadOnly = isProjectScope && devicePreference && !context.deviceOnly;
   const unavailable =
     serverScoped &&
     (!canWriteSettings ||
@@ -666,12 +702,14 @@ export function useSettingsControlLock({
       ? gt`Managed by ${{ organization: managedBy }}.`
       : unavailable
         ? !(context ? context.connectedEnvironments.length > 0 : primarySettingsAvailable)
-          ? context && (context.environments.length > 0 || primarySettingsAvailable)
-            ? gt`Reconnect the selected environment to change this setting.`
-            : PRIMARY_SETTINGS_UNAVAILABLE_MESSAGE
+          ? context?.configPending
+            ? gt`Loading…`
+            : context && (context.environments.length > 0 || primarySettingsAvailable)
+              ? gt`Reconnect the selected environment to change this setting.`
+              : PRIMARY_SETTINGS_UNAVAILABLE_MESSAGE
           : lackingPermissionMessage()
         : environmentWide
-          ? gt`Environment-wide setting. Select an environment to change it.`
+          ? gt`Environment-wide setting. Select All projects to change it.`
           : deviceReadOnly
             ? gt`Saved on this device. Select All projects to change it.`
             : undefined);
@@ -767,12 +805,25 @@ export function SettingResetButton({
   );
 }
 
+/** Shown while the selected environment is connecting or its server config is still arriving. */
+export function SettingsLoadingNotice() {
+  return (
+    <p role="status" className="inline-flex items-center gap-2 text-sm text-muted-foreground">
+      <Spinner size="sm" tone="muted" aria-hidden />
+      <T>Loading…</T>
+    </p>
+  );
+}
+
 export function SettingsPageContainer({
+  banner,
   children,
   className,
   width = "readable",
   searchTargetFallbacks,
 }: {
+  /** Goes above the scope sentence. */
+  banner?: ReactNode;
   children: ReactNode;
   className?: string;
   width?: WorkspacePageWidth;
@@ -809,6 +860,7 @@ export function SettingsPageContainer({
         data-settings-page-scroll
       >
         <WorkspacePageContainer width={width} className={cn("gap-8", className)}>
+          {banner}
           <SettingsScopeSentence />
           {children}
         </WorkspacePageContainer>

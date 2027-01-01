@@ -6,37 +6,44 @@ import {
   ACCOUNTS_PROTOCOL_9,
   ACCOUNTS_PROTOCOL_10,
   ACCOUNTS_PROTOCOL_1,
+  ACCOUNTS_PROTOCOL_14,
   ACCOUNTS_PROTOCOL_2,
-  AuthOrchestrationReadScope,
-  DEFAULT_BROWSER_PROFILE_ID,
   GOOGLE_SITE,
   AccountId,
-  PROVIDER_DISPLAY_NAMES,
-  resolveBrowserProfiles,
   type AccountCodeSources,
+  type AccountCodeSourcesResult,
+  type CodeSourceAvailability,
   type AccountConnectedCodeSource,
   type AccountPlainKey,
   type AccountSummary,
   type AccountsSnapshot,
-  type ConnectorId,
-  type ConnectorSummary,
-  type EnvironmentId,
-  type ProviderInstanceId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import { AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import {
+  DEFAULT_BROWSER_PROFILE_ID,
+  resolveBrowserProfiles,
+} from "@t3tools/contracts/browserProfile";
+import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
+import type { ConnectorId, ConnectorSummary } from "@t3tools/contracts/scient/extensions";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { Link, useNavigate } from "@tanstack/react-router";
 import {
   CheckIcon,
   ChevronRightIcon,
   EllipsisIcon,
+  ContactRoundIcon,
+  WorkflowIcon,
   GraduationCapIcon,
   SmartphoneIcon,
   KeyRoundIcon,
+  LayoutGridIcon,
   LinkIcon,
   MessageSquareIcon,
   PlusIcon,
   SearchIcon,
 } from "lucide-react";
-import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 
 import {
   SettingsPageContainer,
@@ -80,7 +87,8 @@ import { sameHostEnvironmentIdsAtom } from "~/scient/sameHost";
 import { useEnvironmentQuery } from "~/state/query";
 import { providersIgnoringCheckedAtAtom, serverEnvironment } from "~/state/server";
 import { useEnvironmentScope, usePreparedConnection } from "~/state/session";
-import { formatRelativeTimeLabel, formatShortTimestamp } from "~/timestampFormat";
+import { formatShortTimestamp } from "~/timestampFormat";
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { orderSavedLogins, possibleDuplicates, savedLogins, type SavedLogin } from "./savedLogins";
 import { HujiSetup } from "./HujiSetup";
 import { VerificationCode } from "./VerificationCode";
@@ -103,6 +111,8 @@ import { ProviderSignInButton } from "../providerConnection/ProviderSignInButton
 import { keyUseLabel } from "./keyUses";
 import { AccessChip, ControlsMenu, ScopeSubmenu } from "./AccountControls";
 import { SavedLoginDetails } from "./SavedLoginDetails";
+import { matchingServices, serviceViews, signedInConnectors } from "./accountServicesView";
+import { ServicesDialog } from "./ServicesDialog";
 import { AccountDialog } from "./AccountDialog";
 import { AccountLogo, SiteFavicon } from "./AccountLogo";
 import { accountsState } from "./accountsState";
@@ -159,7 +169,7 @@ import {
 import { copySignInIntoMain } from "./mainFill";
 import { CHROME_WINDOW_ACTION, useChromeSignIn } from "./ChromeSignIn";
 import { RemoteComputers } from "./RemoteComputers";
-import { clickableAccountRow } from "./clickableAccountRow";
+import { clickableAccountRow, INLINE_ROW } from "./clickableAccountRow";
 import { OnePasswordDialog, PasswordFileInput, PasswordStores } from "./PasswordStores";
 import { useAccountBrowser } from "./useAccountBrowser";
 import { wantPasswordFix } from "./newPasswords";
@@ -198,6 +208,7 @@ function AccountRow({
   aside,
   menu,
   detail,
+  icon,
   onRemove,
   uses,
   login,
@@ -205,6 +216,8 @@ function AccountRow({
   expanded,
 }: {
   account: AccountSummary;
+  /** In place of the site's logo, where the rows around it already show it. */
+  icon?: ReactNode;
   /** A row click opens this instead of the editor, such as details in place. */
   onOpen?: () => void;
   /** With `onOpen`: whether what it opens is showing. */
@@ -254,19 +267,25 @@ function AccountRow({
   const nowMs = useNowPast(university ? holdEnds(snapshot) : []);
   const continuing = university ? universityHandoff(account.accountId, snapshot) : inProgress;
   const working = university && inProgress && !continuing;
+  // Scient signs it in when something needs it: signing in now is only in the row's menu.
+  const ready =
+    snapshot !== undefined &&
+    snapshot !== null &&
+    university !== undefined &&
+    readyToSignIn(account, snapshot, nowMs);
   const statusLabel = working
     ? messages(UNIVERSITY_STATUS_LABELS["signing-in"])
     : accountStatusLabel(
         account,
-        (iso) => formatRelativeTimeLabel(iso, undefined, messages),
+        (iso) => formatRelativeTimeLabel(iso, messages),
         messages,
         interrupted,
-        snapshot ? readyToSignIn(account, snapshot, nowMs) : false,
+        ready,
       );
   const showSignedIn = university && !working && account.signIn?.state === "signed-in";
   const lastSeen =
     university && account.signIn?.state === "signed-in"
-      ? formatRelativeTimeLabel(account.signIn.at, undefined, messages)
+      ? formatRelativeTimeLabel(account.signIn.at, messages)
       : undefined;
   const signInAsPerson = useSignIn(environmentId);
   const signIn = (accountId: AccountId) => {
@@ -329,13 +348,16 @@ function AccountRow({
   return (
     <SettingsRow
       {...clickableAccountRow(onOpen ?? onEdit)}
+      {...(icon ? { className: INLINE_ROW } : {})}
       {...(onOpen ? { "aria-expanded": expanded ?? false } : {})}
       aria-label={
         onOpen ? gt`Details for ${{ name: account.name }}` : gt`Edit ${{ name: account.name }}`
       }
       title={
         <span className="flex min-w-0 items-center gap-3">
-          {iconUrl ? (
+          {icon ? (
+            icon
+          ) : iconUrl ? (
             <AccountLogo src={iconUrl} className="size-10 self-center rounded-[25%]" />
           ) : university ? (
             <UniversityIcon site={site ?? ""} className="size-10" />
@@ -444,7 +466,7 @@ function AccountRow({
       }
       control={
         <div className="flex flex-wrap items-center gap-x-1 gap-y-2">
-          {(university && !working && (continuing || !signedIntoUniversity(account))) ||
+          {(university && !working && (continuing || (!signedIntoUniversity(account) && !ready))) ||
           (!university &&
             (held || waiting !== undefined) &&
             signInAnyRow &&
@@ -941,7 +963,7 @@ export function SavedPasswordsDialog({
                           )
                             ? gt`Password refused`
                             : login.workedAt
-                              ? gt`Worked ${{ time: formatRelativeTimeLabel(login.workedAt, undefined, messages) }}`
+                              ? gt`Worked ${{ time: formatRelativeTimeLabel(login.workedAt, messages) }}`
                               : undefined,
                         ]
                           .filter(Boolean)
@@ -1165,7 +1187,7 @@ function ListRow({
       id={id}
       {...clickableAccountRow(onOpen)}
       aria-label={openLabel}
-      className="accounts-inline cursor-pointer hover:bg-accent/40"
+      className={INLINE_ROW}
       title={
         <span className="flex min-w-0 items-center gap-3">
           <span className="flex size-5 shrink-0 items-center justify-center text-muted-foreground [&_svg]:size-4">
@@ -1557,6 +1579,23 @@ function ApiKeysDialog({
   );
 }
 
+function localSourceStatus(status: CodeSourceAvailability["mail"], gt: ReturnType<typeof useGT>) {
+  switch (status) {
+    case "ready":
+      return gt`Available`;
+    case "missing":
+      return gt`Not set up`;
+    case "denied":
+      return gt`Access denied`;
+    case "unknown":
+      return gt`Couldn't check`;
+  }
+}
+
+function needsDiskAccess(status: CodeSourceAvailability) {
+  return status.messages === "denied" || status.mail === "denied";
+}
+
 /** Enabled, Off or needing Full Disk Access on the Mac, then the mailboxes and WhatsApp on. */
 function signInCodesDetail(snapshot: AccountsSnapshot, gt: ReturnType<typeof useGT>) {
   const host = snapshot.codeSourcesHost;
@@ -1570,9 +1609,18 @@ function signInCodesDetail(snapshot: AccountsSnapshot, gt: ReturnType<typeof use
       : gt`You type them in`;
   const mac = !snapshot.codeSources?.messages
     ? gt`Off on ${{ computer: host.computer }}`
-    : host.readable
-      ? gt`Enabled on ${{ computer: host.computer }}`
-      : gt`Needs Full Disk Access on ${{ computer: host.computer }}`;
+    : host.availability && needsDiskAccess(host.availability)
+      ? gt`Needs Full Disk Access on ${{ computer: host.computer }}`
+      : host.readable
+        ? gt`Enabled on ${{ computer: host.computer }}`
+        : host.availability
+          ? localSourceStatus(
+              host.availability.messages === "missing" && host.availability.mail === "missing"
+                ? "missing"
+                : "unknown",
+              gt,
+            )
+          : gt`Needs Full Disk Access on ${{ computer: host.computer }}`;
   return [mac, ...connected].join(" · ");
 }
 
@@ -1644,9 +1692,12 @@ export function SignInCodesDialog({
     window.desktopBridge?.openSystemSettings !== undefined;
   const remote = onServerMac ? undefined : host;
   const [chosen, setChosen] = useState(sources);
-  const [switched, setSwitched] = useState<boolean | undefined>(undefined);
+  const [switched, setSwitched] = useState<AccountCodeSourcesResult>();
   // The freshest answer wins: the switch's own check, else the snapshot's.
-  const needsAccess = switched ?? (host ? !host.readable : false);
+  const availability = switched?.availability ?? host?.availability;
+  const needsAccess =
+    switched?.messagesNeedAccess ??
+    (availability ? needsDiskAccess(availability) : host ? !host.readable : false);
   // Opened Full Disk Access, then came back: still denied asks for a restart.
   const [opened, setOpened] = useState(false);
   const [returned, setReturned] = useState(false);
@@ -1655,7 +1706,7 @@ export function SignInCodesDialog({
     // is never turned back on from this dialog's view of the switch.
     const result = await check({});
     if (!result.ok) return;
-    setSwitched(result.value.messagesNeedAccess);
+    setSwitched(result.value);
     refresh();
     setReturned(true);
   });
@@ -1677,7 +1728,7 @@ export function SignInCodesDialog({
     setChosen(next);
     const result = await set(next);
     if (result.ok) {
-      setSwitched(result.value.messagesNeedAccess);
+      setSwitched(result.value);
       refresh();
     } else setChosen(sources);
   };
@@ -1705,15 +1756,22 @@ export function SignInCodesDialog({
           description={
             !chosen.messages || !host
               ? gt`Messages and Mail`
-              : needsAccess
-                ? gt`Messages and Mail. Needs Full Disk Access.`
-                : host.messages === false && host.mail
-                  ? gt`Mail is available. Messages is unavailable.`
-                  : host.mail === false && host.messages
-                    ? gt`Messages is available. Mail is unavailable.`
-                    : host.mail && host.messages
-                      ? gt`Messages and Mail are available.`
-                      : gt`Messages and Mail`
+              : availability
+                ? [
+                    gt({ context: "the macOS Messages app" })`Messages` +
+                      " · " +
+                      localSourceStatus(availability.messages, gt),
+                    gt`Mail` + " · " + localSourceStatus(availability.mail, gt),
+                  ].join("  /  ")
+                : needsAccess
+                  ? gt`Messages and Mail. Needs Full Disk Access.`
+                  : host.messages === false && host.mail
+                    ? gt`Mail is available. Messages is unavailable.`
+                    : host.mail === false && host.messages
+                      ? gt`Messages is available. Mail is unavailable.`
+                      : host.mail && host.messages
+                        ? gt`Messages and Mail are available.`
+                        : gt`Messages and Mail`
           }
           control={
             <Switch
@@ -1769,6 +1827,8 @@ export function SignInCodesDialog({
   );
 }
 
+const UsageDialog = lazy(() => import("./UsageDialog"));
+
 function AccountsContent({
   environmentId,
   snapshot,
@@ -1781,6 +1841,7 @@ function AccountsContent({
   link: AccountsLink;
 }) {
   const chromeSignIn = useChromeSignIn(environmentId);
+  const navigate = useNavigate();
   const gt = useGT();
   const messages = useMessages();
   const linked = snapshot.accounts.find(({ accountId }) => accountId === link.account) ?? null;
@@ -1791,6 +1852,8 @@ function AccountsContent({
         ? ("passwords" as const)
         : null;
   const [dialog, setDialog] = useState<
+    | "usage"
+    | "services"
     | "university"
     | "verification"
     | "add"
@@ -1844,19 +1907,21 @@ function AccountsContent({
   // Outlives the page: a full check takes minutes, and the person may look elsewhere meanwhile.
   const checking = useAtomValue(accountsState.checkingAll(environmentId));
   const setChecking = useAtomSet(accountsState.checkingAll(environmentId));
-  const [plainKeys, setPlainKeys] = useState<ReadonlyArray<AccountPlainKey>>([]);
+  const [plainScan, setPlainScan] = useState<{ roots: string; rows: readonly AccountPlainKey[] }>();
+
   const projectRoots = useProjects()
     .filter((project) => project.environmentId === environmentId)
     .map((project) => project.workspaceRoot);
   const findPlainKeys = useAccountCommand(accountsState.plainKeys, environmentId);
   const scannedRoots = projectRoots.join("\u0000");
+  const plainKeys = canWrite && plainScan?.roots === scannedRoots ? plainScan.rows : [];
   const scanPlainKeys = useEffectEvent((roots: ReadonlyArray<string>) => findPlainKeys({ roots }));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Looks once per set of projects when the page opens; the files aren't watched.
   useEffect(() => {
     if (!canWrite) return;
     let live = true;
     void scanPlainKeys(scannedRoots ? scannedRoots.split("\u0000") : []).then((result) => {
-      if (live && result.ok) setPlainKeys(result.value);
+      if (live) setPlainScan(result.ok ? { roots: scannedRoots, rows: result.value } : undefined);
     });
     return () => {
       live = false;
@@ -1949,6 +2014,19 @@ function AccountsContent({
     managedElsewhereWithExternal,
     inventory.data?.connectors ?? [],
   );
+  const accountConnectors = signedInConnectors(inventory.data?.connectors ?? []);
+  const services =
+    (snapshot.accountsProtocol ?? 0) >= ACCOUNTS_PROTOCOL_14
+      ? serviceViews({
+          accounts: snapshot.accounts,
+          connectors: accountConnectors,
+          sets: snapshot.accountSets ?? [],
+          sameKeys: snapshot.sameKeys,
+          pins: snapshot.taskPins ?? [],
+          github: githubRows,
+        })
+      : [];
+  const servicesFound = matchingServices(services, query);
   const overleaf = useOverleafTokenSaved(environmentId);
   const chatGpt = useChatGptDictation(environmentId).connection;
   // Connections you sign in to or give a key. GitHub's are its identities above. A broken one
@@ -2012,6 +2090,21 @@ function AccountsContent({
         ]
       : []),
   ];
+  const primaryDetails = usePrimaryEnvironmentId();
+  const detailsTitle =
+    canWrite &&
+    (window.desktopBridge || import.meta.env.MODE === "test") &&
+    environmentId === primaryDetails
+      ? gt`Personal details`
+      : null;
+  const detailsMatch = detailsTitle && detailsTitle.toLowerCase().includes(query);
+  const usageMatch = gt`Used by`.toLowerCase().includes(query);
+  const codesMatch =
+    supportsCodes &&
+    canWrite &&
+    (!query ||
+      gt`Verification codes`.toLowerCase().includes(query) ||
+      codeAccounts.some((account) => matchesAccount(account, query)));
   const appsMatch =
     Boolean(managedRows.length || githubRows.length || signedOut.length) &&
     (!query ||
@@ -2143,21 +2236,57 @@ function AccountsContent({
         !listedAccounts.length &&
         !matchingLogins.length &&
         !matchingKeys.length &&
+        !servicesFound.length &&
+        !detailsMatch &&
+        !usageMatch &&
+        !codesMatch &&
         !appsMatch ? (
           <EmptySearch>
             <T>No matching saved accounts, keys or secrets</T>
           </EmptySearch>
         ) : null}
-        {!query && canWrite && !universities.length && (
-          <SettingsRow
-            className="accounts-inline"
-            title={gt`University access`}
-            control={
-              <Button size="xs" variant="ghost-muted" onClick={() => setDialog("university")}>
-                <GraduationCapIcon />
-                {gt`Connect university`}
-              </Button>
+        {detailsMatch && (
+          <ListRow
+            icon={<ContactRoundIcon />}
+            title={detailsTitle}
+            openLabel={detailsTitle}
+            detail={gt`On this computer`}
+            onOpen={() =>
+              void navigate({
+                to: "/settings/accounts",
+                search: (prev) => ({ ...prev, personalDetails: "saved" as const }),
+              })
             }
+          />
+        )}
+        {usageMatch && (
+          <ListRow
+            icon={<WorkflowIcon />}
+            title={gt`Used by`}
+            openLabel={gt`Used by`}
+            detail={gt`Connections and tasks`}
+            longDetail
+            onOpen={() => setDialog("usage")}
+          />
+        )}
+        {servicesFound.length ? (
+          <ListRow
+            id="accounts-services"
+            icon={<LayoutGridIcon />}
+            title={gt`Services`}
+            openLabel={gt`Show services`}
+            detail={String(servicesFound.length)}
+            onOpen={() => setDialog("services")}
+          />
+        ) : null}
+        {!query && canWrite && !universities.length && (
+          <ListRow
+            icon={<GraduationCapIcon />}
+            title={gt`University access`}
+            openLabel={gt`Connect university`}
+            detail={gt`Connect university`}
+            longDetail
+            onOpen={() => setDialog("university")}
           />
         )}
         {listedAccounts.map((account) => {
@@ -2268,7 +2397,7 @@ function AccountsContent({
             onOpen={() => setDialog("api-keys")}
           />
         ) : null}
-        {!query && supportsCodes && canWrite && (
+        {codesMatch && (
           <ListRow
             icon={<SmartphoneIcon />}
             title={gt`Verification codes`}
@@ -2414,11 +2543,11 @@ function AccountsContent({
           </div>
         </ListDialog>
       )}
-      {dialog === "verification" && (
+      {dialog === "verification" && supportsCodes && canWrite && (
         <ListDialog title={gt`Verification codes`} onClose={() => setDialog(null)}>
           {codeAccounts.map((row) => (
             <VerificationCode
-              key={row.accountId + row.updatedAt}
+              key={`${environmentId}:${row.accountId}:${row.updatedAt}`}
               account={row}
               environmentId={environmentId}
               profileName={
@@ -2461,7 +2590,13 @@ function AccountsContent({
           onClose={() => {
             setEditing(null);
             // Editing from a list returns to it.
-            if (dialog !== "passwords" && dialog !== "api-keys") setDialog(null);
+            if (
+              dialog !== "usage" &&
+              dialog !== "services" &&
+              dialog !== "passwords" &&
+              dialog !== "api-keys"
+            )
+              setDialog(null);
           }}
         />
       ) : null}
@@ -2471,6 +2606,53 @@ function AccountsContent({
           environmentId={environmentId}
           canWrite={canWrite}
           snapshot={snapshot}
+          onClose={() => setDialog(null)}
+        />
+      ) : null}
+      {dialog === "usage" && (
+        <Suspense fallback={null}>
+          <UsageDialog
+            key={environmentId}
+            environmentId={environmentId}
+            snapshot={snapshot}
+            profiles={profiles}
+            keys={keys}
+            plainKeys={plainKeys}
+            canWrite={canWrite}
+            localDetails={!!detailsTitle}
+            incomplete={
+              !serverSettings ||
+              !inventory.data ||
+              Boolean(inventory.error) ||
+              !canWrite ||
+              plainScan?.roots !== scannedRoots
+            }
+            edit={setEditing}
+            onClose={() => setDialog(null)}
+          />
+        </Suspense>
+      )}
+      {dialog === "services" ? (
+        <ServicesDialog
+          environmentId={environmentId}
+          services={services}
+          snapshot={snapshot}
+          connectors={accountConnectors}
+          profileName={(id) => profiles.find((profile) => profile.id === id)?.name}
+          canWrite={canWrite}
+          initialQuery={search}
+          renderAccount={(account, detail, icon, menu) => (
+            <AccountRow
+              account={account}
+              icon={icon}
+              environmentId={environmentId}
+              canWrite={canWrite}
+              onEdit={() => setEditing(account)}
+              onActivity={setActivity}
+              detail={detail}
+              menu={menu}
+            />
+          )}
           onClose={() => setDialog(null)}
         />
       ) : null}
@@ -2501,10 +2683,14 @@ function AccountsContent({
           onEdit={setEditing}
           onActivity={setActivity}
           onKept={(file, name) =>
-            setPlainKeys((current) =>
-              current.map((item) =>
-                item.file === file && item.name === name ? { ...item, kept: true } : item,
-              ),
+            setPlainScan(
+              (current) =>
+                current && {
+                  ...current,
+                  rows: current.rows.map((item) =>
+                    item.file === file && item.name === name ? { ...item, kept: true } : item,
+                  ),
+                },
             )
           }
           onClose={() => setDialog(null)}

@@ -1,6 +1,6 @@
 import { PODCAST_MP3_KBPS } from "./podcastModels";
 import { loadMp3Encoder } from "./mp3Encoder";
-import { MAX_PODCAST_AUDIO_BYTES } from "@t3tools/contracts";
+import { MAX_PODCAST_AUDIO_BYTES } from "@t3tools/contracts/project";
 import {
   isPodcastScriptError,
   parsePodcastDialogue,

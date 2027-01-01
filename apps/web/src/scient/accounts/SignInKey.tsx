@@ -6,7 +6,7 @@ import { Button } from "~/components/ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "~/components/ui/menu";
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "~/components/ui/popover";
 import type { MessageResolver } from "~/i18n/messages";
-import { formatRelativeTimeLabel } from "~/timestampFormat";
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 
 export interface SignInKeyRow {
   readonly accountId: string;
@@ -88,7 +88,7 @@ export function SignInKey({
     row.refused
       ? gt`Refused`
       : row.workedAt
-        ? gt`Worked ${{ time: formatRelativeTimeLabel(row.workedAt, undefined, messages) }}`
+        ? gt`Worked ${{ time: formatRelativeTimeLabel(row.workedAt, messages) }}`
         : undefined;
   const rowMenu = (row: SignInKeyRow) => (
     <Menu>

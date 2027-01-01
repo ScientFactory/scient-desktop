@@ -4,7 +4,7 @@ import type {
   ComputeResultsCompareInput,
   ComputeResultScript,
   ComputeResultSummary,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientComputeResults";
 import {
   formatResultFigureMarkdown,
   formatResultTableCaption,
@@ -18,7 +18,10 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import type * as Schema from "effect/Schema";
 
-import { agentScope, computeFailed } from "./agentComputeScope.ts";
+import { atComputeStep, noteFreshRun } from "../../../telemetry/ComputeCallFacts.ts";
+import { agentScope, computeFailed, refused } from "./agentComputeScope.ts";
+import { declaredInputs, projectFilePath } from "./agentProjectPath.ts";
+import { adviseFreshRun } from "./pythonSetup.ts";
 
 const DEFAULT_WAIT_SECONDS = 120;
 
@@ -71,7 +74,7 @@ const summaryForAgent = (summary: ComputeResultSummary) => ({
   environmentMayDiffer: environmentMayDiffer(summary.causes),
 });
 
-const scriptForAgent = (script: ComputeResultScript) => ({
+export const scriptForAgent = (script: ComputeResultScript) => ({
   latest: summaryForAgent(script.latest),
   revisions: script.revisions,
   lastAttempt: script.lastAttempt ?? null,
@@ -94,10 +97,15 @@ export const runScientResults = Effect.fn("ScientResultsTools.run")(function* (i
   readonly waitSeconds?: number | undefined;
 }) {
   const scope = yield* agentScope();
+  yield* atComputeStep("request");
+  const scriptPath = yield* projectFilePath(scope, input.path);
+  const inputs =
+    input.inputs === undefined ? undefined : yield* declaredInputs(scope, input.inputs);
+  yield* atComputeStep("execution");
   const outcome = yield* scope.gateway
     .rerunResults({
       cwd: scope.cwd,
-      scriptPath: input.path,
+      scriptPath,
       threadId: scope.threadId,
       parameters:
         input.parameters === undefined
@@ -108,19 +116,21 @@ export const runScientResults = Effect.fn("ScientResultsTools.run")(function* (i
                 JSON.stringify(value),
               ]),
             ),
-      inputs: input.inputs,
+      inputs,
     })
     .pipe(
       Effect.timeoutOption(Duration.seconds(input.waitSeconds ?? DEFAULT_WAIT_SECONDS)),
       Effect.mapError(computeFailed),
     );
+  yield* atComputeStep("output");
+  yield* noteFreshRun(Option.getOrUndefined(outcome));
   if (Option.isNone(outcome))
     return {
       status: "running" as const,
       message: "Still running. Its revision appears in scient_results_list once the run finishes.",
     };
   if (outcome.value._tag === "failed")
-    return { status: "failed" as const, message: outcome.value.message };
+    return { status: "failed" as const, message: adviseFreshRun(outcome.value).message };
   if (outcome.value._tag === "completed") {
     const { notebookSaved, notebookMessage, message } = outcome.value;
     const detail = [notebookMessage, message].filter(Boolean).join(" ");
@@ -163,7 +173,10 @@ export const listScientResults = Effect.fn("ScientResultsTools.list")(function* 
   const scope = yield* agentScope();
   if (input.revision !== undefined || input.output !== undefined) {
     if (input.revision === undefined || input.output === undefined)
-      return yield* computeFailed({ message: "Provide both a revision and its output name." });
+      return yield* refused(
+        "compute_options_conflict",
+        "Provide both a revision and its output name.",
+      );
     return {
       scripts: [],
       outputContent: yield* scope.gateway
@@ -175,11 +188,13 @@ export const listScientResults = Effect.fn("ScientResultsTools.list")(function* 
         .pipe(Effect.mapError(computeFailed)),
     };
   }
+  const scriptPath =
+    input.path === undefined ? undefined : yield* projectFilePath(scope, input.path);
   const { scripts } = yield* scope.gateway
     .listResults({ cwd: scope.cwd })
     .pipe(Effect.mapError(computeFailed));
-  if (input.path === undefined) return { scripts: scripts.map(scriptForAgent) };
-  const script = scripts.find(({ latest }) => latest.scriptPath === input.path);
+  if (scriptPath === undefined) return { scripts: scripts.map(scriptForAgent) };
+  const script = scripts.find(({ latest }) => latest.scriptPath === scriptPath);
   const {
     history: { latest, revisions },
     setup,
@@ -187,10 +202,10 @@ export const listScientResults = Effect.fn("ScientResultsTools.list")(function* 
     {
       history: scope.gateway.resultHistory({
         cwd: scope.cwd,
-        scriptPath: input.path,
+        scriptPath,
         includeLatest: true,
       }),
-      setup: scope.gateway.resultSetup({ cwd: scope.cwd, scriptPath: input.path }),
+      setup: scope.gateway.resultSetup({ cwd: scope.cwd, scriptPath }),
     },
     { concurrency: "unbounded" },
   ).pipe(Effect.mapError(computeFailed));
@@ -228,10 +243,11 @@ export const scientResultMarkdown = Effect.fn("ScientResultsTools.markdown")(fun
   readonly alt?: string | undefined;
 }) {
   const scope = yield* agentScope();
+  const documentPath = yield* projectFilePath(scope, input.document);
   const target = { revision: input.revision, output: input.output, pointer: input.pointer ?? null };
   if (/\.tex$/iu.test(input.document)) {
     const placed = yield* scope.gateway
-      .placeLatexResult({ cwd: scope.cwd, documentPath: input.document, ...target })
+      .placeLatexResult({ cwd: scope.cwd, documentPath, ...target })
       .pipe(Effect.mapError(computeFailed));
     return {
       markdown: placed.insert.source,
@@ -248,9 +264,10 @@ export const scientResultMarkdown = Effect.fn("ScientResultsTools.markdown")(fun
     const resolution = resolutions[0];
     const rows = resolution?._tag === "resolved" ? resolution.table : null;
     if (rows == null || rows.length === 0)
-      return yield* computeFailed({
-        message: `Revision ${input.revision} has no table ${input.output} Scient can show.`,
-      });
+      return yield* refused(
+        "compute_result_missing",
+        `Revision ${input.revision} has no table ${input.output} Scient can show.`,
+      );
     const cell = (text: string) => text.replaceAll("|", "\\|").replaceAll("\n", " ");
     const line = (row: ReadonlyArray<string>) => `| ${row.map(cell).join(" | ")} |`;
     const caption = input.alt ?? input.output.replace(/^.*\//u, "").replace(/\.[^.]+$/u, "");
@@ -270,15 +287,16 @@ export const scientResultMarkdown = Effect.fn("ScientResultsTools.markdown")(fun
       .pipe(Effect.mapError(computeFailed));
     const resolution = resolutions[0];
     if (resolution?._tag !== "resolved" || resolution.value === null)
-      return yield* computeFailed({
-        message: `Revision ${input.revision} has no value ${input.pointer} in ${input.output}.`,
-      });
+      return yield* refused(
+        "compute_result_missing",
+        `Revision ${input.revision} has no value ${input.pointer} in ${input.output}.`,
+      );
     return { markdown: formatResultValueMarkdown(resolution.value, target) };
   }
   const { src } = yield* scope.gateway
     .placeResultFigure({
       cwd: scope.cwd,
-      documentPath: input.document,
+      documentPath,
       revision: input.revision,
       output: input.output,
     })
@@ -299,9 +317,10 @@ export const checkScientResults = Effect.fn("ScientResultsTools.check")(function
   readonly document: string;
 }) {
   const scope = yield* agentScope();
+  const documentPath = yield* projectFilePath(scope, input.document);
   if (/\.tex$/iu.test(input.document)) {
     const { scripts } = yield* scope.gateway
-      .latexResultFiles({ cwd: scope.cwd, documentPath: input.document, build: null })
+      .latexResultFiles({ cwd: scope.cwd, documentPath, build: null })
       .pipe(Effect.mapError(computeFailed));
     return {
       results: scripts.flatMap((script) =>
@@ -324,7 +343,7 @@ export const checkScientResults = Effect.fn("ScientResultsTools.check")(function
     };
   }
   const checked = yield* scope.gateway
-    .checkResults({ cwd: scope.cwd, documentPath: input.document })
+    .checkResults({ cwd: scope.cwd, documentPath })
     .pipe(Effect.mapError(computeFailed));
   return {
     results: checked.map(({ reference, line, resolution, state }) => {

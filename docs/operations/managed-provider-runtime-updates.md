@@ -119,6 +119,17 @@ pinned identity. Older apps safely lack this new same-date update capability.
 
 ## Automated path
 
+`managed-provider-runtime-updates.yml` also accepts the `scient-agent-release-published`
+repository dispatch from Agent publication. It qualifies only Scient. The payload
+`{tag, sha, repository: "ScientFactory/scient-agent"}` is a notification, not a
+catalog override: discovery still resolves the official stable release, and all native
+qualification and full candidate mirror checks still precede publication. A delayed
+notification cannot publish an older release. Agent needs a token scoped to dispatch to
+this repository; its own `GITHUB_TOKEN` cannot cross repositories. The Agent sender's
+`DESKTOP_QUALIFICATION_TOKEN` must be provisioned separately; adding the receiver does
+not configure that credential. Desktop's existing release app credentials still own
+catalog publication. No runtime activates without its existing local qualification.
+
 `managed-provider-runtime-updates.yml` runs every two hours and may also be
 started manually. It invokes `managed-provider-runtime-update-provider.yml`
 once for each of Codex, Claude, Antigravity, Cursor, Droid,
@@ -130,10 +141,10 @@ Grok, Pi, Oh My Pi, Scient Agent, and Muse. The release-family runs are intentio
    Droid uses Factory's native `factory-cli/LATEST` download channel, not the
    independently maintained changelog RSS. Pi uses the official `earendil-works/pi`
    stable GitHub release. Oh My Pi uses the `can1357/oh-my-pi` stable GitHub release
-   and refuses any release outside the supported major (`OMP_SUPPORTED_MAJOR` in
-   `@scientfactory/provider-runtime`): every client refuses it, and because publication
-   only accepts newer versions, a published next major would block later patches of the
-   supported one. Qualifying a new major is a code change.
+   and selects the newest supported release up to `OMP_SUPPORTED_MAJOR` in
+   `@scientfactory/provider-runtime`. Contract 2 accepts 18.2.8 through 19.x. Contract 1
+   clients keep their cached or bundled 18.x runtime. Qualifying a new major requires
+   a code change because publication only accepts newer versions.
    Scient Agent uses `ScientFactory/scient-agent` stable GitHub releases and their raw
    executables, one per target (`scient-agent-darwin-arm64`, `-darwin-x64`, `-linux-x64`,
    `-linux-arm64`, `-windows-x64.exe`, `-windows-arm64.exe`), each with its `.sha256`
@@ -173,8 +184,8 @@ Grok, Pi, Oh My Pi, Scient Agent, and Muse. The release-family runs are intentio
    not the repository's multi-project entrypoint. Their filtered dependency installation
    need not link unrelated desktop, mobile, or web workspaces.
    Antigravity runs both the generic CLI lifecycle checks and the app's ACP installer on
-   x64 and ARM64 macOS, Windows and Linux. The Linux jobs also run both checks inside
-   a pinned Alpine container on each architecture to cover musl. The ACP check uses the
+   x64 and ARM64 macOS, Windows and Linux. Google stopped publishing its musl CLI after
+   1.6.1, so new releases carry no musl build and none is qualified. The ACP check uses the
    candidate directly, initializes the agent without signing in, checks the selected
    executable, repairs it, verifies activation in a fresh service and removes it.
    A missing CLI artifact fails qualification even when the app has a bundled fallback.
@@ -227,7 +238,11 @@ keeps the scheduled matrix and manual choices aligned with that list.
 `apps/server/src/scient/providerLifecycle/bundled-managed-runtime-catalog.json` to the
 release the generated branch offered seven days earlier (`--soak-days`), or to an older
 one the branch fell back to since, because a step down is a withdrawal; either must itself
-have been published before that point. The bundle is the rollback floor, so it never moves
+have been published before that point. If the selected release has a valid subset of today's
+approved targets, the snapshot reports which targets are missing and keeps that provider's
+entire bundled entry until a complete release qualifies. Other providers can still advance.
+Retired targets are left out, because their publisher may already have deleted the downloads.
+The bundle is the rollback floor, so it never moves
 back, and a provider it does not carry (Scient Agent) stays unbundled. A feed withdrawal
 cannot reach below a release once an app bundles it: that app keeps offering the bundled
 release for fresh installs, repairs and **Update** from an older install until a newer
@@ -367,6 +382,10 @@ node scripts/promote-managed-runtime-catalog.ts \
 ```
 
 For Antigravity, discover with `--provider antigravity` and run both checks on the same candidate.
+These checks stop before Google approval. When qualifying a new CLI for automatic return on macOS
+or Windows, also sign in with a test account in an isolated desktop profile. Restart with the same
+profile and verify that the account and models load without another sign-in. This checks that the
+browser flow and the normal runtime still share file storage.
 
 ```sh
 node scripts/qualify-managed-runtime-catalog.ts --provider antigravity --repair \

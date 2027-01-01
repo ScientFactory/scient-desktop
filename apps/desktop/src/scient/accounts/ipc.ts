@@ -1,3 +1,5 @@
+import { makeDetailDelivery, signatureThumbnail } from "./detailDelivery.ts";
+import { prepareOperationBrowser } from "./operationBrowser.ts";
 import {
   Enrollment,
   enrollHuji,
@@ -6,20 +8,23 @@ import {
   type HujiStage,
 } from "./hujiEnrollment.ts";
 import { previewOwner } from "../multiWindow/previewHostWindows.ts";
-// @effect-diagnostics nodeBuiltinImport:off -- Local restart request binds the vault marker to a native confirmation.
+import { previewSurfaceFrame, previewSurfaceLayouts } from "../multiWindow/nativePreview.ts";
+import { decodeCodeOffer, makeCodeOffers } from "./codeOffers.ts";
+// oxlint-disable effecttsgo/node-builtin-import -- Local restart request binds the vault marker to a native confirmation.
 import {
   AccountPageOffer,
   AccountSetupPage,
   HujiTrialStop,
-  BrowserProfileId,
-  BrowserImportSourceId,
   ProfileOperationId,
-  DEFAULT_BROWSER_PROFILE_ID,
-  PRIMARY_LOCAL_ENVIRONMENT_ID,
-  EnvironmentId,
-  DesktopPreviewTabInputSchema,
-  type DesktopCapturedSignIn,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import { BrowserProfileId, DEFAULT_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile";
+import { BrowserImportSourceId } from "@t3tools/contracts/browserImport";
+import { PRIMARY_LOCAL_ENVIRONMENT_ID, DesktopPreviewTabInputSchema } from "@t3tools/contracts/ipc";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type {
+  DesktopCapturedSignIn,
+  DesktopHujiIdTyped,
+} from "@t3tools/contracts/scient/desktopAccountsBridge";
 import * as Electron from "electron";
 import * as NodeFS from "node:fs";
 import * as NodeCrypto from "node:crypto";
@@ -35,6 +40,7 @@ import { DesktopIpc, type DesktopIpcInvokeEvent } from "../../ipc/DesktopIpc.ts"
 import { ElectronWindow } from "../../electron/ElectronWindow.ts";
 import { appWindowForSender } from "../multiWindow/appWindows.ts";
 import { PreviewManager } from "../../preview/Manager.ts";
+import { BrowserDownloads } from "../browser/BrowserDownloads.ts";
 import { safeHttpOrigin } from "../../preview/FaviconCapture.ts";
 import { resolvePartitionScope } from "../../ipc/methods/preview.ts";
 import { chromeRegistries } from "@t3tools/shared/scientChromeRelay";
@@ -121,6 +127,7 @@ const Fill = Schema.Struct({
   tabId: DesktopPreviewTabInputSchema.fields.tabId,
   expectedOrigin: Schema.optional(Schema.String.check(Schema.isMaxLength(2048))),
   username: Schema.optional(Value),
+  usernameExpected: Schema.optional(Value),
   otherUsername: Schema.optional(Value),
   password: Schema.optional(Value),
   otp: Schema.optional(Value),
@@ -130,6 +137,11 @@ const Fill = Schema.Struct({
   documentId: Schema.optional(Schema.String.check(Schema.isMaxLength(64))),
   automatic: Schema.optional(Schema.Boolean),
   submit: Schema.optional(Schema.Boolean),
+  hujiStep: Schema.optional(Schema.Literals(["sms", "otp"])),
+  hujiId: Schema.optional(Schema.String.check(Schema.isMaxLength(64))),
+  hujiEmail: Schema.optional(Schema.String.check(Schema.isMaxLength(320))),
+  hujiCode: Schema.optional(Schema.String.check(Schema.isMaxLength(64))),
+  hujiCodeExpected: Schema.optional(Schema.String.check(Schema.isMaxLength(64))),
 });
 const Sites = Schema.Struct({
   profileId: BrowserProfileId,
@@ -141,10 +153,12 @@ const Sites = Schema.Struct({
 const Capture = Schema.Struct({
   url: Schema.String.check(Schema.isMaxLength(2048)),
   path: Schema.String.check(Schema.isMaxLength(2048)),
-  step: Schema.Literals(["password", "username"]),
+  step: Schema.Literals(["password", "username", "huji-id", "huji-confirmed", "huji-page"]),
   username: Value,
   password: Value,
   newPassword: Schema.optional(Value),
+  hujiId: Schema.optional(Schema.String.check(Schema.isPattern(/^\d{9}$/))),
+  page: Schema.optional(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(64))),
 });
 
 const decodeTrialResult = Schema.decodeUnknownOption(
@@ -282,7 +296,7 @@ const answerStaySignedInNext = (contents: Electron.WebContents, origin: string) 
         () => undefined,
       );
   };
-  // @effect-diagnostics-next-line globalTimers:off -- Electron's page events run outside Effect.
+  // oxlint-disable-next-line effecttsgo/global-timers -- Electron's page events run outside Effect.
   const expiry = setTimeout(stop, STAY_SIGNED_IN_WINDOW_MS);
   expiry.unref?.();
   contents.on("did-finish-load", onLoad);
@@ -568,6 +582,12 @@ const purgeProfileData = Effect.fn("DesktopAccounts.purgeProfileData")(function*
   if (!(yield* appWindowSender(event))) return false;
   const input = decodePurge(raw);
   if (Option.isNone(input)) return false;
+  const purged = resolvePartitionScope(
+    input.value.environmentId ?? PRIMARY_LOCAL_ENVIRONMENT_ID,
+    input.value.profileId,
+    input.value.generation,
+  );
+  (yield* BrowserDownloads).list.forget((key) => key === purged.scope);
   return yield* profileSession(
     input.value.environmentId,
     input.value.profileId,
@@ -1091,6 +1111,8 @@ export const installAccountsIpc = Effect.fn("DesktopAccounts.installIpc")(functi
     }),
   });
   yield* ipc.handle({ channel: Channels.FILL, handler: fill });
+  yield* ipc.handle({ channel: Channels.INSERT_DETAIL, handler: insertDetail });
+  yield* ipc.handle({ channel: Channels.OFFER_CODES, handler: offerCodes });
   yield* ipc.handle({ channel: Channels.LOGIN_FORM, handler: inspectLoginForm });
   yield* ipc.handle({ channel: Channels.SIGN_IN_PAGE, handler: inspectSignInPage });
   yield* ipc.handle({
@@ -1111,8 +1133,17 @@ export const installAccountsIpc = Effect.fn("DesktopAccounts.installIpc")(functi
       if (!secret) return null;
       const clock = yield* Clock.Clock;
       const platform = yield* HostProcess.Platform;
+      const native = (yield* HostProcess.Environment).SCIENT_HUJI_BROWSER !== "managed";
       const stages = new Set<HujiStage>();
       let lastStage: HujiStage | undefined;
+      const dispose = native
+        ? Option.getOrUndefined(
+            yield* Effect.try({
+              try: () => prepareOperationBrowser(Electron),
+              catch: unavailable,
+            }).pipe(Effect.option),
+          )
+        : undefined;
       return yield* Effect.tryPromise({
         try: () =>
           enrollHuji(
@@ -1128,6 +1159,12 @@ export const installAccountsIpc = Effect.fn("DesktopAccounts.installIpc")(functi
           ),
         catch: unavailable,
       }).pipe(
+        // A blank page does no network work. Failure to warm never prevents enrollment.
+        Effect.onExit((exit) =>
+          Effect.sync(() => {
+            if (exit._tag === "Failure" || !exit.value?.trialId) dispose?.();
+          }),
+        ),
         // Older renderers expect null on close.
         Effect.map((result) =>
           result === null && input.value.reportClose
@@ -1153,7 +1190,10 @@ export const installAccountsIpc = Effect.fn("DesktopAccounts.installIpc")(functi
     ) {
       if (!event || !(yield* appWindowSender(event))) return;
       const result = decodeTrialResult(raw);
-      if (Option.isSome(result)) finishHujiTrial(event.sender.id, result.value);
+      if (Option.isSome(result)) {
+        const answer = finishHujiTrial(event.sender.id, result.value);
+        if (answer) return yield* Effect.promise(() => answer);
+      }
     }),
   });
   yield* ipc.handle({ channel: Channels.PAGE_SECRETS, handler: readPageSecrets });
@@ -1185,6 +1225,38 @@ export const installAccountsIpc = Effect.fn("DesktopAccounts.installIpc")(functi
   const capture = (event: Electron.IpcMainEvent, raw: unknown) => {
     void runPromise(forwardCapturedSignIn(event, raw).pipe(Effect.ignore)).catch(() => undefined);
   };
+  const focus = (event: Electron.IpcMainEvent, raw: unknown) => {
+    if (!isCaptureGuest(event) || !raw || typeof raw !== "object") return;
+    void runPromise(
+      Effect.gen(function* () {
+        const tabId = yield* manager.accountsTabIdForWebContents(event.sender.id);
+        const owner = yield* appWindowForSender(
+          yield* ElectronWindow,
+          previewOwner(event.sender)?.id,
+        );
+        const identity = accountsSessionIdentity(event.sender.session);
+        const origin = safeHttpOrigin(event.sender.getURL());
+        if (
+          !origin ||
+          !identity?.persistent ||
+          !tabId ||
+          Option.isNone(owner) ||
+          !isCaptureGuest(event)
+        )
+          return;
+        detailDelivery.focus(event.sender, raw);
+        owner.value.webContents.send(Channels.DETAIL_FOCUS, {
+          ...raw,
+          tabId,
+          origin,
+          profileId: identity.profileId,
+        });
+      }),
+    ).catch(() => undefined);
+  };
+  const codeBox = (event: Electron.IpcMainEvent, raw: unknown) => {
+    if (isCaptureGuest(event)) codeOffers.moved(event.sender, raw);
+  };
   const detected = (event: Electron.IpcMainEvent) => {
     void runPromise(forwardLoginForm(event).pipe(Effect.ignore)).catch(() => undefined);
   };
@@ -1213,12 +1285,18 @@ export const installAccountsIpc = Effect.fn("DesktopAccounts.installIpc")(functi
     Effect.sync(() => {
       Electron.ipcMain.on(Channels.CAPTURE_ALLOWED, allowed);
       Electron.ipcMain.on(Channels.CAPTURE, capture);
+      Electron.ipcMain.on(Channels.DETAIL_FOCUS, focus);
+      Electron.ipcMain.on(Channels.CODE_BOX, codeBox);
+      previewSurfaceLayouts.add(codeOffers.redraw);
       Electron.ipcMain.on(Channels.LOGIN_FORM_REPORT, detected);
     }),
     () =>
       Effect.sync(() => {
         Electron.ipcMain.removeListener(Channels.CAPTURE_ALLOWED, allowed);
         Electron.ipcMain.removeListener(Channels.CAPTURE, capture);
+        Electron.ipcMain.removeListener(Channels.DETAIL_FOCUS, focus);
+        Electron.ipcMain.removeListener(Channels.CODE_BOX, codeBox);
+        previewSurfaceLayouts.delete(codeOffers.redraw);
         Electron.ipcMain.removeListener(Channels.LOGIN_FORM_REPORT, detected);
       }),
   );
@@ -1274,11 +1352,48 @@ export const forwardCapturedSignIn = Effect.fn("DesktopAccounts.forwardCapturedS
   if (contents !== event.sender || !isCaptureGuest(event)) return;
   const origin = safeHttpOrigin(contents.getURL());
   if (origin === null || decoded.value.url !== origin) return;
-  const { step, username, password, path, newPassword } = decoded.value;
+  const { step, username, password, path, newPassword, hujiId, page } = decoded.value;
+  // A typed HUJI ID is never a password. It is kept only if the next HUJI document in this tab
+  // asks for HUJI's texted code (HUJI's match of ID and email). Anything else sent or shown, a
+  // history restore, leaving HUJI, or closing the tab drops it; the sender's own late load doesn't.
+  const hujiKey = `${tabId}\u0000${origin}`;
+  const now = yield* Clock.currentTimeMillis;
+  if (step === "huji-id" || step === "huji-confirmed" || step === "huji-page") {
+    for (const [stale, { at }] of hujiIdsSent)
+      if (now - at >= HUJI_CONFIRM_MS) hujiIdsSent.delete(stale);
+    const sent = hujiIdsSent.get(hujiKey);
+    if (step !== "huji-id" && sent && page !== undefined && page === sent.page) return;
+    hujiIdsSent.delete(hujiKey);
+    if (origin !== "https://idp.cc.huji.ac.il") return;
+    if (step === "huji-id") {
+      if (!hujiId || !username || !page) return;
+      hujiIdsSent.set(hujiKey, { hujiId, email: username, page, at: now });
+      if (!hujiTabsWatched.has(contents)) {
+        hujiTabsWatched.add(contents);
+        const drop = () => {
+          for (const key of hujiIdsSent.keys())
+            if (key.startsWith(`${tabId}\u0000`)) hujiIdsSent.delete(key);
+        };
+        contents.on("did-navigate", (_event, url) => {
+          if (safeHttpOrigin(url) !== "https://idp.cc.huji.ac.il") drop();
+        });
+        contents.once("destroyed", drop);
+      }
+      return;
+    }
+    if (step === "huji-confirmed" && sent)
+      hostWindow.value.webContents.send(Channels.HUJI_ID_TYPED, {
+        tabId,
+        profileId: identity.profileId,
+        url: origin,
+        hujiId: sent.hujiId,
+        email: sent.email,
+      } satisfies DesktopHujiIdTyped);
+    return;
+  }
   // A change or sign-in form was sent: its own request is looked for (see `armFill`), briefly.
   if (newPassword || password) submitSeen(contents.id);
-  const key = `${tabId}\u0000${origin}`;
-  const now = yield* Clock.currentTimeMillis;
+  const key = hujiKey;
   // A username step is kept for the password step that follows, in this process: a page's own
   // memory ends with the page. It is never sent on its own.
   if (step === "username" && !newPassword) {
@@ -1307,6 +1422,14 @@ export const forwardCapturedSignIn = Effect.fn("DesktopAccounts.forwardCapturedS
 });
 
 const USERNAME_STEP_MS = 10 * 60_000;
+/** How long a HUJI texted-code request waits for HUJI's next page, a captcha included. */
+const HUJI_CONFIRM_MS = 3 * 60_000;
+const hujiTabsWatched = new WeakSet<Electron.WebContents>();
+/** The ID and email a HUJI texted-code request sent from each tab, until HUJI's next page. */
+const hujiIdsSent = new Map<
+  string,
+  { readonly hujiId: string; readonly email: string; readonly page: string; readonly at: number }
+>();
 const earlierUsernames = new Map<string, { readonly username: string; readonly at: number }>();
 
 const FormReport = Schema.Struct({
@@ -1315,6 +1438,7 @@ const FormReport = Schema.Struct({
   userEdited: Schema.Boolean,
   hasPassword: Schema.Boolean,
   hasValues: Schema.Boolean,
+  prefilledUsername: Schema.optional(Value),
   boxes: Schema.Array(
     Schema.Struct({
       email: Schema.Boolean,
@@ -1326,6 +1450,7 @@ const FormReport = Schema.Struct({
   offer: Schema.optional(AccountPageOffer),
   code: Schema.optional(Schema.Literal(true)),
   oneTimeCode: Schema.optional(Schema.Literal(true)),
+  hujiStep: Schema.optional(Schema.Literals(["sms", "otp"])),
   newPassword: Schema.optional(
     Schema.Struct({
       minLength: Schema.Number,
@@ -1547,4 +1672,101 @@ const forwardLoginForm = Effect.fn("DesktopAccounts.forwardLoginForm")(function*
   const form = yield* readLoginForm(tabId);
   if (form && isCaptureGuest(event))
     hostWindow.value.webContents.send(Channels.LOGIN_FORM_DETECTED, form);
+});
+
+// Send through the frame's preload channel. Never interpolate a personal value into executable source.
+function deliverDetail(wc: Electron.WebContents, token: string, value: string) {
+  return new Promise<string>((resolve) => {
+    const frame = wc.mainFrame;
+    const finish = (result: string) => {
+      clearTimeout(timer);
+      Electron.ipcMain.removeListener(Channels.DETAIL_RESULT, receive);
+      wc.removeListener("destroyed", gone);
+      resolve(result);
+    };
+    const gone = () => finish("unknown");
+    const receive = (event: Electron.IpcMainEvent, id: unknown, status: unknown) => {
+      if (event.sender !== wc || event.senderFrame !== frame || id !== token) return;
+      finish(
+        status === "filled" || status === "changed" || status === "invalid" || status === "stale"
+          ? status
+          : "unknown",
+      );
+    };
+    // oxlint-disable-next-line effecttsgo/global-timers -- Bound the lifetime of these Electron event listeners.
+    const timer = setTimeout(() => finish("timeout"), 5000);
+    wc.once("destroyed", gone);
+    Electron.ipcMain.on(Channels.DETAIL_RESULT, receive);
+    try {
+      frame.send(Channels.INSERT_DETAIL, token, value);
+    } catch {
+      finish("unknown");
+    }
+  });
+}
+const detailDelivery = makeDetailDelivery((data) => signatureThumbnail(Electron.nativeImage, data));
+const decodeInsert = Schema.decodeUnknownOption(
+  Schema.Struct({
+    tabId: DesktopPreviewTabInputSchema.fields.tabId,
+    origin: Schema.String,
+    profileId: Schema.String,
+    token: Schema.String,
+    delivery: Schema.String.check(Schema.isMaxLength(500000)),
+    review: Schema.Boolean,
+  }),
+);
+const codeOffers = makeCodeOffers(previewSurfaceFrame);
+const offerCodes = Effect.fn("DesktopAccounts.offerCodes")(function* (
+  raw: unknown,
+  event?: AccountsInvokeEvent,
+) {
+  const input = decodeCodeOffer(raw);
+  if (Option.isNone(input) || !event || !(yield* appWindowSender(event))) return;
+  const { tabId, offer } = input.value;
+  if (offer === null) {
+    codeOffers.end(tabId, event.sender.id);
+    return;
+  }
+  const guest = yield* (yield* PreviewManager)
+    .accountsWebContents(tabId)
+    .pipe(Effect.orElseSucceed(() => null));
+  if (!guest || guest.isDestroyed()) return;
+  const host = previewOwner(guest);
+  if (host?.id === event.sender.id) codeOffers.offer(tabId, host, guest, offer);
+});
+
+const insertDetail = Effect.fn("DesktopAccounts.insertDetail")(function* (
+  raw: unknown,
+  event?: AccountsInvokeEvent,
+) {
+  const decoded = decodeInsert(raw);
+  if (Option.isNone(decoded) || !event || !(yield* appWindowSender(event))) return "stale";
+  const { tabId, origin, profileId } = decoded.value;
+  const manager = yield* PreviewManager;
+  return yield* Effect.gen(function* () {
+    const backend = yield* (yield* DesktopBackendPool.DesktopBackendPool).primary;
+    const config = yield* backend.currentConfig;
+    const secret = Option.isSome(config) ? config.value.bootstrap.desktopPageSealSecret : undefined;
+    if (!secret) return "stale";
+    const wc = yield* manager.accountsWebContents(tabId);
+    if (wc.isDestroyed()) return "stale";
+    const owner = previewOwner(wc);
+    if (
+      wc.getType() !== "webview" ||
+      owner?.id !== event.sender.id ||
+      !Electron.BrowserWindow.fromWebContents(owner)?.isVisible() ||
+      safeHttpOrigin(wc.getURL()) !== origin
+    )
+      return "stale";
+    const identity = accountsSessionIdentity(wc.session);
+    if (!identity?.persistent || identity.profileId !== profileId) return "stale";
+    const now = yield* Clock.currentTimeMillis;
+    const delivery = yield* Effect.try({
+      try: () => detailDelivery.open(wc, decoded.value, pageSealKey(secret), now),
+      catch: unavailable,
+    });
+    if (!delivery) return "stale";
+    if (delivery.preview !== undefined) return { preview: delivery.preview };
+    return yield* Effect.promise(() => deliverDetail(wc, decoded.value.token, delivery.value));
+  }).pipe(Effect.orElseSucceed(() => "stale"));
 });

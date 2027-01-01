@@ -7,7 +7,7 @@ import { GTProvider } from "gt-react";
 import "~/index.css";
 import { DEFAULT_LOCALE } from "~/i18n/locales";
 import "../scient-latex.css";
-import { LatexVisualEditor } from "../LatexVisualEditor";
+import { LatexVisualEditor, type LatexVisualOpenResult } from "../LatexVisualEditor";
 import { useLatexVisualTestOwner } from "../latexVisualTestOwner";
 import { clearVisualDraft } from "../visualDrafts";
 import { pagedLayoutSettled } from "../latexPagedGeometry";
@@ -23,6 +23,12 @@ function BenchmarkEditor(props: { source: string; draftKey: string }) {
   }, [value]);
   return (
     <LatexVisualEditor
+      stableOpening
+      onOpenResult={(result) => {
+        if (draftKeys.length === 1 && draftKeys[0] === props.draftKey)
+          if (benchmark.opened == null)
+            benchmark.opened = { at: performance.now(), outcome: result.outcome };
+      }}
       draftKey={props.draftKey}
       fileRevision="r1"
       rootRelativePath="main.tex"
@@ -45,6 +51,7 @@ function BenchmarkEditor(props: { source: string; draftKey: string }) {
 let root: Root | null = null;
 let draftKeys: readonly string[] = [];
 const benchmark = {
+  opened: null as { at: number; outcome: LatexVisualOpenResult["outcome"] } | null,
   published: "",
   open(source: string, key: string) {
     benchmark.close();
@@ -79,6 +86,7 @@ const benchmark = {
   close() {
     root?.unmount();
     root = null;
+    benchmark.opened = null;
     draftKeys.forEach(clearVisualDraft);
     draftKeys = [];
   },

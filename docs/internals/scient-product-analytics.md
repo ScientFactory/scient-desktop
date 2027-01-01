@@ -343,6 +343,13 @@ to fixed sections; nested project/provider identifiers and search text never
 leave the client. Global Settings/Usage observations belong to the primary
 environment; panel observations belong to the panel's environment.
 
+`sidebar.entry.opened` is the one click event: a press on a sidebar destination, by a stable key
+(`home`, `library`, `podcasts`, `sessions`, `scheduled_tasks`, `extensions`, `accounts`,
+`code_review`, `cloud`, `settings`, `usage`, `feedback`, `import`), with `sidebar` `expanded` or
+`collapsed`. Labels never leave, so renaming or translating one keeps its key. Several entries
+land on settings pages, so `settings.viewed` alone could not say whether the rail or the Settings
+list led there; actions such as Import and Send feedback had no signal at all.
+
 The view observer reads current visibility after coalesced consent discovery;
 leaving before discovery does not replay the abandoned view. At most 16 view
 observers are retained per connection. These events carry the existing ephemeral
@@ -366,6 +373,74 @@ is exported. Missing/evicted starts emit unavailable usage
 rather than attributing an unproven interval. Terminal failures/stops can consume
 tokens but usage remains Product-class, separate from Essential failures.
 
+### Conversation and fork continuity
+
+For builds with these fields, `provider.turn.sent`, `provider.turn.completed`,
+`provider.turn.failed` and `provider.turn.stopped` carry a `conversationRef` and
+a `runRef`. On a send, `submissionKind` separates the initial admission from a
+steer on a run already in progress. Admission can precede execution.
+Workspace preparation can retry under the same run ID. The observer deduplicates
+terminal events by run ID, so this path cannot establish a separate retry outcome. A different
+provider session or compaction can still belong to the same Scient conversation.
+A fork has a different conversation reference and carries its direct
+`parentConversationRef` where known. Follow those edges for nested forks.
+Side chats and delegated work do not establish a Scient fork edge.
+
+The observer hashes the local thread ID in memory. The analytics worker uses
+a separate random local key and the installation identity to produce a
+128-bit pseudonym before queuing the event on disk. The same installation
+can link events across restarts. Treat these links as persistent diagnostic
+metadata. No raw thread IDs, titles, messages or fork contents are added.
+Apply the existing availability, delivery and retention rules. Review this
+expanded event linkage and the feedback disclosure before rollout.
+
+`thread.created` counts listed, original threads and imports separately. Exclude
+delegation, moves and side chats. A new thread need never receive a turn.
+`thread.fork.failed` records an observed provisioning failure once per target
+during observation. The same worktree can later become ready. The observer
+only sees committed events, so it cannot count a rejected fork command.
+`thread.fork.completed` includes both references once setup is observed ready.
+Local forks can be ready at creation. Pending worktrees wait for readiness.
+A later turn can establish parentage even if the observer missed creation.
+Missing events, earlier versions, delivery loss and retention can leave gaps.
+A successful run alone does not establish that the person continued the same
+task or that their context was preserved. Evaluate an attached error only
+against the exact installation and failed run reference described in the
+[feedback contract](../../infra/scient-feedback/README.md).
+
+#### Turn, step and context evidence
+
+A terminal run records the last executing provider and selected model. A steer
+can restart the run on another provider. `provider.turn.usage` carries the same
+`runRef` when available so a private lookup can show the individual steps,
+including retries and child work. Sum tokens from one grain only. The provider
+step model key can fall back to the selection. `selectedEffort` comes from
+known model option values. Only an explicit root observation sets
+`observedEffort`. Both are closed categories. Missing means unknown.
+
+`contextBefore` and `contextLast` are ranges of reported used tokens divided
+by a positive context window at start and the last root measurement. They can
+be absent or stale. A context limit can come from a known failure code or
+a weaker local match on the terminal provider error. Only the category
+`code` or `message` leaves the computer. No error text is added.
+
+A standalone compaction command is manual, idle or automated. A compaction
+item on a normal prompt is provider-managed. Track its last status once
+per item, including provider items whose own node belongs to the root.
+A command without a matching item has unobserved compaction status even
+when the enclosing turn succeeds. No item does not rule out hidden compaction.
+
+The handoff strategy describes the plan. Only a consumed native fork or a
+matching delivery receipt on the current run establishes native, inline or
+injected delivery. A prepared or pending handoff alone cannot show delivery.
+Reported fork position is the source run ordinal in ranges when available.
+A merge-back alone does not establish a provider switch. Counts and elapsed
+times cover only the observed window, excluding missed history and other
+installations. A subsequent completed user turn is evidence of continued
+activity. It cannot establish that the reply preserved the right context.
+
+### Provider activity
+
 Existing provider discovery/readiness events mean observed ready, not a current
 signed-in account inventory. V2 `provider.turn.sent` measures a live,
 committed run admission (including queued work) or a new accepted steering
@@ -382,9 +457,10 @@ An unavailable watermark fails closed.
 The event subscription waits for the first valid watermark and can initialize
 after a later successful boundary; the fail-closed sentinel never becomes a
 permanent upstream stream cursor.
-The observer does not read message text or
-attachments; unknown input presence is omitted and attachment count stays
-`unknown`, rather than claiming an empty prompt. Existing explicit input
+Submission tracking does not read message bodies. The context observer checks
+the local command predicate on user messages (exact `/compact` and no attachments).
+It retains only the trigger category and initiator. Submission input presence
+is omitted when unknown and the attachment count stays `unknown`. Existing explicit input
 booleans and attachment buckets from older producers remain accepted.
 
 `provider.turn.usage` also carries who started the turn: `createdBy`,
@@ -429,6 +505,23 @@ A failed sign-in (`action: sign-in`) carries `failureReason`, set where the fail
 provider's own account check is authoritative (Claude) finishes as soon as a fresh check, every
 15 seconds while it waits, finds the account connected, even when the provider's process has not
 ended; builds up to 0.6.30 reported such a sign-in as failed after 10 minutes.
+Antigravity's `provider.sign_in.progress` uses the sign-in's hashed `attemptRef`.
+It records the stage, outcome, duration buckets and, when available, a numeric
+three-part runtime version and source. `rejectedResponses` counts responses the
+server rejected before forwarding. It excludes invalid pastes caught locally. Browser opening
+measures the request to open a page. Google approval is a separate step.
+A failed attempt also carries the reference, stage and any recognized problem
+category. No response, URL, browser profile, raw CLI text or local path is sent.
+
+A failed Antigravity sign-in also sends `provider.sign_in.diagnostic`: `failedStep`
+(`stop_sessions`, `code_login`, `runtime_start`, `initialize`, `start`, `verify`), the same
+`failureReason`, `failureType` (`setup_error`, `spawn`, `process_exited`, `input_stream_ended`,
+`protocol_parse`, `transport`, `request`), `beforeSignInPage`, and when known the process
+`exitCode`, an allowlisted `systemErrorCode` (`ENOENT`, `EACCES` …), `setupOperation`, the ACP
+`acpMethod` and JSON-RPC `acpCode`, and `runtimeSource` (`path`, `managed`, `override`) with
+`runtimeVersionKnown`. The fixed problem category `unsupported` means the CLI
+rejected the code sign-in flag. Before this, every Antigravity failure before its sign-in page was
+`provider_failed`; one that exited or never started is now `provider_exited` or `start_failed`.
 No URL, host, path or error text is sent. Builds up to 0.6.29 sent `compressed` instead of
 `downloadVariant`, and `failureClass: unknown` on the other lifecycle events.
 `provider.runtime.first_pick` is sent once per installation when the user first
@@ -718,15 +811,59 @@ upstream adds later, are sent as recorded.
 features the way T3's `FeatureUsage` records T3's:
 
 - **People:** Scient WebSocket requests (Compute, data tables, Run File, Accounts and papers,
-  extensions, skills, custom models, PDF export) join T3's `feature.used` table, credited to the
+  extensions, skills, custom models, PDF export, podcasts, transcription words) join T3's
+  `feature.used` table, credited to the
   connecting surface. Scient's HTTP actions (Overleaf, Sources, LaTeX SyncTeX and toolchain,
   images, thread queue, conversation import/export, Word export) record `feature.used` with
   `outcome` (`ok` or `error`) and `durationMs` through one router middleware keyed on the path.
 - **Agents:** Scient's working tools (`SCIENT_ACTION_TOOLS`: compute, notebooks, LaTeX, PDF,
-  export, Overleaf, papers, sources, accounts, projects, skills) record `mcp.tool.invoked` on
+  export, Overleaf, papers, sources, accounts, podcasts, transcription, projects, skills) record
+  `mcp.tool.invoked` on
   success too. Read, list and status tools stay failure-only, as in T3, except
   explicit WhatsApp reads, which count successful calls to measure adoption. Background
   WhatsApp sync and successful status polls are excluded.
+- **Every tool's success rate:** agents call read and status tools in loops, so instead of an
+  event per call, [`ToolTurnAnalytics.ts`](../../apps/server/src/telemetry/ToolTurnAnalytics.ts)
+  counts every call of Scient's MCP server except the browser's (`preview_*`, which has
+  `browser.turn.summary`) per calling thread in memory, and the turn's terminal observation sends
+  one `mcp.turn.summary`: `calls`, `failures`, `cancelled` (a call with no result because it was
+  stopped), `recoveredFailures` (a failure a later call of the same tool got past),
+  `endedOnFailure`, `toolCount`, `msBuckets` (all calls under 250 ms, 1 s, 3 s, 10 s, 30 s, 60 s
+  and slower) and, for the 32 most called tools, `tools` with `toolCalls`, `toolFailures`,
+  `toolCancelled`, `toolMs` (total) and `toolMaxMs` item by item; the rest are summed in
+  `otherToolCalls`, `otherToolFailures` and `otherToolCancelled`. A tool's success rate is
+  (`toolCalls` − `toolFailures` − `toolCancelled`) / `toolCalls`; its failures' codes stay on
+  the failed calls' `mcp.tool.invoked`. A call that asks for input and is retried counts once,
+  calls from outside clients (no calling thread) are not counted, and a turn that ends after a
+  server restart loses the calls before it. Turn summaries and `mcp.tool.invoked` use the same
+  tool names. Thread launch, send, send with attachments, transfer, queue and pending request
+  keep their upstream `t3_*` identifiers even though agents call them as `scient_*`.
+  Earlier builds omitted successful launches and attachment sends from handoffs and used
+  `scient_*` names for their failures and turn counts. Account for this change when comparing
+  activity across versions.
+  Each thread keeps running totals, never a list of calls, so a long turn costs no more memory than a
+  short one, and only a host that collects analytics keeps them. An MCP call names its thread
+  but not its run, so each call reads its thread's run generation when it starts: the generation
+  moves when a working run ends or another replaces it, not when a run starts after an idle spell.
+  A call counts, browser calls too, only if its generation still holds when it returns, for the run
+  then working; only that run's end takes it. A call that starts before the observer sees its run
+  begin counts in that run; cancelling a message queued behind a working run leaves that run's
+  calls in place; and a call that returns after its run ended, even once the next run has started,
+  counts in neither.
+- **What a person answered:** tools that show a person a card or a sign-in succeed whatever they
+  did, so `outcome: ok` alone cannot tell a saved key from a declined card.
+  [`ToolAnswers.ts`](../../apps/server/src/telemetry/ToolAnswers.ts) adds `answer` from the
+  result's closed status: `scient_account_add` and `request_secret` (`saved`, `declined`,
+  `cancelled`, `timed_out`, and for Accounts `exists`, `signed-in`, `turned_off`, `linked`,
+  `choose`, `unavailable`) and `scient_account_sign_in` (`signed-in`, `needs-user`,
+  `password-rejected`, `code-rejected`, `limited`, `failed`). `cardShown` says whether the person
+  saw a card (an agent passing a value it already had, or an account Accounts already holds, shows
+  none) and `accountKind` (`api_key`, `website`, `university`) which kind of account was asked
+  for. `request_secret` successes are now recorded for this. Other prompts a person answers
+  already carry their answer: Needs-you entries (`credential.needs_you` `outcome`), connector
+  sign-ins (`extension.sign_in.finished`), agent sign-ins (`provider.lifecycle.*` with
+  `action: sign-in`), approvals and questions (`provider.request.responded` `decision`) and
+  sign-in windows (`accounts.browser_window`).
 - **Compute language:** `compute-run` operations from interactive Compute carry `language`.
 
 - **Messages people send:** `client.turn.requested` carries the message's length (`messageChars`,
@@ -744,24 +881,71 @@ route or tool name no longer exists.
 ### Extensions
 
 [`ExtensionAnalytics.ts`](../../apps/server/src/telemetry/ExtensionAnalytics.ts) says which
-extensions people have, sign in to and use. An extension is named by its public identity: a
-registry or plugin name, its display name, and a hosted service's host, never its address.
+extensions and skills people have, sign in to and use, by their names, because the names show
+which connectors and skills people need. That includes ones a person built or added themselves:
+a connector's catalog or registry name, or else its hosted service's host or its server's name
+(`connector`), its server and display names (`connectorServer`, `extensionName`), an agent's own
+MCP server (`mcpServer`), a plugin and its marketplace (`plugin`, `marketplace`, from private and
+local marketplaces too), the tools agents call on any connector (`tool`), and each skill's name and
+description (`skillName`, `skillDescription`). Never an address, path, key or account.
 
-- `extension.observed`: each Scient connector when Scient starts (`owner: "scient"`), and each
-  agent's own plugin and MCP server from its provider snapshot (`owner` = the agent), once per run
-  for each state, so a server that becomes signed in reports again.
+A plugin is named by its own id: the `name@marketplace` in the id the agent gives (Claude prefixes
+it, as `claude:user:x@shop:0`), else the id itself with no marketplace. A marketplace's display
+name (Codex reports one) never replaces the id's, and a scoped npm id (`npm:@lab/x`) is never split
+at its scope.
+
+Every name and description is free text someone wrote, so one sanitizer in the contract
+(`guardedText` in `contract.ts`) cleans each one; producers do not clean or cut them, except at its
+4096-character input limit (`ANALYTICS_TEXT_INPUT_LIMIT`), where the sanitizer drops the token such
+a cut may have left unfinished. It strips control characters and, before any cut, replaces an
+email, a link (`scheme://`, `www.`, a host with a path), a file path (also inside backticks, quotes
+or brackets, and a Windows path with spaces) or a run of seven or more digits (a phone number or an
+ID) with `[email]`, `[url]`, `[path]` or `[number]`. It then cuts a name to 80 characters and a
+description to 256 (the wire's longest string) without ever cutting a marker, and drops a value
+with nothing left but markers. A registry-shaped name gets no pass around it. An email-shaped
+plugin id is never split into a plugin and a marketplace. These events are `product` level, so
+turning product analytics off stops them, names included.
+
+Every extension event is otherwise closed: the contract keeps only the fields below, each a closed
+value, count or guarded name, and drops anything else. A plugin's `version` is never sent.
+`pluginSource` is `local`, `remote` or `unknown`, and `scope` is from a closed list. The agent
+instance (`providerInstance`, and `callerProviderInstance` on tool calls) is sent as before.
+
+- `extension.observed`: each Scient connector when Scient starts and then once a day
+  (`owner: "scient"`), and each agent's own plugin and MCP server from its provider snapshot
+  (`owner` = the agent), when Scient starts, at each provider change and once a day from the
+  snapshot already held, each state once a day, so a server that becomes signed in reports again.
+  Each agent's skills come the same way (`extensionKind: "skill"`, with `skillName`,
+  `skillDescription`, `scope` and `enabled`), once a day however many projects list one. Each
+  agent's plugins, MCP servers and skills, and Scient's connectors, have their own daily room of
+  500, so many skills never crowd out plugins or servers. A look sends at most 200 rows; the rest,
+  and any row the analytics queue turns away, wait for the next look, a minute later.
+- `extension.inventory_truncated`: an inventory cut short, once a day per owner and kind, with
+  `owner`, `extensionKind` and how many distinct extensions it left out (`omitted`). It is
+  `critical`, so a queue the inventory filled still takes it.
 - `extension.changed`: every saved connector change, from any path: `added`, `removed`,
   `connected` (signed in), `credential_replaced`, `needs_sign_in`, `needs_key`, `enabled`,
   `disabled`.
 - `extension.sign_in.started` and `extension.sign_in.finished`: each connector sign-in, with
   `outcome` and, when it fails, why (`failureClass`, or `reason`: `denied`, `expired_link`,
   `exchange_failed`, `service_<OAuth error code>`, `service_error`, …).
+- `extension.broke` and `extension.restored`: see Breaks and recoveries.
 - `extension.tool.called`: every tool call an agent makes through Scient's connector proxy, with
-  `tool`, the calling provider instance and what the agent got: `ok`, `denied` (off, not signed
-  in) or `error` with `failureClass` (`busy`, `session_gone`, `lost`, `rejected`, `not_mcp`,
-  `http` with `httpStatus`). An MCP result that reports a tool error still counts as `ok`.
-- Extensions page actions (`extensions.connector.add`, plugin remove and on/off,
-  `providers.plugin.action`) carry the connector or plugin they name.
+  `tool`, `callerProviderInstance` and what the agent got: `ok`,
+  `denied` (off, not signed in) or `error` with `failureClass` (`busy`, `session_gone`, `lost`,
+  `rejected`, `not_mcp`, `http` with `httpStatus`, `unanswered`: MCP headers whose answer never
+  came, a 202 or 204 with no answer, or the error Scient writes for a local program that stopped or
+  restarted before answering). A call is `ok` only once the service's or program's own answer
+  arrives; an MCP result that reports a tool error still counts as `ok`. An unanswered call neither
+  opens nor ends an outage.
+- Extensions page actions carry the connector they add, and `providers.plugin.action` the
+  instance, plugin and MCP server it acts on; removing or switching a Scient plugin names it. These
+  `feature.used` actions (`extensions.*`, `providers.plugin.*`, `providers.store.*`,
+  `providers.skills.*`) are closed like the extension events: feature, surface, variant, outcome,
+  duration, the names and the instance, cleaned.
+- `mcp.tool.invoked` for `scient_skill_load` and `scient_skill_save` names the skill
+  (`skillName`) and its description (`skillDescription`: a load's from its result, a save's from its
+  `SKILL.md`), cleaned the same way.
 
 Calls to an agent's own MCP servers do not pass through Scient, so their use is not counted.
 
@@ -809,8 +993,12 @@ failure streak, whether the turn ended on a failure, total/p50/p95/max call time
 group, `<group>Calls`/`<group>Failures`/`<group>Ms` and `<group>MsBuckets`: call counts under
 250 ms, 1 s, 3 s, 10 s, 30 s, 60 s and slower. `sites` (most frequent first, at most 16) has
 `siteCalls` and `siteFailures` item by item, and `actActions` (the `preview_act` actions, at most 16) has `actActionCalls` and `actActionFailures`, so successes per site and per action are calls
-minus failures. It also lists failed sites, error codes, page load errors and how often a page
-needed another account. With every tool group and the longest host names it stays within the
+minus failures. It also lists failed sites, error codes, the failures' own classes
+(`failureClasses`: `page_not_ready`, `host_overrun`, `control_agent_mismatch` and the other
+`control_<reason>` values, `stale_ref`, `script_exception`, `navigation_network`,
+`accounts_denied` …, from a closed list), page load errors and how often a page needed another
+account. Error codes alone said `timeout` for both a page that was not ready and a host that
+overran, and `control_interrupted` for every way control was lost. With every tool group and the longest host names it stays within the
 wire limits of 64 fields and 16 KiB.
 
 From the desktop renderer, `browser.site.viewed`
@@ -824,10 +1012,19 @@ status cache still arrives, and time from before consent is never sent. `Analyti
 rejects a stretch whose context is missing or from before a server restart, as it does for voice
 and operation outcomes. Only the desktop app's hosted tabs report it.
 
-Successful tool calls are still not recorded one by one. A failed `preview_*` call's
+Successful tool calls are still not recorded one by one; `mcp.turn.summary` counts other tools' calls. A failed `preview_*` call's
 `mcp.tool.invoked` also carries its `site`, its `preview_act` `action`, a snapshot timeout's
 first `pendingStage`, and failure classes for lost control (`control_<reason>`) and refused
 elements (`stale_ref`, `bad_locator`, `bad_selector`).
+
+### Accounts saves and fills
+
+The server's `feature.used` for `accounts.save` says what was saved: `variant` `create`, `update`
+or `repair` (a phone replacing a rejected key) and `accountKind` (`website`, `university`,
+`api_key`, `database`). `accounts.fill` names the filled row's `accountKind` and `signInState`
+(`working`, `broken`, `signed_out`, `unknown`), read from Accounts as the fill starts, so fills of
+broken sign-ins can be counted. Saves an agent asks for are `mcp.tool.invoked` with `answer` and
+`accountKind`. Builds before this sent neither field.
 
 ### Sign-in and browser-import observations
 
@@ -840,6 +1037,10 @@ app's own platform (`getClientPlatform`), not the server's, which can be another
 - `accounts.google_signin.blocked`: Scient's browser stopped a Google sign-in page (`variant`:
   credentials, transit or rejected; `context`: tab, popup or frame), recorded once by the window hosting
   the tab. It is not the person's screen: what Google would have shown is unknown.
+  The notice over it records the person's answer as `credential.repair` with `surface: "browser"`,
+  `credentialKind: "website"` and the site it restarts at (Google's own for Google's sign-in):
+  `opened` (Open in my browser), `reconnect` (the sign-in window, whose outcome is
+  `accounts.browser_window`) or `dismissed`.
 - `accounts.huji_setup` records the choice of guided setup or import (`started`), opening HUJI,
   a handoff, a local image problem or an early close. `closedAt` groups the last observed step.
   A `no_result` may mean a window could not open or an older desktop reported a close.
@@ -850,8 +1051,17 @@ app's own platform (`getClientPlatform`), not the server's, which can be another
   no proof of delivery. `timeout` follows a dispatch attempt. Compare the
   selected interval by source (`timing`), the last page category, whether a refusal was already
   visible and whether the document changed. The existing university sign-in counter covers
-  the same RPC. These two HUJI events accept only fixed fields and categories. Neither sends
+  the same RPC. HUJI events accept only fixed fields and categories. None sends
   an account or attempt identifier, site, credentials, page content or error text.
+  A trial can report browser route and readiness, furthest phase, first or replacement setup,
+  retry of the same unexpired guided capture, and duration including preparation. Retry tracking
+  is local and ends with the process.
+- `accounts.huji_profile` reports outcome (ok, error or cancelled) and duration
+  of a requested follow-up sign-in. An already connected profile skips this step. These event
+  totals cannot be joined into a per-person funnel or prove that a publisher granted access.
+- Background `credential.renewal` attempts on university rows set up for HUJI codes carry
+  `hujiAutomatic: true`. This excludes policy stops before an attempt and routine checks.
+  A successful renewal can reuse an existing session without entering a new code.
 - `accounts.browser_window`: one run of the sign-in window in the person's own Chromium browser,
   with its outcome, the browser kind, its purpose and, when Google cookies came back, Google's
   answer right after the copy. `copied` means cookies were written, not that a sign-in will last.
@@ -934,6 +1144,13 @@ the same rule again (DNS shape, then the public-suffix list), to credential even
   background renewal's `blocked_by_policy` is sent once per signed-out spell. Neither sent
   anything, so `attemptsBucket` does not count them. A code from WhatsApp is `twoFactor:
   "whatsapp"`.
+- A renewal that ends `failed` says where it stopped in `stopReason`: `captcha`, `needs_person`,
+  `managed_device`, `network_limited`, `off_site`, `choose_account` (an account list without the
+  saved one, common on Google), `unconfirmed`, `missing_details`, `password_returned`,
+  `password_sent_once`, `too_many_steps`, `wrong_account`, `cancelled`, `could_not_notify`,
+  `signed_out_here`, `browser_error` or `other`. It is read on the computer from the attempt's
+  fixed messages or the factor it met; the message never leaves. Builds before this sent a bare
+  `failed`.
 - `provider.lifecycle.*` sign-ins say `signInKind`: `reconnect` when this computer saw the
   instance signed in before (this run, or the ledger from an earlier one), else `first`. A failed
   turn's `authFailure` comes from the adapter, or from a code that names the account; a bare HTTP
@@ -942,6 +1159,37 @@ the same rule again (DNS shape, then the public-suffix list), to credential even
 - An agent's Reconnect on Accounts opens its sign-in card in place and records
   `credential.repair` `reconnect` with no `outcome`: whether it worked is that credential's
   `credential.restored`, sent once the provider shows the sign-in working again.
+
+## Breaks and recoveries
+
+Whatever drops and comes back reports both ends the same way: one break event per spell (repeated
+failures of the same spell add nothing), and one recovery event when it works again, with
+`sinceBrokeBucket` (the credential buckets: `under-5m` to `over-90d`) for how long it was broken.
+Spells are kept in memory, except credentials' (their ledger, above): a restart forgets an open
+spell, so its recovery is never reported.
+
+| What                               | Break                                                               | Recovery                                                                                                        |
+| ---------------------------------- | ------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| Sign-ins, keys, connector sign-ins | `credential.broke`                                                  | `credential.restored` (`sinceBrokeBucket`)                                                                      |
+| WhatsApp's background connection   | `feature.used` `whatsapp.connection_failed`                         | `feature.used` `whatsapp.reconnected` (`sinceBrokeBucket`, from when the connection went down)                  |
+| An agent provider's readiness      | `provider.readiness.changed` to `warning` or `error`                | `provider.readiness.changed` to `ready`, with `sinceBrokeBucket` from the first warning or error                |
+| A connector answering agents       | `extension.broke` (`failureClass`: `failed`, `not_mcp`, `http` 5xx) | `extension.restored` (`sinceBrokeBucket`, `failedCallsBucket`) once an answer to a call arrives                 |
+| A LaTeX document building          | `scient.operation.failed` (`latex-build`)                           | the next `scient.operation.completed` of that document: `recovered`, `sinceBrokeBucket`, `failedAttemptsBucket` |
+
+WhatsApp phone removal and restrictions end an outage with their own state, not a reconnect. A
+provider that is disabled or leaves the snapshot drops its spell. A connector's refused key or
+sign-in, or one found missing, is a credential break. Only a request that failed on the network
+(a refused, reset or unresolved connection, a TLS or certificate failure, or a timeout), or an
+answer that is not MCP or is a 5xx, opens a connector break: a request Scient could not build, an
+unrecognized local error, a saved sign-in Scient could not read, a key it could not borrow, a
+sign-in it could not renew right now, Scient's own address policy, a busy connector, an expired
+session or a tool's own 4xx does not. A spell
+ends when the first answer to a call arrives, a tool's own error included, timed by that answer even
+if the stream stays open: headers followed by silence do not end it, and a call still waiting
+changes nothing. Connector outage events name the connector as the other extension events do, with
+its hosted service's host as `site`. A
+LaTeX document is told apart by its local build key, which never leaves the computer; a cancelled
+build neither opens nor ends a spell.
 
 ## Whose failure, and what agents run outside Scient
 
@@ -981,9 +1229,284 @@ preview that gave up while Scient's browser was still downloading (`preview_brow
 unpacking (`preview_browser_unpacking`) is `scient`. A delegation naming a model its provider does
 not list (`delegate_model_not_offered`) or a name matching several (`delegate_model_ambiguous`) is
 `input`; a model that needs a newer provider CLI (`delegate_model_needs_update`) is `environment`.
+A LaTeX build that failed as `compile_error` also carries `texErrorClass`, what TeX stopped on,
+read from TeX's own fixed wording of the build's first error
+([`latexLog.ts`](../../apps/server/src/scient/latex/latexLog.ts) `latexErrorClass`):
+`undefined_control_sequence`, `missing_package`, `missing_file`, `undefined_environment`,
+`mismatched_environment`, `missing_begin_document`, `already_defined`, `option_clash`,
+`preamble_only`, `no_line_to_end`, `float_error`, `unicode_character`, `missing_dollar`,
+`unbalanced_braces`, `misplaced_alignment`, `runaway_argument`, `missing_number`, `double_script`,
+`missing_control_sequence`, `capacity_exceeded`, `font_error`, `write_failed`, `bibliography`,
+`graphics`, `package_error`, `class_error`, `latex_error`, `emergency_stop` (only when nothing
+before the stop was reported), `other` or `none`. The message, command, file and package names
+never leave the computer.
 Older builds keep their earlier owners, so compare owners by `appVersion`.
 Compute runs also carry `actor` (`user` or `agent`), `entry` (`console`, `file`, `selection`,
 `cell`, `run-file`) and `runtimeSource`.
+
+## Word, PowerPoint and Excel
+
+One recorder ([`officeAnalytics.ts`](../../apps/web/src/scient/office/officeAnalytics.ts)) serves the
+three editors and their readers. `app` is `word`, `powerpoint` or `excel`; the closed lists of
+actions, reasons and file contents are in
+[`officeEvents.ts`](../../packages/scient-analytics/src/officeEvents.ts), and the event normalizer
+drops everything else. A name that is not listed becomes `other`, which means the list needs an
+entry.
+
+| Event                    | Sent                                                                                                                        | Properties                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| ------------------------ | --------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `office.switch.observed` | By the server, once per app when it starts, once a day while it runs, and at each change                                    | `app`, `enabled`, `change` (`none`, `on`, `off`)                                                                                                                                                                                                                                                                                                                                                                                       |
+| `office.opened`          | Once per opening of a file in a reader or an editor, when it is ready, fails or is left before either                       | `app`, `surface` (`reader`, `editor`), `outcome` (`ready`, `failed`, `left`), `switch` (`on`, `off`, `unavailable`), `readyMs`, `waitedMs`, `kept`, `limited`, `afterFailure`, `reason`, `failureOwner`, _file_, _client_                                                                                                                                                                                                              |
+| `office.session.started` | When an editor is ready and on screen, and again when someone goes on after a session ended by itself                       | `app`, `sessionRef`, `continued`, _client_                                                                                                                                                                                                                                                                                                                                                                                             |
+| `office.session.ended`   | One summary per session: the editor was left or closed, ten minutes passed without a key, click or scroll, or the app quits | `app`, `sessionRef`, `endedBy` (`reader`, `closed`, `idle`, `hidden`, `quit`), `visibleMs`, `activeMs`, `actions` with `actionVia` (`toolbar`, `menu`, `keyboard`, `page`) and `actionCounts` item by item, `otherActions`, for each step (`edit`, `save`, `draft`, `merge`, `copy`, `draw`) `<step>Ok`, `<step>Problems` and `<step>Recovered`, `saveP50Ms`, `saveMaxMs`, `typedKeys`, `typingP50Ms`, `typingP95Ms`, _file_, _client_ |
+| `office.problem`         | When a step fails or is refused, at most three times per session for one step, action and reason                            | `app`, `surface`, `sessionRef`, `step`, `result` (`failed`, `refused`, `withheld`), `reason`, `failureOwner`, `action`, `shown`, _file_, _client_                                                                                                                                                                                                                                                                                      |
+| `office.gave_up`         | Someone went to the reader, another program or a copy within two minutes of a problem that nothing had put right            | `app`, `sessionRef`, `how` (`reader`, `other-program`, `copy`), `step`, `result`, `reason`, `failureOwner`, `action`, `afterMs`, _client_                                                                                                                                                                                                                                                                                              |
+
+_File_ is `fileSize` (`under-100kb` to `over-20mb`), `items` (slides, sheets or, as the file itself
+says, pages: `1` to `over-50`), `contains` (a list from a closed set, such as `charts`,
+`pivot-tables`, `tracked-changes`, `comments`, `macros` or `right-to-left`) and `containsPartial`
+when a part was too large to look at. _Client_ is `route`, `clientOs` and `clientDeviceType`.
+
+**Contents never leave.** No text, value, formula, comment, name (file, folder, sheet, style,
+object, author), document or thread identifier, or error text is read into an event. `sessionRef`
+is random and made for one session. The file's facts are read in a worker from the names of its
+parts and a few fixed XML marks; only the closed names come back.
+
+**What the numbers mean**
+
+- `readyMs` is from the request until the document is laid out and its pages are known (`reader`,
+  just before the first page is painted, or for a project workbook when its first rows are read), it
+  takes edits (`editor`, Word) or the first slide or cells are painted (`editor`, PowerPoint and
+  Excel). It is not sent when the window was hidden meanwhile, or for a try
+  after a failure that nobody saw begin. `kept` marks a document still in memory from a moment
+  before: leave those out of speed. `limited` says that the reader was already known to leave
+  something out; pages left out later are not reported.
+- `editOk` counts accepted actions. A run of typing is one `type` action, ended by a pause of two
+  seconds or another action. `copy`, `find` and `save` are actions but not edits. Edits of an agent
+  are not here: `mcp.tool.invoked` has them (below).
+- `<step>Problems` counts every problem of the session, including those over the cap of
+  `office.problem`. Use it for rates and `office.problem` for reasons; never add the two.
+  `<step>Recovered` counts problems after which the same step, and for an edit the same action,
+  worked in that session. Word's saves that go on failing for the same reason are one problem until
+  one works. A problem that comes after the summary, such as a late failed save of an editor left
+  for the reader, is an `office.problem` with that `sessionRef` and in no summary.
+- A file that does not open is only in `office.opened`, never in `office.problem`.
+- `withheld` is something the person was not offered and not told about, such as an object on a
+  slide that cannot be selected. Nobody tried it, so it is in `office.problem` only and in no
+  `<step>Problems`. `shown` says whether there was a message.
+- `office.gave_up` can also name the step `open`: the file did not open and they went elsewhere.
+- `typingP50Ms` and `typingP95Ms` come from the browser's own Event Timing: from the key to the next
+  frame, in steps of 8 ms. The browser does not report frames within 16 ms, so `16` means 16 ms or
+  less. `typedKeys` is how many
+  keys were timed: not those in Find, a dialog or the toolbar, and not those Word held until it had
+  the turn and then played again, as after each pause. A browser without
+  Event Timing sends neither.
+- Going to the reader ends the session, after the save that comes with it. The editor may stay in
+  memory: coming back is a `continued` session and no new `office.opened`.
+- A chart brings its data as an embedded workbook, so such a file has `embedded-files` as well.
+- `activeMs` adds up the time between keys and clicks in the editor when it is under 30 seconds.
+- Word saves by itself. `saveOk` counts each time the file caught up with edits made in this editor;
+  saves of an agent's or another window's edits are not counted, unless one write held both.
+  `saveP50Ms` is how long the server took to write it. In PowerPoint and Excel the action `save`
+  counts presses and `saveOk` the saves that were confirmed, also when that came later.
+- `copyOk` means that the download was started. Whether it was kept is not known.
+- `draw` counts slides and areas of a sheet painted after the first, which belongs to the opening.
+- Word's shortcuts reach the document without a command, so a change right after one is counted as
+  that shortcut's action, and as `other` when the shortcut is not listed in `wordAnalytics.ts`.
+
+**Excel** ([`sheetAnalytics.ts`](../../apps/web/src/scient/sheets/sheetAnalytics.ts)) is told by the
+open workbook of each command and what came of it.
+
+- Every cell that is entered is one `type`, or one `formula` when it starts with `=`; there are no
+  runs of typing. A cell chosen from its list is `choose-item`. Whether a text starts with `=` is
+  all that is looked at, and it stays in the window. Which functions are used is not recorded.
+- An edit that changes nothing, such as entering what is already there, counts as neither. One that
+  is left out because the one before it was refused is not a second problem.
+- The reason of a refusal is `why`, a closed code beside its text (`RefusalWhy` in
+  [`session.ts`](../../packages/scient-sheets/src/session.ts)). The text can quote the file, as a
+  rule's own message does, and is never sent. A refusal added later must name its code to compile.
+  `conditional-format` also stands for a validation rule that cannot be moved, and `chart` for a
+  picture.
+- A workbook that can only be read, or that another window has open, shows in the editor all the
+  same. For editing it did not open: `failed` with `unsupported` or `other-window`.
+- A file that changed outside is a `merge` problem once, when the person is asked, and `mergeOk`
+  when edits of theirs went into it. Discarding them is no `mergeOk`. A second one, `refused`, says
+  that not all of them had a place there. `unconfirmed` is a file that is as they left it, with a
+  save in between that got no answer. Opening the file anew for this is no new `office.opened`, and
+  the session goes on.
+- `draftOk` is an opening that brought back edits from before, or edits that could be stored on the
+  computer after all. Saving them to the file instead is neither.
+- `copy` and `cut` count once the cells are on the clipboard, and are no edits: cut cells that are
+  pasted are `cells-move`. When one fails (`engine`, `too-many`) that is in `editProblems` all the
+  same.
+- However many things go wrong with one opening, it is one `failed`. A workbook unlocked with a
+  password is only shown, so for editing it is `failed` with `protected`.
+- The reader of a project workbook gets rows from the server, not the file, so it reports no _file_.
+- The cell being typed in when the file is closed is kept, but not counted.
+
+**Agents** edit Word through `scient_word_edit` and `scient_word_undo`. Both are in
+`SCIENT_ACTION_TOOLS`, so each call is one `mcp.tool.invoked` with the reason of a refusal in
+`failureClass`; a call that changed the document but not yet the file has `outcome: ok` and
+`failureClass: word_not_saved`. The editor that shows the same document records nothing for it.
+
+**What stays uncounted.** A crash, a kill or a power cut loses the summary of the session in
+progress. It leaves an `office.session.started` without an `office.session.ended`, so the share of
+lost sessions is known and their contents are not. Quitting sends the summary first
+(`scient:quit`, `pagehide`), as far as the server still answers. A server restart or a change of consent ends what an open
+session can report. An opening or a session counts from the moment the client knows that it may
+collect, so the first ones after a connection can be missed; what was done before is not sent. A key that the Word engine itself ignores (in a locked field, say) is not a
+refusal here, as the engine does not say so. File actions outside the file panel, and what someone
+then does in Word, PowerPoint or Excel, are not seen.
+
+## Compute sessions, packages, notebook runs and worktrees
+
+These answer whether Compute works for agents and people, and whose failure it is when it does not.
+Each comes from the service that owns the outcome, at a seam other changes should keep calling:
+
+- **`compute-session`** (`scient.operation.*`): one per session start, from reservation to ready,
+  in [`ComputeSessionAnalytics.ts`](../../apps/server/src/telemetry/ComputeSessionAnalytics.ts),
+  fed by `ComputeSessionService.publishSession` (every session record change). It carries
+  `sessionKind` (`console`, `file`, `notebook`, `agent`, `run-once`, `notebook-run`), `actor` (who
+  asked for the session, from its `requester`), `lifetime` (`session` or `fresh`) and, once a
+  runtime is chosen, `runtimeSource`, `runtimeVersion` (major.minor), `runtimeOrigin` (a category
+  such as `conda`, `venv`, `pyenv`, `homebrew`, `jupyter-kernel`; never an environment's name),
+  `runtimeArchitecture` and `privateKernel` (Python launched with Scient's own ipykernel). A
+  failed start adds `failureStep`: `admission`, `project`, `discovery`, `verification`, `setup`,
+  `launch`, `connection` or `handshake`, and the runtime facts listed under
+  [An agent's Compute call](#an-agents-compute-call). A start refused before any session existed is reported
+  once from `startSession`. A clean run that waits for room reports one start, with
+  `waitedForRoom: true`; its earlier refusals are not failures. A start stopped before it was ready
+  is `cancelled`. One a server crash interrupted is `failed` (`app-restart`) when the next server
+  settles it. An outcome is sent even when Scient could not save the session.
+- **`compute.session.ended`**: one per session that was ready, with `endReason`: `completed` (a
+  fresh session whose run finished), `stopped`, `reclaimed` (closed to make room for another
+  session), `app-quit` (stopped as Scient closed), or a loss (`server-restart`, `kernel-exited`,
+  `transport-failed` and the other run loss reasons, owned as for runs). Sessions a previous server
+  left running are reported when this one settles them (`recovered: true`), shortly after startup;
+  their duration ends at their last recorded activity. A session's own history is not replayed.
+- **Sessions closed to make room.** Nothing closes an idle agent session until another session
+  needs its slot. Count those with `compute.session.ended`, `endReason: reclaimed` and
+  `sessionKind: agent`; `idleBucket` (`under-10m`, `10m-1h`, `1h-6h`, `6h-24h`, `over-24h`) says how
+  long each had been idle. When the same chat later has a new session of that language ready, its
+  `compute-session` completion carries `replacesReclaimed: true` and the same `idleBucket`. Their
+  ratio is how often closing a session cost an agent its variables. The chat is matched in memory
+  and never sent. A session closed before Scient restarted still matches, without the bucket.
+- **`compute-run`** adds `lifetime`, `runtimeVersion`, `runtimeSource: unresolved` for a run settled
+  before its session chose a runtime (it used to report the reservation's placeholder), and for a
+  missing module `missingPackage`, only when the module is a public package in the contract's list
+  ([`computeFacts.ts`](../../packages/scient-analytics/src/computeFacts.ts)); any other name is sent
+  only as `missingPackageListed: false`. A run whose session never became ready has the session's
+  own owner, category and step. Run File reports `actor` too.
+- **`compute-package-install`**: one per package added to a session, from the person's library
+  panel or an agent's `scient_compute_setup` (an agent's call carries its invocation context), at
+  `ComputeSessionService.addPythonLibrary`. It carries the listed `packageName` (or
+  `packageListed: false`; an import name is not mapped, since `docx` is not `python-docx`),
+  `installer`, `packageDestination` when it finished (`project`, the project's own environment, or
+  `beside`, Scient's folder for that Python) and the failed `installStep`. `PythonLibraries` marks
+  each failure where it happens: an invalid name, a session that is not running or a destination
+  Scient refuses (`destination-refused`) is `input`; a Python that changed or a conflict with
+  installed or pinned packages is `environment`, except that a changed Scient-managed Python is
+  `scient`, as is Scient's missing installer; an unreachable index is `external` (uv reports it only
+  in its text, so its fixed network phrases are matched and only the category kept); and a failed
+  resolution or download is `unknown`.
+- **`notebook-run`**: one per fresh notebook run or sweep, from `NotebookRuns.start`, with
+  `notebookMode` (`fresh` or `sweep`), `parameterised`, `sweepSize` and `sweepFailed`. A failing
+  cell is owned as its compute run is (from the error's class), and a session that did not start as
+  that start is; otherwise the run says why: `setup-failed`, `parameters-too-large`,
+  `empty-notebook`, `project-changed`, `not-a-notebook`, `notebook-busy` (`input`),
+  `output-copy-failed`, `publication-failed` (`scient`), `no-results` (a sweep setting that wrote
+  none, `code`), `notebook-not-saved` (`unknown`: the file may have been edited meanwhile) or
+  `cells-incomplete` (the session ended first; its own end says why). Up to 0.6.45 a session that
+  never started was reported as `cancelled` or `cells-incomplete`. A run whose cells finished
+  but whose results or notebook could not be saved is `failed`. A sweep that saved any setting
+  completes. Stop, and interrupting a cell, is `cancelled`. Cells run interactively stay
+  `compute-run` events with `entry: cell`; cells of a fresh run carry `lifetime: fresh`.
+- **`worktree-provision`**: one per new thread or delegated task that asked for its own worktree,
+  from `ThreadLaunchService.prepareInBackground`. A failure carries `failureStep` (the
+  `ThreadLaunchError` operation), and, from the typed cause, `platformMethod` and `platformReason`
+  (`symlink`, `PermissionDenied`). Windows refuses symbolic links without Developer Mode; Scient then
+  uses a junction or hard link, so only a refusal of those too is reported, as
+  `environment`/`permission` like other permission refusals. Git failures are
+  `unknown`/`git-failed`, a missing base `input`/`base-ref`. A setup script that ran and failed is
+  `code`/`setup-script`; one Scient could not run is `unknown`/`setup-script`.
+
+One rule in [`ComputeFailures.ts`](../../apps/server/src/telemetry/ComputeFailures.ts) decides whose
+failure a session start was, and sessions, their runs, notebooks and agents' tool calls all read it.
+The code that fails marks its error with the step and whether the runtime chosen was Scient's own;
+the mark is found through the error's causes. Scient-managed Python is Scient's promise, so its
+failures are `scient`. A person's own runtime that is missing or fails its check is `environment`.
+Once it passed, a failure to launch, connect or become ready may be either's fault and stays
+`unknown`. Adding Scient's private kernel is `scient` (or `external` when the index is unreachable),
+and a full host is `scient`/`capacity-reached`. Prefer `unknown` to a guess when adding a step.
+
+### An agent's Compute call
+
+`mcp.tool.invoked` says by itself why a Compute, notebook, results or data tool failed and at what
+step, since no identifier joins it to the session's own events. Handlers note what they learn in
+[`ComputeCallFacts.ts`](../../apps/server/src/telemetry/ComputeCallFacts.ts); every field is
+optional, and a field that is not known is left out rather than guessed.
+
+- **Whether the tool or the code failed:** `outcome: error` is the tool failing. `outcome: ok` with
+  `runStatus: failed` is code that ran and failed. `runStatus` is `succeeded`, `failed`,
+  `cancelled`, `lost`, `queued` or `running` (still going when the wait ended); a notebook run
+  reports its worst cell. A run whose session never started is `ok` with `cancelled` or `lost` and
+  carries the start's `failureStep`, `failureClass` and owner. Count runs that never started by that
+  step, not by `failureClass` alone: `ok` with `compute_notebook_failed` is a fresh notebook run
+  whose code may have succeeded but whose notebook or results could not be saved, with the
+  `notebook-run` reason in `failureCategory`. `compute_results_failed` is the same for a script that
+  was to publish results: `no-results` when it wrote none, else `publication-failed`.
+- **Code that never ran:** a run Scient refused also has `runStatus: failed`. `ok` with any
+  `failureStep` means none of its code ran: `start` for a program whose file changed or whose
+  runtime is missing, `submit` for a session's run whose source changed or that was not accepted. A
+  program run that failed also has the owner and category of its `compute-run`. Why a program did
+  not start is kept in memory for recent runs only, so a call that reads it after Scient restarts
+  says `not-started`. Cells run in a person's notebook session report only their worst `runStatus`.
+- **Why:** the typed reason is `failureClass` (`compute_capacity_reached`, `compute_runtime_missing`,
+  `compute_session_not_running`, ...), with the owner and `failureCategory` from the rule above. A
+  call Scient's tools refuse themselves has a class from `ComputeRefusal`
+  (`compute_file_missing`, `compute_options_conflict`, ...) and is `input`. `compute_unclassified` is
+  a failure of no known kind: give its error a typed reason. The error code stays `compute_failed`
+  so older reports still group.
+- **Where:** `failureStep` is a session start's own step when it was one, else how far the call had
+  got: `workspace`, `request` (arguments and the file they name), `session` (finding the one named),
+  `start` (a start whose step is not known), `submit`, `execution`, `output`, or `operation` for a
+  tool's work that runs no code. A new tool step calls `atComputeStep`.
+- **Which runtime:** `runtimeProblem` says why none could be used or the chosen one did not start:
+  `none-found`, `store-alias` (only the Microsoft Store shortcuts), `selected-missing`,
+  `environment-broken`, `managed-unavailable`, `unsupported-version`, `missing-requirement`,
+  `unusable`; `spawn-missing`, `spawn-denied`, `spawn-failed`; `probe-timeout`, `probe-exit`,
+  `probe-output`; `kernel-install`, `host-install`; `start-timeout`, `start-exited`,
+  `kernel-failed`, `ports-taken`, `bridge-mismatch`. Code that fails marks its error with
+  `markComputeFailure`. `runtimeChoice` is how the runtime was decided (`automatic`, `explicit` or
+  `project`) and `runtimesFound` how many there were. When a check refused the runtime that should
+  have run, `runtimeSource`, `runtimeOrigin` and `runtimeVersion` describe that one, on the failed
+  `compute-session` too, which up to 0.6.45 said `unresolved`.
+- **What filled the host:** a start refused with `capacity-reached` has `capacityLimit` (its slots),
+  `capacityIdle` (idle agent and script sessions not closed for it) and `capacityKept` (idle Consoles
+  and notebooks, which only a person closes), on the failed `compute-session` too. The rest were at
+  work. Added after 0.6.45 with a limit that rounds memory up, so compare limits by version.
+- **What it asked for:** `language`, `entry` (`console`, `file`, `cell`, `run-file`), `sessionKind`
+  and `sessionUse` (`reused`, `started`, `named` by the agent, or `fresh`).
+- **Retry and recovery:** `priorFailures` is how many calls of the same tool failed in this turn
+  since it last answered, counted when the call starts, so `ok` with `priorFailures` is a recovery. An
+  answer resets it even when `runStatus` is `failed`, because the tool worked. Another tool's
+  failures, a new turn and calls from outside clients are not counted. `sessionRetried` is Scient
+  itself asking again because the session closed under the call.
+
+These facts were added after 0.6.45. An older version lacks them, and 0.6.44 and earlier also lack
+`failureClass` and `compute-session`, so a missing field there says nothing about the cause.
+
+Successful `scient_compute_run_file` and `scient_compute_save` calls are counted like
+`scient_compute_run`. A Run File whose program
+failed before its figures could be collected reports that capture failure with the program's own
+owner and category instead of Scient's `artifact-collection-failed`.
+
+`language` is one of a fixed list, else `other`: a custom Jupyter kernel's language is free text.
+
+Never sent: code, cell sources, outputs, error messages or names of exceptions, interpreter and
+environment paths or names, notebook and file names, package names outside the public list, and
+git or file system error text. `missingPackage`, `packageName`, `runtimeOrigin`,
+`runtimeVersion` and an agent call's facts are closed by the contract itself, so a caller cannot widen them.
 
 ## Why a turn or delegated task failed
 
@@ -1077,8 +1600,26 @@ URLs, hosts, paths, raw errors and the updater's `message` never enter them.
 
 `app.update.outcome` records a start and one terminal outcome per check/download attempt:
 `check` and `download` (`started`, `completed`, `failed`), `install` (`handoff-attempted`,
-`failed`) and `apply` (`completed`, `not-applied`, `superseded`). `trigger`
-is `user` or `background` (startup and four-hourly checks, the background download).
+`failed`, `skipped`) and `apply` (`completed`, `not-applied`, `superseded`). `trigger`
+is `user` or `background` (startup and four-hourly checks, the background download, and
+Scient's own installs); `apply` carries no `trigger`.
+`installMode` on `install` and `apply` says how the install began: `click` (Restart now, Settings,
+the menu, startup recovery or another device), or Scient's own at `quit`, after inactivity
+(`idle`) or at `launch`. The install record carries it to the next launch's `apply`, so
+automatic and clicked installs that reached their target can be counted apart. `skipped` records
+a Quit or a launch that found a downloaded update and left it, once per opportunity and never
+for the idle check, with `installMode` `quit` or `launch` and `skipReason`: `automatic-off`,
+`work-running` (work, terminals or recordings, or readiness that could not be read),
+`quit-confirmed` (the person confirmed stopping work; an update never starts over it),
+`update-busy`, `not-installable` (this version's install did not apply before, its archive is
+gone, or the launch could not record its attempt), `unsaved`, `check-failed` (failed, or no
+answer within 10 seconds; the check itself still records its own outcome when it ends),
+`launch-tried` (a launch install of this version already began once), `not-ready` (the cached
+archive or macOS preparation was not ready in time, or the feed stopped offering it),
+`newer-offer` or `pending-open` (Scient was opened with a file or link that waits for the app,
+which the restart would lose). A Quit or signal during a launch install records nothing for it.
+A launch skip is written to the facts journal in the background, so startup never waits on it.
+A skipped outcome is not an install attempt and has no later `apply`.
 `failureClass` (failed only) comes from electron-updater's codes, HTTP statuses and Node/Chromium
 network errors: `network`, `timeout`, `certificate`, `http_4xx`, `http_5xx`, `feed` (the feed lacks
 a channel file, release or asset), `checksum`, `signature`, `disk_full`, `permission`,
@@ -1114,9 +1655,30 @@ one whose end was not reported, and any administrator's feed, where electron-upd
 several ranges at once and report none of them. A failed whole package's size runs to its last
 report. Reports come about once a second, so up to about a second of data can be missing before a
 failure or a fallback. Block maps are not counted.
+`sourceKind` can change within a check: the start names the first provider tried, and the
+result names the final one. A download uses the provider that offered the update, even after
+a failed recheck. Installation uses the source captured at download completion, omitting
+it when no source is known in this process.
 An `apply` outcome omits `sourceKind`: the install record does not retain the previous
 process's feed. Its `attemptRef` links to the original handoff instead of guessing from
 the new process's configured feed.
+
+Completed and failed downloads also carry `downloadElapsedBucket` from the start of the transfer
+attempt to its outcome, on a monotonic clock. This uses the startup intervals below so a 5 s
+attempt and a 55 s one are distinguishable; the historical `durationBucket` is unchanged.
+`firstProgressBucket` runs from the same start to the first valid progress report, and
+`progressToEndBucket` from the last valid report to the outcome. Reports can be delayed: these
+are neither time to first network byte nor verification time. `longestProgressGapBucket` is the
+longest interval between consecutive valid reports, absent with fewer than two reports. It can
+include sleep or delayed delivery, not just a network stall. Interrupted downloads can have a
+start but no outcome, so these distributions describe only completed and failed attempts.
+`progressPattern` describes only what the reports showed: `no-change-observed` (no observed
+change of total or backwards counter, even if a stalled download resumed in place),
+`total-changed`, `counter-reset` (backwards at the same total), `both`, or `no-reports`. The last
+omits all progress intervals. A change of total followed by a full download can indicate a
+fallback; no reports can mean a cache hit, unsupported reporting or an early failure. Do not
+count either as a confirmed cause. Compare completed and failed attempts separately by version,
+package and source, and count missing observations separately from fast ones.
 
 `app.update.summary` is sent at launch, when the status settles somewhere new (a check or a
 restart's preparation in progress is not a change, and a daily summary due during a
@@ -1126,7 +1688,15 @@ successful check that found none, and `unknown` after a failed check even if an 
 offer remains retained), `stageAgeBucket`, `lastCheckAgeBucket` (last successful check, or `never`),
 `errorContext` on errors, `progressBucket` and `sinceProgressBucket` while downloading,
 `readyAgeBucket` when downloaded, `disabledClass` when off and `droppedFactsBucket`. A ready
-update waiting for days is not a failed install.
+update waiting for days is not a failed install. `readyAgeBucket` counts from the first time
+this version finished downloading, in this run or an earlier one
+(`runtime/desktop-update-ready.json`, kept until a launch runs that version or a newer one), so
+it shows how long an installation has sat on a downloaded update across restarts.
+
+Releases from 0.6.37 until the fix (`server.ts` gives the telemetry receiver the runtime's
+analytics layer) delivered none of these facts, nor `app.health` terminations: the receiver was
+first built outside the runtime's analytics and acknowledged every fact as never to be sent, so
+the desktop dropped them. Absence of these events from those builds is not evidence of anything.
 
 Installs run with every backend stopped and an apply outcome is known before any backend starts,
 so both events wait in a persisted journal in the desktop process
@@ -1164,6 +1734,11 @@ analytics is off for that launch) and the same delivery to one backend.
   The desktop takes the restart's ready time before startup timing writes its journal.
 - `backendReadyBucket` and `windowShownBucket`: the primary backend's first readiness and the
   first main window shown; a stage the launch never reached is absent.
+- `restoreBucket` and `windowToReadyBucket`: time remaining until the usable workspace
+  after the first backend readiness or window show, respectively. These are measured before
+  rounding and can overlap; do not add them or infer CPU time. If readiness came first or the
+  milestone was missing, that interval is absent. Compare each distribution by launch kind,
+  version and platform, with the number of reporting installations alongside the launch count.
 - `restartReadyBucket`: after an update restart, from Restart now in the old version to the usable
   workspace in the new one. It comes from the update restart measurement (`DesktopRestartTiming`),
   so it covers saving, preparing, quitting, installing and starting on every platform. Each version
@@ -1192,8 +1767,9 @@ under 2 s, while a first open that the operating system scans or reads from a co
 update restart, can take minutes, so the slow end keeps its own steps. The event is sent with its time floored to the hour (`exportedOccurredAtMs` in the contract):
 it shares a session with `app.session.started`, whose exact time would otherwise give a
 millisecond interval. A launch that never reaches readiness (quit or crashed first, a remote-only
-primary, or a first screen such as Settings) records nothing, so this event does not count
-launches. Neither does `app.session.started`: it marks each backend analytics session
+primary, or staying on Settings) records nothing. Visiting a readiness screen later can include
+the person's time in Settings or with the window closed, so these intervals are not pure startup
+work. This event does not count all launches. Neither does `app.session.started`: it marks each backend analytics session
 (`ScientAnalytics.ts`), so a desktop process that exits before its backend starts analytics adds
 none, and a backend restart within one launch adds another.
 
@@ -1314,6 +1890,37 @@ installation's history (its setting changes and periods continue under another i
 The conformance corpus has ordinary and hostile cases for both events. The gateway accepts them
 unchanged (revision 10); its copy of the corpus is regenerated with the command above.
 
+## App health
+
+Each report shows whether a problem that was fixed once comes back. T3's own signals for such
+problems (`perf.signal`, `server.perf.summary`) belong to its Full tier, which Scient does not
+offer, so they are never sent.
+
+| Event                          | When                                                                                                                               | Properties                                       |
+| ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------ |
+| `app.name_lookup.stuck`        | macOS stopped answering name lookups and [the fallback](./provider-lifecycle.md#when-macos-stops-answering-name-lookups) took over | `agentsSwitched`                                 |
+| `app.name_lookup.recovered`    | macOS answers again                                                                                                                | `agentsSwitched`, `durationMs`                   |
+| `app.cpu.high`                 | the server averaged half a core or more over two checks in a row, five minutes apart, with no agent working at either              | `cpuPercent`, `mainThreadPercent`, `busyMinutes` |
+| `app.window.buttons_corrected` | once per launch, when macOS had mirrored the window buttons and Scient moved them back                                             | none                                             |
+
+- `agentsSwitched` is false when the computer has its own proxy, which agents keep. A server that
+  stops while lookups are stuck sends no recovery.
+- `cpuPercent` is of one core, so it can pass 100. It covers the server process with its worker
+  threads, not the windows, agents or other programs Scient starts. A low `mainThreadPercent`
+  beside it means the work is in worker threads. Long work that no agent asked for counts too.
+- `app.cpu.high` repeats at most every six hours while one busy stretch lasts, with the length so
+  far in `busyMinutes`. So a stretch can last longer than its last report says. A check below half
+  a core, or one that finds an agent working, ends the stretch; the next one is reported anew.
+- `agentsSwitched` says the fallback was turned on for agents. A busy provider switches once it is
+  idle, and one with its own proxy setting keeps it.
+- The window fact travels with the update facts but is kept in memory only: older releases reject a
+  whole journal that holds a name they do not know.
+
+The reports must not cost what they look for. The CPU check runs every five minutes and reads two
+counters the system already keeps; with analytics off it does not run. Only a busy server is also
+asked whether an agent works, which reads the active threads as keep-awake does every minute. The
+other reports add nothing until the problem happens.
+
 ## Privacy invariants
 
 Analytics must never include prompts, responses, file contents or paths, URLs (except a public skill
@@ -1373,13 +1980,41 @@ observations stay outside PostHog. Deletion covers these observations as well as
 the event ledger. Permanent daily totals contain no account/installation IDs;
 shared-IP/time download candidates never change canonical identity automatically.
 
+### Transcription
+
+Each transcription job that ends sends `transcription.job.finished`
+([`TranscriptionAnalytics.ts`](../../apps/server/src/telemetry/TranscriptionAnalytics.ts)) with
+its `stage` (`completed`, `failed`, `canceled`, `interrupted`), `engine` (`local`, `openai`,
+`xai`, `openrouter`, `cloud`, `chatgpt`, and `subtitles` or `import` for a recording's own
+subtitles or an imported transcript), a failed job's `failureCode` (its closed `error.code`:
+`tool-unavailable`, `decode-failed`, `recognition-failed`, `provider-key-rejected` …),
+`durationBucket` (wall time), and whether it `resumed`, was started `byAgent` or is a `lesson`,
+with its `subtitleMode`. A start that passed its input checks but failed before its job existed
+(FFmpeg could not be downloaded or would not run, no model, no engine) sends the same event with
+`beforeJob: true`, so every accepted start ends in exactly one event and the share FFmpeg stopped
+counts those too; any failure while FFmpeg is being prepared is `tool-unavailable`. Starts refused
+for their input (a missing or wrong file, a transcript with no usable cues, a refused setting)
+send nothing. Before this, file transcription had no
+signal but agents' tool calls,
+so the share of jobs FFmpeg stopped could not be seen. Since Scient downloads its own FFmpeg
+(#1484), each download sends `feature.used` `media_tools.install` with its `outcome`,
+`durationMs` and, when it fails, the step (`failureClass`: `download`, `verify`, `setup`,
+`timeout`). No file, path, language, word or transcript text is sent.
+
+Podcasts had no signal at all. A person's podcast request now records `feature.used`
+`podcast.generate` (variant: the narrator's provider, or `staged` when publishing audio already
+made), `podcast.publish` (`desktop`, a recording made on this computer) or `podcast.cancel`;
+status checks and upload chunks are not features. Changes to transcription words record
+`transcription.words` (`add`, `remove`, `accept`), never the word. The agent's podcast and
+transcription start and cancel tools count every call.
+
 ### WhatsApp
 
 With product analytics enabled, opening WhatsApp settings records a
 `feature.viewed` event for `whatsapp.setup`. The server records `feature.used`
 with the prefix `whatsapp.` for link_started, linked, link_failed, connection_failed
 (once per connection outage, reset after reconnecting; phone removal and account
-restrictions are excluded), enabled (verified messaging setup), request (a new job
+restrictions are excluded), reconnected (the end of that outage, with `sinceBrokeBucket`), enabled (verified messaging setup), request (a new job
 accepted from a chat, including owner follow-ups), reply, reply_unconfirmed
 (delivery uncertain) and reply_failed (definite send failure or answer retrieval
 exhausted). Chat activity uses direct or group only. Reply duration runs from
@@ -1389,3 +2024,89 @@ Successful agent sends and explicit reads now count alongside failures in
 `mcp.tool.invoked`. Successful status polls remain excluded. Counts from older
 clients cannot measure successful usage. No phone number, conversation identifier,
 group name, content or attachment is collected by these events.
+
+## Verification codes
+
+With product consent, `feature.used` with `accounts.code_attempt` summarizes each sign-in
+engine invocation that encounters a code step. A resumed engine can emit a separate event.
+Repeated looks within an invocation contribute to one summary. Group by trigger, including
+`manual_tab`. Each observed source has a closed result in `messagesRead`, `mailRead`,
+`outlookRead` or `whatsappRead`. The current step retains the strongest result across
+readers of that kind in the order found, timeout, unavailable, empty. A switch change
+or new challenge resets these reader fields. Absence means no completed observation.
+
+`match` describes the first qualifying lookup, or none or unchecked. Automatic means
+eligible at lookup. Only a successful typing operation sets `entry` and `source`.
+`retried` means a second entry occurred, which can be a different challenge. The buckets
+`matchBucket`, `offerBucket`, `entryBucket` and `durationBucket` start at first detection.
+The first publication of a card with candidates sets `offerBucket`. It cannot tell
+whether the person saw the card. Renewals
+keep `codeWaitBucket` and add the finer `codeDelayBucket` for the same wait.
+
+Compare match and entry rates within a trigger. Report signed in, passed the step,
+rejected, needs user, unconfirmed, cancelled and error separately. Passing a step
+requires evidence for a sourced code. Sign-in success alone does not establish which
+message was accepted. A person can type directly in the page. Missing entries do not
+measure manual use. Unobserved delivery cannot be used as a denominator for recall.
+Use labelled fixtures for correctness. No sender, message, code, host, login, account,
+tab or project identifier belongs in these summaries.
+
+## Personal details and autofill
+
+Three product-consent `feature.used` summaries cover different parts of the flow. Use the feature property to separate them from general RPC and tool counts. Browser observations retain the consent context from focus. An absent context suppresses collection. A development build may send nothing.
+
+| Feature                     | What to measure                                                                                                                                                                              |
+| --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `accounts.personal_details` | Ordinary save, suggest and remember operations. Mixed lists, owner reveals, removals, handoffs and private operations stay out of these summaries.                                           |
+| `accounts.detail_lookup`    | Ordinary project lookups by field, keyword, chosen ID or browse. Inspect none, ambiguous and unique results by basis. A unique browse result can be metadata only.                           |
+| `accounts.autofill`         | Ordinary field detection, no match, offered, dismissed, selected, filled, failed, edited and remembered. Compare by platform, broad kind, required state, candidate count and ranking basis. |
+
+Protected fields emit no browser observation. The event normalizer also drops older protected and manual-result events. Test private approvals with local synthetic fixtures. Do not derive protected-item ownership from usage data.
+
+For a single release and interval, count offers per detected field and selections per offer. Separate first-choice selections from alternatives within each basis. Compare the selected basis with the top basis. Split ambiguous and conflicting suggestions out before measuring first-choice uptake. Count fills per ordinary selection. Review edits after fills as a possible indication of a mismatch. A user may simply be refining a correct answer. These ratios count events, not unique people or matched sessions. Filter to eligible product-consent clients before interpreting adoption.
+
+Offer speed includes lookup and ranking. Fill speed starts at the final click. Fast is under 100 ms, normal is under 500 ms and slow is the rest. Inspect stale, invalid, changed, bridge, timeout, unknown receipt, hidden, vault, recording, release and preference outcomes separately. A preference failure can follow a successful fill. An expired suggestion is a dismissal or cancellation. Custom text without a saved label match does not enter the browser funnel. Rapid focus changes and app exits can interrupt a funnel. A filled event verifies short-term retention, never form submission, downstream acceptance or semantic correctness. Confirm accuracy separately with labelled synthetic forms and review corrections.
+
+The closed event schemas discard arbitrary fields and restrict categories. Never attach a typed or saved value, raw task, field label, account, site, origin, profile, tab, token, screenshot, image, exception text or document to these events. Keep analytics failures independent of the fill. Contract tests use sentinel data to verify filtering.
+
+## Work observations
+
+Revision 12 accepts additive product events. The closed `work.observed` event uses the existing run reference and, when supplied by the domain, a similarly derived continuation or delivery parent reference. No thread, user, project, file, input, content or search value is added. The live observer retains up to 2,048 active or waiting runs with up to 256 direct app-owned children per run. Unobserved admissions are skipped. Turning off collection clears correlations. Losing the process, missing data or hitting a bound can prevent observing closure.
+
+- `terminal` reports the run result including pre-start cancellations. A direct origin requires an explicit web or mobile user message without a recognized system marker. Queued and steering flags are evidence observed during the run. `afterInterruption` is a new direct request within two minutes of a started interruption. It does not identify who interrupted the run. `redirect` is a later observed reassignment of that same pre-start cancelled message within ten minutes.
+- `overlap` counts other live threads at start. Provider changes compare successive observed starts in the same thread. First progress and gaps use assistant content or selected tool updates. Gaps include both ends and can include user waits. Children are direct and app-owned only. Truncation suppresses counts. `drained` records the first observed finish of a cohort pending at termination. It can include failures and says nothing about a user's satisfaction.
+- `startup` and `shutdown` report committed reconciliation counts. They can overlap with turn events. They do not count crashes. A separate `work.observed` event with signal `event_loop_stall` records delays of at least five seconds, process RSS and the main database file size in MiB when available. T3 Full-tier events stay excluded. No WAL or file path is sent.
+- `attention` reports batches of twenty actual window ticks, scheduled every 15 seconds, with nested counts of visible, focused and recent trusted keyboard, wheel or pointer input within a minute. Fully hidden batches are suppressed. Sleep and throttling can drop samples. Windows can overlap. No keys or coordinates are read. `navigation` counts a sidebar action to a different thread. Search fields report a first nonempty edit after focus or clearing as `feature.used`, independently of RPC fetches.
+- `voice` reports mounted composer insertions and local dispatch within 30 minutes of the last insertion on the same draft, with an edit flag expressed in the result. It cannot show which words survived. `document` covers the first Markdown write result and changes of outcome per retained transport, including autosaves, and the PDF copy dialog outcome. Download start and completed save are distinct. These UI signals require a current collection context.
+- `mcp.turn.summary.toolRecovered` counts failures followed by a success of that same tool within the same turn. The overflow bucket uses `otherToolRecovered`. A missing array is unknown. No inference about whether the tasks were the same is warranted.
+
+- Delegation reports include a separate one-way task reference and, if known, the parent run reference. They support counting repeated reports without collecting thread identifiers or assuming every repeat is an error.
+- Compute figure actions report opening, pinning, opening interactively and initiating a download. `agent_artifact` requires a local agent-origin marker. Other origins are grouped as `artifact`. No artifact name, path, URL, content or identifier is included. Counts are actions and cannot be read as a unique adoption rate.
+
+### Dictation, responsiveness and delivery checks
+
+These additions use the existing revision 12 `work.observed` envelope on enabled installations. The UI sends reports in the original environment's collection context. The server checks it again. All new fields pass through a closed normalizer. Models contribute size categories. The language is a setting, never a guess from speech. The execution host contributes a memory tier. Hardware measurements for a linked environment describe that host, which may differ from the client and from the microphone device.
+
+**Dictation.** A visible mounted control can report exposure. An activation can lead to setup, cancellation or a microphone request. Permission denial, missing devices, busy devices, unsupported capture and unknown errors are distinct. Track endings and unmounts can interrupt recording. A second request on the same control within 60 seconds is a retry candidate. A clip can be a deliberate addition. The PCM check samples every sixteenth frame of a 24 kHz clip. Quiet means RMS below 100 PCM16 units and clipping means at least 1% of sampled amplitudes reach 32700. These are level warnings. Speech presence and intelligibility remain unknown.
+
+The recording clock ends at stop. The next clock starts there and includes the final audio flush, vocabulary preparation, transcription, optional correction and delivery. A stored draft has different evidence from a mounted insertion. Local speech reports its own wait, load, inference, acceleration and CPU retry measurements on explicit-model jobs. The category `other` covers the catalog cloud path. Spell changes compare the returned text to the renderer's local spelling pass, so changes already made in the engine are invisible.
+
+An ordinary mounted composer tracks only offsets and totals for up to 32 clips. A range crossed by an edit, an unobserved length mismatch or a very long prompt makes edit effort unknown. Edits before or after a dictated range count as mixed typing. Punctuation-only changes are separate. Minor lexical changes affect up to 20% of original UTF-16 units cumulatively. Repeated edits count repeatedly. An expired or unmounted draft can lose attribution. The attribution window is 30 minutes from the latest insertion. Accepted and queued require command or streamed admission. Only a matching durable rejection proves rejection. A dispatch without a matching turn request is counted separately as blocked. Ambiguous command responses remain unconfirmed. A restored draft can be credited on a successful retry. No audio, transcript, vocabulary, per-keystroke event, device label, model identifier or draft identifier enters these summaries.
+
+`route` is where the chat runs. `transcribedOn` (`local` or `linked`) is the computer that made the last transcription attempt, on `transcribed`, `failed` and the steps after them. `switchedComputer` says another computer failed first, and `recognitionMs` then covers both attempts.
+
+**Responsiveness.** Measure the first visible ready composer in each renderer and explicit sidebar switches after two animation frames. Sample input paint at most once per 30 seconds. Command round trip includes server processing. First visible requires an assistant element for the corresponding run in the viewport. Match keys stay in a bounded renderer map for up to two minutes. Queued turns, missing rows, a hidden window or navigation can censor a wait. Record first paint independently of collection status arrival and omit the duration when the renderer starts hidden. Report disconnection and reconnection together once the same context is available again. Gaps of a minute or more omit duration because the computer may have slept. A permanent disconnection or server restart can leave no report.
+
+Workspace launch reports separate time to backend request, backend wait and time from backend readiness to a usable workspace when these milestones exist. Database setup time is separate and may overlap. Compare five-minute server samples with long event-loop delays. Use process CPU relative to one core, system free memory, database file size and metadata read latency as context. Compare late foreground timers with the number of active thread shells at regular samples. Neither a timer delay nor a slow file stat isolates the cause.
+
+**Delivery.** Before enqueue, each live terminal observation for a started run or failure increments its session counter for that outcome. A cumulative checkpoint is attempted after 25 additional eligible endings, on the next periodic machine sample and on orderly shutdown when dirty. Compare only sessions with a delivered start. Deduplicate sequence numbers and count through the most recent checkpoint. Separately reconcile individual terminal observations and provider outcomes by installation and run reference. Missing whole sessions, failures before local observation and tail loss after the last checkpoint remain possible. Nothing here backfills past records.
+
+#### Offline accuracy benchmark
+
+Use only a specifically consented set of reference pairs and an installed native speech model. From the Desktop checkout run
+
+```sh
+node apps/server/scripts/benchmark-dictation.mjs --consented MODEL WAV REFERENCE.txt
+```
+
+Supply more WAV and UTF-8 text pairs in the same order on each machine. Use 16 kHz mono PCM16, up to three minutes per clip. Run the same model, corpus and order per comparison. The runner reads explicit inputs only. It reports model load, elapsed time, real-time factor and word errors for first and warm passes. The first pass includes one first inference. Scoring lowercases NFC text, separates words on punctuation and counts substitutions, deletions and insertions. Word segmentation is limited for languages without spaces. This is a local model benchmark. No automatic correction, server queue or microphone is involved. No analytics client is initialized.

@@ -1,7 +1,15 @@
+import { handoffDetail, ordinaryDetailAction } from "./detailHandoff.ts";
+import { pinTask, saveTaskAs } from "./pinTask.ts";
+import type { AccountsSaveTaskInput } from "@t3tools/contracts/scient/accountRpcs";
+import type { EnvironmentAuthorizationError } from "@t3tools/contracts/auth";
+import type {
+  ScheduledTaskError,
+  ScheduledTaskMutationResult,
+} from "@t3tools/contracts/scheduledTask";
 import {
   AccountsError,
-  WS_METHODS,
-  WsAccountsRpcGroup,
+  type AccountId,
+  type AccountFilledTab,
   type AccountLinkKeyInput,
   type AccountSaveInput,
   type ProfileSharedWith,
@@ -11,8 +19,6 @@ import {
   type AccountPaperForSourceInput,
   type AccountPaperForSourceResult,
   type PaperItem,
-  type PreviewAutomationStatus,
-  type PreviewTabId,
   type PaperQueueInput,
   type PaperQueueContinueInput,
   type PaperQueueRequestInput,
@@ -24,11 +30,24 @@ import {
   type AccountPlainKey,
   type AccountPlainKeyInput,
   type AccountsCheckInput,
-  type EnvironmentId,
+  type AccountsPinTaskInput,
+} from "@t3tools/contracts/scient/accounts";
+import {
+  DEFAULT_BROWSER_PROFILE_ID,
   type BrowserProfileId,
-  ThreadId,
-} from "@t3tools/contracts";
-import { Clock, Effect, FileSystem, Option, Path, Redacted, Schema, Stream } from "effect";
+} from "@t3tools/contracts/browserProfile";
+import { WS_METHODS, WsAccountsRpcGroup } from "@t3tools/contracts/rpc";
+import type { PreviewAutomationStatus } from "@t3tools/contracts/previewAutomation";
+import type { PreviewTabId } from "@t3tools/contracts/preview";
+import { type EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import * as Clock from "effect/Clock";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import * as Redacted from "effect/Redacted";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import { PreviewManager } from "../../preview/Manager.ts";
 import { isGoogleSessionRow } from "./AccountDecisions.ts";
 import { endedWebsiteSessions } from "./websiteSessions.ts";
@@ -41,11 +60,10 @@ import {
   requestPapersAsUser,
 } from "../papers/getPaper.ts";
 import { AccountAgentService } from "./agent/AccountAgentService.ts";
-import { openThroughUniversity } from "./universityBrowsing.ts";
+import { openThroughUniversity, takeUniversityRoute } from "./universityBrowsing.ts";
 import { signOutUniversity } from "./universitySignOut.ts";
 import { searchUniversities } from "../papers/universityDirectory.ts";
-import { FetchHttpClient } from "effect/http";
-import { codeSourcesReadable } from "./signIn/codeSourcesHelper.ts";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import { PreviewAutomationBroker } from "../../mcp/PreviewAutomationBroker.ts";
 import { ServerEnvironment } from "../../environment/ServerEnvironment.ts";
 import type { ScientRpcObservers } from "../ScientRpcObservers.ts";
@@ -58,8 +76,13 @@ import { observeHujiTrial } from "./hujiDiagnostics.ts";
 import { prepareHuji, reportHujiFailure, type PreparedSignIn } from "./hujiSetup.ts";
 import { keepFromPage } from "./twoFactorSetup.ts";
 import { RemoteSessions, type AccountsCallerSession } from "./remoteSessions.ts";
-import type { AnalyticsService } from "../../telemetry/AnalyticsService.ts";
-import { withNeedEnded } from "../../telemetry/AccountCredentialAnalytics.ts";
+import { AnalyticsService } from "../../telemetry/AnalyticsService.ts";
+import {
+  accountKind,
+  accountSaveFacts,
+  signInHealth,
+  withNeedEnded,
+} from "../../telemetry/AccountCredentialAnalytics.ts";
 import { withCredentialAnalytics } from "../../telemetry/CredentialAnalytics.ts";
 import { observeFeature } from "../extensions/connectors/observedFeature.ts";
 import {
@@ -158,6 +181,8 @@ export const makeAccountsRpcHandlers = ({
   paperForSource,
   papers,
   pageSealKey,
+  pinTask,
+  saveTask,
   plainKeys,
   restoreKeptKeys,
   speechConsumers,
@@ -169,10 +194,7 @@ export const makeAccountsRpcHandlers = ({
   /** The connecting client's surface, credited with the actions it starts. */
   readonly surface?: string | undefined;
   /** Reads a tab's page through the browser host; absent where the server has no browser. */
-  readonly tabShows?: (
-    tab: { readonly threadId: ThreadId; readonly tabId: PreviewTabId },
-    origin: string,
-  ) => Effect.Effect<TabShows>;
+  readonly tabShows?: (tab: AccountFilledTab, origin: string) => Effect.Effect<TabShows>;
   readonly accounts: AccountsServiceShape;
   /** The page-sealing key this backend shares with the desktop that runs it; none otherwise. */
   readonly pageSealKey?: Buffer | undefined;
@@ -187,6 +209,14 @@ export const makeAccountsRpcHandlers = ({
   ) => Effect.Effect<
     { checked: number; skipped?: number; alreadyRunning?: boolean },
     AccountsError
+  >;
+  /** Sets or clears the account a scheduled task runs as. */
+  readonly pinTask: (input: AccountsPinTaskInput) => Effect.Effect<object, AccountsError>;
+  readonly saveTask: (
+    input: AccountsSaveTaskInput,
+  ) => Effect.Effect<
+    ScheduledTaskMutationResult,
+    AccountsError | ScheduledTaskError | EnvironmentAuthorizationError
   >;
   readonly linkKey: (input: AccountLinkKeyInput) => Effect.Effect<void, AccountsError>;
   readonly restoreKeptKeys: (
@@ -256,7 +286,9 @@ export const makeAccountsRpcHandlers = ({
     );
     return input.hujiSetup
       ? observeHujiTrial(analytics, input.hujiSetup.sealed ? "guided" : "import", attempt)
-      : attempt;
+      : input.hujiSetupVersion && analytics
+        ? attempt.pipe(Effect.provideService(AnalyticsService, analytics))
+        : attempt;
   };
   const observedSessions = new Set<string>();
   const attributes = { "rpc.aggregate": "accounts" };
@@ -271,6 +303,21 @@ export const makeAccountsRpcHandlers = ({
       ...(variant === undefined ? {} : { variant }),
       ...(surface === undefined ? {} : { surface }),
     });
+  /**
+   * A filled row's kind and sign-in health, read from the row as held: never a snapshot, which
+   * would make every fill wait on Accounts' lock and checks.
+   */
+  const fillFacts = (accountId: AccountId) =>
+    (analytics === undefined || accounts.summaryOf === undefined
+      ? Effect.undefined
+      : accounts.summaryOf(accountId)
+    ).pipe(
+      Effect.map((row) =>
+        row === undefined
+          ? {}
+          : { accountKind: accountKind(row.details), signInState: signInHealth(row.signIn) },
+      ),
+    );
   /** Right after start, key consumers wait for Accounts' first read of them, for at most 10 s. */
   const consumersKnown = accounts.snapshot.pipe(
     Effect.filterOrElse(
@@ -401,7 +448,10 @@ export const makeAccountsRpcHandlers = ({
     [WS_METHODS.accountsSave]: (input) =>
       observe(
         WS_METHODS.accountsSave,
-        feature("accounts.save")(accounts.save(input)).pipe(Effect.tap(() => keyReplaced(input))),
+        observed("accounts.save", {
+          ...accountSaveFacts(input),
+          ...(surface === undefined ? {} : { surface }),
+        })(accounts.save(input)).pipe(Effect.tap(() => keyReplaced(input))),
       ),
     [WS_METHODS.accountsRemove]: (input) =>
       observe(
@@ -445,7 +495,8 @@ export const makeAccountsRpcHandlers = ({
           .pipe(
             Effect.tap(() =>
               Effect.gen(function* () {
-                if (input.outcome !== "signed-in") return;
+                // For a bound fill the service checks the actual session before notifying papers.
+                if (input.outcome !== "signed-in" || input.attempt !== undefined) return;
                 const { browserSignIns } = yield* accounts.signInAttempts;
                 if (browserSignIns) yield* Queue.offer(browserSignIns, input.accountId);
               }),
@@ -453,7 +504,7 @@ export const makeAccountsRpcHandlers = ({
           ),
       ),
     [WS_METHODS.accountsGoogleSessionsSeen]: (input) =>
-      observeEmpty(WS_METHODS.accountsGoogleSessionsSeen, accounts.googleSessionsSeen(input)),
+      observe(WS_METHODS.accountsGoogleSessionsSeen, accounts.googleSessionsSeen(input)),
     [WS_METHODS.accountsSessionsSeen]: (input) =>
       observe(WS_METHODS.accountsSessionsSeen, accounts.sessionsSeen(input)),
     [WS_METHODS.accountsKeepTyped]: (input) =>
@@ -481,21 +532,17 @@ export const makeAccountsRpcHandlers = ({
     [WS_METHODS.accountsUndoPassword]: (input) =>
       observe(WS_METHODS.accountsUndoPassword, accounts.undoPasswordUpdate(input.undoId)),
     [WS_METHODS.accountsCheckCodeSources]: () =>
-      observe(
-        WS_METHODS.accountsCheckCodeSources,
-        accounts.checkCodeSources.pipe(
-          Effect.map((readable) => ({ messagesNeedAccess: !readable })),
-        ),
-      ),
+      observe(WS_METHODS.accountsCheckCodeSources, accounts.checkCodeSources),
     [WS_METHODS.accountsSetCodeSources]: (input) =>
       observe(
         WS_METHODS.accountsSetCodeSources,
         accounts.setCodeSources(input).pipe(
           // Messages and Mail are read only on a Mac: elsewhere nothing needs macOS's access.
           Effect.flatMap((mac) =>
-            mac && input.messages ? codeSourcesReadable() : Effect.succeed(true),
+            mac && input.messages
+              ? accounts.checkCodeSources
+              : Effect.succeed({ messagesNeedAccess: false }),
           ),
-          Effect.map((readable) => ({ messagesNeedAccess: !readable })),
         ),
       ),
     [WS_METHODS.accountsPaperForSource]: (input) =>
@@ -547,7 +594,7 @@ export const makeAccountsRpcHandlers = ({
     [WS_METHODS.accountsUnlinkKey]: (input) =>
       observeEmpty(WS_METHODS.accountsUnlinkKey, accounts.setKeyLink(input)),
     [WS_METHODS.accountsSetControls]: (input) =>
-      observeEmpty(WS_METHODS.accountsSetControls, accounts.setControls(input)),
+      observe(WS_METHODS.accountsSetControls, accounts.setControls(input)),
     [WS_METHODS.accountsMoveVaultToKeychain]: () =>
       observeEmpty(
         WS_METHODS.accountsMoveVaultToKeychain,
@@ -567,6 +614,11 @@ export const makeAccountsRpcHandlers = ({
         WS_METHODS.accountsSetRenewAutomatically,
         accounts.setRenewAutomatically(input.enabled),
       ),
+    [WS_METHODS.accountsSort]: (input) =>
+      observeEmpty(WS_METHODS.accountsSort, accounts.sort(input)),
+    [WS_METHODS.accountsPinTask]: (input) =>
+      observeEmpty(WS_METHODS.accountsPinTask, pinTask(input)),
+    [WS_METHODS.accountsSaveTask]: (input) => observe(WS_METHODS.accountsSaveTask, saveTask(input)),
     [WS_METHODS.accountsProfileUpdate]: (input) =>
       observeEmpty(WS_METHODS.accountsProfileUpdate, accounts.updateProfile(input)),
     [WS_METHODS.accountsProfileRemove]: (input) =>
@@ -732,6 +784,11 @@ export const makeAccountsRpcHandlers = ({
         WS_METHODS.accountsHandoffInsertCode,
         accounts.insertHandoffCode(input.handoffId, "code" in input ? input.code : input.codeId),
       ),
+    [WS_METHODS.accountsHandoffShowCodes]: (input) =>
+      observe(
+        WS_METHODS.accountsHandoffShowCodes,
+        accounts.showHandoffCodes(input.handoffId).pipe(Effect.map((codes) => ({ codes }))),
+      ),
     [WS_METHODS.accountsHandoffUseSaved]: (input) =>
       observeEmpty(
         WS_METHODS.accountsHandoffUseSaved,
@@ -765,10 +822,33 @@ export const makeAccountsRpcHandlers = ({
       observe(WS_METHODS.accountsMatchSignIn, accounts.matchSignIn(input)),
     [WS_METHODS.accountsNeverAsk]: (input) =>
       observeEmpty(WS_METHODS.accountsNeverAsk, accounts.neverAsk(input)),
+    [WS_METHODS.accountsDetails]: (input) => {
+      const action =
+        caller?.subject === "desktop-bootstrap" && accounts.personalDetails
+          ? accounts.personalDetails
+              .run(input)
+              .pipe(
+                Effect.flatMap((result) =>
+                  handoffDetail(input, result, pageSealKey, accounts.signInAttempts),
+                ),
+              )
+          : Effect.fail(
+              new AccountsError({
+                reason: "denied",
+                message: "Open Personal details in the desktop app on this computer.",
+              }),
+            );
+      return observe(
+        WS_METHODS.accountsDetails,
+        ordinaryDetailAction(input)
+          ? feature("accounts.personal_details", input.action)(action)
+          : action,
+      );
+    },
     [WS_METHODS.accountsReveal]: (input) =>
       observe(
         WS_METHODS.accountsReveal,
-        accounts.reveal(input.accountId, input.field, input.version),
+        accounts.reveal(input.accountId, input.field, input.version, input.verificationViewId),
       ),
     [WS_METHODS.accountsUsePassword]: (input) =>
       observe(
@@ -785,22 +865,47 @@ export const makeAccountsRpcHandlers = ({
         WS_METHODS.accountsRestorePasswordVersion,
         accounts.restorePasswordVersion(input.undoId),
       ),
+    [WS_METHODS.accountsRememberHujiId]: (input) =>
+      observe(
+        WS_METHODS.accountsRememberHujiId,
+        feature("accounts.fill")(accounts.rememberHujiId(input.origin, input.id, input.email)),
+      ),
     [WS_METHODS.accountsFillValues]: (input) =>
       observe(
         WS_METHODS.accountsFillValues,
-        feature("accounts.fill")(
-          (input.tab && tabShows
-            ? tabShows(input.tab, input.origin)
-            : Effect.succeed<TabShows>("unknown")
-          ).pipe(
-            Effect.flatMap((shows) => fillDecision(caller, shows)),
-            Effect.flatMap(({ recordAs }) =>
-              accounts.fillValues(
-                input.accountId,
-                input.origin,
-                input.tab,
-                recordAs,
-                input.autoSubmit === true,
+        // Whether the row's sign-in last worked: are broken sign-ins still used?
+        fillFacts(input.accountId).pipe(
+          Effect.flatMap((facts) =>
+            observed("accounts.fill", {
+              ...facts,
+              ...(surface === undefined ? {} : { surface }),
+            })(
+              (input.tab && tabShows
+                ? tabShows(input.tab, input.origin)
+                : Effect.succeed<TabShows>("unknown")
+              ).pipe(
+                Effect.flatMap(
+                  Effect.fnUntraced(function* (shows) {
+                    const { recordAs } = yield* fillDecision(caller, shows);
+                    const routed =
+                      !input.autoSubmit ||
+                      !input.tab?.universityProfileId ||
+                      (shows === "origin" &&
+                        takeUniversityRoute(
+                          input.tab,
+                          input.accountId,
+                          yield* Clock.currentTimeMillis,
+                        ));
+                    return yield* accounts.fillValues(
+                      input.accountId,
+                      input.origin,
+                      input.tab,
+                      recordAs,
+                      input.autoSubmit === true && routed,
+                      input.hujiTab === true,
+                    );
+                  }),
+                ),
               ),
             ),
           ),
@@ -829,6 +934,25 @@ export const accountsUserRunsForRpc = Effect.gen(function* () {
   const environment = yield* ServerEnvironment;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  /** The account a person chose for a task, as saved now. */
+  const taskAccount = Effect.fnUntraced(function* ({
+    accountId,
+    only,
+  }: Pick<AccountsPinTaskInput, "accountId" | "only">) {
+    const { accounts: rows } = yield* accounts.snapshot;
+    const account =
+      accountId === null ? undefined : rows.find((row) => row.accountId === accountId);
+    if (accountId !== null && account === undefined)
+      return yield* new AccountsError({
+        reason: "not-found",
+        message: "This account no longer exists.",
+      });
+    return {
+      account,
+      environmentId: yield* environment.getEnvironmentId,
+      only: only === true,
+    };
+  });
   const run = <
     A,
     E,
@@ -848,10 +972,7 @@ export const accountsUserRunsForRpc = Effect.gen(function* () {
           Effect.provideService(Path.Path, path),
         );
   return {
-    tabShows: (
-      tab: { readonly threadId: ThreadId; readonly tabId: PreviewTabId },
-      origin: string,
-    ) =>
+    tabShows: (tab: AccountFilledTab, origin: string) =>
       Option.isNone(broker)
         ? Effect.succeed<TabShows>("unknown")
         : environment.getEnvironmentId.pipe(
@@ -868,6 +989,14 @@ export const accountsUserRunsForRpc = Effect.gen(function* () {
             Effect.map((status): TabShows => {
               if (status.tabId !== tab.tabId || !status.url || !URL.canParse(status.url))
                 return "unknown";
+              if (tab.universityProfileId) {
+                const current = status.tabs?.find((item) => item.tabId === tab.tabId);
+                if (
+                  !current ||
+                  (current.profileId ?? DEFAULT_BROWSER_PROFILE_ID) !== tab.universityProfileId
+                )
+                  return "elsewhere";
+              }
               return new URL(status.url).origin === new URL(origin).origin ? "origin" : "elsewhere";
             }),
             Effect.orElseSucceed((): TabShows => "unknown"),
@@ -883,6 +1012,18 @@ export const accountsUserRunsForRpc = Effect.gen(function* () {
           Effect.map(({ verified: _, restored: _restored, ...result }) => result),
         ),
       ),
+    pinTask: Effect.fn("AccountsRpc.pinTask")(
+      function* ({ scheduledTaskId, was, as, undo, ...runsAs }: AccountsPinTaskInput) {
+        return yield* pinTask({ scheduledTaskId, was, as, undo, ...(yield* taskAccount(runsAs)) });
+      },
+      Effect.provideService(AccountsService, accounts),
+    ),
+    saveTask: Effect.fn("AccountsRpc.saveTask")(
+      function* ({ task, was, as, ...runsAs }: AccountsSaveTaskInput) {
+        return yield* saveTaskAs({ task, was, as, ...(yield* taskAccount(runsAs)) });
+      },
+      Effect.provideService(AccountsService, accounts),
+    ),
     paperForSource: (input: AccountPaperForSourceInput) =>
       run((environmentId) =>
         getPaperForSource(input, environmentId).pipe(
@@ -912,9 +1053,7 @@ export const accountsUserRunsForRpc = Effect.gen(function* () {
       universityBrowse: (input: UniversityBrowseInput) =>
         run((environmentId) =>
           accounts.snapshot.pipe(
-            Effect.flatMap((snapshot) =>
-              openThroughUniversity(input, environmentId, snapshot.accounts),
-            ),
+            Effect.flatMap((snapshot) => openThroughUniversity(input, environmentId, snapshot)),
             Effect.orElseSucceed(() => ({ routed: false })),
           ),
         ),
@@ -977,6 +1116,7 @@ export const accountsForRpc = Effect.serviceOption(AccountsService).pipe(
         moveVaultToKeychain: unavailable(),
         setAgentAccess: unavailable,
         setRenewAutomatically: unavailable,
+        sort: unavailable,
         renewAutomatically: Effect.succeed(false),
         updateProfile: unavailable,
         removeProfile: unavailable,
@@ -1031,6 +1171,7 @@ export const accountsForRpc = Effect.serviceOption(AccountsService).pipe(
         ),
         cancelHandoff: unavailable,
         insertHandoffCode: unavailable,
+        showHandoffCodes: unavailable,
         claimHandoffCode: Effect.fn("AccountsService.claimHandoffCode")(() =>
           Effect.succeed(false),
         ),
@@ -1040,6 +1181,7 @@ export const accountsForRpc = Effect.serviceOption(AccountsService).pipe(
         signedOut: Effect.succeed([]),
         signOutSequence: Effect.succeed(0),
         signOutsSince: Effect.fn("AccountsService.signOutsSince")(() => Effect.succeed([])),
+        notSignedInSince: Effect.fn("AccountsService.notSignedInSince")(() => Effect.succeed([])),
         unlessSignedOutSince: Effect.fn("AccountsService.unlessSignedOutSince")(
           <E>(_account: unknown, _sequence: number, publish: Effect.Effect<void, E>) =>
             publish.pipe(Effect.as(true)),
@@ -1065,6 +1207,7 @@ export const accountsForRpc = Effect.serviceOption(AccountsService).pipe(
         ),
         noteCodeSender: Effect.fn("AccountsService.noteCodeSender")(() => Effect.void),
         updateTaskPin: unavailable,
+        hasReturnNotice: Effect.fn("AccountsService.hasReturnNotice")(() => Effect.succeed(false)),
         clearNeedsYou: unavailable,
         chosenHandoffCode: Effect.fn("AccountsService.chosenHandoffCode")(() => Effect.undefined),
         useSavedInHandoff: unavailable,
@@ -1077,6 +1220,7 @@ export const accountsForRpc = Effect.serviceOption(AccountsService).pipe(
         disconnectOnePassword: missingService,
         importPasswords: unavailable,
         fillValues: unavailable,
+        rememberHujiId: unavailable,
         reveal: unavailable,
         usePassword: unavailable,
         removePasswordVersion: unavailable,

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Builds skill folders, archives and an agent home in a scratch folder.
+// oxlint-disable effecttsgo/node-builtin-import -- Builds skill folders, archives and an agent home in a scratch folder.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -8,7 +8,8 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { afterEach, describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { HttpClient, HttpClientResponse } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as yauzl from "yauzl";
 
 import * as ServerConfig from "../../config.ts";
@@ -19,6 +20,7 @@ import * as ScientSkillManagement from "./ScientSkillManagement.ts";
 import * as ScientSkillPolicy from "./ScientSkillPolicy.ts";
 import * as ScientSkillRegistry from "./ScientSkillRegistry.ts";
 import * as ScientSkillSession from "./ScientSkillSession.ts";
+import { makeTestAnalytics } from "../../../testkit/AnalyticsFixtures.ts";
 
 const roots: string[] = [];
 afterEach(async () => {
@@ -76,7 +78,7 @@ const recorder = () => {
   const layer = Layer.succeed(
     AnalyticsService,
     AnalyticsService.of({
-      recordOwners: () => Effect.void,
+      ...makeTestAnalytics(),
       record: (name, properties) =>
         Effect.sync(() => {
           events.push({ name, properties });
@@ -312,6 +314,26 @@ describe("PersonalSkills", () => {
           }),
         );
         expect(yield* personal.inspect({ type: "path", path: plugin })).toEqual({ kind: "none" });
+
+        // So is an Agent Plugins folder. Another app's plugin.json still offers its skills.
+        const packaged = NodePath.join(home, "packaged");
+        const manifest = '{"$schema":"https://agent-plugins.org/schemas/1.1.0/plugin.schema.json"}';
+        yield* Effect.promise(() =>
+          writeFiles(packaged, {
+            "plugin.json": manifest,
+            "skills/lab/SKILL.md": document("lab", "Lab guidance."),
+          }),
+        );
+        expect(yield* personal.inspect({ type: "path", path: packaged })).toEqual({ kind: "none" });
+        yield* Effect.promise(() =>
+          writeFiles(packaged, { "plugin.json": manifest.replace("1.1.0", "2.0.0") }),
+        );
+        const unsupported = yield* Effect.flip(personal.inspect({ type: "path", path: packaged }));
+        expect(unsupported.message).toContain("2.0.0");
+        yield* Effect.promise(() => writeFiles(packaged, { "plugin.json": "{}" }));
+        expect(yield* personal.inspect({ type: "path", path: packaged })).toMatchObject({
+          candidates: [{ name: "lab" }],
+        });
 
         // A folder that is a connector is left to the connector path.
         const connector = NodePath.join(home, "connector");

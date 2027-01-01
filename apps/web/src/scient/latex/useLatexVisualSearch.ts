@@ -8,6 +8,7 @@ import {
   clearScientMarkdownSearch,
   configureScientMarkdownSearch,
   navigateScientMarkdownSearch,
+  replaceScientMarkdownSearchMatches,
   scientMarkdownSearchPlugin,
   scientMarkdownSearchState,
 } from "../markdownEditor/prosemirror/search";
@@ -27,10 +28,26 @@ function unlocked(doc: ProseMirrorNode, match: { readonly from: number; readonly
   return !locked;
 }
 
+/**
+ * Replace stays inside one visible text run: it never bridges an atom,
+ * overwrites code or consumes formatting at a run's edge. Find shows the rest.
+ */
+function replaceable(doc: ProseMirrorNode, match: { readonly from: number; readonly to: number }) {
+  const start = doc.resolve(match.from);
+  const run = start.nodeAfter;
+  return (
+    ["paragraph", "heading"].includes(start.parent.type.name) &&
+    !!run?.isText &&
+    match.to - match.from <= run.nodeSize &&
+    !run.marks.some((mark) => mark.type.name === "code") &&
+    unlocked(doc, match)
+  );
+}
+
 /** Reuse document-text search without sending search transactions through the save lane. */
 export const LatexVisualSearch = Extension.create({
   name: "latexVisualSearch",
-  addProseMirrorPlugins: () => [scientMarkdownSearchPlugin(unlocked)],
+  addProseMirrorPlugins: () => [scientMarkdownSearchPlugin(unlocked, { blockLocal: true })],
 });
 
 /**
@@ -76,9 +93,7 @@ function replaceByBlock(
       stop();
       return;
     }
-    let transaction = editor.state.tr;
-    for (const match of matches.toReversed())
-      transaction = transaction.insertText(replacement, match.from, match.to);
+    const transaction = replaceScientMarkdownSearchMatches(editor.state.tr, matches, replacement);
     editor.view.dispatch(index === 0 ? transaction.scrollIntoView() : transaction);
     // The editor refuses an edit its source cannot hold.
     if (editor.state.doc === expected || !commit()) {
@@ -101,6 +116,7 @@ export function useLatexVisualSearch(
   editor: Editor | null,
   editable = false,
   commit: () => boolean = () => true,
+  ownsRange: (from: number, to: number) => boolean = () => true,
 ) {
   const [open, setOpen] = useState(false);
   const [focusRequest, setFocusRequest] = useState(0);
@@ -160,15 +176,18 @@ export function useLatexVisualSearch(
     },
     replaceFind: (replacement, all) => {
       if (!editor || !editable) return false;
-      const search = scientMarkdownSearchState(editor.state);
+      const { matches, target } = scientMarkdownSearchState(editor.state);
       const doc = editor.state.doc;
       // Found matches already skip locked atoms; checked again against the current document.
-      const targets = (
-        all ? search.matches : search.matches.slice(search.activeIndex).slice(0, 1)
-      ).filter((match) => unlocked(doc, match));
-      if (targets.length === 0) return false;
+      const targets = (all ? matches : target ? [target] : []).filter((match) =>
+        replaceable(doc, match),
+      );
+      if (!targets.length || !commit() || editor.state.doc !== doc) return false;
+      // Reject a batch crossing an include before publishing its last block.
+      if (!ownsRange(targets[0]!.from, targets[targets.length - 1]!.to)) return false;
       stopReplacing.current();
       stopReplacing.current = replaceByBlock(editor, targets, replacement, commit);
+      if (!all) revealMatch();
       return true;
     },
     closeFind: close,

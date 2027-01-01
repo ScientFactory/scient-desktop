@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalDate:off -- Plain async Electron work; the fresh check is a short-lived osascript child.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-date -- Plain async Electron work; the fresh check is a short-lived osascript child.
 import * as NodeChildProcess from "node:child_process";
 
 import * as Electron from "electron";

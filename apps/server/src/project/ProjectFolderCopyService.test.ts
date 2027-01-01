@@ -1,9 +1,10 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Tests exercise real staging files and scope teardown.
+// oxlint-disable effecttsgo/node-builtin-import -- Tests exercise real staging files and scope teardown.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { AuthSessionId, ProjectId, type Project } from "@t3tools/contracts";
+import { AuthSessionId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { Project } from "@t3tools/contracts/project";
 import { expect, it } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

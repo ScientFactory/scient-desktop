@@ -1,16 +1,8 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
-import {
-  CommandId,
-  EnvironmentId,
-  EventId,
-  MessageId,
-  ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ThreadId,
-} from "@t3tools/contracts";
+import { CommandId, EventId, MessageId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { AcpProviderCapabilities } from "@t3tools/provider-acp/server/adapter";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
@@ -19,6 +11,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 
 import {
   makeNativeSessionAdapterV2,
@@ -28,6 +21,8 @@ import { OrchestratorV2 } from "../../../orchestration-v2/Orchestrator.ts";
 import { ProjectStoreV2 } from "../../../orchestration-v2/ProjectStore.ts";
 import * as Registry from "../../../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as Threads from "../../../orchestration-v2/ThreadManagementService.ts";
+import { descriptorOf, layerLinkingEnvironment } from "../../../peer/PeerLinks.testkit.ts";
+import { layerMcpToolkitSupport } from "../../../../testkit/McpToolkitSupport.ts";
 import { awaitThreadProjection } from "../../../../testkit/awaitThreadProjection.testkit.ts";
 import * as ProviderReplayHarness from "../../../../testkit/ProviderReplayHarness.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -119,7 +114,12 @@ it.live.each(["single", "repeated", "publication"] as const)(
             }),
           },
         );
-        const services = Threads.layer.pipe(Layer.provideMerge(orchestration));
+        const environment = descriptorOf("pending-ask-environment", "Pending ask");
+        const services = layerMcpToolkitSupport.pipe(
+          Layer.provideMerge(layerLinkingEnvironment(environment)),
+          Layer.provideMerge(Threads.layer.pipe(Layer.provideMerge(orchestration))),
+          Layer.provide(FetchHttpClient.layer),
+        );
         yield* Effect.gen(function* () {
           const orchestrator = yield* OrchestratorV2;
           const now = "2026-01-01T00:00:00.000Z";
@@ -195,7 +195,7 @@ it.live.each(["single", "repeated", "publication"] as const)(
             );
           }
           const scope: McpInvocationContext.McpInvocationScope = {
-            environmentId: EnvironmentId.make("pending-ask-environment"),
+            environmentId: environment.environmentId,
             requestNamespace: "pending-ask-test",
             thread: undefined,
             client: {

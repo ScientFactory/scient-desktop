@@ -1,8 +1,9 @@
-// @effect-diagnostics nodeBuiltinImport:off -- private loopback fixtures own temporary bootstrap state.
+// oxlint-disable effecttsgo/node-builtin-import -- private loopback fixtures own temporary bootstrap state.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import { ProviderInstanceId, type ServerSettings } from "@t3tools/contracts";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
@@ -87,6 +88,7 @@ export const setup = Effect.fn("test.OmpCustomModels.setup")(function* (input: {
   readonly timing?: OmpCustomModelsTiming;
   /** Start the extension's own watch loop (otherwise the test drives it). */
   readonly watch: boolean;
+  readonly isolated?: boolean;
 }) {
   const root = NodePath.join(NodeOS.tmpdir(), `scient-omp-barrier-${process.pid}-${input.label}`);
   NodeFS.rmSync(root, { recursive: true, force: true });
@@ -140,7 +142,12 @@ export const setup = Effect.fn("test.OmpCustomModels.setup")(function* (input: {
     input.timing,
     waitSnapshots,
   );
-  const client = yield* factory({ target: ompTarget, command: "fake-omp", env: { PATH: "" } });
+  const client = yield* factory({
+    target: ompTarget,
+    command: "fake-omp",
+    env: { PATH: "" },
+    extraArgs: input.isolated ? ["--no-tools"] : [],
+  });
   if (!extension) throw new Error("fake process was not launched");
   const loaded = extension;
   yield* Effect.addFinalizer(() => Effect.sync(() => loaded.stop()));

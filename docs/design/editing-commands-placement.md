@@ -19,7 +19,9 @@ Each menu has the same name, place and order in both editors; each editor lists
 only what its file format can save. The LaTeX bar stays visible and uses More
 when the pane is narrow. Markdown retains its hide-formatting-tools handle.
 
-In LaTeX Split, keep the Visual/PDF switch in its existing location. Order it
+In LaTeX Split, keep the Visual/PDF switch in its existing location (changed
+2026-12-16: it now sits right after the view switch, the only place that stays
+the same in Split with and without reader controls in the row). Order it
 Visual then PDF, matching the regular view selector; the overflow menu uses the
 same order.
 
@@ -87,6 +89,8 @@ same order.
 | 8   | Where do Find and replace and Export go in LaTeX Visual? | **The Document menu**, with Title & authors and Document settings. The header's More then lists only what the row has no room for, and is hidden while everything fits. The Export card is only as wide as "PDF" and "Word". |
 | 9   | How is Document settings organised?                      | **One card, no tabs**: Type, Text size, Paper, Orientation, Margins (Narrow / Normal / Wide / Custom), Paragraphs. Every setting shows the document's current value; Apply writes only what changed.                         |
 | 10  | Screen-blocking editing dialogs?                         | **None wanted.** Link becomes a compact popover; remaining conversion proposals are recorded below.                                                                                                                          |
+
+Changed 2026-12-16 (decision 8 and the Export row): the header's More stays shown in Visual too and lists the compiler, Export, Check references, the template actions and New window, as in the other views; Visual's Document menu still offers the compiler, Export, the template actions and New window. A More that appeared only when the row ran short moved Rebuild by its width each time the view changed between Visual and the others; with it always there, Rebuild and More keep one place in every view.
 
 The decided menu layout is implemented; the dialog policy still has the deferred migration proposals below.
 
@@ -474,3 +478,34 @@ Source preservation and recovery behavior lives in
 [Source-derived writing canvas](../internals/scient-latex-visual.md#source-and-editing).
 The remaining performance and caret/selection work is tracked in its
 [Remaining fixes](../internals/scient-latex-visual.md#remaining-fixes) section.
+
+## Visual writing decision, 18 December 2026
+
+This replaces the on-page source-only exception above for Visual and the
+Visual pane of Split. Keep captions, reference and footnote marks, listings
+and verbatim text on the paper. Preserve first-click editing, navigation
+and keyboard access.
+
+- The code icon beside the object controls in the footer opens **Edit LaTeX**
+  or **View LaTeX**. Selecting an object alone leaves the panel closed.
+  Read-only inspection remains available when editing is disabled.
+- The panel docks between the document viewport and the footer and scrolls
+  independently. Escape cancels a draft. Ctrl/Command + Enter applies it.
+  Closing the panel restores the previous reading position unless the user
+  has navigated or edited.
+- Citation and reference search, manual bibliography copy and target
+  diagnostics use the picker. Citation commands, statement labels and
+  footnote commands use contextual controls. Keep navigation to the target
+  and back available.
+- Under **Text > Formatting**, **Copy bold and italic** and **Apply copied
+  formatting** transfer those two marks between single text runs in one
+  session. Styles, lists, breaks and page setup keep their existing locations.
+
+Label drawing sketches as approximations. Previewing a draft never grants
+permission to execute drawing code on the host. Unrecognized syntax can
+remain visible as literal text. Parameter fields require a resolved literal
+declaration and a matching invocation. Before applying a change, check the
+source snapshot, the owning file and the original bytes. If any have changed,
+keep the draft available to copy.
+
+Native Split and desktop keyboard behavior still need verification.

@@ -4,7 +4,7 @@
  * on unreadable registry state, deny all. Keep this lock-free seam below both owners to avoid
  * dependency cycles.
  */
-import type { ConnectorId } from "@t3tools/contracts";
+import type { ConnectorId } from "@t3tools/contracts/scient/extensions";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

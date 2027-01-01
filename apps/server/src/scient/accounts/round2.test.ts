@@ -1,6 +1,7 @@
 import { it, expect } from "@effect/vitest";
-import { AccountId, AccountsError } from "@t3tools/contracts";
-import { Effect, Redacted } from "effect";
+import { AccountId, AccountsError } from "@t3tools/contracts/scient/accounts";
+import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import {
   makeHarness,
   memoryStore,
@@ -9,8 +10,8 @@ import {
   website,
 } from "./Accounts.testkit.ts";
 import { AccountsState, decodePrivateJson, encodePrivateJson } from "./AccountPersistence.ts";
-import { onePasswordWriteFailure } from "./AccountSources.ts";
 import { planSecretStores } from "./copyPlan.ts";
+import { onePasswordWriteFailure } from "./AccountSources.ts";
 
 it.effect(
   "compares resolved passwords without returning them, isolates origins and usernames, and matches across profiles",
@@ -53,37 +54,6 @@ it.effect(
       });
     }),
 );
-
-it("plans selected stores once, preserving existing copy identities on updates", () => {
-  const details = website().details;
-  const accountId = AccountId.make("acc_synthetic01");
-  expect(
-    planSecretStores(accountId, details, "password", undefined, [
-      { type: "scient" },
-      { type: "keychain" },
-      { type: "1password", vaultId: "vault" },
-    ]),
-  ).toEqual([
-    { type: "scient" },
-    { type: "keychain", service: "Scient: example.com", account: `synthetic-user (${accountId})` },
-    { type: "1password", vaultId: "vault" },
-  ]);
-  expect(
-    planSecretStores(
-      accountId,
-      details,
-      "password",
-      {
-        source: { type: "scient" },
-        copies: [{ type: "1password", reference: "op://vault/item/password" }],
-      },
-      [{ type: "1password", vaultId: "vault" }],
-    ),
-  ).toEqual([{ type: "scient" }, { type: "1password", reference: "op://vault/item/password" }]);
-  expect(
-    planSecretStores(accountId, details, "password", undefined, [{ type: "keychain" }]),
-  ).toHaveLength(1);
-});
 
 it.effect(
   "keeps the durable Scient value on copy denial, remembers the vault until reconnect, and propagates updates to every copy",

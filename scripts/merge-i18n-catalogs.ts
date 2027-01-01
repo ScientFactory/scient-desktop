@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// @effect-diagnostics nodeBuiltinImport:off globalConsole:off - a Git merge driver; synchronous Node APIs keep it small and dependency-free.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console -- a Git merge driver; synchronous Node APIs keep it small and dependency-free.
 // Git merge driver for the generated GT catalogs, `apps/{web,mobile,desktop}/src/i18n/translations/*.json`,
 // for upstream merges only. `.gitattributes` names it, but no clone registers it: `pnpm alignment:start`
 // and `pnpm alignment:extend` pass it to their one `git merge` with `-c` (`driverConfig`), and

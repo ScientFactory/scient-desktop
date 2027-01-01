@@ -1,5 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Merges write the personal library's files.
-// @effect-diagnostics globalDate:off -- Library files use interoperable ISO timestamps.
+// oxlint-disable effecttsgo/node-builtin-import -- Merges write the personal library's files.
+// oxlint-disable effecttsgo/global-date -- Library files use interoperable ISO timestamps.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";

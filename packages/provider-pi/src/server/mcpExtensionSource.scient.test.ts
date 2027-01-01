@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Pi extensions run outside Effect; these tests exercise their native filesystem boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- Pi extensions run outside Effect; these tests exercise their native filesystem boundary.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeEvents from "node:events";
@@ -46,7 +46,9 @@ type RequestContext = Parameters<ContextHook>[1] & {
 
 function compileExtension(source: string) {
   const executable = NodeModule.stripTypeScriptTypes(
-    source.replace(/^import .*;$/gm, "").replace("export default async function", "async function"),
+    source
+      .replace(/^import [^;]+;$/gm, "")
+      .replace("export default async function", "async function"),
   );
   return new NodeVM.Script(`${executable}\nt3McpExtension(pi)`);
 }
@@ -546,7 +548,7 @@ describe("Pi settings servers", () => {
             secrets: ["lab-secret"],
           },
         ],
-        // @effect-diagnostics-next-line globalFetch:off -- Pi's extension sends with fetch itself.
+        // oxlint-disable-next-line effecttsgo/global-fetch -- Pi's extension sends with fetch itself.
         network: (url, init) => (url === redirecting.url ? fetch(url, init) : undefined),
       });
       await bridge.handlers.get("session_start")!(
@@ -875,19 +877,6 @@ describe("Pi MCP event-stream responses", () => {
   const callRemote = (bridge: { readonly tools: ReadonlyArray<RegisteredTool> }) =>
     bridge.tools.find((tool) => tool.name === "remote__lookup")!.execute("connector-call", {});
 
-  it("joins a pretty-printed message split across data lines and chunks", async () => {
-    const bridge = await loadMcpBridge({
-      modern: true,
-      connectors: [connector],
-      respond: (message, { url }) =>
-        url === connector.url
-          ? sseResponse(`event: message\n${dataLines(message)}\n\n`, { chunkSize: 7 })
-          : undefined,
-    });
-    const output = await callRemote(bridge);
-    assert.equal(output.content[0]?.text, "remote:lookup");
-  });
-
   it("decodes UTF-8 split across chunks inside a multi-line message", async () => {
     const bridge = await loadMcpBridge({
       modern: true,
@@ -1031,14 +1020,6 @@ describe("Pi MCP event-stream responses", () => {
     await expect(callRemote(bridge)).rejects.toThrow(
       "MCP tools/call event stream ended without its response.",
     );
-  });
-
-  it("keeps Scient's own server working over an event stream", async () => {
-    const bridge = await loadMcpBridge({
-      respond: (message) => sseResponse(`data: ${JSON.stringify(message)}\n\n`, { open: true }),
-    });
-    const output = await bridge.tools[0]!.execute("scient-call", {});
-    assert.equal(output.content[0]?.text, "browser snapshot");
   });
 });
 

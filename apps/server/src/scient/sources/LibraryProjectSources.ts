@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Library-mode Sources read other checkouts' pin files through the Promise-based store.
+// oxlint-disable effecttsgo/node-builtin-import -- Library-mode Sources read other checkouts' pin files through the Promise-based store.
 import { nestedLocation, readNestedLibraries } from "@scientfactory/scient-sources/project-files";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";

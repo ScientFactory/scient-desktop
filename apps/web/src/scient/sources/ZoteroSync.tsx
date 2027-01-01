@@ -1,13 +1,13 @@
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 
 import type { MessageResolver } from "~/i18n/messages";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   ScientSourceZoteroRefreshField,
   ScientSourceZoteroRefreshResult,
   ZoteroConnection,
   ZoteroGroup,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientSources";
 import { LoaderCircle } from "lucide-react";
 import { useRef, useState } from "react";
 
@@ -120,13 +120,14 @@ export function useZoteroSync(input: {
     if (items.some((item) => item.outcome === "updated")) await input.onChanged();
   };
 
+  /** Settles one field's clash, or without a field takes a copy of Zotero's that looks older. */
   const resolveConflict = async (
     sourceId: string,
-    field: ScientSourceZoteroRefreshField,
+    field: ScientSourceZoteroRefreshField | null,
     side: "zotero" | "local",
   ) => {
     if (refresh?.phase !== "done") return;
-    setResolving(`${sourceId}\0${field}`);
+    setResolving(`${sourceId}\0${field ?? ""}`);
     await settleAfter(
       async () => {
         try {
@@ -134,7 +135,11 @@ export function useZoteroSync(input: {
             root: input.root,
             sourceIds: [sourceId],
             connection: refresh.connection,
-            ...(side === "zotero" ? { useZotero: [field] } : { keepLocal: [field] }),
+            ...(field === null
+              ? { olderCopy: true }
+              : side === "zotero"
+                ? { useZotero: [field] }
+                : { keepLocal: [field] }),
           });
           const next = result.items[0];
           setRefresh((current) =>
@@ -269,7 +274,7 @@ export function ZoteroRefreshDialog(props: {
   readonly onCheckAgain: () => void;
   readonly onResolve: (
     sourceId: string,
-    field: ScientSourceZoteroRefreshField,
+    field: ScientSourceZoteroRefreshField | null,
     side: "zotero" | "local",
   ) => void;
 }) {
@@ -354,9 +359,24 @@ export function ZoteroRefreshDialog(props: {
               {problems.length > 0 ? (
                 <div className="grid gap-1">
                   {problems.map((item) => (
-                    <div key={item.sourceId} className="flex min-w-0 gap-2 text-xs">
-                      <span className="min-w-0 truncate">{item.title ?? gt`Untitled source`}</span>
-                      <span className="shrink-0 text-muted-foreground">{item.message}</span>
+                    <div key={item.sourceId} className="flex min-w-0 flex-wrap gap-x-2 text-xs">
+                      <span className="max-w-full truncate">
+                        {item.title ?? gt`Untitled source`}
+                      </span>
+                      <span className="text-muted-foreground">{item.message}</span>
+                      {item.olderCopy ? (
+                        <Button
+                          size="xs"
+                          variant="ghost"
+                          disabled={props.resolving !== null}
+                          onClick={() => props.onResolve(item.sourceId, null, "zotero")}
+                        >
+                          {props.resolving === `${item.sourceId}\0` ? (
+                            <LoaderCircle className="animate-spin" />
+                          ) : null}
+                          <T>Use Zotero's copy</T>
+                        </Button>
+                      ) : null}
                     </div>
                   ))}
                 </div>

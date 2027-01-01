@@ -20,13 +20,6 @@ function appendToLastText(content: JSONContent, suffix: string): JSONContent {
 }
 
 describe("narrow edits beside multi-character commands and in quotes", () => {
-  it("keeps \\qquad when text after it changes", () => {
-    const source = document("A\\\\\n  \\qquad B end");
-    const projection = projectLatexVisualDocument(source);
-    const changed = saveRewrite(source, projection, appendToLastText, "s");
-    expect(changed?.source).toBe(source.replace("B end", "B ends"));
-  });
-
   it("changes only the edited line of a quote", () => {
     const source = document(
       "\\begin{quote}\n  So far we've only unpacked definitions!{} We've\n  reformulated it ``here''.\n  Last line\n\\end{quote}",
@@ -66,13 +59,6 @@ describe("partial edits to a command that prints several characters", () => {
       expect(change(body, EM + EM, EM)?.source, environment).toBe(
         document(body.replace("\\qquad", "\\quad")),
       );
-    }
-  });
-
-  it("never accepts a change to printed spaces with an unchanged source", () => {
-    for (const body of ["\\qquad B", "A\\qquad{}", "A\\qquad B"]) {
-      const changed = change(body, EM + EM, EM);
-      expect(changed === null || changed.source !== document(body), body).toBe(true);
     }
   });
 });

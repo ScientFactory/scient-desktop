@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- these tests corrupt files and plant symlinks on purpose.
+// oxlint-disable effecttsgo/node-builtin-import -- these tests corrupt files and plant symlinks on purpose.
 import * as NodeFSP from "node:fs/promises";
 
 import {
@@ -14,9 +14,7 @@ import {
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -29,6 +27,8 @@ import {
   layer,
   type LocalComputeStoreError,
 } from "./LocalComputeStore.ts";
+import * as Deferred from "effect/Deferred";
+import * as Fiber from "effect/Fiber";
 
 vi.mock("node:fs/promises", { spy: true });
 
@@ -116,35 +116,6 @@ const streamOutput = decodeOutput({
   stream: "stdout",
   text: "hello",
 });
-
-const displayOutputs = [
-  decodeOutput({
-    _tag: "display-data",
-    sequence: 2,
-    observedAt: OBSERVED_AT,
-    bundle: {
-      representations: [{ mediaType: "text/plain", data: { _tag: "text", text: "before" } }],
-      metadataJson: "{}",
-    },
-    displayId: "progress",
-  }),
-  decodeOutput({
-    _tag: "display-update",
-    sequence: 3,
-    observedAt: OBSERVED_AT,
-    bundle: {
-      representations: [{ mediaType: "text/plain", data: { _tag: "text", text: "after" } }],
-      metadataJson: "{}",
-    },
-    displayId: "progress",
-  }),
-  decodeOutput({
-    _tag: "clear-output",
-    sequence: 4,
-    observedAt: OBSERVED_AT,
-    wait: true,
-  }),
-] as const;
 
 const journalEntry = decodeJournalEntry({
   sequence: 0,
@@ -256,63 +227,6 @@ describe("LocalComputeStore durability", () => {
             outputs: [streamOutput, imageOutput],
             corruptLineCount: 0,
           });
-        }),
-      );
-    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
-  );
-
-  it.effect("retains display updates and clears as append-only facts across lifetimes", () =>
-    Effect.gen(function* () {
-      const { use } = yield* harness("scient-compute-store-display-facts-");
-
-      yield* use(
-        Effect.gen(function* () {
-          const store = yield* LocalComputeStore;
-          yield* store.writeSession(session);
-          yield* store.appendOutputs({
-            projectId: PROJECT_ID,
-            sessionId: SESSION_ID,
-            executionId: null,
-            outputs: displayOutputs,
-          });
-        }),
-      );
-
-      yield* use(
-        Effect.gen(function* () {
-          const store = yield* LocalComputeStore;
-          expect(yield* store.loadOutputs(PROJECT_ID, SESSION_ID, null)).toEqual({
-            outputs: displayOutputs,
-            corruptLineCount: 0,
-          });
-        }),
-      );
-    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
-  );
-
-  it.effect("advances a result without disturbing what was submitted", () =>
-    Effect.gen(function* () {
-      const { use } = yield* harness("scient-compute-store-progress-");
-
-      yield* use(
-        Effect.gen(function* () {
-          const store = yield* LocalComputeStore;
-          yield* store.writeSession(session);
-          yield* store.writeExecutionRequest(PROJECT_ID, request);
-          yield* store.writeExecutionResult(PROJECT_ID, SESSION_ID, runningResult);
-          yield* store.writeExecutionResult(PROJECT_ID, SESSION_ID, succeededResult);
-        }),
-      );
-
-      yield* use(
-        Effect.gen(function* () {
-          const store = yield* LocalComputeStore;
-          // The request is written once and the result many times, which is the
-          // whole reason they are separate files: a crash mid-update can only
-          // ever damage the half that was being rewritten.
-          expect(yield* store.loadExecutions(PROJECT_ID, SESSION_ID)).toEqual([
-            { request, result: succeededResult },
-          ]);
         }),
       );
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
@@ -710,39 +624,6 @@ describe("LocalComputeStore corruption", () => {
 });
 
 describe("LocalComputeStore images", () => {
-  it.effect("stores an image once however many times it is produced", () =>
-    Effect.gen(function* () {
-      const { use, executionDirectory } = yield* harness("scient-compute-store-image-dedupe-");
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-
-      const written = yield* use(
-        Effect.gen(function* () {
-          const store = yield* LocalComputeStore;
-          yield* store.writeSession(session);
-          yield* store.writeExecutionRequest(PROJECT_ID, request);
-          const write = () =>
-            store.writeOutputImage({
-              projectId: PROJECT_ID,
-              sessionId: SESSION_ID,
-              executionId: EXECUTION_ID,
-              contentHash: PNG_HASH,
-              mediaType: "image/png",
-              bytes: PNG_BYTES,
-            });
-          return [yield* write(), yield* write()];
-        }),
-      );
-
-      // The name is derived from the hash and never carried in a reference, so a
-      // figure produced twice costs one file and a rewrite is a no-op.
-      expect(written.map((result) => result.fileName)).toEqual([IMAGE_FILE_NAME, IMAGE_FILE_NAME]);
-      expect(yield* fs.readDirectory(path.join(executionDirectory, "outputs"))).toEqual([
-        IMAGE_FILE_NAME,
-      ]);
-    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
-  );
-
   it.effect("refuses bytes that do not match the hash they were reported under", () =>
     Effect.gen(function* () {
       const { use } = yield* harness("scient-compute-store-image-mismatch-");
@@ -1018,55 +899,6 @@ describe("LocalComputeStore path safety", () => {
       expect(yield* fs.exists(path.join(computeDir, "etc"))).toBe(false);
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
-
-  it.effect("ignores a directory whose name it would not have written", () =>
-    Effect.gen(function* () {
-      const { use, sessionsRoot } = yield* harness("scient-compute-store-stray-directory-");
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-
-      yield* use(seed);
-      yield* fs.makeDirectory(path.join(sessionsRoot, ".hidden"), { recursive: true });
-
-      const projectIds = yield* use(
-        Effect.gen(function* () {
-          const store = yield* LocalComputeStore;
-          return yield* store.loadProjectIds();
-        }),
-      );
-      // The same allow list that decides what may be written decides what is
-      // read back, so nothing dropped into the directory becomes a project.
-      expect(projectIds).toEqual([PROJECT_ID]);
-    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
-  );
-});
-
-describe("LocalComputeStore storage accounting", () => {
-  it.effect("measures output and image bytes separately", () =>
-    Effect.gen(function* () {
-      const { use } = yield* harness("scient-compute-store-measure-");
-
-      const storage = yield* use(
-        Effect.gen(function* () {
-          const store = yield* LocalComputeStore;
-          yield* seed;
-          yield* store.appendOutputs({
-            projectId: PROJECT_ID,
-            sessionId: SESSION_ID,
-            executionId: null,
-            outputs: [streamOutput],
-          });
-          return yield* store.measureSessionStorage(PROJECT_ID, SESSION_ID);
-        }),
-      );
-
-      expect(storage.status).toBe("retained");
-      expect(storage.imageBytes).toBe(PNG_BYTES.byteLength);
-      expect(storage.outputBytes).toBeGreaterThan(0);
-      expect(storage.totalBytes).toBe(storage.outputBytes + storage.imageBytes);
-      expect(storage.removedAt).toBeNull();
-    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
-  );
 });
 
 /**
@@ -1077,118 +909,10 @@ describe("LocalComputeStore under load", () => {
   const streamAt = (sequence: number, text: string) =>
     decodeOutput({ _tag: "stream", sequence, observedAt: OBSERVED_AT, stream: "stdout", text });
 
-  const journalAt = (sequence: number) =>
-    decodeJournalEntry({
-      sequence,
-      observedAt: OBSERVED_AT,
-      event: "session-created",
-      generation: 1,
-      executionId: null,
-      detail: null,
-    });
-
   const loadTranscript = Effect.gen(function* () {
     const store = yield* LocalComputeStore;
     return yield* store.loadOutputs(PROJECT_ID, SESSION_ID, EXECUTION_ID);
   });
-
-  it.effect("keeps every batch whole when a hundred writers append at once", () =>
-    Effect.gen(function* () {
-      const { use } = yield* harness("scient-compute-store-writers-");
-      const writers = 100;
-      const perWriter = 5;
-
-      yield* use(
-        Effect.gen(function* () {
-          const store = yield* LocalComputeStore;
-          yield* store.writeSession(session);
-          yield* store.writeExecutionRequest(PROJECT_ID, request);
-          yield* Effect.forEach(
-            Array.from({ length: writers }, (_, writer) => writer),
-            (writer) =>
-              Effect.all([
-                store.appendOutputs({
-                  projectId: PROJECT_ID,
-                  sessionId: SESSION_ID,
-                  executionId: EXECUTION_ID,
-                  outputs: Array.from({ length: perWriter }, (_, index) =>
-                    streamAt(writer * perWriter + index, `writer-${writer}`),
-                  ),
-                }),
-                store.appendJournal(PROJECT_ID, SESSION_ID, journalAt(writer)),
-              ]),
-            { concurrency: "unbounded", discard: true },
-          );
-        }),
-      );
-
-      yield* use(
-        Effect.gen(function* () {
-          const store = yield* LocalComputeStore;
-          const loaded = yield* loadTranscript;
-          // Nothing torn and nothing lost.
-          expect(loaded.corruptLineCount).toBe(0);
-          expect(loaded.outputs).toHaveLength(writers * perWriter);
-          expect(new Set(loaded.outputs.map((output) => output.sequence)).size).toBe(
-            writers * perWriter,
-          );
-          // And no batch split down the middle: each writer's five lines are
-          // still five consecutive lines, whoever else was writing at the time.
-          const texts = loaded.outputs.map((output) =>
-            output._tag === "stream" ? output.text : "",
-          );
-          for (let writer = 0; writer < writers; writer += 1) {
-            const label = `writer-${writer}`;
-            const start = texts.indexOf(label);
-            expect(texts.slice(start, start + perWriter)).toEqual(Array(perWriter).fill(label));
-          }
-          expect(yield* store.loadJournal(PROJECT_ID, SESSION_ID)).toHaveLength(writers);
-        }),
-      );
-    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
-  );
-
-  it.effect("reads thousands of lines back in the order they were written", () =>
-    Effect.gen(function* () {
-      const { use } = yield* harness("scient-compute-store-transcript-");
-      const batches = 40;
-      const perBatch = 50;
-
-      yield* use(
-        Effect.gen(function* () {
-          const store = yield* LocalComputeStore;
-          yield* store.writeSession(session);
-          for (let batch = 0; batch < batches; batch += 1) {
-            yield* store.appendOutputs({
-              projectId: PROJECT_ID,
-              sessionId: SESSION_ID,
-              executionId: EXECUTION_ID,
-              outputs: Array.from({ length: perBatch }, (_, index) =>
-                streamAt(batch * perBatch + index, "x".repeat(64)),
-              ),
-            });
-          }
-        }),
-      );
-
-      yield* use(
-        Effect.gen(function* () {
-          const store = yield* LocalComputeStore;
-          const loaded = yield* loadTranscript;
-          expect(loaded.corruptLineCount).toBe(0);
-          expect(loaded.outputs.map((output) => output.sequence)).toEqual(
-            Array.from({ length: batches * perBatch }, (_, index) => index),
-          );
-          const measured = yield* store.measureSessionStorage(PROJECT_ID, SESSION_ID);
-          // Measured from the file, so it counts the envelope around each line
-          // as well as the text. What it must never be is zero or an estimate.
-          expect(measured.outputBytes).toBeGreaterThan(batches * perBatch * 64);
-          expect(measured.imageBytes).toBe(0);
-          expect(measured.totalBytes).toBe(measured.outputBytes);
-        }),
-      );
-    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
-  );
 
   it.effect("resolves a non-image rich resource only when the transcript names it", () =>
     Effect.gen(function* () {

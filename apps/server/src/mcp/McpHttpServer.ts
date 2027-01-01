@@ -1,3 +1,7 @@
+import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequest";
+import * as References from "effect/References";
+import { graphemePrefix } from "@t3tools/shared/graphemes";
+// SCIENT-FORK:START — Scient transcription and podcast tools on the MCP transport.
 import {
   ScientTranscriptionToolkit,
   ScientTranscriptionToolkitHandlersLive,
@@ -6,6 +10,8 @@ import {
   ScientPodcastsToolkit,
   ScientPodcastsToolkitHandlersLive,
 } from "./toolkits/podcasts/tools.ts";
+// SCIENT-FORK:END
+import { hasThreadLinks } from "@t3tools/shared/threadLinks";
 import * as Cache from "effect/Cache";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -21,33 +27,45 @@ import * as FileSystem from "effect/FileSystem";
 import { ScientAccountsToolkit } from "../scient/accounts/agent/tools.ts";
 import { AccountSessionFilesLive } from "../scient/accounts/agent/sessionFiles.ts";
 import { ScientAccountsToolkitHandlersLive } from "../scient/accounts/agent/handlers.ts";
-import { AccountsError } from "@t3tools/contracts";
+import { AccountsError } from "@t3tools/contracts/scient/accounts";
 // SCIENT-FORK:END
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
-import { CurrentLogLevel } from "effect/References";
+
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import type * as Types from "effect/Types";
-import { AiError, McpSchema, McpServer, Tool, Toolkit } from "effect/ai";
-import { HttpBody, HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
+import * as AiError from "effect/ai/AiError";
+import * as McpSchema from "effect/ai/McpSchema";
+import * as McpServer from "effect/ai/McpServer";
+import * as Tool from "effect/ai/Tool";
+import * as Toolkit from "effect/ai/Toolkit";
+import * as HttpBody from "effect/http/HttpBody";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import {
   AuthSessionId,
-  DeviceToolError,
-  managedCapabilityDenial,
-  OrchestratorMcpFailure,
-  PreviewAutomationError,
-  ProviderInteractionMode,
-  type RunId,
-  RuntimeMode,
-  OrchestrationV2LinkedSender,
   ThreadId,
-} from "@t3tools/contracts";
+  type ProjectId,
+  type RunId,
+} from "@t3tools/contracts/baseSchemas";
+import { DeviceToolError } from "@t3tools/contracts/device";
+import { managedCapabilityDenial } from "@t3tools/contracts/managedPolicy";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import {
+  type PreviewAutomationConsoleEntry,
+  PreviewAutomationError,
+  type PreviewAutomationNetworkEntry,
+} from "@t3tools/contracts/previewAutomation";
+import { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import { OrchestrationV2LinkedSender } from "@t3tools/contracts/orchestrationV2";
 
 import packageJson from "../../package.json" with { type: "json" };
 import { dispatchScientOperation } from "../scient/operations/AgentOperationDispatcher.ts";
@@ -66,6 +84,7 @@ import {
   makeScientToolListLayer,
   ScientMcpProtocol,
   ScientMcpProtocol2026,
+  isUnlistedScientTool,
 } from "./ScientMcpProtocol.ts";
 import * as PendingUploadOwners from "../assets/PendingUploadOwners.ts";
 import { parseBearerToken } from "../auth/EnvironmentAuth.ts";
@@ -73,6 +92,7 @@ import * as SessionStore from "../auth/SessionStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as DeviceService from "../device/DeviceService.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as HtmlRender from "../htmlRender/HtmlRender.ts";
 import * as MilestoneEvents from "../milestones/MilestoneEvents.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
@@ -91,11 +111,15 @@ import {
   refusedDelegateTarget,
   scientMcpAnalyticsInput,
   scientToolOutcome,
+  skillToolFacts,
   ToolFailureNote,
   type ToolFailureFacts,
   unresultedToolFailure,
 } from "../telemetry/ScientMcpAnalytics.ts";
 import { SCIENT_ACTION_TOOLS } from "../telemetry/ScientFeatureUsage.ts";
+import { toolAnswer } from "../telemetry/ToolAnswers.ts";
+import { ScientAnalyticsAvailability } from "../telemetry/ScientAnalytics.ts";
+import { toolCallOutcome, ToolCalls } from "../telemetry/ToolTurnAnalytics.ts";
 // SCIENT-FORK:END
 import {
   type AgentThread,
@@ -104,7 +128,7 @@ import {
   MAX_REPORTED_DEPTH,
   toolOutcome,
 } from "../telemetry/ProviderDimensions.ts";
-import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
+import { advertisedJsonSchema, linkOnlyParameters } from "./advertisedJsonSchema.ts";
 import * as McpClientInput from "./McpClientInput.ts";
 // SCIENT-FORK:START — Scient tools return figures as MCP image content.
 import { liftScientToolImages } from "./scientToolImages.ts";
@@ -176,13 +200,19 @@ import * as WorktreeHandlers from "./toolkits/worktree/handlers.ts";
 import { layer as ScientAnnotationsLive } from "../scient/annotations/ScientAnnotations.ts";
 import { ScientAnnotationsToolkitHandlersLive } from "./toolkits/annotations/handlers.ts";
 import { ScientAnnotationsToolkit } from "./toolkits/annotations/tools.ts";
+import { ScientOfficeToolkitHandlersLive } from "./toolkits/office/handlers.ts";
+import { ScientOfficeToolkit } from "./toolkits/office/tools.ts";
 // SCIENT-FORK:END
 import {
   ScientSourcesLibraryToolkitHandlersLive,
   ScientSourcesToolkitHandlersLive,
 } from "./toolkits/sources/handlers.ts";
 import { ScientSourcesLibraryToolkit, ScientSourcesToolkit } from "./toolkits/sources/tools.ts";
-import { callAsOutsideClient, outsideCall } from "./toolkits/sources/outside.ts";
+import {
+  callAsOutsideClient,
+  outsideCall,
+  ScientSourcesProjectRegistry,
+} from "./toolkits/sources/outside.ts";
 import { ProjectService } from "../project/ProjectService.ts";
 import { ScientSourcesBackend } from "../scient/sources/SourcesBackend.ts";
 import { ScientReferencesToolkitHandlersLive } from "./toolkits/references/handlers.ts";
@@ -215,6 +245,10 @@ import { ScientOverleafToolkit } from "./toolkits/overleaf/tools.ts";
 // SCIENT-FORK:END
 import { ScientBrowserNetworkToolkitHandlersLive } from "./toolkits/browserNetwork/handlers.ts";
 import { ScientBrowserNetworkToolkit } from "./toolkits/browserNetwork/tools.ts";
+// SCIENT-FORK:START — Google Docs and Sheets tools in the person's browser tab.
+import { ScientGoogleToolkitHandlersLive } from "./toolkits/google/handlers.ts";
+import { ScientGoogleToolkit } from "./toolkits/google/tools.ts";
+// SCIENT-FORK:END
 import { ScientComputeToolkitHandlersLive } from "./toolkits/compute/handlers.ts";
 import { ScientComputeToolkit } from "./toolkits/compute/tools.ts";
 import { ScientThreadsToolkitHandlersLive } from "./toolkits/threads/handlers.ts";
@@ -311,8 +345,45 @@ type McpAuthMiddleware = (
 ) => Effect.Effect<
   HttpServerResponse.HttpServerResponse,
   Types.unhandled,
-  HttpServerRequest.HttpServerRequest
+  HttpServerRequest.HttpServerRequest | Scope.Scope
 >;
+
+const isToolReply = Schema.is(
+  Schema.Struct({
+    id: McpSchema.RequestId,
+    result: Schema.Struct({ isError: Schema.optional(Schema.Literal(false)) }),
+  }),
+);
+
+// Effect omits cancelled calls from a batch and can finish a cancelled POST with an
+// empty 200 event stream. Its HTTP transport emits whole JSON-RPC messages per chunk.
+const trackToolReplies = (
+  response: HttpServerResponse.HttpServerResponse,
+  pending: Set<McpSchema.RequestId>,
+) => {
+  const record = (chunk: Uint8Array) => {
+    if (pending.size === 0) return;
+    for (const line of new TextDecoder().decode(chunk).split("\n")) {
+      if (!line) continue;
+      const data = decodeJsonText(line.startsWith("data:") ? line.slice(5) : line);
+      if (Option.isNone(data)) continue;
+      for (const reply of Array.isArray(data.value) ? data.value : [data.value]) {
+        if (isToolReply(reply)) pending.delete(reply.id);
+      }
+    }
+  };
+  const body = response.body;
+  if (body._tag === "Uint8Array") record(body.body);
+  if (body._tag !== "Stream") return response;
+  return HttpServerResponse.setBody(
+    response,
+    HttpBody.stream(
+      Stream.tap(body.stream, (chunk) => Effect.sync(() => record(chunk))),
+      body.contentType,
+      body.contentLength,
+    ),
+  );
+};
 
 const normalizeMcpHttpResponse = (
   response: HttpServerResponse.HttpServerResponse,
@@ -360,6 +431,8 @@ const isUndefinedNotification = Effect.fnUntraced(function* (
 });
 
 const isInputRequired = Schema.is(McpSchema.InputRequired);
+// SCIENT-FORK: an agent repeating a failing call; past this the exact number says nothing more.
+const MAX_PRIOR_FAILURES = 100;
 
 // Session tokens are `<payload>.<signature>`; registry tokens are a bare base64url secret.
 const looksLikeProviderToken = (token: string) => token.length > 0 && !token.includes(".");
@@ -472,6 +545,27 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
   const pullRequests = yield* Effect.serviceOption(PullRequestService.PullRequestService);
   const projections = yield* Effect.serviceOption(ProjectionStore.ProjectionStoreV2);
   const sessions = yield* Effect.serviceOption(SessionStore.SessionStore);
+  const environment = yield* Effect.serviceOption(ServerEnvironment.ServerEnvironment);
+  // The descriptor reads files, and every forwarded call passes here.
+  const environmentLabel = yield* Effect.cachedWithTTL(
+    Option.isNone(environment)
+      ? Effect.undefined
+      : Effect.map(environment.value.getDescriptor, ({ label }) => label),
+    "1 minute",
+  );
+  /** Names this environment to the agent that gets the linked thread's message. */
+  const withReceiverLabel = Effect.fnUntraced(function* (
+    invocation: McpInvocationContext.McpInvocationScope,
+  ) {
+    const client = invocation.client;
+    if (client?.senderThread === undefined) return invocation;
+    const receiverLabel = yield* environmentLabel;
+    if (receiverLabel === undefined) return invocation;
+    return {
+      ...invocation,
+      client: { ...client, senderThread: { ...client.senderThread, receiverLabel } },
+    };
+  });
   // Auth runs once per request, so a response that streams on ends when the outside client's
   // session is revoked or expires. `events/stream` ends itself first with
   // `notifications/events/terminated`, which cutting the body here would lose.
@@ -496,18 +590,32 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     );
   };
   const lookupScope = yield* Effect.scope;
+  // Sibling threads can connect together. Share the running project check, never its
+  // completed answer. Retire the shared handle after one wait so a hung CLI cannot
+  // strand every new thread in that project.
+  const projectChecks = yield* Cache.make({
+    capacity: 1_000,
+    timeToLive: FORGE_LOOKUP_WAIT,
+    lookup: (projectId: ProjectId) =>
+      Effect.cachedWithTTL(
+        Option.isSome(pullRequests)
+          ? pullRequests.value.servesProject(projectId)
+          : Effect.undefined,
+        Duration.zero,
+      ),
+  });
   // Every request reads it, and a remote added mid-thread shows the tools within a minute.
   const forgeOfThread = yield* Cache.make({
     capacity: 1_000,
     timeToLive: Duration.minutes(1),
     lookup: (threadId: ThreadId): Effect.Effect<boolean | undefined> =>
-      Option.isNone(pullRequests) || Option.isNone(projections)
+      Option.isNone(projections)
         ? Effect.undefined
         : projections.value.getThreadShell(threadId).pipe(
             Effect.flatMap((thread) =>
               thread === null
                 ? Effect.undefined
-                : pullRequests.value.servesProject(thread.projectId),
+                : Cache.get(projectChecks, thread.projectId).pipe(Effect.flatten),
             ),
             Effect.orElseSucceed(() => undefined),
           ),
@@ -586,7 +694,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       });
     }
     const asked = withModeLimit(
-      withLinkLabel(withSenderThread(invocation, request), request),
+      withLinkLabel(yield* withReceiverLabel(withSenderThread(invocation, request)), request),
       request,
     );
     if (asked === undefined) return invalidModeLimit;
@@ -623,8 +731,36 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     if (HttpServerResponse.isHttpServerResponse(admitted)) return admitted;
     if (yield* isUndefinedNotification(request)) return HttpServerResponse.empty({ status: 202 });
     const linkExpiresAt = admitted.client?.linkExpiresAt;
+    const requestScope = yield* Effect.scope;
+    const pending = new Set<McpSchema.RequestId>();
     return yield* httpEffect.pipe(
-      Effect.provideService(McpInvocationContext.McpInvocationContext, admitted),
+      Effect.provideService(McpInvocationContext.McpInvocationContext, {
+        ...admitted,
+        afterResponseSent: (work) =>
+          Effect.withFiber((fiber) => {
+            const id = Context.getOrUndefined(
+              fiber.context,
+              McpSchema.McpRequestContext,
+            )?.requestId;
+            if (id === undefined) return Effect.void;
+            pending.add(id);
+            return Scope.addFinalizerExit(requestScope, (exit) => {
+              if (exit._tag === "Failure" || pending.has(id)) return Effect.void;
+              const response = NodeHttpServerRequest.toServerResponse(request);
+              if (response.statusCode !== 200 || !response.writableEnded) {
+                return Effect.void;
+              }
+              // Node can still be flushing a small response when the HTTP request scope closes.
+              if (response.writableFinished) return work;
+              if (response.destroyed) return Effect.void;
+              return Effect.callback<void>((resume) => {
+                response.once("finish", () => resume(work));
+                response.once("close", () => resume(Effect.void));
+              });
+            });
+          }),
+      }),
+      Effect.map((response) => trackToolReplies(response, pending)),
       Effect.map(normalizeMcpHttpResponse),
       Effect.map((response) => endWithSession(response, request, admitted.client)),
       Effect.map((response) =>
@@ -651,16 +787,14 @@ const MAX_SNAPSHOT_VISIBLE_TEXT_CHARS = 8_000;
 const SNAPSHOT_TEXT_FLOOR_CHARS = 2_000;
 const MAX_SNAPSHOT_LOG_ENTRIES = 40;
 const MAX_SNAPSHOT_LOG_TEXT_CHARS = 500;
+// Per list, the failures that outlast page text and the ARIA tree above their floor.
+const RESERVED_SNAPSHOT_FAILURES = 5;
 const MAX_SNAPSHOT_IDENTIFIER_CHARS = 2_048;
 
 const encodeJsonText = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const utf8Length = (text: string) => Buffer.byteLength(text, "utf8");
-const cutText = (text: string, max: number) => {
-  if (text.length <= max) return text;
-  // Half an emoji serializes to a lone surrogate escape, which provider JSON parsers reject.
-  const last = text.charCodeAt(max - 1);
-  return `${text.slice(0, last >= 0xd800 && last <= 0xdbff ? max - 1 : max)}…`;
-};
+const cutText = (text: string, max: number) =>
+  text.length <= max ? text : `${graphemePrefix(text, max)}…`;
 
 const cutEntryStrings = <A>(entry: A): A =>
   typeof entry === "object" && entry !== null
@@ -681,8 +815,8 @@ type SnapshotMetadata = {
   readonly url: string;
   readonly title: string;
   readonly visibleText: string;
-  readonly consoleEntries: ReadonlyArray<unknown>;
-  readonly networkEntries: ReadonlyArray<unknown>;
+  readonly consoleEntries: ReadonlyArray<PreviewAutomationConsoleEntry>;
+  readonly networkEntries: ReadonlyArray<PreviewAutomationNetworkEntry>;
   readonly actionTimeline: ReadonlyArray<unknown>;
   readonly [key: string]: unknown;
 };
@@ -744,29 +878,42 @@ const boundSnapshotMetadata = (metadata: SnapshotMetadata) => {
     visibleText: cutText(metadata.visibleText, visibleTextChars),
     ...lists,
   });
+  const consoleLevel = (level: string) =>
+    bounded.consoleEntries.filter((entry) => entry.level === level);
+  const reserved = new Set<unknown>([
+    // Errors come last so that warnings never take their place.
+    ...[...consoleLevel("warning"), ...consoleLevel("error")].slice(-RESERVED_SNAPSHOT_FAILURES),
+    ...bounded.networkEntries
+      .filter((entry) => entry.failed || (entry.status ?? 0) >= 400)
+      .slice(-RESERVED_SNAPSHOT_FAILURES),
+  ]);
+  const isSpare = (entry: unknown) => !reserved.has(entry);
   let text = encodeJsonText(value());
   while (utf8Length(text) > MAX_SNAPSHOT_TEXT_BYTES) {
     // Logs shed first, oldest first. Below the floors, the locator-bearing tree goes last.
     const key =
-      shedOrder.find((candidate) => lists[candidate].length > 0) ??
+      shedOrder.find((candidate) => lists[candidate].some(isSpare)) ??
       (visibleTextChars > SNAPSHOT_TEXT_FLOOR_CHARS
         ? "visibleText"
         : ariaTreeChars > SNAPSHOT_TEXT_FLOOR_CHARS
           ? "accessibilityTree"
-          : visibleTextChars > 0
-            ? "visibleText"
-            : ariaTreeChars > 0
-              ? "accessibilityTree"
-              : undefined);
+          : (shedOrder.find((candidate) => lists[candidate].length > 0) ??
+            (visibleTextChars > 0
+              ? "visibleText"
+              : ariaTreeChars > 0
+                ? "accessibilityTree"
+                : undefined)));
     if (key === undefined) break;
     if (key === "visibleText") {
       visibleTextChars = halveToFloor(visibleTextChars);
     } else if (key === "accessibilityTree") {
       ariaTreeChars = halveToFloor(ariaTreeChars);
     } else {
-      const keep = Math.floor(lists[key].length / 2);
-      dropped[key] += lists[key].length - keep;
-      lists[key] = keep === 0 ? [] : lists[key].slice(-keep);
+      const spare = lists[key].filter(isSpare);
+      const candidates = spare.length > 0 ? spare : lists[key];
+      const shed = new Set(candidates.slice(0, Math.ceil(candidates.length / 2)));
+      dropped[key] += shed.size;
+      lists[key] = lists[key].filter((entry) => !shed.has(entry));
     }
     text = encodeJsonText(value());
   }
@@ -833,24 +980,48 @@ const saveScreenshot = Effect.fn("McpHttpServer.saveScreenshot")(function* (
 const MAX_NAMED_ARGUMENTS = 5;
 const MAX_ARGUMENT_NAME_CHARS = 64;
 
+const unknownArgumentsMessage = (unknown: ReadonlyArray<string>, acceptedText: string) => {
+  const named = unknown
+    .slice(0, MAX_NAMED_ARGUMENTS)
+    .map((key) => JSON.stringify(cutText(key, MAX_ARGUMENT_NAME_CHARS)));
+  const more = unknown.length > named.length ? ` and ${unknown.length - named.length} more` : "";
+  return `Unknown argument${unknown.length === 1 ? "" : "s"} ${named.join(", ")}${more}. Accepted arguments: ${acceptedText}.`;
+};
+
+const decodeJsonText = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
+
 /**
- * Rejects top-level arguments the advertised schema does not list, naming them. Nested objects stay lenient:
- * the advertised schema merges tagged unions, so strict decoding would reject keys agents were shown.
+ * Rejects top-level arguments the advertised schema does not list, naming them, and the same inside
+ * `delegate_task`'s `target`, where a dropped key runs the task on another model. Other nested objects stay
+ * lenient: the advertised schema merges tagged unions, so strict decoding would reject keys agents were shown.
  */
 const advertisedArgumentsOnly = (tool: Tool.Any) => {
   const { properties } = advertisedJsonSchema(tool);
-  const accepted = new Set(Predicate.isObject(properties) ? Object.keys(properties) : []);
-  const acceptedText = [...accepted].join(", ") || "none";
+  const advertised = Predicate.isObject(properties) ? Object.keys(properties) : [];
+  const accepted = new Set([...advertised, ...linkOnlyParameters(tool)]);
+  const acceptedText = advertised.join(", ") || "none";
+  const targetSchema =
+    tool.name === "delegate_task" && Predicate.isObject(properties) ? properties.target : undefined;
+  const acceptedTarget =
+    Predicate.isObject(targetSchema) && Predicate.isObject(targetSchema.properties)
+      ? new Set(Object.keys(targetSchema.properties).map((key) => `target.${key}`))
+      : undefined;
   return Schema.Record(Schema.String, Schema.Unknown).check(
     Schema.makeFilter((input) => {
       const unknown = Object.keys(input).filter((key) => !accepted.has(key));
-      if (unknown.length === 0) return undefined;
-      const named = unknown
-        .slice(0, MAX_NAMED_ARGUMENTS)
-        .map((key) => JSON.stringify(cutText(key, MAX_ARGUMENT_NAME_CHARS)));
-      const more =
-        unknown.length > named.length ? ` and ${unknown.length - named.length} more` : "";
-      return `Unknown argument${unknown.length === 1 ? "" : "s"} ${named.join(", ")}${more}. Accepted arguments: ${acceptedText}.`;
+      if (unknown.length > 0) return unknownArgumentsMessage(unknown, acceptedText);
+      if (acceptedTarget === undefined) return undefined;
+      const target =
+        typeof input.target === "string"
+          ? Option.getOrUndefined(decodeJsonText(input.target))
+          : input.target;
+      if (!Predicate.isObject(target)) return undefined;
+      const unknownTarget = Object.keys(target)
+        .map((key) => `target.${key}`)
+        .filter((key) => !acceptedTarget.has(key));
+      return unknownTarget.length === 0
+        ? undefined
+        : unknownArgumentsMessage(unknownTarget, [...acceptedTarget].join(", "));
     }),
   );
 };
@@ -972,13 +1143,22 @@ const registerPreviewSnapshot = Effect.fn("McpHttpServer.registerPreviewSnapshot
                   readonly data?: string;
                   readonly width: number;
                   readonly height: number;
+                  // SCIENT-FORK
+                  readonly cssPerPixel?: number;
                 };
                 readonly fullScreenshot?: { readonly data: string };
+                // SCIENT-FORK
+                readonly imageUnavailable?: { readonly reason: string };
               };
               const { screenshot, fullScreenshot, ...page } = snapshot;
               const includeImage = payload?.includeImage === true;
               const needsPixels = payload?.save === true || includeImage;
-              if (needsPixels && (screenshot.mimeType !== "image/png" || !screenshot.data)) {
+              if (
+                needsPixels &&
+                // SCIENT-FORK: a failed picture still answers with the page's text.
+                snapshot.imageUnavailable === undefined &&
+                (screenshot.mimeType !== "image/png" || !screenshot.data)
+              ) {
                 return yield* new OrchestratorMcpFailure({
                   code: "invalid_request",
                   message: "Preview snapshot did not contain requested PNG pixels.",
@@ -1015,21 +1195,27 @@ const registerPreviewSnapshot = Effect.fn("McpHttpServer.registerPreviewSnapshot
                   mimeType: "image/png" as const,
                   width: screenshot.width,
                   height: screenshot.height,
+                  // SCIENT-FORK
+                  ...(screenshot.cssPerPixel === undefined
+                    ? {}
+                    : { cssPerPixel: screenshot.cssPerPixel }),
                 },
-                ...(screenshotPath === undefined ? {} : { screenshotPath }),
               };
               const bounded = boundSnapshotMetadata(metadata);
+              // SCIENT-FORK: Not bounded, as the few bytes over could cost the page half its tree.
+              const saved = screenshotPath === undefined ? {} : { screenshotPath };
               return new McpSchema.CallToolResult({
                 isError: false,
                 structuredContent:
                   bounded.omitted.length === 0
-                    ? bounded.value
-                    : { ...bounded.value, omitted: bounded.omitted },
+                    ? { ...bounded.value, ...saved }
+                    : { ...bounded.value, ...saved, omitted: bounded.omitted },
                 content: [
                   {
                     type: "text",
                     text: encodeJsonText({
                       url: cutText(snapshot.url, MAX_SNAPSHOT_IDENTIFIER_CHARS),
+                      ...saved, // SCIENT-FORK
                     }),
                   },
                   { type: "text", text: bounded.text },
@@ -1041,6 +1227,16 @@ const registerPreviewSnapshot = Effect.fn("McpHttpServer.registerPreviewSnapshot
                           text: `Snapshot text was bounded. Omitted: ${bounded.omitted.join("; ")}.`,
                         },
                       ]),
+                  // SCIENT-FORK:START
+                  ...(needsPixels && snapshot.imageUnavailable !== undefined
+                    ? [
+                        {
+                          type: "text" as const,
+                          text: `Image unavailable: ${snapshot.imageUnavailable.reason}`,
+                        },
+                      ]
+                    : []),
+                  // SCIENT-FORK:END
                   ...(includeImage && png
                     ? [{ type: "image" as const, data: png, mimeType: "image/png" as const }]
                     : []),
@@ -1128,7 +1324,7 @@ const omitInvocationServices = Context.omit(
   McpSchema.McpRequestContext,
   McpSchema.McpServerClient,
   HttpServerRequest.HttpServerRequest,
-  CurrentLogLevel,
+  References.CurrentLogLevel,
 );
 
 /**
@@ -1235,7 +1431,8 @@ const errorResult = (error: { readonly message: string }) =>
 
 /**
  * Intercepts registration, preserving Effect's schemas and result encoding. With `outside`,
- * the project registry, a client with no thread may call the tools `outsideCall` allows.
+ * the project registry, a client with no thread may call the tools `outsideCall` allows, and a
+ * thread may name another project.
  */
 export const registerScientToolkit = <Tools extends Record<string, Tool.Any>>(
   toolkit: Toolkit.Toolkit<Tools>,
@@ -1280,7 +1477,13 @@ export const registerScientToolkit = <Tools extends Record<string, Tool.Any>>(
                       return errorResult({ message: call.refused });
                     if (outside !== undefined && call !== undefined) {
                       return yield* callAsOutsideClient(
-                        { scope: current, grants: call.grants, projects: outside, payload },
+                        {
+                          scope: current,
+                          grants: call.grants,
+                          projects: outside,
+                          payload,
+                          writes: operation.requiredCapabilities.includes("sources:write"),
+                        },
                         registration.handle,
                       ).pipe(
                         Effect.map(liftScientToolImages),
@@ -1302,6 +1505,7 @@ export const registerScientToolkit = <Tools extends Record<string, Tool.Any>>(
                       Effect.map(liftScientToolImages),
                       Effect.provideService(WorkspaceBindingResolver, resolver),
                       Effect.provideService(AgentInvocationContext, invocation),
+                      Effect.provideService(ScientSourcesProjectRegistry, outside ?? null),
                       Effect.catchTags({
                         AgentOperationUnavailable: (error) => Effect.succeed(errorResult(error)),
                         AgentWorkspaceError: (error) => Effect.succeed(errorResult(error)),
@@ -1431,9 +1635,18 @@ const registerDeviceScreenshot = Effect.fn("McpHttpServer.registerDeviceScreensh
           ? error.message
           : (parameterValidationMessage(error) ?? "Device screenshot failed.");
       }
-      return error._tag === "DeviceOperationError" && error.reason === "hub_rejected"
-        ? `${error.message} Call device_list to check the device state, and device_open if it needs to be reopened.`
-        : error.message;
+      if (error._tag !== "DeviceOperationError" || error.operation !== "screenshot") {
+        return error.message;
+      }
+      return [
+        error.message,
+        ...(error.reason === "hub_rejected"
+          ? [
+              "Call device_list to check the device state, and device_open if it needs to be reopened.",
+            ]
+          : []),
+        "If the device is still open, try once with the agent-device command device_open returned: screenshot <path> (after open <app>), then read the file. If that fails too, report both failures and stop.",
+      ].join(" ");
     },
   );
 });
@@ -1479,7 +1692,7 @@ const HANDOFF_TOOLS: ReadonlySet<string> = new Set([
   "run_scheduled_task_now",
 ]);
 
-/** Tool actions that hand work over with only a `{ sequence }` result; the input names the thread. */
+/** Tool actions that hand work over with a result that names no thread; the input does. */
 const INPUT_TARGET_ACTIONS: Readonly<Record<string, ReadonlySet<string>>> = {
   t3_queue: new Set(["edit", "promote_to_steer"]),
   t3_pending_request: new Set(["respond"]),
@@ -1531,6 +1744,14 @@ const isMcpInvalidParams = Schema.is(McpSchema.InvalidParams);
 
 // SCIENT-FORK: unresultedToolFailure (ScientMcpAnalytics) names refused and cancelled calls.
 
+// A peer returns the error code but keeps its lookup hints. Only classify what the caller knows.
+const missingThreadMode = (args: unknown, localEnvironmentId: string | undefined) => {
+  if (!Predicate.isObject(args) || typeof args.threadId !== "string") return "unknown";
+  if (args.threadId === localEnvironmentId || args.threadId === args.environmentId)
+    return "environment_id";
+  return hasThreadLinks(args.threadId) ? "thread_link" : "unknown";
+};
+
 /** Tool analytics must never include IDs, prompts or free text. */
 const withToolAnalytics =
   /* Request instrumentation already owns the span; keep this helper in that context. */
@@ -1542,6 +1763,10 @@ const withToolAnalytics =
     const threads = yield* Effect.serviceOption(ThreadManagementService.ThreadManagementService);
     // SCIENT-FORK: browser calls are counted per turn instead of recorded one by one.
     const browserCalls = yield* BrowserToolCalls;
+    // SCIENT-FORK: so are other tools' calls, so a success rate has a denominator. A host that
+    // collects nothing keeps no per-turn counts: nothing would ever take them.
+    const toolCalls = yield* ToolCalls;
+    const collecting = yield* ScientAnalyticsAvailability;
     const failures = yield* ToolFailures.ToolFailures;
     const shellOf = (threadId: string) =>
       Option.isNone(threads)
@@ -1589,7 +1814,7 @@ const withToolAnalytics =
           toolResult: McpSchema.CallToolResult | undefined,
           durationMs: number,
           // SCIENT-FORK:START
-          failure: ToolFailureFacts,
+          failure: ToolFailures.ToolCallFailure & ToolFailureFacts,
         ) {
           const { tool, result } = scientMcpAnalyticsInput(toolName, toolResult);
           // SCIENT-FORK:END
@@ -1598,11 +1823,12 @@ const withToolAnalytics =
             isInputTargetHandoff(tool, args) ||
             hasAction(RESULT_TARGET_ACTIONS, tool, args);
           // SCIENT-FORK: a closed error code even when the result carries only a message.
-          const outcome = scientToolOutcome(result, failure);
-          // Client credentials (no calling thread) report an unknown caller.
-          const invocation = Option.getOrUndefined(
+          let outcome = scientToolOutcome(result, failure);
+          // Client credentials (no calling thread) report an unknown provider and how they connected.
+          const scope = Option.getOrUndefined(
             yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext),
-          )?.thread;
+          );
+          const invocation = scope?.thread;
           if (
             invocation !== undefined &&
             "errorCode" in outcome &&
@@ -1615,10 +1841,28 @@ const withToolAnalytics =
               yield* Clock.currentTimeMillis,
             );
           }
-          // Agents call status, read, and preview tools in tight loops, so an
-          // event per successful call floods analytics. Only failures count there.
-          // SCIENT-FORK:START — Scient's tools that do work count every call
-          if (!handoff && outcome.outcome === "ok" && !SCIENT_ACTION_TOOLS.has(tool)) return;
+          // Keep feedback deduplication stable. Only the invocation event gets the finer code.
+          if (failure.stage !== undefined && outcome.errorCode === "orchestration_error") {
+            const route = failure.linked || scope?.client?.linked ? "linked" : "local";
+            outcome = { ...outcome, errorCode: `orchestration_error_${route}_${failure.stage}` };
+          }
+          // Count a forwarded read once, at the caller. Keep inbound failures for diagnosis.
+          const read = tool === "t3_thread_read";
+          const inbound = scope?.client?.linked === true;
+          // SCIENT-FORK:START — Scient's tools that do work, wait on a person or return only part of an answer count every call.
+          const answer =
+            outcome.outcome === "ok"
+              ? toolAnswer(tool, args, result?.structuredContent)
+              : undefined;
+          if (
+            !handoff &&
+            (!read || inbound) &&
+            outcome.outcome === "ok" &&
+            outcome.failureClass === undefined &&
+            !SCIENT_ACTION_TOOLS.has(tool) &&
+            answer === undefined
+          )
+            return;
           // SCIENT-FORK:END
           const providers = Option.isSome(registry) ? yield* registry.value.getProviders : [];
           // Only handoff tools pay for thread lookups; the rest report the
@@ -1633,6 +1877,7 @@ const withToolAnalytics =
               )
             : [];
           const targets = yield* Effect.forEach(targetIds, shellOf);
+          const mcpClient = yield* Effect.serviceOption(McpSchema.McpServerClient);
           for (const properties of agentToolProperties({
             tool,
             providers,
@@ -1640,6 +1885,16 @@ const withToolAnalytics =
             ...(invocation === undefined
               ? {}
               : { callerProviderInstanceId: invocation.providerInstanceId }),
+            ...(scope?.client === undefined
+              ? {}
+              : {
+                  callerClient: inbound
+                    ? "linked"
+                    : Option.getOrUndefined(mcpClient)?.clientInfo.name ===
+                        McpInvocationContext.CLI_CLIENT_NAME
+                      ? "cli"
+                      : "mcp_client",
+                }),
             ...(caller === undefined || invocation === undefined
               ? {}
               : {
@@ -1650,20 +1905,35 @@ const withToolAnalytics =
                   ),
                 }),
             targets: targets.filter((thread) => thread !== null),
-            outcome,
-            ...(handoff
+            // SCIENT-FORK: what the person answered, for tools that wait on one.
+            outcome: answer === undefined ? outcome : { ...outcome, ...answer },
+            ...(read
               ? {
                   settings: {
-                    ...handoffSettings(tool, args, result?.structuredContent),
-                    // SCIENT-FORK:START — a refused delegation reports the target it asked for.
-                    ...refusedDelegateTarget(tool, args, outcome, providers),
-                    // SCIENT-FORK:END
+                    delivery: inbound ? "inbound" : failure.linked ? "linked" : "local",
+                    mode:
+                      outcome.errorCode === "thread_not_found"
+                        ? (failure.missingThread ?? missingThreadMode(args, scope?.environmentId))
+                        : undefined,
                   },
                 }
-              : {}),
+              : handoff
+                ? {
+                    settings: {
+                      ...handoffSettings(tool, args, result?.structuredContent),
+                      // SCIENT-FORK:START — a refused delegation reports the target it asked for.
+                      ...refusedDelegateTarget(tool, args, outcome, providers),
+                      // SCIENT-FORK:END
+                    },
+                  }
+                : {}),
             durationMs,
           })) {
-            yield* analytics.value.record("mcp.tool.invoked", properties);
+            // SCIENT-FORK: a skill tool names the skill it loaded or saved.
+            yield* analytics.value.record("mcp.tool.invoked", {
+              ...properties,
+              ...skillToolFacts(tool, args, result?.structuredContent),
+            });
           }
         },
         (effect, _tool, _args, _result, _durationMs, _failure) => effect.pipe(Effect.ignoreCause),
@@ -1677,12 +1947,22 @@ const withToolAnalytics =
             /* Request instrumentation already owns the span; keep this helper in that context. */
             Effect.fnUntraced(function* (payload) {
               const startedAt = yield* Clock.currentTimeMillis;
+              // SCIENT-FORK:START — the calling thread's run generation as the call starts.
+              const callingThread = Option.getOrUndefined(
+                yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext),
+              )?.thread?.threadId;
+              const startedIn = callingThread === undefined ? 0 : toolCalls.stamp(callingThread);
+              // Counted as the call starts, so only failures the caller could answer are its prior.
+              const priorFailures =
+                callingThread === undefined
+                  ? 0
+                  : toolCalls.failuresSinceAnswer(callingThread, options.tool.name);
+              // SCIENT-FORK:END
               // SCIENT-FORK: the handler notes its typed failure here.
-              const failure: ToolFailureFacts = {};
-              const declared: { code?: string } = {};
+              const failure: ToolFailures.ToolCallFailure & ToolFailureFacts = {};
               return yield* options.handle(payload).pipe(
                 Effect.provideService(ToolFailureNote, failure),
-                Effect.provideService(ToolFailures.ToolCallFailure, declared),
+                Effect.provideService(ToolFailures.ToolCallFailure, failure),
                 Effect.onExit((exit) => {
                   const result = exit._tag === "Success" ? exit.value : undefined;
                   // A call that asks for input is retried with it, and that call is the one counted.
@@ -1694,8 +1974,13 @@ const withToolAnalytics =
                   return Effect.gen(function* () {
                     const endedAt = yield* Clock.currentTimeMillis;
                     // SCIENT-FORK:START — the handler's declared code backs the failure note.
-                    if (failure.tag === undefined && declared.code !== undefined)
-                      failure.tag = declared.code;
+                    if (failure.tag === undefined && failure.code !== undefined)
+                      failure.tag = failure.code;
+                    if (failure.computeStep !== undefined && priorFailures > 0)
+                      failure.compute = {
+                        ...failure.compute,
+                        priorFailures: Math.min(priorFailures, MAX_PRIOR_FAILURES),
+                      };
                     // SCIENT-FORK:END
                     const { tool, result: analyticsResult } = scientMcpAnalyticsInput(
                       options.tool.name,
@@ -1704,16 +1989,35 @@ const withToolAnalytics =
                     const invocation = Option.getOrUndefined(
                       yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext),
                     )?.thread;
-                    // SCIENT-FORK: each browser call's tool, time, outcome and site, per turn.
-                    if (isBrowserTool(tool) && invocation !== undefined)
-                      recordBrowserCall(browserCalls, invocation.threadId, {
-                        tool,
-                        args: payload,
-                        result: analyticsResult,
-                        failure,
-                        startedAt,
-                        endedAt,
-                      });
+                    // SCIENT-FORK:START — each call's outcome and time, counted per turn: the
+                    // browser's with its site, every other tool's for its success rate.
+                    // A call whose run ended or was replaced while it ran counts in no run.
+                    if (
+                      collecting.available &&
+                      invocation !== undefined &&
+                      toolCalls.current(invocation.threadId, startedIn)
+                    ) {
+                      if (isBrowserTool(tool))
+                        recordBrowserCall(browserCalls, invocation.threadId, {
+                          tool,
+                          args: payload,
+                          result: analyticsResult,
+                          failure,
+                          startedAt,
+                          endedAt,
+                        });
+                      else
+                        toolCalls.record(
+                          invocation.threadId,
+                          {
+                            tool,
+                            outcome: toolCallOutcome(scientToolOutcome(analyticsResult, failure)),
+                            durationMs: endedAt - startedAt,
+                          },
+                          startedIn,
+                        );
+                    }
+                    // SCIENT-FORK:END
                     yield* record(
                       options.tool.name,
                       payload,
@@ -2016,8 +2320,9 @@ const ScientReferencesToolkitRegistrationLive = registerScientToolkit(ScientRefe
 /** Library mode adds the pick between a review's versions to the same two tools. */
 const ScientSystematicReviewsToolkitRegistrationLive = Layer.unwrap(
   Effect.gen(function* () {
+    const projects = yield* ProjectService;
     return (yield* ScientSourcesBackend) === "library"
-      ? registerScientToolkit(ScientSystematicReviewsLibraryToolkit).pipe(
+      ? registerScientToolkit(ScientSystematicReviewsLibraryToolkit, projects).pipe(
           Layer.provide(ScientSystematicReviewsLibraryToolkitHandlersLive),
         )
       : registerScientToolkit(ScientSystematicReviewsToolkit).pipe(
@@ -2075,6 +2380,13 @@ const ScientBrowserNetworkToolkitRegistrationLive = registerScientToolkit(
   ScientBrowserNetworkToolkit,
 ).pipe(
   Layer.provide(ScientBrowserNetworkToolkitHandlersLive),
+  Layer.provide(AccountSessionFilesLive),
+);
+// SCIENT-FORK:END
+
+// SCIENT-FORK:START — Google Docs and Sheets tools in the person's browser tab.
+const ScientGoogleToolkitRegistrationLive = registerScientToolkit(ScientGoogleToolkit).pipe(
+  Layer.provide(ScientGoogleToolkitHandlersLive),
   Layer.provide(AccountSessionFilesLive),
 );
 // SCIENT-FORK:END
@@ -2313,6 +2625,7 @@ export const layerTools = Layer.mergeAll(
   ScientSystematicReviewsToolkitRegistrationLive,
   // SCIENT-FORK:START — PDF annotation agent tools.
   ScientAnnotationsToolkitRegistrationLive,
+  registerScientToolkit(ScientOfficeToolkit).pipe(Layer.provide(ScientOfficeToolkitHandlersLive)),
   // SCIENT-FORK:END
   ScientSkillsToolkitRegistrationLive,
   ScientDocumentsToolkitRegistrationLive,
@@ -2331,6 +2644,9 @@ export const layerTools = Layer.mergeAll(
   ScientThreadsToolkitRegistrationLive,
   // SCIENT-FORK:START — request details for agents studying a site.
   ScientBrowserNetworkToolkitRegistrationLive,
+  // SCIENT-FORK:END
+  // SCIENT-FORK:START — Google Docs and Sheets tools in the person's browser tab.
+  ScientGoogleToolkitRegistrationLive,
   // SCIENT-FORK:END
   layerPreviewToolkit,
   layerOrchestratorToolkit,
@@ -2400,11 +2716,14 @@ const layerToolExposure = Layer.effect(
       ...exposure,
       search: Effect.fnUntraced(function* (providerSessionId, query, options) {
         const scope = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);
-        if (Option.isNone(scope)) return [];
+        if (Option.isNone(scope)) return { tools: [] };
         const allows = yield* discoverableMcpTools(scope.value).pipe(
           Effect.provideService(WorkspaceBindingResolver, resolver),
         );
-        return yield* exposure.search(providerSessionId, query, { ...options, allows });
+        return yield* exposure.search(providerSessionId, query, {
+          ...options,
+          allows: (name) => allows(name) && !isUnlistedScientTool(name),
+        });
       }),
     };
     // SCIENT-FORK:END
@@ -2474,6 +2793,18 @@ const registerToolCall = Effect.fn("McpHttpServer.registerToolCall")(function* (
           typeof payload === "object" && payload !== null && !Array.isArray(payload)
             ? (payload as Record<string, unknown>)
             : undefined;
+        const unknownKeys = record
+          ? Object.keys(record).filter(
+              (key) => key !== "name" && key !== "arguments" && key !== "toolSummary",
+            )
+          : [];
+        if (unknownKeys.length > 0) {
+          return Effect.fail(
+            new McpSchema.InvalidParams({
+              message: unknownArgumentsMessage(unknownKeys, "name, arguments"),
+            }),
+          );
+        }
         const name = typeof record?.name === "string" ? record.name.trim() : "";
         if (name.length === 0) {
           return Effect.fail(new McpSchema.InvalidParams({ message: "name is required." }));

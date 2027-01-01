@@ -6,7 +6,7 @@ import {
   type DataTablePage,
   type DataTableTotals,
 } from "@scientfactory/compute";
-import type { DataProfile, DataProfileEvent } from "@t3tools/contracts";
+import type { DataProfile, DataProfileEvent } from "@t3tools/contracts/scientData";
 
 import type { TableSource } from "./TableView.ts";
 

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Personal skills are plain folders on this computer.
+// oxlint-disable effecttsgo/node-builtin-import -- Personal skills are plain folders on this computer.
 /**
  * Personal skills: skills the user added, or an agent saved for them, kept as mutable folders in
  * Scient's skills folder and published into the skill catalog next to Scient's own and plugins'.
@@ -28,7 +28,7 @@ import {
   type PersonalSkillSource,
   ScientSkillManagementError,
   type ScientSkillInventoryDiagnostic,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientSkills";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -41,7 +41,7 @@ import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
-import { HttpClient } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
 import * as yazl from "yazl";
 
 import * as ServerConfig from "../../config.ts";

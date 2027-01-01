@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- local preview reads one explicitly selected regular file.
+// oxlint-disable effecttsgo/node-builtin-import -- local preview reads one explicitly selected regular file.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import type * as NodeStream from "node:stream";
@@ -9,20 +9,20 @@ import {
   ConversationExternalId,
   ConversationImportFormatVersion,
   ConversationImportResourceId,
-  ConversationSnapshotV1,
-  DocumentWarning,
-  IsoDateTime,
-  NonNegativeInt,
-  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   SCIC_FORMAT,
   SCIC_FORMAT_MAJOR_VERSION,
   SCIC_MEDIA_TYPE,
-  SCIENT_CONVERSATION_EXPORT_MAX_ASSET_BYTES,
   SCIENT_CONVERSATION_IMPORT_MAX_PACKAGE_BYTES,
+} from "@t3tools/contracts/scientConversationImport";
+import {
+  ConversationSnapshotV1,
+  DocumentWarning,
+  SCIENT_CONVERSATION_EXPORT_MAX_ASSET_BYTES,
   Sha256Digest,
-  TrimmedNonEmptyString,
   type ConversationSnapshotV1 as ConversationSnapshot,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientConversationExport";
+import { IsoDateTime, NonNegativeInt, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t3tools/contracts/chatAttachment";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Yauzl from "yauzl";

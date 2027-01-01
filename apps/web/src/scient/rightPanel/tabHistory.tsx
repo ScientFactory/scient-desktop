@@ -1,5 +1,6 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import type { ResolvedKeybindingsConfig, ScopedThreadRef } from "@t3tools/contracts";
+import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useGT } from "gt-react";
 import { ArrowLeft, ArrowRight } from "lucide-react";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, type ReactNode } from "react";
@@ -354,7 +355,7 @@ export const goForwardInTab = (threadRef: ScopedThreadRef, surfaceId: string) =>
  * Renames a file tab without recording a move: its history, and every way back
  * to it, follow the new path.
  */
-export function renameInTabHistory(
+function renameInTabHistory(
   threadRef: ScopedThreadRef,
   fromPath: string,
   toPath: string,
@@ -385,6 +386,18 @@ export function renameInTabHistory(
       fromId,
       toId,
     ),
+  );
+}
+
+/** Renames a file tab, taking its Back and Forward history with it. */
+export function renameFileTab(
+  threadRef: ScopedThreadRef,
+  fromPath: string,
+  toPath: string,
+  options?: { readonly keepState?: boolean },
+) {
+  renameInTabHistory(threadRef, fromPath, toPath, () =>
+    useRightPanelStore.getState().renameFileSurface(threadRef, fromPath, toPath, options),
   );
 }
 

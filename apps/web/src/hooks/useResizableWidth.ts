@@ -1,13 +1,22 @@
 import * as Schema from "effect/Schema";
-import { type PointerEvent as ReactPointerEvent, useLayoutEffect, useState } from "react";
+import { type PointerEvent as ReactPointerEvent, useLayoutEffect } from "react";
 
-import { getLocalStorageItem, setLocalStorageItem } from "./useLocalStorage";
+import { useLocalStorage, writeLocalStorageValue } from "./useLocalStorage";
 import { useResizeDrag } from "./useResizeDrag";
 import { useStableCallback } from "./useStableCallback";
 
-// SCIENT-FORK: switching tabs remounts the file explorer. Retain this window's width.
-const windowWidths = new Map<string, number>();
-const WidthSchema = Schema.Finite;
+// Null while no width is saved, so an unsaved width survives a responsive default changing.
+// `overshoot` is how far past `softMaxWidth` the user dragged; a bare number is a width within it.
+const StoredWidthSchema = Schema.NullOr(
+  Schema.Union([Schema.Finite, Schema.Struct({ width: Schema.Finite, overshoot: Schema.Finite })]),
+);
+
+const UNSAVED_WIDTH = { width: null, overshoot: 0 };
+
+// SCIENT-FORK:START — switching tabs remounts the file explorer. An additional app window keeps
+// its own width instead of following the widths other windows save.
+const windowWidths = new Map<string, Exclude<typeof StoredWidthSchema.Type, null>>();
+// SCIENT-FORK:END
 
 /** The host must size itself from this custom property. */
 export const RESIZABLE_WIDTH_PROPERTY = "--resizable-width";
@@ -17,6 +26,8 @@ export interface UseResizableWidthOptions {
   readonly defaultWidth: number;
   readonly minWidth: number;
   readonly maxWidth: number;
+  /** Caps a saved width when space shrinks. A drag may pass it, up to `maxWidth`. */
+  readonly softMaxWidth?: number | undefined;
   readonly edge: "left" | "right";
 }
 
@@ -33,49 +44,51 @@ export interface ResizableWidthHandlers {
 export function useResizableWidth(options: UseResizableWidthOptions): {
   readonly width: number;
   readonly setWidth: (width: number) => void;
+  /** Saves the width on screen, so a wider saved one does not return when space grows. */
+  readonly keepWidth: () => void;
   readonly handlers: ResizableWidthHandlers;
 } {
-  const { storageKey, defaultWidth, minWidth, maxWidth, edge } = options;
+  const { storageKey, defaultWidth, minWidth, maxWidth, softMaxWidth = Infinity, edge } = options;
 
   const clamp = (value: number): number => {
     if (!Number.isFinite(value)) return defaultWidth;
     return Math.max(minWidth, Math.min(maxWidth, value));
   };
 
-  const readWidth = (): number | null => {
-    if (typeof window === "undefined") return null;
-    try {
-      if (window.desktopBridge?.additionalAppWindow === undefined)
-        return getLocalStorageItem(storageKey, WidthSchema);
-      const width = windowWidths.get(storageKey) ?? getLocalStorageItem(storageKey, WidthSchema);
-      if (width !== null) windowWidths.set(storageKey, width);
-      return width;
-    } catch (error) {
-      console.error("Could not read persisted panel width.", error);
-      return null;
-    }
-  };
-  const [widthState, setWidthState] = useState(() => ({ storageKey, width: readWidth() }));
-  if (widthState.storageKey !== storageKey) {
-    setWidthState({ storageKey, width: readWidth() });
-  }
-
-  const clampedWidth = clamp(widthState.width ?? defaultWidth);
+  // Panels that share a key follow each other's drags, in this tab and in others.
+  // SCIENT-FORK:START — an additional app window keeps its own width.
+  const [sharedWidth] = useLocalStorage(storageKey, null, StoredWidthSchema);
+  const additionalWindow =
+    typeof window !== "undefined" && window.desktopBridge?.additionalAppWindow !== undefined;
+  const stored = additionalWindow ? (windowWidths.get(storageKey) ?? sharedWidth) : sharedWidth;
+  if (additionalWindow && stored !== null) windowWidths.set(storageKey, stored);
+  // SCIENT-FORK:END
+  const { width: storedWidth, overshoot } =
+    typeof stored === "number" ? { width: stored, overshoot: 0 } : (stored ?? UNSAVED_WIDTH);
+  const clampedWidth = clamp(Math.min(storedWidth ?? defaultWidth, softMaxWidth + overshoot));
   const restoreWidth = useStableCallback((host: HTMLElement | null) => {
     host?.style.setProperty(RESIZABLE_WIDTH_PROPERTY, `${clampedWidth}px`);
   });
+  const currentStorageKey = useStableCallback(() => storageKey);
 
-  const commitWidth = (nextStorageKey: string, nextWidth: number) => {
-    // Resizing remains usable for this session when browser storage is unavailable.
-    setWidthState({ storageKey: nextStorageKey, width: nextWidth });
-    try {
-      if (window.desktopBridge?.additionalAppWindow !== undefined)
-        windowWidths.set(nextStorageKey, nextWidth);
-      setLocalStorageItem(nextStorageKey, nextWidth, WidthSchema);
-    } catch (error) {
-      console.error("Could not persist panel width.", error);
-    }
-  };
+  const commitWidth = useStableCallback((nextStorageKey: string, nextWidth: number) => {
+    const nextStored =
+      nextWidth > softMaxWidth
+        ? { width: nextWidth, overshoot: nextWidth - softMaxWidth }
+        : nextWidth;
+    if (additionalWindow) windowWidths.set(nextStorageKey, nextStored);
+    // A width storage rejects still applies for this session.
+    writeLocalStorageValue(nextStorageKey, nextStored, null, StoredWidthSchema, {
+      keepRejected: true,
+    });
+  });
+
+  const keepWidth = useStableCallback(() => {
+    if (storedWidth === null) return;
+    // A window too small for even the default must not leave the panel that narrow.
+    const keptWidth = Math.max(clampedWidth, defaultWidth);
+    if (keptWidth < storedWidth) commitWidth(storageKey, keptWidth);
+  });
 
   const drag = useResizeDrag<HTMLElement>((event) => {
     const host = event.currentTarget.parentElement;
@@ -95,24 +108,25 @@ export function useResizableWidth(options: UseResizableWidthOptions): {
       },
       finish(finalWidth, moved) {
         if (moved) commitWidth(startStorageKey, finalWidth);
-        else restoreWidth(host);
+        if (!moved || currentStorageKey() !== startStorageKey) restoreWidth(host);
       },
       cleanup(committed) {
         host?.style.removeProperty("transition-property");
-        if (!committed) host?.style.setProperty(RESIZABLE_WIDTH_PROPERTY, `${startWidth}px`);
+        if (!committed) restoreWidth(host);
       },
     };
   });
 
-  // Bounds can change mid-drag (sidebar opens, window narrows), and the render
+  // Bounds and caps can change mid-drag (sidebar opens, window narrows), and the render
   // that carries them rewrites the committed width, so re-apply the live pointer position.
   const { refresh } = drag;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reapplies the live drag pointer position to the DOM before paint when the bounds change
-  useLayoutEffect(() => refresh({ min: minWidth, max: maxWidth }), [refresh, minWidth, maxWidth]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reapplies the live drag pointer position to the DOM before paint; does nothing without a drag
+  useLayoutEffect(() => refresh({ min: minWidth, max: maxWidth }));
 
   return {
     width: clampedWidth,
     setWidth: (value) => commitWidth(storageKey, clamp(value)),
+    keepWidth,
     handlers: {
       ref: drag.ref,
       onPointerDown: drag.onPointerDown,

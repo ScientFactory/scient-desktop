@@ -1,5 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The archive is plain files in the project folder.
-// @effect-diagnostics globalDate:off -- Archive manifests use interoperable ISO timestamps.
+// oxlint-disable effecttsgo/node-builtin-import -- The archive is plain files in the project folder.
+// oxlint-disable effecttsgo/global-date -- Archive manifests use interoperable ISO timestamps.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
@@ -358,7 +358,7 @@ async function readRestoreProgress(projectRoot: string) {
 }
 
 /** A restore that stopped part way cannot finish; the move waits until it does or is abandoned. */
-// @effect-diagnostics-next-line extendsNativeError:off - The source stores are Promise-based; callers catch native errors.
+// oxlint-disable-next-line effecttsgo/extends-native-error -- The source stores are Promise-based; callers catch native errors.
 export class ScientPreMoveRestorePendingError extends Error {
   constructor(reason: string) {
     super(

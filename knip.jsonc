@@ -28,15 +28,18 @@
       // Knip loads its preprocessor through a CLI option; native verification and
       // worktree setup (from t3.json) run directly. release-desktop.yml bundles the
       // Windows verify script with esbuild through a path knip does not trace,
-      // electron-builder loads the macOS signer and the Linux afterPack hook by path, and mobile-e2e.ts runs
+      // electron-builder loads the macOS signer and the macOS and Linux afterPack hooks by path, and mobile-e2e.ts runs
       // agent-device's CLI by path, and mobile-behavior.ts spawns its runner by path.
       // release-desktop.yml runs the desktop launch check through xvfb-run, which knip
       // does not trace.
       "entry": [
         // These fixture scripts are injected into a browser page by path.
         "fixtures/*/*.js",
+        "generate-mobile-wrapped.ts",
         "knip-schemas.ts",
         "linux-after-pack.ts",
+        "macos-after-pack.ts",
+        "scient/macUpdateZip.ts",
         "qualify-managed-runtime-catalog.ts",
         // Run inside a multi-line windows-packaging.yml step, which knip does not trace.
         "qualify-windows-install-folder.mjs",
@@ -70,6 +73,8 @@
         "document-lab-office.mjs",
         // Documented manual refresh of the claude.ai connectors Scient links to.
         "generate-claude-connectors.mjs",
+        // Documented, re-runnable codemod for older branches' Effect diagnostics comments.
+        "migrate-effect-diagnostics-comments.ts",
       ],
     },
     "apps/server": {
@@ -88,6 +93,8 @@
         "src/pdf.worker.ts!",
         "src/claudeHistoryWorker.ts!",
         "src/claude-history-worker.ts!",
+        // The server reads these scripts as text and embeds them in the CLI bundle.
+        "src/**/*.raw.{js,mjs,cjs}!",
         "scripts/cli.ts",
         "scripts/connector-skills-pilot.ts",
         "scripts/compute-recipes.ts",
@@ -100,7 +107,6 @@
         "scripts/qualifyScientAgentManagedRuntime.ts",
         "scripts/qualify-muse-runtime.ts",
         "scripts/fetch-expo-schema.ts",
-        "scripts/probe-claude-fork-local-rollback-replay.ts",
         "scripts/update-test-shard-weights.ts",
         "scripts/verify-background-live.ts",
         "src/provider/testFixtures/*.mjs",
@@ -183,6 +189,8 @@
       // through Vite in a real Chromium renderer, so that fixture module is
       // also a test entry point.
       "entry": [
+        "src/components/wrapped/mobileWrappedEntry.tsx!",
+        "src/components/wrapped/mobileWrappedUtilsShim.ts!",
         "scripts/warm-dep-cache.ts",
         "test/fixtures/**/*.mjs",
         // Documented standalone Chromium selection qualification configuration.
@@ -199,6 +207,8 @@
         "latexVisualBenchmark.config.ts",
         "src/scient/latex/visualBenchmark/main.tsx",
         "scripts/latex-visual-benchmark.ts",
+        // The benchmark launches this renderer by path in Electron.
+        "scripts/latex-visual-window.cjs",
         "src/scient/diagrams/mermaidRecovery.fixtures.ts",
         "public/scient-voice-worklet.js!",
         // Retained donor update capsule and confirmation dialog: the sidebar shows other machines'
@@ -213,6 +223,7 @@
         // Retained donor telemetry export form (held in Diagnostics) and Files ancestor loader (unused
         // by Scient's Files tree). Kept unmounted so upstream changes still merge.
         "src/components/settings/TelemetryExportSettings.tsx",
+        "src/components/settings/TelemetrySettings.tsx",
         "src/components/files/loadFileAncestors.ts",
       ],
       // UI component modules are copied and adapted as cohesive sets. Keep their
@@ -263,15 +274,17 @@
       "ignoreDependencies": ["@astrojs/check", "@t3tools/docs"],
     },
     "apps/mobile-nitro": {
-      // A ui primitive the trial's thread and PR screens adopt next; nothing renders it yet.
-      // Nitro UI loads the bundler plugin by its path in app.json.
-      "ignore": ["src/ui/EnvironmentConnectionNotice.tsx", "bundler/stripImportMetaEnv.ts"],
+      // Nitro UI loads the bundler plugins by their paths in app.json.
+      "ignore": ["bundler/*.ts"],
     },
     "apps/mobile": {
+      // Read the resolver and transformer without bundling WebViews or generating licenses.
+      "metro": { "config": ["metro.base.js", "package.json"] },
       // Expo loads plugins and the fingerprint config by string; Metro embeds the browser entry in the native WebView.
       "entry": [
         "index.ts!",
         "fingerprint.config.js",
+        "metro.config.js!",
         "plugins/*.cjs",
         "scripts/generate-device-stream.mts",
         "src/features/devices/device-stream.browser.ts!",
@@ -308,6 +321,10 @@
     "infra/state-key": {
       "entry": ["alchemy.run.ts!"],
     },
+    "infra/status": {
+      // Alchemy bundles each Worker from the module that defines it.
+      "entry": ["alchemy.run.ts!", "src/adminWorker.ts!", "src/publicWorker.ts!"],
+    },
     "infra/relay": {
       // Alchemy loads src/worker.ts as the Worker entry and reads its default export.
       "entry": ["alchemy.run.ts!", "src/persistence/schema.ts!", "src/worker.ts!"],
@@ -326,10 +343,21 @@
       // These workspace packages are private to this monorepo.
       "includeEntryExports": true,
     },
+    // SCIENT-FORK:START
+    "packages/client-runtime": {
+      "includeEntryExports": true,
+      // T3's composer direction extension; Scient's (apps/web/src/scient/bidi) replaces it with the
+      // conversation's direction preference, so it stays exported as T3 ships it for upstream
+      // changes to merge.
+      "ignoreIssues": { "src/composerEditor/textDirection.ts": ["exports"] },
+    },
+    // SCIENT-FORK:END
     "packages/shared": {
       "includeEntryExports": true,
       // The HTML render generator bundles these entries by path.
-      "entry": ["src/htmlRender/{bootstrap,escape,filePreviewScroll,nativeOpenImage}.js!"],
+      "entry": [
+        "src/htmlRender/{bootstrap,escape,filePreviewScroll,nativeOpenImage,selection}.js!",
+      ],
       // SCIENT-FORK:START
       // T3 exports these letter classes for its chat direction pass; Scient's rehypeScientBidi
       // replaces that pass, so they stay exported as T3 ships them for upstream changes to merge.

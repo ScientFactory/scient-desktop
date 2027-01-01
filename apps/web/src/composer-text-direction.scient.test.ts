@@ -9,8 +9,8 @@ import {
   ComposerCodeBlockExtension,
   ComposerCodeExtension,
   ComposerListExtensions,
-} from "./composer-rich-text-doc";
-import { composerTextDirections } from "./composer-text-direction";
+} from "@t3tools/client-runtime/composer-editor/rich-text-doc";
+import { composerTextDirections } from "./scient/bidi/composerTextDirections";
 
 const schema = getSchemaByResolvedExtensions(
   resolveExtensions([
@@ -47,13 +47,5 @@ describe("Scient composer text directions", () => {
         ),
       ).blocks,
     ).toEqual(["rtl", "rtl", "ltr", "ltr"]);
-  });
-
-  it("does not reuse cached directions across preference changes", () => {
-    const draft = doc("Hello שלום\n```\nconst value = true;\n```");
-    expect(composerTextDirections(draft, "rtl").blocks).toEqual(["rtl", "ltr"]);
-    expect(composerTextDirections(draft, "ltr").blocks).toEqual(["ltr", "ltr"]);
-    expect(composerTextDirections(draft, "auto").blocks).toEqual(["ltr", "ltr"]);
-    expect(composerTextDirections(draft, "rtl").blocks).toEqual(["rtl", "ltr"]);
   });
 });

@@ -2,21 +2,25 @@ import {
   AuthRelayReadScope,
   AuthRelayConfigureScope,
   AuthRelayWriteScope,
+} from "@t3tools/contracts/auth";
+import {
   EnvironmentCloudEndpointUnavailableError,
   EnvironmentHttpApi,
+} from "@t3tools/contracts/environmentHttp";
+import {
   EnvironmentHttpBadRequestError,
   EnvironmentHttpConflictError,
   EnvironmentHttpForbiddenError,
   EnvironmentHttpInternalServerError,
   EnvironmentHttpUnauthorizedError,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/environmentConnectHttp";
 import { SCIENT_DESKTOP_IDENTITY } from "@t3tools/shared/scientDesktopIdentity";
 import * as Effect from "effect/Effect";
 // SCIENT-FORK:START — scient/connect
 import * as Option from "effect/Option";
 // SCIENT-FORK:END
 import * as HttpEffect from "effect/http/HttpEffect";
-import { HttpServerResponse } from "effect/http";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
 import { requireEnvironmentScope } from "../auth/http.ts";
@@ -78,6 +82,7 @@ const relayFailure = (error: RelayRequestError) => {
       return Effect.fail(new EnvironmentHttpUnauthorizedError({ message }));
     case "forbidden":
       return Effect.fail(new EnvironmentHttpForbiddenError({ message }));
+    case "link_removed":
     case "rejected":
       return Effect.fail(new EnvironmentHttpBadRequestError({ message }));
     case "unavailable":
@@ -100,6 +105,9 @@ const connectErrorCases = {
   CloudLinkAuthorizationMissingError: unauthorized,
   CloudLinkProofRejectedError: unauthorized,
   CloudLinkProofReplayedError: conflict,
+  // Not a 401: the proof may be valid under a key this host has not discovered yet.
+  CloudLinkProofUnavailableError: (error: CloudLink.CloudLinkProofUnavailableError) =>
+    Effect.fail(new EnvironmentHttpInternalServerError({ message: error.message })),
   CloudLinkTunnelSupersededError: conflict,
   ManagedPolicyRefusedError: (error: ManagedLimits.ManagedPolicyRefusedError) =>
     Effect.fail(new EnvironmentHttpForbiddenError({ message: error.message })),

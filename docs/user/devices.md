@@ -123,7 +123,7 @@ the environment’s own machine are skipped, since its devices are already local
 The first device listing installs pinned device tools on the host.
 SSH device hosts currently need macOS or Linux. To use devices on a Windows
 machine, run Scient on that machine and connect to its environment.
-Node 22.12 or newer and npm must be available to non-interactive SSH commands.
+Node 24 or newer and npm must be available to non-interactive SSH commands.
 Scient checks common Homebrew and Android SDK locations; custom installations need
 the appropriate PATH and `ANDROID_HOME` or `ANDROID_SDK_ROOT` on the host.
 Android on an SSH host needs the SDK Platform-Tools, Android Emulator, and
@@ -141,7 +141,12 @@ installation, and connectivity to development servers such as Metro separately.
 A simulator on another machine cannot reach Metro through your environment's
 localhost without forwarding or another reachable address.
 
-## Simlock hosts (alpha)
+On Windows and macOS, headless Android emulators use the computer’s GPU.
+If an emulator opens to a black screen or fails to start, set
+`EXPO_DEVICE_HUB_EMULATOR_EXTRA_ARGS="-gpu auto"` on that computer and restart
+the environment to let the emulator choose the graphics mode.
+
+## Simlock hosts
 
 [Simlock](https://incubator.callstack.com/simlock/) pools iOS simulators and
 Android emulators across machines. If you run a Simlock gateway, Scient can lease
@@ -152,8 +157,7 @@ gateway and workers built from Simlock's `main` at
 [6316e10](https://github.com/callstackincubator/simlock/commit/6316e10) or
 later, the first with a lease holder's screen and input.
 
-Turn on **Settings → Labs → Simlock device hosts (alpha)** and **Use devices**
-in Settings → Devices, then choose **Add source → Simlock pool** with an **agent token**
+Turn on **Use devices** in **Settings → Devices**, then choose **Add source → Simlock pool** with an **agent token**
 (`simlock --gateway token create --role agent`). Give each Scient server its own
 token: Simlock counts every lease made with one token against the same
 requester, and allows one at a time unless the gateway's

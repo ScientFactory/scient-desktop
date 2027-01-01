@@ -1,5 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off -- opened files are inspected and streamed from disk in the main process.
-// @effect-diagnostics globalTimers:off -- a taken file's expiry is an unref'd main-process timer outside any Effect fiber.
+// oxlint-disable effecttsgo/node-builtin-import -- opened files are inspected and streamed from disk in the main process.
+// oxlint-disable effecttsgo/global-timers -- a taken file's expiry is an unref'd main-process timer outside any Effect fiber.
 /**
  * Register early for macOS pre-startup opens. Keep paths main-only; expose tokens and upload only
  * to the signed import route. Hold/recheck one descriptor across approval and stream registered
@@ -21,7 +21,7 @@ import {
   SCIC_FILE_EXTENSION,
   SCIC_MEDIA_TYPE,
   SCIENT_CONVERSATION_IMPORT_UPLOAD_PATH,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientConversationImport";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -29,6 +29,7 @@ import * as Electron from "electron";
 
 import * as ElectronDialog from "../../electron/ElectronDialog.ts";
 import * as ElectronWindow from "../../electron/ElectronWindow.ts";
+import { noteExternalActivation } from "../automaticUpdates/launchActivation.ts";
 import { conversationFilePathsFromArgv } from "./conversationFileArguments.ts";
 import { matchesIdentity } from "./localConversationPreview.ts";
 import { reviewOpenedConversation, type ReviewedFileIdentity } from "./reviewOpenedConversation.ts";
@@ -410,11 +411,15 @@ const announce = Effect.gen(function* () {
  * Opened paths on their way to a handler: held, oldest first and at most
  * `limit`, until one is attached, then handed over as they arrive.
  */
-export function makeOpenedPathRelay(limit = MAX_PENDING_CONVERSATION_FILES) {
+export function makeOpenedPathRelay(
+  limit = MAX_PENDING_CONVERSATION_FILES,
+  onReceive: () => void = () => {},
+) {
   const held: string[] = [];
   let handler: ((path: string) => void) | null = null;
   return {
     receive: (path: string) => {
+      onReceive();
       if (handler !== null) return handler(path);
       held.push(path);
       if (held.length > limit) held.shift();
@@ -431,10 +436,25 @@ export function makeOpenedPathRelay(limit = MAX_PENDING_CONVERSATION_FILES) {
 }
 export type OpenedPathRelay = ReturnType<typeof makeOpenedPathRelay>;
 
-const openedPaths = makeOpenedPathRelay();
-const approvedPaths = makeOpenedPathRelay();
+// An opened file waits for the renderer; an install at launch must not restart over it.
+const openedPaths = makeOpenedPathRelay(undefined, noteExternalActivation);
+const approvedPaths = makeOpenedPathRelay(undefined, noteExternalActivation);
 const approvedIdentities = new Map<string, ReviewedFileIdentity>();
 const previewOnlyPaths = new Set<string>();
+let activeUpdateFileInterceptor: ((path: string) => boolean) | null = null;
+
+/** Installs an interceptor that diverts `.scic` opens into an active update install session. */
+export function setConversationFileUpdateInterceptor(
+  interceptor: ((path: string) => boolean) | null,
+): void {
+  activeUpdateFileInterceptor = interceptor;
+}
+
+/** Enqueues a `.scic` file path through the standard conversation review and import pipeline. */
+export function enqueueOpenedConversationFile(path: string): void {
+  if (!path.toLowerCase().endsWith(SCIC_FILE_EXTENSION)) return;
+  openedPaths.receive(path);
+}
 
 /** Routes the app's `open-file` for `.scic` files to `relay`; other files keep the default. */
 export function listenForOpenedConversationFiles(
@@ -449,6 +469,7 @@ export function listenForOpenedConversationFiles(
   app.on("open-file", (event, path) => {
     if (!path.toLowerCase().endsWith(SCIC_FILE_EXTENSION)) return;
     event.preventDefault();
+    if (activeUpdateFileInterceptor?.(path)) return;
     relay.receive(path);
   });
 }
@@ -470,6 +491,7 @@ export function captureConversationFileOpens(): void {
   const platform = NodeOS.platform();
   app.on("second-instance", (_event, argv, cwd) => {
     for (const path of conversationFilePathsFromArgv(argv, cwd, platform)) {
+      if (activeUpdateFileInterceptor?.(path)) continue;
       if (argv.includes("--preview-conversation")) rememberPreviewOnly(path);
       openedPaths.receive(path);
     }

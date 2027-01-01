@@ -3,8 +3,8 @@ import type {
   ConversationExportOptions,
   ScientConversationExportPreparation,
   ScientConversationExportRequest,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientConversationExport";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 
 import { msg } from "gt-react";
 
@@ -14,7 +14,7 @@ import type { ConversationExportFormatRegistration } from "./formatRegistry";
 /** Shown briefly above the Include switch the user just enabled. */
 /** A `msg()` string: resolve it where it shows. */
 export const INCLUDE_CAUTION = msg("May include file paths, commands and their output.");
-export const RUNNING_TURN_WARNING = msg("The current turn is still running; it will be left out.");
+const RUNNING_TURN_WARNING = msg("The current turn is still running; it will be left out.");
 const UNAVAILABLE_REASON = msg("Not available on this Scient.");
 
 /** Everything the user chooses. Built fresh for every dialog, so nothing carries over. */

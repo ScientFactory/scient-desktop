@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalDate:off globalTimers:off -- Native relay and Playwright callbacks run outside Effect.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers -- Native relay and Playwright callbacks run outside Effect.
 import * as NodeSocketServer from "@effect/platform-node/NodeSocketServer";
 import { createCdpRelayConnection } from "@t3tools/shared/scientCdpRelay";
 import * as Effect from "effect/Effect";
@@ -57,6 +57,8 @@ const endpoint = Effect.fn("ChromeRelay.endpoint")(function* (
     _owner?: string,
     received?: () => void,
   ) => {
+    // The agent's input waits while the person uses the tab.
+    await activity.hold(method, params);
     const result = await link.call("Scient.send", {
       method,
       params: activity.command(method, params),

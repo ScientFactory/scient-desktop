@@ -11,6 +11,7 @@ import * as Layer from "effect/Layer";
 
 import * as DesktopEnvironment from "../../app/DesktopEnvironment.ts";
 import { LAST_STARTED_VERSION_FILE } from "./lastStartedVersionFile.ts";
+import { WindowsStartup } from "./WindowsStartup.ts";
 import * as DesktopUpdateFacts from "../updateOutcomes/DesktopUpdateFacts.ts";
 
 export type LaunchKind = "first-after-install" | "first-after-update" | "later" | "unknown";
@@ -97,11 +98,15 @@ const makeStartupTiming = (input: {
   let windowShownMs: number | undefined;
   let reported = false;
   return DesktopStartupTiming.of({
-    backendReady: Effect.map(input.sinceProcessStart, (elapsed) => {
-      backendReadyMs ??= elapsed;
+    backendReady: Effect.gen(function* () {
+      if (backendReadyMs !== undefined) return;
+      backendReadyMs = yield* input.sinceProcessStart;
+      yield* (yield* WindowsStartup).mark("backend-ready", backendReadyMs);
     }),
-    windowShown: Effect.map(input.sinceProcessStart, (elapsed) => {
-      windowShownMs ??= elapsed;
+    windowShown: Effect.gen(function* () {
+      if (windowShownMs !== undefined) return;
+      windowShownMs = yield* input.sinceProcessStart;
+      yield* (yield* WindowsStartup).mark("window-shown", windowShownMs);
     }),
     workspaceReady: Effect.fn("DesktopStartupTiming.workspaceReady")(function* ({
       projectRestored,
@@ -109,23 +114,39 @@ const makeStartupTiming = (input: {
       if (reported) return () => Effect.void;
       reported = true;
       const uiReadyMs = yield* input.sinceProcessStart;
-      return (restartReadyMs) =>
-        input.record({
+      // The restart clock is sampled before either measurement logs or performs I/O.
+      const startup = yield* WindowsStartup;
+      const requested = startup.backendRequestedMs?.();
+      return (restartReadyMs) => {
+        const record = input.record({
           launchKind: input.launchKind,
           platform: analyticsPlatform(input.platform),
           architecture: analyticsArchitecture(input.architecture),
           uiReadyBucket: startupBucket(uiReadyMs),
+          ...(requested === undefined ? {} : { shellBucket: startupBucket(requested) }),
+          ...(requested !== undefined && backendReadyMs !== undefined && backendReadyMs >= requested
+            ? { backendWaitBucket: startupBucket(backendReadyMs - requested) }
+            : {}),
+          ...(backendReadyMs !== undefined && uiReadyMs >= backendReadyMs
+            ? { restoreBucket: startupBucket(uiReadyMs - backendReadyMs) }
+            : {}),
           ...(backendReadyMs === undefined
             ? {}
             : { backendReadyBucket: startupBucket(backendReadyMs) }),
           ...(windowShownMs === undefined
             ? {}
             : { windowShownBucket: startupBucket(windowShownMs) }),
+          // This can overlap restoration. Subtract the milestones, not their coarse buckets.
+          ...(windowShownMs !== undefined && windowShownMs <= uiReadyMs
+            ? { windowToReadyBucket: startupBucket(uiReadyMs - windowShownMs) }
+            : {}),
           ...(restartReadyMs === undefined
             ? {}
             : { restartReadyBucket: startupBucket(restartReadyMs) }),
           projectRestored,
         });
+        return startup.mark("workspace-ready", uiReadyMs).pipe(Effect.andThen(record));
+      };
     }),
   });
 };

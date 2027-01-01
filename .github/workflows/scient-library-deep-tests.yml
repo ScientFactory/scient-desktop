@@ -48,8 +48,8 @@ jobs:
         uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1.15.0
         with:
           node-version-file: package.json
-          # setup-vp's cache restores a Linux-shaped store on Windows, slower than none (#7975).
-          cache: ${{ runner.os != 'Windows' }}
+          # No store: slower than installing without it, and it evicts CI's caches (docs/internals/ci.md).
+          cache: false
           run-install: |
             args:
               - --filter=@scientfactory/scient-sources...

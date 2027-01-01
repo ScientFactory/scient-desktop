@@ -1,4 +1,4 @@
-import { isLocalEditorFileUrl } from "@t3tools/contracts";
+import { isLocalEditorFileUrl } from "@t3tools/contracts/editor";
 // SCIENT-FORK:START — file links canonicalize paths, keep `~/` links as authored and copy the
 // workspace-relative path (scient-universal-file-opening.md).
 import {
@@ -12,7 +12,6 @@ import {
   inlineCodeFilePathCandidate,
   isRelativeFilePath,
   normalizeMarkdownLinkDestination,
-  safeDecodeURIComponent,
   resolveMarkdownFileLink,
 } from "@t3tools/shared/markdownLinks";
 import {
@@ -23,7 +22,7 @@ import {
 // SCIENT-FORK:END
 
 import { formatWorkspaceRelativePath } from "./filePathDisplay";
-import { isTerminalLinkActivation } from "./terminal-links";
+import { isTerminalLinkActivation } from "@t3tools/terminal-ghostty/links";
 
 export interface MarkdownFileLinkMeta {
   filePath: string;
@@ -51,16 +50,6 @@ export function shouldOpenMarkdownFileLinkInEditor(
 ): boolean {
   return isTerminalLinkActivation(event, platform);
 }
-
-// SCIENT-FORK:START — the browser target follows the canonical workspace-file policy
-// (browser/openFileInPreview.ts), so the PDF-only default is gone; links are matched to their
-// authored source by a decoded lookup key.
-/** Canonical key for matching React Markdown's encoded href to authored source. */
-export function markdownLinkLookupKey(href: string): string {
-  const normalized = normalizeMarkdownLinkDestination(href);
-  return safeDecodeURIComponent(rewriteMarkdownFileUriHref(normalized) ?? normalized);
-}
-// SCIENT-FORK:END
 
 export function rewriteMarkdownFileUriHref(href: string | undefined): string | null {
   if (!href) return null;

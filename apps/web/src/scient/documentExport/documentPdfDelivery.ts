@@ -1,16 +1,17 @@
+import { beginUiWork } from "../analytics/work";
 import { exportFileName } from "@scientfactory/conversation";
 import {
   executeAtomQuery,
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import type { DesktopAssetCopyResult } from "@t3tools/contracts/ipc";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
-  DesktopAssetCopyResult,
-  EnvironmentId,
   ScientDocumentCaptureId,
   ScientDocumentPdfPublished,
-  ScopedThreadRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientDocumentExport";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
 import type { useNavigate } from "@tanstack/react-router";
 import { getMessages, msg } from "gt-react";
@@ -118,7 +119,16 @@ export async function saveDocumentPdfCopy(
   const url = resolveAssetUrl(connection.httpBaseUrl, issued.value.relativeUrl);
   if (url === null) return { _tag: "failed", reason: "source-unavailable" };
   // The stored PDF's own name is internal; the title-based name is what every export suggests.
-  return ensureLocalApi().documents.saveAssetCopy({ url, suggestedFileName });
+  const report = beginUiWork(environmentId, "document");
+  const result = await ensureLocalApi().documents.saveAssetCopy({ url, suggestedFileName });
+  report(
+    result._tag === "saved"
+      ? "exported"
+      : result._tag === "download-started"
+        ? "download"
+        : result._tag,
+  );
+  return result;
 }
 
 /**

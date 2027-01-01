@@ -1,5 +1,5 @@
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
-  type ProviderInstanceId,
   type McpGatewayServerInput,
   type McpGatewaySignOutInput,
   type McpGatewayServers,
@@ -7,23 +7,27 @@ import {
   type McpServerIcons as McpServerIconsResult,
   type McpGatewaySignInCompleteInput,
   type McpGatewaySignInStartResult,
-  type McpServerConfig,
-  type McpServerTransport,
-  type McpServerName,
-  type ServerSettings as ServerSettingsValue,
-  mcpServerTransportSummary,
-  mcpServerVariableRecord,
   ProviderMcpSignInError,
-  type ResolvedMcpServer,
   type ProviderMcpSignInCompleteInput,
   type ProviderMcpSignInCompleteResult,
   type ProviderMcpSignInStartInput,
   type ProviderMcpSignInStartResult,
-  type ProjectId,
-  type ServerSettingsError,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/provider";
+import {
+  type McpServerConfig,
+  type McpServerTransport,
+  type McpServerName,
+  mcpServerTransportSummary,
+  mcpServerVariableRecord,
+  type ResolvedMcpServer,
+} from "@t3tools/contracts/agentTools";
+import type {
+  ServerSettings as ServerSettingsValue,
+  ServerSettingsError,
+} from "@t3tools/contracts/settings";
+import type { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -50,17 +54,20 @@ import { parseCredentialDestination } from "../mcp/mcpUpstreamDestination.ts";
 import { resolveAgentTools } from "../mcp/resolveAgentTools.ts";
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+// SCIENT-FORK:START — a finished sign-in updates the thread's MCP status.
 import * as ThreadMcpStatusRegistry from "./ThreadMcpStatusRegistry.ts";
+// SCIENT-FORK:END
 // SCIENT-FORK:START — a chat sign-in refreshes the instance's Extensions inventory.
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 // SCIENT-FORK:END
 // SCIENT-FORK
 import { mcpServerUnchanged } from "../scient/extensions/mcpServersPrecondition.ts";
+import { managedCapabilityDenial } from "@t3tools/contracts/managedPolicy";
 
 /**
  * Signs an agent's MCP server in through the session that reported it needs
  * one. Agents keep the credential themselves, so this never starts a session.
- * With the Labs MCP gateway, T3 signs a server it can relay in itself and keeps the token.
+ * With the MCP gateway on, T3 signs a server it can relay in itself and keeps the token.
  */
 export class McpSignIn extends Context.Service<
   McpSignIn,
@@ -101,6 +108,8 @@ export class McpSignIn extends Context.Service<
       readonly threadId: ThreadId | undefined;
       readonly name: McpServerName;
       readonly config: McpServerConfig | null;
+      /** Whether it starts with every session; undefined leaves that as it is. */
+      readonly eager?: boolean | undefined;
     }) => Effect.Effect<ServerSettingsValue, ServerSettingsError | ProviderMcpSignInError>;
   }
 >()("t3/mcpApps/McpSignIn") {}
@@ -113,6 +122,7 @@ const isSignInError = Schema.is(ProviderMcpSignInError);
 const make = Effect.gen(function* () {
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
   const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+  // SCIENT-FORK:START — a finished sign-in clears the thread's waiting MCP status row.
   const threadMcpStatus = yield* Effect.serviceOption(
     ThreadMcpStatusRegistry.ThreadMcpStatusRegistry,
   );
@@ -124,6 +134,7 @@ const make = Effect.gen(function* () {
           server: input.server,
         })
       : Effect.void;
+  // SCIENT-FORK:END
   // SCIENT-FORK:START — the agent keeps the new credential; re-read the servers it lists.
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
   const serviceScope = yield* Effect.scope;
@@ -190,28 +201,28 @@ const make = Effect.gen(function* () {
     },
     Effect.ignoreCause({ log: true }),
   );
-  const gatewayEnabled = Option.isNone(settings)
-    ? Effect.succeed(false)
-    : settings.value.getSettings.pipe(
-        Effect.map((current) => current.mcpGatewayEnabled),
-        Effect.orElseSucceed(() => false),
-      );
+  const gatewayDenial = Option.isNone(settings)
+    ? undefined
+    : settings.value.mcpGatewayDisabled
+      ? "Scient manages sign-ins through Extensions."
+      : managedCapabilityDenial(settings.value.managedPolicy, "mcpGateway");
   /**
    * Who runs each sign-in, fixed when it starts, so completion can't switch owners. Each start
    * stores a new entry, so a completion clears only its own, never a newer attempt's.
    */
   const owners = new Map<string, { readonly owner: "t3" | "agent" }>();
+  const startLocks = yield* KeyedLock.make<string>();
   const ownerKey = (input: ProviderMcpSignInStartInput) =>
     `${input.threadId}\u0000${input.providerThreadId}\u0000${input.server}`;
 
   /**
-   * The server, when T3 signs it in itself for the gateway rather than the agent: Labs on now,
-   * and the card's provider thread on the provider instance the gateway routed for.
+   * The server, when T3 signs it in itself for the gateway rather than the agent: no
+   * policy turns it off, and the card's provider thread on the provider instance the gateway routed for.
    */
   const gatewayTarget = Effect.fn("McpSignIn.gatewayTarget")(function* (
     input: ProviderMcpSignInStartInput,
   ) {
-    if (Option.isNone(gateway) || Option.isNone(oauth) || !(yield* gatewayEnabled)) {
+    if (Option.isNone(gateway) || Option.isNone(oauth) || gatewayDenial !== undefined) {
       return undefined;
     }
     const projection = yield* threadManagement.getThreadRecords(input.threadId, [
@@ -353,7 +364,6 @@ const make = Effect.gen(function* () {
   const start = Effect.fn("McpSignIn.start")(
     function* (input: ProviderMcpSignInStartInput) {
       const key = ownerKey(input);
-      owners.delete(key);
       const target = yield* gatewayTarget(input);
       if (target !== undefined) {
         const started = yield* target.oauth.start(target.server).pipe(Effect.result);
@@ -371,26 +381,28 @@ const make = Effect.gen(function* () {
         if (Option.isNone(native)) return yield* fail(input.server, started.failure.detail);
       }
       const { providerThread, mcpSignIn } = yield* resolve(input);
-      owners.set(key, { owner: "agent" });
       const { authorizationUrl } = yield* mcpSignIn.start({
         providerThread,
         server: input.server,
       });
+      owners.set(key, { owner: "agent" });
+      // SCIENT-FORK:START — see markSignedIn and refreshInventory; T3 only calls signedIn here.
       if (authorizationUrl === null) {
         yield* markSignedIn(input);
         yield* signedIn(input.server, input);
         // SCIENT-FORK: see refreshInventory.
         yield* refreshInventory(providerThread);
       }
+      // SCIENT-FORK:END
       return {
         authorizationUrl,
         signedInAt: authorizationUrl === null ? DateTime.formatIso(yield* DateTime.now) : null,
       };
     },
     (effect, input) =>
-      effect.pipe(
-        Effect.catch(toSignInError(input, `Couldn't start the sign-in to ${input.server}.`)),
-      ),
+      startLocks
+        .withLock(ownerKey(input), effect)
+        .pipe(Effect.catch(toSignInError(input, `Couldn't start the sign-in to ${input.server}.`))),
   );
 
   /**
@@ -443,11 +455,14 @@ const make = Effect.gen(function* () {
     function* (input: ProviderMcpSignInCompleteInput) {
       const key = ownerKey(input);
       const attempt = owners.get(key);
+      if (attempt === undefined) {
+        return yield* fail(input.server, `Start the sign-in to ${input.server} again.`);
+      }
       const forget = () => {
         if (owners.get(key) === attempt) owners.delete(key);
       };
-      if (attempt?.owner === "t3") {
-        // Labs, the provider instance and the server must all still route through T3.
+      if (attempt.owner === "t3") {
+        // The provider instance and the server must all still route through T3.
         const target = yield* gatewayTarget(input);
         if (target === undefined) {
           forget();
@@ -471,10 +486,14 @@ const make = Effect.gen(function* () {
         server: input.server,
         callbackUrl: input.callbackUrl,
       });
+      // SCIENT-FORK:START — see markSignedIn.
       yield* markSignedIn(input);
+      // SCIENT-FORK:END
       yield* signedIn(input.server, input);
+      // SCIENT-FORK:START
       // SCIENT-FORK: see refreshInventory.
       yield* refreshInventory(providerThread);
+      // SCIENT-FORK:END
       return { signedInAt: DateTime.formatIso(yield* DateTime.now) };
     },
     (effect, input) =>
@@ -515,7 +534,9 @@ const make = Effect.gen(function* () {
     const summaries = new Map(
       saved.map((server) => [server.name, mcpServerTransportSummary(server.transport)] as const),
     );
-    return { enabled: current.mcpGatewayEnabled, servers, switchedOn, summaries };
+    // SCIENT-FORK: only with T3's gateway running can the list say it is on.
+    const enabled = Option.isSome(oauth) && gatewayDenial === undefined;
+    return { enabled, servers, switchedOn, summaries };
   });
   const serversFor = ({ server, projectId }: McpGatewayServerInput) =>
     configuredServers(projectId).pipe(
@@ -626,13 +647,14 @@ const make = Effect.gen(function* () {
             signIn:
               signIn === "signedIn" && stillHolds
                 ? ("signed-in" as const)
-                : signIn === "signedIn"
+                : signIn === "signedIn" || signIn === "signedOut"
                   ? ("signed-out" as const)
-                  : signIn === "signedOut"
-                    ? ("signed-out" as const)
-                    : signIn === "unreachable"
-                      ? ("unreachable" as const)
-                      : ("no-sign-in" as const),
+                  : signIn === "unreachable" || signIn === "untrustedCertificate"
+                    ? ("unreachable" as const)
+                    : ("no-sign-in" as const),
+            ...(signIn === "untrustedCertificate"
+              ? { unreachableReason: "untrusted-certificate" as const }
+              : {}),
           };
         }),
       { concurrency: 4 },
@@ -649,9 +671,7 @@ const make = Effect.gen(function* () {
     const server = servers.find((candidate) => candidate.name === name);
     if (server === undefined) return yield* notConfigured(input);
     const unavailable = unavailableReason(enabled, switchedOn, server);
-    if (unavailable === "labs-off") {
-      return yield* fail(name, "Turn on Labs → MCP gateway to sign servers in here.");
-    }
+    if (gatewayDenial !== undefined) return yield* fail(name, gatewayDenial);
     if (unavailable !== undefined || Option.isNone(oauth)) {
       return yield* fail(name, `Scient can't sign ${name} in for the gateway.`);
     }
@@ -741,11 +761,12 @@ const make = Effect.gen(function* () {
     return false;
   });
 
-  // Labs off doesn't block it: every sign-in needs a way out.
+  // The gateway being off doesn't block it: every sign-in needs a way out.
   const gatewaySignOut = Effect.fn("McpSignIn.gatewaySignOut")(function* (
     input: McpGatewaySignOutInput,
   ) {
-    if (Option.isNone(settings) || Option.isNone(oauth)) {
+    // SCIENT-FORK: without T3's gateway there is no sign-in to end; see below.
+    if (Option.isNone(settings)) {
       return yield* fail(input.server, "This environment's sign-ins aren't available.");
     }
     const current = yield* settings.value.getSettings.pipe(
@@ -758,6 +779,9 @@ const make = Effect.gen(function* () {
     ) {
       return yield* fail(input.server, "This server changed elsewhere, so nothing was saved.");
     }
+    // Scient doesn't run T3's gateway, so T3 holds nothing. Forms sign out before they move or
+    // remove a server, and a failure here would block that save.
+    if (Option.isNone(oauth)) return;
     // SCIENT-FORK:END
     const { server: name, removingFrom } = input;
     const projectId = removingFrom === undefined ? input.projectId : removingFrom;
@@ -861,6 +885,7 @@ const make = Effect.gen(function* () {
       if (Option.isSome(gateway)) yield* gateway.value.serverChanged(input.name);
     }
     if (input.threadId === undefined || after?.type !== "http" || Option.isNone(settings)) return;
+    if (gatewayDenial !== undefined) return;
     // The server this thread reaches under that name, a project's own one included: only the one
     // just saved is announced.
     const read = yield* Effect.all([
@@ -889,6 +914,7 @@ const make = Effect.gen(function* () {
     readonly threadId: ThreadId | undefined;
     readonly name: McpServerName;
     readonly config: McpServerConfig | null;
+    readonly eager?: boolean | undefined;
   }) {
     if (Option.isNone(settings)) {
       return yield* fail(input.name, "This environment's settings aren't available.");
@@ -903,6 +929,9 @@ const make = Effect.gen(function* () {
     return yield* Effect.gen(function* () {
       const saved = yield* settings.value.updateSettings({
         mcpServers: { [input.name]: input.config },
+        ...(input.eager === undefined
+          ? {}
+          : { setMcpServerEager: { name: input.name, eager: input.eager } }),
       });
       yield* serverSaved({
         current,

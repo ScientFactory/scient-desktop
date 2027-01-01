@@ -1,12 +1,9 @@
 import { render as _fixtureRender, type Screen, act } from "../../../test/render";
-import {
-  EnvironmentId,
-  ProjectWriteFileError,
-  type ProjectReadFileResult,
-} from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProjectWriteFileError, type ProjectReadFileResult } from "@t3tools/contracts/project";
 import { ConnectionTransientError } from "@t3tools/client-runtime/connection";
 import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useLayoutEffect } from "react";
 
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -353,12 +350,12 @@ describe("workspace refresh ownership", () => {
       revision: "r1",
     });
     expect(mocks.clearFile).not.toHaveBeenCalled();
+    // The save session drops the draft when it applies the choice; the view only settles.
     await act(() => result.handleSaveResolutionApplied("discard"));
-    expect(mocks.clearFile).toHaveBeenCalledWith(
-      input.environmentId,
-      input.cwd,
-      input.relativePath,
-    );
+    result = await render(_fixture, { sourcePending: false });
+    expect(result.saveResolution).toBeNull();
+    expect(result.reloadNotice).toBeNull();
+    expect(mocks.clearFile).not.toHaveBeenCalled();
   });
 
   it("never clears a dirty buffer when retrying after a failed refresh", async () => {

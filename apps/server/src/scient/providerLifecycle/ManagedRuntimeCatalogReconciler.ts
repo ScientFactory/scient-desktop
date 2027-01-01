@@ -3,7 +3,7 @@ import {
   type ManagedRuntimeProvider,
   type ManagedRuntimeCatalogProvider,
 } from "@scientfactory/provider-runtime";
-import type { ProviderDriverKind } from "@t3tools/contracts";
+import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -22,6 +22,42 @@ export function catalogProviderForDriver(
   );
 }
 
+/** Installers and catalog checks can both change the actions available to the same instance. */
+export const reconcileManagedRuntimeInstance = Effect.fn(
+  "ManagedRuntimeCatalogReconciler.refreshInstance",
+)(
+  function* (
+    providerRegistry: ProviderRegistry["Service"],
+    instanceId: ProviderInstanceId,
+    reason?: "vendor-installed",
+  ) {
+    const actions = yield* providerRegistry.getProviderManagedRuntimeActionsForInstance(instanceId);
+    if (!actions) return;
+    if (reason === "vendor-installed" && actions.refreshConfiguredRuntime) {
+      yield* actions.refreshConfiguredRuntime;
+    }
+    const runtime = yield* actions.getSummary;
+    yield* providerRegistry.setProviderManagedRuntimeSummary({
+      instanceId,
+      runtime,
+      // A refresh can race a user-started install/update.
+      // Preserve the supervisor-owned operation atomically in the registry.
+      preserveOperation: true,
+    });
+  },
+  (effect, _registry, instanceId, _reason?: "vendor-installed") =>
+    effect.pipe(
+      Effect.catchCause((cause) =>
+        Cause.hasInterruptsOnly(cause)
+          ? Effect.interrupt
+          : Effect.logError("managed runtime reconciliation failed", {
+              instanceId,
+              cause: Cause.pretty(cause),
+            }),
+      ),
+    ),
+);
+
 /**
  * Recompute only the volatile managed-runtime summary. Provider processes,
  * sessions, settings, authentication, and selected executable paths remain
@@ -39,31 +75,7 @@ export const reconcileManagedRuntimeProviders = Effect.fn(
       const catalogProvider = catalogProviderForDriver(provider.driver);
       return catalogProvider !== undefined && changed.has(catalogProvider);
     }),
-    (provider) =>
-      Effect.gen(function* () {
-        const actions = yield* providerRegistry.getProviderManagedRuntimeActionsForInstance(
-          provider.instanceId,
-        );
-        if (!actions) return;
-        const runtime = yield* actions.getSummary;
-        yield* providerRegistry.setProviderManagedRuntimeSummary({
-          instanceId: provider.instanceId,
-          runtime,
-          // A catalog publication can race a user-started install/update.
-          // Preserve the supervisor-owned operation atomically in the registry.
-          preserveOperation: true,
-        });
-      }).pipe(
-        Effect.catchCause((cause) =>
-          Cause.hasInterruptsOnly(cause)
-            ? Effect.interrupt
-            : Effect.logError("managed runtime catalog reconciliation failed", {
-                instanceId: provider.instanceId,
-                driver: provider.driver,
-                cause: Cause.pretty(cause),
-              }),
-        ),
-      ),
+    (provider) => reconcileManagedRuntimeInstance(providerRegistry, provider.instanceId),
     { concurrency: 1, discard: true },
   );
 });

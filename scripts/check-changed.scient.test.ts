@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- exercises the real CLI in isolated Git directories.
+// oxlint-disable effecttsgo/node-builtin-import -- exercises the real CLI in isolated Git directories.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";

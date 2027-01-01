@@ -1,19 +1,20 @@
 import {
   ACCOUNT_CONNECTION_THREAD,
-  DEFAULT_BROWSER_PROFILE_ID,
   type AccountSummary,
-  type EnvironmentId,
-  type PreviewAutomationStatus,
+  type BrowserProfileRecord,
   type UniversitySignOutInput,
   type UniversitySignOutTarget,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import { DEFAULT_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { PreviewAutomationStatus } from "@t3tools/contracts/previewAutomation";
 import { inSignOutTarget } from "@t3tools/shared/scientSiteMatch";
 import { parseUrl } from "@t3tools/shared/url";
 import * as Option from "effect/Option";
 import { PreviewAutomationBroker } from "../../mcp/PreviewAutomationBroker.ts";
 import { PAPERS_THREAD } from "../papers/paperAttempt.ts";
 import { previewInvoker } from "./agent/broker.ts";
-import { CHECK_THREAD, userRunInvocation } from "./checkAccounts.ts";
+import { CHECK_THREAD, RENEWAL_THREAD, userRunInvocation } from "./checkAccounts.ts";
 import { attemptKeys } from "@t3tools/shared/scientAccountSignIn";
 import { signOutTargets, universityMembership } from "@t3tools/shared/scientUniversityGroups";
 import * as Effect from "effect/Effect";
@@ -22,7 +23,7 @@ import { retirePendingAttempts } from "./agent/guardedSignIn.ts";
 import { AccountsService, fail } from "./AccountsService.ts";
 
 /** Sign-out also clears a matching connection that was left open outside a conversation. */
-const SCIENT_THREADS = [PAPERS_THREAD, CHECK_THREAD, ACCOUNT_CONNECTION_THREAD];
+const SCIENT_THREADS = [PAPERS_THREAD, CHECK_THREAD, RENEWAL_THREAD, ACCOUNT_CONNECTION_THREAD];
 
 /** Closes every tab Scient runs in a target's profile that is on that target's site or host. */
 const closeScientTabs = Effect.fn("Accounts.universitySignOut.closeTabs")(function* (
@@ -96,10 +97,11 @@ export const signOutUniversity = Effect.fn("Accounts.universitySignOut")(functio
   const finish = Effect.fn("Accounts.universitySignOut.finish")(function* (
     rows: ReadonlyArray<AccountSummary>,
     all: ReadonlyArray<AccountSummary>,
+    profiles: ReadonlyArray<BrowserProfileRecord>,
   ) {
     const op = yield* accounts.beginSignOut(
       rows.map((row) => row.accountId),
-      signOutTargets(rows, all),
+      signOutTargets(rows, all, profiles),
     );
     // A paper's page load through the university stops, and every tab Scient runs on its sites
     // closes, before anything is cleared: nothing still loading sets a cookie after that.
@@ -122,11 +124,11 @@ export const signOutUniversity = Effect.fn("Accounts.universitySignOut")(functio
     Effect.gen(function* () {
       // Read again inside the locks: the rows and their sites may have changed meanwhile, and a
       // sign-in page learned since is another lock, held too.
-      const all = (yield* accounts.snapshot).accounts;
+      const { accounts: all, profiles } = yield* accounts.snapshot;
       const membership = universityMembership(all, input.accountId);
       if (!membership) return yield* fail("invalid-input", "Choose a university to sign out of.");
       const learned = keysOf(membership.rows, all).filter((key) => !keys.includes(key));
-      return yield* holding(learned, finish(membership.rows, all));
+      return yield* holding(learned, finish(membership.rows, all, profiles ?? []));
     }),
   );
 });

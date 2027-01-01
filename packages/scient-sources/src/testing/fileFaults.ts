@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Test support: instruments node:fs/promises to stop a store operation at a chosen file change.
+// oxlint-disable effecttsgo/node-builtin-import -- Test support: instruments node:fs/promises to stop a store operation at a chosen file change.
 import * as NodeFS from "node:fs";
 import * as NodeModule from "node:module";
 import * as NodeProcess from "node:process";

@@ -14,6 +14,7 @@ export interface OfficeFileSource {
   readonly sizeBytes?: number;
   readonly allowLargeFile: boolean;
   readonly onLoadAnyway: () => void;
+  readonly onLoad?: () => void;
 }
 export const OFFICE_PREVIEW_MAX_ROWS = 250_000;
 export const OFFICE_PREVIEW_MAX_COLUMNS = 1024;
@@ -28,7 +29,12 @@ export type WorkbookView = {
 
 export type OfficeWorkerRequest =
   | PreviewUnlock
-  | { readonly type: "open"; readonly kind: OfficePreviewKind; readonly bytes: ArrayBuffer }
+  | {
+      readonly type: "open";
+      readonly kind: OfficePreviewKind;
+      readonly bytes: ArrayBuffer;
+      readonly editable?: boolean; // SCIENT-FORK: a workbook to edit needs the file as it is.
+    }
   | { readonly type: "epub-page"; readonly index: number }
   | { readonly type: "sheet-page"; readonly sheet: number; readonly index: number }
   | { readonly type: "sheet-copy"; readonly sheet: number };
@@ -36,7 +42,14 @@ export type OfficeWorkerRequest =
 export type NotebookCell = {
   readonly kind: "markdown" | "code" | "raw";
   readonly source: string;
-  readonly outputs: { readonly kind: "text" | "image" | "html"; readonly text: string }[];
+  /** Data URLs of the pictures pasted into a Markdown cell, by attachment name. */
+  readonly images?: ReadonlyMap<string, string> | undefined;
+  readonly outputs: {
+    readonly kind: "text" | "image" | "html";
+    readonly text: string;
+    /** The output's text, shown when its image cannot be drawn. */
+    readonly fallback?: string;
+  }[];
 };
 
 export type EpubLocation = { readonly index: number; readonly anchor?: string };
@@ -81,6 +94,10 @@ export type OfficeWorkerResult =
   | {
       readonly type: "docx" | "xlsx" | "pptx";
       readonly bytes: ArrayBuffer;
+      // SCIENT-FORK: the exact project bytes, before preview preparation.
+      readonly originalOfficeBytes?: ArrayBuffer;
+      // SCIENT-FORK: how large the file is, as `bytes` can be a larger copy of it.
+      readonly fileBytes?: number | undefined;
       readonly truncated: boolean;
       /** For a workbook; undefined for other files. */
       readonly view: WorkbookView | undefined;
@@ -96,6 +113,8 @@ export type OfficeWorkerResult =
         /** Zero-based sheet positions of the rows and columns shown, when some are hidden. */
         rowIndexes: number[] | undefined;
         columnIndexes: number[] | undefined;
+        /** Visible row and column offsets of signed numeric values. */
+        signedNumberColumns: Partial<Record<number, number[]>>;
       }[];
     }
   | {

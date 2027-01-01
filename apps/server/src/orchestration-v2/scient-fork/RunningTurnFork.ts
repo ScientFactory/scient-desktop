@@ -3,13 +3,10 @@
  * its threads, and the fork commits only while the captured run still owns its thread. When the
  * capture cannot run or the source moves on, the fork keeps the saved history instead of refusing.
  */
-import type {
-  CommandId,
-  OrchestrationDispatchCommandError,
-  OrchestrationV2ThreadProjection,
-  ScientThreadForkBoundary,
-  ThreadId,
-} from "@t3tools/contracts";
+import type { CommandId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationDispatchCommandError } from "@t3tools/contracts/orchestrationDispatch";
+import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
+import type { ScientThreadForkBoundary } from "@t3tools/contracts/scientConversationFork";
 import {
   ProviderTextSnapshotError,
   type CapturedProviderText,

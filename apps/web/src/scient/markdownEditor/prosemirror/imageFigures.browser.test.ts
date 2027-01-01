@@ -182,6 +182,17 @@ describe("standalone image editing boundaries", () => {
     const { editor, view } = await fixture(_fixture, "Before ![Plot](plot.png) after\n");
     await act(() => view.dispatch(view.state.tr.insertText("more")));
     expect(editor.session.session.draftSource).toBe("Before ![Plot](plot.png)more after\n");
+    // Alone in its paragraph it is a figure, with a caption; beside text it is not.
+    const image = view.dom.querySelector<HTMLElement>("[data-scient-markdown-image]")!;
+    expect(image.dataset.standalone).toBe("false");
+    await act(() => {
+      const { doc } = view.state;
+      const at = doc.firstChild!.firstChild!.nodeSize + 1;
+      view.dispatch(view.state.tr.delete(at + 1, doc.content.size - 1).delete(1, at));
+    });
+    expect(editor.session.session.draftSource).toBe("![Plot](plot.png)\n");
+    expect(image.isConnected).toBe(true);
+    expect(image.dataset.standalone).toBe("true");
   });
 });
 

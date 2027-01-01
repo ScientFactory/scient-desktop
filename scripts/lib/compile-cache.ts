@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - The desktop and CLI enable caching before importing Effect.
+// oxlint-disable effecttsgo/node-builtin-import -- The desktop and CLI enable caching before importing Effect.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeModule from "node:module";
 import * as NodePath from "node:path";
@@ -29,7 +29,7 @@ async function pruneEngines(directory: string, active: string, now: Date) {
 
 async function maintainCompileCache(root: string, active: string, server: boolean) {
   if (!(await NodeFSP.lstat(root)).isDirectory()) return;
-  // @effect-diagnostics-next-line globalDate:off -- The Effect clock isn't available during bootstrap.
+  // oxlint-disable-next-line effecttsgo/global-date -- The Effect clock isn't available during bootstrap.
   const now = new Date();
   if (!server) return pruneEngines(root, active, now);
 

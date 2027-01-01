@@ -65,6 +65,7 @@ export const VOICE_LANGUAGE_NAMES = {
   km: "Khmer",
   kn: "Kannada",
   ko: "Korean",
+  ky: "Kyrgyz",
   la: "Latin",
   lb: "Luxembourgish",
   ln: "Lingala",

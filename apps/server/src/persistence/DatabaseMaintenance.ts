@@ -12,7 +12,8 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Effect has no free-space query.
+import * as CliError from "effect/cli/CliError";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect has no free-space query.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodeURL from "node:url";
@@ -24,6 +25,7 @@ import { unpackHistory } from "../orchestration-v2/scient-fork/UnpackHistory.ts"
 import { checkMigrations, checkDatabaseFile, isDatabaseBusy } from "./Migrations.ts";
 import * as ProjectionMaintenance from "../orchestration-v2/ProjectionMaintenance.ts";
 import { rebuildMessageSearch } from "../orchestration-v2/messageSearchIndex.ts";
+import { fileSystemBlockSize } from "../fileSystemBlockSize.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
 // SCIENT-FORK:START — durable repair phase marker.
 import { searchRebuildMarker } from "./ScientSearchRebuildRecovery.ts";
@@ -37,6 +39,10 @@ export class DatabaseMissingError extends Schema.TaggedError<DatabaseMissingErro
     // SCIENT-FORK:START — Scient product name in user-facing doctor errors.
     return "No existing Scient database was found in this data directory.";
     // SCIENT-FORK:END
+  }
+
+  override get [CliError.userMessage]() {
+    return this.message;
   }
 }
 
@@ -56,6 +62,10 @@ export class DatabaseInUseError extends Schema.TaggedError<DatabaseInUseError>()
     }
     return "Stop the Scient server and desktop app, including any older version, before repairing the database.";
     // SCIENT-FORK:END
+  }
+
+  override get [CliError.userMessage]() {
+    return this.message;
   }
 }
 
@@ -145,6 +155,10 @@ export class DatabaseInsufficientSpaceError extends Schema.TaggedError<DatabaseI
   override get message() {
     return `Database maintenance needs ${formatDatabaseBytes(this.neededBytes)} of free disk space in ${this.directory}. ${formatDatabaseBytes(this.freeBytes)} is free.`;
   }
+
+  override get [CliError.userMessage]() {
+    return this.message;
+  }
 }
 
 type LegacyOnlyRecords = { readonly projects: number; readonly threads: number };
@@ -154,8 +168,7 @@ type RepairTarget = {
   readonly autoVacuum: number;
 };
 
-type ReclaimRequest = {
-  readonly file: FileSystem.File.Info;
+type ReclaimRequest = RepairTarget & {
   readonly requestedAt: number;
   readonly restart: Effect.Effect<void>;
 };
@@ -416,10 +429,8 @@ const make = Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
         yield* lockExclusively(databasePath);
         const storage = yield* readStorage;
-        // Doctor can deliberately repair an incremental database. Settings only upgrades NONE.
         const onExit = "requestedAt" in target;
-        const expectedMode = onExit ? 0 : target.autoVacuum;
-        if (storage.autoVacuum !== expectedMode) {
+        if (storage.autoVacuum !== target.autoVacuum) {
           return yield* new DatabaseRepairChangedError({ path: databasePath });
         }
         yield* checkReclaimSpace(databasePath, storage.databaseBytes - storage.reclaimableBytes);
@@ -672,7 +683,7 @@ export const readVolume = Effect.fn("DatabaseMaintenance.readVolume")(function* 
     try: () => NodeFSP.statfs(directory),
     catch: checkError,
   });
-  return { dev, freeBytes: stats.bavail * stats.bsize };
+  return { dev, freeBytes: stats.bavail * fileSystemBlockSize(stats) };
 });
 
 /**

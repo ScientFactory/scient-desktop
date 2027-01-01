@@ -1,16 +1,18 @@
+import { DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE } from "@t3tools/contracts/desktopBootstrap";
 import {
-  DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE,
   ServerSelfUpdateError,
-  type ServerSelfUpdateCapability,
   type ServerSelfUpdateInput,
   type ServerSelfUpdateProgressEvent,
   type ServerSelfUpdateProgressStage,
   type ServerSelfUpdateResult,
-} from "@t3tools/contracts";
+  type ServerUpdateRefusal,
+} from "@t3tools/contracts/server";
+import type { ServerSelfUpdateCapability } from "@t3tools/contracts/environment";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Ref from "effect/Ref";
+import * as Schema from "effect/Schema";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -18,6 +20,7 @@ import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import { cliReleaseChannelOf, crossesReleaseTrack } from "@t3tools/shared/cliRelease";
 
@@ -36,6 +39,7 @@ import {
   isPackageInstallFailure,
   mirrorInstallFailureReason,
   pinnedRuntimePaths,
+  PinnedRuntimePreflightBlockedError,
   prunePinnedRuntimes,
 } from "./pinnedRuntime.ts";
 import { bootServiceProgramOf, bootServiceUnitPath } from "./bootService.ts";
@@ -46,6 +50,8 @@ import {
   decodeServiceUnit,
   isExactServiceVersion,
 } from "./serviceProtocol.ts";
+
+const isPreflightBlocked = Schema.is(PinnedRuntimePreflightBlockedError);
 
 export function resolveServerSelfUpdateCapability(input: {
   readonly desktopManaged: boolean;
@@ -71,6 +77,21 @@ export class ServerSelfUpdate extends Context.Service<
     ) => Effect.Effect<never, ServerSelfUpdateError>;
   }
 >()("t3/cloud/selfUpdate/ServerSelfUpdate") {}
+
+// Nightlies ship several times a day, and every client config carries the list.
+const MAX_REFUSED_UPDATES = 20;
+
+/** Releases background staging refused until a restart. Clients can offer an older one than the
+ * newest, so each is kept. Client configs carry them. */
+export class RefusedUpdates extends Context.Service<
+  RefusedUpdates,
+  SubscriptionRef.SubscriptionRef<ReadonlyArray<ServerUpdateRefusal>>
+>()("t3/cloud/selfUpdate/RefusedUpdates") {}
+
+export const layerRefusedUpdates = Layer.effect(
+  RefusedUpdates,
+  SubscriptionRef.make<ReadonlyArray<ServerUpdateRefusal>>([]),
+);
 
 /**
  * A server starting from the runtime its launcher settled on means runtimes left by earlier
@@ -160,6 +181,7 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
   // The policy's mirror serves the server package; Scient has no user setting for the source.
   const mirror = managedUpdateMirror(policy.document);
   const installing = yield* Ref.make(false);
+  const refusedUpdates = yield* RefusedUpdates;
 
   yield* pruneRuntimes({ baseDir: serverConfig.baseDir, managed: launcher.managed }).pipe(
     Effect.forkScoped,
@@ -296,6 +318,25 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
     managedUpdateRefusal(policy.document, channel) === undefined
   ) {
     let staged: string | undefined;
+    // A refused runtime is deleted, so staging it again would download it every hour.
+    let refused: string | undefined;
+    // Releases from before `untilRestart` do not say whether a refusal lasts. They check the
+    // launcher the way this build does, so this build's own preflight tells when that is why.
+    const launcherRefusesUntilRestart = runStagedServicePreflight({
+      runner,
+      // SCIENT-FORK:START — preflight the installed Scient package with this Node executable.
+      runtime: pinnedRuntimePaths(path, serverConfig.baseDir, packageJson.version),
+      nodePath: execPath,
+      // SCIENT-FORK:END
+      targetVersion: packageJson.version,
+      databasePath: serverConfig.dbPath,
+      launcherProtocol: launcher.protocol,
+    }).pipe(
+      Effect.as(false),
+      Effect.catch((error) =>
+        Effect.succeed(isPreflightBlocked(error) && error.untilRestart === true),
+      ),
+    );
     const stageLatest = Effect.fn("cloud.server_self_update.stage_latest")(function* () {
       if (yield* Ref.get(installing)) return;
       const targetVersion = yield* mirror === undefined
@@ -303,10 +344,22 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
         : resolveMirrorVersion(mirror, channel);
       if (
         !isExactServiceVersion(targetVersion) ||
+        targetVersion === refused ||
         compareExactServiceVersions(targetVersion, staged ?? packageJson.version) <= 0
       )
         return;
-      yield* update({ targetVersion, stageOnly: true });
+      yield* update({ targetVersion, stageOnly: true }).pipe(
+        Effect.tapError((error) =>
+          Effect.gen(function* () {
+            if (!isPreflightBlocked(error.cause)) return;
+            refused = targetVersion;
+            if (!(error.cause.untilRestart ?? (yield* launcherRefusesUntilRestart))) return;
+            yield* SubscriptionRef.update(refusedUpdates, (refusals) =>
+              [...refusals, { targetVersion, reason: error.reason }].slice(-MAX_REFUSED_UPDATES),
+            );
+          }),
+        ),
+      );
       staged = targetVersion;
       yield* Effect.logInfo("Server update ready to install.", { targetVersion });
       // A long-running nightly service can see many releases between restarts.

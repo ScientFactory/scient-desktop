@@ -558,6 +558,25 @@ it("vetoes the key on a phone, a text or a mail in the field, its challenge or j
     );
     expect(above.otpDelivery).toBe(true);
     expect(above.otpApp).toBeUndefined();
+    // regression: that heading read as an approval prompt, so a texted code was never offered.
+    expect(above.challenge).toBeNull();
+    expect((await read(`<h2>Check your phone</h2><p>Approve it there.</p>`)).challenge).toBe(
+      "push",
+    );
+    expect((await read(`<h2>Check your phone</h2><form>${box}</form>`)).challenge).toBeNull();
+    for (const prompt of [
+      "Approve the request on your phone, or enter the code we texted you.",
+      "Approve it there.",
+      "We sent a notification.",
+      "Tap Yes to continue.",
+    ])
+      expect(
+        (
+          await read(
+            `<h2>Check your phone</h2><p>${prompt}</p><p>Or use a backup code.</p><form>${box}</form>`,
+          )
+        ).challenge,
+      ).toBe("push");
     const aboveOnly = await read(
       `<p>Use the code for your phone.</p><form><p>Enter the code.</p>${box}</form>`,
     );

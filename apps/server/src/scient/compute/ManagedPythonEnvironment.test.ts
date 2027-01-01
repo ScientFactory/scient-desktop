@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- this test exercises the reviewed Node filesystem boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- this test exercises the reviewed Node filesystem boundary.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

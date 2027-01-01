@@ -1,8 +1,11 @@
 import type {
+  DetailFocus,
   DesktopAccountsBridge,
   DesktopCapturedSignIn,
+  DesktopCodeOfferEvent,
+  DesktopHujiIdTyped,
   DesktopLoginForm,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/desktopAccountsBridge";
 import type { IpcRenderer } from "electron";
 import * as Channels from "./protocol.ts";
 
@@ -11,6 +14,20 @@ export function makeDesktopAccountsBridge(
 ): DesktopAccountsBridge {
   return {
     originBoundFill: true,
+    onDetailFocus: (listener) => {
+      const handler = (_event: Electron.IpcRendererEvent, message: DetailFocus) =>
+        listener(message);
+      ipc.on(Channels.DETAIL_FOCUS, handler);
+      return () => ipc.removeListener(Channels.DETAIL_FOCUS, handler);
+    },
+    offerCodes: (tabId, offer) => ipc.invoke(Channels.OFFER_CODES, { tabId, offer }),
+    onCodeOffer: (listener) => {
+      const handler = (_event: Electron.IpcRendererEvent, event: DesktopCodeOfferEvent) =>
+        listener(event);
+      ipc.on(Channels.CODE_OFFER, handler);
+      return () => ipc.removeListener(Channels.CODE_OFFER, handler);
+    },
+    insertDetail: (input) => ipc.invoke(Channels.INSERT_DETAIL, input),
     importBrowserPasswords: (input) => ipc.invoke(Channels.IMPORT_BROWSER_PASSWORDS, input),
     existingChromeExtension: () => ipc.invoke(Channels.EXISTING_CHROME_EXTENSION),
     prepareChromeExtension: () => ipc.invoke(Channels.PREPARE_CHROME_EXTENSION),
@@ -109,6 +126,12 @@ export function makeDesktopAccountsBridge(
         listener(capture);
       ipc.on(Channels.CAPTURED, handler);
       return () => ipc.removeListener(Channels.CAPTURED, handler);
+    },
+    onHujiIdTyped: (listener) => {
+      const handler = (_event: Electron.IpcRendererEvent, typed: DesktopHujiIdTyped) =>
+        listener(typed);
+      ipc.on(Channels.HUJI_ID_TYPED, handler);
+      return () => ipc.removeListener(Channels.HUJI_ID_TYPED, handler);
     },
   };
 }

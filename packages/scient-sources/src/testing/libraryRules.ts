@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Test support: reads real Library and project folders to check the rules.
+// oxlint-disable effecttsgo/node-builtin-import -- Test support: reads real Library and project folders to check the rules.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";

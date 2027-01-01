@@ -1,4 +1,4 @@
-import { NodeServices } from "@effect/platform-node";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -8,12 +8,12 @@ import {
   mergeClaudeReportedSkills,
   setClaudeSkillEnabled,
 } from "./ClaudeSkills.ts";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { makeProviderRegistryMock } from "../testUtils/providerRegistryMock.ts";
 import { makeProviderSkillManagement } from "../../scient/skills/ProviderSkillManagement.ts";
 
 it.effect(
-  "resolves nested synced Claude reports and plugin files to readable cards without escaping the skill root",
+  "reads synced and plugin cards and lists direct skill links without following nested links outside the root",
   () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -37,7 +37,16 @@ it.effect(
       const outside = path.join(root, "outside");
       yield* fs.makeDirectory(outside);
       yield* fs.writeFileString(path.join(outside, "SKILL.md"), "# Outside");
-      yield* fs.symlink(outside, path.join(home, "skills", "escape"));
+      // T3 checks SKILL.md on direct links. Only Scient walks nested directories.
+      const project = path.join(root, "project");
+      const projectSkills = path.join(project, ".claude", "skills");
+      yield* fs.makeDirectory(projectSkills, { recursive: true });
+      yield* fs.symlink(outside, path.join(projectSkills, "team"));
+      yield* fs.symlink(outside, path.join(home, "skills", "personal"));
+      const nested = path.join(home, "skills", "nested");
+      yield* fs.makeDirectory(path.join(nested, "tools"), { recursive: true });
+      yield* fs.writeFileString(path.join(nested, "tools", "SKILL.md"), "# Nested");
+      yield* fs.symlink(outside, path.join(nested, "escape"));
       yield* fs.symlink(path.join(home, "skills"), path.join(home, "skills", "cycle"));
       const plugin = path.join(home, "plugins", "cache", "shop", "writing", "1");
       yield* fs.makeDirectory(path.join(plugin, "skills", "review"), { recursive: true });
@@ -53,10 +62,10 @@ it.effect(
         path.join(home, "settings.json"),
         JSON.stringify({ enabledPlugins: { "writing@shop": true } }),
       );
-      const discovered = yield* discoverClaudeSkills({ homePath: home }, undefined, {});
+      const discovered = yield* discoverClaudeSkills({ homePath: home }, project, {});
       assert.deepEqual(
         discovered.map((skill) => skill.name),
-        ["anthropic-skills:docs", "writing:review"],
+        ["anthropic-skills:docs", "personal", "team", "tools", "writing:review"],
       );
       const skills = mergeClaudeReportedSkills(discovered, [
         { name: "anthropic-skills:docs" },
@@ -96,47 +105,23 @@ it.effect(
     }).pipe(Effect.provide(NodeServices.layer)),
 );
 
-it("merges SDK-reported bundled skills with filesystem scope metadata", () => {
-  assert.deepEqual(
-    mergeClaudeReportedSkills(
-      [
-        {
-          name: "project-review",
-          path: "/workspace/.agents/skills/project-review/SKILL.md",
-          scope: "project",
-          enabled: true,
-        },
-      ],
-      [
-        {
-          name: "dataviz",
-          description: "Build data visualizations.",
-        },
-        {
-          name: "project-review",
-          description: "Review this project.",
-        },
-      ],
-    ),
-    [
-      {
-        name: "dataviz",
-        description: "Build data visualizations.",
-        path: "claude://skills/dataviz",
-        scope: "app",
-        enabled: true,
-        enabledReadOnlyReason: "Managed by Claude",
-      },
-      {
-        name: "project-review",
-        description: "Review this project.",
-        path: "/workspace/.agents/skills/project-review/SKILL.md",
-        scope: "project",
-        enabled: true,
-      },
-    ],
-  );
-});
+it.effect("keeps direct Claude skills but does not search inside hidden folders", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const homePath = yield* fs.makeTempDirectoryScoped();
+    for (const entry of [".direct", ".archive/old", ".git/metadata", "group/current"]) {
+      const folder = path.join(homePath, "skills", entry);
+      yield* fs.makeDirectory(folder, { recursive: true });
+      yield* fs.writeFileString(path.join(folder, "SKILL.md"), "# Skill");
+    }
+    const skills = yield* discoverClaudeSkills({ homePath }, undefined, {});
+    assert.deepEqual(
+      skills.map((skill) => skill.name),
+      [".direct", "current"],
+    );
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
 
 it.layer(NodeServices.layer)("Claude skill overrides (Scient)", (it) => {
   it.effect("updates one user override while preserving unrelated JSONC settings", () =>

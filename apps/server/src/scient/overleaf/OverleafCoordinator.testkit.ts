@@ -1,7 +1,7 @@
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { platformFileIdentity } from "../workspace/PlatformFileIdentity.ts";
 import { ensureNativePrivateRetentionDirectory } from "../workspace/NativeFilePublication.ts";
-// @effect-diagnostics nodeBuiltinImport:off -- Real folders, Git and native publication.
+// oxlint-disable effecttsgo/node-builtin-import -- Real folders, Git and native publication.
 /**
  * A connected folder for coordinator tests: real folders, a real private
  * repository, the real applier and an Overleaf that is either scripted or a

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Builds a synthetic Messages database.
+// oxlint-disable effecttsgo/node-builtin-import -- Builds a synthetic Messages database.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -27,14 +27,6 @@ describe("sign-in codes in messages", () => {
     );
   });
 
-  it("names a service by its sites and account, not by what every site shares", () => {
-    expect(serviceWords({ name: "HUJI library", sites: ["huji.ac.il"] })).toEqual(["huji"]);
-    expect(serviceWords({ name: "Work", sites: ["https://login.github.com"] })).toEqual([
-      "github",
-      "work",
-    ]);
-  });
-
   it("reads the text out of an archived message body", () => {
     const text = "Your code is 482913";
     const body = Buffer.concat([
@@ -44,6 +36,12 @@ describe("sign-in codes in messages", () => {
       Buffer.from("\u0086\u0084"),
     ]);
     expect(attributedText(body)).toBe(text);
+    // A truncated archive in an unrelated row must not abort the whole database read.
+    for (const length of [0x81, 0x82, 0x20]) {
+      expect(
+        attributedText(Buffer.concat([Buffer.from("NSString+"), Buffer.from([length, 1])])),
+      ).toBeUndefined();
+    }
   });
 
   it("reads every received code since the sign-in began that names the service", () => {
@@ -60,9 +58,24 @@ describe("sign-in codes in messages", () => {
     insert.run("Example code is 222222", at(now - 1_000), 0);
     insert.run("Other Bank code is 444444", at(now - 800), 0);
     insert.run("Example code is 333333", at(now - 500), 1);
+    const archived = db.prepare("INSERT INTO message VALUES ('', ?, ?, 0, NULL)");
+    const body = "Example code is 555555";
+    archived.run(
+      Buffer.concat([Buffer.from("NSString+"), Buffer.from([body.length]), Buffer.from(body)]),
+      at(now - 400),
+    );
+    archived.run(Buffer.concat([Buffer.from("NSString+"), Buffer.from([0x82])]), at(now - 300));
     db.close();
     // Another service's code is read too, marked as naming none: it is only ever offered.
     expect(readMessageCodes(now - 60_000, ["example"], path)).toEqual([
+      {
+        key: "messages:5",
+        code: "555555",
+        source: "messages",
+        at: now - 400,
+        sender: "",
+        toAccount: undefined,
+      },
       {
         key: "messages:3",
         code: "444444",

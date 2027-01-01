@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- This adapter owns Scient's local analytics boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- This adapter owns Scient's local analytics boundary.
 /**
  * Scient first-party analytics, provided as T3's AnalyticsService where the server is built.
  * T3's PostHog layer is never composed, so no event reaches T3's PostHog.
@@ -10,9 +10,12 @@ import {
   type AnalyticsRuntime,
   type RecordedAnalyticsEvent,
 } from "@scientfactory/analytics";
+import type { ServerTelemetryStatus } from "@t3tools/contracts/server";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { isDoNotTrackSet } from "@t3tools/shared/otelEnvironment";
+import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import { runCheckpoint } from "./RunCheckpoint.ts";
 import * as NodeProcess from "node:process";
 import * as NodeSea from "node:sea";
 import * as Config from "effect/Config";
@@ -20,11 +23,13 @@ import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
 
 import packageJson from "../../package.json" with { type: "json" };
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ServerConfig from "../config.ts";
 import { AnalyticsService } from "./AnalyticsService.ts";
+import { withoutFullTier } from "./eventProjection.ts";
 
 const AnalyticsEnvConfig = Config.all({
   enabled: Config.Boolean("SCIENT_ANALYTICS_ENABLED").pipe(Config.withDefault(false)),
@@ -120,10 +125,26 @@ function packagedAnalyticsWorkerUrl(): URL {
     : new URL("../../dist/analytics-worker.mjs", moduleUrl);
 }
 
+/**
+ * T3's Off/Minimal/Full tiers do not apply to Scient: analytics runs as "minimal" or not at all,
+ * so nothing T3 reserves for Full is collected, and no client can change it.
+ */
+const fixedTier = (tier: "off" | "minimal") => {
+  const status: ServerTelemetryStatus = { effectiveTier: tier, configuredTier: tier };
+  return {
+    status: Effect.succeed(status),
+    statusChanges: Stream.empty,
+    setTier: () => Effect.succeed(status),
+    recordError: () => Effect.succeed(false),
+  };
+};
+
 /** No-op analytics for tests and callers that intentionally disable analytics. */
 export const disabledAnalyticsService: AnalyticsService["Service"] = {
+  ...fixedTier("off"),
   record: () => Effect.succeed(false),
   recordOwners: () => Effect.void,
+  watchOwners: () => Effect.void,
   flush: Effect.void,
 };
 
@@ -146,6 +167,13 @@ export const make = Effect.gen(function* () {
   // Like T3, analytics is on for everyone; SCIENT_ANALYTICS_ENABLED=false is the off switch.
   const sessionStartedAt = yield* Clock.currentTimeMillis;
 
+  const tally = runCheckpoint();
+  const checkpoint = (target: AnalyticsRuntime, force: boolean) => {
+    const totals = tally.snapshot(force);
+    if (totals) target.record("work.observed", totals);
+  };
+  const gib = NodeOS.totalmem() / 2 ** 30;
+  const memoryTier = gib <= 8 ? "le8" : gib <= 16 ? "le16" : gib <= 32 ? "le32" : "gt32";
   const createRuntime = () => {
     const endpoint = localAnalyticsTestEndpoint(analyticsConfig.testEndpoint);
     return createAnalyticsRuntime({
@@ -172,6 +200,7 @@ export const make = Effect.gen(function* () {
     (activeRuntime) =>
       Effect.gen(function* () {
         const sessionEndedAt = yield* Clock.currentTimeMillis;
+        checkpoint(activeRuntime, true);
         activeRuntime.record("app.session.ended", {
           durationMs: sessionEndedAt - sessionStartedAt,
           shutdownClass: "graceful",
@@ -196,18 +225,34 @@ export const make = Effect.gen(function* () {
       NodeProcess.arch === "arm64" || NodeProcess.arch === "x64" ? NodeProcess.arch : "other",
   });
 
-  const record: AnalyticsService["Service"]["record"] = (event, properties) =>
+  const record: AnalyticsService["Service"]["record"] = (event, properties) => {
+    const sent = withoutFullTier(event, properties);
     // Agent feedback reports carry agent-written text; Scient holds them (ScientAgentFeedbackGate).
-    event === "agent.feedback"
+    return sent === undefined || event === "agent.feedback"
       ? Effect.succeed(false)
       : Effect.try({
-          try: () => runtime.record(event, properties),
+          try: () => {
+            if (event !== "work.observed") return runtime.record(event, sent);
+            const ordinal = tally.count(sent);
+            const signal = sent.signal;
+            const enriched =
+              signal === "speech" || signal === "experience" || signal === "dictation"
+                ? { ...sent, memoryTier }
+                : ordinal
+                  ? { ...sent, localOrdinal: ordinal }
+                  : sent;
+            const queued = runtime.record(event, enriched);
+            if (ordinal || (signal === "machine" && sent.step === "sample"))
+              checkpoint(runtime, !ordinal);
+            return queued;
+          },
           catch: () => "analytics-record-failed" as const,
         }).pipe(
           Effect.catch(() =>
             Effect.logWarning("Scient analytics event could not be queued").pipe(Effect.as(false)),
           ),
         );
+  };
 
   const recordedOwners = new Set<string>();
   const recordOwners: AnalyticsService["Service"]["recordOwners"] = (owners, observedBy) =>
@@ -239,7 +284,13 @@ export const make = Effect.gen(function* () {
   };
 
   return {
-    analytics: AnalyticsService.of({ record, recordOwners, flush }),
+    analytics: AnalyticsService.of({
+      ...fixedTier("minimal"),
+      record,
+      recordOwners,
+      watchOwners: recordOwners,
+      flush,
+    }),
     available: true,
     recorded,
   } satisfies ScientAnalytics;

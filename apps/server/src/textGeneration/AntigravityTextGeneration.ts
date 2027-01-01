@@ -1,4 +1,7 @@
-import { type ModelSelection, ProviderSetupError, TextGenerationError } from "@t3tools/contracts";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { ProviderSetupError } from "@t3tools/contracts/providerSetup";
+import { TextGenerationError } from "@t3tools/contracts/git";
+import type { ServerProviderModel } from "@t3tools/contracts/server";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -12,8 +15,8 @@ import * as Stream from "effect/Stream";
 import { type AcpError, AcpRequestError } from "effect-acp/errors";
 
 import {
-  antigravityThinkingConfig,
   applyAntigravityAcpModelSelection,
+  applyAntigravityThinkingLevel,
 } from "../provider/acp/AntigravityAcpSupport.ts";
 import { removeAntigravitySessionFiles } from "../provider/acp/AntigravitySessionFiles.ts";
 import {
@@ -21,7 +24,6 @@ import {
   isAntigravitySignInRequiredError,
 } from "../provider/antigravityAuthSupport.ts";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
-import { collectSessionConfigOptionValues } from "@t3tools/provider-acp/server/runtimeModel";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 
 import { isAntigravityTextGenerationAvailable } from "../provider/acp/AntigravityConfig.ts";
@@ -39,7 +41,6 @@ type AntigravityTextRuntime = Pick<
   | "setMode"
   | "getConfigOptions"
   | "getEvents"
-  | "setModel"
   | "setConfigOption"
   | "prompt"
   | "cancel"
@@ -59,6 +60,7 @@ type AntigravityTextRuntime = Pick<
 export interface AntigravityTextGenerationOptions {
   readonly profileDirectory: string;
   readonly defaultModel?: Effect.Effect<string | undefined>;
+  readonly models?: Effect.Effect<ReadonlyArray<ServerProviderModel>>;
   readonly makeRuntime: (
     cwd: string,
   ) => Effect.Effect<AntigravityTextRuntime, AcpError | ProviderSetupError, Scope.Scope>;
@@ -248,7 +250,7 @@ export const makeAntigravityGeneration = Effect.fn("makeAntigravityGeneration")(
               });
             }
             yield* runtime.setMode("default");
-            yield* applyAntigravityAcpModelSelection({
+            const appliedModel = yield* applyAntigravityAcpModelSelection({
               runtime,
               model: input.modelSelection.model,
               defaultModel: yield* options.defaultModel ?? Effect.undefined,
@@ -259,29 +261,12 @@ export const makeAntigravityGeneration = Effect.fn("makeAntigravityGeneration")(
                   cause,
                 }),
             });
-            const savedOptions = input.modelSelection.options;
-            if (savedOptions?.length) {
-              const thinking = antigravityThinkingConfig(yield* runtime.getConfigOptions);
-              const selected = savedOptions.find((option) => option.id === thinking?.id)?.value;
-              if (
-                thinking !== undefined &&
-                typeof selected === "string" &&
-                selected !== thinking.currentValue &&
-                collectSessionConfigOptionValues(thinking).includes(selected)
-              ) {
-                yield* runtime.setConfigOption(thinking.id, selected).pipe(
-                  Effect.catchTags({
-                    AcpRequestError: (error) =>
-                      error.code === -32602
-                        ? Effect.logDebug("Antigravity rejected the saved thinking level", {
-                            optionId: thinking.id,
-                            value: selected,
-                          })
-                        : Effect.fail(error),
-                  }),
-                );
-              }
-            }
+            yield* applyAntigravityThinkingLevel({
+              runtime,
+              modelSelection: input.modelSelection,
+              appliedModel,
+              models: yield* options.models ?? Effect.succeed([]),
+            });
 
             const prompt = runtime.prompt({
               prompt: [

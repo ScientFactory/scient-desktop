@@ -5,11 +5,15 @@ import {
   createEnvironmentRpcSubscriptionAtomFamily,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentUnaryRpcTag } from "@t3tools/client-runtime/rpc";
-import { type EnvironmentId, WS_METHODS } from "@t3tools/contracts";
-import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import * as Effect from "effect/Effect";
 import { connectionAtomRuntime } from "~/connection/runtime";
 import type { SavedAccount } from "./accountsView";
+import { activeAccountRequests } from "./accountRequests";
 
 const changes = createEnvironmentRpcSubscriptionAtomFamily(connectionAtomRuntime, {
   label: "accounts:changes",
@@ -155,6 +159,9 @@ export const accountsState = {
     "setRenewAutomatically",
     WS_METHODS.accountsSetRenewAutomatically,
   ),
+  sort: lanedCommand("sort", WS_METHODS.accountsSort),
+  pinTask: lanedCommand("pinTask", WS_METHODS.accountsPinTask),
+  saveTask: lanedCommand("saveTask", WS_METHODS.accountsSaveTask),
   updateProfile: lanedCommand("updateProfile", WS_METHODS.accountsProfileUpdate),
   removeProfile: lanedCommand("removeProfile", WS_METHODS.accountsProfileRemove),
   claimProfile: lanedCommand("claimProfile", WS_METHODS.accountsProfilesClaim),
@@ -192,6 +199,7 @@ export const accountsState = {
   cancelHandoff: lanedCommand("cancelHandoff", WS_METHODS.accountsHandoffCancel),
   dismissNeedsYou: lanedCommand("dismissNeedsYou", WS_METHODS.accountsNeedsYouDismiss),
   insertHandoffCode: lanedCommand("insertHandoffCode", WS_METHODS.accountsHandoffInsertCode),
+  showHandoffCodes: command("showHandoffCodes", WS_METHODS.accountsHandoffShowCodes),
   typeSavedInHandoff: lanedCommand("useSavedInHandoff", WS_METHODS.accountsHandoffUseSaved),
   respondApproval: lanedCommand("respondApproval", WS_METHODS.accountsApprovalRespond),
   connectOnePassword: lanedCommand("connectOnePassword", WS_METHODS.accountsOnePasswordConnect),
@@ -204,7 +212,9 @@ export const accountsState = {
   keychainCandidates: command("keychainCandidates", WS_METHODS.accountsKeychainCandidates),
   matchSignIn: command("matchSignIn", WS_METHODS.accountsMatchSignIn),
   fillValues: command("fillValues", WS_METHODS.accountsFillValues),
+  rememberHujiId: command("rememberHujiId", WS_METHODS.accountsRememberHujiId),
   neverAsk: command("neverAsk", WS_METHODS.accountsNeverAsk),
+  details: command("details", WS_METHODS.accountsDetails),
   reveal: command("reveal", WS_METHODS.accountsReveal),
   putBackPassword: command("usePassword", WS_METHODS.accountsUsePassword),
   removePasswordVersion: command("removePasswordVersion", WS_METHODS.accountsRemovePasswordVersion),
@@ -220,16 +230,11 @@ export const accountsAvailability = Atom.family((environmentId: EnvironmentId | 
   ),
 );
 
-/** Something on this computer waits for the person: an approval, a hand-off or a Needs-you entry. */
+/** A request on this computer is waiting for the person. */
 export const accountsNeedYou = Atom.family((environmentId: EnvironmentId | null) =>
   Atom.make((get) => {
     if (environmentId === null) return false;
     const result = get(snapshot({ environmentId, input: {} }));
-    return (
-      result._tag === "Success" &&
-      (result.value.approvals.length > 0 ||
-        (result.value.handoffs?.length ?? 0) > 0 ||
-        (result.value.needsYou?.length ?? 0) > 0)
-    );
+    return result._tag === "Success" && activeAccountRequests(result.value).hasRequests;
   }),
 );

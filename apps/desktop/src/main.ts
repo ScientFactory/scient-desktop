@@ -2,14 +2,13 @@ import * as MacPermissions from "./permissions/MacPermissions.ts";
 import { handleStdioError } from "./app/stdioErrors.ts";
 
 for (const stream of [process.stdout, process.stderr]) {
-  stream.on("error", handleStdioError);
+  stream.on("error", (error) => handleStdioError(error, stream.fd));
 }
 
 import * as NodeHttpClient from "@effect/platform-node/NodeHttpClient";
-import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-// @effect-diagnostics-next-line nodeBuiltinImport:off - Version output must flush before Electron exits, without acquiring the runtime.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Version output must flush before Electron exits, without acquiring the runtime.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -26,9 +25,9 @@ import { WindowsPathRegistry, makeWindowsPathReader } from "@t3tools/shared/shel
 import * as DesktopIpc from "./ipc/DesktopIpc.ts";
 // SCIENT-FORK:START — keep the computer awake while threads work.
 import * as DesktopKeepAwake from "./scient/keepAwake/DesktopKeepAwake.ts";
+import * as BrowserDownloads from "./scient/browser/BrowserDownloads.ts";
 // SCIENT-FORK:END
 // SCIENT-FORK:START — Scient keeps running in the background.
-import * as DesktopBackgroundRunning from "./scient/backgroundRunning/DesktopBackgroundRunning.ts";
 import * as DesktopBackgroundFacts from "./scient/backgroundRunning/DesktopBackgroundFacts.ts";
 import * as DesktopBackgroundDefault from "./scient/backgroundRunning/DesktopBackgroundDefault.ts";
 // SCIENT-FORK:END
@@ -42,10 +41,14 @@ import * as DesktopUpdateFactsHttpDelivery from "./scient/updateOutcomes/Desktop
 // SCIENT-FORK:START — startup and install timing, reported through the update facts journal.
 import * as DesktopInstallTiming from "./scient/installTiming/DesktopInstallTiming.ts";
 import * as DesktopStartupTiming from "./scient/startupTiming/DesktopStartupTiming.ts";
+import * as ScientActivityTracker from "./scient/automaticUpdates/activityTracker.ts";
+import * as DesktopUpdateCoordinator from "./scient/updateCoordination/DesktopUpdateCoordinator.ts";
+import * as BackgroundUpdatePreparation from "./scient/updatePreparation/BackgroundUpdatePreparation.ts";
 // SCIENT-FORK:END
 import * as ElectronApp from "./electron/ElectronApp.ts";
 import * as ElectronDialog from "./electron/ElectronDialog.ts";
 import * as ElectronMenu from "./electron/ElectronMenu.ts";
+import * as ElectronNotification from "./electron/ElectronNotification.ts";
 import * as ElectronPowerMonitor from "./electron/ElectronPowerMonitor.ts";
 import * as ElectronProtocol from "./electron/ElectronProtocol.ts";
 import * as ElectronSafeStorage from "./electron/ElectronSafeStorage.ts";
@@ -60,6 +63,7 @@ import * as DesktopWebLinks from "./app/DesktopWebLinks.ts";
 import * as DesktopRestartTiming from "./app/DesktopRestartTiming.ts";
 import * as DesktopUpdateSave from "./app/DesktopUpdateSave.ts";
 // SCIENT-FORK:END
+import * as DesktopThreadNotifications from "./app/DesktopThreadNotifications.ts";
 import * as DesktopAppIdentity from "./app/DesktopAppIdentity.ts";
 import * as DesktopConnectionCatalogStore from "./app/DesktopConnectionCatalogStore.ts";
 import * as DesktopClerk from "./app/DesktopClerk.ts";
@@ -68,6 +72,7 @@ import * as DesktopCliCommand from "./app/DesktopCliCommand.ts";
 import * as DesktopApplicationMenu from "./window/DesktopApplicationMenu.ts";
 import * as DesktopAssets from "./app/DesktopAssets.ts";
 import * as DesktopClockFormat from "./app/DesktopClockFormat.ts";
+import * as DesktopNetworkCost from "./app/DesktopNetworkCost.ts";
 import * as DesktopPrimaryPaste from "./app/DesktopPrimaryPaste.ts";
 import * as DesktopBackendConfiguration from "./backend/DesktopBackendConfiguration.ts";
 import * as DesktopBackendPool from "./backend/DesktopBackendPool.ts";
@@ -90,6 +95,7 @@ import * as DesktopShellEnvironment from "./shell/DesktopShellEnvironment.ts";
 import * as DesktopSshEnvironment from "./ssh/DesktopSshEnvironment.ts";
 import * as DesktopSshPasswordPrompts from "./ssh/DesktopSshPasswordPrompts.ts";
 import * as DesktopState from "./app/DesktopState.ts";
+import * as DesktopLowPowerMode from "./telemetry/DesktopLowPowerMode.ts";
 import * as DesktopTelemetryPublisher from "./telemetry/DesktopTelemetryPublisher.ts";
 import * as DesktopRendererHistory from "./telemetry/DesktopRendererHistory.ts";
 import * as DesktopUpdatePolicy from "./updates/DesktopUpdatePolicy.ts";
@@ -102,6 +108,7 @@ import * as DesktopBrowserHost from "./preview/DesktopBrowserHost.ts";
 import * as LoopbackTunnel from "./preview/LoopbackTunnel.ts";
 import * as PreviewManager from "./preview/Manager.ts";
 import * as PreviewPasskeys from "./preview/Passkeys.ts";
+import * as DesktopTray from "./window/DesktopTray.ts";
 import * as DesktopWindow from "./window/DesktopWindow.ts";
 import * as DesktopWslBackend from "./wsl/DesktopWslBackend.ts";
 import * as DesktopWslEnvironment from "./wsl/DesktopWslEnvironment.ts";
@@ -179,6 +186,7 @@ const layerElectron = Layer.mergeAll(
   ElectronApp.layer,
   ElectronDialog.layer,
   ElectronMenu.layer,
+  ElectronNotification.layer,
   ElectronPowerMonitor.layer,
   ElectronProtocol.layer,
   ElectronSafeStorage.layer,
@@ -207,6 +215,10 @@ const layerDesktopFoundation = Layer.mergeAll(
   DesktopObservability.layer,
   DesktopRendererHistory.layer,
   AppleSpeech.layer,
+  // SCIENT-FORK:START — shared across window, updates, lifecycle, background prep, and IPC.
+  ScientActivityTracker.layer,
+  DesktopUpdateCoordinator.layer,
+  // SCIENT-FORK:END
 ).pipe(Layer.provideMerge(layerDesktopEnvironment));
 
 const layerDesktopSsh = layerDesktopSshEnvironment.pipe(
@@ -219,6 +231,8 @@ const layerDesktopServerExposure = DesktopServerExposure.layer.pipe(
 );
 
 const layerDesktopPreview = PreviewManager.layer.pipe(
+  // SCIENT-FORK: the manager lists downloads and IPC shows them, from one service.
+  Layer.provideMerge(BrowserDownloads.layer),
   Layer.provideMerge(LoopbackTunnel.layer),
   Layer.provideMerge(DesktopBrowserHost.layer),
   // IPC needs both services on the same BrowserSession.
@@ -228,23 +242,33 @@ const layerDesktopPreview = PreviewManager.layer.pipe(
   Layer.provideMerge(layerDesktopFoundation),
 );
 
+const layerWindowsPathRegistry = Layer.succeed(
+  WindowsPathRegistry,
+  makeWindowsPathReader(() => import("koffi")),
+);
 const layerDesktopShellEnvironment = DesktopShellEnvironment.layer.pipe(
-  Layer.provide(
-    Layer.succeed(
-      WindowsPathRegistry,
-      makeWindowsPathReader(() => import("koffi")),
-    ),
-  ),
+  Layer.provide(layerWindowsPathRegistry),
 );
 
 const layerDesktopWindow = DesktopWindow.layer.pipe(
+  // SCIENT-FORK: the window reports corrected macOS window buttons through this journal.
+  Layer.provide(DesktopUpdateFacts.layer),
   // SCIENT-FORK: the same journal layer as the updater's, so both share one journal.
-  Layer.provideMerge(DesktopTelemetryPublisher.layer.pipe(Layer.provide(DesktopUpdateFacts.layer))),
+  Layer.provideMerge(
+    DesktopTelemetryPublisher.layer.pipe(
+      Layer.provide(DesktopUpdateFacts.layer),
+      Layer.provide(DesktopLowPowerMode.layer),
+    ),
+  ),
   // SCIENT-FORK:START — startup timing, install timing and background running join that journal,
   // so they follow the same analytics gate.
   Layer.provideMerge(DesktopStartupTiming.layer.pipe(Layer.provide(DesktopUpdateFacts.layer))),
   Layer.provideMerge(DesktopInstallTiming.layer.pipe(Layer.provide(DesktopUpdateFacts.layer))),
   Layer.provideMerge(DesktopBackgroundFacts.layer.pipe(Layer.provide(DesktopUpdateFacts.layer))),
+  // SCIENT-FORK:END
+  // SCIENT-FORK:START — the startup splash reads WSL availability; the backend pool shares this
+  // memoized layer, so availability is probed once.
+  Layer.provideMerge(DesktopWslEnvironment.layer),
   // SCIENT-FORK:END
   Layer.provideMerge(layerDesktopShellEnvironment),
   Layer.provideMerge(layerDesktopServerExposure),
@@ -259,10 +283,29 @@ const layerDesktopAppActivation = DesktopAppActivation.layer.pipe(
   Layer.provide(layerDesktopWindow),
 );
 
+const layerDesktopTray = DesktopTray.layer.pipe(
+  Layer.provideMerge(layerDesktopWindow),
+  Layer.provideMerge(layerDesktopFoundation),
+);
+
+const layerDesktopWslEnvironment = DesktopWslEnvironment.layer.pipe(
+  Layer.provide(
+    Layer.succeed(
+      DesktopWslEnvironment.WslServiceRegistry,
+      DesktopWslEnvironment.makeWslServiceRegistryReader(() => import("koffi")),
+    ),
+  ),
+);
+
+const desktopMain = DesktopLifecycle.makeRunMain();
+const layerDesktopLifecycle = DesktopLifecycle.layer(desktopMain.takeOverSignals);
+
 const layerDesktopBackend = DesktopBackendPool.layer.pipe(
+  // The same layer as the application's, so both share one quit state.
+  Layer.provide(layerDesktopLifecycle),
   Layer.provideMerge(DesktopAppIdentity.layer),
   Layer.provideMerge(DesktopBackendConfiguration.layer),
-  Layer.provideMerge(DesktopWslEnvironment.layer),
+  Layer.provideMerge(layerDesktopWslEnvironment),
   Layer.provideMerge(DesktopWslServerTree.layer),
   Layer.provideMerge(layerDesktopWindow),
 );
@@ -278,28 +321,38 @@ const layerDesktopLocalEnvironmentAuth = DesktopLocalEnvironmentAuth.layer.pipe(
 const layerDesktopApplication = Layer.mergeAll(
   // SCIENT-FORK:START — keep the computer awake while threads work.
   DesktopKeepAwake.layer,
+  BackgroundUpdatePreparation.layer,
   // SCIENT-FORK:END
-  // SCIENT-FORK: Scient keeps running in the background.
-  DesktopBackgroundRunning.layer,
   // SCIENT-FORK:START — feedback reports to the Scient team.
   DesktopFeedback.layer,
   // SCIENT-FORK:END
   // SCIENT-FORK: update facts over HTTP for a primary without the telemetry pipes (WSL-only).
   DesktopUpdateFactsHttpDelivery.layer.pipe(Layer.provide(DesktopUpdateFacts.layer)),
-  DesktopLifecycle.layer,
+  layerDesktopLifecycle,
   layerDesktopAppActivation,
   DesktopWebLinks.layer,
+  DesktopThreadNotifications.layer,
   DesktopApplicationMenu.layer,
   DesktopLinuxUrlHandler.layer,
-  DesktopCliCommand.layer,
+  DesktopCliCommand.layer.pipe(
+    Layer.provide(layerWindowsPathRegistry),
+    Layer.provide(
+      Layer.succeed(
+        DesktopCliCommand.WindowsUserPathStore,
+        DesktopCliCommand.makeWindowsUserPathStore(() => import("koffi")),
+      ),
+    ),
+  ),
 ).pipe(
   Layer.provideMerge(DesktopCustomFrontend.layer),
   Layer.provideMerge(layerDesktopSnapShot),
+  Layer.provideMerge(layerDesktopTray),
   Layer.provideMerge(
     DesktopUpdates.layer.pipe(
       Layer.provide(DesktopUpdatePolicy.layer),
       // SCIENT-FORK: the same journal layer as the telemetry publisher's.
       Layer.provide(DesktopUpdateFacts.layer),
+      Layer.provide(DesktopNetworkCost.layer),
       // The same layer as the foundation's, so the policy is still read once.
       Layer.provide(DesktopManagedPolicy.layer),
     ),
@@ -333,11 +386,6 @@ const layerDesktopRuntime = layerDesktopClerk.pipe(
   Layer.flatMap((clerkContext) =>
     Layer.unwrap(
       Effect.gen(function* () {
-        const clerk = yield* DesktopClerk.DesktopClerk;
-        if (!clerk.isPrimaryInstance) {
-          Electron.app.quit();
-          return yield* Effect.interrupt;
-        }
         const cold = isColdDevelopmentBootstrap();
         const handoffValid = yield* Effect.promise(() =>
           installSupervisedDevelopmentHandoff(installApprovedConversationFileHandoff),
@@ -370,10 +418,10 @@ const layerDesktopRuntime = layerDesktopClerk.pipe(
         return layerDesktopApplicationRuntime.pipe(
           Layer.provideMerge(Layer.succeedContext(clerkContext)),
         );
-      }).pipe(Effect.provide(Layer.succeedContext(clerkContext))),
+      }),
     ),
   ),
   Layer.provideMerge(DesktopPreReadyPlatform.layer),
 );
 
-DesktopApp.program.pipe(Effect.provide(layerDesktopRuntime), NodeRuntime.runMain);
+DesktopApp.program.pipe(Effect.provide(layerDesktopRuntime), desktopMain.runMain);

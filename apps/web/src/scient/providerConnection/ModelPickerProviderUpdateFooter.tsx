@@ -1,5 +1,5 @@
 import { useGT } from "gt-react";
-import type { ProviderDriverKind } from "@t3tools/contracts";
+import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { DownloadIcon, Loader2Icon } from "lucide-react";
 import { ProviderInstanceIcon } from "~/components/chat/ProviderInstanceIcon";
 import { Button } from "~/components/ui/button";

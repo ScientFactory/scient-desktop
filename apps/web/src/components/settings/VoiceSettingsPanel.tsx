@@ -1,7 +1,11 @@
-import { MoreSpeechModels } from "./CompactSpeechModelCard";
-import { languageLabel } from "../../lib/languageLabel";
+// SCIENT-FORK:START — compact dictation and narration catalogs share the same summary layout.
+import { CompactSpeechModelCard, MoreSpeechModels } from "./CompactSpeechModelCard";
+// SCIENT-FORK:END
 import { VoiceLanguagePicker } from "../../scient/voice/VoiceLanguagePicker";
+import { useVoiceLanguageLabels } from "../../scient/voice/useVoiceLanguageLabels";
+import { chooseDictationEngine, chosenDictationEngine } from "../../scient/voice/dictationEngine"; // SCIENT-FORK
 import { WordsSettingsSection } from "~/scient/transcription/WordsPanel";
+import { speechLanguageLabel } from "@t3tools/client-runtime/speech-model-search";
 import { ReadAloudSettingsSection } from "./ReadAloudSettingsSection";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
@@ -14,26 +18,25 @@ import {
   linkEnvironmentSpeechModels,
   removeEnvironmentSpeechModel,
   selectEnvironmentSpeechModel,
+  speechModelDownloadErrorDetail,
   unloadEnvironmentSpeechModel,
   updateEnvironmentSpeechAcceleration,
   updateEnvironmentSpeechModelUnloadTimeout,
 } from "@t3tools/client-runtime/voice-input";
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
+import { AuthFilesystemReadScope, AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import {
-  AuthFilesystemReadScope,
-  AuthSettingsWriteScope,
   CLOUD_SPEECH_LABELS,
   CloudSpeechProvider,
   DEFAULT_OPENROUTER_TRANSCRIPTION_MODEL,
   DEFAULT_SPEECH_POST_PROCESSING_PROMPT,
-  type EnvironmentId,
   type EnvironmentSpeechModel,
   type EnvironmentSpeechStatus,
-  type ProjectId,
   type SpeechAcceleration,
   type SpeechBenchmarkTier,
   type SpeechModelUnloadTimeout,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/speech";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { createModelSelection, pickModelSelection } from "@t3tools/shared/model";
 import { resolveSpeechPostProcessingModelSelection } from "@t3tools/shared/serverSettings";
 import {
@@ -50,7 +53,6 @@ import {
   AudioLinesIcon,
   CheckIcon,
   DownloadIcon,
-  InfoIcon,
   LanguagesIcon,
   KeyRoundIcon,
   LaptopIcon,
@@ -102,14 +104,7 @@ import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Skeleton } from "../ui/skeleton";
 import { Input } from "../ui/input";
-import {
-  Popover,
-  PopoverClose,
-  PopoverDescription,
-  PopoverPopup,
-  PopoverTitle,
-  PopoverTrigger,
-} from "../ui/popover";
+import { PopoverClose, PopoverDescription } from "../ui/popover";
 import {
   Select,
   SelectGroup,
@@ -124,29 +119,34 @@ import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
 import { DictationInputSettings } from "./DictationInputSettings";
 import { CloudVoiceConfiguration, OpenRouterDictationModel } from "./CloudVoiceConfiguration";
-import { ModelBenchmarks, orderSpeechLanguages } from "./SpeechModelComparison";
+import {
+  ModelBenchmarks,
+  orderSpeechLanguages,
+  useSpeechModelSizeFormatter,
+} from "./SpeechModelComparison";
 import { SpeechLanguageSelect } from "./SpeechLanguageSelect";
 import { filterSpeechModels, type SpeechModelSort } from "./speechModelBrowser";
 import { AdvancedSettings, useAdvancedSettingsOpen } from "./AdvancedSettings";
 import { ModelCatalogToolbar } from "./ModelCatalogToolbar";
 import {
   SETTINGS_PICKER_TRIGGER_CLASSNAME,
+  SettingsInertControl,
   SettingsPageContainer,
   SettingsRow,
   SettingsSearchTarget,
   SettingsSection,
+  useSettingsControlLock,
   useSettingsSearchTargetId,
 } from "./settingsLayout";
-import { useSearchableSetting } from "./settingsSearch";
+import { useSearchableSetting, useSettingsSubsection } from "./settingsSearch";
 import { useOptionalSettingsScope, useSettingsScope } from "./SettingsScopeContext";
-import { useScopedModelDisabledReason } from "./useScopedModelAvailability";
+import { separateModelSeed, useScopedModelDisabledReason } from "./useScopedModelAvailability";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 const OFF = "off";
 const UNSET = "unset";
 const DEVICE = "device";
-const formatSize = (bytes: number) => `${Math.round(bytes / 1024 / 1024)} MB`;
 const UNLOAD_LABELS: Record<SpeechModelUnloadTimeout, string | Msg> = {
   never: msg({ context: "unload the speech model" })`Never`,
   immediately: msg("Immediately"),
@@ -187,10 +187,10 @@ function ModelBadge(props: { icon: ReactNode; label: string; tooltip: string }) 
 }
 
 function EngineCard(props: ModelCardProps) {
+  const formatSize = useSpeechModelSizeFormatter();
   const gt = useGT();
   const locale = useLocale();
   const { model } = props;
-  const infoButton = useRef<HTMLButtonElement>(null);
   const downloading = model.state === "downloading" || model.state === "verifying";
   const removeLabel = model.linkedFrom
     ? gt`Stop using your ${{ name: model.name }} file; the file stays on disk`
@@ -208,13 +208,12 @@ function EngineCard(props: ModelCardProps) {
               gt`${plural({ count: model.languages.length }, { one: part`${{ count: model.languages.length }} language`, other: part`${{ count: model.languages.length }} languages` })}`,
             ]
           : !model.benchmark && model.languages[0]
-            ? [languageLabel(model.languages[0], locale)]
+            ? [speechLanguageLabel(model.languages[0], locale)]
             : []),
         ...(props.compact ? [] : [size]),
       ]}
     />
   );
-  const detailLabel = gt`Details for ${{ model: model.name }}`;
   const downloadAction = downloading ? (
     <Button
       size="icon-sm"
@@ -266,117 +265,84 @@ function EngineCard(props: ModelCardProps) {
       </p>
     </div>
   ) : null;
+  // SCIENT-FORK:START — keep the compact catalog controls clear of model names and recommendations.
   if (props.compact) {
     return (
-      <Popover>
-        <div className="relative rounded-xl border border-border/70 bg-card/50 px-3 py-2.5 transition-colors has-[[data-speech-model-body]:hover]:bg-muted/50 has-[[data-speech-model-body]:focus-visible]:outline has-[[data-speech-model-body]:focus-visible]:outline-ring">
-          <div className="flex items-center gap-2">
-            <PopoverTrigger
-              data-speech-model-body
-              aria-label={gt`Open details for ${{ model: model.name }}`}
-              render={
-                <button
-                  type="button"
-                  className="flex min-w-0 flex-1 cursor-pointer flex-col gap-1 text-start outline-none after:absolute after:inset-0 after:rounded-xl"
-                />
-              }
-            >
-              <span className="text-sm font-medium leading-5">{model.name}</span>
-              <span className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
-                <span className="text-xs text-muted-foreground tabular-nums">{size}</span>
-                {props.catalogBadge ? (
-                  <Badge variant="info" size="sm">
-                    <StarIcon />
-                    {props.catalogBadge}
-                  </Badge>
-                ) : null}
-                {props.recommendationContext && !props.catalogBadge ? (
-                  <Badge variant="outline" size="sm">
-                    {props.recommendationContext}
-                  </Badge>
-                ) : null}
-              </span>
-            </PopoverTrigger>
-            <div className="pointer-events-none relative z-10 flex shrink-0 items-center gap-1.5 [&>button]:pointer-events-auto">
-              <PopoverTrigger
-                openOnHover
-                delay={150}
-                closeDelay={100}
-                render={
-                  <Button
-                    ref={infoButton}
-                    tabIndex={-1}
-                    size="icon-xs"
-                    variant="ghost-muted"
-                    aria-label={detailLabel}
-                  />
-                }
-              >
-                <InfoIcon />
-              </PopoverTrigger>
-              <div className="grid min-w-10 place-items-center [&>button]:pointer-events-auto">
-                {downloadAction ??
-                  (model.state === "installed" ? (
-                    model.active ? (
-                      <Badge size="sm" variant="success">
-                        <T>In use</T>
-                      </Badge>
-                    ) : (
-                      <Button
-                        size="xs"
-                        variant="ghost"
-                        aria-label={gt`Use ${{ model: model.name }} for dictation`}
-                        disabled={props.busy || props.selectionPending}
-                        onClick={props.onSelect}
-                      >
-                        <T>Use</T>
-                      </Button>
-                    )
-                  ) : null)}
-              </div>
-            </div>
-          </div>
-          {progressBar}
-        </div>
-        <PopoverPopup anchor={infoButton} width="sm" padding="comfortable" align="end">
-          <div className="space-y-2">
-            <PopoverTitle>{model.name}</PopoverTitle>
-            {props.recommendationContext && props.catalogBadge ? (
+      <CompactSpeechModelCard
+        name={model.name}
+        summary={
+          <>
+            <span className="text-xs text-muted-foreground tabular-nums">{size}</span>
+            {props.catalogBadge ? (
+              <Badge variant="info" size="sm">
+                <StarIcon />
+                {props.catalogBadge}
+              </Badge>
+            ) : null}
+            {props.recommendationContext && !props.catalogBadge ? (
               <Badge variant="outline" size="sm">
                 {props.recommendationContext}
               </Badge>
             ) : null}
-            {model.description ? (
-              <PopoverDescription size="compact">{model.description}</PopoverDescription>
-            ) : null}
-            {model.linkedFrom ? (
-              <p className="text-xs text-muted-foreground">
-                <T>Uses a model file already on this computer.</T>
-              </p>
-            ) : null}
-            {benchmarks}
-            {model.state === "installed" ? (
-              <div className="flex justify-end border-t border-border/60 pt-2">
-                <PopoverClose
-                  render={
-                    <Button
-                      size="xs"
-                      variant="ghost-destructive"
-                      disabled={props.busy}
-                      onClick={props.onDelete}
-                    />
-                  }
-                >
-                  {model.linkedFrom ? <UnlinkIcon /> : <Trash2Icon />}
-                  {model.linkedFrom ? <T>Stop using file</T> : <T>Remove download</T>}
-                </PopoverClose>
-              </div>
-            ) : null}
+          </>
+        }
+        action={
+          downloadAction ??
+          (model.state === "installed" ? (
+            model.active ? (
+              <Badge size="sm" variant="success">
+                <T>In use</T>
+              </Badge>
+            ) : (
+              <Button
+                size="xs"
+                variant="ghost"
+                aria-label={gt`Use ${{ model: model.name }} for dictation`}
+                disabled={props.busy || props.selectionPending}
+                onClick={props.onSelect}
+              >
+                <T>Use</T>
+              </Button>
+            )
+          ) : null)
+        }
+        progress={progressBar}
+      >
+        {props.recommendationContext && props.catalogBadge ? (
+          <Badge variant="outline" size="sm">
+            {props.recommendationContext}
+          </Badge>
+        ) : null}
+        {model.description ? (
+          <PopoverDescription size="compact">{model.description}</PopoverDescription>
+        ) : null}
+        {model.linkedFrom ? (
+          <p className="text-xs text-muted-foreground">
+            <T>Uses a model file already on this computer.</T>
+          </p>
+        ) : null}
+        {benchmarks}
+        {model.state === "installed" ? (
+          <div className="flex justify-end border-t border-border/60 pt-2">
+            <PopoverClose
+              render={
+                <Button
+                  size="xs"
+                  variant="ghost-destructive"
+                  disabled={props.busy}
+                  onClick={props.onDelete}
+                />
+              }
+            >
+              {model.linkedFrom ? <UnlinkIcon /> : <Trash2Icon />}
+              {model.linkedFrom ? <T>Stop using file</T> : <T>Remove download</T>}
+            </PopoverClose>
           </div>
-        </PopoverPopup>
-      </Popover>
+        ) : null}
+      </CompactSpeechModelCard>
     );
   }
+  // SCIENT-FORK:END
   return (
     <div className="@container/model px-3 py-3">
       <div
@@ -472,6 +438,20 @@ function EngineCard(props: ModelCardProps) {
   );
 }
 
+/** Device-saved editor content, locked with the reason its row shows while a project is selected. */
+function DeviceEditorLock({ children }: { children: ReactNode }) {
+  const { reason } = useSettingsControlLock({ devicePreference: true });
+  if (reason === undefined) return children;
+  return (
+    <SettingsInertControl reason={reason} className="block w-full">
+      {children}
+    </SettingsInertControl>
+  );
+}
+// SCIENT-FORK:START — DictationInputSettings locks its microphone list the same way.
+export { DeviceEditorLock };
+// SCIENT-FORK:END
+
 /** Cleanup runs on the draft's environment, so its model is an environment setting there. */
 export function CleanupModelRow({
   recordings = false,
@@ -484,7 +464,13 @@ export function CleanupModelRow({
 }) {
   const setting = useSearchableSetting();
   const gt = useGT();
-  const { environment, connectedEnvironments } = useSettingsScope();
+  const {
+    environment,
+    connectedEnvironments,
+    configPending,
+    targets: scopeTargets,
+    target,
+  } = useSettingsScope();
   const settings = useScopedSettings();
   const modelKey = recordings
     ? "recordingCorrectionModelSelection"
@@ -524,7 +510,7 @@ export function CleanupModelRow({
     selection.model,
   );
   const instanceEntry = instanceEntries.find((entry) => entry.instanceId === selection.instanceId);
-  const modelDisabledReason = useScopedModelDisabledReason(settings, instanceEntries, true);
+  const modelDisabledReason = useScopedModelDisabledReason(modelKey, settings, instanceEntries);
   const setModel = (next: ReturnType<typeof createModelSelection>) => {
     const reason = modelDisabledReason(next.instanceId, next.model);
     if (reason) {
@@ -547,7 +533,7 @@ export function CleanupModelRow({
       control={
         connectedEnvironments.length === 0 ? (
           <span className="text-sm text-muted-foreground">
-            <T>Connect an environment first.</T>
+            {configPending ? <T>Loading…</T> : <T>Connect an environment first.</T>}
           </span>
         ) : (
           <div className="flex min-w-0 flex-wrap items-center gap-2 @min-[32rem]/settings-row:justify-end">
@@ -567,9 +553,10 @@ export function CleanupModelRow({
                   instanceEntries={instanceEntries}
                   modelOptionsByInstance={modelOptionsByInstance}
                   triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
+                  settingLabel={gt`Cleanup model`}
                   getModelDisabledReason={modelDisabledReason}
                   onInstanceModelChange={(instanceId, model) =>
-                    setModel(pickModelSelection(selection, instanceId, model))
+                    setModel(pickModelSelection(selection, instanceId, model, instanceEntries))
                   }
                 />
                 <TraitsPicker
@@ -592,11 +579,15 @@ export function CleanupModelRow({
               onCheckedChange={(checked) =>
                 updateSettings({
                   [modelKey]: checked
-                    ? createModelSelection(
-                        settings.textGenerationModelSelection.instanceId,
-                        settings.textGenerationModelSelection.model,
-                        settings.textGenerationModelSelection.options,
-                      )
+                    ? separateModelSeed({
+                        key: modelKey,
+                        targets: scopeTargets,
+                        source: target,
+                        settings,
+                        providers: textGenerationProviders,
+                        entries: instanceEntries,
+                        preferred: selection,
+                      })
                     : null,
                 })
               }
@@ -706,6 +697,9 @@ export function useVoiceModels(prepared: PreparedConnection | null) {
             error instanceof Error
               ? (thrownErrorMessage(error, m) ?? error.message)
               : String(error),
+          ...(speechModelDownloadErrorDetail(error) !== undefined
+            ? { data: { fullDescription: true } }
+            : {}),
         });
     }
     if (current === epoch.current) {
@@ -814,6 +808,7 @@ function SpeechEngineRows({
         <SettingsRow
           {...setting("speech-streaming")}
           title={gt`Streaming transcription`}
+          devicePreference
           description={
             supported.supportsStreaming
               ? gt`Transcribe while recording. Either way, the draft updates after you stop. Turn off to transcribe after stopping, which may help when transcription falls behind.`
@@ -923,6 +918,7 @@ function SpeechModelSummaryRow({
   language: string;
   catalog: VoiceModels;
 }) {
+  const formatSize = useSpeechModelSizeFormatter();
   const gt = useGT();
   const [preferred] = useState(preferredSpeechLanguages);
   if (!status) return null;
@@ -1048,10 +1044,11 @@ export function DictationEngineCatalog({
 }) {
   const setting = useSearchableSetting();
   const gt = useGT();
-  const locale = useLocale();
+  const { recommendationFor } = useVoiceLanguageLabels();
+  const formatSize = useSpeechModelSizeFormatter();
   const { status, models, run, controlsDisabled, canCancel, requestedDownload } = catalog;
   const selectedModelId = useClientSettings((settings) =>
-    settings.voiceDictationEngine === "local" ? settings.voiceCatalogModelId : null,
+    chosenDictationEngine(settings) === "local" ? settings.voiceCatalogModelId : null,
   );
   const [preferred] = useState(preferredSpeechLanguages);
   const [compareLanguage, setCompareLanguage] = useState("");
@@ -1098,7 +1095,7 @@ export function DictationEngineCatalog({
     if (model.id === HEBREW_RECORDING_MODEL_ID) return gt`Recommended for Hebrew`;
     if (model.id === multilingualModel?.id) return gt`Recommended for mixed languages`;
     if (model.id === recommendedModel?.id && effectiveLanguage !== "he")
-      return gt`Recommended for ${{ language: languageLabel(effectiveLanguage, locale) }}`;
+      return recommendationFor(effectiveLanguage);
     return undefined;
   };
   const renderModel = (model: EnvironmentSpeechModel) => (
@@ -1136,12 +1133,7 @@ export function DictationEngineCatalog({
           model.id,
         )
       }
-      onSelect={() =>
-        void updateClientSettings({
-          voiceCatalogModelId: model.id,
-          voiceDictationEngine: "local",
-        })
-      }
+      onSelect={() => void chooseDictationEngine("local", { voiceCatalogModelId: model.id })}
       onCancel={() =>
         void run(gt`Could not cancel the download`, () =>
           runEnvironmentSpeech(cancelEnvironmentSpeechModelDownload(prepared, model.id)),
@@ -1228,6 +1220,7 @@ function SpeechModelBrowser(props: {
     models,
     {
       search,
+      locale,
       languages: selectedLanguages,
       downloadedOnly,
       sort,
@@ -1269,7 +1262,7 @@ function SpeechModelBrowser(props: {
         sortLabels={sortLabels}
         sortMenuLabel={(value) =>
           value === "accuracy"
-            ? gt`Most accurate in ${{ language: languageLabel(accuracyLanguage, locale) }}`
+            ? gt`Most accurate in ${{ language: speechLanguageLabel(accuracyLanguage, locale) }}`
             : sortLabels[value]
         }
         onSort={setSort}
@@ -1347,6 +1340,7 @@ function SpeechModelBrowser(props: {
               size="compact"
               aria-label={gt`Path to a model file or folder already on this environment`}
               placeholder={gt`Already downloaded elsewhere? Paste the model file or folder path`}
+              dir="ltr"
               value={existingPath}
               onChange={(e) => setExistingPath(e.target.value)}
             />
@@ -1412,7 +1406,7 @@ function TranscriptionTest(props: {
               onCancel={() => speech.cancel()}
               onSkipPostProcessing={() => speech.skipPostProcessing()}
             />
-            {speech.available ? (
+            {speech.available && !speech.destinationDisconnected ? (
               speech.state.phase === "idle" ? (
                 <Button
                   size="sm"
@@ -1420,6 +1414,9 @@ function TranscriptionTest(props: {
                   onPointerEnter={speech.prewarm}
                   onFocus={speech.prewarm}
                   onClick={() => {
+                    // Dictation appends to the draft and reads it before the next render.
+                    draftRef.current = "";
+                    setTranscript(null);
                     setShowTranscript(true);
                     void speech.start();
                   }}
@@ -1500,6 +1497,7 @@ function TranscriptionTest(props: {
 
 export function VoiceSettingsPanel() {
   const searchTargetId = useSettingsSearchTargetId();
+  const subsection = useSettingsSubsection();
   const setting = useSearchableSetting();
   const gt = useGT();
   const cleanupEnabled = useCleanupGrant() !== null;
@@ -1575,12 +1573,14 @@ export function VoiceSettingsPanel() {
 
   const model = prepared && modelStatus?.supported ? modelStatus : null;
   const advancedTargetIds = [
+    "speech-translate-to-english",
     "speech-silence-filtering",
     "remove-filler-words",
     "speech-streaming",
     "speech-hardware",
     "speech-models",
     "transcription-test",
+    "speech-cleanup-instructions",
     "speech-post-processing-model",
     "speech-correction-word",
   ];
@@ -1592,6 +1592,10 @@ export function VoiceSettingsPanel() {
           model || destination.cloudProvider || destination.device
             ? undefined
             : "voice-transcription-destination",
+        "speech-translate-to-english":
+          prepared && (catalog.loading || model?.supportsTranslation)
+            ? undefined
+            : "voice-transcription-destination",
         "speech-models": prepared ? undefined : "voice-transcription-destination",
         "speech-hardware": prepared && model ? undefined : "voice-transcription-destination",
         "speech-streaming": prepared && model ? undefined : "voice-transcription-destination",
@@ -1600,6 +1604,7 @@ export function VoiceSettingsPanel() {
           : !model || model.state === "missing-model"
             ? "speech-models"
             : undefined,
+        "speech-cleanup-instructions": cleanupEnabled ? undefined : "speech-post-processing",
         "speech-post-processing-model":
           cleanupEnabled && settingsScope ? undefined : "speech-post-processing",
         "speech-correction-word": cleanupEnabled ? undefined : "speech-post-processing",
@@ -1608,7 +1613,7 @@ export function VoiceSettingsPanel() {
       {/* SCIENT-FORK: both voice pages render Raw audio through DictationInputSettings. */}
       <DictationInputSettings />
 
-      <SettingsSection id="voice-transcription" title={gt`Transcription`}>
+      <SettingsSection {...subsection("voice-transcription")}>
         <SettingsRow
           {...setting("voice-transcription-destination")}
           devicePreference
@@ -1788,6 +1793,7 @@ export function VoiceSettingsPanel() {
         {destination.cloudProvider === "openrouter" && destination.environmentId && (
           <SettingsRow
             title={gt({ context: "speech-to-text model setting" })`Model`}
+            devicePreference
             description={gt`The OpenRouter model that transcribes your dictation.`}
             control={
               <div className="w-64 max-w-full">
@@ -1816,6 +1822,7 @@ export function VoiceSettingsPanel() {
         {(model || destination.cloudProvider || destination.device) && (
           <SettingsRow
             {...setting("speech-language")}
+            devicePreference
             title={gt`Language`}
             description={
               destination.device
@@ -1849,6 +1856,7 @@ export function VoiceSettingsPanel() {
         <SettingsRow
           {...setting("speech-post-processing")}
           title={gt`Clean up transcripts`}
+          devicePreference
           description={gt`Off by default. Sends the transcript and nearby draft text, never audio, to the cleanup model.`}
           control={
             <Switch
@@ -1862,7 +1870,9 @@ export function VoiceSettingsPanel() {
           <AdvancedGroup title={gt`Recognition`}>
             {model?.supportsTranslation ? (
               <SettingsRow
+                {...setting("speech-translate-to-english")}
                 title={gt`Translate to English`}
+                devicePreference
                 description={gt`Speak any language and get English text.`}
                 control={
                   <Switch
@@ -1878,6 +1888,7 @@ export function VoiceSettingsPanel() {
             <SettingsRow
               {...setting("speech-silence-filtering")}
               title={gt`Silence filtering`}
+              devicePreference
               description={
                 destination.device
                   ? gt`Apple Speech handles silence itself.`
@@ -1899,6 +1910,7 @@ export function VoiceSettingsPanel() {
             <SettingsRow
               {...setting("remove-filler-words")}
               title={gt`Remove filler words`}
+              devicePreference
               description={
                 destination.device
                   ? gt`Not available with Apple Speech.`
@@ -1934,7 +1946,10 @@ export function VoiceSettingsPanel() {
           {cleanupEnabled ? (
             <AdvancedGroup title={gt`Cleanup`}>
               <SettingsRow
+                // The model list above can push Cleanup off screen after the initial scroll.
+                id={catalog.loading ? undefined : setting("speech-cleanup-instructions").id}
                 title={gt`Instructions`}
+                devicePreference
                 description={
                   settings.speechPostProcessingPrompt.mode === "custom"
                     ? gt`Your own instructions for cleanup.`
@@ -1977,36 +1992,37 @@ export function VoiceSettingsPanel() {
               >
                 {settings.speechPostProcessingPrompt.mode === "custom" ? (
                   <div className="mt-3 pb-2">
-                    <Textarea
-                      aria-label={gt`Custom cleanup instructions`}
-                      dir="auto"
-                      maxLength={10_000}
-                      value={settings.speechPostProcessingPrompt.customInstructions}
-                      onChange={(event) =>
-                        void updateClientSettings({
-                          speechPostProcessingPrompt: {
-                            mode: "custom",
-                            customInstructions: event.target.value,
-                          },
-                        })
-                      }
-                    />
+                    <DeviceEditorLock>
+                      <Textarea
+                        aria-label={gt`Custom cleanup instructions`}
+                        maxLength={10_000}
+                        value={settings.speechPostProcessingPrompt.customInstructions}
+                        onChange={(event) =>
+                          void updateClientSettings({
+                            speechPostProcessingPrompt: {
+                              mode: "custom",
+                              customInstructions: event.target.value,
+                            },
+                          })
+                        }
+                      />
+                    </DeviceEditorLock>
                   </div>
                 ) : null}
               </SettingsRow>
               {settingsScope !== null ? <CleanupModelRow /> : null}
               <SettingsRow
-                {...setting("speech-correction-word")}
+                id={catalog.loading ? undefined : setting("speech-correction-word").id}
                 title={gt`Correction cue`}
+                devicePreference
                 description={gt`The phrase you say to fix a mistake, like “scratch that”.`}
                 control={
                   <Input
                     key={settings.speechCorrectionWord}
                     defaultValue={settings.speechCorrectionWord}
                     maxLength={50}
-                    placeholder="sorry"
+                    placeholder={gt({ context: "example voice correction cue" })`sorry`}
                     aria-label={gt`Correction cue`}
-                    dir="auto"
                     className="@min-[32rem]/settings-row:w-40"
                     onBlur={(event) => {
                       const next = event.target.value.trim();

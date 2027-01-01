@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- reason not recorded before the move to Oxlint
 /**
  * Use physical ancestor identity so symlink/case/detour spellings find the same folder. Place
  * nonexistent files by their nearest existing ancestor.
@@ -7,7 +7,7 @@ import { platformFileIdentity } from "../workspace/PlatformFileIdentity.ts";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
-import type { EditorFlushFileLocation } from "@t3tools/contracts";
+import type { EditorFlushFileLocation } from "@t3tools/contracts/scient/editorFlush";
 
 export interface FolderIdentity {
   /** `dev:ino` of the folder. */

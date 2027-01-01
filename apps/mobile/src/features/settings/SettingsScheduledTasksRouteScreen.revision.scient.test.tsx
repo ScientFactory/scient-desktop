@@ -2,15 +2,14 @@ import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import {
   EnvironmentId,
   ProjectId,
-  ProviderInstanceId,
-  SCHEDULED_TASK_CHANGED_ELSEWHERE,
-  type ScheduledTask,
-  ScheduledTaskError,
   ScheduledTaskId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { SCHEDULED_TASK_CHANGED_ELSEWHERE } from "@t3tools/contracts/scient/scheduledTaskRevision";
+import { type ScheduledTask, ScheduledTaskError } from "@t3tools/contracts/scheduledTask";
 import * as Cause from "effect/Cause";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -141,7 +140,7 @@ vi.mock("../../state/queries", () => ({
 
 import { appAtomRegistry } from "../../state/atom-registry";
 import { editDraft } from "./scheduledTaskDraft";
-import { rebaseScheduledTaskDraftOnto } from "./scientScheduledTaskEdits";
+import { rebaseMobileScheduledTaskDraft } from "@t3tools/client-runtime/scheduled-task-draft-rebase";
 import {
   scheduledTaskEditorSessionAtom,
   startScheduledTaskEditor,
@@ -197,7 +196,7 @@ beforeEach(() => {
   root = createRoot(container);
   mocks.alert.mockReset();
   mocks.upsert.mockReset();
-  mocks.upsert.mockResolvedValue({ _tag: "Success" });
+  mocks.upsert.mockResolvedValue({ _tag: "Success", value: { task: paused } });
   appAtomRegistry.set(liveTasks, [opened]);
   startScheduledTaskEditor({
     environmentId: EnvironmentId.make("environment"),
@@ -223,9 +222,11 @@ describe("scheduled task edits of a task changed elsewhere", () => {
   it("keeps a thread bound by the first run while the checkout path was edited", () => {
     const initial = editDraft(opened);
     const latest = editDraft({ ...opened, title: "Updated", threadId: ThreadId.make("first-run") });
-    const merged = rebaseScheduledTaskDraftOnto(
-      initial,
-      { ...initial, workspace: "existing_worktree", checkoutPath: "/my checkout" },
+    const { draft: merged } = rebaseMobileScheduledTaskDraft(
+      {
+        base: initial,
+        draft: { ...initial, workspace: "existing_worktree", checkoutPath: "/my checkout" },
+      },
       latest,
     );
     expect(merged.threadId).toBe(latest.threadId);
@@ -260,6 +261,21 @@ describe("scheduled task edits of a task changed elsewhere", () => {
         schedule: { type: "interval", everyMs: 15 * 60_000 },
         expectedRevision: paused.revision,
       }),
+    });
+  });
+
+  it("uses its own save as the reviewed revision when another screen covers the editor", async () => {
+    act(() => button("Toggle enabled").click());
+    await act(async () => button("Save changes").click());
+    act(() => appAtomRegistry.set(liveTasks, [paused]));
+    act(() => button("Interval").click());
+    await act(async () => button("Save changes").click());
+
+    expect(mocks.alert).not.toHaveBeenCalled();
+    expect(mocks.upsert).toHaveBeenCalledTimes(2);
+    expect(mocks.upsert).toHaveBeenLastCalledWith({
+      environmentId: "environment",
+      input: expect.objectContaining({ id: opened.id, expectedRevision: paused.revision }),
     });
   });
 

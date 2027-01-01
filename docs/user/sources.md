@@ -170,9 +170,30 @@ same paper under each list that uses it. Select a group heading to collapse it.
 **My Library** still shows the whole collection on this computer.
 
 You can open another project’s Library in the same environment and file papers
-there. The conversation stays in its original project. A chat agent can select
-sublibraries in its own project. To have it edit another project’s lists, open
-a conversation in that project.
+there. The conversation stays in its original project.
+
+### Projects inside a project
+
+When a project’s folder is inside another project’s, the outer project’s Library
+lists it under its sublibraries and includes its papers. For example, a Research
+project shows the papers of the MD thesis project in `research/thesis`. Select
+the inner project to open its own Library. Each project keeps its own citation
+keys, notes, reviews and bibliography, and the inner project shows only its own
+papers. **Include sublibraries** and **Group by library** apply to these projects
+too. A project whose papers are still in its own folder is named in a message
+and left out until they move to My Library.
+
+### What agents can reach
+
+From any project, or a folder that is not set up as one, an agent can read all
+of **My Library**: it sees how many
+papers this project has and how many the whole Library has, and searches every
+PDF. It can also read and change another project’s Library when it names that
+project, with the same access it has here. For example, ask it to add three
+papers to your MD thesis from a conversation in Research. Its result names the
+project it changed. Files it exports go in that project’s folder. To undo a
+paper it added, open that project’s Library and choose **Remove from this
+project**, or ask the agent to take it out.
 
 Drag papers onto a library or choose **Add to libraries…** in a paper’s menu.
 You can select several destinations. The PDF and personal note stay shared.
@@ -637,7 +658,10 @@ each new PDF. A source you edit here while it is being refreshed is listed as
 changed during the refresh: refresh again. An agent's refresh reads the whole
 Library or project in one go, whatever its size. If Zotero cannot be read (for example it is
 not open), the dialog says what to do; **Check again** then refreshes without
-leaving it. A refresh does not file sources again: a reference you moved
+leaving it. If Zotero's copy looks older than what Scient last read, for example
+because Zotero has not synced what you sent yet, the dialog says so and keeps
+what is here: sync Zotero, then refresh. If it is the right copy after all,
+choose **Use Zotero's copy**. A refresh does not file sources again: a reference you moved
 between collections in Zotero stays in its collections here.
 
 Scient checks the Zotero account or group identity, not only an item's key.
@@ -656,7 +680,10 @@ Zotero. Every detail goes to the field Zotero has for it in that kind of item
 (a legal case's name, court and reporter; a book's edition and place; a
 program's version); a detail that kind of item has no field for goes to
 Zotero's **Extra**, where Zotero reads it. If the item was changed in Zotero after Scient last read it, nothing is
-overwritten: refresh from Zotero first, then send again. A change someone makes
+overwritten: refresh from Zotero first, then send again. A source brought from
+Zotero by an earlier version of Scient needs one refresh before its first send.
+If a refresh listed a detail changed on both sides, choose which to keep first.
+A change someone makes
 in Zotero while you send is kept the same way, for the next refresh to bring,
 and so is a note changed in Zotero, since a send never changes notes there.
 For a source linked to two Zotero libraries, a note on the item you send to that
@@ -1263,8 +1290,9 @@ merged paper itself is deleted for good.
 Every change to a source is kept as a version. Choose **History** from the
 source actions to see who changed what and when, and **Restore** an earlier
 version; restoring saves it as the newest version, so nothing is lost. Restoring
-brings back the paper's details only: **My note** and the paper's PDFs stay as
-they are now, so a version that changed only those offers no **Restore**. Typing in **My note** saves as you go, and one stretch of typing
+brings back the paper's details only: **My note**, the paper's PDFs and its Zotero
+link stay as they are now, so a version that changed only those offers no
+**Restore**. Typing in **My note** saves as you go, and one stretch of typing
 (up to ten minutes) is one version. Scient keeps the first version and the
 latest 49 of each source.
 
@@ -1394,7 +1422,8 @@ name, for example "add a methods paragraph from this comparison to
 ## Save from the Browser
 
 In the Browser, choose **Save to Library** from the tab's menu. Select a
-passage first to keep it in the source's note.
+passage first to keep it in the source's note. Saving a page sets up the
+thread's folder as a Scient project first if it is not one yet.
 
 - On an article page, Scient reads the DOI, PMID, arXiv ID or ISBN the page
   states, checks it at its registry and saves the work with the registry's
@@ -1850,7 +1879,8 @@ whole Library, and check quotes against it before they give them to you: `scient
 `scient_sources_quote_check` says whether a quote is exactly in a paper (or the
 same once spacing, ligatures and line-break hyphens are evened out), on which
 page, and what the paper says instead when it is not there. An agent can also
-save a web page with `scient_sources_save_page`, keeping a passage as you would.
+save a web page with `scient_sources_save_page`, keeping a passage as you would,
+and save a paper from its link alone, as a [link's card](link-previews.md) does.
 
 The conversation's [permission mode](permission-modes.md) and provider approval
 flow still apply to writes. Library tools read and change the current

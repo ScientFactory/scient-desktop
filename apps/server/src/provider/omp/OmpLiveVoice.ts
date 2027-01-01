@@ -3,7 +3,7 @@
  * call. With `hostDelegation`, each spoken request comes back as a `live_delegation` frame for
  * Desktop to send as the user's message; an older agent starts those turns itself.
  */
-import type { LiveVoiceCallEvent, LiveVoicePhase } from "@t3tools/contracts";
+import type { LiveVoiceCallEvent, LiveVoicePhase } from "@t3tools/contracts/scient/liveVoice";
 import type { OmpRpcClient } from "effect-omp-rpc/client";
 import {
   ScientLiveVoiceFailure,

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import type { EnvironmentConnectReachability } from "@t3tools/contracts";
+import type { EnvironmentConnectReachability } from "@t3tools/contracts/environmentHttp";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 

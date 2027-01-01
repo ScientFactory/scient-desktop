@@ -28,6 +28,11 @@ export type ScientImageContextMenuHandler = (
   position: { readonly x: number; readonly y: number },
 ) => Promise<string | null>;
 
+/** Where to open the menu: a pointer position, or null for below the image (keyboard). */
+export type ScientImageContextMenuRequest = { readonly x: number; readonly y: number } | null;
+
+export type ScientImageContextMenuOpener = (request: ScientImageContextMenuRequest) => void;
+
 export interface ScientImageControlsHandle {
   readonly expand: () => void;
 }
@@ -47,6 +52,11 @@ export interface ScientImageControlsProps {
   readonly actions: readonly ScientImageAction[];
   readonly onRetry?: (() => void | Promise<void>) | undefined;
   readonly showContextMenu?: ScientImageContextMenuHandler | undefined;
+  /**
+   * For a host that routes the image's right-clicks itself: receives how to open the menu while
+   * the controls are mounted, and returns a function the controls call to take it back.
+   */
+  readonly registerContextMenu?: ((opener: ScientImageContextMenuOpener) => () => void) | undefined;
   readonly onBackgroundChange?: ((background: ScientImageBackground) => void) | undefined;
   readonly revisionKey?: string | undefined;
   readonly onLoadError?: (() => void) | undefined;
@@ -218,14 +228,11 @@ function ScientImageControlsForSource({ ref, ...props }: ScientImageControlsProp
   useEffect(() => {
     const anchor = props.anchor;
     const show = props.showContextMenu;
+    const register = props.registerContextMenu;
     if (!anchor || !show) return;
-    const open = (event: MouseEvent | KeyboardEvent) => {
-      if (event.defaultPrevented || ownsNativeEditing(event.target) || contextMenuOpen.current)
-        return;
-      event.preventDefault();
-      event.stopPropagation();
+    const openAt: ScientImageContextMenuOpener = (request) => {
+      if (contextMenuOpen.current) return;
       const rect = anchor.getBoundingClientRect();
-      const pointer = event instanceof MouseEvent && (event.clientX !== 0 || event.clientY !== 0);
       contextMenuOpen.current = true;
       void show(
         actions.map(({ id, label, disabled }) => ({
@@ -233,10 +240,7 @@ function ScientImageControlsForSource({ ref, ...props }: ScientImageControlsProp
           label,
           ...(disabled || actionRunning.current ? { disabled: true } : {}),
         })),
-        {
-          x: pointer ? event.clientX : rect.left,
-          y: pointer ? event.clientY : rect.bottom,
-        },
+        request ?? { x: rect.left, y: rect.bottom },
       )
         .then(
           (id) => {
@@ -255,16 +259,26 @@ function ScientImageControlsForSource({ ref, ...props }: ScientImageControlsProp
           contextMenuOpen.current = false;
         });
     };
+    const open = (event: MouseEvent | KeyboardEvent) => {
+      if (event.defaultPrevented || ownsNativeEditing(event.target) || contextMenuOpen.current)
+        return;
+      event.preventDefault();
+      event.stopPropagation();
+      const pointer = event instanceof MouseEvent && (event.clientX !== 0 || event.clientY !== 0);
+      openAt(pointer ? { x: event.clientX, y: event.clientY } : null);
+    };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) open(event);
     };
     anchor.addEventListener("contextmenu", open);
     anchor.addEventListener("keydown", onKeyDown);
+    const unregister = register?.(openAt);
     return () => {
       anchor.removeEventListener("contextmenu", open);
       anchor.removeEventListener("keydown", onKeyDown);
+      unregister?.();
     };
-  }, [actions, messages, props.anchor, props.showContextMenu, run]);
+  }, [actions, messages, props.anchor, props.registerContextMenu, props.showContextMenu, run]);
 
   const menu = <ScientImageActionMenu actions={actions} busy={activeAction !== null} run={run} />;
 

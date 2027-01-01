@@ -1,4 +1,6 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off - Recognize Windows catalog paths on any host.
+// SCIENT-FORK: coarse local dictation execution measurements.
+import * as AnalyticsService from "../telemetry/AnalyticsService.ts";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Recognize Windows catalog paths on any host.
 import * as NodePath from "node:path";
 import { WindowPriority } from "./WindowPriority.ts";
 import { legacyUploadVocabulary } from "./legacyUploadVocabulary.ts";
@@ -12,7 +14,8 @@ import {
   type SpeechAudioEncoding,
   type SpeechModelUnloadTimeout,
   type SpeechTranscriptionOptions,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/speech";
+import { makeVoiceDecoder } from "@t3tools/shared/m4a";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { speechPcm16ToFloat32 } from "@t3tools/shared/speech";
 import * as Cause from "effect/Cause";
@@ -24,6 +27,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
@@ -117,6 +121,15 @@ export class SpeechModelNotFoundError extends Schema.TaggedError<SpeechModelNotF
   { modelId: Schema.String },
 ) {}
 
+export class SpeechModelUnmatchedError extends Schema.TaggedError<SpeechModelUnmatchedError>()(
+  "SpeechModelUnmatchedError",
+  { source: Schema.String },
+) {
+  override get message(): string {
+    return "No file at that path matches a speech model that is not installed yet.";
+  }
+}
+
 export class SpeechDownloadCancelledError extends Schema.TaggedError<SpeechDownloadCancelledError>()(
   "SpeechDownloadCancelledError",
   { modelId: Schema.String },
@@ -133,6 +146,7 @@ export type SpeechError =
   | SpeechInvalidAudioError
   | SpeechUnsupportedPlatformError
   | SpeechModelNotFoundError
+  | SpeechModelUnmatchedError
   | SpeechDownloadCancelledError
   | SpeechBusyError;
 
@@ -143,6 +157,7 @@ const isSpeechError = Schema.is(
     SpeechUnsupportedPlatformError,
     SpeechBusyError,
     SpeechModelNotFoundError,
+    SpeechModelUnmatchedError,
     SpeechDownloadCancelledError,
     SpeechOperationError,
   ]),
@@ -161,6 +176,8 @@ export type SpeechStream = {
 export type SpeechStreamWire = {
   readonly audioEncoding: SpeechAudioEncoding;
   readonly partialText: boolean;
+  // SCIENT-FORK: the installed model dictation chose; without it the selected one streams.
+  readonly modelId?: string;
 };
 const DEFAULT_STREAM_WIRE: SpeechStreamWire = { audioEncoding: "float32", partialText: true };
 
@@ -206,9 +223,9 @@ export class SpeechService extends Context.Service<
     readonly prepareModel: Effect.Effect<void, SpeechError>;
     readonly unloadModel: () => Effect.Effect<void, SpeechError>;
     readonly transcribe: (
-      pcmBytes: Uint8Array,
+      audioBytes: Uint8Array,
       options: SpeechTranscriptionOptions,
-      encoding?: SpeechAudioEncoding,
+      encoding?: SpeechAudioEncoding | "m4a",
     ) => Effect.Effect<string, SpeechError>;
     readonly startStream: (
       options: SpeechTranscriptionOptions,
@@ -240,12 +257,15 @@ const UNLOAD_MILLISECONDS: Record<Exclude<SpeechModelUnloadTimeout, "never">, nu
 };
 
 const make = Effect.gen(function* () {
+  // SCIENT-FORK: sampled only for explicit local dictation jobs.
+  const analytics = yield* Effect.serviceOption(AnalyticsService.AnalyticsService);
   const platform = yield* HostProcess.Platform;
   const architecture = yield* HostProcess.Architecture;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const store = yield* SpeechModelStore.SpeechModelStore;
   const cleanupTagger = yield* SpeechCleanupTagger.SpeechCleanupTagger;
   const nativeRuntime = yield* NativeSpeechRuntime;
+  const decodeVoice = yield* makeVoiceDecoder;
   const scope = yield* Effect.scope;
   const clock = yield* Clock.Clock;
   const now = () => clock.currentTimeMillisUnsafe();
@@ -297,7 +317,7 @@ const make = Effect.gen(function* () {
     );
   // SCIENT-FORK:END
   let closing = false;
-  // @effect-diagnostics-next-line abortControllerInEffect:off - Cached native workers must also stop on service shutdown.
+  // oxlint-disable-next-line effecttsgo/abort-controller-in-effect -- Cached native workers must also stop on service shutdown.
   let lifetime = new AbortController();
   let unloadTimeout: SpeechModelUnloadTimeout = "min_15";
 
@@ -627,6 +647,7 @@ const make = Effect.gen(function* () {
       supportsBufferedStreaming: true,
       supportsModelLinking: true,
       supportsStreamPcm16: true,
+      supportsStreamModel: true, // SCIENT-FORK
       supportsConcurrentPreparation: true,
       supportsTranslation: definition.supportsTranslation,
       languages: definition.languages,
@@ -737,7 +758,7 @@ const make = Effect.gen(function* () {
     const vadPath = yield* store.installedPath(SILERO_VAD);
     // The load and its deadline run in the service scope: a client that leaves must not abort a
     // load a recording may be waiting on, and a stalled load must still end.
-    // @effect-diagnostics-next-line abortControllerInEffect:off - The load outlives the request fiber by design.
+    // oxlint-disable-next-line effecttsgo/abort-controller-in-effect -- The load outlives the request fiber by design.
     const stall = new AbortController();
     const load = yield* attempt("model preparation", () =>
       loadModel(
@@ -784,17 +805,39 @@ const make = Effect.gen(function* () {
     return yield* acquireSilenceModel("recording");
   });
 
+  // SCIENT-FORK:START — aggregate stages only. Never persist a model identifier.
+  type Stages = {
+    queueMs?: number;
+    loadMs?: number;
+    inferenceMs?: number;
+    backend?: string;
+    modelSize?: string;
+    fallback?: boolean;
+    cold?: boolean;
+  };
+  // SCIENT-FORK:END
   const transcribeHeld = Effect.fn("SpeechService.transcribeHeld")(function* (
-    pcmBytes: Uint8Array,
+    audioBytes: Uint8Array,
     options: SpeechTranscriptionOptions,
     modelId?: string,
-    encoding: SpeechAudioEncoding = "float32",
+    encoding: SpeechAudioEncoding | "m4a" = "float32",
+    stages?: Stages,
   ) {
     const settings = yield* readSettings("transcription");
     return yield* Effect.gen(function* () {
       yield* requireSupported;
+      // Bound decoded PCM16 to the same duration as a 1 GiB Float32 upload.
+      const samples =
+        encoding === "m4a"
+          ? yield* decodeVoice(audioBytes, 512 * 1024 * 1024)
+          : Option.some(audioBytes);
+      if (Option.isNone(samples))
+        return yield* new SpeechInvalidAudioError({
+          byteLength: audioBytes.byteLength,
+          message: "Invalid M4A audio.",
+        });
       const pcm = yield* Effect.try({
-        try: () => decodeSpeechPcm(pcmBytes, encoding),
+        try: () => decodeSpeechPcm(samples.value, encoding === "m4a" ? "pcm16" : encoding),
         catch: (cause) => speechError("transcription", cause),
       });
       if (pcm.length === 0) return "";
@@ -808,6 +851,19 @@ const make = Effect.gen(function* () {
         const translateToEnglish =
           options.speechTranslateToEnglish && definition.supportsTranslation && language !== "en";
         const modelPath = yield* installedModelPath(definition);
+        // SCIENT-FORK:START
+        const priorModel = model;
+        const loadStart = now();
+        if (stages) {
+          stages.cold = loadedModelId !== definition.id || !model;
+          stages.modelSize =
+            definition.size < 256 * 1024 * 1024
+              ? "small"
+              : definition.size < 1024 ** 3
+                ? "medium"
+                : "large";
+        }
+        // SCIENT-FORK:END
         const loaded = yield* Effect.tryPromise({
           try: (signal) =>
             loadModel(
@@ -818,6 +874,12 @@ const make = Effect.gen(function* () {
             ),
           catch: (cause) => speechError("model preparation", cause),
         });
+        if (stages) {
+          stages.loadMs = Math.max(0, now() - loadStart);
+          stages.cold = loaded !== priorModel;
+          stages.fallback =
+            stages.cold && "loadedAfterCpuRetry" in loaded && loaded.loadedAfterCpuRetry === true;
+        }
         const vadPath = yield* silenceModelPath(loaded, options, false);
         const { hints: recognitionWords, spell } = modelId
           ? legacyDictationVocabulary(options)
@@ -828,6 +890,13 @@ const make = Effect.gen(function* () {
         const transcribeWith = (inference: LoadedModel) =>
           Effect.tryPromise({
             try: (signal) => {
+              if (stages)
+                stages.backend =
+                  !inference.backend || inference.backend === "unknown"
+                    ? "unknown"
+                    : inference.backend.toLowerCase() === "cpu"
+                      ? "cpu"
+                      : "accelerated";
               // Interruption kills the isolated process; the next request reloads the model.
               signal.addEventListener("abort", () => dropModel(inference), { once: true });
               const hint = nativeSpeechLanguage(inference.languages, language);
@@ -850,6 +919,7 @@ const make = Effect.gen(function* () {
               return speechError("inference", cause);
             },
           });
+        const inferenceStart = now();
         const result = yield* transcribeWith(loaded).pipe(
           Effect.catch((error) => {
             if (!canRetryOnCpu(settings.speechAcceleration, loaded)) return Effect.fail(error);
@@ -860,11 +930,13 @@ const make = Effect.gen(function* () {
             }).pipe(
               Effect.flatMap((cpu) => {
                 autoCpuModels.add(definition.id);
+                if (stages) stages.fallback = true;
                 return transcribeWith(cpu);
               }),
             );
           }),
         );
+        if (stages) stages.inferenceMs = Math.max(0, now() - inferenceStart);
         return yield* finalizeTranscript(
           spell(result.text),
           options,
@@ -899,8 +971,10 @@ const make = Effect.gen(function* () {
     pcm: Uint8Array,
     options: SpeechTranscriptionOptions,
     modelId?: string,
-    encoding: SpeechAudioEncoding = "float32",
+    encoding: SpeechAudioEncoding | "m4a" = "float32",
   ) {
+    const started = now();
+    const stages: Stages | undefined = modelId ? { fallback: false } : undefined;
     const usedModelId = modelId ?? selectedModel(yield* readSettings("transcription")).id;
     const outcome = yield* Effect.tryPromise({
       try: (signal) => {
@@ -914,9 +988,13 @@ const make = Effect.gen(function* () {
           activeOperation = gate.promise;
           admitted();
           try {
-            return await run(transcribeHeld(pcm, options, modelId, encoding).pipe(Effect.result), {
-              signal: request,
-            });
+            if (stages) stages.queueMs = Math.max(0, now() - started);
+            return await run(
+              transcribeHeld(pcm, options, modelId, encoding, stages).pipe(Effect.result),
+              {
+                signal: request,
+              },
+            );
           } finally {
             await retiring;
             if (activeOperation === gate.promise) activeOperation = undefined;
@@ -927,6 +1005,18 @@ const make = Effect.gen(function* () {
       },
       catch: (cause) => speechError("local dictation", cause),
     });
+    // SCIENT-FORK:START — actual backend, including automatic CPU recovery.
+    if (stages && Option.isSome(analytics)) {
+      yield* analytics.value
+        .record("work.observed", {
+          signal: "speech",
+          step: outcome._tag === "Failure" ? "failed" : "inference",
+          ...stages,
+          elapsedMs: Math.max(0, now() - started),
+        })
+        .pipe(Effect.ignoreCause);
+    }
+    // SCIENT-FORK:END
     if (outcome._tag === "Failure") return yield* outcome.failure;
     return outcome.success;
   });
@@ -941,14 +1031,15 @@ const make = Effect.gen(function* () {
     const operation = "streaming transcription";
     yield* requireSupported;
     const released = Promise.withResolvers<void>();
-    // @effect-diagnostics-next-line abortControllerInEffect:off - Stream cancellation must abort native work independently of the caller fiber.
+    // oxlint-disable-next-line effecttsgo/abort-controller-in-effect -- Stream cancellation must abort native work independently of the caller fiber.
     const controller = new AbortController();
     const signal = AbortSignal.any([controller.signal, lifetime.signal]);
     let finished = false;
     let closed = false;
     let started = false;
     let loaded: LoadedModel | undefined;
-    const usedModelId = selectedModel(yield* readSettings(operation)).id;
+    // SCIENT-FORK: dictation streams with the model it names.
+    const usedModelId = wire.modelId ?? selectedModel(yield* readSettings(operation)).id;
     yield* Effect.addFinalizer(() =>
       Effect.sync(() => {
         if (activeOperation !== released.promise) return;
@@ -997,14 +1088,19 @@ const make = Effect.gen(function* () {
       }),
     );
     const settings = yield* readSettings(operation);
-    const definition = selectedModel(settings);
+    // SCIENT-FORK:START — a named model is used as `dictateLocal` uses it.
+    const definition = wire.modelId ? getSpeechModel(wire.modelId) : selectedModel(settings);
+    if (!definition) return yield* new SpeechModelNotFoundError({ modelId: usedModelId });
+    // SCIENT-FORK:END
     if (downloading?.modelId === definition.id) return yield* new SpeechBusyError({ operation });
     const language = effectiveSpeechLanguage(definition, options.speechLanguage);
-    const { hints: recognitionWords, spell } = legacyUploadVocabulary(
-      options,
-      settings.transcriptionWords,
-      language,
-    );
+    // SCIENT-FORK:START
+    if (wire.modelId && options.speechLanguage !== "auto" && language !== options.speechLanguage)
+      return yield* new SpeechUnsupportedLanguageError({ language: options.speechLanguage });
+    const { hints: recognitionWords, spell } = wire.modelId
+      ? legacyDictationVocabulary(options)
+      : legacyUploadVocabulary(options, settings.transcriptionWords, language);
+    // SCIENT-FORK:END
     const [modelPath, installedVadPath] = yield* Effect.all(
       [installedModelPath(definition), store.installedPath(SILERO_VAD)],
       { concurrency: "unbounded" },
@@ -1033,6 +1129,7 @@ const make = Effect.gen(function* () {
       translateToEnglish =
         options.speechTranslateToEnglish &&
         !streamModel.supportsStreaming &&
+        definition.supportsTranslation &&
         streamModel.supportsTranslation &&
         language !== "en";
       const vocabulary =
@@ -1341,7 +1438,7 @@ const make = Effect.gen(function* () {
           .pipe(Effect.mapError((cause) => speechError("model linking", cause))),
       );
       const first = linked[0]?.id;
-      if (first === undefined) return yield* new SpeechModelNotFoundError({ modelId: source });
+      if (first === undefined) return yield* new SpeechModelUnmatchedError({ source });
       if (!(yield* store.isReady(selectedModel(settings))))
         yield* writeSettings("model linking", { speechModelId: first });
       return yield* modelsEffect;

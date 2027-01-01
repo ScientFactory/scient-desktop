@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- A used code's digest, as kept keys' digests are.
+// oxlint-disable effecttsgo/node-builtin-import -- A used code's digest, as kept keys' digests are.
 import * as NodeCrypto from "node:crypto";
 
 /** Backup codes as one saved value, one per line (saved with `lines`): a code may hold a space. */

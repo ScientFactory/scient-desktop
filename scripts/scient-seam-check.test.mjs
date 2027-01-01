@@ -147,6 +147,18 @@ describe("Scient seam snapshot verification", () => {
     );
   });
 
+  it("does not audit lint allowlists, which only name files by path", () => {
+    const f = fixture();
+    f.write(
+      "oxlint-plugin-t3code/scient-legacy-mock-soup-allowlist.json",
+      '["apps/web/src/scient/ScientFeature.test.ts"]\n',
+    );
+    f.write("unclassified.ts", "ScientFeature();\n");
+    expect(f.messages(f.inspect())).toEqual([
+      "Changed path is not classified in scient-onboarding-seams.json: unclassified.ts",
+    ]);
+  });
+
   it("keeps binary and mode-only changes associated with the correct paths", () => {
     const f = fixture();
     f.write("binary.dat", "\0ScientFeature\0");

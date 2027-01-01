@@ -1,6 +1,9 @@
 {
   "extends": "../tsconfig.base.json",
   "compilerOptions": {
+    // SCIENT-FORK:START — Scient typechecks evals; thread-search reads a file from apps/mobile, which has no "type": "module".
+    "verbatimModuleSyntax": false,
+    // SCIENT-FORK:END
     "types": ["node"],
     "lib": ["ESNext", "esnext.disposable"]
   },

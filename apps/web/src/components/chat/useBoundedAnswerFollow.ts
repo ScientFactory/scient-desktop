@@ -276,7 +276,8 @@ export function useBoundedAnswerFollow({
     // Until when a resize of the viewport may still move the scroll position on its own.
     let layoutSettleUntil = 0;
     let viewportSize = { width: viewport.clientWidth, height: viewport.clientHeight };
-    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const view = viewport.ownerDocument.defaultView ?? window;
+    const reducedMotion = view.matchMedia("(prefers-reduced-motion: reduce)").matches;
     const tick = () => {
       frame = null;
       const now = motionClock.now();
@@ -323,7 +324,7 @@ export function useBoundedAnswerFollow({
       if (!answerBox) {
         const attemptsLeft = mountAttempts;
         mountAttempts -= 1;
-        if (attemptsLeft > 0) frame = requestAnimationFrame(tick);
+        if (attemptsLeft > 0) frame = view.requestAnimationFrame(tick);
         return;
       }
       const answer = answerBox.element;
@@ -376,7 +377,7 @@ export function useBoundedAnswerFollow({
       if (!reducedMotion && delta > screen && now >= intent.current.readerInputUntil) {
         viewport.scrollTop += delta - screen;
         revealTop = Math.max(revealTop, viewport.scrollTop);
-        frame = requestAnimationFrame(tick);
+        frame = view.requestAnimationFrame(tick);
         return;
       }
       if (followResponse && !reducedMotion && now < intent.current.readerInputUntil) {
@@ -385,7 +386,8 @@ export function useBoundedAnswerFollow({
         // waits for its release instead of checking every frame.
         intent.current.motion = { velocity: 0, position: null };
         revealTop = Math.max(revealTop, viewport.scrollTop);
-        if (Number.isFinite(intent.current.readerInputUntil)) frame = requestAnimationFrame(tick);
+        if (Number.isFinite(intent.current.readerInputUntil))
+          frame = view.requestAnimationFrame(tick);
         return;
       }
       if (followResponse && !reducedMotion) {
@@ -411,7 +413,7 @@ export function useBoundedAnswerFollow({
         // Caught up with lines still appearing, it keeps its speed for their
         // next step rather than starting again from rest.
         const stalled = motion.position - viewport.scrollTop > 2;
-        if (delta - step > 0.5 && !stalled) frame = requestAnimationFrame(tick);
+        if (delta - step > 0.5 && !stalled) frame = view.requestAnimationFrame(tick);
         else {
           if (stalled || !revealing) {
             motion.velocity = 0;
@@ -420,7 +422,7 @@ export function useBoundedAnswerFollow({
           // Arrived with the response settled: the next frame finds nothing
           // left to reveal and ends the follow, rather than waiting for some
           // later change to wake it.
-          if (!stalled && answerSettled) frame = requestAnimationFrame(tick);
+          if (!stalled && answerSettled) frame = view.requestAnimationFrame(tick);
         }
         return;
       }
@@ -430,13 +432,13 @@ export function useBoundedAnswerFollow({
       const step = Math.max(0.5, Math.min(elapsed * pace.maxPxPerMs, eased));
       viewport.scrollTop += reducedMotion ? delta : Math.min(delta, step);
       revealTop = Math.max(revealTop, viewport.scrollTop);
-      if (Math.abs(viewport.scrollTop - before) > 0.1) frame = requestAnimationFrame(tick);
+      if (Math.abs(viewport.scrollTop - before) > 0.1) frame = view.requestAnimationFrame(tick);
     };
     const schedule = () => {
-      if (frame === null && !intent.current.stopped) frame = requestAnimationFrame(tick);
+      if (frame === null && !intent.current.stopped) frame = view.requestAnimationFrame(tick);
     };
     const cancel = () => {
-      if (frame !== null) cancelAnimationFrame(frame);
+      if (frame !== null) view.cancelAnimationFrame(frame);
       frame = null;
       finish();
     };
@@ -512,7 +514,7 @@ export function useBoundedAnswerFollow({
     const unsubscribeReveal = subscribeStreamingReveal(schedule);
     schedule();
     return () => {
-      if (frame !== null) cancelAnimationFrame(frame);
+      if (frame !== null) view.cancelAnimationFrame(frame);
       stopResize();
       stopAnswerResize?.();
       unsubscribeReveal();

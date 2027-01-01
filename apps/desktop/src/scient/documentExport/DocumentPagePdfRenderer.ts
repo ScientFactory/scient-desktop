@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The document page is served from the packaged client files.
+// oxlint-disable effecttsgo/node-builtin-import -- The document page is served from the packaged client files.
 import {
   SCIENT_DOCUMENT_CAPTURE_INPUT_FILE,
   SCIENT_DOCUMENT_PAGE_INPUT_PARAMETER,
@@ -10,8 +10,8 @@ import {
   ScientDocumentPageRenderRejection,
   type DesktopDocumentPageRenderInput,
   type DesktopDocumentPageRenderOutcome,
-  type DesktopPreviewPdfExportArtifact,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientDocumentExport";
+import type { DesktopPreviewPdfExportArtifact } from "@t3tools/contracts/ipc";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as Effect from "effect/Effect";

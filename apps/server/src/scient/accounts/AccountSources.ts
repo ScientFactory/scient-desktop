@@ -1,20 +1,30 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Native keyring and metadata-only OS commands are lazy adapters.
+// oxlint-disable effecttsgo/node-builtin-import -- Native keyring and metadata-only OS commands are lazy adapters.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeModule from "node:module";
 import * as NodeOS from "node:os";
 import {
   AccountsError,
-  BUILT_IN_BROWSER_PROFILES,
-  type BrowserProfileId,
   type AccountCustomModelKey,
+  type CodeSourceAvailability,
   type AccountId,
   type AccountKeyConsumer,
   type AccountDetails,
-  type CustomModelConnection,
   type AccountValueSource,
   type OnePasswordConnectInput,
-} from "@t3tools/contracts";
-import { Clock, Context, Duration, Effect, Layer, Option, Redacted, Semaphore } from "effect";
+} from "@t3tools/contracts/scient/accounts";
+import {
+  BUILT_IN_BROWSER_PROFILES,
+  type BrowserProfileId,
+} from "@t3tools/contracts/browserProfile";
+import type { CustomModelConnection } from "@t3tools/contracts/customModels";
+import * as Clock from "effect/Clock";
+import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Redacted from "effect/Redacted";
+import * as Semaphore from "effect/Semaphore";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { ServerConfig } from "../../config.ts";
 import { readCloudEngineConfigs } from "../../transcription/CloudEngines.ts";
@@ -34,7 +44,7 @@ import {
 
 import { makeCliPasswordStores } from "./CliPasswordStores.ts";
 import { makeSettledQueue } from "./settledQueue.ts";
-import { codeSourcesReadable, lastCodeSourcesCheck } from "./signIn/codeSourcesHelper.ts";
+import { checkMacCodeSources, lastCodeSourcesCheck } from "./signIn/codeSourcesHelper.ts";
 import { pwnedRange } from "./passwordHealth.ts";
 
 const requireKeyring = NodeModule.createRequire(import.meta.url);
@@ -87,6 +97,7 @@ export class AccountSources extends Context.Service<
     readonly codesHost?: Effect.Effect<{
       readonly computer: string;
       readonly readable: boolean;
+      readonly availability?: CodeSourceAvailability;
       readonly messages?: boolean;
       readonly mail?: boolean;
     }>;
@@ -136,7 +147,7 @@ export class AccountSources extends Context.Service<
     readonly candidates: (query: string | undefined) => Effect.Effect<
       {
         listed: boolean;
-        candidates: ReadonlyArray<import("@t3tools/contracts").KeychainCandidate>;
+        candidates: ReadonlyArray<import("@t3tools/contracts/scient/accounts").KeychainCandidate>;
       },
       AccountsError
     >;
@@ -173,7 +184,7 @@ export const layer = Layer.effect(
         const now = yield* Clock.currentTimeMillis;
         const known = lastCodeSourcesCheck();
         if (known && now - known.at < (known.readable ? 60_000 : 2_000)) return known;
-        yield* codeSourcesReadable();
+        yield* checkMacCodeSources();
         return lastCodeSourcesCheck()!;
       }),
     );
@@ -182,7 +193,8 @@ export const layer = Layer.effect(
       platform,
       ...(platform === "macos"
         ? {
-            codesHost: Effect.map(codesReadable, ({ readable, messages, mail }) => ({
+            codesHost: Effect.map(codesReadable, ({ readable, messages, mail, availability }) => ({
+              availability,
               computer: NodeOS.hostname().replace(/\.local$/u, ""),
               readable,
               messages,

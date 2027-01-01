@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Engine detection has to happen at
+// oxlint-disable effecttsgo/node-builtin-import -- Engine detection has to happen at
 // collection time, before any Effect runtime exists, so the suite can skip itself.
 /**
  * Opt in through installed latexmk/tectonic on PATH. A real compile is required to prove invocation
@@ -21,6 +21,7 @@ import { awaitLatexBuildTerminal as awaitTerminal } from "./latexBuildCompletion
 import {
   compilesNestedRootFromFragment,
   expectPublishedPdf,
+  followsInputsInAnotherProject,
   makeLatexRealWorkspace as makeWorkspace,
   popplerHas,
   rebuildsEditedSource,
@@ -116,6 +117,12 @@ describe.skipIf(!ENGINE_ON_PATH)("LatexBuildService against an installed engine"
   it.live(
     "discovers and compiles a root under paper/ from an opened included fragment",
     () => compilesNestedRootFromFragment(engine),
+    COMPILE_TIMEOUT_MS,
+  );
+
+  it.live(
+    "makes a PDF stale when an input in another project is saved, and only then",
+    () => followsInputsInAnotherProject(engine),
     COMPILE_TIMEOUT_MS,
   );
 });

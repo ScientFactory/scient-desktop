@@ -1,7 +1,8 @@
-// @effect-diagnostics nodeBuiltinImport:off -- keep the linked number out of project names and paths.
+// oxlint-disable effecttsgo/node-builtin-import -- keep the linked number out of project names and paths.
 import * as NodeCrypto from "node:crypto";
 import { initializeScientProject } from "@scientfactory/project-init";
-import { CommandId, ProjectId, ThreadId, WhatsAppError } from "@t3tools/contracts";
+import { CommandId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { WhatsAppError } from "@t3tools/contracts/scient/whatsapp";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -12,6 +13,7 @@ import { ServerConfig } from "../../config.ts";
 import { ProjectStoreV2 } from "../../orchestration-v2/ProjectStore.ts";
 import { ProjectService } from "../../project/ProjectService.ts";
 
+import { TalkState } from "./talkBridge.ts";
 import { guidance, previousTemplates } from "./talkGuidance.ts";
 
 const binding = Schema.fromJsonString(
@@ -25,6 +27,9 @@ const binding = Schema.fromJsonString(
 type Binding = typeof binding.Type;
 const decode = Schema.decodeUnknownEffect(binding);
 const encode = Schema.encodeEffect(binding);
+const stateFile = Schema.fromJsonString(TalkState);
+const decodeState = Schema.decodeUnknownEffect(stateFile);
+const encodeState = Schema.encodeEffect(stateFile);
 const unavailable = () =>
   new WhatsAppError({
     message:
@@ -62,9 +67,9 @@ export const makeTalkHome = Effect.gen(function* () {
   }, Effect.mapError(unavailable));
   // Upgrade once, only for a verified server-created binding. Retain custom copies
   // and offer the new guidance alongside them. Setup never adopts folders by name.
-  const upgrade = Effect.fn("WhatsApp.home.upgrade")(function* (account: string, id: ProjectId) {
+  const upgrade = Effect.fn("WhatsApp.home.upgrade")(function* (account: string) {
     const current = yield* lookup(account);
-    if (!current || current.projectId !== id || current.guidanceVersion) return;
+    if (!current || current.guidanceVersion) return;
     const root = current.workspaceRoot;
     if (
       path.dirname(root) !== path.resolve(config.baseDir, "projects") ||
@@ -161,6 +166,35 @@ export const makeTalkHome = Effect.gen(function* () {
     if (!current || current.projectId !== projectId) return yield* unavailable();
     return yield* save(account, { ...current, threadId });
   }, Effect.mapError(unavailable));
-  return { lookup, ensure, remember, upgrade };
+  // The owner turned Talk off for this number: linking it again leaves it off, and turning it on
+  // again brings back how it was.
+  const offMarker = (account: string) => file(account).replace(/\.json$/u, ".off");
+  const isOff = (account: string) =>
+    fs.exists(offMarker(account)).pipe(Effect.orElseSucceed(() => false));
+  const stateBefore = (account: string) =>
+    fs.readFileString(offMarker(account)).pipe(
+      Effect.flatMap(decodeState),
+      Effect.orElseSucceed((): TalkState | undefined => undefined),
+    );
+  const setOff = Effect.fn("WhatsApp.home.setOff")(function* (account: string, before?: TalkState) {
+    yield* fs.makeDirectory(directory, { recursive: true, mode: 0o700 });
+    const target = offMarker(account);
+    yield* fs.writeFileString(target + ".next", before ? yield* encodeState(before) : "", {
+      mode: 0o600,
+    });
+    yield* fs.rename(target + ".next", target);
+  }, Effect.mapError(unavailable));
+  const clearOff = (account: string) =>
+    fs.remove(offMarker(account), { force: true }).pipe(Effect.mapError(unavailable));
+  return {
+    lookup,
+    ensure,
+    remember,
+    upgrade,
+    isOff,
+    stateBefore,
+    setOff,
+    clearOff,
+  };
 });
 export type TalkHome = Effect.Success<typeof makeTalkHome>;

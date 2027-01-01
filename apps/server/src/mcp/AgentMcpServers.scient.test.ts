@@ -1,12 +1,13 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { ProviderDriverKind } from "@t3tools/contracts";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 
+import * as ServerSettings from "../serverSettings.ts";
 import * as AgentMcpServers from "./AgentMcpServers.ts";
 
 it.effect(
@@ -92,6 +93,11 @@ it.effect(
       );
     }).pipe(
       Effect.scoped,
-      Effect.provide(AgentMcpServers.layer.pipe(Layer.provideMerge(NodeServices.layer))),
+      Effect.provide(
+        AgentMcpServers.layer.pipe(
+          Layer.provideMerge(ServerSettings.ServerSettingsService.layerTest()),
+          Layer.provideMerge(NodeServices.layer),
+        ),
+      ),
     ),
 );

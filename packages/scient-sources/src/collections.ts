@@ -1,5 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Collections share the source store's filesystem boundary.
-// @effect-diagnostics globalDate:off -- Portable project files use interoperable ISO timestamps.
+// oxlint-disable effecttsgo/node-builtin-import -- Collections share the source store's filesystem boundary.
+// oxlint-disable effecttsgo/global-date -- Portable project files use interoperable ISO timestamps.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";

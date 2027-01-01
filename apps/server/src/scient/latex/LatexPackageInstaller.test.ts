@@ -15,7 +15,7 @@ import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import { ChildProcessSpawner } from "effect/process";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { processOutput, spawnFailure } from "./latexProcess.testkit.ts";
 import * as ProcessRunner from "../../processRunner.ts";
@@ -23,13 +23,11 @@ import * as LocalExecutionProcess from "../execution/LocalExecutionProcess.ts";
 import {
   LatexPackageInstaller,
   type LatexPackageInstallInput,
+  make,
+  texliveScriptInvocation,
   appendOutputTail,
   clearFailedPackageSearches,
-  make,
-  owningPackageFromSearch,
   renderOutputTail,
-  texliveScriptInvocation,
-  unknownPackagesFromInstall,
 } from "./LatexPackageInstaller.ts";
 
 const TEXLIVE_ROOT = "/state/latex/managed/tinytex-2026.08-abcd1234/TinyTeX";
@@ -285,29 +283,6 @@ describe("appendOutputTail", () => {
     expect(text.endsWith("tlmgr install: package already present: microtype\n")).toBe(true);
     expect(text).not.toContain("package repository");
     expect(Buffer.byteLength(text)).toBeLessThanOrEqual(512 * 1024 + noise.length);
-  });
-});
-
-describe("unknownPackagesFromInstall", () => {
-  it("names only the requested packages the repository does not have", () => {
-    const transcript = [
-      "tlmgr: package repository https://mirror.ctan.org/systems/texlive/tlnet",
-      "tlmgr install: package algorithm not present in repository.",
-      "[1/1, ??:??/??:??] install: mathtools [40k]",
-    ].join("\n");
-
-    expect(unknownPackagesFromInstall(transcript, ["mathtools", "algorithm"])).toEqual([
-      "algorithm",
-    ]);
-    expect(unknownPackagesFromInstall("", ["mathtools"])).toEqual([]);
-  });
-});
-
-describe("owningPackageFromSearch", () => {
-  it("answers the package that ships a file of that name, not the first listed", () => {
-    expect(owningPackageFromSearch(SEARCH_OUTPUT, "algorithm")).toBe("algorithms");
-    expect(owningPackageFromSearch(SEARCH_OUTPUT, "algpseudocode")).toBe("algorithms");
-    expect(owningPackageFromSearch(SEARCH_OUTPUT, "nothinghere")).toBeNull();
   });
 });
 

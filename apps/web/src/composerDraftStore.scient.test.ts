@@ -4,15 +4,20 @@ import {
   scopeProjectRef,
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, MessageId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import { DEFAULT_UNIFIED_SETTINGS, type UnifiedSettings } from "@t3tools/contracts/settings";
 import { createModelSelection } from "@t3tools/shared/model";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
   COMPOSER_DRAFT_STORAGE_KEY,
   COMPOSER_DRAFT_STORAGE_VERSION,
+  deriveEffectiveComposerModelState,
   DraftId,
   partializeComposerDraftStoreState,
+  markUnconfirmedDraft,
   queuedRunEditDraftId,
   useComposerDraftStore,
 } from "./composerDraftStore";
@@ -234,4 +239,132 @@ describe("workspace choices in saved drafts", () => {
     expect(hydrated.draftThreadsByThreadKey[inheritedId]).not.toHaveProperty("workspaceExplicit");
     expect(hydrated.draftThreadsByThreadKey[pickedId]).toMatchObject({ workspaceExplicit: true });
   });
+});
+
+describe("composer model under curated defaults", () => {
+  const astra = "openai-codex/gpt-6.2-astra";
+  const instanceId = ProviderInstanceId.make("scient");
+  const providers: ServerProvider[] = [
+    {
+      instanceId,
+      driver: ProviderDriverKind.make("scient"),
+      enabled: true,
+      installed: true,
+      version: null,
+      status: "ready",
+      auth: { status: "authenticated" },
+      checkedAt: "2026-12-19T00:00:00.000Z",
+      models: [
+        { slug: "openai-codex/gpt-6.1-sol", name: "Sol", isCustom: false, capabilities: {} },
+        { slug: astra, name: "Astra", isCustom: false, capabilities: {}, hiddenByDefault: true },
+      ],
+      slashCommands: [],
+      skills: [],
+    },
+  ];
+  const state = (settings: UnifiedSettings) =>
+    deriveEffectiveComposerModelState({
+      draft: null,
+      threadStarted: false,
+      providers,
+      selectedProvider: ProviderDriverKind.make("scient"),
+      selectedInstanceId: instanceId,
+      threadModelSelection: createModelSelection(instanceId, astra),
+      projectModelSelection: null,
+      settings,
+    }).selectedModel;
+
+  it("never selects a model from another Scient Agent instance", () => {
+    const team = ProviderInstanceId.make("scient_team");
+    const teamProvider: ServerProvider = {
+      ...providers[0]!,
+      instanceId: team,
+      models: [
+        {
+          slug: "openai-codex/gpt-6.3-astra",
+          name: "Astra 6.3",
+          isCustom: false,
+          capabilities: {},
+        },
+        { slug: astra, name: "Astra", isCustom: false, capabilities: {}, hiddenByDefault: true },
+      ],
+    };
+    const defaultProvider: ServerProvider = {
+      ...providers[0]!,
+      models: [
+        { slug: "openai-codex/gpt-6.1-sol", name: "Sol", isCustom: false, capabilities: {} },
+      ],
+    };
+    // The person hid the only model the team instance shows.
+    const settings: UnifiedSettings = {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      providerModelPreferences: {
+        [team]: { hiddenModels: ["openai-codex/gpt-6.3-astra"], modelOrder: [], shownModels: [] },
+      },
+    };
+    const selected = deriveEffectiveComposerModelState({
+      draft: null,
+      threadStarted: false,
+      providers: [defaultProvider, teamProvider],
+      selectedProvider: ProviderDriverKind.make("scient"),
+      selectedInstanceId: team,
+      threadModelSelection: createModelSelection(team, "openai-codex/gpt-6.3-astra"),
+      projectModelSelection: null,
+      settings,
+    }).selectedModel;
+    expect(selected).not.toBe("openai-codex/gpt-6.1-sol");
+    expect(selected).toBe("");
+  });
+
+  it("keeps an unstarted thread's saved model that only a curated default hides", () => {
+    expect(state(DEFAULT_UNIFIED_SETTINGS)).toBe(astra);
+    expect(
+      state({
+        ...DEFAULT_UNIFIED_SETTINGS,
+        providerModelPreferences: {
+          [instanceId]: { hiddenModels: [astra], modelOrder: [], shownModels: [] },
+        },
+      }),
+    ).toBe("openai-codex/gpt-6.1-sol");
+  });
+});
+
+it("keeps a restored draft identity through image sync, file upload and reload until an edit", async () => {
+  const ref = scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("restored-steer"));
+  const target = scopedThreadKey(ref);
+  const marker = { target, messageId: MessageId.make("qitem_example"), delivery: "steer" as const };
+  const store = useComposerDraftStore.getState();
+  store.setPrompt(ref, "Please compare");
+  const png = new File(["aaa"], "plot.png", { type: "image/png" });
+  const image = { id: "plot", name: png.name, mimeType: png.type, sizeBytes: png.size };
+  store.addImage(ref, { ...image, type: "image", file: png, previewUrl: "blob:plot" });
+  store.addFiles(
+    ref,
+    [
+      {
+        type: "file",
+        id: "file",
+        name: "notes.txt",
+        mimeType: "text/plain",
+        sizeBytes: 3,
+        file: new File(["abc"], "notes.txt"),
+      },
+    ],
+    { appendReference: false },
+  );
+  markUnconfirmedDraft(ref, marker);
+  await store.syncPersistedAttachments(ref, [{ ...image, dataUrl: "data:image/png;base64,YWFh" }]);
+  store.setFileUpload(ref, "file", TEST_ENVIRONMENT_ID, "saved");
+  expect(store.getComposerDraft(ref)?.unconfirmedSend).toEqual(marker);
+  const saved = partializeComposerDraftStoreState(useComposerDraftStore.getState());
+  const hydrated = useComposerDraftStore.persist.getOptions().merge!(
+    saved,
+    useComposerDraftStore.getInitialState(),
+  );
+  useComposerDraftStore.setState(hydrated);
+  expect(store.getComposerDraft(ref)?.unconfirmedSend).toEqual(marker);
+  store.setPrompt(ref, "Unrelated");
+  store.setPrompt(ref, "Please compare");
+  expect(store.getComposerDraft(ref)?.unconfirmedSend).toBeUndefined();
+  resetComposerDraftStore();
 });

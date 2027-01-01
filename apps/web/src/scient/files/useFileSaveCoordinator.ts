@@ -1,10 +1,10 @@
 import { useStableCallback } from "~/hooks/useStableCallback";
-import {
-  AuthFilesystemWriteScope,
-  type EnvironmentId,
-  type ProjectWriteFileResult,
-  type ProjectFilePublicationAttention,
-} from "@t3tools/contracts";
+import { AuthFilesystemWriteScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type {
+  ProjectWriteFileResult,
+  ProjectFilePublicationAttention,
+} from "@t3tools/contracts/project";
 import { createRef, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { projectFileOperationKey } from "@t3tools/client-runtime/state/projects";
@@ -28,6 +28,7 @@ import {
 } from "~/scient/markdownEditor/persistence/documentFailureReason";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import {
+  clearProjectFileQueryData,
   setProjectFileQueryData,
   getProjectFileQueryAtom,
 } from "~/components/files/projectFilesQueryState";
@@ -383,6 +384,9 @@ function createFileSaveSession({
             result.revision,
           );
         },
+        // Only an accepted choice, or a matching disk copy that settles without a click, can
+        // retire the optimistic text. The session does it, because the views may be closed by then.
+        onDiscarded: () => clearProjectFileQueryData(environmentId, cwd, relativePath),
         callbacks: {
           onRestoredSource: (contents) =>
             setProjectFileQueryData(environmentId, cwd, relativePath, contents),

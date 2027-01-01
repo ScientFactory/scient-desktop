@@ -1,13 +1,11 @@
-import {
-  EnvironmentId,
-  type OrchestrationV2ArchivedShellSnapshot,
-  type ScopedThreadRef,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { OrchestrationV2ArchivedShellSnapshot } from "@t3tools/contracts/orchestrationV2";
 import * as Arr from "effect/Array";
-import { pipe } from "effect/Function";
+import * as Function from "effect/Function";
 import * as Order from "effect/Order";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 
 import { threadKey } from "./entities.ts";
 import { hiddenThreadKeys, type TagFilteredEnvironment } from "./threadTagFilter.ts";
@@ -26,10 +24,32 @@ export interface ArchivedThreadSnapshotsState {
 const ARCHIVED_THREADS_ENVIRONMENT_KEY_SEPARATOR = "\u001f";
 const environmentIdOrder = Order.String as Order.Order<EnvironmentId>;
 
+// SCIENT-FORK:START — archive actions refresh scoped reads as well as the full archive.
+// Unarchiving isn't a shell removal. Keep the revision while scoped queries are idle too, so
+// returning to a cached panel revalidates it without refreshing every closed panel on a write.
+export const archivedRelationshipRevision = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make(0).pipe(Atom.keepAlive, Atom.withLabel(`archive-relationships:${environmentId}`)),
+);
+
+export function archivedRelationshipRefreshSignal(
+  environmentId: EnvironmentId,
+  removals: Atom.Atom<ReadonlyMap<ThreadId, number>>,
+) {
+  const revision = archivedRelationshipRevision(environmentId);
+  // A remount rebuilds this value, which must still equal the one the cached read was made under.
+  return Atom.make((get) => ({ removedAt: get(removals), revision: get(revision) })).pipe(
+    Atom.withEquality<{ removedAt: ReadonlyMap<ThreadId, number>; revision: number }>(
+      (previous, next) =>
+        previous.removedAt === next.removedAt && previous.revision === next.revision,
+    ),
+  );
+}
+// SCIENT-FORK:END
+
 export function makeArchivedThreadsEnvironmentKey(
   environmentIds: ReadonlyArray<EnvironmentId>,
 ): string {
-  return pipe(environmentIds, Arr.sort(environmentIdOrder), (sortedEnvironmentIds) =>
+  return Function.pipe(environmentIds, Arr.sort(environmentIdOrder), (sortedEnvironmentIds) =>
     sortedEnvironmentIds.join(ARCHIVED_THREADS_ENVIRONMENT_KEY_SEPARATOR),
   );
 }
@@ -38,7 +58,7 @@ function parseArchivedThreadsEnvironmentKey(key: string): ReadonlyArray<Environm
   if (key.length === 0) {
     return [];
   }
-  return pipe(
+  return Function.pipe(
     key.split(ARCHIVED_THREADS_ENVIRONMENT_KEY_SEPARATOR),
     Arr.map((environmentId) => EnvironmentId.make(environmentId)),
   );

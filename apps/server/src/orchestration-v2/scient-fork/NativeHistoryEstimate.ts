@@ -1,14 +1,10 @@
 /** SCIENT-OWNED: missing native telemetry must not materialize a transcript. */
-import {
-  ThreadId,
-  RunId,
-  ProviderThreadId,
-  TurnItemId,
-  type OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+import { ThreadId, RunId, ProviderThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
 import { attachmentTokenAllowance } from "@t3tools/provider-core/server/handoffBudget";
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
+import { handoffReferenceCasesSql } from "./ContextHistorySql.ts";
 import { historicalMessage } from "../ScientHistoricalContext.ts";
 import { decodeTurnItemRow } from "./projectionRowJson.ts";
 import { presentInheritedItem } from "./ForkHistory.ts";
@@ -22,15 +18,18 @@ export interface NativeHistoryEstimate {
   readonly attachmentTokens: number;
 }
 
-export const readNativeHistoryEstimates = Effect.fn("NativeHistoryEstimate.read")(function* (
+export const sumNativeHistoryEstimates = Effect.fn("NativeHistoryEstimate.sum")(function* (
   sql: SqlClient.SqlClient,
   threadId: ThreadId,
+  cost: (item: NativeHistoryEstimate) => number,
+  limit = Number.POSITIVE_INFINITY,
 ) {
   const shownBody = sql`COALESCE(frozen.item_json, item.payload_json)`;
   const strip = (body: typeof shownBody) => sql`CASE json_extract(${body}, '$.type')
     WHEN 'user_message' THEN json_set(json_remove(${body}, '$.context'), '$.text', '')
     WHEN 'assistant_message' THEN json_set(json_remove(${body}, '$.context'), '$.text', '')
     WHEN 'reasoning' THEN json_set(${body}, '$.text', '')
+    ${handoffReferenceCasesSql(sql, body, sql`${threadId}`)}
     WHEN 'command_execution' THEN json_set(${body}, '$.input', '', '$.output', '')
     WHEN 'error' THEN json_set(${body}, '$.failure.message', 'x')
     WHEN 'run_interrupt_result' THEN json_set(${body}, '$.message', '')
@@ -83,13 +82,14 @@ export const readNativeHistoryEstimates = Effect.fn("NativeHistoryEstimate.read"
         SELECT COUNT(*) FROM json_each(body, '$.attachments') WHERE json_extract(value, '$.type') <> 'image')
         ELSE 0 END AS other_count
     FROM shown WHERE json_extract(body, '$.type') IN ('user_message', 'assistant_message', 'reasoning',
-      'command_execution', 'error', 'run_interrupt_result', 'proposed_plan', 'file_change', 'dynamic_tool', 'user_input_request')
-      AND (json_extract(body, '$.type') NOT IN ('reasoning', 'dynamic_tool') OR inherited OR json_type(body, '$.runId') = 'null')
+      'command_execution', 'error', 'run_interrupt_result', 'proposed_plan', 'file_change', 'dynamic_tool', 'web_search', 'user_input_request')
+      AND (json_extract(body, '$.type') <> 'reasoning' OR inherited OR json_type(body, '$.runId') = 'null')
       AND (json_extract(body, '$.type') <> 'user_input_request' OR (
         json_extract(body, '$.status') = 'completed' AND json_type(body, '$.questionAnswer') = 'object'))
   `;
-  const estimates: NativeHistoryEstimate[] = [];
+  let sum = 0;
   for (const row of rows) {
+    if (sum >= limit) break;
     let textBytes = row.raw_bytes + 512;
     if (row.small_bytes <= 128_000) {
       const payload = yield* sql<{ readonly payload_json: string }>`
@@ -114,7 +114,7 @@ export const readNativeHistoryEstimates = Effect.fn("NativeHistoryEstimate.read"
       const message = historicalMessage(item);
       textBytes = message === null ? 0 : row.stripped_bytes + Buffer.byteLength(message.text);
     }
-    estimates.push({
+    sum += cost({
       id: TurnItemId.make(row.id),
       runId: row.run_id === null ? null : RunId.make(row.run_id),
       providerThreadId:
@@ -127,5 +127,5 @@ export const readNativeHistoryEstimates = Effect.fn("NativeHistoryEstimate.read"
     });
     yield* Effect.yieldNow;
   }
-  return estimates;
+  return sum;
 });

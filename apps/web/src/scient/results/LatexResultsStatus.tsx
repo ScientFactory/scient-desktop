@@ -4,8 +4,8 @@ import type {
   ComputeResultPlacedFile,
   ComputeResultPlacedScript,
   ComputeResultsPlacementsResult,
-  EnvironmentId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientComputeResults";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   resultEnvironmentMayDiffer,
   resultFreshnessIncomplete,
@@ -13,7 +13,7 @@ import {
 } from "@t3tools/shared/computeResults";
 import { useAtomValue } from "@effect/atom-react";
 import { msg, T, useGT, useMessages, type Msg } from "gt-react";
-import { CircleAlert } from "lucide-react";
+import { CircleAlert, CircleCheck } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { Button } from "~/components/ui/button";
@@ -180,7 +180,10 @@ export function LatexResultsStatus(props: {
             />
           }
         >
-          {label === null ? null : (
+          {/* The icon is what remains once the header row is short of room. */}
+          {label === null ? (
+            <CircleCheck className="scient-latex-chip-icon" aria-hidden="true" />
+          ) : (
             <CircleAlert className="scient-latex-chip-icon" aria-hidden="true" />
           )}
           <span className="scient-latex-chip-text">

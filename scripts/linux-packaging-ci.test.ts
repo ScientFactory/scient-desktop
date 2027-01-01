@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Workflow contract tests read checked-in YAML and execute baseline preparation on synthetic files only.
+// oxlint-disable effecttsgo/node-builtin-import -- Workflow contract tests read checked-in YAML and execute baseline preparation on synthetic files only.
 import * as NodeFS from "node:fs";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeOS from "node:os";

@@ -129,7 +129,7 @@ export function parseMergeTreeOutput(output: string, conflicted: boolean): Merge
   return conflicts.length === 0 ? null : { tree, conflicts };
 }
 
-export function parseNameStatus(output: string): ReadonlyArray<TreeChange> | null {
+function parseNameStatus(output: string): ReadonlyArray<TreeChange> | null {
   const parts = output.split("\0");
   const changes: TreeChange[] = [];
   for (let index = 0; index < parts.length && parts[index] !== "";) {

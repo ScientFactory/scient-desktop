@@ -1,12 +1,12 @@
 import { TranscriptionSelect } from "./TranscriptionSelect";
 import { createEnvironmentRpcCommand } from "@t3tools/client-runtime/state/runtime";
-import {
-  AccountId,
-  WS_METHODS,
-  type CloudDictationChoice,
-  type EnvironmentId,
-  type SpeechKeyCandidate,
-} from "@t3tools/contracts";
+import { AccountId } from "@t3tools/contracts/scient/accounts";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import type {
+  CloudDictationChoice,
+  SpeechKeyCandidate,
+} from "@t3tools/contracts/scient/chatGptDictation";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { Link } from "@tanstack/react-router";
 import {
   Dialog,
@@ -26,12 +26,13 @@ import { Button } from "../../components/ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../../components/ui/menu";
 import { SettingsRow } from "../../components/settings/settingsLayout";
 import { connectionAtomRuntime } from "../../connection/runtime";
-import { updateClientSettings, useClientSettings } from "../../hooks/useSettings";
+import { useClientSettings } from "../../hooks/useSettings";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { dictationCommand, makeDictationTranscriber } from "./chatGptDictation";
 import { andFinally } from "../../lib/compilerSafe";
 import { accountEditorLink } from "../accounts/accountsLink";
+import { chooseDictationEngine } from "./dictationEngine";
 import { voiceEngineTarget } from "../accounts/keyUses";
 
 const listChoices = createEnvironmentRpcCommand(connectionAtomRuntime, {
@@ -545,8 +546,7 @@ export function CloudDictationSettings({
                                 entry.id === choice.id ? { ...entry, uploadConsent: true } : entry,
                               ),
                             );
-                            await updateClientSettings({
-                              voiceDictationEngine: "cloud",
+                            await chooseDictationEngine("cloud", {
                               voiceCloudSelection: { environmentId, engineId: choice.id },
                             });
                           },

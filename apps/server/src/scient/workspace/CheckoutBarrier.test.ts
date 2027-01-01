@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- reason not recorded before the move to Oxlint
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
@@ -14,8 +14,8 @@ import {
   ProviderThreadId,
   RunId,
   ThreadId,
-  type OrchestrationV2CheckpointScope,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2CheckpointScope } from "@t3tools/contracts/orchestrationV2";
 import { assert, describe, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -562,8 +562,11 @@ describe("CheckoutBarrier consumers", () => {
           Layer.succeed(CheckoutBarrier, barrier),
           Layer.mock(CheckpointStore.CheckpointStore)({
             hasCheckpointRef: () => Effect.succeed(true),
+            listCheckpointRefs: () => Effect.succeed([]),
+            saveIndex: () => Effect.succeed(Effect.void),
             captureCheckpoint: () => Effect.succeed(null),
             deleteCheckpointRefs: () => Effect.void,
+            prepareRestore: () => Effect.undefined,
             restoreCheckpoint: (input) =>
               Effect.sync(() => {
                 restored.push(input.cwd);
@@ -632,6 +635,7 @@ describe("CheckoutBarrier consumers", () => {
     const barrier = makeCheckoutBarrier((path) => Effect.succeed({ root: path, keys: [path] }));
     const log: string[] = [];
     const entries = new Map<string, number>();
+    const firstRestored = Deferred.makeUnsafe<void>();
     const targets = ["first", "second"].map((name) => ({
       scope: {
         id: CheckpointScopeId.make(`checkpoint-scope:barrier-rewind:${name}`),
@@ -651,15 +655,27 @@ describe("CheckoutBarrier consumers", () => {
           IdAllocator.layer,
           Layer.succeed(CheckoutBarrier, barrier),
           Layer.mock(CheckpointStore.CheckpointStore)({
-            hasCheckpointRef: (input) =>
-              Effect.succeed(isTarget(input.checkpointRef) || input.cwd === options.kept),
+            hasCheckpointRef: (input) => Effect.succeed(isTarget(input.checkpointRef)),
+            listCheckpointRefs: ({ cwd, prefix }) =>
+              Effect.succeed(
+                cwd === options.kept
+                  ? [{ checkpointRef: CheckpointRef.make(prefix), committedAtSeconds: 0 }]
+                  : [],
+              ),
+            saveIndex: () => Effect.succeed(Effect.void),
             captureCheckpoint: (input) =>
               Effect.sync(() => {
                 log.push(`capture ${input.cwd}`);
                 return null;
               }),
+            prepareRestore: () => Effect.undefined,
             restoreCheckpoint: (input) =>
-              Effect.sync(() => log.push(`restore ${input.cwd} ${name(input.checkpointRef)}`)).pipe(
+              Effect.sync(() => {
+                log.push(`restore ${input.cwd} ${name(input.checkpointRef)}`);
+                if (input.cwd === "/repo/first" && isTarget(input.checkpointRef)) {
+                  Deferred.doneUnsafe(firstRestored, Effect.void);
+                }
+              }).pipe(
                 Effect.andThen(
                   input.cwd === options.failRestore && isTarget(input.checkpointRef)
                     ? Effect.die("restore failed")
@@ -679,6 +695,10 @@ describe("CheckoutBarrier consumers", () => {
       Layer.provideMerge(NodeCrypto.layer),
     );
     return Effect.gen(function* () {
+      // Even if the second checkout arrives first, refuse or fail it only after the first changed.
+      yield* barrier.settleBeforeBulk((section) =>
+        section.root === "/repo/second" ? Deferred.await(firstRestored) : Effect.void,
+      );
       yield* barrier.settleBeforeBulk((section) => {
         const entry = (entries.get(section.root) ?? 0) + 1;
         entries.set(section.root, entry);

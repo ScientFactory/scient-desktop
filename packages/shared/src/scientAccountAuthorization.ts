@@ -1,4 +1,6 @@
-import type { AccountControls, GrantScope, ProjectId } from "@t3tools/contracts";
+import type { AccountControls } from "@t3tools/contracts/scient/accounts";
+import type { GrantScope } from "@t3tools/contracts/scient/secrets";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 
 /** What an agent's use of an account or browser profile comes to, Ask aside. */
 export type AccountAuthorization =

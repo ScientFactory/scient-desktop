@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- attachment copies stream through Node files with hashing.
+// oxlint-disable effecttsgo/node-builtin-import -- attachment copies stream through Node files with hashing.
 /**
  * Publishing a staged attachment into Scient's attachment store: a verified
  * copy through a temporary file, flushed to disk before and after the rename,
@@ -10,7 +10,7 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeStreamPromises from "node:stream/promises";
 
-import type { Sha256Digest } from "@t3tools/contracts";
+import type { Sha256Digest } from "@t3tools/contracts/scientConversationExport";
 
 import { waitForWritableDrain } from "../conversationFile/waitForWritableDrain.ts";
 

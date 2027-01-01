@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The suggester under test caches plain files.
+// oxlint-disable effecttsgo/node-builtin-import -- The suggester under test caches plain files.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

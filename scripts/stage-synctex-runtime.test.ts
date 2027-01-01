@@ -4,11 +4,24 @@ import {
   assertPinnedSyncTexSource,
   assertStaticLinuxProgramHeaders,
   adaptSyncTexConfigForWindows,
+  adaptSyncTexInverseOutput,
   adaptSyncTexMainForWindows,
   adaptSyncTexUtilsHeaderForWindows,
 } from "./stage-synctex-runtime.ts";
 
 describe("SyncTeX runtime staging", () => {
+  it("prints the filename of each inverse result and fails if the pinned output loop changes", () => {
+    const loop = `                do {
+                    printf( "Output:%s\\n"
+                        "Input:%s\\n"`;
+    const patched = adaptSyncTexInverseOutput(loop);
+    expect(patched).toContain(
+      "do {\n                    input = synctex_scanner_get_name(g_scanner, synctex_node_tag(node));",
+    );
+    expect(patched).toContain("return -1;");
+    expect(() => adaptSyncTexInverseOutput(loop + "\n" + loop)).toThrow(/inverse result output/u);
+  });
+
   it("disables only the unsupported interactive CLI loop on Windows", () => {
     const main = adaptSyncTexMainForWindows(
       [

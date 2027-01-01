@@ -1,5 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Displaced copies are files in the project folder.
-// @effect-diagnostics globalDate:off -- Project files use interoperable ISO timestamps.
+// oxlint-disable effecttsgo/node-builtin-import -- Displaced copies are files in the project folder.
+// oxlint-disable effecttsgo/global-date -- Project files use interoperable ISO timestamps.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";

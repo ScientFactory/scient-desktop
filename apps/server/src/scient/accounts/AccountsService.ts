@@ -147,11 +147,11 @@ import type {
   ProfileStoreDoneInput,
   SessionCookie,
   AccountKeyUse,
-  TextGeneratorConfig,
   AccountPrivateUse,
   ApiKeyAuth,
   AccountSignIn,
   AccountCodeSources,
+  AccountCodeSourcesResult,
   AccountGoogleSessions,
   AccountSessionsSeenInput,
   AccountKeyLink,
@@ -172,12 +172,13 @@ import type {
   AccountApprovalDecision,
   AccountFillValues,
   AccountFilledTab,
-  CustomModelProtocol,
   AccountSaveInput,
   AccountSaveResult,
   AccountPendingInput,
   AccountPendingResult,
   AccountSetControlsInput,
+  AccountSetControlsResult,
+  AccountsSortInput,
   AccountsExternalIdentitiesResult,
   AccountsSnapshot,
   AccountStoresStatus,
@@ -185,31 +186,31 @@ import type {
   AccountSummary,
   AccountTarget,
   BrowserProfileRecord,
-  EnvironmentId,
   ProfileReceived,
   ProfileSendLog,
   ProfileSharedWith,
   SentProfileControls,
   AccountUseAction,
-  BrowserProfileId,
   BrowserProfileRecordUpdateInput,
   KeychainCandidatesResult,
   OnePasswordConnectInput,
   PasswordImportInput,
   PasswordImportResult,
-  ProjectId,
-  RunId,
-  ThreadId,
-  VaultSecretRef,
-  ConnectorId,
   DesktopWriteCheckInput,
   DesktopWriteCheckResult,
-} from "@t3tools/contracts";
-import { AccountId, AccountsError } from "@t3tools/contracts";
-// @effect-diagnostics nodeBuiltinImport:off -- Stable ids and digests for kept keys.
+} from "@t3tools/contracts/scient/accounts";
+import type { TextGeneratorConfig } from "@t3tools/contracts/settings";
+import type { CustomModelProtocol } from "@t3tools/contracts/customModels";
+import type { EnvironmentId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { BrowserProfileId } from "@t3tools/contracts/browserProfile";
+import type { VaultSecretRef } from "@t3tools/contracts/scient/secrets";
+import type { ConnectorId } from "@t3tools/contracts/scient/extensions";
+import { AccountId, AccountsError } from "@t3tools/contracts/scient/accounts";
+// oxlint-disable effecttsgo/node-builtin-import -- Stable ids and digests for kept keys.
 import * as NodeCrypto from "node:crypto";
 import type { AccountAuthorization } from "@t3tools/shared/scientAccountAuthorization";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import type * as Effect from "effect/Effect";
 import type * as Redacted from "effect/Redacted";
 import type * as Stream from "effect/Stream";
@@ -296,6 +297,12 @@ export const privateKeyId = (use: Pick<AccountPrivateUse, "kind" | "id">) =>
         .slice(0, 40),
   );
 
+/** A row's `updatedAt` only moves forward, so two edits in one millisecond still differ. */
+export const laterThan = (previous: string, at: string) =>
+  Date.parse(at) > Date.parse(previous)
+    ? at
+    : DateTime.formatIso(DateTime.makeUnsafe(Date.parse(previous) + 1));
+
 /** A digest of a typed value, as Accounts records it for a kept row. */
 export const typedDigest = (value: string) =>
   NodeCrypto.createHash("sha256").update(value).digest("hex");
@@ -304,9 +311,12 @@ export const fail = (reason: AccountsError["reason"], message: string) =>
   new AccountsError({ reason, message });
 
 export interface AccountsServiceShape {
+  readonly personalDetails?: import("./personalDetails.ts").PersonalDetailsStore;
   readonly setHandoff: (
     handoff: AccountHandoff,
     reveal?: Effect.Effect<void, AccountsError>,
+    /** The digits of `handoff.codes`, by code id: held apart from the snapshot. */
+    digits?: ReadonlyMap<string, Redacted.Redacted<string>>,
   ) => Effect.Effect<void, AccountsError>;
   readonly removeHandoff: (handoffId: string) => Effect.Effect<void>;
   /** Sign-ins under way, by tab, in memory: their tabs are closed to agents meanwhile. */
@@ -354,12 +364,15 @@ export interface AccountsServiceShape {
   readonly cancelHandoff: (handoffId: string) => Effect.Effect<void, AccountsError>;
   /**
    * Asks the person once for something only they can do (`AccountNeedsYou`), kept across restarts
-   * until `clearNeedsYou` or their dismissal. The same `needId` again replaces it, keeping `since`.
+   * until `clearNeedsYou` or dismissal. A scheduled browser step refreshes the notice once per run.
    */
   readonly setNeedsYou: (
     need: Omit<AccountNeedsYou, "since">,
+    browserRunId?: RunId,
   ) => Effect.Effect<void, AccountsError>;
-  readonly clearNeedsYou: (needId: string) => Effect.Effect<void, AccountsError>;
+  /** In-memory check only. Observing a run must never prompt to unlock Accounts. */
+  readonly hasReturnNotice: (threadId: string, completed: boolean) => Effect.Effect<boolean>;
+  readonly clearNeedsYou: (needId: string, before?: number) => Effect.Effect<void, AccountsError>;
   /** Records Accounts' Sign out of a site in a profile; a later sign-in there clears it. */
   readonly rememberSignOut: (
     profileId: BrowserProfileId,
@@ -394,10 +407,11 @@ export interface AccountsServiceShape {
    * Pins, updates or (answering `undefined`) unpins one scheduled task, from its pin as it is at
    * the write, so two writers never lose each other's change. A stored pin that can't be read is
    * `undefined` here and stays unless replaced, or `dropUnreadable` (its task is known gone).
+   * `held` leaves one that says no account: whatever happens next, its task waits to be pinned.
    */
   readonly updateTaskPin: (
     scheduledTaskId: string,
-    update: (current: TaskPin | undefined) => TaskPin | undefined,
+    update: (current: TaskPin | undefined) => TaskPin | "held" | undefined,
     options?: { readonly dropUnreadable?: boolean },
   ) => Effect.Effect<void, AccountsError>;
   /**
@@ -440,10 +454,20 @@ export interface AccountsServiceShape {
   /** The sign-outs `rememberSignOut` keeps, on this computer. */
   readonly signedOut: Effect.Effect<ReadonlyArray<SignOut>>;
   /**
-   * Advances with every sign-out recorded here. A sign-in Scient makes by itself notes it first and
+   * Advances with every sign-out recorded here, and every sign-in state an action leaves. A sign-in Scient makes by itself notes it first and
    * asks `signOutsSince` before each submit and when it settles: one made meanwhile ends it.
    */
   readonly signOutSequence: Effect.Effect<number>;
+  /**
+   * Of these sites, those nobody signed back in to in this profile since `sequence`: a sign-in on
+   * any row counts, one in the person's own tab being kept apart from a university's, unless a
+   * sign-out covering it came later. Where someone did, the session is theirs, not Scient's to end.
+   */
+  readonly notSignedInSince: (
+    sequence: number,
+    profileId: string,
+    sites: ReadonlyArray<string>,
+  ) => Effect.Effect<ReadonlyArray<string>>;
   readonly signOutsSince: (sequence: number) => Effect.Effect<ReadonlyArray<SignOut>>;
   /**
    * Runs `publish` under the accounts lock only if the row's site has no sign-out standing or made
@@ -468,6 +492,13 @@ export interface AccountsServiceShape {
     handoffId: string,
     choice: HandoffCodeChoice,
   ) => Effect.Effect<void, AccountsError>;
+  /** The digits of the codes a hand-off offers, for the person's own window at the page. */
+  readonly showHandoffCodes: (
+    handoffId: string,
+  ) => Effect.Effect<
+    ReadonlyArray<{ readonly codeId: string; readonly code: string }>,
+    AccountsError
+  >;
   /**
    * Scient's own code claims a hand-off before it goes in: false when the person's Insert came
    * first. The first claim, Scient's or the person's, is the only one.
@@ -491,6 +522,11 @@ export interface AccountsServiceShape {
   ) => Effect.Effect<CliPasswordStoreResult, AccountsError>;
   readonly migrateCustomModelKeys?: Effect.Effect<void>;
   readonly snapshot: Effect.Effect<AccountsSnapshot, AccountsError>;
+  /**
+   * A row's summary as it is held, without the lock or a snapshot's work: for facts that must not
+   * slow the action they describe, such as a fill's analytics.
+   */
+  readonly summaryOf?: (accountId: AccountId) => Effect.Effect<AccountSummary | undefined>;
   readonly verifyVault: Effect.Effect<boolean>;
   readonly probeVault?:
     | Effect.Effect<import("./AccountVault.ts").KeychainCheck | undefined>
@@ -519,7 +555,9 @@ export interface AccountsServiceShape {
     by: AccountChangeBy,
   ) => Effect.Effect<void, AccountsError>;
   readonly test: (accountId: AccountId) => Effect.Effect<void, AccountsError>;
-  readonly setControls: (input: AccountSetControlsInput) => Effect.Effect<void, AccountsError>;
+  readonly setControls: (
+    input: AccountSetControlsInput,
+  ) => Effect.Effect<AccountSetControlsResult, AccountsError>;
   /**
    * An agent's typed edit of an account (AMENDMENTS 56), at the version it read. An edit that
    * would widen where a value goes is refused. Recorded in `changes` with the agent's chat.
@@ -555,6 +593,8 @@ export interface AccountsServiceShape {
   readonly setAgentAccess: (enabled: boolean) => Effect.Effect<void, AccountsError>;
   /** "Renew sign-ins automatically": off, renewal only looks. */
   readonly setRenewAutomatically: (enabled: boolean) => Effect.Effect<void, AccountsError>;
+  /** What the person says about which ways in are one account (`scientAccountIdentity`). */
+  readonly sort: (input: AccountsSortInput) => Effect.Effect<void, AccountsError>;
   readonly renewAutomatically: Effect.Effect<boolean>;
   readonly updateProfile: (
     input: BrowserProfileRecordUpdateInput,
@@ -643,7 +683,7 @@ export interface AccountsServiceShape {
    * Asks a new reader whether Messages or Mail opens, and shows the answer on every client's row.
    * Writes nothing, so it never turns reading back on. Fails on a server that isn't a Mac.
    */
-  readonly checkCodeSources: Effect.Effect<boolean, AccountsError>;
+  readonly checkCodeSources: Effect.Effect<AccountCodeSourcesResult, AccountsError>;
   /**
    * Undoes a password update a working sign-in saved: each copy gets back its own earlier
    * password, and a copy changed since is left as it is.
@@ -806,7 +846,9 @@ export interface AccountsServiceShape {
     input: AccountPendingInput,
   ) => Effect.Effect<AccountPendingResult, AccountsError>;
   /** Keeps one row per Google address in a profile, with the state Google reports. */
-  readonly googleSessionsSeen: (input: AccountGoogleSessions) => Effect.Effect<void, AccountsError>;
+  readonly googleSessionsSeen: (
+    input: AccountGoogleSessions,
+  ) => Effect.Effect<{ readonly recheckAfterMs?: number }, AccountsError>;
   /**
    * Registers what takes followed keys back out of provider variables; Off, Remove and turning
    * agent access off run it for the links they reach, before they are committed.
@@ -851,7 +893,18 @@ export interface AccountsServiceShape {
      * login by itself (`automaticSignInBlocks`), within the site's budget.
      */
     autoSubmit?: boolean,
+    /** For HUJI's code tabs on its sign-in: the ID and proven codes alone, no password. */
+    hujiTab?: boolean,
   ) => Effect.Effect<AccountFillValues, AccountsError>;
+  /**
+   * The ID a person typed beside `email` on HUJI's texted-code tab, once HUJI matched the two: kept
+   * as the ID (`hujiId`) of the HUJI logins saved under that email that have no codes setup.
+   */
+  readonly rememberHujiId: (
+    origin: string,
+    id: string,
+    email: string,
+  ) => Effect.Effect<boolean, AccountsError>;
   /**
    * The one fallback a sign-in on `key` (from `attemptKeys`) may make, another password, route or
    * code, at most once a day per login, kept across restarts. University and staying call it too;
@@ -891,12 +944,13 @@ export interface AccountsServiceShape {
   /**
    * The person's own Show or Copy of a website password, of the one it replaced, or of an earlier
    * one in its history (`version`), or a verification code. The HUJI form may request the verified
-   * ID for its current account revision. Each request is recorded.
+   * ID for its current account revision. Automatic rotations in one view share an Activity entry.
    */
   readonly reveal: (
     accountId: AccountId,
     field: "password" | "previous" | "version" | "verification" | "huji-enrollment",
     version?: string,
+    verificationViewId?: string,
   ) => Effect.Effect<{ readonly value: string; readonly remainingMs?: number }, AccountsError>;
   /** The person puts an earlier password from the login's history (`version`) back as its own. */
   readonly usePassword: (
@@ -1063,10 +1117,13 @@ export interface AccountsServiceShape {
   /**
    * Keeps what Scient last saw of a sign-in, through `withSignIn` as a look, dated by the server
    * clock. `username`, from the page, names a passwordless row that had none, when signed in.
+   * `began`: the `signOutSequence` when the look started. What happened since wins: a sign-in or
+   * sign-out acted on meanwhile stays, and a site signed out of meanwhile isn't signed in.
    */
   readonly recordCheck: (
     accountId: AccountId,
     check: Omit<AccountSignIn, "at" | "by"> & { readonly username?: string | undefined },
+    began?: number,
   ) => Effect.Effect<void, AccountsError>;
   /**
    * Records the outcome of a use that `authorize` allowed; non-blocking unless `wait`, which a

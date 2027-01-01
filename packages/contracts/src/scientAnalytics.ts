@@ -30,7 +30,12 @@ export const ScientAnalyticsUiEvent = Schema.Struct({
   name: ScientAnalyticsUiEventName,
   properties: Schema.Record(
     Schema.String,
-    Schema.Union([Schema.String, Schema.Boolean, Schema.Number]),
+    Schema.Union([
+      Schema.String,
+      Schema.Boolean,
+      Schema.Number,
+      Schema.Array(Schema.Union([Schema.String, Schema.Number])).check(Schema.isMaxLength(32)),
+    ]),
   ),
   collectionContext: Schema.optional(CollectionContext),
 });

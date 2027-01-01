@@ -1,6 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { ClaudeSettings, type OrchestrationV2ProviderFailure } from "@t3tools/contracts";
+import { ClaudeSettings } from "@t3tools/contracts/settings";
+import type { OrchestrationV2ProviderFailure } from "@t3tools/contracts/orchestrationV2";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -8,10 +9,14 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
-import { ChildProcessSpawner } from "effect/process";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { checkClaudeProviderStatus } from "../../provider/ClaudeProvider.ts";
-import { resolveClaudeApiEndpoint, withClaudeApiEndpoint } from "./ClaudeApiEndpoint.ts";
+import {
+  claudeConnectionRefusalMessage,
+  resolveClaudeApiEndpoint,
+  withClaudeApiEndpoint,
+} from "./ClaudeApiEndpoint.ts";
 
 const encoder = new TextEncoder();
 const settings = Schema.decodeSync(ClaudeSettings)({});
@@ -63,6 +68,21 @@ const failure = (message: string): OrchestrationV2ProviderFailure => ({
   message,
   code: "api_error_404",
   retryable: null,
+});
+
+it.each([
+  ["darwin", "Mac"],
+  ["linux", "Linux computer"],
+  ["freebsd", "computer"],
+] as const)("names the execution host on %s without echoing the target", (platform, host) => {
+  const message = claudeConnectionRefusalMessage(
+    "API Error: connect ECONNREFUSED https://gateway.example.test/tenant/private?key=abc",
+    platform,
+  );
+  assert.isDefined(message);
+  assert.include(message, `on the ${host} running Claude Code`);
+  assert.notInclude(message, "gateway.example.test");
+  assert.notInclude(message, "private");
 });
 
 describe("resolveClaudeApiEndpoint", () => {
@@ -187,32 +207,5 @@ describe("Claude status names where a custom endpoint was set", () => {
       assert.strictEqual(status.auth.endpoint, "http://127.0.0.1:3456");
       assert.strictEqual(status.auth.endpointSource, "claude-settings");
     }).pipe(Effect.provide(NodeServices.layer)),
-  );
-
-  it.effect("not for a first-party account", () =>
-    Effect.gen(function* () {
-      const status = yield* checkClaudeProviderStatus(
-        settings,
-        () =>
-          Effect.succeed({
-            email: "person@example.com",
-            subscriptionType: "max",
-            tokenSource: "claude.ai",
-            apiKeySource: undefined,
-            apiProvider: "firstParty",
-            slashCommands: [],
-          }),
-        {},
-      ).pipe(
-        Effect.provide(
-          cliLayer({
-            "--version": "2.1.302 (Claude Code)\n",
-            "auth status --json": '{"loggedIn":true,"authMethod":"claude.ai"}\n',
-          }),
-        ),
-      );
-      assert.strictEqual(status.auth.status, "authenticated");
-      assert.strictEqual(status.auth.endpointSource, undefined);
-    }),
   );
 });

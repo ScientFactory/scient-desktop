@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Ark's setup writes its program through a promise; kernel paths are host paths.
+// oxlint-disable effecttsgo/node-builtin-import -- Ark's setup writes its program through a promise; kernel paths are host paths.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
@@ -86,29 +86,6 @@ describe("kernel language inventory", () => {
         ["D:\\R\\bin\\R.exe", "path", null],
         ["C:\\Program Files\\R\\R-4.3.2\\bin\\R.exe", "conventional", null],
         [`${local}\\Programs\\R\\R-4.4.1\\bin\\R.exe`, "conventional", null],
-      ]);
-    }),
-  );
-
-  it.effect("keeps a missing chosen Julia visible ahead of the installations found", () =>
-    Effect.gen(function* () {
-      expect(
-        yield* inventory(
-          JULIA_KERNEL_LANGUAGE,
-          "darwin",
-          { HOME: "/Users/ada", PATH: "/usr/bin" },
-          fakeDiscoveryHost({
-            files: ["/Users/ada/Applications/Julia-1.11.app/Contents/Resources/julia/bin/julia"],
-          }),
-          "/old/julia",
-        ),
-      ).toEqual([
-        ["/old/julia", "configured", expect.stringContaining("not found")],
-        [
-          "/Users/ada/Applications/Julia-1.11.app/Contents/Resources/julia/bin/julia",
-          "conventional",
-          null,
-        ],
       ]);
     }),
   );

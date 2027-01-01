@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Real folders, Git and native publication.
+// oxlint-disable effecttsgo/node-builtin-import -- Real folders, Git and native publication.
 /**
  * What a link does when its physical folder is deleted or comes back. These depend on the disk,
  * so they also run in the Overleaf Windows job; OverleafSync.folderMoves.test.ts holds moved,

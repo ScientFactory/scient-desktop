@@ -268,11 +268,27 @@ describe("Cursor account history", () => {
       Effect.gen(function* () {
         const accessToken = `header.${Buffer.from(JSON.stringify({ sub: "auth|demo", exp: 4102444800 })).toString("base64url")}.signature`;
         const credential = { kind: "apiKey", apiKey: accessToken } as const;
-        const truncated = yield* readAccountUsage(credential, 0, 1781000000000, async () =>
-          Response.json({ totalUsageEventsCount: 101, usageEventsDisplay: [] }),
-        );
-        assert.isNotNull(truncated.error);
-        assert.deepStrictEqual(truncated.records, []);
+        const event = {
+          timestamp: "1780000000000",
+          model: "gpt-5",
+          tokenUsage: { inputTokens: 1 },
+        };
+        for (const listedOnReread of [false, true]) {
+          let requests = 0;
+          const read = yield* Effect.forkChild(
+            readAccountUsage(credential, 0, 1781000000000, () =>
+              Response.json({
+                totalUsageEventsCount: 2,
+                usageEventsDisplay: ++requests > 1 && listedOnReread ? [event, event] : [event],
+              }),
+            ),
+          );
+          yield* TestClock.adjust("2 seconds");
+          const result = yield* Fiber.join(read);
+          assert.strictEqual(requests, 2);
+          assert.strictEqual(result.error === null, listedOnReread);
+          assert.lengthOf(result.records, listedOnReread ? 2 : 0);
+        }
         const denied = yield* readAccountUsage(
           credential,
           0,
@@ -331,7 +347,7 @@ describe("readCursorAccountUsage", () => {
       );
       yield* TestClock.adjust("10 seconds");
       const result = yield* Fiber.join(read);
-      assert.strictEqual(result.error, "Cursor account usage could not be read.");
+      assert.strictEqual(result.error, "Grok Build account usage could not be read."); // SCIENT-FORK: Scient's name for this provider.
     }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 

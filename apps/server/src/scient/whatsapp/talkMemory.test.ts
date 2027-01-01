@@ -1,6 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { ProviderInstanceId, RunId } from "@t3tools/contracts";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { RunId } from "@t3tools/contracts/baseSchemas";
 import * as Layer from "effect/Layer";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -54,7 +55,7 @@ it.effect(
       );
       yield* Effect.gen(function* () {
         const m = yield* makeTalkMemory;
-        const id = memoryKey("a", "p", "t", "self");
+        const id = memoryKey("a", "self");
         const review = yield* m.review(
           id,
           samples,
@@ -75,12 +76,7 @@ it.effect(
         assert.include(memory, "short answers");
         assert.include(memory, "אני אוהב קפה");
         assert.include(memory, "Call back");
-        for (const other of [
-          memoryKey("b", "p", "t", "self"),
-          memoryKey("a", "x", "t", "self"),
-          memoryKey("a", "p", "u", "self"),
-          memoryKey("a", "p", "t", "group"),
-        ])
+        for (const other of [memoryKey("b", "self"), memoryKey("a", "group")])
           assert.isUndefined(yield* again.context(other));
         const rejected = yield* again.command(
           id,

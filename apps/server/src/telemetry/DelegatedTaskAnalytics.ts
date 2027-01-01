@@ -1,9 +1,10 @@
 /**
- * Record one anonymous `mcp.delegated_task.finished` event per app-owned task reaching final status.
+ * Record one `mcp.delegated_task.finished` event per app-owned task reaching final status.
  *
  * @module DelegatedTaskAnalytics
  */
-import type { OrchestrationV2DomainEvent } from "@t3tools/contracts";
+import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
+import { scrubModelId } from "@t3tools/shared/telemetryScrub";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -12,6 +13,8 @@ import * as Stream from "effect/Stream";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import { forkParked } from "../serverActivation.ts";
+// SCIENT-FORK: reference only app-created tasks and their parent runs.
+import { analyticsRunRef, analyticsTaskRef } from "./AnalyticsRunRef.ts";
 import * as AnalyticsService from "./AnalyticsService.ts";
 import { crossProvider, providerDimensions } from "./ProviderDimensions.ts";
 // SCIENT-FORK:START — why a failed task failed, from its child run.
@@ -68,8 +71,15 @@ const make = Effect.gen(function* () {
       // SCIENT-FORK:END
       yield* analytics.record("mcp.delegated_task.finished", {
         status: task.status,
+        // SCIENT-FORK:START — duplicate-report coverage across observer restarts.
+        taskRef: analyticsTaskRef(task.id),
+        ...(task.runId ? { parentRef: analyticsRunRef(task.runId) } : {}),
+        // SCIENT-FORK:END
         callerProvider: parentDimensions.provider,
         ...(parentDimensions.model === undefined ? {} : { callerModel: parentDimensions.model }),
+        // Raw model names are Full only: `eventProjection.ts` drops them at Minimal.
+        callerRawModel: parent === null ? undefined : scrubModelId(parent.modelSelection.model),
+        targetRawModel: task.model == null ? undefined : scrubModelId(task.model),
         targetProvider: child.provider,
         ...(child.model === undefined ? {} : { targetModel: child.model }),
         ...(cross === undefined ? {} : { crossProvider: cross }),
@@ -85,7 +95,7 @@ const make = Effect.gen(function* () {
   );
 
   yield* forkParked(
-    Stream.runForEach(orchestrator.streamDomainEvents, (event) =>
+    Stream.runForEach(orchestrator.streamReactorEvents("lifecycle"), (event) =>
       event.type === "subagent.updated" ? onSubagent(event) : Effect.void,
     ),
   );

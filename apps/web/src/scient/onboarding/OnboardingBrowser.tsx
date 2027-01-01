@@ -1,6 +1,6 @@
 import { T, useGT } from "gt-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   Select,
   SelectItem,
@@ -71,6 +71,8 @@ export function useOnboardingBrowser(
   const context: OnboardingSignIn = {
     beginLaunch: queue.beginLaunch,
     hasOtherLogin: queue.hasOtherLogin,
+    usesSystemBrowser:
+      selected === "system" || (selected === "chrome" && browsers?.defaultChrome === true),
     chromeProfile: selected === "system" ? undefined : selected === "chrome" ? null : selected,
     requested: (key, requestId, hasDesktopReturn = false) =>
       track({ ...key, requestId, hasDesktopReturn }),

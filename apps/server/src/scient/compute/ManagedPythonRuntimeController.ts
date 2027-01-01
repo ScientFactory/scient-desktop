@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- operation identities use host randomness.
+// oxlint-disable effecttsgo/node-builtin-import -- operation identities use host randomness.
 import * as NodeCrypto from "node:crypto";
 
 import {

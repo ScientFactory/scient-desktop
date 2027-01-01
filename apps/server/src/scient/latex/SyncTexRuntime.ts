@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Native runtime receipts are verified at the server boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- Native runtime receipts are verified at the server boundary.
 import * as NodeCrypto from "node:crypto";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -23,6 +23,7 @@ const RuntimeReceipt = Schema.Struct({
   component: Schema.Literal("synctex"),
   cliVersion: Schema.String,
   parserVersion: Schema.String,
+  inversePerResultInput: Schema.optional(Schema.Boolean),
   platformKey: Schema.String,
   files: Schema.Array(RuntimeFile),
 });
@@ -43,6 +44,7 @@ export class SyncTexRuntimeError extends Schema.TaggedError<SyncTexRuntimeError>
 export interface ResolvedSyncTexRuntime {
   readonly command: string;
   readonly source: "bundled";
+  readonly inversePerResultInput: boolean;
 }
 
 function syncTexRuntimePlatformKey(platform: string, architecture: string): string | null {
@@ -102,13 +104,13 @@ export const make = Effect.gen(function* () {
           receipt.platformKey !== platformKey &&
           !(platform === "darwin" && receipt.platformKey === "darwin-universal")
         )
-          return false;
+          return null;
         const expected = receipt.files.find((file) => file.file === path.basename(candidate));
-        if (expected === undefined || !/^[a-f0-9]{64}$/u.test(expected.sha256)) return false;
+        if (expected === undefined || !/^[a-f0-9]{64}$/u.test(expected.sha256)) return null;
         const bytes = yield* fileSystem.readFile(candidate);
-        if (Number(bytes.byteLength) !== expected.size) return false;
+        if (Number(bytes.byteLength) !== expected.size) return null;
         const actual = NodeCrypto.createHash("sha256").update(bytes).digest("hex");
-        if (actual !== expected.sha256) return false;
+        if (actual !== expected.sha256) return null;
         if (platform !== "win32") {
           const stat = yield* fileSystem.stat(candidate);
           // Windows' WSL sidecar is copied out of ASAR byte-for-byte, which
@@ -117,15 +119,15 @@ export const make = Effect.gen(function* () {
           // already executable packaged helpers remain completely read-only.
           if ((stat.mode & 0o111) === 0) yield* fileSystem.chmod(candidate, 0o755);
         }
-        return true;
-      }).pipe(Effect.orElseSucceed(() => false));
-      if (!verified) {
+        return { inversePerResultInput: receipt.inversePerResultInput === true };
+      }).pipe(Effect.orElseSucceed(() => null));
+      if (verified === null) {
         return yield* new SyncTexRuntimeError({
           reason: "damaged",
           detail: "Scient's source-navigation helper failed its integrity check.",
         });
       }
-      return { command: candidate, source: "bundled" } as const;
+      return { command: candidate, source: "bundled", ...verified } as const;
     }
     return yield* new SyncTexRuntimeError({
       reason: "missing",

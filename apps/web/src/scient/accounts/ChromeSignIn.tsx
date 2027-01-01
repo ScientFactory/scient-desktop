@@ -1,10 +1,8 @@
 import { msg, T, useGT, useMessages, Var } from "gt-react";
-import {
-  DEFAULT_BROWSER_PROFILE_ID,
-  GOOGLE_SITE,
-  type DesktopChromeSignInResult,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+import { DEFAULT_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile";
+import { GOOGLE_SITE } from "@t3tools/contracts/scient/accounts";
+import type { DesktopChromeSignInResult } from "@t3tools/contracts/scient/desktopAccountsBridge";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { accountSite } from "@t3tools/shared/scientBrowserSite";
 import { useEffect, useRef, useState } from "react";
 
@@ -28,6 +26,7 @@ import {
   GOOGLE_ACCOUNT_SITE,
   type AccountBrowserEvents,
 } from "../analytics/accountBrowserAnalytics";
+import { checkGoogle, missingGoogleAddresses } from "./googleRecovery";
 import { noteGoogleCopy } from "./googleCopyObservation";
 import { recordImportedSessions } from "./importedSessions";
 import { chromeSignInIntoMain } from "./mainFill";
@@ -181,7 +180,11 @@ export function useChromeSignIn(environmentId: EnvironmentId) {
       .catch(() => undefined);
   };
   const start = async (
-    profile: { readonly id: string; readonly name: string },
+    profile: {
+      readonly id: string;
+      readonly name: string;
+      readonly expectedGoogle?: readonly string[];
+    },
     url = GOOGLE_SIGN_IN_URL,
     purpose: WindowEvent["purpose"] = "google",
     onCopied?: () => void,
@@ -215,12 +218,33 @@ export function useChromeSignIn(environmentId: EnvironmentId) {
       noteGoogleCopy(environmentId, profile.id, "browser_window", observation);
     if (result.outcome === "copied" && profile.id !== DEFAULT_BROWSER_PROFILE_ID)
       await recordImportedSessions(environmentId, profile.id, `${result.browser} window`, {
-        fillMain: true,
+        fillMain: !profile.expectedGoogle?.length,
       });
     // Only this attempt's card: a newer one, opened after a Cancel, stays.
     setOpen((current) => (current?.attemptId === attemptId ? null : current));
     // Google and every row look again at what the window brought.
     window.dispatchEvent(new Event("scient-accounts-session-changed"));
+    if (
+      result.outcome === "copied" &&
+      profile.expectedGoogle?.length &&
+      (result.google === "accepted" || result.google === undefined)
+    ) {
+      const missing = missingGoogleAddresses(
+        profile.expectedGoogle,
+        await checkGoogle(profile.id, environmentId),
+      );
+      if (!missing || missing.length) {
+        const { held, missed } = copyReport(result);
+        if (held.length || missed.length) report(result, profile.name, m);
+        toastManager.add({
+          type: "info",
+          title: gt`Couldn’t confirm all Google sign-ins`,
+          description: (missing ?? profile.expectedGoogle).join(", "),
+        });
+        onCopied?.();
+        return;
+      }
+    }
     report(result, profile.name, m);
     if (result.outcome === "copied") onCopied?.();
   };
@@ -307,7 +331,11 @@ export function useChromeSignIn(environmentId: EnvironmentId) {
   return {
     available: !!accounts?.chromeSignIn,
     start: (
-      profile: { readonly id: string; readonly name: string },
+      profile: {
+        readonly id: string;
+        readonly name: string;
+        readonly expectedGoogle?: readonly string[];
+      },
       url?: string,
       purpose?: WindowEvent["purpose"],
       /** Called once the sign-in is in the profile, such as to show the page signed in. */

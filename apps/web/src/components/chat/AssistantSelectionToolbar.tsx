@@ -1,12 +1,13 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   ASSISTANT_CITATION_MAX_TEXT_LENGTH,
-  MessageId,
   type AssistantCitation,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/assistantCitations";
+import { MessageId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useGT } from "gt-react";
 import {
+  type MouseEvent,
   use,
   useEffect,
   useEffectEvent,
@@ -20,16 +21,19 @@ import { resolveShortcutCommand, type ShortcutMatchContext } from "~/keybindings
 import {
   captureAssistantTextSelection,
   assistantCitationSourceRects,
+  withCiteClick,
   type AssistantCitationSourceAnchor,
 } from "~/lib/assistantTextSelection";
 import { isEditableFocused } from "~/lib/editableFocus";
 import {
+  intersectSelectionRects,
   isSelectionRectVisible,
   observeSelectionActions,
   resolveSelectionToolbarMaxWidth,
   resolveSelectionToolbarPosition,
+  selectionClipRects,
 } from "~/lib/selectionActions";
-import { useOwnerWindow } from "~/lib/ownerWindow";
+import { isElementOfAnyWindow, useOwnerWindow } from "~/lib/ownerWindow";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 import { CitationActionBar, type FileSelectionActions } from "~/scient/chat/CitationActionBar";
 import { SideChatCitationContext, type CitationDestination } from "~/scient/chat/sideChatCitation";
@@ -42,18 +46,23 @@ export function SelectionCitationToolbar<T extends { readonly text: string }>({
   capture,
   onCite,
   allowPreventedSelectionStart,
+  editorHandlesTab, // SCIENT-FORK: editable Word pages give Tab to the editor.
   subscribeSelection,
   getShortcutContext,
   selectionOwnerId,
   preserveSelection = false,
   readFromHere,
   fileActions,
+  container,
 }: {
   isWorking?: boolean;
   fileActions?: FileSelectionActions | undefined;
   getShortcutContext?: ((target?: EventTarget | null) => ShortcutMatchContext) | undefined;
   viewport: HTMLElement | null;
-  capture: () => { citation: T; sourceAnchor: AssistantCitationSourceAnchor } | null;
+  capture: () => {
+    citation: T;
+    sourceAnchor: AssistantCitationSourceAnchor & { range: Range };
+  } | null;
   onCite?:
     | ((
         citation: T,
@@ -63,20 +72,26 @@ export function SelectionCitationToolbar<T extends { readonly text: string }>({
     | undefined;
   /** Reads a reply aloud from the start of the selection, when the selection can be read. */
   readFromHere?:
-    | ((citation: T, sourceAnchor: AssistantCitationSourceAnchor) => (() => void) | null)
+    | ((
+        citation: T,
+        sourceAnchor: AssistantCitationSourceAnchor & { range: Range },
+      ) => (() => void) | null)
     | undefined;
   allowPreventedSelectionStart?: (target: EventTarget | null) => boolean;
+  editorHandlesTab?: (target: EventTarget | null) => boolean; // SCIENT-FORK
   subscribeSelection?: (changed: () => void) => () => void;
   selectionOwnerId?: string;
   preserveSelection?: boolean;
+  /** Where the bar mounts, in place of the portal container: an editor's own stable host. */
+  container?: HTMLElement | undefined;
 }) {
   const [selection, setSelection] = useState<{
     citation: T;
     placement: Pick<
       Parameters<typeof resolveSelectionToolbarPosition>[0],
-      "bounds" | "selection" | "anchorLeft"
+      "bounds" | "selection" | "anchorLeft" | "releaseX" | "touchClearance"
     >;
-    sourceAnchor: AssistantCitationSourceAnchor;
+    sourceAnchor: AssistantCitationSourceAnchor & { range: Range };
   } | null>(null);
   const toolbarRef = useRef<HTMLDivElement>(null);
   const setFileToolbar = fileActions?.setToolbar;
@@ -85,12 +100,12 @@ export function SelectionCitationToolbar<T extends { readonly text: string }>({
     setFileToolbar?.(element);
   };
 
+  const gt = useGT();
   const actionsRef = useRef<ReturnType<typeof observeSelectionActions> | null>(null);
   const backgroundThread = use(BackgroundThreadContext);
   const sideChatOffered = use(SideChatCitationContext) !== null;
   const hiddenThread = use(HiddenThreadContext);
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
-  const gt = useGT();
   const view = useOwnerWindow();
   const portalContainer = usePortalContainer();
   const handleKeyDown = useEffectEvent((event: KeyboardEvent) => {
@@ -124,6 +139,7 @@ export function SelectionCitationToolbar<T extends { readonly text: string }>({
     ) {
       return;
     }
+    if (editorHandlesTab?.(event.target)) return; // SCIENT-FORK: includes replay after a collaboration turn.
     if (event.target instanceof Element && event.target.closest(".cm-editor") !== null) return;
     const action = toolbar.querySelector<HTMLButtonElement>("button:enabled");
     if (!action) return;
@@ -152,14 +168,14 @@ export function SelectionCitationToolbar<T extends { readonly text: string }>({
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the working row can move the selection without a scroll or selectionchange
   useEffect(() => {
-    if (!isWorking && toolbarRef.current) actionsRef.current?.selectionChanged();
+    if (!isWorking && toolbarRef.current) actionsRef.current?.refresh();
   }, [isWorking]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to document selectionchange and keydown to track text selections in the viewport
   useEffect(() => {
     if (!viewport) return;
     const clear = () => setSelection(null);
-    const update = (releaseX: number | null) => {
+    const update = (releaseX: number | null, touchClearance: number) => {
       const captured = capture();
       if (!captured) {
         clear();
@@ -200,44 +216,43 @@ export function SelectionCitationToolbar<T extends { readonly text: string }>({
         if (!fragment.toString().trim()) continue;
         const lines = Array.from(fragment.getClientRects());
         if (!lines.some((line) => isSelectionRectVisible(line, [viewportRect]))) continue;
-        const clips: Pick<DOMRect, "left" | "right" | "top" | "bottom">[] = [viewportRect];
-        for (
-          let element = node.parentElement;
-          element && element !== viewport;
-          element = element.parentElement
-        ) {
-          const style = getComputedStyle(element);
-          const clipX = style.overflowX !== "visible";
-          const clipY = style.overflowY !== "visible";
-          if (!clipX && !clipY) continue;
-          const bounds = element.getBoundingClientRect();
-          const left = bounds.left + element.clientLeft;
-          const top = bounds.top + element.clientTop;
-          clips.push({
-            left: clipX ? left : -Infinity,
-            right: clipX ? left + element.clientWidth : Infinity,
-            top: clipY ? top : -Infinity,
-            bottom: clipY ? top + element.clientHeight : Infinity,
-          });
-        }
+        const clips = [viewportRect, ...selectionClipRects(node.parentElement, viewport)];
         visible = lines.some((line) => isSelectionRectVisible(line, clips));
       }
       if (!visible) {
         clear();
         return;
       }
-      const selectionLines = captured.sourceAnchor.resolveRects ? rects : [rect];
       setSelection({
         sourceAnchor: captured.sourceAnchor,
         citation: captured.citation,
         placement: {
-          bounds: viewportRect,
-          selection: {
-            top: Math.min(...selectionLines.map((line) => line.top)),
-            bottom: Math.max(...selectionLines.map((line) => line.bottom)),
+          // The toolbar may cover the composer to stay below text at the end of the timeline.
+          bounds: {
+            left: viewportRect.left,
+            top: viewportRect.top,
+            right: viewportRect.right,
+            bottom: view.innerHeight,
           },
-          // SCIENT-FORK: where the mouse let go; a keyboard selection uses the source's own edge.
-          anchorLeft: releaseX ?? captured.sourceAnchor.source.getBoundingClientRect().left,
+          // Text scrolled out of a code block must not push the toolbar away from the rest.
+          selection: captured.sourceAnchor.resolveRects
+            ? {
+                top: Math.min(...rects.map((line) => line.top)),
+                bottom: Math.max(...rects.map((line) => line.bottom)),
+              }
+            : intersectSelectionRects(rect, [
+                viewportRect,
+                ...selectionClipRects(
+                  common.nodeType === Node.ELEMENT_NODE
+                    ? (common as Element)
+                    : common.parentElement,
+                  viewport,
+                ),
+              ]),
+          // The message's own edge, so selections without a release point share one column.
+          anchorLeft: captured.sourceAnchor.source.getBoundingClientRect().left,
+          releaseX,
+          touchClearance,
         },
       });
     };
@@ -247,6 +262,12 @@ export function SelectionCitationToolbar<T extends { readonly text: string }>({
       ...(allowPreventedSelectionStart ? { allowPreventedSelectionStart } : {}),
       restoreAfterScroll: true,
       immediateMultiClick: true,
+      canHandleTouchSelection: (target) =>
+        isElementOfAnyWindow(target) &&
+        !target.closest("a, button, img, [role=button]") &&
+        !isEditableFocused(target) &&
+        captureAssistantTextSelection(viewport, view.getSelection())?.source.contains(target) ===
+          true,
       onSelection: update,
       onDismiss: clear,
     });
@@ -270,8 +291,11 @@ export function SelectionCitationToolbar<T extends { readonly text: string }>({
     actionsRef.current?.cancel();
     setSelection(null);
   };
-  const cite = (destination: CitationDestination) => {
-    if (tooLong || !onCite?.(selection.citation, selection.sourceAnchor, destination)) return false;
+  const cite = (destination: CitationDestination, event?: MouseEvent<HTMLButtonElement>) => {
+    const sourceAnchor = event
+      ? withCiteClick(selection.sourceAnchor, event)
+      : selection.sourceAnchor;
+    if (tooLong || !onCite?.(selection.citation, sourceAnchor, destination)) return false;
     if (!preserveSelection) view.getSelection()?.removeAllRanges();
     dismiss();
     return true;
@@ -306,7 +330,7 @@ export function SelectionCitationToolbar<T extends { readonly text: string }>({
             disabled: true,
           }
         : {})}
-      onAskInChat={onCite ? () => cite("chat") : undefined}
+      onAskInChat={onCite ? (event) => cite("chat", event) : undefined}
       onAskInSideChat={onCite && sideChatOffered && !tooLong ? () => cite("side-chat") : undefined}
       fileActions={
         fileActions && {
@@ -325,7 +349,7 @@ export function SelectionCitationToolbar<T extends { readonly text: string }>({
       onReadFromHere={read}
       onKeyDown={dismissOnEscape}
     />,
-    portalContainer ?? document.body,
+    container ?? portalContainer ?? document.body,
   );
 }
 

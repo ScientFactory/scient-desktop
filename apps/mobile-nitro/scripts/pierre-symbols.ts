@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- a one-off generator script, not app code.
+// oxlint-disable effecttsgo/node-builtin-import -- a one-off generator script, not app code.
 // Writes the Pierre icons that native Android chrome (T3UIKit's menus) draws for SF Symbol names:
 // one vector drawable per icon from @pierre/icons' v2 set, or from src/ui/icons/pierre-custom for
 // glyphs Pierre doesn't draw yet, and the SF name → drawable table Kotlin reads. Run after the

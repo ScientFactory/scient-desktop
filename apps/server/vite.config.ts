@@ -1,6 +1,9 @@
 import "vite-plus/test/config";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- tsdown needs the asset path when it reads this config.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- tsdown embeds the server assets and Pi extension as source text.
+import * as NodeFS from "node:fs";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- tsdown needs the asset path when it reads this config.
 import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
 import { defineConfig, mergeConfig } from "vite-plus";
 
 import baseConfig from "../../vite.config.ts";
@@ -24,6 +27,19 @@ import { CLI_BUNDLE_ALIASES } from "../../scripts/lib/cli-bundle-aliases.ts";
 
 export { shouldBundleCliDependency };
 
+const sourceDir = NodePath.join(import.meta.dirname, "src");
+// Vitest also loads this config. Walking src here makes every cached test task
+// depend on unrelated files. Read the embedded assets only when packing the CLI.
+const readServerAssets = () =>
+  Object.fromEntries(
+    NodeFS.globSync("**/*.raw.{html,js,mjs,cjs}", { cwd: sourceDir })
+      .sort()
+      .map((file) => [
+        file.replaceAll("\\", "/"),
+        NodeFS.readFileSync(NodePath.join(sourceDir, file), "utf8"),
+      ]),
+  );
+
 const repoEnv = loadRepoEnv();
 const serverManifestPath = NodePath.join(import.meta.dirname, "package.json");
 // The desktop packager passes APP_VERSION; it can equal the manifest at a commit tagged otherwise.
@@ -43,6 +59,7 @@ const packBootstrap = packMode === "1";
 const packExecutable = packBootstrap || packMode === "bundle";
 const cliAssetDir = process.env.T3CODE_CLI_ASSET_DIR ?? "";
 if (packExecutable && !cliAssetDir) throw new Error("Build the executable with build:exe.");
+const bundledOfficeEngines = new Set<string>();
 const SEA_TARGETS = {
   "darwin-arm64": { platform: "darwin", arch: "arm64" },
   "darwin-x64": { platform: "darwin", arch: "x64" },
@@ -121,14 +138,57 @@ export default mergeConfig(
             };
           },
         },
+        {
+          // T3 always launches the user's Copilot CLI. The SDK's in-process runtime is unused, and
+          // it imports koffi, which a single executable cannot load.
+          name: "t3code:copilot-in-process-runtime",
+          load: {
+            filter: { id: /copilot-sdk[\\/]dist[\\/]ffiRuntimeHost\.js$/ },
+            handler: () => ({ code: "export const FfiRuntimeHost = undefined;", moduleType: "js" }),
+          },
+        },
+        {
+          // The web client beside the bundle already ships these engines.
+          name: "t3code:office-engines",
+          transform: {
+            filter: { id: /@betteroffice/, code: /_bg\.wasm/ },
+            // SCIENT-FORK: `id` finds the engine for a build without the web client.
+            handler: (source, id) => ({
+              map: null,
+              code: source.replaceAll(
+                /new URL\("(\.\/generated\/(?:edit\/)?((?:docx_edit|pptx_wasm|xlsx_wasm)_bg)\.wasm)",import\.meta\.url\)/g,
+                (_, file: string, engine: string) => {
+                  bundledOfficeEngines.add(engine);
+                  // SCIENT-FORK:START — a development build has no web client, so it reads the
+                  // engine from its package.
+                  if (process.env.SCIENT_SKIP_WEB_CLIENT === "1") {
+                    const engineUrl = new URL(file, NodeURL.pathToFileURL(id));
+                    return `new URL(${JSON.stringify(engineUrl.href)})`;
+                  }
+                  // SCIENT-FORK:END
+                  const assets = 'new URL("./client/assets/",import.meta.url)';
+                  return `new URL(process.getBuiltinModule("node:fs").readdirSync(${assets}).find((name)=>name.startsWith("${engine}-")),${assets})`;
+                },
+              ),
+            }),
+          },
+          buildEnd() {
+            // SCIENT-FORK: the service launcher is packed on its own and reads no Office file.
+            if (![...this.getModuleIds()].some((id) => id.endsWith("officeText.ts"))) return;
+            if (!packBootstrap && bundledOfficeEngines.size !== 3)
+              this.error("BetterOffice changed how it locates its engines.");
+          },
+        },
       ],
       // SEA embeds one entry; expose the workers as hidden subcommands.
+      // Desktop precompiles server.mjs. Shared chunks can also be named server-<hash>.mjs.
       entry: packBootstrap
         ? ["src/bin.ts"]
         : packExecutable
           ? ["src/binMain.ts"]
           : [
               "src/bin.ts",
+              "src/server.ts",
               // SCIENT-FORK:START — execute the real bundled engine from installed qualification.
               "src/overleaf-packaging-probe.ts",
               "src/speech-packaging-probe.ts",
@@ -181,6 +241,17 @@ export default mergeConfig(
         js: "#!/usr/bin/env node\n",
       },
       define: {
+        get __T3CODE_SERVER_ASSETS__() {
+          return JSON.stringify(readServerAssets());
+        },
+        get __T3CODE_PI_MCP_EXTENSION__() {
+          return JSON.stringify(
+            NodeFS.readFileSync(
+              new URL("../../packages/provider-pi/src/server/mcpExtension.ts", import.meta.url),
+              "utf8",
+            ),
+          );
+        },
         __T3CODE_BUILD_CHANNEL__: JSON.stringify(cliBuildChannel),
         __T3CODE_BUILD_RELAY_URL__: JSON.stringify(
           SCIENT_DESKTOP_IDENTITY.cloudEnabled ? (repoEnv.T3CODE_RELAY_URL?.trim() ?? "") : "",
@@ -215,7 +286,10 @@ export default mergeConfig(
     test: {
       // Parallel sqlite/git/worktree/orchestration tests introduce load-sensitive flakes.
       fileParallelism: false,
-      sequence: { sequencer: WeightedShardSequencer },
+      // SCIENT-FORK:START — Vitest requires a separate group for the server's serial worker limit
+      // in mixed runs. Keep both server projects together for parallel CI shards.
+      sequence: { sequencer: WeightedShardSequencer, groupOrder: 1 },
+      // SCIENT-FORK:END
       projects: [
         {
           extends: true,
@@ -231,6 +305,12 @@ export default mergeConfig(
             name: "unit-pure",
             include: pureUnitFiles,
             isolate: false,
+            // SCIENT-FORK:START — neither which file loads first nor what one leaves may matter here.
+            setupFiles: [
+              "./src/testUtils/sharedProcess.setup.ts",
+              "../../packages/shared/src/testing/leavesNothingBehind.ts",
+            ],
+            // SCIENT-FORK:END
             benchmark: { exclude: ["**/*"] },
           },
         },

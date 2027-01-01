@@ -3,13 +3,10 @@ import {
   scopedThreadKey,
   scopeProjectRef,
 } from "@t3tools/client-runtime/environment";
-import {
-  type EnvironmentId,
-  INCOGNITO_BROWSER_PROFILE_ID,
-  type PreviewSessionSnapshot,
-  type ScopedProjectRef,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { INCOGNITO_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile";
+import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { PreviewSessionSnapshot } from "@t3tools/contracts/preview";
 import { create } from "zustand";
 import { useShallow } from "zustand/react/shallow";
 
@@ -17,11 +14,13 @@ import { isWildcardHost } from "@t3tools/shared/hostClassification";
 import { normalizePreviewUrl } from "@t3tools/shared/preview";
 import {
   previewStateAtom,
-  previewThreadRefsAtom,
   readThreadPreviewState,
   type ThreadPreviewState,
 } from "~/previewStateStore";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
+// SCIENT-FORK:START — release title observers when a thread leaves the preview index.
+import { followPreviewThreads } from "~/scient/previewPresentation/followPreviewThreads";
+// SCIENT-FORK:END
 import {
   readProject,
   readProjects,
@@ -690,30 +689,18 @@ function recordPreviewTitles(
 
 /** Records settled page titles for every thread with previews, for the life of the page. */
 export function startPreviewTitleRecording(): () => void {
-  const followed = new Map<string, () => void>();
-  const followNewThreads = (refs: ReadonlyMap<string, ScopedThreadRef>) => {
-    for (const [threadKey, threadRef] of refs) {
-      if (followed.has(threadKey)) continue;
-      const atom = previewStateAtom(threadKey);
-      let previousSessions = appAtomRegistry.get(atom).sessions;
-      followed.set(
-        threadKey,
-        appAtomRegistry.subscribe(atom, (next) => {
-          if (next.sessions === previousSessions) return;
-          const changedSince = previousSessions;
-          previousSessions = next.sessions;
-          recordPreviewTitles(threadRef, next, { changedSince });
-        }),
-      );
-    }
-  };
-  const stopIndex = appAtomRegistry.subscribe(previewThreadRefsAtom, followNewThreads, {
-    immediate: true,
+  // SCIENT-FORK:START — scient/previewPresentation/followPreviewThreads owns both index edges.
+  return followPreviewThreads((threadKey, threadRef) => {
+    const atom = previewStateAtom(threadKey);
+    let previousSessions = appAtomRegistry.get(atom).sessions;
+    return appAtomRegistry.subscribe(atom, (next) => {
+      if (next.sessions === previousSessions) return;
+      const changedSince = previousSessions;
+      previousSessions = next.sessions;
+      recordPreviewTitles(threadRef, next, { changedSince });
+    });
   });
-  return () => {
-    stopIndex();
-    for (const stop of followed.values()) stop();
-  };
+  // SCIENT-FORK:END
 }
 
 export function removeUrlForThread(ref: ScopedThreadRef, url: string): void {

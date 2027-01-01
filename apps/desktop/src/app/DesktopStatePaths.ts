@@ -16,9 +16,16 @@ export function resolveDesktopBaseDir(input: {
   readonly joinPath: JoinPath;
   readonly scientNextHome: Option.Option<string>;
 }): string {
-  return Option.getOrElse(normalizeConfiguredBaseDir(input.scientNextHome), () =>
-    input.joinPath(input.homeDirectory, SCIENT_DESKTOP_IDENTITY.baseDirName),
-  );
+  const configured = normalizeConfiguredBaseDir(input.scientNextHome);
+  if (Option.isNone(configured))
+    return input.joinPath(input.homeDirectory, SCIENT_DESKTOP_IDENTITY.baseDirName);
+  const baseDir = configured.value;
+  // Same rule as the server's resolveBaseDir, or the two would keep their state in different folders.
+  if (baseDir === "~") return input.homeDirectory;
+  if (baseDir.startsWith("~/") || baseDir.startsWith("~\\")) {
+    return input.joinPath(input.homeDirectory, baseDir.slice(2));
+  }
+  return baseDir;
 }
 
 export function resolveDesktopStateDir(input: {

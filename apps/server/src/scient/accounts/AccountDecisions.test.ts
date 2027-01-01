@@ -1,15 +1,10 @@
 import { describe, expect, it } from "@effect/vitest";
-import {
-  ProjectId,
-  ThreadId,
-  defaultAccountControls,
-  type AccountSummary,
-} from "@t3tools/contracts";
+import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { defaultAccountControls, type AccountSummary } from "@t3tools/contracts/scient/accounts";
 import {
   applyApprovalDecision,
   authorizationDecision,
   automaticSignInOnHold,
-  effectiveProfile,
   inScope,
   isGoogleSessionRow,
   signInHeld,
@@ -76,15 +71,6 @@ describe("account grant decisions", () => {
     ]);
     expect(applyApprovalDecision(ask, "project", projectId).allowedProjects).toEqual([projectId]);
     expect(applyApprovalDecision(ask, "always", projectId).access).toBe("allowed");
-  });
-  it("uses default profile grants until a record overrides them", () => {
-    const record = { ...effectiveProfile([], "profile"), access: "off" as const };
-    expect(effectiveProfile([], "profile")).toMatchObject({
-      access: "allowed",
-      scope: { type: "all-projects" },
-      scriptSignIn: true,
-    });
-    expect(effectiveProfile([record], "profile")).toBe(record);
   });
   it("binds website use to HTTPS domains or exact origins without lookalike matches", () => {
     expect(siteMatches(["example.com"], "https://login.example.com")).toBe(true);

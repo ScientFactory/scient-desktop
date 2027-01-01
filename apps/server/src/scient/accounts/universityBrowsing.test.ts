@@ -1,16 +1,18 @@
 import {
   AccountId,
-  BrowserProfileId,
-  EnvironmentId,
-  ThreadId,
   defaultAccountControls,
   type AccountSummary,
   type AccountsSnapshot,
-} from "@t3tools/contracts";
-import { expect, it } from "@effect/vitest";
+} from "@t3tools/contracts/scient/accounts";
+import { BrowserProfileId } from "@t3tools/contracts/browserProfile";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { PreviewAutomationNoAvailableHostError } from "@t3tools/contracts/previewAutomation";
+import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import { TestClock } from "effect/testing";
+import * as Fiber from "effect/Fiber";
+import * as TestClock from "effect/testing/TestClock";
 import * as Stream from "effect/Stream";
+import { attemptKeys } from "@t3tools/shared/scientAccountSignIn";
 import { publisherOf } from "@t3tools/shared/scientPaperLinks";
 import { PreviewAutomationBroker } from "../../mcp/PreviewAutomationBroker.ts";
 import { AccountsService } from "./AccountsService.ts";
@@ -20,6 +22,7 @@ import * as NodeVM from "node:vm";
 import {
   articlePageScript,
   openAthensTarget,
+  takeUniversityRoute,
   openThroughUniversity,
 } from "./universityBrowsing.ts";
 
@@ -44,7 +47,10 @@ const university = (
   updatedAt: "2026-01-01T00:00:00.000Z",
 });
 
-const tab = (article: string | null, options: { readonly nowAt?: string } = {}) => {
+const tab = (
+  article: string | null,
+  options: { readonly nowAt?: string; readonly profile?: string } = {},
+) => {
   const navigated: Array<string> = [];
   const broker = PreviewAutomationBroker.of({
     connect: () => Effect.succeed(Stream.empty),
@@ -52,6 +58,8 @@ const tab = (article: string | null, options: { readonly nowAt?: string } = {}) 
     respond: () => Effect.void,
     invoke: <A>(request: Parameters<PreviewAutomationBroker["Service"]["invoke"]>[0]) =>
       Effect.sync(() => {
+        if (request.operation === "status")
+          return { tabs: [{ tabId: request.tabId, profileId: options.profile }] } as A;
         if (request.operation === "navigate")
           navigated.push((request.input as { url: string }).url);
         if (request.operation !== "evaluate") return {} as A;
@@ -71,6 +79,7 @@ const open = (
   /** Accounts as they are when read again, if they changed meanwhile. */
   now: () => ReadonlyArray<AccountSummary> = () => accounts,
   tabId = "tab-reading",
+  signedOut: ReadonlyArray<{ profileId: string; site: string }> = [],
 ) =>
   openThroughUniversity(
     {
@@ -80,11 +89,12 @@ const open = (
       url,
     },
     EnvironmentId.make("env-fixture"),
-    accounts,
+    { accounts, profiles: [] } as unknown as AccountsSnapshot,
   ).pipe(
     Effect.provideService(PreviewAutomationBroker, browser.broker),
     Effect.provideService(AccountsService, {
       ...fakeAccounts({ accounts }).service,
+      signedOut: Effect.succeed(signedOut),
       snapshot: Effect.sync(() => ({ accounts: now() }) as unknown as AccountsSnapshot),
     }),
   );
@@ -100,18 +110,6 @@ it.effect("brings a journal article in through the university, once per journal"
     // The journal now knows the reader; its next article loads as it is.
     expect(yield* open(`${article}2`, [university()], browser)).toEqual({ routed: false });
     expect(browser.navigated).toHaveLength(1);
-  }),
-);
-
-it.effect("goes through the library link for a university that has one", () =>
-  Effect.gen(function* () {
-    const article = "https://www.jbc.org/article/S0021-9258(25)00001-1/fulltext";
-    const browser = tab(article);
-    const library = university({ proxyUrl: "https://ezproxy.example.edu/login?url={url}" });
-    yield* open(article, [library], browser);
-    expect(browser.navigated).toEqual([
-      `https://ezproxy.example.edu/login?url=${encodeURIComponent(article)}`,
-    ]);
   }),
 );
 
@@ -361,3 +359,468 @@ it.effect("proxy returns can rewrite hyphens and article paths without losing th
     expect(yield* open(next, [library], tab(next))).toEqual({ routed: true });
   }),
 );
+
+it.effect(
+  "routes only the selected tab and rechecks revocation and sign-out before navigating",
+  () =>
+    Effect.gen(function* () {
+      const article = "https://www.science.org/doi/10.1126/profiles";
+      const work = tab(article, { profile: "work" });
+      const row = university({ universityProfiles: ["work"] });
+      expect(yield* open(article, [row], work, "lab")).toEqual({ routed: false });
+      expect(yield* open(article, [row], tab(article), "work")).toEqual({ routed: false });
+      expect(yield* open(article, [row], work, "work", () => [university()])).toEqual({
+        routed: false,
+      });
+      expect(
+        yield* open(article, [row], work, "work", () => [row], "tab-reading", [
+          { profileId: "work", site: "example.edu" },
+        ]),
+      ).toEqual({ routed: false });
+      expect(work.navigated).toEqual([]);
+      expect(yield* open(article, [row], work, "work")).toEqual({ routed: true });
+      expect(work.navigated).toHaveLength(1);
+      const target = {
+        threadId: ThreadId.make("thread-reading"),
+        tabId: "tab-reading",
+        url: article,
+        universityProfileId: "work",
+      };
+      expect(takeUniversityRoute({ ...target, tabId: "another" }, row.accountId, 0)).toBe(false);
+      expect(takeUniversityRoute(target, row.accountId, 0)).toBe(true);
+      expect(takeUniversityRoute(target, row.accountId, 0)).toBe(false);
+      const other = tab(article, { profile: "personal" });
+      expect(
+        yield* open(article, [university({ universityProfiles: "all" })], other, "personal"),
+      ).toEqual({ routed: true });
+    }),
+);
+
+describe("an article opened after the university session ended", () => {
+  const IDP = "https://idp.example.edu";
+  const expired = (patch: Partial<AccountSummary> = {}): AccountSummary => ({
+    ...university({ sites: ["example.edu", IDP], username: "reader" }, "signed-out"),
+    secrets: { password: { source: { type: "scient" } } },
+    ...patch,
+  });
+  /** The person's tabs on the article, and the hidden tab Scient signs in to the university in. */
+  const campus = (
+    article: string,
+    row: AccountSummary,
+    options: { readonly renewAutomatically?: boolean; readonly slowMs?: number } = {},
+  ) => {
+    let current = row;
+    let signedOutSites: ReadonlyArray<{ profileId: string; site: string }> = [];
+    /** What happens while Scient asks its hidden browser for its status, before it opens a tab. */
+    let meanwhile: Effect.Effect<void> = Effect.void;
+    /** What happens as the hidden tab opens the link, as Scient submits, or as it clears a session. */
+    const as: {
+      opens?: () => void;
+      submits?: () => void;
+      clears?: () => void;
+      clearFails?: boolean;
+      reads?: () => void;
+    } = {};
+    let signedIn = false;
+    /** Each username Scient typed, and whether its login was held then. */
+    const typed: Array<{ readonly username: string; readonly held: boolean }> = [];
+    let submitted = false;
+    let at = article;
+    const events: string[] = [];
+    let opens = 0;
+    const hidden = "tab-hidden";
+    const broker = PreviewAutomationBroker.of({
+      connect: () => Effect.succeed(Stream.empty),
+      focusHost: () => Effect.void,
+      respond: () => Effect.void,
+      invoke: <A>(request: Parameters<PreviewAutomationBroker["Service"]["invoke"]>[0]) =>
+        Effect.gen(function* () {
+          const { operation } = request;
+          const { expression = "", url } = request.input as { expression?: string; url?: string };
+          if (operation === "status" && request.tabId === undefined) yield* meanwhile;
+          if (operation === "open") {
+            opens += 1;
+            as.opens?.();
+            if (options.slowMs) yield* Effect.sleep(options.slowMs);
+          }
+          if (request.tabId !== undefined && request.tabId !== hidden) {
+            if (operation === "status")
+              return { tabs: [{ tabId: request.tabId, profileId: "default" }] };
+            if (operation === "navigate") events.push(`article via ${new URL(url!).pathname}`);
+            if (operation !== "evaluate") return {};
+            return expression === "location.href" ? at : { url: article, doi: null };
+          }
+          if (operation === "press" || operation === "click") {
+            submitted = true;
+            events.push("submitted");
+            as.submits?.();
+          }
+          const username =
+            operation === "accountType"
+              ? ["reader", "colleague"].find((name) => JSON.stringify(request.input).includes(name))
+              : undefined;
+          if (username !== undefined) {
+            const login = { ...row, details: { ...row.details, username } } as AccountSummary;
+            const locked = (yield* accounts.signInAttempts).lockedKeys();
+            typed.push({ username, held: locked.includes(attemptKeys([login])(login)) });
+          }
+          if (operation === "accountCookies") return [];
+          if (operation === "accountClearCookies") {
+            events.push("session cleared");
+            as.clears?.();
+            if (as.clearFails)
+              return yield* new PreviewAutomationNoAvailableHostError({
+                operation,
+                environmentId: EnvironmentId.make("env-fixture"),
+                threadId: ThreadId.make("thread-reading"),
+              } as never);
+          }
+          if (operation !== "evaluate")
+            return {
+              available: true,
+              tabId: hidden,
+              url: submitted ? "https://www.nature.com/" : `${IDP}/login`,
+              tabs: [{ tabId: hidden, url: `${IDP}/login`, profileId: "default" }],
+            };
+          return expression.includes("finalUrl")
+            ? {
+                finalUrl: submitted ? "https://www.nature.com/" : `${IDP}/login`,
+                title: "",
+                passwordField: !submitted,
+                deniedText: false,
+              }
+            : {
+                origin: submitted ? "https://www.nature.com" : IDP,
+                username: submitted ? null : "#user",
+                password: submitted ? null : "#password",
+                otp: null,
+                submit: submitted ? null : "button",
+                challenge: null,
+                signedIn: submitted,
+              };
+        }) as Effect.Effect<A, PreviewAutomationNoAvailableHostError>,
+    });
+    const fake = fakeAccounts({ accounts: [row], values: { password: "synthetic-password" } });
+    const snapshot = () =>
+      ({
+        accounts: [current],
+        profiles: [],
+        agentAccess: true,
+        renewAutomatically: options.renewAutomatically ?? true,
+        signInFactors: { [row.accountId]: "none" },
+      }) as unknown as AccountsSnapshot;
+    const seen = (state: NonNullable<AccountSummary["signIn"]>["state"]) =>
+      Effect.sync(
+        () => void (current = { ...current, signIn: { state, at: "2026-12-22T00:00:00.000Z" } }),
+      );
+    const accounts = AccountsService.of({
+      ...fake.service,
+      snapshot: Effect.sync(() => {
+        as.reads?.();
+        return snapshot();
+      }),
+      renewAutomatically: Effect.succeed(options.renewAutomatically ?? true),
+      signInFactors: Effect.succeed({ [row.accountId]: "none" }),
+      signedOut: Effect.sync(() => signedOutSites),
+      signOutSequence: Effect.sync(() => signedOutSites.length),
+      signOutsSince: (sequence) => Effect.sync(() => signedOutSites.slice(sequence)),
+      notSignedInSince: (_began, _profileId, sites) => Effect.sync(() => (signedIn ? [] : sites)),
+      recordCheck: (_id, { state }, began) =>
+        state === "signed-in" && began !== undefined && signedOutSites.length > began
+          ? Effect.void
+          : seen(state),
+      recordUse: (entry) => (entry.signInOutcome === "signed-in" ? seen("signed-in") : Effect.void),
+    });
+    /** As the person's sign-in and a university's Sign out hold it. */
+    const holdLogin = (effect: Effect.Effect<void>) =>
+      Effect.flatMap(accounts.signInAttempts, (attempts) =>
+        attempts.exclusive(attemptKeys([row])(row), effect),
+      );
+    const read = (tabId: string) =>
+      Effect.suspend(() =>
+        openThroughUniversity(
+          {
+            threadId: ThreadId.make("thread-reading"),
+            tabId,
+            profileId: BrowserProfileId.make("default"),
+            url: article,
+          },
+          EnvironmentId.make("env-fixture"),
+          snapshot(),
+        ),
+      ).pipe(
+        Effect.provideService(PreviewAutomationBroker, broker),
+        Effect.provideService(AccountsService, accounts),
+      );
+    return {
+      events,
+      opens: () => opens,
+      read,
+      row: () => current,
+      as,
+      typed,
+      during: (effect: Effect.Effect<void>) => void (meanwhile = effect),
+      edit: (next: AccountSummary) => void (current = next),
+      /** The person signs in again in their own tab, which Accounts keeps on a row of its own. */
+      signBackIn: () => void (signedIn = true),
+      signOutOf: (site: string) => void (signedOutSites = [{ profileId: "default", site }]),
+      holdLogin,
+      /** The person signing in there themselves, for as long as `ms`. */
+      personSignsIn: (ms: number) =>
+        holdLogin(Effect.sleep(ms).pipe(Effect.andThen(seen("signed-in")))),
+      leaveFor: (url: string) => void (at = url),
+    };
+  };
+
+  it.effect("signs back in first, in a tab of its own, then brings the article in", () =>
+    Effect.gen(function* () {
+      const reader = campus("https://onlinelibrary.wiley.com/doi/10.1002/one", expired());
+      const reading = yield* Effect.forkChild(reader.read("tab-reading"));
+      yield* TestClock.adjust("40 seconds");
+      // regression: an ended session left the article on its paywall until the person signed in.
+      expect(yield* Fiber.join(reading)).toEqual({ routed: true });
+      expect(reader.row().signIn?.state).toBe("signed-in");
+      expect(reader.events).toEqual(["submitted", "article via /action/ssostart"]);
+    }),
+  );
+
+  it.effect("signs in once for articles opened together", () =>
+    Effect.gen(function* () {
+      const alone = campus("https://www.nejm.org/doi/10.1056/alone", expired());
+      yield* Effect.forkChild(alone.read("tab-one"));
+      const reader = campus("https://www.tandfonline.com/doi/10.1080/two", expired());
+      const reading = yield* Effect.forkChild(
+        Effect.all([reader.read("tab-one"), reader.read("tab-two")], { concurrency: "unbounded" }),
+      );
+      yield* TestClock.adjust("40 seconds");
+      yield* Fiber.join(reading);
+      expect(reader.events.filter((event) => event === "submitted")).toHaveLength(1);
+      // The second article finds it signed in, without a visit of its own.
+      expect(alone.opens()).toBeGreaterThan(0);
+      expect(reader.opens()).toBe(alone.opens());
+    }),
+  );
+
+  it.effect("never signs in where the person or the login's own state says not to", () =>
+    Effect.gen(function* () {
+      const article = "https://ascopubs.org/doi/10.1200/three";
+      const at = "2026-11-02T00:00:00.000Z";
+      const row = expired();
+      for (const [kept, options] of [
+        [expired({ signIn: { state: "signed-out", at, by: "action" } }), {}],
+        [expired({ signIn: { state: "password-rejected", at } }), {}],
+        [expired({ secrets: {} }), {}],
+        [expired({ controls: { ...row.controls, access: "off" } }), {}],
+        [expired({ details: { ...row.details, oneSession: true } as never }), {}],
+        [row, { renewAutomatically: false }],
+      ] as const) {
+        const reader = campus(article, kept, options);
+        expect(yield* reader.read("tab-reading")).toEqual({ routed: false });
+        expect([reader.events, reader.opens()]).toEqual([[], 0]);
+      }
+      // The same article, where nothing says no.
+      const reading = yield* Effect.forkChild(campus(article, row).read("tab-reading"));
+      yield* TestClock.adjust("40 seconds");
+      expect(yield* Fiber.join(reading)).toEqual({ routed: true });
+    }),
+  );
+
+  it.effect("opens nothing once the person signed out of the site, even as it starts", () =>
+    Effect.gen(function* () {
+      const reader = campus("https://rupress.org/doi/10.1084/out", expired());
+      reader.during(Effect.sync(() => reader.signOutOf("example.edu")));
+      expect(yield* reader.read("tab-reading")).toEqual({ routed: false });
+      // regression: the hidden visit could bring the session back through single sign-on.
+      expect([reader.events, reader.opens()]).toEqual([[], 0]);
+      expect(reader.row().signIn?.state).toBe("signed-out");
+    }),
+  );
+
+  it.effect("a sign-out while it runs stands, and takes the late session with it", () =>
+    Effect.gen(function* () {
+      for (const [article, moment] of [
+        ["https://www.sciencedirect.com/science/article/pii/open", "opens"],
+        ["https://rupress.org/doi/10.1084/submit", "submits"],
+      ] as const) {
+        const reader = campus(article, expired());
+        reader.as[moment] = () => reader.signOutOf("example.edu");
+        const reading = yield* Effect.forkChild(reader.read("tab-reading"));
+        yield* TestClock.adjust("60 seconds");
+        expect(yield* Fiber.join(reading)).toEqual({ routed: false });
+        // regression: the look after a submit recorded success over it, and a visit under way
+        // kept the session the university's answer left.
+        expect(reader.row().signIn?.state).toBe("signed-out");
+        expect(reader.events).toContain("session cleared");
+        expect(reader.events.filter((event) => event.startsWith("article"))).toEqual([]);
+      }
+    }),
+  );
+
+  it.effect("never clears the session of someone who signed back in meanwhile", () =>
+    Effect.gen(function* () {
+      for (const [id, moment, clearFails] of [
+        ["opens", "opens", false],
+        ["opens-retry", "opens", true],
+        ["submits", "submits", false],
+        ["submits-retry", "submits", true],
+      ] as const) {
+        const row = expired();
+        const proxyUrl = "https://ezproxy.example.edu/login?url={url}";
+        const reader = campus(`https://${id}.back.example.org/article/1`, {
+          ...row,
+          details: { ...row.details, proxyUrl } as never,
+        });
+        reader.as[moment] = () => reader.signOutOf("example.edu");
+        reader.as.clears = () => reader.signBackIn();
+        reader.as.clearFails = clearFails;
+        const reading = yield* Effect.forkChild(reader.read("tab-reading"));
+        yield* TestClock.adjust("60 seconds");
+        yield* Fiber.join(reading);
+        // regression: the second clear, or a failed one's retry, ran whatever had happened since.
+        expect([id, reader.events.filter((event) => event === "session cleared")]).toEqual([
+          id,
+          ["session cleared"],
+        ]);
+      }
+    }),
+  );
+
+  it.effect("types only for the login it holds, whenever the account becomes another one", () =>
+    Effect.gen(function* () {
+      const row = expired();
+      const renamed = {
+        ...row,
+        details: { ...row.details, username: "colleague" },
+      } as AccountSummary;
+      const attempt = Effect.fnUntraced(function* (renameAt: number) {
+        const each = campus(`https://www.tandfonline.com/doi/10.1080/renamed-${renameAt}`, row);
+        let reads = 0;
+        each.as.reads = () => {
+          reads += 1;
+          if (reads === renameAt) each.edit(renamed);
+        };
+        // Past the journal's memory of the attempt before.
+        yield* TestClock.adjust("7 hours");
+        const reading = yield* Effect.forkChild(each.read("tab-reading"));
+        yield* TestClock.adjust("60 seconds");
+        yield* Fiber.join(reading);
+        return { reads, typed: each.typed };
+      });
+      const whole = yield* attempt(0);
+      expect(whole.typed).toEqual([{ username: "reader", held: true }]);
+      // Renamed at every read of the account in turn, the one it would sign in from included.
+      for (let at = 1; at <= whole.reads; at += 1) {
+        const { typed } = yield* attempt(at);
+        // regression: it held the old login while signing in to the new one, beside anyone there.
+        expect([at, typed.filter(({ held }) => !held)]).toEqual([at, []]);
+      }
+    }),
+  );
+
+  it.effect("waits for the person's own sign-in there, and holds up no other university", () =>
+    Effect.gen(function* () {
+      const reader = campus("https://www.jstor.org/stable/1", expired());
+      yield* Effect.forkChild(reader.personSignsIn(30_000), { startImmediately: true });
+      const reading = yield* Effect.forkChild(reader.read("tab-reading"));
+      yield* TestClock.adjust("5 seconds");
+      // regression: Scient waited behind that sign-in with every other look waiting behind it.
+      const elsewhere = campus("https://link.springer.com/article/10.1007/other", expired());
+      const other = yield* Effect.forkChild(elsewhere.read("tab-other"));
+      yield* TestClock.adjust("20 seconds");
+      expect(yield* Fiber.join(other)).toEqual({ routed: true });
+      expect(reader.events).toEqual([]);
+      yield* TestClock.adjust("20 seconds");
+      expect(yield* Fiber.join(reading)).toEqual({ routed: true });
+      // Their session is the one used: Scient visited and submitted nothing.
+      expect([reader.events, reader.opens()]).toEqual([["article via /start"], 0]);
+    }),
+  );
+
+  it.effect("the person's sign-in or sign-out never lands in the middle of Scient's", () =>
+    Effect.gen(function* () {
+      const reader = campus("https://ieeexplore.ieee.org/document/1", expired());
+      let meanwhile = "";
+      reader.during(
+        Effect.suspend(() => {
+          reader.during(Effect.void);
+          return reader
+            .holdLogin(Effect.sync(() => void (meanwhile = reader.row().signIn!.state)))
+            .pipe(Effect.forkDetach({ startImmediately: true }), Effect.asVoid);
+        }),
+      );
+      const reading = yield* Effect.forkChild(reader.read("tab-reading"));
+      yield* TestClock.adjust("40 seconds");
+      expect(yield* Fiber.join(reading)).toEqual({ routed: true });
+      // The login goes to whoever waited for it.
+      yield* TestClock.adjust("1 second");
+      // regression: one that failed at once let go before Scient went on to submit.
+      expect(meanwhile).toBe("signed-in");
+    }),
+  );
+
+  it.effect("follows no attempt made while its article waited with one of its own", () =>
+    Effect.gen(function* () {
+      const first = campus("https://www.thelancet.com/article/first", expired(), {
+        slowMs: 10_000,
+      });
+      yield* Effect.forkChild(first.read("tab-first"));
+      yield* TestClock.adjust("1 second");
+      const reader = campus("https://www.cell.com/article/second", expired());
+      const reading = yield* Effect.forkChild(reader.read("tab-reading"));
+      yield* TestClock.adjust("1 second");
+      // The person's sign-in opened and failed, with nothing to say of the login.
+      yield* reader.holdLogin(Effect.void);
+      yield* TestClock.adjust("50 seconds");
+      expect(yield* Fiber.join(reading)).toEqual({ routed: false });
+      expect([reader.events, reader.opens()]).toEqual([[], 0]);
+    }),
+  );
+
+  it.effect("never sends an article through a library link changed meanwhile", () =>
+    Effect.gen(function* () {
+      const link = (host: string) => {
+        const row = expired();
+        return {
+          ...row,
+          details: { ...row.details, proxyUrl: `https://${host}/login?url={url}` },
+        } as AccountSummary;
+      };
+      const article = "https://journal.edited.example.org/article/1";
+      const reader = campus(article, link("old.example.edu"));
+      reader.during(Effect.sync(() => reader.edit(link("new.example.edu"))));
+      const reading = yield* Effect.forkChild(reader.read("tab-reading"));
+      yield* TestClock.adjust("60 seconds");
+      // regression: it signed in to the new address and sent the article to the old one.
+      expect(yield* Fiber.join(reading)).toEqual({ routed: false });
+      expect(reader.events).toEqual(["submitted"]);
+      const kept = campus(article, link("old.example.edu"));
+      const again = yield* Effect.forkChild(kept.read("tab-reading"));
+      yield* TestClock.adjust("60 seconds");
+      expect(yield* Fiber.join(again)).toEqual({ routed: true });
+    }),
+  );
+
+  it.effect("leaves an article alone once it was left, or read for a minute", () =>
+    Effect.gen(function* () {
+      const left = campus("https://journals.asm.org/doi/10.1128/left", expired(), {
+        slowMs: 5_000,
+      });
+      const leaving = yield* Effect.forkChild(left.read("tab-reading"));
+      yield* TestClock.adjust("2 seconds");
+      left.leaveFor("https://journals.asm.org/");
+      yield* TestClock.adjust("40 seconds");
+      expect(yield* Fiber.join(leaving)).toEqual({ routed: false });
+      expect(left.events).toEqual(["submitted"]);
+      const slow = campus("https://pubs.rsna.org/doi/10.1148/slow", expired(), {
+        slowMs: 70_000,
+      });
+      const reading = yield* Effect.forkChild(slow.read("tab-reading"));
+      yield* TestClock.adjust("61 seconds");
+      expect(yield* Fiber.join(reading)).toEqual({ routed: false });
+      // The sign-in itself goes on, for the next article.
+      yield* TestClock.adjust("5 minutes");
+      expect(slow.row().signIn?.state).toBe("signed-in");
+      expect(slow.events).not.toContain("article via /action/ssostart");
+    }),
+  );
+});

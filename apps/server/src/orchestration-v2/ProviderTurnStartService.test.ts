@@ -9,27 +9,28 @@ import {
   CommandId,
   ContextHandoffId,
   ContextTransferId,
-  GitCommandError,
   MessageId,
   NodeId,
   ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ProviderSetupError,
   RunAttemptId,
   RunId,
   ScheduledTaskId,
   ThreadId,
   TurnItemId,
   ProjectId,
+} from "@t3tools/contracts/baseSchemas";
+import { GitCommandError } from "@t3tools/contracts/git";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderSetupError } from "@t3tools/contracts/providerSetup";
+import {
   WORKSPACE_MISSING_ERROR_CODE,
   missingWorkspaceMessage,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
   OrchestrationV2DomainEvent,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -230,6 +231,7 @@ function startWithMissingWorktree(
         layerWorktreeLocation(),
         layerNoTaskFolders,
         Layer.mock(GitWorkflow.GitWorkflowService)({
+          findSavedWorktreeHead: () => Effect.succeed(null),
           pruneWorktrees,
           createWorktree,
           listLocalBranchNames,
@@ -254,6 +256,7 @@ function startWithMissingWorktree(
             projectionReadCount += 1;
             return Effect.succeed({
               ...projection,
+              omittedCompletedRuns: false,
               routableSubagents: (projection.subagents ?? [])
                 .filter(
                   (subagent) =>
@@ -382,6 +385,7 @@ const layerRestoreLeaseTest = () =>
         } as never),
         layerWorktreeLocation(),
         Layer.mock(GitWorkflow.GitWorkflowService)({
+          findSavedWorktreeHead: () => Effect.succeed(null),
           pruneWorktrees: () => Effect.void,
           createWorktree: restoreLeaseCreateWorktree,
           listLocalBranchNames: () => Effect.succeed(["feature/restore"]),
@@ -476,6 +480,15 @@ effectIt.effect("hands a checkout left by a failed recreate to the next restore 
                   target.startsWith(worktreePath) ? checkedOut : pendingSetupMarkers.has(target),
                 ),
               realPath: (target: string) => Effect.succeed(normalize(target)),
+              readLink: (target: string) =>
+                Effect.fail(
+                  PlatformError.systemError({
+                    _tag: "NotFound",
+                    module: "FileSystem",
+                    method: "readLink",
+                    pathOrDescriptor: target,
+                  }),
+                ),
               readFileString: (target: string) =>
                 Effect.fail(
                   PlatformError.systemError({
@@ -492,6 +505,7 @@ effectIt.effect("hands a checkout left by a failed recreate to the next restore 
             } as never),
             layerWorktreeLocation(),
             Layer.mock(GitWorkflow.GitWorkflowService)({
+              findSavedWorktreeHead: () => Effect.succeed(null),
               pruneWorktrees: () => Effect.void,
               createWorktree,
               listLocalBranchNames: () => Effect.succeed(["feature/restore"]),
@@ -1611,8 +1625,16 @@ function makeLocalCommandHarness(input: {
   const createWorktree = vi.fn<GitWorkflow.GitWorkflowService["Service"]["createWorktree"]>(() =>
     Effect.succeed({} as never),
   );
-  const getThreadRecords = vi.fn<ProjectionStore.ProjectionStoreV2Shape["getThreadRecords"]>((id) =>
-    Effect.succeed(id === parentThreadId ? parentRecords : projection),
+  const getThreadRecords = vi.fn<ProjectionStore.ProjectionStoreV2Shape["getThreadRecords"]>(
+    (id, _fields, filter) =>
+      Effect.succeed(
+        id !== parentThreadId
+          ? projection
+          : filter?.forkSource?.withLaterWork === true
+            ? // The projection store excludes turns of later rolled-back runs from this cut.
+              { ...parentRecords, providerTurns: [parentTurns[0]!.turn] }
+            : parentRecords,
+      ),
   );
   const prepareProviderHandoff = vi.fn<
     ContextHandoffService.ContextHandoffServiceV2["Service"]["prepareProviderHandoff"]
@@ -1632,6 +1654,7 @@ function makeLocalCommandHarness(input: {
   const getTurnStartContext = vi.fn(() =>
     Effect.succeed({
       ...projection,
+      omittedCompletedRuns: false,
       routableSubagents: (projection.subagents ?? [])
         .filter(
           (subagent) => subagent.origin === "provider_native" && subagent.status === "completed",
@@ -1746,6 +1769,8 @@ function makeLocalCommandHarness(input: {
           : Layer.succeed(FileSystem.FileSystem, input.fileSystem),
         input.gitWorkflow === undefined
           ? Layer.mock(GitWorkflow.GitWorkflowService)({
+              repositoryRoot: () => Effect.succeed(null),
+              findSavedWorktreeHead: () => Effect.succeed(null),
               pruneWorktrees: () => Effect.void,
               listLocalBranchNames: () => Effect.succeed(["feature/restore"]),
               createWorktree,
@@ -1756,6 +1781,7 @@ function makeLocalCommandHarness(input: {
           get: () =>
             Effect.succeedSome({
               workspaceRoot: input.workspaceRoot ?? "/tmp/native-account-project",
+              trackedFolders: [],
             } as never),
         }),
         Layer.mock(ProjectService.ProjectService)({
@@ -1770,12 +1796,13 @@ function makeLocalCommandHarness(input: {
           getForkSourceRunIds: () => Effect.succeed(parentRecords.runs.map((run) => run.id)),
           getThreadRecords,
           getTurnStartContext,
+          getProviderWakeUpIds: () => Effect.succeed(new Set<MessageId>()),
           getTurnItem: () => Effect.succeed(null),
           getInheritedBackgroundTurnItems,
           getThread,
           getRun,
           hasUnpairedRunInterruptRequest: () => Effect.succeed(false),
-          getTurnStartHistory: () =>
+          getProviderSwitchHistory: () =>
             input.recoveryAfterRollback === true
               ? Effect.succeed(recoveryHistoryItems)
               : input.previousTurn !== undefined
@@ -1789,9 +1816,9 @@ function makeLocalCommandHarness(input: {
                       }),
                     ),
           // SCIENT-FORK: Scient measures native history from byte estimates, not stored items.
-          getNativeHistoryEstimates: () => Effect.succeed([]),
+          sumNativeHistoryEstimates: () => Effect.succeed(0),
           getContextHistoryCandidates,
-          getForkHistoryItems: () => Effect.succeed([]),
+          getForkHistoryItems: (_threadId, items) => Effect.succeed(items ?? []),
           resolveContextHistory: ({ coverage }) =>
             Effect.succeed({
               messages: [],
@@ -1803,6 +1830,7 @@ function makeLocalCommandHarness(input: {
         }),
         Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
           open,
+          holdForTurnStart: (_, effect) => effect,
           forgetLoadedProviderThread: () => Effect.void,
           get: () =>
             Effect.succeed(

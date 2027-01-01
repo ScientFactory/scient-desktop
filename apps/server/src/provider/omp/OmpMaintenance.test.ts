@@ -1,6 +1,8 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import { HttpClient, HttpClientError, HttpClientResponse } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientError from "effect/http/HttpClientError";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import type { ProviderMaintenanceResolutionContext } from "@t3tools/provider-core/server/maintenanceResolver";
@@ -100,20 +102,6 @@ describe("Oh My Pi latest release lookup", () => {
     expect(parseOmpFormulaVersion("not ruby")).toBeNull();
   });
 
-  it.effect("reads npm latest for package-manager and standalone installs", () =>
-    Effect.gen(function* () {
-      const requests: string[] = [];
-      const version = yield* lookup(
-        installation("/usr/local/bin/omp"),
-        { [OMP_NPM_LATEST_URL]: () => Response.json({ version: "18.3.2" }) },
-        requests,
-        yield* ProviderLatestVersions.make(),
-      );
-      expect(version).toBe("18.3.2");
-      expect(requests).toEqual([OMP_NPM_LATEST_URL]);
-    }),
-  );
-
   it.effect("reads the can1357/tap formula for Homebrew installs", () =>
     Effect.gen(function* () {
       const requests: string[] = [];
@@ -194,24 +182,24 @@ describe("Oh My Pi latest release lookup", () => {
 describe("Oh My Pi version advisory", () => {
   const standalone = installation("/usr/local/bin/omp");
 
-  it("proposes only a newer stable release inside the supported major", () => {
+  it("offers a manual upgrade across supported majors only", () => {
     const advisory = shapeOmpVersionAdvisory({
       currentVersion: "18.2.8",
-      latestVersion: "18.3.0",
+      latestVersion: "19.8.16",
       installation: standalone,
       managedAvailable: false,
       checkedAt: null,
     });
     expect(advisory).toMatchObject({
       status: "behind_latest",
-      latestVersion: "18.3.0",
+      latestVersion: "19.8.16",
       canUpdate: false,
       updateCommand: "/usr/local/bin/omp update",
     });
     expect(advisory.message).toContain("/usr/local/bin/omp update");
     expect(advisory.message).not.toContain("Scient-managed");
     for (const [currentVersion, latestVersion] of [
-      ["18.2.8", "19.0.0"],
+      ["19.8.16", "20.0.0"],
       ["18.2.8", "18.4.0-beta.1"],
       ["18.3.0-beta.1", "18.3.0"],
       ["17.9.0", "18.3.0"],

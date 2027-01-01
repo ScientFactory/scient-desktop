@@ -3,7 +3,8 @@
  * settlement are uninterruptible; receipts, never current thread existence, decide ownership. Under
  * the per-import lock, delete only journal-listed files proven uncommitted, never accepted files.
  */
-import { SCIENT_CONVERSATION_IMPORT_REQUIRED_SCOPE, type CommandId } from "@t3tools/contracts";
+import { SCIENT_CONVERSATION_IMPORT_REQUIRED_SCOPE } from "@t3tools/contracts/scientConversationImport";
+import type { CommandId } from "@t3tools/contracts/baseSchemas";
 import * as Cause from "effect/Cause";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";

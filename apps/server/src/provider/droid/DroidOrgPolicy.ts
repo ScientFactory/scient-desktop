@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off
 import * as NodeOS from "node:os";
 
 import { fromLenientJson } from "@t3tools/shared/schemaJson";
@@ -16,7 +15,7 @@ import * as Schema from "effect/Schema";
 export type DroidOrgHookPolicy = "overlay-hooks-allowed" | "managed-hooks-only" | "unknown";
 
 /** Droid's system-wide managed settings file (read only, never written by Scient). */
-export function droidSystemManagedSettingsPath(platform: NodeJS.Platform): string | undefined {
+function droidSystemManagedSettingsPath(platform: NodeJS.Platform): string | undefined {
   switch (platform) {
     case "darwin":
       return "/Library/Application Support/Factory/settings.json";

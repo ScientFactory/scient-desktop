@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off -- Native CI qualification intentionally exercises provider downloads in an isolated temporary runtime root; the child process it supervises, and its cancellation grace timer, live outside Effect.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers -- Native CI qualification intentionally exercises provider downloads in an isolated temporary runtime root; the child process it supervises, and its cancellation grace timer, live outside Effect.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

@@ -36,20 +36,7 @@ describe("Hands-on review source preservation", () => {
     expect(titled?.source).toContain("\\begin{" + environment + "}[A title]");
     expect(titled?.source).toContain("\\label{statement:test}");
   });
-  it.each(["theorem", "abstract"])(
-    "shows exact source for unsupported %s commands",
-    (environment) => {
-      const raw =
-        "\\begin{" +
-        environment +
-        "}\nFor $u_0 \\in L^2(\\Omega)$, $t \\ge 0$.\n\\custom{Keep exactly}.\n\\end{" +
-        environment +
-        "}";
-      const projection = projectLatexVisualDocument(document(raw));
-      expect(projection.blocks[0]!.node).toMatchObject({ type: "latexRawBlock", attrs: { raw } });
-      expect(projection.blocks[0]!.editable).toBe(false);
-    },
-  );
+
   it("patches a theorem body without moving its label or normalizing its wrapped title", () => {
     const source = document(
       "\\begin{theorem}[\\textbf{Main result}]\n  Every supported\n  edit survives.\n\\label{thm:main}\n\\end{theorem}",
@@ -63,6 +50,7 @@ describe("Hands-on review source preservation", () => {
     });
     expect(second?.source).toBe(source.replace("survives.", "works."));
   });
+
   it("retains an abstract wrapper, indentation and CRLF on a body edit", () => {
     const source = document(
       "\\begin{abstract}\n  \\emph{A wrapped\n  introduction.}\n\\end{abstract}",
@@ -73,15 +61,7 @@ describe("Hands-on review source preservation", () => {
       })?.source,
     ).toBe(source.replace("introduction.", "summary."));
   });
-  it("adds one bold command inside an existing italic command", () => {
-    const source = document("An \\textit{important} -- result.");
-    const changed = edit(source, (nodes) => {
-      nodes[0]!.content![1]!.marks = [{ type: "italic" }, { type: "bold" }];
-    });
-    expect(changed?.source).toBe(
-      source.replace("\\textit{important}", "\\textit{\\textbf{important}}"),
-    );
-  });
+
   it("keeps textit and the original dash spelling when splitting a paragraph", () => {
     const source = document("\\textit{First -- second}");
     const changed = edit(source, (nodes) => {

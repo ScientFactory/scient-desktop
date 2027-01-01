@@ -2,7 +2,8 @@ import { act, render } from "../../../test/render";
 import "../../index.css";
 
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, ProjectId, type ScientOverleafSyncResult } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ScientOverleafSyncResult } from "@t3tools/contracts/scientOverleaf";
 import { mSource } from "gt-react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page } from "vitest/browser";

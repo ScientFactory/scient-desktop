@@ -1,9 +1,9 @@
 import {
   INCOGNITO_BROWSER_PROFILE_ID,
-  type AccountsError,
   type BrowserProfileId,
-  type PreviewAutomationStatus,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/browserProfile";
+import type { AccountsError } from "@t3tools/contracts/scient/accounts";
+import type { PreviewAutomationStatus } from "@t3tools/contracts/previewAutomation";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { siteIdentities } from "@t3tools/shared/scientBrowserProfileChoice";
@@ -11,6 +11,7 @@ import { authorizationDecision } from "../AccountDecisions.ts";
 import { AccountsService, fail, type AccountSessionScope } from "../AccountsService.ts";
 import type { AgentInvocationContext } from "../../operations/AgentInvocationContext.ts";
 import { PreviewAutomationBroker } from "../../../mcp/PreviewAutomationBroker.ts";
+import { isChromeProfileId } from "../../browser/ChromeTabs.ts";
 import { withAccountUse } from "./accountUse.ts";
 import { previewInvoker } from "./broker.ts";
 import { accountReadBindings } from "./persistentOpen.ts";
@@ -20,6 +21,16 @@ import {
   type ProfileResult,
 } from "./profileClassification.ts";
 import { ProfileDetection, profileDetectionScript } from "./profileDetection.ts";
+import {
+  googleDetectionScript,
+  googleRequest,
+  googleSessionAvailable,
+  showsGoogleAccount,
+  googleAccountsOf,
+  googleAccountUrl,
+  googleOpened,
+  type GoogleOpened,
+} from "./googleAccounts.ts";
 
 const decodeProfileDetection = Schema.decodeUnknownEffect(ProfileDetection);
 
@@ -35,13 +46,21 @@ export const findProfiles = Effect.fn("AccountsAgent.findProfiles")(function* (
 ) {
   if (!invocation.capabilities.has("preview"))
     return yield* fail("denied", "Browser access is disabled for this session.");
+  const requestedUrl = URL.parse(url);
   if (
-    !URL.canParse(url) ||
-    new URL(url).protocol !== "https:" ||
-    new URL(url).username ||
-    new URL(url).password
+    !requestedUrl ||
+    requestedUrl.protocol !== "https:" ||
+    requestedUrl.username ||
+    requestedUrl.password
   )
     return yield* fail("invalid-input", "Choose an HTTPS URL without credentials.");
+  const google = googleRequest(requestedUrl);
+  if (google && !google.retry)
+    return yield* fail(
+      "invalid-input",
+      "Use a Google document or app view without sign-in links or actions.",
+    );
+  const email = google?.email;
   const accounts = yield* AccountsService;
   const broker = yield* PreviewAutomationBroker;
   const bindings = yield* accountReadBindings(scope);
@@ -66,6 +85,11 @@ export const findProfiles = Effect.fn("AccountsAgent.findProfiles")(function* (
     email?: string;
     desktopMissed?: boolean;
     result: typeof ProfileResult.Type;
+    /** The Google account the page showed it opened as, and the address naming it. */
+    account?: string;
+    /** The account asked for when the page showed none: unverified. */
+    unverifiedAccount?: string;
+    openUrl?: string;
   }> = [];
   const skipped: string[] = [];
   let profileWarning: string | undefined;
@@ -83,7 +107,7 @@ export const findProfiles = Effect.fn("AccountsAgent.findProfiles")(function* (
     : [...available].sort((a, b) => rank(a.id) - rank(b.id));
   for (const profile of candidates) {
     const record = session.profiles.find((item) => item.profileId === profile.id);
-    if (!record || profile.id === options.exclude) continue;
+    if (!record || profile.id === options.exclude || isChromeProfileId(profile.id)) continue;
     if (
       profile.incognito ||
       profile.id === INCOGNITO_BROWSER_PROFILE_ID ||
@@ -95,40 +119,100 @@ export const findProfiles = Effect.fn("AccountsAgent.findProfiles")(function* (
     }
     // A closed desktop can still have a working server session. Report where each check ran.
     let desktopMissed = false;
+    // A Google page is tried as each account the profile holds, in one tab.
+    const asked = google
+      ? googleAccountsOf(session, scope, profile.id, email).map((account) => ({
+          account,
+          url: googleAccountUrl(url, account),
+        }))
+      : [];
+    if (email && !asked.length) continue;
+    let opensAs: GoogleOpened | undefined;
     const persistent = yield* bindings.forProfile(profile.id);
     const invoke = previewInvoker<AccountsError>(broker, invocation, { ...background, persistent });
+    const stillAllowed = googleSessionAvailable(scope, profile.id, email);
+    // A host returning an existing or person-controlled tab never gives us a probe to close.
+    const probe = (opened: PreviewAutomationStatus) =>
+      opened.tabId &&
+      !opened.tabId.startsWith("chrome:") &&
+      opened.control?.owner !== "human" &&
+      !opened.control?.intervention &&
+      status.tabId !== opened.tabId &&
+      !status.tabs?.some((tab) => tab.tabId === opened.tabId);
     const result = yield* withAccountUse(
       // A grant changed to Ask during discovery must never prompt.
       { ...scope, unattended: true },
       { type: "profile", profileId: profile.id },
       "open-profile",
       Effect.acquireUseRelease(
-        invoke<PreviewAutomationStatus>("open", {
-          url,
-          profileId: profile.id,
-          open: false,
-          reuseExistingTab: false,
+        Effect.gen(function* () {
+          if (!(yield* stillAllowed))
+            return yield* fail("denied", "Google session access changed.");
+          return yield* accounts.admitProfileTab(
+            profile.id,
+            scope.threadId,
+            invoke<PreviewAutomationStatus>("open", {
+              url: asked[0]?.url ?? url,
+              profileId: profile.id,
+              open: false,
+              reuseExistingTab: false,
+            }),
+          );
         }),
         (opened) =>
           Effect.gen(function* () {
-            if (!opened.tabId)
+            if (!opened.tabId || !probe(opened))
               return yield* fail("unavailable", "No browser tab is available for this profile.");
+            if (
+              email &&
+              (opened.tabs?.find((tab) => tab.tabId === opened.tabId)?.profileId !== profile.id ||
+                opened.download ||
+                opened.loadError ||
+                !(yield* stillAllowed))
+            )
+              return "error" as const;
             if (opened.profileWarning) {
               profileWarning ??= opened.profileWarning;
               desktopMissed = true;
             }
-            yield* invoke("accountWaitForLoad", {}, opened.tabId);
-            const raw = yield* invoke<unknown>(
-              "evaluate",
-              { expression: profileDetectionScript },
-              opened.tabId,
-            );
-            const page = yield* decodeProfileDetection(raw).pipe(
-              Effect.mapError(() => fail("unavailable", "The profile could not be checked.")),
-            );
-            return classifyProfilePage(url, page);
+            const tabId = opened.tabId;
+            const look = Effect.fn("AccountsAgent.findProfiles.look")(function* (pageUrl: string) {
+              yield* invoke("accountWaitForLoad", {}, tabId);
+              const raw = yield* invoke<unknown>(
+                "evaluate",
+                { expression: google ? googleDetectionScript : profileDetectionScript },
+                tabId,
+              );
+              const page = yield* decodeProfileDetection(raw).pipe(
+                Effect.mapError(() => fail("unavailable", "The profile could not be checked.")),
+              );
+              const result = classifyProfilePage(pageUrl, page);
+              if (
+                email &&
+                result === "opens" &&
+                (!showsGoogleAccount(requestedUrl, page, email) || !(yield* stillAllowed))
+              )
+                return { result: "error" as const };
+              return { result, identity: page.identity };
+            });
+            if (asked.length === 0) return (yield* look(url)).result;
+            let result: typeof ProfileResult.Type = "error";
+            for (const [index, candidate] of asked.entries()) {
+              if (index > 0) yield* invoke("navigate", { url: candidate.url }, tabId);
+              const seen = yield* look(candidate.url);
+              result = seen.result;
+              if (result === "opens") {
+                opensAs =
+                  email && seen.identity
+                    ? { account: seen.identity, openUrl: candidate.url }
+                    : googleOpened(url, candidate.account, seen.identity);
+                break;
+              }
+            }
+            return result;
           }),
-        (opened) => (opened.tabId ? invoke<void>("close", {}, opened.tabId) : Effect.void),
+        (opened) =>
+          opened.tabId && probe(opened) ? invoke<void>("close", {}, opened.tabId) : Effect.void,
       ),
       (result) => result !== "error",
     ).pipe(Effect.orElseSucceed(() => classifyProfilePage(url, undefined)));
@@ -138,6 +222,7 @@ export const findProfiles = Effect.fn("AccountsAgent.findProfiles")(function* (
       ...(desktopMissed ? { desktopMissed } : {}),
       ...(record.source?.email ? { email: record.source.email } : {}),
       result,
+      ...opensAs,
     });
     if (options.stopAtFirstOpen && result === "opens") break;
   }

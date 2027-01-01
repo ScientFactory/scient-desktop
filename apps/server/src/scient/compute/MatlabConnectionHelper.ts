@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- writes are confined to an unpublished managed generation.
+// oxlint-disable effecttsgo/node-builtin-import -- writes are confined to an unpublished managed generation.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";

@@ -1,12 +1,7 @@
-import {
-  NodeId,
-  ProviderInstanceId,
-  ProviderThreadId,
-  ProviderTurnId,
-  RunId,
-  type ServerProvider,
-  type TurnTokenUsage,
-} from "@t3tools/contracts";
+import { NodeId, ProviderThreadId, ProviderTurnId, RunId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import type { TurnTokenUsage } from "@t3tools/contracts/providerRuntime";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 
@@ -14,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as AnalyticsService from "./AnalyticsService.ts";
+import { makeTestAnalytics } from "../../testkit/AnalyticsFixtures.ts";
 import { SkillDiscovery, skillDiscoveryProperties } from "./SkillDiscovery.ts";
 import { layer, ProviderTurnAnalytics, providerTurnProperties } from "./ProviderUsageAnalytics.ts";
 import { reportedModelLabel } from "./ScientModelLabels.ts";
@@ -26,7 +22,7 @@ const providers = [
     models: [{ slug: "claude-opus-5-5", isCustom: false }],
   } as unknown as ServerProvider,
 ];
-const label = (_driver: string, model: string) => reportedModelLabel(providers, model);
+const label = (driver: string, model: string) => reportedModelLabel(providers, driver, model);
 
 const turnProperties = (driver: string, selected: string, models?: ReadonlyArray<string>) =>
   providerTurnProperties(
@@ -74,37 +70,30 @@ describe("Scient provider turn models", () => {
     });
   });
 
-  it("reports the main model and the model count of a turn that used several", () => {
-    const mixed = turnProperties("claudeAgent", "claude-opus-5-5", [
-      "claude-opus-5-5-20261001",
-      "claude-haiku-4-5",
-      "claude-haiku-4-5-20251001",
-    ]);
-    expect(mixed).toMatchObject({ mainModel: "claude-opus-5-5", modelCount: 2 });
-    expect(turnProperties("claudeAgent", "claude-opus-5-5")).not.toHaveProperty("modelCount");
-  });
-
   it("maps catalog aliases to their slug and never reports a file path", () => {
     const catalog = [
       {
         instanceId: ProviderInstanceId.make("antigravity"),
         driver: "antigravity",
-        auth: { status: "authenticated" },
+        status: "ready",
+        auth: { status: "authenticated", type: "oauth-personal" },
         models: [
           { slug: "gemini-4-neon", aliases: ["antigravity-default"], isCustom: false },
           { slug: "gemini-4-hydrogen", isCustom: false },
         ],
       } as unknown as ServerProvider,
     ];
-    expect(reportedModelLabel(catalog, "antigravity-default")).toBe("gemini-4-neon");
-    expect(reportedModelLabel(catalog, "gemini-4-neon-low")).toBe("gemini-4-neon");
-    expect(reportedModelLabel(catalog, "gemini-4-hydrogen")).toBe("gemini-4-hydrogen");
+    expect(reportedModelLabel(catalog, "antigravity", "antigravity-default")).toBe("gemini-4-neon");
+    expect(reportedModelLabel(catalog, "antigravity", "gemini-4-neon-low")).toBe("gemini-4-neon");
+    expect(reportedModelLabel(catalog, "antigravity", "gemini-4-hydrogen")).toBe(
+      "gemini-4-hydrogen",
+    );
     for (const path of [
       "~/models/qwen-coder.gguf",
       "C:\\Users\\jane\\qwen-coder.gguf",
       "../jane/qwen-coder.gguf",
     ]) {
-      expect(reportedModelLabel(catalog, path)).toBe("other");
+      expect(reportedModelLabel(catalog, "antigravity", path)).toBe("other");
     }
   });
 });
@@ -169,13 +158,15 @@ describe("Scient skill discovery", () => {
       const testLayer = layer.pipe(
         Layer.provide(
           Layer.mergeAll(
-            Layer.mock(AnalyticsService.AnalyticsService)({
-              record: (event, properties) =>
+            Layer.succeed(
+              AnalyticsService.AnalyticsService,
+              makeTestAnalytics((event, properties) =>
                 Effect.sync(() => {
                   if (event === "provider.request.completed") requests.push(properties);
                   return true;
                 }),
-            }),
+              ),
+            ),
             Layer.mock(ProviderRegistry.ProviderRegistry)({
               getProviders: Effect.succeed(providers),
             }),

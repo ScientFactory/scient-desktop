@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Engine discovery inspects one selected installation.
+// oxlint-disable effecttsgo/node-builtin-import -- Engine discovery inspects one selected installation.
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
@@ -81,7 +81,7 @@ const decodeHostProbe = Schema.decodeUnknownSync(HostProbeResult);
 const runtimeError = (message: string, cause?: unknown) =>
   computeRuntimeError("discover", message, cause);
 
-export function pathIsInside(directory: string, candidate: string): boolean {
+function pathIsInside(directory: string, candidate: string): boolean {
   const relative = NodePath.relative(NodePath.resolve(directory), NodePath.resolve(candidate));
   return (
     relative !== "" &&

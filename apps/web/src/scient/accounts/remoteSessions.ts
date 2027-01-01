@@ -1,22 +1,23 @@
-// @effect-diagnostics globalDate:off -- Delivery times are UI labels; decisions use revisions.
 import { msg } from "gt-react";
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
 import type { AtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   ACCOUNTS_PROTOCOL_1,
-  AuthSettingsWriteScope,
-  BrowserProfileId,
   defaultBrowserProfileRecord,
   type AccountsSnapshot,
-  type DesktopEnvironmentBootstrap,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import { BrowserProfileId } from "@t3tools/contracts/browserProfile";
+import type { DesktopEnvironmentBootstrap } from "@t3tools/contracts/ipc";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { isLocalLoopbackHost, isTailnetHost } from "@t3tools/shared/hostClassification";
 import { shareable } from "@t3tools/shared/scientSessionCookies";
 import { deliverOnce, DeliveryStopped } from "@t3tools/shared/scientSessionDelivery";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
-import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import { readDesktopSecondaryBootstraps } from "~/connection/desktopLocal";
 import { getClientSettings, subscribeClientSettings } from "~/hooks/useSettings";

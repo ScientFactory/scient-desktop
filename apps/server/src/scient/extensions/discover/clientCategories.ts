@@ -4,7 +4,7 @@ import {
   type DiscoverPage,
   EXTENSION_CATEGORIES_BEFORE_KNOWN_CATEGORIES,
   type ExtensionCategory,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/extensions";
 
 /** Where a category's entries were listed before it existed. */
 const EARLIER_CATEGORIES: Partial<Record<ExtensionCategory, ReadonlyArray<ExtensionCategory>>> = {

@@ -2,7 +2,7 @@ import { render as _fixtureRender } from "../../../test/render";
 import type { ComponentProps, ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { chatMarkdownClipboardPayload } from "~/markdown-clipboard";
+import { chatMarkdownClipboardPayload } from "@t3tools/shared/markdownClipboard";
 import { messageCopyHtml } from "./messageCopyHtml";
 
 vi.mock("~/state/server", async (original) => {

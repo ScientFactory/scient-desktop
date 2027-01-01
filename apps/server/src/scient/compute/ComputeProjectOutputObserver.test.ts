@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- observer tests use isolated host files.
+// oxlint-disable effecttsgo/node-builtin-import -- observer tests use isolated host files.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -39,7 +39,7 @@ function scriptedBackend(startupError: Error | null = null) {
   const backend: ProjectWatchBackend = {
     subscribe: async (directory, onEvents) => {
       callback = onEvents;
-      // @effect-diagnostics-next-line globalTimers:off -- stands in for a native watch thread.
+      // oxlint-disable-next-line effecttsgo/global-timers -- stands in for a native watch thread.
       const timer = setInterval(() => {
         void NodeFSP.readdir(directory).then((names) => {
           for (const name of names) {

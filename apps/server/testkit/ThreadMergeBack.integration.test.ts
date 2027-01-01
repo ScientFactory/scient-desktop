@@ -1,18 +1,14 @@
 import * as AllocatorCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import {
-  CommandId,
-  MessageId,
-  type ModelSelection,
-  type OrchestrationV2Command,
-  type OrchestrationV2ThreadProjection,
-  ProjectId,
-  ProviderInstanceId,
-  ProviderDriverKind,
-  type ProviderReplayTranscript,
-  ThreadId,
-} from "@t3tools/contracts";
+import { CommandId, MessageId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type {
+  OrchestrationV2Command,
+  OrchestrationV2ThreadProjection,
+  ProviderReplayTranscript,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId, ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -22,7 +18,6 @@ import { ClaudeOrchestratorReplayHarness } from "../src/orchestration-v2/Adapter
 import { CodexOrchestratorReplayHarness } from "../src/orchestration-v2/Adapters/CodexAdapter.testkit.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { provideDeterministicTestRuntime } from "./DeterministicRuntime.ts";
-import { materializeCodexOwnerReload } from "./CodexReplayOwnerReload.ts";
 import {
   CODEX_MODEL_SELECTION,
   THREAD_MERGE_BACK_SIBLINGS_FIRST_FORK_PROMPT,
@@ -477,10 +472,7 @@ describe("orchestration V2 merge-back provider replay", () => {
                 {
                   ...scenario,
                   transcript: yield* CodexOrchestratorReplayHarness.decodeTranscript(
-                    materializeReplayTranscriptWorkspace(
-                      materializeCodexOwnerReload(transcript, 4),
-                      cwd,
-                    ),
+                    materializeReplayTranscriptWorkspace(transcript, cwd),
                   ),
                 },
                 CodexHistoryReplayHarness,

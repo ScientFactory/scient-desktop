@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Real local Git repositories and manuscript folders.
+// oxlint-disable effecttsgo/node-builtin-import -- Real local Git repositories and manuscript folders.
 import * as NodePath from "node:path";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";

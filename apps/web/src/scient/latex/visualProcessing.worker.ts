@@ -22,8 +22,9 @@ self.addEventListener("message", (event: MessageEvent<VisualProcessingRequest>) 
   try {
     if (input.kind === "project") {
       const projection = projectLatexVisualDocument(input.source, 0, input.setupSource);
-      reply.output = { kind: "project", projection };
-      reply.retained = state.retain(id, projection);
+      const projectionBytes = state.sizeOf(projection);
+      reply.output = { kind: "project", projection, projectionBytes };
+      reply.retained = state.retain(id, projection, projectionBytes);
     } else if (input.kind === "references")
       reply.output = { kind: "references", choices: documentReferenceChoices(input.source) };
     else if (input.kind === "bibliography")

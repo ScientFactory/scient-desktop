@@ -1,13 +1,13 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- reason not recorded before the move to Oxlint
 import * as NodeCrypto from "node:crypto";
 import * as NodeHttp from "node:http";
 import type * as NodeNet from "node:net";
 import {
   customModelImageInput,
-  type ProviderInstanceId,
   type CustomModel,
   type CustomModelProtocol,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/customModels";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -20,7 +20,7 @@ import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { ChildProcessSpawner } from "effect/process";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { OmpRpcProtocolError, type OmpRpcError } from "effect-omp-rpc/errors";
 
 import { customModelProviderId, type ResolvedModelConnection } from "../../customModels.ts";
@@ -29,7 +29,7 @@ import {
   customModelRuntimeChange,
   effectiveCustomModelReasoning,
 } from "../../customModelCapabilities.ts";
-import type { ServerSettings } from "@t3tools/contracts";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import type {
   CustomModelSettingsMethods,
   CustomModelSettingsSource,
@@ -182,6 +182,12 @@ const scientModelsBridge = (bootstrap) => {
     }
   };
   const attach = async (pi) => {
+    // Stock OMP can add tools from the profile even with an empty CLI tool list.
+    if (bootstrap.isolated) {
+      pi.on("tool_call", () => ({ block: true, reason: "Tools are disabled for this request." }));
+      // OMP can activate profile MCP tools after session_start.
+      pi.on("before_agent_start", async () => { await pi.setActiveTools([]); });
+    }
     if (owner === undefined) {
       owner = pi;
       pi.registerCommand("scient-models-refresh", {
@@ -564,6 +570,7 @@ export const makeOmpCustomModelsClientFactory = Effect.fn("OmpCustomModels.makeC
               new OmpRpcProtocolError({ detail: "Could not resolve the custom models.", cause }),
           ),
         );
+        const isolated = target.driverKind === "omp" && options.extraArgs?.includes("--no-tools");
         let loaded = publishableConnections(initialConnections);
         let resolvedConnections = initialConnections;
         /** The custom-model revision `resolvedConnections` was read at, when known. */
@@ -706,7 +713,11 @@ export const makeOmpCustomModelsClientFactory = Effect.fn("OmpCustomModels.makeC
         /** Model-dependent RPCs wait for a pending generation to be applied. */
         const awaitCurrent: Effect.Effect<void, OmpRpcError> = SubscriptionRef.get(barrier).pipe(
           Effect.flatMap((state) =>
-            state.applied >= state.generation ? Effect.void : awaitApplied(state.generation),
+            // In isolated mode this bridge also blocks tool calls. A failed
+            // registration must not let a built-in model run without that guard.
+            state.applied >= state.generation && !(isolated && state.failure)
+              ? Effect.void
+              : awaitApplied(state.generation),
           ),
           Effect.mapError((cause) => new OmpRpcProtocolError({ detail: cause.detail, cause })),
         );
@@ -933,6 +944,7 @@ export const makeOmpCustomModelsClientFactory = Effect.fn("OmpCustomModels.makeC
             url: `http://127.0.0.1:${address.port}/models`,
             token,
             keys: initialPayload.keys,
+            isolated,
           },
         }).pipe(
           Effect.mapError((cause) => new OmpRpcProtocolError({ detail: cause.detail, cause })),

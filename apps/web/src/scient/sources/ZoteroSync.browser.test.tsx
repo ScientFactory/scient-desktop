@@ -1,6 +1,6 @@
 import "../../index.css";
 
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScientSourceZoteroRefreshItem } from "@scientfactory/scient-sources";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
@@ -129,6 +129,34 @@ describe("Refresh from Zotero", () => {
     await page.getByRole("button", { name: "Start" }).click();
 
     await expect.poll(() => onChanged.mock.calls.length).toBe(1);
+  });
+
+  it("takes a copy that looks older only when asked", async () => {
+    const { onChanged } = setup();
+    const message = "Zotero's copy looks older than what Scient last read.";
+    mocks.refreshZoteroSources
+      .mockReset()
+      .mockResolvedValueOnce({
+        connection: "local",
+        items: [{ ...conflicted, outcome: "stale", conflicts: [], message, olderCopy: true }],
+      })
+      .mockResolvedValueOnce({
+        connection: "local",
+        items: [{ ...conflicted, outcome: "updated", changedFields: ["title"], conflicts: [] }],
+      });
+    await using _screen = await render(<Harness onChanged={onChanged} />, { router: false });
+
+    await page.getByRole("button", { name: "Start" }).click();
+    await page.getByRole("button", { name: "Use Zotero's copy" }).click();
+
+    await expect.element(page.getByText(message)).not.toBeInTheDocument();
+    expect(mocks.refreshZoteroSources).toHaveBeenLastCalledWith("environment-1", {
+      root: "/project",
+      sourceIds: ["source_a"],
+      connection: "local",
+      olderCopy: true,
+    });
+    expect(onChanged).toHaveBeenCalledTimes(1);
   });
 
   it("does not say everything matches when a source could not be refreshed", async () => {

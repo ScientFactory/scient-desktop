@@ -1,16 +1,13 @@
 import { act as _fixtureAct, render as _fixtureRender, type Screen } from "../../../test/render";
 import "../../index.css";
 
-import {
-  EnvironmentId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ProviderConnectionOperation,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ProviderConnectionOperation } from "@t3tools/contracts/providerLifecycle";
+import type { ServerProvider } from "@t3tools/contracts/server";
 
 import { describe, expect, it, vi } from "vite-plus/test";
-import { page } from "vitest/browser";
+import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 import { toastManager } from "../../components/ui/toast";
 import { AntigravityInlineSetup } from "./AntigravityInlineSetup";
@@ -162,6 +159,277 @@ async function _cleanupFixture1(_fixture: _Fixture) {
 }
 
 describe("Antigravity sign-in page", () => {
+  it("leaves browser return and code entry to agy and waits for cancellation before a manual restart", async () => {
+    await using fixture = _createFixture();
+    fixture.cleanup.defer(() => _cleanupFixture1(fixture));
+    await _setupFixture0(fixture);
+    const { authorizationResponseKind: _kind, ...base } = starting(fixture);
+    const waiting = {
+      ...base,
+      status: "waiting_for_browser" as const,
+      acceptsAuthorizationCode: false,
+    };
+    await renderProvider(fixture, snapshot(waiting));
+    await expect
+      .element(page.getByText(/Continue with Google in the Antigravity tab/))
+      .toBeVisible();
+    await expect.element(page.getByRole("textbox")).not.toBeInTheDocument();
+    expect(fixture.openPage).not.toHaveBeenCalled();
+    const cancel = deferred<ServerProvider>();
+    fixture.controller.cancelConnection.mockReturnValueOnce(cancel.promise);
+    const restart = page.getByRole("button", { name: "Start over with a code" });
+    await restart.click();
+    expect(fixture.controller.cancelConnection).toHaveBeenCalledWith(waiting.operationId);
+    await expect.element(restart).toBeDisabled();
+    expect(fixture.controller.startConnection).not.toHaveBeenCalled();
+    cancel.resolve(snapshot({ ...waiting, status: "cancelled" }));
+    await vi.waitFor(() =>
+      expect(fixture.controller.startConnection).toHaveBeenCalledWith(
+        "antigravity_google",
+        "connect",
+        "code",
+      ),
+    );
+    expect(fixture.controller.submitAuthorizationCode).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])(
+    "gives failures an explicit new code attempt (saved=%s)",
+    async (saved) => {
+      await using fixture = _createFixture();
+      fixture.cleanup.defer(() => _cleanupFixture1(fixture));
+      await _setupFixture0(fixture);
+      await renderProvider(
+        fixture,
+        snapshot(operation({ status: "failed", failedAfterSignIn: saved })),
+      );
+      await page
+        .getByRole("button", { name: saved ? "Sign in again" : "Start over with a code" })
+        .click();
+      expect(fixture.controller.startConnection).toHaveBeenCalledWith(
+        "antigravity_google",
+        "connect",
+        "code",
+      );
+      expect(fixture.controller.cancelConnection).not.toHaveBeenCalled();
+    },
+  );
+
+  it("keeps a draft while this computer goes offline and reconnects on a slow network", async () => {
+    await using fixture = _createFixture();
+    fixture.cleanup.defer(() => _cleanupFixture1(fixture));
+    await _setupFixture0(fixture);
+    await renderProvider(fixture, snapshot(operation({ authorizationResponseKind: "code" })));
+    const field = page.getByRole("textbox");
+    await field.fill("4/fixture");
+    const session = cdp();
+    const link = (offline: boolean, latency: number, throughput: number) =>
+      session.send("Network.overrideNetworkState", {
+        offline,
+        latency,
+        downloadThroughput: throughput,
+        uploadThroughput: throughput,
+      });
+    try {
+      await link(true, 0, 0);
+      await expect.element(page.getByText(/This device is offline/)).toBeVisible();
+      await link(false, 800, 32_768);
+      await expect.element(page.getByText(/This device is offline/)).not.toBeInTheDocument();
+      await expect.element(field).toHaveValue("4/fixture");
+      expect(fixture.controller.submitAuthorizationCode).not.toHaveBeenCalled();
+    } finally {
+      await link(false, 0, -1);
+    }
+  });
+
+  it("keeps the code step short and shows the countdown only near expiry", async () => {
+    await using fixture = _createFixture();
+    fixture.cleanup.defer(() => _cleanupFixture1(fixture));
+    await _setupFixture0(fixture);
+    await renderProvider(fixture, snapshot());
+    await page.getByRole("button", { name: "Sign in with Google" }).click();
+    await vi.waitFor(() => expect(fixture.openPage).toHaveBeenCalledTimes(1));
+    const start = Date.parse("2026-10-11T00:00:00Z");
+    using now = vi.spyOn(Date, "now").mockReturnValue(start);
+    const returnAfter = async (ms: number) => {
+      now.mockReturnValue(start + ms);
+      await _fixtureAct(async () => {
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+    };
+    const waiting = mine(fixture, {
+      authorizationResponseKind: "code",
+      responseExpiresAt: new Date(start + 480_000).toISOString(),
+    });
+    await renderProvider(fixture, snapshot(waiting));
+    await expect.element(page.getByText("Paste the code from Antigravity here.")).toBeVisible();
+    await expect.element(page.getByRole("timer")).not.toBeInTheDocument();
+    const paste = page.getByRole("button", { name: "Paste", exact: true });
+    await expect.element(paste).toBeVisible();
+    expect(paste.element().textContent).toBe("");
+    await expect.element(page.getByRole("button", { name: "Reopen Google sign-in" })).toBeEnabled();
+    await expect
+      .element(page.getByRole("button", { name: "Cancel Antigravity sign-in" }))
+      .toBeEnabled();
+    await page.getByRole("textbox").fill("4/fixture");
+    // Returning from the browser should refresh the timer without another server snapshot.
+    await returnAfter(370_000);
+    await expect.element(page.getByRole("timer")).toHaveTextContent("1:50 remaining");
+    await expect.element(page.getByRole("textbox")).toHaveValue("4/fixture");
+    await returnAfter(485_000);
+    await expect.element(page.getByText(/response time has ended/)).toBeVisible();
+    expect(fixture.controller.submitAuthorizationCode).not.toHaveBeenCalled();
+    expect(fixture.openPage).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps rejected input editable, reports it inline and discards it on replacement", async () => {
+    await using fixture = _createFixture();
+    fixture.cleanup.defer(() => _cleanupFixture1(fixture));
+    await _setupFixture0(fixture);
+    fixture.controller.submitAuthorizationCode.mockRejectedValueOnce(
+      new Error("Paste the code from the Antigravity page. private-reply"),
+    );
+    const current = operation({ authorizationResponseKind: "code" });
+    await renderProvider(fixture, snapshot(current));
+    const field = page.getByRole("textbox");
+    await field.fill("two words");
+    await page.getByRole("button", { name: "Continue" }).click();
+    await expect.element(page.getByRole("alert")).toBeVisible();
+    expect(text(fixture)).toContain("this attempt");
+    expect(text(fixture)).not.toContain("private-reply");
+    await expect.element(field).toHaveValue("two words");
+    await field.fill("new-code");
+    await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
+    await renderProvider(fixture, snapshot({ ...current, operationId: "new-attempt" }));
+    await expect.element(field).toHaveValue("");
+  });
+
+  it("reads the clipboard only on Paste and ignores a late read after typing", async () => {
+    await using fixture = _createFixture();
+    fixture.cleanup.defer(() => _cleanupFixture1(fixture));
+    await _setupFixture0(fixture);
+    const read = deferred<string>();
+    using clipboard = vi
+      .spyOn(navigator.clipboard, "readText")
+      .mockReturnValueOnce(read.promise)
+      .mockRejectedValueOnce(new Error("denied"))
+      .mockResolvedValueOnce("  4/fixture  ");
+    await renderProvider(fixture, snapshot(operation({ authorizationResponseKind: "code" })));
+    expect(clipboard).not.toHaveBeenCalled();
+    const paste = page.getByRole("button", { name: "Paste", exact: true });
+    const field = page.getByRole("textbox");
+    await paste.click();
+    await field.fill("typed");
+    read.resolve("stale");
+    await expect.element(field).toHaveValue("typed");
+    await expect.element(paste).not.toBeInTheDocument();
+    await field.fill("");
+    await paste.click();
+    await expect.element(page.getByRole("alert")).toBeVisible();
+    expect(text(fixture)).toContain("Paste directly");
+    await paste.click();
+    await expect.element(field).toHaveValue("4/fixture");
+    await expect.element(paste).not.toBeInTheDocument();
+    await expect.element(field).toHaveFocus();
+    expect(fixture.controller.submitAuthorizationCode).not.toHaveBeenCalled();
+    await userEvent.keyboard("{Enter}");
+    expect(fixture.controller.submitAuthorizationCode).toHaveBeenCalledWith(
+      operation().operationId,
+      "4/fixture",
+    );
+  });
+
+  it("replaces on repeated paste, checks this attempt's link and never sends on paste", async () => {
+    await using fixture = _createFixture();
+    fixture.cleanup.defer(() => _cleanupFixture1(fixture));
+    await _setupFixture0(fixture);
+    const redirectUri = "https://antigravity.google/oauth-callback";
+    const request = new URL(AUTHORIZATION_URL);
+    request.searchParams.set("redirect_uri", redirectUri);
+    request.searchParams.set("state", "current");
+    const reply = redirectUri + "?state=current&code=4%2Ffixture";
+    using clipboard = vi
+      .spyOn(navigator.clipboard, "readText")
+      .mockResolvedValueOnce(reply.replace("current", "older"));
+    await renderProvider(
+      fixture,
+      snapshot(
+        operation({
+          authorizationResponseKind: "code",
+          authorizationUrl: request.toString(),
+        }),
+      ),
+    );
+    const field = page.getByRole("textbox");
+    const button = page.getByRole("button", { name: "Paste", exact: true });
+    const submit = page.getByRole("button", { name: "Continue" });
+    const pasteText = async (value: string) => {
+      const clipboardData = new DataTransfer();
+      clipboardData.setData("text/plain", value);
+      const event = new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData });
+      await _fixtureAct(async () => {
+        field.element().dispatchEvent(event);
+      });
+      expect(event.defaultPrevented).toBe(true);
+    };
+    window.dispatchEvent(new Event("focus"));
+    expect(clipboard).not.toHaveBeenCalled();
+    await button.click();
+    await expect.element(field).toHaveValue("");
+    await expect.element(submit).toBeDisabled();
+    await expect.element(page.getByRole("alert")).toBeVisible();
+    await pasteText('  "4/fixture"  ');
+    await pasteText("4/fixture");
+    await expect.element(field).toHaveValue("4/fixture");
+    await expect.element(button).not.toBeInTheDocument();
+    await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
+    for (const invalid of [
+      "",
+      "line one\nline two",
+      reply + "&code=other",
+      reply.replace("current", "older"),
+      request.href,
+    ]) {
+      await pasteText(invalid);
+      await expect.element(field).toHaveValue("4/fixture");
+      await expect.element(submit).toBeDisabled();
+      await expect.element(page.getByRole("alert")).toBeVisible();
+    }
+    await pasteText(reply);
+    await pasteText(reply);
+    await expect.element(field).toHaveValue(reply);
+    expect(clipboard).toHaveBeenCalledTimes(1);
+    expect(fixture.controller.submitAuthorizationCode).not.toHaveBeenCalled();
+    await submit.click();
+    expect(fixture.controller.submitAuthorizationCode).toHaveBeenCalledExactlyOnceWith(
+      "auth-1",
+      reply,
+    );
+  });
+
+  it("gives slow start advice, distinguishes exchange from setup and retries just the session", async () => {
+    await using fixture = _createFixture();
+    fixture.cleanup.defer(() => _cleanupFixture1(fixture));
+    await _setupFixture0(fixture);
+    await renderProvider(fixture, snapshot(starting(fixture)));
+    await expect.element(page.getByText(/slow disk or network/)).toBeVisible();
+    await renderProvider(fixture, snapshot(operation({ status: "verifying" })));
+    await expect.element(page.getByText(/Waiting for Google/)).toBeVisible();
+    await expect.element(page.getByRole("textbox")).not.toBeInTheDocument();
+    await renderProvider(
+      fixture,
+      snapshot(operation({ status: "verifying", authorizationConfirmed: true })),
+    );
+    await expect.element(page.getByText(/Starting Antigravity and checking/)).toBeVisible();
+    await renderProvider(
+      fixture,
+      snapshot(operation({ status: "failed", failedAfterSignIn: true })),
+    );
+    await page.getByRole("button", { name: "Try starting Antigravity again" }).click();
+    expect(fixture.controller.refresh).toHaveBeenCalledWith({ refreshModels: true });
+    expect(fixture.controller.startConnection).not.toHaveBeenCalled();
+  });
+
   it("opens once for this client even when the setup view closes during a slow start", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
@@ -340,6 +608,7 @@ function _createFixture() {
   let latest: ServerProvider;
   const controller = {
     // As the production controller does: the shared opener runs the start command.
+    canRequestAntigravityBrowser: () => true,
     startConnection: vi.fn<ProviderLifecycleController["startConnection"]>(() =>
       startProviderSignIn({
         key: signInKey,

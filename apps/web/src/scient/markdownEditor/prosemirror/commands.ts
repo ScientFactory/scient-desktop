@@ -9,6 +9,7 @@ import {
 } from "prosemirror-commands";
 import type { Attrs, MarkType, Node as ProseMirrorNode, NodeType } from "prosemirror-model";
 import { liftListItem, wrapInList } from "prosemirror-schema-list";
+import { scientMarkdownHistoryIntentKey } from "./historyIntent";
 import { closeHistory, redo, undo } from "prosemirror-history";
 import {
   NodeSelection,
@@ -35,15 +36,12 @@ import type { MessageResolver } from "~/i18n/messages";
 import { CODE_FREE_MARKS, scientMarkdownSchema } from "./schema";
 import { selectMarkdownTable } from "./tables";
 import { nextScientMarkdownFootnoteLabel } from "../footnotes";
+import { TABLE_PICKER_LIMIT, type TableSize } from "../../writing/tableSizePicker";
 import { WRITING_COMMAND_LABELS } from "../../writing/commandNames";
 import { type FontRun, steppedFontSize, steppedRuns, wordAround } from "../../writing/fontTarget";
 import { catalogueFont, normalizeFontSize } from "@scientfactory/scient-markdown";
-import {
-  canWriteMarkdownDocumentFont,
-  readMarkdownDocumentFont,
-  writeMarkdownDocumentFont,
-  type MarkdownDocumentFont,
-} from "../documentFont";
+import { writeMarkdownDocumentFont, type MarkdownDocumentFont } from "../documentFont";
+import { leadingFrontMatter } from "./frontMatterFont";
 
 export type ScientMarkdownCommand =
   | "add-column-after"
@@ -107,17 +105,14 @@ export interface ScientSlashCommandItem {
   readonly label: string;
 }
 
-export interface ScientMarkdownTableDimensions {
-  readonly columns: number;
-  readonly rows: number;
-}
+export type ScientMarkdownTableDimensions = TableSize;
 
 export const DEFAULT_SCIENT_MARKDOWN_TABLE_DIMENSIONS = {
   columns: 3,
   rows: 3,
 } as const satisfies ScientMarkdownTableDimensions;
 
-export const MAX_SCIENT_MARKDOWN_TABLE_INSERT_DIMENSION = 15;
+export const MAX_SCIENT_MARKDOWN_TABLE_INSERT_DIMENSION = TABLE_PICKER_LIMIT;
 
 const SCIENT_MARKDOWN_SLASH_COMMANDS: ReadonlyArray<ScientSlashCommandItem> = [
   { command: "paragraph", label: WRITING_COMMAND_LABELS.text, keywords: "paragraph body" },
@@ -666,26 +661,6 @@ function fontCommand(command: string): Command {
     : setMarkdownFontMark(markName, { family: value });
 }
 
-/** The leading YAML or TOML front matter block, if the document starts with one. */
-function leadingFrontMatter(doc: ProseMirrorNode): ProseMirrorNode | null {
-  const first = doc.firstChild;
-  const kind = first?.attrs.sourceKind;
-  return first?.type.name === "raw_block" && (kind === "yaml" || kind === "toml") ? first : null;
-}
-
-export function documentFontOf(doc: ProseMirrorNode): MarkdownDocumentFont {
-  return readMarkdownDocumentFont(leadingFrontMatter(doc)?.attrs.source ?? null);
-}
-
-/** Whether the document's front matter can carry font keys (none yet, or YAML). */
-export function documentFontEditable(doc: ProseMirrorNode): boolean {
-  const front = leadingFrontMatter(doc);
-  if (front === null) return true;
-  return (
-    front.attrs.sourceKind === "yaml" && canWriteMarkdownDocumentFont(String(front.attrs.source))
-  );
-}
-
 /** Write the whole-document font keys into the front matter, creating or removing the block. */
 export function runScientMarkdownDocumentFont(
   font: MarkdownDocumentFont,
@@ -850,6 +825,8 @@ function runExplicitScientMarkdownCommand(
     state,
     dispatch &&
       ((transaction) => {
+        if (transaction.docChanged && separateHistory)
+          transaction.setMeta(scientMarkdownHistoryIntentKey, { group: "command", close: true });
         dispatch(
           transaction.docChanged && separateHistory ? closeHistory(transaction) : transaction,
         );

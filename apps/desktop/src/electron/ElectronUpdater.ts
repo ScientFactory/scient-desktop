@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Runs the same shell command electron-updater would, without blocking.
+// oxlint-disable effecttsgo/node-builtin-import -- Runs the same shell command electron-updater would, without blocking.
 import * as NodeChildProcess from "node:child_process";
 
 import * as Context from "effect/Context";
@@ -7,22 +7,56 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 
-import { AppImageUpdater, DebUpdater, MacUpdater, autoUpdater } from "electron-updater";
-import { autoUpdater as nativeUpdater } from "electron";
-import { MacUpdatePreparation } from "./MacUpdatePreparation.ts";
+import * as Electron from "electron";
+import {
+  AppImageUpdater,
+  autoUpdater,
+  CancellationToken,
+  DebUpdater,
+  MacUpdater,
+} from "electron-updater";
+import {
+  MacUpdatePreparation,
+  type MacFastActivator,
+  type StagedMacRelease,
+} from "./MacUpdatePreparation.ts";
 
 let macPreparation: MacUpdatePreparation | undefined;
-const getMacPreparation = () => (macPreparation ??= new MacUpdatePreparation(nativeUpdater));
+let macFastActivator: MacFastActivator | undefined;
+export function configureMacFastActivator(activator: MacFastActivator | undefined): void {
+  macFastActivator = activator;
+  macPreparation?.setFastActivator(activator);
+}
+const getMacPreparation = () => {
+  if (macPreparation === undefined) {
+    macPreparation = new MacUpdatePreparation(Electron.autoUpdater, macFastActivator);
+    macPreparation.setFallbackProgressLauncher(fallbackProgressLauncher);
+  }
+  return macPreparation;
+};
+
+// SCIENT-FORK:START — Windows fast versioned-pointer activator & fallback progress hook.
+export interface WindowsFastActivator {
+  readonly canActivate: (version: string) => boolean;
+  readonly activate: (version: string, isForceRunAfter: boolean) => boolean;
+}
+let windowsFastActivator: WindowsFastActivator | undefined;
+export function configureWindowsFastActivator(activator: WindowsFastActivator | undefined): void {
+  windowsFastActivator = activator;
+}
+let fallbackProgressLauncher: ((version: string, isForceRunAfter: boolean) => void) | undefined;
+export function configureFallbackProgressLauncher(
+  launcher: ((version: string, isForceRunAfter: boolean) => void) | undefined,
+): void {
+  fallbackProgressLauncher = launcher;
+  macPreparation?.setFallbackProgressLauncher(launcher);
+}
+// SCIENT-FORK:END
+
+import { CLOSE_INHERITED_FDS_THEN_EXEC } from "./appImageRelaunch.ts";
 
 type AutoUpdater = typeof autoUpdater;
 type SpawnLog = (cmd: string, args?: Array<string>, ...rest: Array<unknown>) => Promise<boolean>;
-
-// Electron holds the AppImage runtime's keepalive pipe and some files without O_CLOEXEC; a
-// relaunched AppImage inherits them, so old runtimes and FUSE mounts never exit. bash (AppRun
-// already needs it; dash cannot close multi-digit fds) closes them before exec'ing the AppImage.
-// -p skips BASH_ENV and exported functions in the helper only; the AppImage still receives both.
-const CLOSE_INHERITED_FDS_THEN_EXEC =
-  'for fd in /proc/self/fd/*; do fd=${fd##*/}; case $fd in *[!0-9]*|[012]) ;; *) eval "exec $fd>&-" ;; esac; done; exec "$@"';
 
 const relaunchWithoutInheritedDescriptors = (updater: AppImageUpdater) => {
   const spawnLog = (AppImageUpdater.prototype as unknown as { spawnLog: SpawnLog }).spawnLog;
@@ -193,14 +227,6 @@ export class ElectronUpdaterQuitAndInstallError extends Schema.TaggedError<Elect
   }
 }
 
-export const ElectronUpdaterError = Schema.Union([
-  ElectronUpdaterCheckForUpdatesError,
-  ElectronUpdaterDownloadUpdateError,
-  ElectronUpdaterPrepareUpdateError,
-  ElectronUpdaterQuitAndInstallError,
-]);
-export type ElectronUpdaterError = typeof ElectronUpdaterError.Type;
-
 export class ElectronUpdater extends Context.Service<
   ElectronUpdater,
   {
@@ -223,6 +249,11 @@ export class ElectronUpdater extends Context.Service<
     // SCIENT-FORK: only record a Quit handoff after the matching native event.
     readonly readyNativeVersion: Effect.Effect<string | null>;
     readonly authorizedNativeVersion: Effect.Effect<string | null>;
+    /** Reversibly staged macOS release (does not arm quit install or block supersession). */
+    readonly recordStagedMacRelease?: (staged: StagedMacRelease) => Effect.Effect<boolean>;
+    readonly clearStagedMacRelease?: Effect.Effect<void>;
+    readonly clearFastMacAuthorization?: Effect.Effect<void>;
+    readonly stagedMacVersion?: Effect.Effect<string | null>;
     readonly prepareInstall: Effect.Effect<void, ElectronUpdaterQuitAndInstallError>;
     readonly quitAndInstall: (options: {
       readonly expectedVersion: string;
@@ -308,16 +339,23 @@ export const make = ElectronUpdater.of({
       catch: (cause) => new ElectronUpdaterCheckForUpdatesError({ channel, cause }),
     }).pipe(Effect.asVoid);
   }),
-  downloadUpdate: Effect.suspend(() => {
+  downloadUpdate: Effect.callback<void, ElectronUpdaterDownloadUpdateError>((resume) => {
     const channel = autoUpdater.channel;
-    return Effect.tryPromise({
-      // Native preparation arms install-on-quit; never replace its consent-bound generation.
-      try: () => {
-        if (autoUpdater instanceof MacUpdater) getMacPreparation().assertCanDownload();
-        return autoUpdater.downloadUpdate();
-      },
-      catch: (cause) => new ElectronUpdaterDownloadUpdateError({ channel, cause }),
-    }).pipe(Effect.asVoid);
+    const token = new CancellationToken();
+    const settled = Promise.try(() => {
+      // SCIENT-FORK:START — preserve the consent-bound native installation.
+      if (autoUpdater instanceof MacUpdater) getMacPreparation().assertCanDownload();
+      // SCIENT-FORK:END
+      return autoUpdater.downloadUpdate(token);
+    }).then(
+      () => resume(Effect.void),
+      (cause) => resume(Effect.fail(new ElectronUpdaterDownloadUpdateError({ channel, cause }))),
+    );
+    // electron-updater reuses the same promise across channels until cancellation cleanup finishes.
+    return Effect.promise(() => {
+      token.cancel();
+      return settled;
+    });
   }),
   prepareUpdate: Effect.fn("ElectronUpdater.prepareUpdate")(function (expectedVersion) {
     if (!(autoUpdater instanceof MacUpdater)) return Effect.void;
@@ -338,6 +376,22 @@ export const make = ElectronUpdater.of({
   // SCIENT-FORK:END
   authorizedNativeVersion: Effect.sync(() =>
     autoUpdater instanceof MacUpdater ? getMacPreparation().authorizedVersion : null,
+  ),
+  recordStagedMacRelease: Effect.fn("ElectronUpdater.recordStagedMacRelease")(function (
+    staged: StagedMacRelease,
+  ) {
+    return Effect.sync(() =>
+      autoUpdater instanceof MacUpdater ? getMacPreparation().recordStaged(staged) : false,
+    );
+  }),
+  clearStagedMacRelease: Effect.sync(() => {
+    if (autoUpdater instanceof MacUpdater) getMacPreparation().clearStaged();
+  }),
+  clearFastMacAuthorization: Effect.sync(() => {
+    if (autoUpdater instanceof MacUpdater) getMacPreparation().clearFastAuthorization();
+  }),
+  stagedMacVersion: Effect.sync(() =>
+    autoUpdater instanceof MacUpdater ? getMacPreparation().stagedVersion : null,
   ),
   // SCIENT-FORK:START — macOS staging is the consented MacUpdatePreparation, which DesktopUpdates
   // awaits before the final save. Reuse it; a second native check would fetch the archive again.
@@ -388,6 +442,16 @@ export const make = ElectronUpdater.of({
             getMacPreparation().quitAndInstall(expectedVersion, isForceRunAfter);
             return;
           }
+          // SCIENT-FORK:START — Windows fast versioned-pointer activation with seamless NSIS fallback.
+          if (
+            windowsFastActivator?.canActivate(expectedVersion) &&
+            windowsFastActivator.activate(expectedVersion, isForceRunAfter)
+          ) {
+            return;
+          }
+          // Spawn detached native progress before NSIS/Squirrel fallback exits the Electron process.
+          fallbackProgressLauncher?.(expectedVersion, isForceRunAfter);
+          // SCIENT-FORK:END
           // electron-updater reports a failed installer launch as an "error" event and returns
           // normally; surface it here so the install fails with its recovery awaited.
           let handoffError: unknown;

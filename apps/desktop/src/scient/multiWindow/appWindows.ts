@@ -1,9 +1,16 @@
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
 import * as Electron from "electron";
 
 import type * as ElectronWindow from "../../electron/ElectronWindow.ts";
+
+/** A renderer requesting activation targets its own window even if focus has moved. */
+export const ActivationWindow = Context.Reference<Electron.BrowserWindow | undefined>(
+  "@t3tools/desktop/scient/multiWindow/ActivationWindow",
+  { defaultValue: () => undefined },
+);
 
 const CASCADE_OFFSET = 28;
 const MAX_ROUTE_LENGTH = 2_048;

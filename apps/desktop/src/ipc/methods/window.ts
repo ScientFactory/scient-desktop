@@ -1,26 +1,23 @@
+import { EDITORS, EditorId, REMOTE_CAPABLE_EDITOR_IDS } from "@t3tools/contracts/editor";
 import {
-  ContextMenuItemSchema,
-  ContextMenuSource,
   DesktopAppBrandingSchema,
-  DatabaseMigrationProgress,
   DesktopEnvironmentBootstrapSchema,
   DesktopMediaReadSchema,
   DesktopThemeSchema,
-  EDITORS,
-  EditorId,
   PickedThemeFileSchema,
   PickFolderOptionsSchema,
   PRIMARY_LOCAL_ENVIRONMENT_ID,
-  REMOTE_CAPABLE_EDITOR_IDS,
   SystemSettingsPaneSchema,
   type DesktopEnvironmentBootstrap,
   type PickedThemeFile,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/ipc";
+import { DatabaseMigrationProgress } from "@t3tools/contracts/server";
 import { PROJECT_FAVICON_EXTENSIONS } from "@t3tools/shared/projectFavicon";
 import { resolveEditorCommand } from "@t3tools/shared/editor";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { isRelayTracingEnabled } from "@t3tools/shared/otelEnvironment";
 import { SCIENT_DESKTOP_IDENTITY } from "@t3tools/shared/scientDesktopIdentity";
+import { withPathScanIndex } from "@t3tools/shared/shell";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Effect from "effect/Effect";
@@ -43,15 +40,16 @@ import * as DesktopShellEnvironment from "../../shell/DesktopShellEnvironment.ts
 import * as DesktopWslBackend from "../../wsl/DesktopWslBackend.ts";
 import * as DesktopWslEnvironment from "../../wsl/DesktopWslEnvironment.ts";
 // SCIENT-FORK:START — several app windows share one desktop process.
-import { appWindowForSender } from "../../scient/multiWindow/appWindows.ts";
+import { ActivationWindow, appWindowForSender } from "../../scient/multiWindow/appWindows.ts";
 // SCIENT-FORK:END
 import * as ElectronApp from "../../electron/ElectronApp.ts";
 import * as ElectronAudio from "../../electron/ElectronAudio.ts";
+import * as ElectronClipboard from "../../electron/ElectronClipboard.ts";
 import * as ElectronDialog from "../../electron/ElectronDialog.ts";
-import * as ElectronMenu from "../../electron/ElectronMenu.ts";
 import * as ElectronShell from "../../electron/ElectronShell.ts";
 import * as ElectronTheme from "../../electron/ElectronTheme.ts";
 import * as ElectronWindow from "../../electron/ElectronWindow.ts";
+import * as WslImagePaste from "../../window/WslImagePaste.ts";
 import * as DesktopWindow from "../../window/DesktopWindow.ts";
 import * as Electron from "electron";
 import { msg } from "gt-i18n";
@@ -115,17 +113,6 @@ export const reloadMainWindow = DesktopIpc.makeIpcMethod({
     ).pipe(Effect.onError(() => Effect.sync(cleanup)));
     return true;
   }),
-});
-
-const ContextMenuPosition = Schema.Struct({
-  x: Schema.Number,
-  y: Schema.Number,
-});
-
-const ContextMenuInput = Schema.Struct({
-  items: Schema.Array(ContextMenuItemSchema),
-  position: Schema.optionalKey(ContextMenuPosition),
-  source: Schema.optionalKey(ContextMenuSource),
 });
 
 // The web renderers are capped at 16,777,216 pixels. A lossless RGBA PNG for
@@ -350,12 +337,15 @@ function extractWslDistroFromEnvironmentId(envId: string): string | null {
 
 export const getLocalEnvironmentBearerToken = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.GET_LOCAL_ENVIRONMENT_BEARER_TOKEN_CHANNEL,
-  payload: Schema.Void,
+  payload: Schema.UndefinedOr(Schema.String),
   result: Schema.String,
-  handler: Effect.fn("desktop.ipc.window.getLocalEnvironmentBearerToken")(function* () {
-    const localAuth = yield* DesktopLocalEnvironmentAuth.DesktopLocalEnvironmentAuth;
-    return yield* localAuth.getBearerToken;
-  }),
+  handler: Effect.fn("desktop.ipc.window.getLocalEnvironmentBearerToken")(
+    function* (rejectedToken) {
+      const localAuth = yield* DesktopLocalEnvironmentAuth.DesktopLocalEnvironmentAuth;
+      if (rejectedToken !== undefined) yield* localAuth.forgetBearerToken(rejectedToken);
+      return yield* localAuth.getBearerToken;
+    },
+  ),
 });
 
 // Ask the distro: its automount root is configurable, so /mnt/<drive> is only the default.
@@ -366,10 +356,9 @@ const windowsPathToWsl = Effect.fn("desktop.ipc.window.windowsPathToWsl")(functi
   const linuxUncPath = wslUncPathToLinuxPath(windowsPath);
   if (linuxUncPath !== null) return Option.some(linuxUncPath);
   const wslEnvironment = yield* DesktopWslEnvironment.DesktopWslEnvironment;
-  return yield* wslEnvironment.windowsToWslPath(
-    extractDistroFromUncPath(windowsPath) ?? distro,
-    windowsPath,
-  );
+  return yield* wslEnvironment
+    .windowsToWslPath(extractDistroFromUncPath(windowsPath) ?? distro, windowsPath)
+    .pipe(Effect.orElseSucceed(() => Option.none<string>()));
 });
 
 // WSL-only mode runs the WSL backend as the primary instance, so a wsl:* target may not be pooled.
@@ -416,6 +405,10 @@ export const pickFolder = DesktopIpc.makeIpcMethod({
       targetId.startsWith(DesktopWslBackend.WSL_INSTANCE_ID_PREFIX);
     // Match the orchestrator's persisted distro fallback for wsl:default.
     const wslDistro = useWsl ? (wslDistroFromTarget ?? settings.wslDistro) : null;
+    // The target can outlive WSL itself; without WSL the lookups below run its install stub.
+    if (useWsl && !(yield* wslEnvironment.recheckAvailability)) {
+      return null;
+    }
     const defaultPath = useWsl
       ? Option.fromNullishOr(
           resolveWslPickFolderDefaultPath(
@@ -546,33 +539,6 @@ export const copyPngToClipboard = DesktopIpc.makeIpcMethod({
   }),
 });
 
-export const showContextMenu = DesktopIpc.makeIpcMethod({
-  channel: IpcChannels.CONTEXT_MENU_CHANNEL,
-  payload: ContextMenuInput,
-  result: Schema.NullOr(Schema.String),
-  // SCIENT-FORK:START — the menu opens over the app window that asked for it.
-  handler: Effect.fn("desktop.ipc.window.showContextMenu")(function* (input, event) {
-    const electronMenu = yield* ElectronMenu.ElectronMenu;
-    const electronWindow = yield* ElectronWindow.ElectronWindow;
-    const senderWindow = yield* appWindowForSender(electronWindow, event?.sender.id);
-    const window = Option.isSome(senderWindow)
-      ? senderWindow
-      : yield* electronWindow.focusedMainOrFirst;
-    // SCIENT-FORK:END
-    if (Option.isNone(window)) {
-      return null;
-    }
-
-    const selectedItemId = yield* electronMenu.showContextMenu({
-      window: window.value,
-      items: input.items,
-      position: Option.fromNullishOr(input.position),
-      source: Option.fromNullishOr(input.source),
-    });
-    return Option.getOrNull(selectedItemId);
-  }),
-});
-
 export const openExternal = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.OPEN_EXTERNAL_CHANNEL,
   payload: Schema.String,
@@ -657,18 +623,24 @@ export const readMedia = DesktopIpc.makeIpcMethod({
   }),
 });
 
+export const takeWslImagePaste = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.TAKE_WSL_IMAGE_PASTE_CHANNEL,
+  payload: Schema.Void,
+  result: Schema.NullOr(Schema.Uint8Array),
+  handler: Effect.fn("desktop.ipc.window.takeWslImagePaste")(function* () {
+    const focused = Electron.webContents.getFocusedWebContents();
+    if (!focused) return null;
+    const png = yield* Effect.promise(() => WslImagePaste.takeWslImagePaste(focused));
+    return focused === Electron.webContents.getFocusedWebContents() ? png : null;
+  }),
+});
+
 export const writeClipboardPng = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.WRITE_CLIPBOARD_PNG_CHANNEL,
   payload: Schema.Uint8Array,
   result: Schema.Void,
   handler: Effect.fn("desktop.ipc.window.writeClipboardPng")(function* (png) {
-    yield* Effect.promise(() =>
-      Electron.clipboard.write([
-        new Electron.ClipboardItem({
-          "image/png": new Blob([Uint8Array.from(png)], { type: "image/png" }),
-        }),
-      ]),
-    );
+    yield* ElectronClipboard.writeClipboardPng(png);
   }),
 });
 
@@ -719,15 +691,18 @@ export const probeRemoteEditors = DesktopIpc.makeIpcMethod({
   result: Schema.Array(EditorId),
   handler: Effect.fn("desktop.ipc.window.probeRemoteEditors")(function* () {
     const env = yield* HostProcess.Environment;
-    const resolved = yield* Effect.forEach(
-      REMOTE_CAPABLE_EDITOR_IDS,
-      (editorId) => {
-        const editor = EDITORS.find((editor) => editor.id === editorId);
-        return editor
-          ? resolveEditorCommand(editor, env).pipe(Effect.map(Option.isSome))
-          : Effect.succeed(false);
-      },
-      { concurrency: REMOTE_EDITOR_PROBE_CONCURRENCY },
+    const resolved = yield* withPathScanIndex(
+      Effect.forEach(
+        REMOTE_CAPABLE_EDITOR_IDS,
+        (editorId) => {
+          const editor = EDITORS.find((editor) => editor.id === editorId);
+          return editor
+            ? resolveEditorCommand(editor, env).pipe(Effect.map(Option.isSome))
+            : Effect.succeed(false);
+        },
+        { concurrency: REMOTE_EDITOR_PROBE_CONCURRENCY },
+      ),
+      env,
     );
     return REMOTE_CAPABLE_EDITOR_IDS.filter((_, index) => resolved[index]);
   }),
@@ -787,7 +762,24 @@ export const revealWindow = DesktopIpc.makeIpcMethod({
     ) {
       return;
     }
-    yield* electronWindow.reveal(window.value);
+    // Unlike a plain reveal, this waits for the first paint of a window that is still loading.
+    // SCIENT-FORK:START — wait for the requesting window's paint.
+    yield* (yield* DesktopWindow.DesktopWindow).activate.pipe(
+      Effect.provideService(ActivationWindow, window.value),
+    );
+    // SCIENT-FORK:END
+  }),
+});
+
+export const flushLocalStorage = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.FLUSH_LOCAL_STORAGE_CHANNEL,
+  payload: Schema.Undefined,
+  result: Schema.Void,
+  handler: Effect.fn("desktop.ipc.window.flushLocalStorage")(function* (_input, event) {
+    if (event === undefined) return;
+    yield* Effect.sync(() =>
+      Electron.webContents.fromId(event.sender.id)?.session.flushStorageData(),
+    );
   }),
 });
 

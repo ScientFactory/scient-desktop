@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Installed native resource validation.
+// oxlint-disable effecttsgo/node-builtin-import -- Installed native resource validation.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
@@ -9,7 +9,7 @@ import { securityDescriptorRefusal, type WindowsUser } from "./windowsSecurityDe
 /** How long one native check (PowerShell's permission check, a capability inquiry) may run. */
 const NATIVE_CHECK_DEADLINE_MS = 10_000;
 /** A native check stopped by its own deadline: it neither passed nor refused. */
-// @effect-diagnostics-next-line extendsNativeError:off -- Plain-Promise validation; callers test it with instanceof.
+// oxlint-disable-next-line effecttsgo/extends-native-error -- Plain-Promise validation; callers test it with instanceof.
 export class NativeCheckDeadlineError extends Error {
   readonly check: "permissions" | "capabilities";
   constructor(check: "permissions" | "capabilities") {
@@ -24,7 +24,7 @@ export class NativeCheckDeadlineError extends Error {
  */
 export function armNativeCheckDeadline(child: NodeChildProcess.ChildProcess): () => boolean {
   let pastDeadline = false;
-  // @effect-diagnostics-next-line globalTimers:off -- The child owns this plain-Promise lifecycle.
+  // oxlint-disable-next-line effecttsgo/global-timers -- The child owns this plain-Promise lifecycle.
   const timer = setTimeout(() => {
     pastDeadline = true;
     child.kill();
@@ -240,7 +240,7 @@ export function windowsUserSid() {
  * The permissions were read and refuse the helper: asking again soon costs another PowerShell
  * launch for the same answer. A failed launch, a failed read or a deadline is not one.
  */
-// @effect-diagnostics-next-line extendsNativeError:off -- Plain-Promise validation; callers test it with instanceof.
+// oxlint-disable-next-line effecttsgo/extends-native-error -- Plain-Promise validation; callers test it with instanceof.
 export class WindowsPermissionsRefusedError extends Error {}
 async function checkWindowsPermissions(helper: string) {
   const targets = windowsPermissionTargets(helper);

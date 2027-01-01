@@ -1,5 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Import receipts are files in the Library.
-// @effect-diagnostics globalDate:off -- Receipts use interoperable ISO timestamps.
+// oxlint-disable effecttsgo/node-builtin-import -- Import receipts are files in the Library.
+// oxlint-disable effecttsgo/global-date -- Receipts use interoperable ISO timestamps.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";

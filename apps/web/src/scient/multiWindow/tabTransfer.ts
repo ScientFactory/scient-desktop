@@ -1,6 +1,7 @@
 import { randomUUID } from "../../lib/utils";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import type { PreviewSessionSnapshot, ScopedThreadRef } from "@t3tools/contracts";
+import type { PreviewSessionSnapshot } from "@t3tools/contracts/preview";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
 import {
   applyPreviewServerSnapshot,

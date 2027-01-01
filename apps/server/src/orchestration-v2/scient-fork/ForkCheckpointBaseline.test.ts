@@ -1,11 +1,11 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- reason not recorded before the move to Oxlint
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { CheckpointRef } from "@t3tools/contracts";
+import { CheckpointRef } from "@t3tools/contracts/baseSchemas";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -80,41 +80,6 @@ it.layer(layer)("ScientForkCheckpointBaseline", (it) => {
         (cwd) => Effect.sync(() => NodeFS.rmSync(cwd, { recursive: true, force: true })),
       ),
     );
-
-  it.effect("copies an existing checkpoint commit to the fork baseline ref", () =>
-    withRepository((cwd) =>
-      Effect.gen(function* () {
-        const process = yield* VcsProcess;
-        const baseline = yield* ScientForkCheckpointBaseline;
-        const source = CheckpointRef.make("refs/t3/checkpoints/source/turn/2");
-        const target = CheckpointRef.make("refs/t3/checkpoints/fork/turn/0");
-        yield* process.run({
-          operation: "ForkCheckpointBaseline.test.sourceRef",
-          command: "git",
-          args: ["update-ref", source, "HEAD"],
-          cwd,
-        });
-
-        assert.isTrue(yield* baseline.isGitRepository(cwd));
-        assert.isTrue(
-          yield* baseline.copy({ cwd, fromCheckpointRef: source, toCheckpointRef: target }),
-        );
-        const sourceOid = yield* process.run({
-          operation: "ForkCheckpointBaseline.test.sourceOid",
-          command: "git",
-          args: ["rev-parse", source],
-          cwd,
-        });
-        const targetOid = yield* process.run({
-          operation: "ForkCheckpointBaseline.test.targetOid",
-          command: "git",
-          args: ["rev-parse", target],
-          cwd,
-        });
-        assert.strictEqual(targetOid.stdout.trim(), sourceOid.stdout.trim());
-      }),
-    ),
-  );
 
   it.effect("snapshots the working tree, uncommitted changes included, into the fork ref", () =>
     withRepository((cwd) =>

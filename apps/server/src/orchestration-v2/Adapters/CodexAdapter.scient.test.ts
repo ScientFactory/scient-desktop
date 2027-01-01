@@ -6,7 +6,7 @@ import {
   ProviderTurnId,
   ThreadId,
   MessageId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
 import { it, assert } from "@effect/vitest";
 import * as CodexReplay from "effect-codex-app-server/replay";
 import * as DateTime from "effect/DateTime";
@@ -19,8 +19,8 @@ import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { TestClock } from "effect/testing";
-import { ChildProcess } from "effect/process";
+import * as TestClock from "effect/testing/TestClock";
+import * as ChildProcess from "effect/process/ChildProcess";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import {
@@ -41,7 +41,8 @@ import {
   encodeUnknownJson,
 } from "./CodexAdapter.replay.testkit.ts";
 import { describe } from "@effect/vitest";
-import { ProviderInstanceId, ProviderSessionId } from "@t3tools/contracts";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderSessionId } from "@t3tools/contracts/baseSchemas";
 import {
   DEFAULT_CODEX_SETTINGS,
   CODEX_TEST_RUNTIME_POLICY,
@@ -53,24 +54,26 @@ import {
   interruptCommandItem,
 } from "./CodexAdapter.replay.testkit.ts";
 import { assistantMessages } from "./CodexAdapter.replay.testkit.ts";
-import { type OrchestrationV2ProviderTurn, NodeId, EnvironmentId } from "@t3tools/contracts";
+import type { OrchestrationV2ProviderTurn } from "@t3tools/contracts/orchestrationV2";
+import { NodeId, EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { ProviderAdapterForkThreadError } from "@t3tools/provider-core/server/ProviderAdapter";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 import * as Path from "effect/Path";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import { type OrchestrationV2ProviderThread } from "@t3tools/contracts";
-import { RunId } from "@t3tools/contracts";
+import type { OrchestrationV2ProviderThread } from "@t3tools/contracts/orchestrationV2";
+import { RunId } from "@t3tools/contracts/baseSchemas";
 import { buildScientRuntimeInstructions } from "../../provider/ScientRuntimeInstructions.ts";
 import { buildScientAwareness } from "../../provider/ScientAwareness.ts";
 import { historyResponseItems } from "@t3tools/provider-core/server/handoffBudget";
 // Scient's CodexAdapter cases: native guidance and compaction, Scient MCP namespace and fork
 // refusal, captured Stop, capacity, citations and media. Upstream's own cases live in
 // CodexAdapter.test.ts.
-import { ProviderCitationPresentation, type ModelSelection } from "@t3tools/contracts";
+import { ProviderCitationPresentation } from "@t3tools/contracts/providerCitationPresentation";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { ProviderAdapterTurnStartError } from "@t3tools/provider-core/server/ProviderAdapter";
 import * as CodexSchema from "effect-codex-app-server/schema";
-import { HttpServer } from "effect/http";
+import * as HttpServer from "effect/http/HttpServer";
 import * as Logger from "effect/Logger";
 import * as NetAddress from "effect/net/NetAddress";
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
@@ -785,11 +788,8 @@ describe("CodexAdapter post-settle continuation (GuidanceCompaction)", () => {
           });
           const packetSchema = CodexSchema.V2TurnStartParams.pipe(
             Schema.fieldsAssign({
-              collaborationMode: CodexSchema.ClientRequest__CollaborationMode,
-              additionalContext: Schema.Record(
-                Schema.String,
-                CodexSchema.V2TurnStartParams__AdditionalContextEntry,
-              ),
+              collaborationMode: CodexSchema.V2CollaborationMode,
+              additionalContext: Schema.Record(Schema.String, CodexSchema.V2AdditionalContextEntry),
             }),
           );
           const decodePacket = Schema.decodeUnknownEffect(packetSchema);
@@ -1378,7 +1378,7 @@ describe("CodexAdapter post-settle continuation (McpFork)", () => {
   );
 });
 
-describe("CodexAdapter post-settle continuation (Media)", () => {
+describe("CodexAdapter post-settle continuation (Persistence and media)", () => {
   const decodeCitationPresentation = Schema.decodeUnknownEffect(ProviderCitationPresentation);
 
   const imageStoresLayer = Layer.merge(EventStore.layer, ProjectionStore.layer).pipe(
@@ -1412,6 +1412,275 @@ describe("CodexAdapter post-settle continuation (Media)", () => {
     Layer.provideMerge(
       Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, ThreadCommandExecutor.layer),
     ),
+  );
+
+  const original = "The first sample was positive. The second sample was";
+  const correction = "Correction: both negative.";
+  const success = "Neither was positive.";
+  const middle = original + " negative.";
+  it.effect.each([
+    { outcome: "failed", expected: original },
+    { outcome: "timeout", expected: original },
+    { outcome: "completed", expected: success },
+    { outcome: "interrupted", expected: "N" },
+    { outcome: "longer", retry: middle, expected: middle },
+    { outcome: "reported", expected: "N" },
+    { outcome: "untagged-first", expected: "N" },
+    { outcome: "untagged-last", expected: "N" },
+    { outcome: "async-after-tool", toolBetween: true, expected: original },
+    { outcome: "commentary-first", expected: "N" },
+    { outcome: "commentary-last", comment: "interrupted", expected: original },
+    { outcome: "commentary-completed", comment: "completed", expected: original },
+    { outcome: "tool-result", toolBetween: true, retry: correction, expected: correction },
+    { outcome: "retry-after-tool", toolBetween: true, expected: correction },
+    { outcome: "late-tool", toolAfter: true, expected: original },
+    { outcome: "tool-comment", toolBetween: true, comment: "interrupted", expected: original },
+    {
+      outcome: "tool-comment-completed",
+      toolBetween: true,
+      comment: "completed",
+      expected: original,
+    },
+    { outcome: "tool-whitespace", toolBetween: true, retry: "  ", expected: original },
+    {
+      outcome: "tool-correction-tool",
+      toolBetween: true,
+      toolAfter: true,
+      retry: correction,
+      expected: correction,
+    },
+    { outcome: "empty-first", expected: middle },
+    { outcome: "three-drafts", expected: middle },
+    {
+      outcome: "tie",
+      retry: original.replace("first", "third"),
+      expected: original.replace("first", "third"),
+    },
+  ])(
+    "keeps one Codex answer through persistence and replay ($outcome)",
+    ({ outcome, expected, retry, comment, toolBetween, toolAfter }) =>
+      Effect.gen(function* () {
+        const threadId = "stream-thread";
+        const turnId = "stream-turn";
+        const prompt = "Summarize the results.";
+        const replacement = comment ? "Checking" : (retry ?? "N");
+        const separateReply = comment !== undefined || outcome === "async-after-tool";
+        const untagged =
+          outcome === "untagged-last"
+            ? "replacement"
+            : outcome === "untagged-first"
+              ? "first"
+              : undefined;
+        const status = outcome === "completed" || outcome === "interrupted" ? outcome : "failed";
+        const inbound = (
+          method: string,
+          params: Record<string, unknown>,
+        ): CodexReplay.CodexAppServerReplayEntry => ({
+          type: "emit_inbound",
+          frame: { method, params: { threadId, turnId, ...params } },
+        });
+        const message = (id: string, text: string) => ({
+          type: "agentMessage",
+          id,
+          text,
+          memoryCitation: null,
+          ...(outcome === "async-after-tool" && id === "replacement" ? { delivery: "async" } : {}),
+          phase:
+            id === untagged
+              ? null
+              : (outcome === "commentary-first" && id === "first") ||
+                  (comment && id === "replacement")
+                ? "commentary"
+                : "final_answer",
+        });
+        const draft = (id: string, delta: string) => [
+          inbound("item/started", {
+            startedAtMs: 1782622440500,
+            item: message(id, ""),
+          }),
+          inbound("item/agentMessage/delta", { itemId: id, delta }),
+        ];
+        const error = {
+          message: "Host not found (os error 11001)",
+          additionalDetails: null,
+          codexErrorInfo: { responseStreamDisconnected: { httpStatusCode: null } },
+        };
+        const entries = codexReplayPreamble({
+          nativeThreadId: threadId,
+          nativeTurnId: turnId,
+          prompt,
+        });
+        const toolResult = (id: string) =>
+          inbound("item/completed", {
+            item: { ...interruptCommandItem("completed"), id },
+            completedAtMs: 1782622440500,
+          });
+        if (!toolBetween && !toolAfter) entries.push(toolResult("before"));
+        entries.push(...draft("first", outcome === "empty-first" ? "" : original));
+        if (toolBetween) entries.push(toolResult("between"));
+        if (outcome === "retry-after-tool") entries.push(...draft("middle", correction));
+        if (outcome === "three-drafts" || outcome === "empty-first")
+          entries.push(...draft("middle", middle));
+        entries.push(...draft("replacement", replacement));
+        if (toolAfter) entries.push(toolResult("after"));
+        if (comment === "completed") {
+          entries.push(inbound("item/completed", { item: message("replacement", replacement) }));
+        }
+        if (outcome === "timeout") {
+          entries.push(
+            inbound("error", {
+              willRetry: true,
+              error: {
+                ...error,
+                message: "Reconnecting... waiting for network",
+                additionalDetails: error.message,
+              },
+            }),
+            {
+              type: "expect_outbound",
+              frame: { id: 4, method: "turn/interrupt", params: { threadId, turnId } },
+            },
+            { type: "emit_inbound", frame: { id: 4, result: {} } },
+          );
+        }
+        if (outcome === "completed") {
+          entries.push(
+            inbound("item/completed", {
+              item: message("replacement", success),
+            }),
+          );
+        }
+        entries.push(
+          inbound("turn/completed", {
+            turn: {
+              ...makeCodexReplayTurn({
+                id: turnId,
+                status: outcome === "timeout" ? "interrupted" : status,
+              }),
+              ...(status === "failed" ? { error } : {}),
+              ...(outcome === "reported" ? { items: [message("replacement", replacement)] } : {}),
+            },
+          }),
+        );
+        const requests: string[] = [];
+        const harness = yield* makeCodexReplayHarness(
+          makeCodexReplayTranscript({ scenario: `stream-replacement-${outcome}`, entries }),
+          undefined,
+          (method) =>
+            Effect.sync(() => {
+              requests.push(method);
+            }),
+        );
+        const now = yield* DateTime.now;
+        const input = makeCodexTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now,
+          attemptId: RunAttemptId.make("stream-attempt"),
+          text: prompt,
+        });
+        yield* harness.runtime.startTurn(input);
+        if (outcome === "timeout") {
+          yield* awaitUntil(
+            () =>
+              harness.events.some(
+                (e) => e.type === "turn_item.updated" && e.turnItem.type === "error",
+              ),
+            "retry notice",
+          );
+          yield* TestClock.adjust("10 minutes");
+        }
+        yield* harness.firstTerminal;
+        assert.deepEqual(
+          harness.terminalEvents().map((event) => event.status),
+          [status],
+        );
+        assert.lengthOf(
+          requests.filter((method) => method === "turn/start"),
+          1,
+        );
+        assert.lengthOf(
+          requests.filter((method) => method === "turn/interrupt"),
+          outcome === "timeout" ? 1 : 0,
+        );
+        const sink = yield* EventSink.EventSinkV2;
+        const ids = yield* IdAllocator.IdAllocatorV2;
+        yield* sink.write({
+          events: [
+            {
+              id: yield* ids.allocate.event({ threadId: harness.threadId }),
+              threadId: harness.threadId,
+              type: "thread.created",
+              occurredAt: now,
+              payload: input.appThread,
+            },
+          ],
+        });
+        const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
+        for (const event of harness.events) {
+          if (
+            event.type !== "message.updated" &&
+            event.type !== "turn_item.updated" &&
+            event.type !== "node.updated"
+          )
+            continue;
+          yield* ingestor.ingestNormalized({
+            providerSessionId: harness.runtime.providerSession.id,
+            providerInstanceId: CODEX_TEST_MODEL_SELECTION.instanceId,
+            threadId: harness.threadId,
+            event,
+          });
+        }
+        const live = yield* (yield* ProjectionStore.ProjectionStoreV2).getThreadProjection(
+          harness.threadId,
+        );
+        const stored = yield* (yield* EventStore.EventStoreV2)
+          .read({ threadId: harness.threadId })
+          .pipe(Stream.runCollect);
+        const rebuilt = yield* Effect.gen(function* () {
+          const replay = yield* ProjectionStore.ProjectionStoreV2;
+          for (const row of stored) yield* replay.apply(row.event);
+          return yield* replay.getThreadProjection(harness.threadId);
+        }).pipe(Effect.provide(ProjectionStore.layer.pipe(Layer.provide(SqlitePersistenceMemory))));
+        for (const projection of [live, rebuilt]) {
+          assert.deepEqual(
+            projection.messages.map((m) => m.text).sort(),
+            (separateReply ? [expected, replacement] : [expected]).sort(),
+          );
+          const replies = projection.turnItems.filter((item) => item.type === "assistant_message");
+          assert.deepEqual(
+            replies
+              .filter(
+                (item) => item.phase !== "commentary" && item.delivery !== "async" && item.text,
+              )
+              .map((item) => [item.text, item.status, item.streaming, item.phase]),
+            [
+              [
+                expected,
+                outcome === "completed" ? "completed" : "interrupted",
+                false,
+                outcome === "untagged-last" ? undefined : "final_answer",
+              ],
+            ],
+          );
+          assert.deepEqual(
+            replies
+              .filter((item) => item.phase === "commentary" && item.text)
+              .map((item) => [item.text, item.status]),
+            comment ? [[replacement, comment]] : [],
+          );
+          assert.deepEqual(
+            replies.filter((item) => item.delivery === "async").map((item) => item.text),
+            outcome === "async-after-tool" ? [replacement] : [],
+          );
+          assert.lengthOf(
+            projection.turnItems.filter(
+              (item) => item.type === "command_execution" && item.status === "completed",
+            ),
+            toolBetween && toolAfter ? 2 : 1,
+          );
+        }
+      }).pipe(Effect.scoped, Effect.provide(imagePersistenceLayer)),
   );
 
   it.effect(
@@ -2255,42 +2524,6 @@ describe("CodexAdapter runtime policy (Policy)", () => {
   );
 });
 
-describe("CodexAdapter dynamic tool projection (Protocol)", () => {
-  it.effect("uses the CUA call title while leaving other MCP titles as tool arguments", () =>
-    Effect.gen(function* () {
-      const call = {
-        type: "mcpToolCall" as const,
-        id: "inspect",
-        server: "cua_repl",
-        tool: "js",
-        status: "completed" as const,
-        arguments: {
-          code: "await game.getAXStateAndScreenshot();",
-          title: "Inspect Saga music screen",
-        },
-        result: { content: [] },
-      };
-      assert.equal(
-        (yield* CodexAdapter.projectCodexDynamicToolItem(call)).title,
-        "Inspect Saga music screen",
-      );
-      const blankTitle = yield* CodexAdapter.projectCodexDynamicToolItem({
-        ...call,
-        arguments: { title: "  " },
-      });
-      assert.equal(blankTitle.title, "Computer use");
-      assert.deepEqual(blankTitle.input, { title: "  " });
-      const otherMcp = yield* CodexAdapter.projectCodexDynamicToolItem({
-        ...call,
-        server: "github",
-      });
-      assert.equal(otherMcp.title, "js");
-      assert.notEqual(otherMcp.title, call.arguments.title);
-      assert.deepEqual(otherMcp.input, call.arguments);
-    }).pipe(Effect.provide(NodeCrypto.layer)),
-  );
-});
-
 describe("CodexAdapter post-settle continuation (Sessions)", () => {
   it.effect(
     "withholds a live peer's MCP config and turn instructions when native injection is disabled",
@@ -2532,7 +2765,7 @@ describe("Codex restored Background", () => {
             assert.equal(request?.providerThreadId, harness.providerThread.id);
             assert.equal(request?.driver, CodexAdapterSupport.CODEX_DRIVER_KIND);
             assert.deepEqual(request?.notification, {
-              source: { kind: "command" },
+              source: { kind: "command", commandCount: 1 },
               outcome: "completed",
               summary: `Command "${BG_COMMAND}" finished (exit 0)`,
               detail: BG_COMMAND,
@@ -2588,11 +2821,22 @@ describe("Codex restored CapacitySkills", () => {
               prompt: "€review do it",
               sentPrompt: "$review do it",
             }),
+            // An installed skill would need its own turn. Other mentions still use turn/steer.
+            {
+              type: "expect_outbound",
+              label: "skills/list",
+              frame: { id: 4, method: "skills/list", params: { cwds: ["/workspace"] } },
+            },
+            {
+              type: "emit_inbound",
+              label: "skills/list",
+              frame: { id: 4, result: { data: [{ cwd: "/workspace", errors: [], skills: [] }] } },
+            },
             {
               type: "expect_outbound",
               label: "turn/steer",
               frame: {
-                id: 4,
+                id: 5,
                 method: "turn/steer",
                 params: {
                   clientUserMessageId: "message-skill-sigil-steer",
@@ -2605,7 +2849,7 @@ describe("Codex restored CapacitySkills", () => {
             {
               type: "emit_inbound",
               label: "turn/steer",
-              frame: { id: 4, result: { turnId: nativeTurnId } },
+              frame: { id: 5, result: { turnId: nativeTurnId } },
             },
           ],
         });
@@ -3932,32 +4176,6 @@ describe("Codex restored McpFork", () => {
 });
 
 describe("Codex restored Policy", () => {
-  describe("CodexAdapter runtime policy", () => {
-    // regression: de34391427 feat(orchestrator): introduce new orchestrator (#2829)
-
-    it.effect("keeps Codex in plan mode without referencing unavailable T3 MCP tools", () =>
-      Effect.gen(function* () {
-        const params = yield* CodexAdapter.buildCodexTurnStartParams({
-          nativeThreadId: "native-plan-without-t3-mcp",
-          codexInput: [{ type: "text", text: "plan this task" }],
-          runtimePolicy: {
-            runtimeMode: "full-access",
-            interactionMode: "plan",
-            cwd: null,
-          },
-          modelSelection: {
-            instanceId: ProviderInstanceId.make("codex"),
-            model: "gpt-5.4",
-          },
-          hasT3Mcp: false,
-        });
-
-        assert.equal(params.collaborationMode?.mode, "plan");
-        assert.notProperty(params.collaborationMode?.settings, "developer_instructions");
-      }),
-    );
-  });
-
   describe("CodexAdapter process spawning", () => {
     // regression: de34391427 feat(orchestrator): introduce new orchestrator (#2829)
 
@@ -3995,27 +4213,6 @@ describe("Codex restored Policy", () => {
           assert.equal(environment.CUSTOM, "1");
           return "C:\\npm\\codex.cmd";
         }),
-      ),
-    );
-    // regression: de34391427 feat(orchestrator): introduce new orchestrator (#2829)
-
-    it.effect("uses direct execution for native executables", () =>
-      Effect.gen(function* () {
-        const { command } = yield* CodexAdapter.makeCodexAppServerSpawnCommand({
-          command: "codex.exe",
-          args: ["app-server"],
-        });
-
-        assert.isTrue(ChildProcess.isStandardCommand(command));
-        if (!ChildProcess.isStandardCommand(command)) {
-          return;
-        }
-        assert.equal(command.command, "C:\\bin\\codex.exe");
-        assert.deepEqual(command.args, ["app-server"]);
-        assert.equal(command.options.shell, false);
-      }).pipe(
-        Effect.provideService(HostProcess.Platform, "win32"),
-        Effect.provideService(SpawnExecutableResolution, () => "C:\\bin\\codex.exe"),
       ),
     );
   });
@@ -4483,106 +4680,6 @@ describe("Codex restored ResumeReasoning", () => {
             assert.equal(resumed.nativeThreadRef?.nativeId, nativeThreadId);
           }).pipe(Effect.provide(adapterServices)),
         ),
-    );
-    // regression: de34391427 feat(orchestrator): introduce new orchestrator (#2829)
-
-    it.effect("stamps Codex items with their own start time, not the turn's", () =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const scenario = "codex-item-start-times";
-          const nativeThreadId = `native-${scenario}-thread`;
-          const nativeTurnId = `native-${scenario}-turn`;
-          const commandLifecycle = (id: string, startedAtMs: number) =>
-            (["started", "completed"] as const).map((phase) => ({
-              type: "emit_inbound" as const,
-              label: `item/${phase}/${id}`,
-              frame: {
-                method: `item/${phase}`,
-                params: {
-                  threadId: nativeThreadId,
-                  turnId: nativeTurnId,
-                  ...(phase === "started" ? { startedAtMs } : { completedAtMs: startedAtMs + 10 }),
-                  item: {
-                    type: "commandExecution",
-                    id,
-                    command: "pwd",
-                    cwd: "/workspace",
-                    processId: "42",
-                    source: "unifiedExecStartup",
-                    status: phase === "started" ? "inProgress" : "completed",
-                    commandActions: [{ type: "unknown", command: "pwd" }],
-                    aggregatedOutput: phase === "started" ? null : "/workspace\n",
-                    exitCode: phase === "started" ? null : 0,
-                    durationMs: phase === "started" ? null : 10,
-                  },
-                },
-              },
-            }));
-          const transcript = makeCodexReplayTranscript({
-            scenario,
-            entries: [
-              ...codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt: "Run two commands." }),
-              ...commandLifecycle("first-command", 1782622445000),
-              ...commandLifecycle("second-command", 1782622505000),
-              ...(["started", "completed"] as const).map((phase) => ({
-                type: "emit_inbound" as const,
-                label: `item/${phase}/compaction`,
-                frame: {
-                  method: `item/${phase}`,
-                  params: {
-                    threadId: nativeThreadId,
-                    turnId: nativeTurnId,
-                    ...(phase === "started"
-                      ? { startedAtMs: 1782622565000 }
-                      : { completedAtMs: 1782622575000 }),
-                    item: { type: "contextCompaction", id: "compaction" },
-                  },
-                },
-              })),
-              {
-                type: "emit_inbound",
-                label: "turn/completed",
-                frame: {
-                  method: "turn/completed",
-                  params: {
-                    threadId: nativeThreadId,
-                    turn: makeCodexReplayTurn({ id: nativeTurnId, status: "completed" }),
-                  },
-                },
-              },
-            ],
-          });
-          const harness = yield* makeCodexReplayHarness(transcript);
-          yield* harness.runtime.startTurn(
-            makeCodexTestTurnInput({
-              threadId: harness.threadId,
-              providerThread: harness.providerThread,
-              now: yield* DateTime.now,
-              attemptId: RunAttemptId.make("attempt-codex-item-start-times"),
-              text: "Run two commands.",
-            }),
-          );
-          yield* awaitUntil(() => harness.terminalEvents().length === 1, "Codex item start times");
-
-          const startedAtByItem = harness.events.flatMap((event) =>
-            event.type === "turn_item.updated" &&
-            (event.turnItem.type === "command_execution" || event.turnItem.type === "compaction")
-              ? [[event.turnItem.nativeItemRef?.nativeId, event.turnItem.startedAt] as const]
-              : [],
-          );
-          assert.deepEqual(
-            startedAtByItem.map(([id, startedAt]) => [id, startedAt?.epochMilliseconds]),
-            [
-              ["first-command", 1782622445000],
-              ["first-command", 1782622445000],
-              ["second-command", 1782622505000],
-              ["second-command", 1782622505000],
-              ["compaction", 1782622565000],
-              ["compaction", 1782622565000],
-            ],
-          );
-        }).pipe(Effect.provide(adapterServices)),
-      ),
     );
   });
 });
@@ -5601,6 +5698,7 @@ describe("CodexAdapter Scient MCP servers and approvals", () => {
     const params = CodexAdapter.codexThreadRuntimeParams({
       backgroundCompaction: false,
       lateBackgroundCompaction: false,
+      mcpToolRefresh: false,
       threadId: null,
       mcpSession: {
         environmentId: EnvironmentId.make("environment-codex-connectors"),

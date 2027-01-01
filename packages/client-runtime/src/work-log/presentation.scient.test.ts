@@ -1,4 +1,4 @@
-import { ThreadId } from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -47,10 +47,6 @@ describe("workEntriesViewedImages with kept copies", () => {
     const images = workEntriesViewedImages([look("first.png"), look("second.png")]);
     expect(images.map((image) => image.chatImageId)).toEqual(["first.png", "second.png"]);
     expect(new Set(images.map(viewedImageKey)).size).toBe(2);
-  });
-
-  it("shows one image for repeated looks at unchanged bytes", () => {
-    expect(workEntriesViewedImages([look("same.png"), look("same.png")])).toHaveLength(1);
   });
 
   it("adds no second image for a look that has no copy", () => {

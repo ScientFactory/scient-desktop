@@ -1,23 +1,19 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The test reads produced ZIP archives with yauzl.
+// oxlint-disable effecttsgo/node-builtin-import -- The test reads produced ZIP archives with yauzl.
 import * as NodeCrypto from "node:crypto";
 
 import * as NodePlatformCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
+import { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import { ConversationImportId } from "@t3tools/contracts/scientConversationImport";
 import {
-  ChatAttachment,
-  ConversationImportId,
   Sha256Digest,
-  ScientDocumentPageInput,
-  ThreadId,
-  EventId,
-  ComposerContextId,
-  OrchestrationMessageContext,
-  TurnId,
-  TurnItemId,
   type DocumentBundle,
   type ScientConversationExportRequest,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientConversationExport";
+import { ScientDocumentPageInput } from "@t3tools/contracts/scientDocumentExport";
+import { ThreadId, EventId, TurnId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import { ComposerContextId, OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
 import { parseConversationMarkdown } from "@scientfactory/conversation";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -687,6 +683,7 @@ describe("ConversationExportFiles", () => {
 
 describe("conversation export delivery", () => {
   const wordConversions: Array<DocumentBundle> = [];
+
   const diagramConversions: Array<DocumentBundle> = [];
   it.effect("captures a PNG for server-selected, redacted conversation Mermaid source", () =>
     Effect.gen(function* () {
@@ -727,6 +724,7 @@ describe("conversation export delivery", () => {
       ),
     ),
   );
+
   it.effect("converts the conversation bundle to Word when Pandoc is installed", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;

@@ -77,6 +77,9 @@ export function renderWindowsConversationAssociationInclude(
         ]
       : []),
     `  DeleteRegKey SHELL_CONTEXT "Software\\Classes\\${progId}"`,
+    "  !ifmacrodef scientVersionedLayoutUninstall",
+    "    !insertmacro scientVersionedLayoutUninstall",
+    "  !endif",
     "!macroend",
     "",
     // A bare name resolves to electron-builder's own installer.nsh. NSIS needs

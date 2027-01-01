@@ -1,8 +1,10 @@
-import type { AssetResource, EnvironmentId } from "@t3tools/contracts";
+import type { AssetResource } from "@t3tools/contracts/assets";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { Fragment, useState, type ReactNode } from "react";
 
 import { useAssetUrlState } from "~/assets/assetUrls";
 import { FileSurfaceLoading } from "~/components/files/fileSurfaceChrome";
+import { PowerPointRevision } from "../office/powerpoint/revision";
 import { DocumentIdentityContext } from "../documentCache/documentIdentity";
 
 /**
@@ -16,6 +18,7 @@ export function ScientFileRevisionBoundary(props: {
   readonly refreshToken: string;
   readonly children: ReactNode;
 }) {
+  const [held, setHeld] = useState(false);
   const asset = useAssetUrlState(props.environmentId, props.resource, props.refreshToken);
   // While a check runs, or when it fails, the preview stays as it is.
   const known = asset._tag === "Success" ? asset.fileRevision : undefined;
@@ -29,7 +32,7 @@ export function ScientFileRevisionBoundary(props: {
   // A preview opened while its file could not be read failed too: it retries once the file can be.
   if (asset._tag === "Failure" && shown.revision === null && !shown.failed)
     setShown({ ...shown, failed: true });
-  if (revision !== null && revision !== shown.revision)
+  if (!held && revision !== null && revision !== shown.revision)
     setShown({
       revision,
       known: known !== undefined,
@@ -45,7 +48,15 @@ export function ScientFileRevisionBoundary(props: {
     : null;
   return (
     <DocumentIdentityContext value={identity}>
-      <Fragment key={shown.generation}>{props.children}</Fragment>
+      <PowerPointRevision
+        value={{
+          hold: setHeld,
+          url: asset._tag === "Success" ? asset.url : null,
+          changed: held && revision !== shown.revision ? revision : null,
+        }}
+      >
+        <Fragment key={shown.generation}>{props.children}</Fragment>
+      </PowerPointRevision>
     </DocumentIdentityContext>
   );
 }

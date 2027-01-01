@@ -4,9 +4,9 @@ import { ChevronRightIcon, RefreshCwIcon } from "lucide-react";
 import type {
   ComputeFoundTool,
   ComputeLanguageRuntimeInventory,
-  EnvironmentId,
-  ScientificComputingLanguageSettings,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient-compute";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScientificComputingLanguageSettings } from "@t3tools/contracts/settings";
 import { SettingsRow } from "~/components/settings/settingsLayout";
 import { Button } from "~/components/ui/button";
 import {

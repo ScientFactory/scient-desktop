@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Project promotion preserves the existing Library folder.
+// oxlint-disable effecttsgo/node-builtin-import -- Project promotion preserves the existing Library folder.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import {

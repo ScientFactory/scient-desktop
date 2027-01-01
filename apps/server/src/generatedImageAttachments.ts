@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import { ServerConfig } from "./config.ts";
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- reason not recorded before the move to Oxlint
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
@@ -12,9 +12,9 @@ import * as NodePath from "node:path";
 
 import {
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
-  ThreadId,
   type ChatImageAttachment,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/chatAttachment";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 
 import {
   resolveAttachmentPath,

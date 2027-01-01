@@ -1,4 +1,5 @@
-import type { ClaudeSettings, ProviderConnectionMethod } from "@t3tools/contracts";
+import type { ClaudeSettings } from "@t3tools/contracts/settings";
+import type { ProviderConnectionMethod } from "@t3tools/contracts/providerLifecycle";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";

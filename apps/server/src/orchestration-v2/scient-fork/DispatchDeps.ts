@@ -1,5 +1,8 @@
 /** The orchestrator's dispatch helpers, as Scient's dispatch handlers receive them. */
-import type { OrchestrationV2DomainEvent, OrchestrationV2ServerCommand } from "@t3tools/contracts";
+import type {
+  OrchestrationV2DomainEvent,
+  OrchestrationV2ServerCommand,
+} from "@t3tools/contracts/orchestrationV2";
 import type * as Effect from "effect/Effect";
 import type * as Ref from "effect/Ref";
 

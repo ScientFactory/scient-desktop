@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- process-tree fixtures probe captured child PIDs.
 import * as NodeProcess from "node:process";
 
 export function processExists(pid: number): boolean {

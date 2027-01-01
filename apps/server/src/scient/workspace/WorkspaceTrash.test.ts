@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off - observes the PowerShell launch the Recycle Bin uses.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- observes the PowerShell launch the Recycle Bin uses.
 import type * as NodeChildProcess from "node:child_process";
 
 import { describe, expect, it, vi } from "vite-plus/test";

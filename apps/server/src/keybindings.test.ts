@@ -1,4 +1,8 @@
-import { KeybindingRule, KeybindingsConfig } from "@t3tools/contracts";
+import {
+  KeybindingRule,
+  KeybindingsConfig,
+  KeybindingsConfigError,
+} from "@t3tools/contracts/keybindings";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { assertFailure } from "@effect/vitest/utils";
@@ -11,7 +15,6 @@ import * as Schema from "effect/Schema";
 import * as ServerConfig from "./config.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as SharedKeybindings from "@t3tools/shared/keybindings";
-import { KeybindingsConfigError } from "@t3tools/contracts";
 
 const KeybindingsConfigJson = Schema.fromJsonString(KeybindingsConfig);
 const encodeKeybindingsConfigJson = Schema.encodeEffect(KeybindingsConfigJson);
@@ -159,8 +162,10 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
           { key: "mod+shift+d+o", command: "terminal.new" },
           { key: "mod+x", command: "invalid.command" },
           { key: "mod+", command: "sidebar.toggle" },
-          { key: "mod+a+++", command: "sidebar.toggle" },
+          { key: "mod+a+++", command: "sidebar.toggle", when: "isMac" },
           { key: "mod+shift k", command: "commandPalette.toggle" },
+          { key: "mod+y", command: "terminal.new", when: "isMac &&" },
+          { key: 5, command: "terminal.new" },
         ]),
       );
 
@@ -175,27 +180,50 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
         {
           kind: "keybindings.invalid-entry",
           index: 1,
-          message: configState.issues[0]?.message ?? "",
+          entry: { key: "mod+shift+d+o", command: "terminal.new" },
+          invalidField: "key",
+          message: 'Invalid key "mod+shift+d+o" for terminal.new.',
         },
         {
           kind: "keybindings.invalid-entry",
           index: 2,
-          message: configState.issues[1]?.message ?? "",
+          entry: { key: "mod+x", command: "invalid.command" },
+          invalidField: "command",
+          message: 'Unknown command "invalid.command".',
         },
         {
           kind: "keybindings.invalid-entry",
           index: 3,
-          message: configState.issues[2]?.message ?? "",
+          entry: { key: "mod+", command: "sidebar.toggle" },
+          invalidField: "key",
+          message: 'Invalid key "mod+" for sidebar.toggle.',
         },
         {
           kind: "keybindings.invalid-entry",
           index: 4,
-          message: configState.issues[3]?.message ?? "",
+          entry: { key: "mod+a+++", command: "sidebar.toggle", when: "isMac" },
+          invalidField: "key",
+          message: 'Invalid key "mod+a+++" for sidebar.toggle.',
         },
         {
           kind: "keybindings.invalid-entry",
           index: 5,
-          message: configState.issues[4]?.message ?? "",
+          entry: { key: "mod+shift k", command: "commandPalette.toggle" },
+          invalidField: "key",
+          message: 'Invalid key "mod+shift k" for commandPalette.toggle.',
+        },
+        {
+          kind: "keybindings.invalid-entry",
+          index: 6,
+          entry: { key: "mod+y", command: "terminal.new", when: "isMac &&" },
+          invalidField: "when",
+          message: 'Invalid "when" condition for terminal.new.',
+        },
+        {
+          kind: "keybindings.invalid-entry",
+          index: 7,
+          entry: { command: "terminal.new" },
+          message: "A keybinding needs a key and a command.",
         },
       ]);
       assert.deepEqual(
@@ -230,7 +258,6 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
         const byCommand = new Map(persisted.map((entry) => [entry.command, entry]));
 
         const persistedToggle = byCommand.get("terminal.toggle");
-        assert.isNotNull(persistedToggle);
         assert.equal(persistedToggle?.key, "mod+shift+y");
         assert.isFalse(
           persisted.some((entry) => entry.command === "terminal.toggle" && entry.key === "mod+j"),
@@ -249,6 +276,75 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
           ["threadPanel.toggle", "script.custom-panel.run", "script.custom-composer.run"],
         );
       }).pipe(Effect.provide(layerKeybindings())),
+  );
+
+  it.effect("moves the saved Ctrl+Tab defaults to sidebar order only once", () =>
+    Effect.gen(function* () {
+      const { keybindingsConfigPath } = yield* ServerConfig.ServerConfig;
+      const recent = { key: "ctrl+tab", command: "thread.recent.next", when: "isDesktop" } as const;
+      const custom = { key: "ctrl+j", command: "thread.recent.next" } as const;
+      yield* writeKeybindingsConfig(keybindingsConfigPath, [
+        { key: "mod+shift+]", command: "thread.next" },
+        { key: "mod+shift+[", command: "thread.previous" },
+        recent,
+        { key: "ctrl+shift+tab", command: "thread.recent.previous", when: "isDesktop" },
+        custom,
+      ]);
+
+      const keybindings = yield* Keybindings.Keybindings;
+      yield* keybindings.syncDefaultKeybindingsOnStartup;
+      const persisted = yield* readKeybindingsConfig(keybindingsConfigPath);
+      assert.deepEqual(
+        persisted.filter((rule) => rule.key.endsWith("+tab")),
+        [
+          // SCIENT-FORK:START — Scient's right-panel Ctrl+Tab defaults are backfilled ahead of
+          // the user's rules, which still win on desktop.
+          { key: "ctrl+tab", command: "rightPanel.nextTab" },
+          { key: "ctrl+shift+tab", command: "rightPanel.previousTab" },
+          // SCIENT-FORK:END
+          { key: "ctrl+tab", command: "thread.next", when: "isDesktop" },
+          { key: "ctrl+shift+tab", command: "thread.previous", when: "isDesktop" },
+        ],
+      );
+      assert.deepEqual(
+        persisted.filter((rule) => rule.command === "thread.recent.next"),
+        [custom],
+      );
+
+      // A user can opt back into recent threads after upgrading.
+      yield* keybindings.upsertKeybindingRule({
+        ...recent,
+        replace: { ...recent, command: "thread.next" },
+      });
+      yield* keybindings.syncDefaultKeybindingsOnStartup;
+      assert.deepEqual((yield* readKeybindingsConfig(keybindingsConfigPath)).at(-1), recent);
+    }).pipe(Effect.provide(layerKeybindings())),
+  );
+
+  // SCIENT-FORK: Ctrl+Tab moves between right-panel tabs in Scient, not between threads.
+  it.effect("gives Ctrl+Tab to the right panel in configs that recorded the first migrations", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { keybindingsConfigPath } = yield* ServerConfig.ServerConfig;
+      yield* writeKeybindingsConfig(keybindingsConfigPath, [
+        { key: "mod+shift+[", command: "thread.previous" },
+        { key: "mod+shift+]", command: "thread.next" },
+      ]);
+      yield* fileSystem.writeFileString(
+        path.join(path.dirname(keybindingsConfigPath), "keybindings-migrations"),
+        "thread.next:ctrl+tab\nthread.previous:ctrl+shift+tab\n",
+      );
+      yield* (yield* Keybindings.Keybindings).syncDefaultKeybindingsOnStartup;
+      const persisted = yield* readKeybindingsConfig(keybindingsConfigPath);
+      assert.deepEqual(
+        persisted.filter((rule) => rule.key.endsWith("+tab")),
+        [
+          { key: "ctrl+tab", command: "rightPanel.nextTab" },
+          { key: "ctrl+shift+tab", command: "rightPanel.previousTab" },
+        ],
+      );
+    }).pipe(Effect.provide(layerKeybindings())),
   );
 
   it.effect("moves configs saved with Cmd+Shift+3/4 usage shortcuts to the macOS ones", () =>
@@ -523,6 +619,38 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
         issues.map((issue) => issue.kind === "keybindings.invalid-entry" && issue.index),
         [0, 1],
       );
+
+      // Reads like the valid rule once its unusable `when` is left out, but is a separate entry.
+      const badWhen = { key: "mod+shift+r", command: "script.run-tests.run", when: 5 };
+      yield* fs.writeFileString(
+        keybindingsConfigPath,
+        JSON.stringify([
+          futureCommand,
+          badShortcut,
+          badWhen,
+          { ...futureCommand, when: false },
+          { key: "mod+shift+r", command: "script.run-tests.run" },
+        ]),
+      );
+      yield* keybindings.removeKeybindingRule({
+        key: "mod+shift+r",
+        command: "script.run-tests.run",
+      });
+      assert.deepEqual(yield* persisted, [
+        futureCommand,
+        badShortcut,
+        badWhen,
+        { ...futureCommand, when: false },
+      ]);
+
+      const withoutFuture = yield* keybindings.removeKeybindingRule(futureCommand);
+      assert.deepEqual(
+        withoutFuture.issues.map(
+          (issue) => issue.kind === "keybindings.invalid-entry" && issue.invalidField,
+        ),
+        ["key", "when", "when"],
+      );
+      assert.deepEqual(yield* persisted, [badShortcut, badWhen, { ...futureCommand, when: false }]);
     }).pipe(Effect.provide(layerKeybindings())),
   );
 

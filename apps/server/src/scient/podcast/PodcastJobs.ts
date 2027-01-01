@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- MP3 identity needs nanosecond ctime, which Effect's stat omits.
+// oxlint-disable effecttsgo/node-builtin-import -- MP3 identity needs nanosecond ctime, which Effect's stat omits.
 import * as NodeCrypto from "node:crypto";
 import type * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
@@ -10,15 +10,19 @@ import {
   PodcastJobState,
   PodcastNarrationEngine,
   DesktopPodcastRecording,
-  PodcastNarrationError,
-  WorkspaceEntryChangeError,
-  supportsPodcastLanguage,
   type PodcastJobEvent,
-  type ProjectId,
   type ProjectPodcastJobInput,
   type ProjectSubscribePodcastJobsInput,
+} from "@t3tools/contracts/project";
+import {
+  PodcastNarrationError,
+  supportsPodcastLanguage,
+} from "@t3tools/contracts/scient/chatGptDictation";
+import {
+  WorkspaceEntryChangeError,
   type WorkspaceEntryTransferItem,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/workspaceEntryChanges";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
   isPodcastScriptError,
   podcastScriptText,

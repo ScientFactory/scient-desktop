@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalConsole:off globalFetch:off globalFetchInEffect:off globalJsonInEffect:off globalDate:off globalDateInEffect:off - a CLI check against a running server.
+// oxlint-disable effecttsgo/global-console, effecttsgo/global-fetch-in-effect, effecttsgo/global-json-in-effect, effecttsgo/global-date, effecttsgo/global-date-in-effect -- a CLI check against a running server.
 /**
  * End-to-end check over HTTP against `scripts/dev.ts` (test sign-in): enroll two computers,
  * copy a conversation and a file, read both back, continue on the second computer, publish
@@ -21,7 +21,7 @@ import {
   signComputerRequest,
   signEnrollmentProof,
 } from "@scientfactory/scient-cloud/computer-jws";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Jwk from "effect/jose/Jwk";
 

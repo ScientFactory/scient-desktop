@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- the attempt journal shares the on-disk result store.
+// oxlint-disable effecttsgo/node-builtin-import -- the attempt journal shares the on-disk result store.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
@@ -6,10 +6,12 @@ import * as NodePath from "node:path";
 import {
   ComputeExecutionId,
   ComputeProjectId,
+  ComputeSessionId,
+} from "@t3tools/contracts/scient-compute";
+import {
   ComputeResultLastAttempt,
   ComputeResultParameter,
-  ComputeSessionId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientComputeResults";
 import * as Schema from "effect/Schema";
 
 import { computeResultsStagingFolder } from "../compute/LocalComputeStore.ts";

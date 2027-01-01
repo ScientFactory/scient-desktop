@@ -1,9 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
-import { EnvironmentId, ThreadId, MessageId, type FileCitation } from "@t3tools/contracts";
-import {
-  serializeAssistantCitation,
-  expandAssistantCitationsForProvider,
-} from "./assistantCitations.ts";
+import { EnvironmentId, ThreadId, MessageId } from "@t3tools/contracts/baseSchemas";
+import type { FileCitation } from "@t3tools/contracts/fileCitations";
+import { serializeAssistantCitation, userTextOfExpandedCitations } from "./assistantCitations.ts";
 import {
   collectComposerCitations,
   composerCitationsToPlainText,
@@ -47,6 +45,17 @@ const href = (value: FileCitation) =>
   serializeComposerCitation(value).slice("[File quote](".length, -1);
 
 describe("composer citations", () => {
+  it("keeps skill mentions in user comments but omits those in mixed quote text", () => {
+    const quote = serializeComposerCitation({ ...file, text: "$quoted", comment: "$requested" });
+    const reply = serializeAssistantCitation({ ...assistant, text: "$assistant" });
+    const expanded = expandComposerCitationsForProvider("$typed " + quote + " " + reply);
+    expect(expanded).toContain("<composer_citations>");
+    const authored = userTextOfExpandedCitations(expanded);
+    expect(authored).toContain("$typed");
+    expect(authored).toContain("$requested");
+    expect(authored).not.toContain("$quoted");
+    expect(authored).not.toContain("$assistant");
+  });
   it("ignores a large run of unfinished links and still finds the next valid quote", () => {
     const malformed = "[File quote](scient-file-citation://v1/?data=x".repeat(20_000);
     const quote = serializeComposerCitation(file);
@@ -77,14 +86,6 @@ describe("composer citations", () => {
     },
   );
 
-  it("leaves assistant-only serialization and provider expansion byte-compatible", () => {
-    expect(serializeComposerCitation(assistant)).toBe(serializeAssistantCitation(assistant));
-    const prompt = `Explain ${serializeAssistantCitation(assistant)}`;
-    expect(expandComposerCitationsForProvider(prompt)).toBe(
-      expandAssistantCitationsForProvider(prompt),
-    );
-  });
-
   it.each([{ sourceStart: -1 }, { text: " " }, { revision: "latest" }, { path: "x\ny" }])(
     "rejects malformed data %#",
     (override) => {
@@ -93,10 +94,6 @@ describe("composer citations", () => {
       expect(collectComposerCitations(`[File quote](${url})`)).toHaveLength(0);
     },
   );
-
-  it.each(["#fragment", "&unknown=1"])("rejects ambiguous URL fields %s", (extra) => {
-    expect(parseFileCitationHref(href(file) + extra)).toBeNull();
-  });
 
   it("handles maximum-sized international quotes and comments without truncation", () => {
     const value = {

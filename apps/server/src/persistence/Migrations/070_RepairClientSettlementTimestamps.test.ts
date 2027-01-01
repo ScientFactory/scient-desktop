@@ -12,12 +12,13 @@ import { runScientMigrations } from "../../orchestration-v2/scient-fork/scientMi
 import { runMigrations } from "../Migrations.ts";
 import Migration0070 from "./070_RepairClientSettlementTimestamps.ts";
 
-const layer = it.layer(
-  ProjectionReplay.layer.pipe(
-    Layer.provideMerge(
-      Layer.mergeAll(EventStore.layer, ProjectionStore.layer).pipe(
-        Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
-      ),
+const layer = it.layer(NodeSqliteClient.layer({ filename: ":memory:" }));
+// Built after the migrations, as the server does: the event store writes to its tables on start.
+const rebuild = ProjectionReplay.ProjectionReplay.pipe(
+  Effect.flatMap((maintenance) => maintenance.rebuild),
+  Effect.provide(
+    ProjectionReplay.layer.pipe(
+      Layer.provideMerge(Layer.mergeAll(EventStore.layer, ProjectionStore.layer)),
     ),
   ),
 );
@@ -366,8 +367,7 @@ layer("070_RepairClientSettlementTimestamps", (it) => {
       // A rebuild always runs on the full schema; the current projector writes later tables.
       yield* runMigrations();
       yield* runScientMigrations(sql);
-      const maintenance = yield* ProjectionReplay.ProjectionReplay;
-      assert.isTrue((yield* maintenance.rebuild).valid);
+      assert.isTrue((yield* rebuild).valid);
       assert.deepEqual(yield* imported, expectedImported);
     }),
   );

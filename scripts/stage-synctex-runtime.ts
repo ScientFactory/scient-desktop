@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// @effect-diagnostics nodeBuiltinImport:off globalFetch:off globalConsole:off -- standalone verified build tool.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-fetch, effecttsgo/global-console -- standalone verified build tool.
 /* oxlint-disable t3code/no-global-process-runtime -- standalone CLI runtime detection; pure helpers are exported for tests. */
 
 import * as NodeChildProcess from "node:child_process";
@@ -171,6 +171,25 @@ function replaceRequiredOnce(
   return `${source.slice(0, first)}${replacement}${source.slice(first + expected.length)}`;
 }
 
+/** The pinned CLI otherwise prints the first filename for every inverse result. */
+export function adaptSyncTexInverseOutput(mainSource: string): string {
+  return replaceRequiredOnce(
+    mainSource,
+    `                do {
+                    printf( "Output:%s\\n"
+                        "Input:%s\\n"`,
+    `                do {
+                    input = synctex_scanner_get_name(g_scanner, synctex_node_tag(node));
+                    if (input == NULL) {
+                        fputs("SyncTeX ERROR: Missing filename for an inverse result.\\n", stderr);
+                        return -1;
+                    }
+                    printf( "Output:%s\\n"
+                        "Input:%s\\n"`,
+    "inverse result output",
+  );
+}
+
 /**
  * The official standalone CLI uses a POSIX-only interactive loop even though
  * its one-shot view/edit paths support Windows. Scient never enables that
@@ -298,7 +317,7 @@ async function extractSource(source: VerifiedSource, workspace: string): Promise
   const archive = NodePath.join(workspace, source.fileName);
   await downloadVerified(source, archive);
   await run("tar", ["-xzf", archive, "-C", workspace]);
-  return NodePath.join(workspace, `${source.fileName.replace(/\.tar\.gz$/u, "")}`);
+  return NodePath.join(workspace, source.fileName.replace(/\.tar\.gz$/u, ""));
 }
 
 async function locateBuiltExecutable(buildDirectory: string, platform: SyncTexRuntimePlatform) {
@@ -336,12 +355,15 @@ export async function stageSyncTexRuntime(options: StageOptions): Promise<void> 
       NodeFSP.readFile(NodePath.join(syncTexDirectory, "synctex_parser_utils.h"), "utf8"),
     ]);
     assertPinnedSyncTexSource(versionHeader, mainSource);
+    const withInverseFilenames = adaptSyncTexInverseOutput(mainSource);
+    await NodeFSP.writeFile(
+      NodePath.join(syncTexDirectory, "synctex_main.c"),
+      options.platform === "win"
+        ? adaptSyncTexMainForWindows(withInverseFilenames)
+        : withInverseFilenames,
+    );
     if (options.platform === "win") {
       await Promise.all([
-        NodeFSP.writeFile(
-          NodePath.join(syncTexDirectory, "synctex_main.c"),
-          adaptSyncTexMainForWindows(mainSource),
-        ),
         NodeFSP.writeFile(
           NodePath.join(syncTexDirectory, "synctex_parser_c-auto.h"),
           adaptSyncTexConfigForWindows(configHeader),
@@ -414,6 +436,7 @@ export async function stageSyncTexRuntime(options: StageOptions): Promise<void> 
       component: "synctex",
       cliVersion: SYNCTEX_CLI_VERSION,
       parserVersion: SYNCTEX_PARSER_VERSION,
+      inversePerResultInput: true,
       platform: options.platform,
       arch: options.arch,
       platformKey: runtimePlatformKey(options.platform, options.arch),

@@ -1,5 +1,6 @@
-import { supportsScientClaudePlugins } from "@t3tools/contracts";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import { supportsScientClaudePlugins } from "@t3tools/contracts/scient/extensions";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as ByteSize from "effect/ByteSize";
 import * as Cause from "effect/Cause";
 import * as FileSystem from "effect/FileSystem";
@@ -12,10 +13,11 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import { compareSemverVersions } from "@t3tools/shared/semver";
 import { resolveCommandPath, resolveSpawnCommand } from "@t3tools/shared/shell";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { makeOwnedProcessTree } from "@t3tools/shared/scientOwnedProcessTree";
-import type { ModelConnectionReadiness } from "@t3tools/contracts";
+import type { ModelConnectionReadiness } from "@t3tools/contracts/customModels";
 import type { OmpRpcModel } from "effect-omp-rpc/schema";
 
 import { makeOmpRpcClient, type OmpRpcClient, type OmpRpcFrameTrace } from "effect-omp-rpc/client";
@@ -157,6 +159,7 @@ export interface OmpRpcProcess extends OmpRpcClient {
   readonly version: string;
   /** The Oh My Pi release the executable runs; compatibility checks follow it. */
   readonly runtimeVersion: string;
+  readonly modelDiscoveryRefresh?: boolean | undefined;
   readonly shutdown: Effect.Effect<OmpProcessExit, OmpRpcError>;
   /**
    * This process's redaction, for every string a caller derives from its
@@ -504,7 +507,7 @@ export const makeOmpRpcProcess = Effect.fn("makeOmpRpcProcess")(function* (
         Option.match(stat.ino, { onNone: () => "", onSome: (value) => String(value) }),
       ].join(":"),
   });
-  const { version, runtimeVersion } = yield* gate
+  const { version, runtimeVersion, modelDiscoveryRefresh } = yield* gate
     .verifiedVersion(
       versionCacheKey(target, executableIdentity, env, binaryMetadata),
       Effect.gen(function* () {
@@ -552,10 +555,14 @@ export const makeOmpRpcProcess = Effect.fn("makeOmpRpcProcess")(function* (
             }),
       ),
     );
-  env[SCIENT_CONNECTOR_LOAD_MODE_ENV] = scientConnectorLoadMode(target, {
+  const loadMode = scientConnectorLoadMode(target, {
     version,
     runtimeVersion,
   });
+  // The extension defaults to essential. Older stock OMP also passes the
+  // launch environment to shell commands, so omit the redundant setting.
+  if (loadMode === "essential") delete env[SCIENT_CONNECTOR_LOAD_MODE_ENV];
+  else env[SCIENT_CONNECTOR_LOAD_MODE_ENV] = loadMode;
   if (target.driverKind === "scient") {
     delete env.SCIENT_AGENT_ENABLE_SOURCES;
     // Scient shows pages in its own browser, so the agent opens no system browser beside it.
@@ -564,9 +571,23 @@ export const makeOmpRpcProcess = Effect.fn("makeOmpRpcProcess")(function* (
     if (supportsScientClaudePlugins(version))
       env.SCIENT_AGENT_ENABLE_SOURCES = "claude-plugins,codex-plugins";
   }
+  // Stock OMP 19.2+ rejects --no-tools with an explicit extension. Keep the
+  // model bridge, request an empty tool list and turn off the automatic report_issue tool.
+  let extraArgs = options.extraArgs;
+  if (
+    target.driverKind === "omp" &&
+    compareSemverVersions(runtimeVersion, "19.2.0") >= 0 &&
+    extraArgs?.includes("--no-tools") &&
+    extraArgs.includes("--extension")
+  ) {
+    extraArgs = extraArgs.flatMap((arg) =>
+      arg === "--no-tools" ? ["--tools=", "--no-lsp"] : [arg],
+    );
+    env.PI_AUTO_QA = "0";
+  }
   const command = yield* resolveSpawnCommand(
     resolvedBinary,
-    ompRpcArgs(options.sessionDir, options.extraArgs),
+    ompRpcArgs(options.sessionDir, extraArgs),
     { env, extendEnv: false },
   ).pipe(
     Effect.mapError(
@@ -744,5 +765,5 @@ export const makeOmpRpcProcess = Effect.fn("makeOmpRpcProcess")(function* (
         }
       : {},
   );
-  return { ...client, version, runtimeVersion, shutdown, redaction };
+  return { ...client, version, runtimeVersion, modelDiscoveryRefresh, shutdown, redaction };
 });

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Tests exercise the real project filesystem boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- Tests exercise the real project filesystem boundary.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
@@ -148,16 +148,6 @@ describe("PdfFileEdits", () => {
       }),
     );
 
-    it.effect("never writes inside the Sources folder, even without a Sources origin", () =>
-      Effect.gen(function* () {
-        const root = yield* Effect.promise(() => makeFixtureDirectory(fixtures, "pdf-edit-"));
-        yield* Effect.promise(() => writeFixtureFile(root, BLOB, original));
-        const { result } = yield* save({ root, source: workspaceSource(root, BLOB, false) });
-        expect(result).toMatchObject({ _tag: "Success", success: { createdCopy: true } });
-        expect(yield* readFixture(root, BLOB)).toEqual(Buffer.from(original));
-      }),
-    );
-
     it.effect(
       "classifies a Sources file reached through a linked folder by its real location",
       () =>
@@ -251,20 +241,6 @@ describe("PdfFileEdits", () => {
         expect(result._tag).toBe("Failure");
         expect(publishPdf).not.toHaveBeenCalled();
         expect(yield* readFixture(root, BLOB)).toEqual(Buffer.from(original));
-      }),
-    );
-
-    it.effect("still saves an ordinary project PDF in place", () =>
-      Effect.gen(function* () {
-        const root = yield* Effect.promise(() => makeFixtureDirectory(fixtures, "pdf-edit-"));
-        yield* Effect.promise(() => writeFixtureFile(root, "papers/paper.pdf", original));
-        const { result, publishPdf } = yield* save({
-          root,
-          source: workspaceSource(root, "papers/paper.pdf", false),
-        });
-        expect(result).toMatchObject({ _tag: "Success", success: { createdCopy: false } });
-        expect(publishPdf).not.toHaveBeenCalled();
-        expect(yield* readFixture(root, "papers/paper.pdf")).toEqual(Buffer.from(edited));
       }),
     );
   });

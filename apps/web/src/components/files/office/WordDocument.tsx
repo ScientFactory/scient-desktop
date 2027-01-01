@@ -58,12 +58,13 @@ function openWordSession(bytes: ArrayBuffer): OfficeSession<WordState> {
     index: number,
     canvas: HTMLCanvasElement,
     scale: number,
+    pixelRatio: number,
     signal: AbortSignal,
     again = false,
   ): Promise<void> => {
     const painted = await engine.call(
       "paint",
-      { index, scale, ratio: window.devicePixelRatio || 1 },
+      { index, scale, ratio: pixelRatio },
       { key: `paint:${index}`, signal },
     );
     void engine
@@ -88,14 +89,13 @@ function openWordSession(bytes: ArrayBuffer): OfficeSession<WordState> {
       transfer: bitmaps.flatMap((value) => (value.bitmap ? [value.bitmap] : [])),
       signal,
     });
-    if (!signal.aborted) await paint(index, canvas, scale, signal, true);
+    if (!signal.aborted) await paint(index, canvas, scale, pixelRatio, signal, true);
   };
   // Thumbnails leave the pages built around the view, and find waits for the
   // whole document's layout, which places every match on its page.
   const laidOut = Promise.withResolvers<void>();
   const reader: Opened["reader"] = {
-    thumbnail: async (index, canvas, scale, signal) => {
-      const ratio = window.devicePixelRatio || 1;
+    thumbnail: async (index, canvas, scale, ratio, signal) => {
       const painted = await engine.call(
         "paint",
         { index, scale, ratio, thumbnail: true },
@@ -301,7 +301,11 @@ function WordTextLayer(props: {
               cursor: span.link ? "pointer" : "text",
             }}
             onClick={(event) => {
-              if (span.link && event.button === 0 && (getSelection()?.isCollapsed ?? true))
+              if (
+                span.link &&
+                event.button === 0 &&
+                (event.currentTarget.ownerDocument.getSelection()?.isCollapsed ?? true)
+              )
                 follow(span.link);
             }}
             onKeyDown={(event) => {

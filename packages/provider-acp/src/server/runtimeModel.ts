@@ -1,11 +1,4 @@
-import * as Clock from "effect/Clock";
-import * as Duration from "effect/Duration";
-import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
-import * as Ref from "effect/Ref";
-import * as Schema from "effect/Schema";
 import * as EffectAcpSchema from "effect-acp/compat";
-import * as EffectAcpSchemaV1 from "effect-acp/schema-v1";
 import {
   deriveToolActivityPresentation,
   mergeToolActivityData,
@@ -19,11 +12,11 @@ import {
 // SCIENT-FORK:START — recover MCP tool commands from OMP bash results.
 import { scientOmpCommandIdentity } from "./scientOmpCommandIdentity.ts";
 // SCIENT-FORK:END
+import type { OrchestrationV2ProviderThreadNativeMetadata } from "@t3tools/contracts/orchestrationV2";
 import type {
-  OrchestrationV2ProviderThreadNativeMetadata,
   ThreadTokenUsageSnapshot,
   ToolLifecycleItemType,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerRuntime";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -36,9 +29,6 @@ import {
   type AcpSessionSetupResponse,
 } from "./sessionConfig.ts";
 export { parseSessionModeState, type AcpSessionMode, type AcpSessionModeState };
-
-// Modes were removed from ACP v2, so the v1 wire schema is the source of truth.
-const isSessionModeState = Schema.is(EffectAcpSchemaV1.SessionModeState);
 
 export interface AcpToolCallState {
   readonly toolCallId: string;
@@ -130,6 +120,12 @@ function decodeTerminalOutputChunk(
     ? { text }
     : { text, pendingOutputBytes: Uint8Array.from(bytes.subarray(completeEnd)) };
 }
+
+/** The text a chunk adds to `previous`, without the bytes of an unfinished character. */
+export const decodeAcpAgentTerminalChunk = (
+  previous: AcpAgentTerminalState | undefined,
+  update: Extract<AcpAgentTerminalUpdate, { readonly sessionUpdate: "terminal_output_chunk" }>,
+): string => decodeTerminalOutputChunk(previous?.pendingOutputBytes, update.data)?.text ?? "";
 
 // Drop an extra batch at UTF-8 boundaries so flattening the retained string is amortized.
 function appendTerminalOutput(
@@ -314,19 +310,19 @@ const boundedContentMetadata = (value: string | null | undefined, maximumLength:
 
 const MAX_ACP_CONTENT_TEXT_LENGTH = 65_536;
 
-const boundedContentText = (value: string): string => value.slice(0, MAX_ACP_CONTENT_TEXT_LENGTH);
+export const boundedContentText = (value: string): string =>
+  value.slice(0, MAX_ACP_CONTENT_TEXT_LENGTH);
 
 const boundedContentUri = (value: string | null | undefined): string => {
   const uri = boundedContentMetadata(value, 4_096);
   return uri.toLowerCase().startsWith("data:") ? "" : uri;
 };
 
-export function acpContentBlockDisplayText(
-  content: EffectAcpSchema.ContentBlock,
-): string | undefined {
+/** The agent's own words: a message or thought is shown whole, however it is chunked. */
+export function acpContentBlockFullText(content: EffectAcpSchema.ContentBlock): string | undefined {
   switch (content.type) {
     case "text":
-      return boundedContentText(content.text);
+      return content.text;
     case "resource_link": {
       const label =
         boundedContentMetadata(content.title, 512) ||
@@ -338,7 +334,7 @@ export function acpContentBlockDisplayText(
     }
     case "resource": {
       if ("text" in content.resource) {
-        return boundedContentText(content.resource.text);
+        return content.resource.text;
       }
       const mimeType = boundedContentMetadata(content.resource.mimeType, 256);
       const uri = boundedContentUri(content.resource.uri);
@@ -356,6 +352,13 @@ export function acpContentBlockDisplayText(
     case "_t3_unknown":
       return `[Unsupported ACP content: ${boundedContentMetadata(content.originalType, 128) || "unknown"}]`;
   }
+}
+
+export function acpContentBlockDisplayText(
+  content: EffectAcpSchema.ContentBlock,
+): string | undefined {
+  const text = acpContentBlockFullText(content);
+  return text === undefined ? undefined : boundedContentText(text);
 }
 
 function sanitizeAcpToolCallContent(
@@ -1094,6 +1097,10 @@ const T3_MCP_TITLE_CALL = new RegExp(
 
 const T3_MCP_COMMAND_CALL = /^\s*(?<program>mcp__[A-Za-z0-9_.-]+)(?<args>(?:\s[\s\S]*)?)$/;
 
+// The deferred proxy as a shell command: `<tool_call program> <tool> --arguments '<json>'`.
+const T3_MCP_COMMAND_PROXY_ARGS =
+  /^\s+(?<name>[A-Za-z0-9_.-]+)(?:\s+--arguments(?:=|\s+)(?<arguments>[\s\S]*))?$/;
+
 const T3_MCP_TITLE_SUFFIX_CALL = new RegExp(
   String.raw`^(?<tool>[A-Za-z0-9][A-Za-z0-9_.-]*?)(?: \(${T3_MCP_SERVER} MCP Server\)(?::|$)|[-_.]${T3_MCP_SERVER}$)`,
   "i",
@@ -1254,6 +1261,14 @@ export function extractMcpToolCallIdentity(
   const commandCall = T3_MCP_COMMAND_CALL.exec(toolCall.command ?? "")?.groups;
   if (commandCall?.program !== undefined && !/^\s*(?:--help|-h)\s*$/.test(commandCall.args ?? "")) {
     const commandTool = T3_MCP_TITLE_CALL.exec(commandCall.program)?.groups?.tool;
+    if (commandTool === T3_MCP_TOOL_CALL_PROXY) {
+      const proxied = T3_MCP_COMMAND_PROXY_ARGS.exec(commandCall.args ?? "")?.groups;
+      const input = acpMcpFallbackInput(proxied?.arguments);
+      return unwrapT3ToolCallProxy(
+        { server: "t3-code", tool: T3_MCP_TOOL_CALL_PROXY },
+        { name: proxied?.name, ...(input === undefined ? {} : { arguments: input }) },
+      );
+    }
     if (commandTool !== undefined && T3_MCP_TOOL_NAMES.has(commandTool)) {
       return { server: "t3-code", tool: commandTool };
     }
@@ -1712,13 +1727,10 @@ export function sessionUpdateIsReplay(params: EffectAcpSchema.SessionNotificatio
   return isRecord(meta) && meta.isReplay === true;
 }
 
+// SCIENT-FORK:START — empty Grok keepalives must not prolong a stalled session/load.
 export function sessionUpdateCountsAsLoadReplayActivity(
   params: EffectAcpSchema.SessionNotification,
-  gatedSessionId?: string,
 ): boolean {
-  if (gatedSessionId !== undefined && params.sessionId !== gatedSessionId) {
-    return false;
-  }
   if (sessionUpdateIsReplay(params)) return true;
   const update = params.update;
   switch (update.sessionUpdate) {
@@ -1730,66 +1742,17 @@ export function sessionUpdateCountsAsLoadReplayActivity(
       return (update.content ?? []).some(
         (content) => (acpContentBlockDisplayText(content)?.length ?? 0) > 0,
       );
-    case "tool_call":
-    case "tool_call_update":
-    case "plan":
-    case "plan_update":
-    case "plan_removed":
-    case "available_commands_update":
-    case "current_mode_update":
-    case "config_option_update":
-    case "session_info_update":
-    case "usage_update":
-    case "compaction_update":
-    case "compaction_summary_chunk":
-      return true;
     default:
-      return false;
+      return true;
   }
 }
+// SCIENT-FORK:END
 
 export interface SessionLoadGate {
-  readonly active: boolean;
   readonly sessionId: string;
-  readonly lastActivityAtMillis: number | undefined;
-  readonly idleGap: Duration.Duration;
-  readonly initializeResult: EffectAcpSchema.InitializeResponse;
+  // Monotonic time of the loading session's last update; the load times out when none follows in time.
+  readonly lastActivityAtNanos: bigint;
   readonly candidateConfigOptions?: ReadonlyArray<EffectAcpSchema.SessionConfigOption>;
-}
-
-export const waitForSessionLoadReplayIdle = Effect.fn(
-  "AcpRuntimeModel.waitForSessionLoadReplayIdle",
-)(function* (input: {
-  readonly gateRef: Ref.Ref<Option.Option<SessionLoadGate>>;
-}): Effect.fn.Return<EffectAcpSchema.LoadSessionResponse, never> {
-  const pollInterval = Duration.millis(25);
-  while (true) {
-    const gate = yield* Ref.get(input.gateRef);
-    if (Option.isSome(gate) && gate.value.active && gate.value.lastActivityAtMillis !== undefined) {
-      const idleGapMillis = Duration.toMillis(gate.value.idleGap);
-      const nowMillis = yield* Clock.currentTimeMillis;
-      if (nowMillis - gate.value.lastActivityAtMillis >= idleGapMillis) {
-        return syntheticLoadSessionResponseFromInitialize(gate.value.initializeResult);
-      }
-    }
-    yield* Effect.sleep(pollInterval);
-  }
-});
-
-export function syntheticLoadSessionResponseFromInitialize(
-  initializeResult: EffectAcpSchema.InitializeResponse,
-): EffectAcpSchema.LoadSessionResponse {
-  const meta = initializeResult._meta;
-  const modeState = isRecord(meta) ? meta.modeState : undefined;
-
-  const modes = isSessionModeState(modeState) ? modeState : undefined;
-
-  return {
-    ...(modes ? { modes } : {}),
-    _meta: {
-      t3SessionLoadReady: "replay_idle",
-    },
-  };
 }
 
 // Persisted rawPayload must not bypass cumulative output limits.

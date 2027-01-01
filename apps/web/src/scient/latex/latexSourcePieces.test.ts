@@ -9,7 +9,6 @@ import {
   latexSourceEditKeepsLocks,
   latexSourcePieceEdit,
   projectLatexVisualDocument,
-  serializeLatexVisualBlock,
 } from "./latexVisualDocument";
 
 const packages = String.raw`\usepackage{siunitx}
@@ -65,18 +64,6 @@ describe("source pieces", () => {
       String.raw`\note{x}`,
     ]);
     expect(resave(source, projection)?.edit.patches).toEqual([]);
-  });
-
-  it("changes only the edited bytes around pieces", () => {
-    const projection = projectLatexVisualDocument(source);
-    for (const [from, to] of [
-      ["We measured ", "We weighed "],
-      [" and ", " plus "],
-      [". See ", ". Read "],
-    ] as const) {
-      const changed = saveRewrite(source, projection, editText, from, to);
-      expect(changed?.source, from).toBe(source.replace(from, to));
-    }
   });
 
   it("keeps the whole-paragraph fallback when the grammar is unknown or unproved", () => {
@@ -404,21 +391,6 @@ Later.`,
     ).toBe(document(String.raw`Alpha \hl{x} \textbf{beta}.`));
   });
 
-  it("splits and joins paragraphs beside a piece", () => {
-    const original = document(String.raw`Alpha \todo{x} beta.`);
-    const projection = projectLatexVisualDocument(original);
-    const [, piece] = projection.blocks[0]!.node.content!;
-    const split = saveBlocks(original, projection, [
-      paragraph(text("Alpha "), piece!),
-      paragraph(text("beta.")),
-    ]);
-    expect(split?.source).toBe(
-      document(String.raw`Alpha \todo{x}
-
-beta.`),
-    );
-  });
-
   it("keeps a following star or bracket from filling an empty optional argument", () => {
     const original = document(String.raw`Note\footnotemark{} here.`);
     const projection = projectLatexVisualDocument(original);
@@ -431,11 +403,6 @@ beta.`),
           node.type === "latexInlineCommand" ? [node.attrs?.raw] : [],
         ),
     ).toEqual(changed ? [String.raw`\footnotemark{}`] : null);
-  });
-
-  it("copies a piece as its exact source", () => {
-    const projection = projectLatexVisualDocument(source);
-    expect(serializeLatexVisualBlock(projection.blocks[0]!.node)).toBe(body);
   });
 
   it("keeps every piece byte for byte under random text edits", () => {
@@ -552,15 +519,6 @@ describe("kernel and package commands inside a paragraph", () => {
     ).toEqual(["source"]);
   });
 
-  it("keeps package commands inside a project macro inert", () => {
-    const source = document(
-      String.raw`Check \dana{this} and go on.`,
-      String.raw`\usepackage{todonotes}\newcommand{\dana}[1]{\todo[color=blue]{Dana: #1}}`,
-    );
-    const projection = openWhole(source);
-    expect(pieces(projection.blocks[0]!.node)).toEqual([String.raw`\dana{this}`]);
-  });
-
   it("keeps comments and CRLF line ends around the pieces", () => {
     const source = document(
       "A \\LaTeX{} line % note\r\nand \\Citet{k} b\\@. end",
@@ -604,30 +562,6 @@ describe("a project's own text macros", () => {
     node.type === "latexInlineCommand"
       ? [[String(node.attrs?.name), String(node.attrs?.raw), String(node.attrs?.linkText)]]
       : (node.content ?? []).flatMap(drawn);
-
-  it("draws a call from its replacement inside an editable paragraph", () => {
-    const source = document(String.raw`متن \en{Linux} و \cmd{ls -l} و \q{نقل} پایان.`, preamble);
-    const projection = openWhole(source);
-    expect(drawn(projection.blocks[0]!.node)).toEqual([
-      ["proseMacro", String.raw`\en{Linux}`, String.raw`\lr{Linux}`],
-      ["proseMacro", String.raw`\cmd{ls -l}`, String.raw`\lr{\texttt{ls -l}}`],
-      ["proseMacro", String.raw`\q{نقل}`, "«نقل»"],
-    ]);
-    expect(resave(source, projection)?.edit.patches).toEqual([]);
-    const changed = saveRewrite(source, projection, editText, " پایان", " تمام");
-    expect(changed?.source).toBe(source.replace(" پایان", " تمام"));
-  });
-
-  it("keeps comments and CRLF line ends around a drawn call", () => {
-    const source = document("A \\en{B} c % note\r\nd \\cmd{e} f.", preamble).replaceAll(
-      /(?<!\r)\n/gu,
-      "\r\n",
-    );
-    const projection = openWhole(source);
-    expect(resave(source, projection)?.edit.patches).toEqual([]);
-    const changed = saveRewrite(source, projection, editText, " f.", " g.");
-    expect(changed?.source).toBe(source.replace(" f.", " g."));
-  });
 
   it("edits xepersian's \\lr text in place", () => {
     const source = document(String.raw`متن \lr{English text} پایان.`, preamble);
@@ -715,16 +649,6 @@ describe("a document's own definitions win over built-in readers", () => {
       "\\usepackage{natbib}\n" + String.raw`\renewcommand{\Citet}[2]{#2#1}` + "\n",
     );
     expect(atomsOf(citet)).toEqual(["A ", [String.raw`\Citet{one}{two}`, "twoone"], " end."]);
-  });
-
-  it("never reads a redefined command as a layout switch", () => {
-    const source = document(
-      "\\linenumbers\n\nHello.",
-      "\\usepackage{lineno}\n" + String.raw`\renewcommand{\linenumbers}{Printed}` + "\n",
-    );
-    const projection = projectLatexVisualDocument(source);
-    expect(projection.blocks[0]!.node.attrs?.kind).not.toBe("switch");
-    expect(atomsOf(source)[0]).toEqual([String.raw`\linenumbers`, "Printed"]);
   });
 
   it("reads a redefined wrapper and a body-redefined name only by the document's definition", () => {

@@ -5,19 +5,14 @@ import {
   scopedThreadKey,
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
-import {
-  EnvironmentId,
-  RunId,
-  ThreadId,
-  type ChatFileAttachment,
-  type FileCitation,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+import { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ChatFileAttachment } from "@t3tools/contracts/chatAttachment";
+import type { FileCitation } from "@t3tools/contracts/fileCitations";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { create } from "zustand";
-import { createJSONStorage, persist } from "zustand/middleware";
+import { persist } from "zustand/middleware";
 
 import { useClosedViewStore } from "./closedViewStore";
-import { resolveStorage } from "./lib/storage";
 import {
   normalizeScientRightPanelSurface,
   type ScientRightPanelSurface,
@@ -307,8 +302,12 @@ interface RightPanelStoreState {
     line?: number,
     // SCIENT-FORK: a tab mode, or Scient's options, which can carry one.
     tabModeOrOptions?: FileTabMode | OpenFileOptions,
+    dialogRequestId?: number,
   ) => void;
   keepFile: (ref: ScopedThreadRef, relativePath: string) => void;
+  /** Drops the file's line reveal once the user dismisses it, only while it is still `revealRequestId`. */
+  settleFileReveal: (ref: ScopedThreadRef, relativePath: string, revealRequestId: number) => void;
+  // SCIENT-FORK:START — Scient's LaTeX and HTML presentation requests.
   consumeLatexPresentationRequest: (
     ref: ScopedThreadRef,
     relativePath: string,
@@ -319,6 +318,7 @@ interface RightPanelStoreState {
     relativePath: string,
     requestId: number,
   ) => void;
+  // SCIENT-FORK:END
   /** Moves in place; "" opens the root explorer. folderTrail keeps the return path; keepSource opens beside the source. */
   navigateFolder: (
     ref: ScopedThreadRef,
@@ -751,6 +751,49 @@ export function rightPanelHostRef(ref: ScopedThreadRef): ScopedThreadRef {
   return panelHosts.get(scopedThreadKey(ref)) ?? ref;
 }
 
+// A thread shown without its side panel, as in a workflow run, has it on its own page.
+const panelPages = new Map<string, () => void>();
+let panelPagesShown = 0;
+let openingInPlace = false;
+let openedPanelPage: (() => void) | undefined;
+
+/**
+ * Sends the user to the page with `ref`'s panel, through `show`, when they open something in that
+ * panel, until the returned cleanup runs.
+ */
+export function showPanelOnPage(ref: ScopedThreadRef, show: () => void): () => void {
+  const threadKey = scopedThreadKey(ref);
+  panelPages.set(threadKey, show);
+  panelPagesShown += 1;
+  return () => {
+    if (panelPages.get(threadKey) === show) panelPages.delete(threadKey);
+  };
+}
+
+/** Runs a panel open that leaves the user where they are: not their click, or it navigates itself. */
+export function openPanelInPlace<T>(open: () => T): T {
+  const outer = openingInPlace;
+  openingInPlace = true;
+  try {
+    return open();
+  } finally {
+    openingInPlace = outer;
+  }
+}
+
+/**
+ * Call when the user starts a panel open that has to wait, and finish it through the result. If a
+ * workflow run began showing a thread meanwhile, the open started on the page the user left, so it
+ * stays in place.
+ */
+export function startPanelOpen(): (open: () => void) => void {
+  const startedAt = panelPagesShown;
+  return (open) => {
+    if (startedAt === panelPagesShown) open();
+    else openPanelInPlace(open);
+  };
+}
+
 const userAction = (
   state: RightPanelStoreState,
   guestKey: string,
@@ -787,6 +830,14 @@ const userActionOnThread = (
     };
   });
   const nextThread = updated.byThreadKey[threadKey] ?? EMPTY_THREAD_STATE;
+  if (
+    !openingInPlace &&
+    !closesView &&
+    nextThread.isOpen &&
+    updated.byThreadKey[threadKey] !== state.byThreadKey[threadKey]
+  ) {
+    openedPanelPage = panelPages.get(threadKey);
+  }
   const threadPanelVisibilityByThreadKey =
     nextThread.isOpen && !closesView
       ? updateThreadPanelVisibilityMap(
@@ -1155,12 +1206,15 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
 const rightPanelWindowSync = createRightPanelWindowSync({
   key: RIGHT_PANEL_STORAGE_KEY,
   version: RIGHT_PANEL_STORAGE_VERSION,
-  storage: resolveStorage(typeof window !== "undefined" ? window.localStorage : undefined),
 });
 // SCIENT-FORK:END
 
-// One counter for every file tab, so a reopened tab never reuses a request a viewer already handled.
+// One counter for file tabs and the file dialog: viewers remember handled requests across remounts.
 let lastFileRevealRequestId = 0;
+
+export function nextFileRevealRequestId(): number {
+  return ++lastFileRevealRequestId;
+}
 
 function subagentsKeyIds(key: string | undefined): string[] {
   if (!key) return [];
@@ -1549,7 +1603,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             };
           }),
         ),
-      openFile: (ref, requestedPath, line, tabModeOrOptions) =>
+      openFile: (ref, requestedPath, line, tabModeOrOptions, dialogRequestId) =>
         set((state) =>
           userAction(state, scopedThreadKey(ref), (current) => {
             if (requestedPath === ".") {
@@ -1570,12 +1624,11 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
               lastFileRevealRequestId,
               existing?.revealRequestId ?? 0,
             );
-            const revealRequestId = ++lastFileRevealRequestId;
             const preview = tabMode === "preview" && (!existing || isPreviewFileSurface(existing));
             const surface = fileSurface(
               relativePath,
               normalizeRevealLine(line),
-              revealRequestId,
+              dialogRequestId ?? nextFileRevealRequestId(),
               preview ? "preview" : "kept",
               options,
             );
@@ -1614,6 +1667,28 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             ...current,
             surfaces: current.surfaces.map((surface) =>
               surface.id === existing.id ? kept : surface,
+            ),
+          }));
+        }),
+      settleFileReveal: (ref, requestedPath, revealRequestId) =>
+        set((state) => {
+          const threadKey = scopedThreadKey(rightPanelHostRef(ref));
+          const surfaceId = `file:${normalizeWorkspaceFilePath(requestedPath)}` as const;
+          const existing = state.byThreadKey[threadKey]?.surfaces.find(
+            (surface): surface is FileSurface =>
+              surface.id === surfaceId && surface.kind === "file",
+          );
+          if (
+            !existing ||
+            existing.revealLine === null ||
+            existing.revealRequestId !== revealRequestId
+          ) {
+            return state;
+          }
+          return automaticUpdate(state, threadKey, (current) => ({
+            ...current,
+            surfaces: current.surfaces.map((surface) =>
+              surface.id === existing.id ? { ...existing, revealLine: null } : surface,
             ),
           }));
         }),
@@ -1967,9 +2042,10 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
                 : { ...visibility, popoverOpen: !visibility.popoverOpen },
           ),
         })),
-      removeThread: (ref) =>
+      removeThread: (ref) => {
+        const threadKey = scopedThreadKey(ref);
+        rightPanelWindowSync.forget(threadKey);
         set((state) => {
-          const threadKey = scopedThreadKey(ref);
           if (
             !(threadKey in state.byThreadKey) &&
             !(threadKey in state.threadPanelVisibilityByThreadKey) &&
@@ -1995,13 +2071,14 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             closeRevisionByThreadKey,
             terminalObservationsByThreadKey,
           };
-        }),
+        });
+      },
     }),
     {
       name: RIGHT_PANEL_STORAGE_KEY,
       version: RIGHT_PANEL_STORAGE_VERSION,
       // SCIENT-FORK:START — app windows share the persisted side panel state; saves merge per thread.
-      storage: createJSONStorage(() => rightPanelWindowSync.storage),
+      storage: rightPanelWindowSync.storage,
       // SCIENT-FORK:END
       partialize: (state) => ({
         byThreadKey: Object.fromEntries(
@@ -2075,6 +2152,13 @@ useRightPanelStore.subscribe((next, previous) => {
       useClosedViewStore.getState().remember({ kind: "panel-tab", threadRef, surface });
     }
   }
+});
+
+// Navigates once the open is stored, so the page it leads to reads the new panel.
+useRightPanelStore.subscribe(() => {
+  const show = openedPanelPage;
+  openedPanelPage = undefined;
+  show?.();
 });
 
 function isConversationSurface(surface: RightPanelSurface) {

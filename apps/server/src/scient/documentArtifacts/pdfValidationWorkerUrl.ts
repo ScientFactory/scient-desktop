@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Owns the Node worker entry location.
 import * as NodeSea from "node:sea";
 
 /** Bundled modules and the executable share the emitted worker's directory. */

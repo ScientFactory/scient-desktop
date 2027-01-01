@@ -401,8 +401,9 @@ test("a quarantined failure that skipped a later check blocks", () => {
 });
 
 // A step condition runs after a failure only if `always()` or `!cancelled()` opens it or one of
-// its `||` branches; `success() && !cancelled()` still skips.
+// its `||` branches; `success() && !cancelled()` still skips. A bare `failure()` runs only then.
 const runsAfterFailure = (condition) =>
+  condition === "failure()" ||
   /(?:^(?:\$\{\{ )?|\|\| \(?)(?:always\(\)|!cancelled\(\))/.test(condition);
 
 // The steps listed after each `- name: <step>` in the workflows, as GitHub names them.
@@ -460,11 +461,17 @@ test("every checked-in row's step is followed only by steps its waiver lets skip
 test("the step-order check accepts only conditions that run after a failure", () => {
   for (const condition of [
     "always()",
+    "failure()",
     "${{ !cancelled() && matrix.part == 6 }}",
     "${{ success() || (!cancelled() && steps.voice_transcription.outcome == 'failure') }}",
   ])
     assert.equal(runsAfterFailure(condition), true, condition);
-  for (const condition of ["", "${{ success() && !cancelled() }}", "${{ matrix.part == 6 }}"])
+  for (const condition of [
+    "",
+    "failure() && matrix.part == 6",
+    "${{ success() && !cancelled() }}",
+    "${{ matrix.part == 6 }}",
+  ])
     assert.equal(runsAfterFailure(condition), false, condition);
 });
 

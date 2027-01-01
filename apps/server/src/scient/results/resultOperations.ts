@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- ids are random UUIDs, an existing figure copy is compared on disk, and paths are POSIX.
+// oxlint-disable effecttsgo/node-builtin-import -- ids are random UUIDs, an existing figure copy is compared on disk, and paths are POSIX.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
@@ -6,9 +6,11 @@ import * as NodePath from "node:path";
 import {
   ComputeExecutionId,
   ComputeLanguageId,
-  ComputeResultsError,
   ComputeSessionId,
   TERMINAL_COMPUTE_SESSION_STATUSES,
+} from "@t3tools/contracts/scient-compute";
+import {
+  ComputeResultsError,
   type ComputeResultReference,
   type ComputeResultsRerunInput,
   type ComputeResultsAttemptOutputInput,
@@ -19,7 +21,7 @@ import {
   type ComputeResultsPublicationInput,
   type ComputeResultsSetupInput,
   type ComputeResultsRerunResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientComputeResults";
 import { findMarkdownResultReferences, resultReferenceState } from "@t3tools/shared/computeResults";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -27,6 +29,8 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 
 import type * as WorkspaceFileSystem from "../../workspace/WorkspaceFileSystem.ts";
+import { failedStartOf } from "../../telemetry/ComputeFailures.ts";
+import { unstartedFreshRun } from "../../telemetry/NotebookRunAnalytics.ts";
 import type { ComputeRpcGateway } from "../compute/ComputeRpcGateway.ts";
 import type { makeNotebookRuns } from "../notebook/notebookRuns.ts";
 import type { ComputeRuntimeDescriptor } from "../compute/ComputeSessionService.ts";
@@ -331,6 +335,7 @@ export function makeResultOperations(input: {
         languageId: ComputeLanguageId.make(descriptor.languageId),
         executable: null,
         owner: { _tag: "file", path: request.scriptPath },
+        requester: request.threadId === undefined ? "person" : "agent",
         runOnce: {
           executionId,
           code: file.contents,
@@ -375,10 +380,14 @@ export function makeResultOperations(input: {
         ),
       ),
     );
-    return yield* Effect.raceFirst(
+    const outcome = yield* Effect.raceFirst(
       input.results.publication(resultsProject.projectId, sessionId, executionId),
       stopped,
     );
+    if (outcome._tag !== "failed") return outcome;
+    // Telemetry only: a script whose session never started did not fail in its own code.
+    const unstarted = failedStartOf(sessionId);
+    return unstarted === undefined ? outcome : unstartedFreshRun(unstarted, outcome.message);
   });
 
   /** Every linked result in a Markdown manuscript, with the state the editor would show. */

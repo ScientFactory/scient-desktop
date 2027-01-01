@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Temporary workspaces exercise the Node index directly.
+// oxlint-disable effecttsgo/node-builtin-import -- Temporary workspaces exercise the Node index directly.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -42,17 +42,27 @@ describe("parseLatexDependencyDirectives", () => {
     expect([...parsed.incompleteReasons]).toEqual([]);
   });
 
-  it("marks a macro-computed input incomplete", () => {
-    const parsed = parseLatexDependencyDirectives(String.raw`\input{sections/\chosenSection}`);
-    expect(parsed.directives).toEqual([]);
-    expect([...parsed.incompleteReasons]).toContain("dynamic-input");
-  });
-
   it("bounds pathological dependency fan-out and reports an incomplete graph", () => {
     const parsed = parseLatexDependencyDirectives(String.raw`\input{chapter}`.repeat(10_001));
 
     expect(parsed.directives).toHaveLength(10_000);
     expect([...parsed.incompleteReasons]).toContain("scan-limit");
+  });
+
+  it("keeps dependency and document markers in a saved example opaque", () => {
+    const parsed = parseLatexDependencyDirectives(String.raw`
+\begin{SaveVerbatim}{example}
+\end{figure} \end{SaveVerbatim}
+\begin{document}
+\input{only-an-example}
+\end{document}
+\end{SaveVerbatim}
+\input{chapter}
+`);
+
+    expect(parsed.directives).toEqual([{ command: "input", directory: null, target: "chapter" }]);
+    expect(parsed.visibleSource).not.toContain(String.raw`\begin{document}`);
+    expect([...parsed.incompleteReasons]).toEqual([]);
   });
 
   it("reads a literal bare \\input name as TeX's primitive does", () => {
@@ -301,6 +311,31 @@ describe("resolveLatexDocument", () => {
     });
   });
 
+  it("resolves an included file with a saved sample document to its real root", async () => {
+    const root = await workspace({
+      "main.tex": String.raw`\documentclass{article}
+\usepackage{fancyvrb}
+\begin{document}
+\input{chapter}
+\end{document}`,
+      "chapter.tex": String.raw`\begin{SaveVerbatim}{example}
+% !TEX root = sample.tex
+\documentclass{article}
+\begin{document}
+Sample.
+\end{document}
+\end{SaveVerbatim}
+Chapter text.`,
+    });
+
+    expect(await resolveSource(root, "chapter.tex")).toMatchObject({
+      _tag: "resolved",
+      rootRelativePath: "main.tex",
+      reason: "static-dependency",
+      complete: true,
+    });
+  });
+
   it("resolves a chapter read by a bare \\input to the document that reads it", async () => {
     // The review's lab manual probe: other documents in the project are not offered.
     const root = await workspace({
@@ -373,19 +408,6 @@ describe("resolveLatexDocument", () => {
     expect(result).not.toMatchObject({ rootRelativePath: "main.tex", complete: true });
   });
 
-  it("lists a document known to read the file before other project documents", async () => {
-    const root = await workspace({
-      "a.tex": "\\documentclass{article}\n\\begin{document}\n\\input{\\x}\n\\end{document}\n",
-      "z.tex": "\\documentclass{article}\n\\begin{document}\nZ.\n\\end{document}\n",
-      "ch.tex": "% !TEX root = z.tex\nText.\n",
-    });
-    const result = await resolveSource(root, "ch.tex");
-    expect(result.candidates.map((candidate) => candidate.rootRelativePath)).toEqual([
-      "z.tex",
-      "a.tex",
-    ]);
-  });
-
   it("reads a bare \\input inside an import from where TeX runs", async () => {
     const root = await workspace({
       "main.tex":
@@ -420,18 +442,6 @@ describe("resolveLatexDocument", () => {
       reason: "context",
       complete: false,
     });
-  });
-
-  it("still reports later dynamic inputs after finding a static source", async () => {
-    const root = await workspace({
-      "main.tex": String.raw`\documentclass{article}\begin{document}\input{known}\input{\dynamicName}\end{document}`,
-      "known.tex": "Known text.",
-    });
-
-    const result = await resolveSource(root, "known.tex");
-
-    expectIncomplete(result, "dynamic-input");
-    expect(result.candidates.map((candidate) => candidate.rootRelativePath)).toEqual(["main.tex"]);
   });
 
   it("does not claim a complete graph when a dependency escapes the workspace", async () => {

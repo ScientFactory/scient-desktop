@@ -5,13 +5,14 @@ import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import {
   ProjectWriteFileError,
   ProjectFilePublicationAttention,
-  type EnvironmentId,
   type ProjectFileWatchEvent,
   type ProjectReadFileResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/project";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Schema from "effect/Schema";
 import * as Option from "effect/Option";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { useEffect, useRef, useState } from "react";
 import type { DocumentPersistenceAttention } from "@scientfactory/scient-document";
 import { classifyMarkdownPersistenceFailure } from "~/scient/markdownEditor/persistence/markdownPersistenceTransport";
@@ -394,11 +395,7 @@ export function useWorkspaceFileRefresh(input: {
     const applied = held?.action === "resend" ? null : held;
     setSaveResolution(null);
     setSaveError(null);
-    // Only an accepted choice can retire the optimistic text. A matching disk copy
-    // settles without a click and must also let future watcher reads reach the editor.
-    if (action === "discard" && input.relativePath !== null) {
-      clearProjectFileQueryData(input.environmentId, input.cwd, input.relativePath);
-    }
+    // The shared session has already dropped the optimistic text of an accepted discard.
     if (action === "discard" && applied === null) {
       // The shared session verified that disk and draft match, or a sibling view resolved it.
       setReloadNotice(null);

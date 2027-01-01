@@ -1,4 +1,4 @@
-import type { PodcastLanguage } from "@t3tools/contracts";
+import type { PodcastLanguage } from "@t3tools/contracts/scient/chatGptDictation";
 import { cn } from "~/lib/utils";
 
 export function PodcastScriptText({

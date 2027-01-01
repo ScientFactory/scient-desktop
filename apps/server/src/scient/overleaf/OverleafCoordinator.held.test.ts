@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Real folders, Git and native publication.
+// oxlint-disable effecttsgo/node-builtin-import -- Real folders, Git and native publication.
 /**
  * Holding back only a file with conflict marks (design section 4.2, engine
  * addition 1), against a real local bare repository standing in for Overleaf:

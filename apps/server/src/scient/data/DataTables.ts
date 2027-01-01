@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- a source is keyed by the file's size and mtime.
+// oxlint-disable effecttsgo/node-builtin-import -- a source is keyed by the file's size and mtime.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
@@ -10,7 +10,7 @@ import {
   type DataFileTableInput,
   type DataFileProfileInput,
   type DataProfileEvent,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientData";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

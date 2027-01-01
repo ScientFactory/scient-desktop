@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- opt-in scale test uses a corpus outside the checkout.
+// oxlint-disable effecttsgo/node-builtin-import -- opt-in scale test uses a corpus outside the checkout.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";

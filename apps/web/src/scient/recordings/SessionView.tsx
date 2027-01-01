@@ -1,8 +1,8 @@
 import type {
   RecordingSession,
   RecordingSessionCommand,
-  ScopedThreadRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/recordingSession";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { LegendList } from "@legendapp/list/react";
 import { ChevronLeftIcon, EllipsisIcon } from "lucide-react";
 import { useGT } from "gt-react";

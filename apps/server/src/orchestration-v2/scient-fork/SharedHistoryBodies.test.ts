@@ -1,3 +1,5 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as ServerConfig from "../../config.ts";
 import * as AllocatorCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
@@ -5,14 +7,16 @@ import {
   EventId,
   MessageId,
   ProjectId,
-  ProviderInstanceId,
   ProviderThreadId,
   RunId,
   ThreadId,
   TurnItemId,
-  type OrchestrationV2ContextHandoff,
-  type OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type {
+  OrchestrationV2ContextHandoff,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -30,6 +34,8 @@ import { shareLegacyContextHistories } from "./ContextHistorySource.ts";
 const TestLayer = Layer.mergeAll(
   Layer.mergeAll(ProjectionStore.layer, EventStore.layer).pipe(Layer.provideMerge(layerMemory)),
   ContextHandoffService.layer.pipe(
+    Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "scient-handoff-" })),
+    Layer.provide(NodeServices.layer),
     Layer.provide(IdAllocator.layer.pipe(Layer.provide(AllocatorCrypto.layerSecureRandom))),
   ),
 );
@@ -67,6 +73,24 @@ const texts = [
 ];
 
 it.layer(TestLayer)("shared archived history bodies", (it) => {
+  it.effect("yields to interactive writes even when a page contains no handoffs", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`INSERT INTO orchestration_v2_projection_turn_items
+        (turn_item_id, thread_id, ordinal, type, status, updated_at, payload_json)
+        WITH RECURSIVE rows(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM rows WHERE n<512)
+        SELECT 'sparse-' || n, 'sparse', n, 'assistant_message', 'completed', 'now', '{}' FROM rows`;
+      let writes = 0;
+      const between = Effect.gen(function* () {
+        yield* sql`UPDATE orchestration_v2_projection_turn_items SET updated_at='later'
+          WHERE turn_item_id='sparse-1'`.pipe(Effect.orDie);
+        writes++;
+      });
+      assert.equal((yield* shareLegacyContextHistories(sql, between)).items, 0);
+      assert.isAtLeast(writes, 2);
+    }),
+  );
+
   it.effect(
     "returns identical reads after converting legacy sources, and shares their bodies",
     () =>

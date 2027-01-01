@@ -29,6 +29,9 @@ NodeTest.test("every macOS platform test file and the sign-in smoke select the j
     "apps/desktop/src/scient/multiWindow/previewHostWindows.ts",
     "apps/desktop/src/preview/WebviewPreferences.ts",
     "apps/desktop/scripts/password-reveal-smoke.mjs",
+    "apps/desktop/scripts/browser-download-smoke.mjs",
+    "apps/desktop/src/preview/DesktopBrowserHost.ts",
+    "apps/desktop/src/preview/DownloadCopy.ts",
     "apps/desktop/src/scient/browser/googleSignInRecovery.ts",
     "apps/desktop/src/window/passwordReveal.ts",
     "apps/desktop/scripts/ensure-electron-runtime.mjs",
@@ -46,6 +49,9 @@ NodeTest.test("every macOS platform test file and the sign-in smoke select the j
     "pnpm-lock.yaml",
     ".github/workflows/ci.yml",
     ".github/scripts/overleaf-platform-tests.cjs",
+    ".github/scripts/ci-gate-inputs.mjs",
+    "vite.config.ts",
+    "vite.package.config.ts",
   ])
     NodeAssert.equal(needsMacOverleaf([path]), true, path);
 });

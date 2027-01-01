@@ -1,4 +1,4 @@
-import { type GuestSignInInput, GuestSignInResult } from "@t3tools/contracts";
+import { type GuestSignInInput, GuestSignInResult } from "@t3tools/contracts/scient/accounts";
 import { DEFAULT_HOSTED_APP_URL } from "@t3tools/shared/connectAuth";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Schema from "effect/Schema";

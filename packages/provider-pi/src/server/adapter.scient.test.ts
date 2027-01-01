@@ -1,17 +1,18 @@
 import { assert, describe, it } from "@effect/vitest";
+import { ChatAttachmentId, ChatFileAttachment } from "@t3tools/contracts/chatAttachment";
 import {
-  ChatAttachmentId,
-  ChatFileAttachment,
   CheckpointId,
   EnvironmentId,
   NodeId,
   ProviderSessionId,
   ProviderTurnId,
   ThreadId,
-  type ModelSelection,
-  type OrchestrationV2ExecutionNode,
-  type OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type {
+  OrchestrationV2ExecutionNode,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import type * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
@@ -174,6 +175,34 @@ describe("PiAdapter (Scient)", () => {
         failedRequests: 0,
         estimatedCostUsd: 0.005,
       });
+    }),
+  );
+
+  piTest(
+    "keeps the native session when Stop wins after the prompt was offered",
+    Effect.gen(function* () {
+      const { fake, harness, thread } = yield* openPi();
+      const first = yield* beginTurn(thread, fake);
+      yield* fake.emit(pi.settled());
+      yield* first.awaitTerminal();
+      let offered = false;
+      const error = yield* harness.session
+        .startTurn({
+          ...first.input,
+          providerThread: thread.currentProviderThread(),
+          onPromptOffer: Effect.sync(() => void (offered = true)),
+          shouldStartProviderTurn: () => Effect.succeed(!offered),
+        })
+        .pipe(Effect.flip);
+      assert.isTrue(offered);
+      // regression: Pi ended with an interruption, so the offered history was never taken back.
+      assert.equal(error._tag, "ProviderAdapterTurnStartError");
+      assert.isTrue("refusedBeforePrompt" in error && error.refusedBeforePrompt);
+
+      const next = yield* beginTurn(thread, fake, "After Stop");
+      yield* fake.emit(pi.settled());
+      assert.equal((yield* next.awaitTerminal()).status, "completed");
+      assert.lengthOf(fake.requestsOf("prompt"), 2);
     }),
   );
 

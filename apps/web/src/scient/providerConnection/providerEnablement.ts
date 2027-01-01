@@ -1,10 +1,9 @@
 import {
   defaultInstanceIdForDriver,
   type ProviderInstanceConfig,
-  type ServerProvider,
-  type ServerSettings,
-  type ServerSettingsPatch,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import type { ServerSettings, ServerSettingsPatch } from "@t3tools/contracts/settings";
 
 function withoutLegacyEnabled(config: unknown): unknown {
   if (config === null || typeof config !== "object" || Array.isArray(config)) return config;
@@ -13,7 +12,7 @@ function withoutLegacyEnabled(config: unknown): unknown {
 }
 
 /** Apply one enabled value without leaving a contradictory legacy flag. */
-export function withProviderInstanceEnabled(
+function withProviderInstanceEnabled(
   instance: ProviderInstanceConfig,
   enabled: boolean,
 ): ProviderInstanceConfig {

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- tests construct host-native OS file-open arguments before the Effect runtime exists.
+// oxlint-disable effecttsgo/node-builtin-import -- tests construct host-native OS file-open arguments before the Effect runtime exists.
 import * as NodeOS from "node:os";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
@@ -50,6 +50,18 @@ describe("file-only startup boundary", () => {
     expect(onAccepted).toHaveBeenCalledWith("/tmp/first.scic", identity, false);
     cancel();
     expect(await startup).toBe(true);
+  });
+  it("a file accepted at a cold launch holds off the install at launch", async () => {
+    const { app } = await import("electron");
+    const module = await import("./openedConversationFiles.ts");
+    const activation = await import("../automaticUpdates/launchActivation.ts");
+    expect(activation.hasExternalActivation()).toBe(false);
+    module.captureConversationFileOpens();
+    app.emit("open-file", { preventDefault() {} }, "/tmp/accepted.scic");
+    mocks.review.mockResolvedValue({ dev: "1", ino: "2", size: "3", mtimeNs: "4" });
+    expect(await module.prepareConversationFileOpening()).toBe(true);
+    // Queued in memory for the renderer, which a restart would lose.
+    expect(activation.hasExternalActivation()).toBe(true);
   });
   it("rechecks handed-off file identity without a duplicate review", async () => {
     const directory = await NodeFSP.mkdtemp(

@@ -2,23 +2,28 @@ import { OrchestratorV2 } from "../../../orchestration-v2/Orchestrator.ts";
 import { PdfSourceDescriptor } from "@scientfactory/document-artifacts";
 import {
   ScientLatexBuildFailureClass,
+  ScientLatexToolchainStatus,
+} from "@t3tools/contracts/scientLatex";
+import {
   ScientLatexPdfBuildDiagnostic,
   ScientLatexPdfBuildInput,
   ScientLatexPdfBuildResult,
-  ScientLatexToolchainStatus,
+} from "@t3tools/contracts/latexPdfBuild";
+import {
   ScientDocumentExportInput,
   ScientDocumentExportResult,
-  ScientPdfBuildInput,
-  ScientPdfBuildResult,
-  ProjectFilePublicationOutcome,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientDocumentExport";
+import { ScientPdfBuildInput, ScientPdfBuildResult } from "@t3tools/contracts/htmlPdfBuild";
+import { FilePathString } from "@t3tools/contracts/baseSchemas";
+import { ProjectFilePublicationOutcome } from "@t3tools/contracts/project";
 import * as Schema from "effect/Schema";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import { Tool, Toolkit } from "effect/ai";
+import * as Tool from "effect/ai/Tool";
+import * as Toolkit from "effect/ai/Toolkit";
 import { ScientOperation, type OperationDefinition } from "../../ScientOperationTool.ts";
 
 import * as ServerConfig from "../../../config.ts";
@@ -158,6 +163,39 @@ const documentOperation = (id: string): OperationDefinition => ({
   requiredCapabilities: ["documents:build"],
 });
 
+export class ScientFileOpenError extends Schema.TaggedError<ScientFileOpenError>()(
+  "ScientFileOpenError",
+  { message: Schema.String },
+) {}
+
+const ScientFileOpenTool = Tool.make("scient_file_open", {
+  description:
+    "When asked to open a project file (including DOCX), select it in this chat’s Scient panel. If unconfirmed, link the path. Skip for reads and edits.",
+  parameters: Schema.Struct({
+    path: FilePathString.check(Schema.isMaxLength(4096)).annotate({
+      description: "Project file, relative or absolute.",
+    }),
+  }),
+  success: Schema.Struct({
+    path: Schema.String,
+    panel: Schema.Literals(["selected", "unconfirmed"]),
+  }),
+  failure: ScientFileOpenError,
+  dependencies: [
+    AgentInvocationContext.AgentInvocationContext,
+    WorkspaceBindingResolver.WorkspaceBindingResolver,
+    DocumentHostBroker.DocumentHostBroker,
+    FileSystem.FileSystem,
+    Path.Path,
+  ],
+})
+  .annotate(Tool.Title, "Open a project file in Scient")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, false)
+  .annotate(ScientOperation, documentOperation("documents.file.open"));
+
 const ScientPdfBuildTool = Tool.make("scient_pdf_build", {
   description:
     "Build a project HTML file into a PDF at the project path you give, and open it in Scient. Needs a connected Scient desktop. It does not check how the pages look.",
@@ -218,6 +256,7 @@ const ScientDocumentRuntimeTool = Tool.make("scient_document_runtime", {
   .annotate(ScientOperation, documentOperation("documents.runtime"));
 
 export const ScientDocumentsToolkit = Toolkit.make(
+  ScientFileOpenTool,
   ScientPdfBuildTool,
   ScientLatexBuildTool,
   ScientDocumentExportTool,

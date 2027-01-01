@@ -62,6 +62,9 @@ export function chooseCode(
   const certain = (candidate: CodeCandidate) =>
     requestedAt !== undefined &&
     candidate.at > requestedAt &&
+    // Connected sources always require a click, even if Outlook supplied a recipient.
+    candidate.sourceId === undefined &&
+    candidate.source !== "whatsapp" &&
     // A guess among a message's numbers is the person's to make.
     candidate.ambiguous !== true &&
     (candidate.bound !== undefined

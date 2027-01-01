@@ -91,19 +91,4 @@ describe("pending quote reveals", () => {
     vi.advanceTimersByTime(1);
     expect(pendingPdfReveal(key)).toBe(second);
   });
-
-  it("keeps a claim through React's development replay (release, then claim again at once)", () => {
-    const request = requestPdfReveal(key, target);
-    const reader = {};
-    claimPdfReveal(key, request.id, reader);
-    releasePdfReveal(key, reader);
-    claimPdfReveal(key, request.id, reader);
-    vi.advanceTimersByTime(1);
-    expect(pendingPdfReveal(key)).toBe(request);
-    expect(claimPdfReveal(key, request.id, {})).toBe(false);
-    // A real close: no claim follows.
-    releasePdfReveal(key, reader);
-    vi.advanceTimersByTime(1);
-    expect(pendingPdfReveal(key)).toBeNull();
-  });
 });

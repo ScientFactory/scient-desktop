@@ -1,6 +1,8 @@
 import { Schema } from "@tiptap/pm/model";
 import { EditorState } from "@tiptap/pm/state";
 import { describe, expect, it } from "vite-plus/test";
+import { LATEX_VISUAL_LOADING } from "./latexProgressiveLoading";
+import { bibtexEntries } from "./latexBibliographyModel";
 import {
   latexEquationReferences,
   latexEquationReferencesKey,
@@ -18,6 +20,7 @@ const schema = new Schema({
       atom: true,
       attrs: { name: { default: "label" }, argument: { default: "" }, raw: { default: "" } },
     },
+    latexRawBlock: { group: "block", atom: true, attrs: { raw: { default: "" } } },
     latexScientific: {
       group: "block",
       content: "block+",
@@ -64,6 +67,46 @@ const source = (body: string) =>
   `\\documentclass{article}\n\\begin{document}\n${body}\n\\end{document}`;
 
 describe("reference counter dependencies", () => {
+  it("reuses the whole count only when the last slice and setup match", () => {
+    const heading = (title: string) => schema.node("heading", null, schema.text(title));
+    const first = heading("A");
+    const full = schema.node("doc", null, [first, heading("B")]);
+    for (const change of ["none", "source", "node", "prepend"]) {
+      let setup = source("\\section{A}\\section{B}");
+      const start = change === "prepend" ? 1 : 0;
+      const state = EditorState.create({
+        doc: schema.node("doc", null, full.child(start)),
+        plugins: [
+          latexEquationReferences(
+            () => setup,
+            () => null,
+            () => ({
+              document: full.toJSON(),
+              start,
+            }),
+          ),
+        ],
+      });
+      const initial = latexEquationReferencesKey.getState(state)!;
+      if (change === "source") setup = setup.replace("\\begin", "\\setcounter{section}{5}\\begin");
+      const final = state.apply(
+        state.tr
+          .insert(
+            start ? 0 : first.nodeSize,
+            start ? first : change === "node" ? paragraph("x") : full.lastChild!,
+          )
+          .setMeta(LATEX_VISUAL_LOADING, "done"),
+      );
+      const counted = latexEquationReferencesKey.getState(final)!;
+      if (change === "none") expect(counted).toBe(initial);
+      const control = EditorState.create({
+        doc: final.doc,
+        plugins: [latexEquationReferences(() => setup)],
+      });
+      expect(counted.headings).toEqual(latexEquationReferencesKey.getState(control)!.headings);
+    }
+  });
+
   it("numbers no heading after a body definition that changes a counter", () => {
     const definition = String.raw`\renewcommand*{\thesection}{S\arabic{section}}`;
     const heading = (text: string) => schema.node("heading", null, schema.text(text));
@@ -157,6 +200,14 @@ describe("reference counter dependencies", () => {
     expect(
       latexEquationReferencesKey.getState(state)?.equations.get(first.nodeSize)?.[0]?.number,
     ).toBe("1");
+    // A display inserted above the surviving one takes its number.
+    native = source(
+      "\\begin{equation}y=7\\end{equation}\n\nFirst words\n\n\\begin{equation}x+y\\end{equation}",
+    );
+    state = state.apply(state.tr.insert(0, schema.node("latexDisplayMath", { tex: "y=7" })));
+    const { equations } = latexEquationReferencesKey.getState(state)!;
+    expect(equations.get(0)?.[0]?.number).toBe("1");
+    expect(equations.get(1 + first.nodeSize)?.[0]?.number).toBe("2");
   });
   it("recounts row/label changes and source-wide counter controls", () => {
     let native = source("\\begin{align}x\\end{align}");
@@ -239,6 +290,115 @@ describe("footnote numbers", () => {
     const footnotes = latexEquationReferencesKey.getState(state)?.footnotes;
     // LaTeX prints 2, 0 and 1; the computed value is not shown.
     expect([...footnotes!.values()].map((footnote) => footnote.number)).toEqual(["2", null, "1"]);
+  });
+});
+
+describe("linked bibliography presentation", () => {
+  const records = (bib: string) => bibtexEntries(bib).entries.map((bibtex) => ({ bibtex }));
+  const first = records("@article{a, author={A. Able}, title={A title}, year=2000}");
+  const second = records("@book{b, author={B. Baker}, title={B title}, year=2001}");
+  const make = (body: string, compiled: string | null = null) => {
+    let catalog = [...first, ...second];
+    let text = source(body);
+    let state = EditorState.create({
+      schema,
+      doc: schema.node("doc", null, [
+        schema.node("latexRichPreview", {
+          kind: "bibliography",
+          raw: "\\bibliography{first,second}",
+          sourceMeta: { externalBibliography: true },
+        }),
+      ]),
+      plugins: [
+        latexEquationReferences(
+          () => text,
+          () => compiled,
+          undefined,
+          undefined,
+          () => catalog,
+        ),
+      ],
+    });
+    return (next = body, files = catalog) => {
+      text = source(next);
+      catalog = files;
+      state = state.apply(state.tr.setMeta(latexEquationReferencesKey, true));
+      const result = latexEquationReferencesKey.getState(state)!;
+      return { citations: result.citations, items: result.bibliographies.get(0)?.items };
+    };
+  };
+
+  const list = (...items: string[]) =>
+    `\\begin{thebibliography}{${items.length}}\n${items.map((item) => `\\bibitem{${item}`).join("\n")}\n\\end{thebibliography}`;
+  const ieee = "\\bibliographystyle{IEEEtran}\\bibliography{first,second}";
+  const plain = "\\cite{b,a}\\bibliographystyle{plain}\\bibliography{first,second}";
+  const unsrt = "\\bibliographystyle{unsrt}\\bibliography{first,second}";
+  it.each<{
+    name: string;
+    body: string;
+    before?: string;
+    files?: typeof first;
+    compiled?: string;
+    numbers?: Record<string, string | undefined>;
+    labels?: string[];
+    text?: string;
+  }>([
+    {
+      name: "no commented, literal or missing citation",
+      body: "% \\cite{a}\n\\verb|\\cite{a}| \\cite[p. 4]{b,b,missing}" + ieee,
+      numbers: { missing: undefined },
+      labels: ["b"],
+    },
+    {
+      name: "the first citation order across files",
+      before: "\\cite{b}" + ieee,
+      body: "\\cite{b,a}\\cite{b}" + ieee,
+      numbers: { b: "1", a: "2" },
+      text: "B title",
+    },
+    { name: "every entry of \\nocite{*}", body: "\\nocite{*}" + ieee, labels: ["a", "b"] },
+    { name: "plain sorted by author", body: plain, numbers: { a: "1" } },
+    {
+      name: "no key that two entries claim",
+      body: plain,
+      files: [...first, ...first, ...second],
+      numbers: { a: undefined },
+    },
+    {
+      name: "metadata updated since",
+      body: plain,
+      files: records("@article{a,author={A. Able},title={A title},year=2026}"),
+      text: "2026",
+    },
+    {
+      name: "the compiler's printed list while it covers the cited keys",
+      body: "\\cite{a}" + unsrt,
+      compiled: list("a} Printed text."),
+      text: "Printed text.",
+    },
+    {
+      name: "its own numbers once the printed list misses a cited key",
+      before: "\\cite{a}" + unsrt,
+      body: "\\cite{b}" + unsrt,
+      compiled: list("a} Printed text."),
+      numbers: { a: undefined, b: "1" },
+    },
+    {
+      // The build also numbers what the text does not show: a citation made
+      // through the author's macro, or a cross-referenced parent.
+      name: "the compiler's number of an entry after one the text does not cite",
+      body: "\\cite{b}" + unsrt,
+      compiled: list("a} First.", "b} Second."),
+      numbers: { b: "2" },
+    },
+  ])("shows $name", ({ body, before = body, files, compiled, numbers = {}, labels, text }) => {
+    const read = make(before, compiled);
+    read();
+    const { citations, items } = read(body, files);
+    for (const [key, number] of Object.entries(numbers))
+      expect(citations.get(key)?.number, key).toBe(number);
+    if (labels) expect(items?.map((item) => item.label)).toEqual(labels);
+    if (text) expect(items?.[0]?.body).toContain(text);
   });
 });
 

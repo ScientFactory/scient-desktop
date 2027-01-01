@@ -1,5 +1,5 @@
 import { Toolbar } from "@base-ui/react/toolbar";
-import { type ProviderInstanceId } from "@t3tools/contracts";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { memo, type Dispatch, type SetStateAction, useLayoutEffect, useRef, useState } from "react";
 import { msg, T, useMessages, Var } from "gt-react";
 import { ChevronRightIcon, PlusIcon, SplitIcon, StarIcon } from "lucide-react";
@@ -246,7 +246,7 @@ export const ModelPickerSidebar = memo(function ModelPickerSidebar(props: {
     }
     setSelectedIndicatorTop(selectedItem.offsetTop + selectedItem.offsetHeight / 2 - 10);
   }, [
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Adding, removing or reordering providers moves the selected item, so the indicator re-measures.
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- adding, removing or reordering providers moves the selected item, so the indicator re-measures
     props.instanceEntries,
     props.selectedInstanceId,
     showFavorites,

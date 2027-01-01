@@ -1,3 +1,4 @@
+require("./git-fixture-env.cjs");
 const assert = require("node:assert/strict");
 const test = require("node:test");
 const fs = require("node:fs");
@@ -659,6 +660,7 @@ test("queue receipt requires every lane, including non-required layout and mobil
   await assert.rejects(writeReceipt(f), /mobile_native/);
   f.needs.changes.outputs = { mobile_native: "false" };
   for (const [job, gate, output] of [
+    ["ghostty", "changes", "ghostty"],
     ["overleaf_windows", "changes", "windows_overleaf"],
     ["compute_native", "changes", "compute_changed"],
     ["windows_packaging", "changes", "windows_changed"],
@@ -710,6 +712,8 @@ test("a queue run that reused PR qualification records its source", async (t) =>
     server_reports: "true",
     overleaf_windows: "true",
   };
+  await assert.rejects(writeReceipt(f), /fork_archives: skipped/);
+  f.needs.fork_archives.result = "success";
   assert.equal(await writeReceipt(f), true);
   assert.equal(written(f).reusedFrom, 10);
   // Overleaf Windows was skipped; the verified source pass is what the receipt carries.
@@ -1076,7 +1080,9 @@ for (const [name, mutate] of [
     (f) => {
       f.artifacts.set(
         10,
-        f.artifacts.get(10).filter((artifact) => artifact.name !== "vitest-server-12-attempt-1"),
+        f.artifacts
+          .get(10)
+          .filter((artifact) => artifact.name !== `vitest-server-${SHARDS.server}-attempt-1`),
       );
     },
   ],

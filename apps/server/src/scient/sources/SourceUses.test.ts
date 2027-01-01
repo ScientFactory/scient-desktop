@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Source uses read real project files.
+// oxlint-disable effecttsgo/node-builtin-import -- Source uses read real project files.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";

@@ -1,13 +1,14 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Promise adapter fixtures write only scoped synthetic staging.
+// oxlint-disable effecttsgo/node-builtin-import -- Promise adapter fixtures write only scoped synthetic staging.
 import * as NodeFSP from "node:fs/promises";
 import { initializeScientProject, readScientProjectIdentity } from "@scientfactory/project-init";
-import { ComputeLanguageId } from "@t3tools/contracts";
+import { ComputeLanguageId } from "@t3tools/contracts/scient-compute";
 import {
   AnalysisArtifactFileName,
   AnalysisArtifactId,
   AnalysisArtifactRepresentationId,
   AnalysisRuntimeId,
   AnalysisSourceRevision,
+  analysisRunAgentThread,
   type AnalysisRuntimeAdapter,
   type AnalysisRuntimeProfile,
   type AnalysisRunSnapshot,
@@ -35,6 +36,7 @@ import * as ServerSettings from "../../serverSettings.ts";
 import * as ScientificRuntimePreferences from "../compute/ScientificRuntimePreferences.ts";
 import { layerMemory as SqlitePersistenceMemory } from "../../persistence/Sqlite.ts";
 import { AnalyticsService } from "../../telemetry/AnalyticsService.ts";
+import { unstartedProgramOf } from "../../telemetry/ComputeFailures.ts";
 import { ScientAnalyticsAvailability } from "../../telemetry/ScientAnalytics.ts";
 import * as WorkspaceEntries from "../../workspace/WorkspaceEntries.ts";
 import * as WorkspaceFileSystem from "../../workspace/WorkspaceFileSystem.ts";
@@ -50,6 +52,7 @@ import {
 import * as LocalAnalysisStore from "./LocalAnalysisStore.ts";
 import { bytesRevision } from "../workspace/RetainedFileMutation.ts";
 import { layerKnownWorkspacesAllowAll } from "../workspace/knownWorkspaces.testkit.ts";
+import { makeTestAnalytics } from "../../../testkit/AnalyticsFixtures.ts";
 
 const output: ReadonlyArray<ExecutionOutputChunk> = [
   {
@@ -224,7 +227,7 @@ const analyticsFixture = Effect.gen(function* () {
   const terminalEvents = yield* Queue.unbounded<string>();
   const availability = { available: true };
   const service = AnalyticsService.of({
-    recordOwners: () => Effect.void,
+    ...makeTestAnalytics(),
     record: (name, properties) =>
       Effect.gen(function* () {
         events.push({ name, properties });
@@ -575,6 +578,32 @@ describe("analysis service coordination", () => {
     }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)), Effect.scoped),
   );
 
+  it.effect("runs a file for a delegated task, whose thread id older versions cannot read", () =>
+    Effect.gen(function* () {
+      const harness = yield* serviceTestLayer;
+      yield* Effect.gen(function* () {
+        const service = yield* AnalysisService;
+        const agentThreadId = `thread:delegated-task:${"a".repeat(160)}`;
+        const runId = ExecutionRunId.make("delegated-run");
+        yield* service.startRun({
+          cwd: harness.projectRoot,
+          relativePath: "owned.m",
+          sourceRevision,
+          runtimeId,
+          runId,
+          agentThreadId,
+        });
+        yield* Queue.take(harness.startedRuns);
+        yield* service.cancelRun({ cwd: harness.projectRoot, runId, waitForExit: true });
+        const run = yield* service.getRun({ cwd: harness.projectRoot, runId });
+        expect(run.agentThreadId).toBeUndefined();
+        expect(analysisRunAgentThread(run)).toBe(agentThreadId);
+        const { runs } = yield* service.listRuns({ cwd: harness.projectRoot, limit: 5 });
+        expect(runs.map(analysisRunAgentThread)).toEqual([agentThreadId]);
+      }).pipe(Effect.provide(harness.analysisLayer), Effect.scoped);
+    }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)), Effect.scoped),
+  );
+
   it.effect("serializes concurrent starts so one file cannot acquire two active runs", () =>
     Effect.gen(function* () {
       const harness = yield* serviceTestLayer;
@@ -792,6 +821,8 @@ describe("analysis service coordination", () => {
             .getRun({ cwd: harness.projectRoot, runId: waiting.receipt.runId })
             .pipe(Effect.repeat({ until: (run) => run.receipt.status === "failed" }));
           expect(refused.receipt.failureMessage).toContain("changed while the run was waiting");
+          // The receipt keeps only text; an agent's call reads the closed reason here.
+          expect(unstartedProgramOf(waiting.receipt.runId)).toBe("source-changed");
           expect(yield* Ref.get(harness.processStartCount)).toBe(1);
         }).pipe(Effect.provide(harness.analysisLayer)),
       );

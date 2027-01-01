@@ -11,6 +11,7 @@
   ],
   "ownedFiles": [
     "apps/server/src/testUtils/pureUnitFiles.json",
+    "apps/web/src/testUtils/pureUnitFiles.json",
     "apps/web/src/testUtils/shardWeights.json",
     "apps/server/src/mcp/toolkits/documents/handlers.ts",
     "apps/server/src/mcp/toolkits/documents/latexHandler.ts",
@@ -28,6 +29,7 @@
     "packages/contracts/src/latexPdfBuild.ts",
     "packages/contracts/src/scient/environmentHttpGroups.ts",
     "apps/server/src/scient/ScientServerLayers.ts",
+    "apps/web/src/scient/fileSurfaces/latexSurfaceImports.ts",
     "apps/web/src/scient/fileSurfaces/scientLazyFileSurfaces.tsx",
     "apps/web/latexSelection.vitest.config.ts",
     "apps/web/latexPaging.vitest.config.ts",
@@ -129,6 +131,11 @@
       "purpose": "Recognize LaTeX sources in the inherited file preview mode selection."
     },
     {
+      "path": "apps/web/src/components/files/LargeFilePreview.tsx",
+      "anchor": "!isLatexPreviewFile(props.name)",
+      "purpose": "Skip full-document syntax highlighting in the large LaTeX reader while keeping the shared text preview."
+    },
+    {
       "path": "apps/web/src/components/files/FilePreviewPanel.tsx",
       "anchor": "export function EditableFileEditor",
       "purpose": "Expose the existing controlled editor so LaTeX Source and Visual share one existing save coordinator without forking the editor; let its PDF reader quote into the panel's conversation (citeThread, Ask in chat)."
@@ -149,8 +156,8 @@
       "purpose": "Register the LaTeX endpoint group in the shared environment HTTP API."
     },
     {
-      "path": "packages/contracts/src/index.ts",
-      "anchor": "./scientLatex.ts",
+      "path": "packages/contracts/package.json",
+      "anchor": "./src/scientLatex.ts",
       "purpose": "Export the additive Scient LaTeX contract from the inherited contract package."
     },
     {

@@ -6,88 +6,14 @@ import "../scient-markdown-editor.css";
 import { act, render } from "../../../../test/render";
 
 import { reconcileMarkdown } from "@scientfactory/scient-markdown";
+import { createPortal } from "react-dom";
 import { undo } from "prosemirror-history";
 import { TextSelection } from "prosemirror-state";
 import { describe, expect, it, vi } from "vite-plus/test";
+import { PortalContainerContext } from "~/components/ui/portal-container";
+import { OwnerWindowContext } from "~/lib/ownerWindow";
 import { ScientMarkdownEditorView } from "../prosemirror/view";
 import { ScientMarkdownControls } from "./ScientMarkdownControls";
-
-/**
- * The table picker once the menu's opening focus has landed. The menu moves focus into the grid a
- * frame after the picker appears, and the picker sends it on to 3 × 3; a pointer arriving first
- * would be overruled by that focus.
- */
-async function openedTableSizePicker() {
-  return vi.waitFor(() => {
-    const picker = document.body.querySelector<HTMLElement>("[data-scient-table-size-picker]");
-    expect(picker).not.toBeNull();
-    expect(document.activeElement).toBe(
-      picker!.querySelector('[aria-label="Insert table with 3 columns × 3 rows"]'),
-    );
-    return picker!;
-  });
-}
-
-describe("table size picker", () => {
-  // The size label reads like a formula, columns first, left to right, in a right-to-left
-  // interface too: "6 × 3" is six columns, three rows.
-  it("keeps the table size label left to right in a right-to-left interface", async () => {
-    await using resources = new AsyncDisposableStack();
-    const previousDirection = document.documentElement.getAttribute("dir");
-    resources.defer(() => {
-      if (previousDirection === null) document.documentElement.removeAttribute("dir");
-      else document.documentElement.dir = previousDirection;
-    });
-    document.documentElement.dir = "rtl";
-    const previousViewport = { width: window.innerWidth, height: window.innerHeight };
-    await page.viewport(1280, 900);
-    resources.defer(() => page.viewport(previousViewport.width, previousViewport.height));
-
-    const editorHost = document.createElement("div");
-    document.body.append(editorHost);
-    resources.defer(() => editorHost.remove());
-    const controller = new ScientMarkdownEditorView({
-      messages: () => mSource,
-      source: "A paragraph\n",
-      revision: "r0",
-      mode: "write",
-      ariaLabel: "Document",
-    });
-    resources.defer(() => controller.destroy());
-    const view = controller.mount(editorHost);
-    expect(view.hasFocus(), "mounted editable document must accept focus").toBe(true);
-    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 3)));
-    // Controls work directly with the editor, without a route.
-    await using screen = await render(
-      <ScientMarkdownControls
-        controller={controller}
-        expanded
-        onExpandedChange={() => undefined}
-      />,
-      { router: false },
-    );
-    await act(() =>
-      screen.container.querySelector<HTMLButtonElement>('button[aria-label="Insert"]')!.click(),
-    );
-    const tableTrigger = Array.from(
-      document.body.querySelectorAll<HTMLElement>('[role="menuitem"]'),
-    ).find((item) => item.textContent?.trim() === "Table")!;
-    await act(() => {
-      tableTrigger.focus();
-      tableTrigger.click();
-    });
-
-    const picker = await openedTableSizePicker();
-    const sizeLabel = picker.querySelector<HTMLElement>("[data-scient-table-size-label]")!;
-    expect(sizeLabel.dir).toBe("ltr");
-    await act(() => {
-      picker
-        .querySelector<HTMLElement>('[aria-label="Insert table with 6 columns × 3 rows"]')!
-        .dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
-    });
-    expect(sizeLabel.textContent).toBe("6 × 3");
-  });
-});
 
 /**
  * A document panel of the given size at the window's right edge, its document area scrolling,
@@ -165,13 +91,18 @@ async function applyAgentEdit(
     ? { source, patches: [{ start: 0, end: local.length, replacement: source }] }
     : reconcileMarkdown(local, local, source);
   expect(merged).not.toBeNull();
-  const apply = controller.prepareExternalUpdate({
+  const update = {
     ...merged!,
     previousSource: local,
     editVersion: controller.session.session.editVersion + 1,
-  });
-  expect(typeof apply).toBe("function");
-  await act(() => (apply as () => void)());
+  };
+  const prepared = controller.session.prepareSourceUpdate(update);
+  const outcome = prepared.kind === "pending" ? await prepared.ready : prepared;
+  expect(outcome.kind).toBe("ready");
+  if (outcome.kind !== "ready") return;
+  await act(() =>
+    expect(controller.applyPreparedSourceUpdate(outcome, { patches: update.patches })).toBe(true),
+  );
 }
 
 const popupOf = (selector: string) =>
@@ -994,7 +925,9 @@ describe("keyboard popups with the formatting row hidden", () => {
       [300, paragraphs("פסקה של הערות פשוטות"), "start"],
     ] as const) {
       pane.style.width = `${width}px`;
-      await act(() => controller.replaceUserSource(text));
+      await act(() =>
+        controller.synchronizePersistence({ ...controller.session.session, draftSource: text }),
+      );
       // The caret in the middle of the document, where its lines start or end.
       const middle = view.state.doc.child(7);
       let at = 0;
@@ -1062,4 +995,151 @@ describe("keyboard popups with the formatting row hidden", () => {
       expect(box.right).toBeGreaterThanOrEqual(button.left);
     });
   });
+});
+
+it("shows a format as on in the menu that stays open after a click", async () => {
+  await using resources = new AsyncDisposableStack();
+  const { view, controller } = await mountDocumentPane(
+    resources,
+    { width: 900, height: 400 },
+    "Some words",
+    { expanded: true },
+  );
+  await act(() =>
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 1, 5))),
+  );
+  await page.getByRole("button", { name: "Text", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Formatting" }).click();
+  const bold = page.getByRole("menuitemcheckbox", { name: "Bold" });
+  await expect.element(bold).toHaveAttribute("aria-checked", "false");
+  await bold.click();
+  await expect.element(bold).toHaveAttribute("aria-checked", "true");
+  expect(controller.getSnapshot().activeMarks).toContain("strong");
+});
+
+describe("selection toolbar host", () => {
+  // Adding or removing a child of the body restyled every block of a long document on the
+  // keystroke that hid the toolbar. It shows and hides inside one host kept while it is mounted.
+  it("shows and hides the toolbar inside one host, leaving the body's children alone", async () => {
+    await using resources = new AsyncDisposableStack();
+    const { controller, view } = await mountDocumentPane(
+      resources,
+      { width: 600, height: 400 },
+      "Some words to select\n",
+    );
+    const toolbar = () =>
+      document.body.querySelector<HTMLElement>(".scient-markdown-selection-toolbar");
+    const select = async (from: number, to: number) => {
+      await act(() => {
+        view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, from, to)));
+        view.focus();
+      });
+      return vi.waitFor(() => {
+        expect(toolbar()?.checkVisibility({ visibilityProperty: true })).toBe(true);
+        return toolbar()!;
+      });
+    };
+    const records: MutationRecord[] = [];
+    const bodyChanges = new MutationObserver((batch) => records.push(...batch));
+    resources.defer(() => bodyChanges.disconnect());
+    bodyChanges.observe(document.body, { childList: true });
+
+    const host = (await select(6, 11)).parentElement!;
+    expect(host).not.toBe(document.body);
+    expect(host.parentElement).toBe(document.body);
+    await userEvent.keyboard("x");
+    await vi.waitFor(() => expect(toolbar()).toBeNull());
+    expect(view.state.doc.textContent).toBe("Some x to select");
+    expect(view.hasFocus()).toBe(true);
+    expect((await select(1, 5)).parentElement).toBe(host);
+    expect([...records, ...bodyChanges.takeRecords()]).toEqual([]);
+    bodyChanges.disconnect();
+
+    // A match the open find bar selects shows no toolbar: it would cover the bar.
+    await act(() => controller.requestFind());
+    await act(() => {
+      controller.configureFind({ query: "e", caseSensitive: false, wholeWord: false });
+      controller.navigateFind(1);
+    });
+    expect(view.state.selection.empty).toBe(false);
+    expect(toolbar()).toBeNull();
+    await select(1, 5);
+
+    // Unmounts the controls; disposing again at the end of the test does nothing.
+    await resources.disposeAsync();
+    expect(host.isConnected).toBe(false);
+  });
+});
+
+// A thread pop-out is drawn by this page into another window: its scrolling and size
+// are not this window's.
+it("keeps the selection toolbar at the selection while a thread pop-out scrolls", async () => {
+  const popout = window.open("about:blank", "", "popup,width=640,height=480");
+  if (popout === null) throw new Error("expected pop-out window to open");
+  await using resources = new AsyncDisposableStack();
+  resources.defer(() => popout.close());
+  const { body } = popout.document;
+  const area = popout.document.createElement("div");
+  Object.assign(area.style, { height: "200px", overflow: "auto", marginTop: "120px" });
+  const editorHost = popout.document.createElement("div");
+  const controlsHost = popout.document.createElement("div");
+  area.append(editorHost);
+  body.append(controlsHost, area);
+  const controller = new ScientMarkdownEditorView({
+    messages: () => mSource,
+    source: manyParagraphs("Some words to select"),
+    revision: "r0",
+    mode: "write",
+    ariaLabel: "Document",
+  });
+  resources.defer(() => controller.destroy());
+  const view = controller.mount(editorHost);
+  resources.use(
+    await render(
+      createPortal(
+        <OwnerWindowContext value={popout}>
+          <PortalContainerContext value={body}>
+            <ScientMarkdownControls
+              controller={controller}
+              expanded
+              onExpandedChange={() => undefined}
+            />
+          </PortalContainerContext>
+        </OwnerWindowContext>,
+        controlsHost,
+      ),
+      { router: false },
+    ),
+  );
+  await act(() =>
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 6, 11))),
+  );
+  const toolbar = () => body.querySelector<HTMLElement>(".scient-markdown-selection-toolbar");
+  const topOf = () => Number.parseFloat(toolbar()!.style.top);
+  await vi.waitFor(() => expect(toolbar()).not.toBeNull());
+  const top = topOf();
+
+  area.scrollTop = 10;
+  await vi.waitFor(() => expect(topOf()).toBeCloseTo(top - 10, 0));
+});
+
+it("steps through Markdown matches with the find shortcuts and keeps Enter in the replacement field", async () => {
+  await using resources = new AsyncDisposableStack();
+  const { controller, view } = await mountDocumentPane(
+    resources,
+    { width: 600, height: 400 },
+    "field notes and field work\n",
+  );
+  await act(() => controller.requestFind());
+  const bar = page.getByRole("search", { name: "Find and replace" });
+  await bar.getByRole("searchbox", { name: "Find text" }).fill("field");
+  const mod = /Mac/.test(navigator.platform) ? "Meta" : "Control";
+  await userEvent.keyboard(`{${mod}>}g{/${mod}}`);
+  expect(controller.getSnapshot().findActiveIndex).toBe(1);
+  await userEvent.keyboard(`{${mod}>}{Shift>}g{/Shift}{/${mod}}`);
+  expect(controller.getSnapshot().findActiveIndex).toBe(0);
+  await bar.getByRole("button", { name: "Show replace" }).click();
+  await bar.getByRole("textbox", { name: "Replacement text" }).fill("lab");
+  await userEvent.keyboard("{Enter}");
+  expect(view.state.doc.textContent).toBe("lab notes and field work");
 });

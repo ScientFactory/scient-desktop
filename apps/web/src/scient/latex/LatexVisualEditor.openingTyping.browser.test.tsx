@@ -19,6 +19,8 @@ import {
 } from "./latexVisualTestOwner";
 import { rememberLatexReadingPosition } from "./latexReadingPosition";
 import { waitForLatexVisualTestReadiness } from "./latexVisualTestReadiness";
+import type { MarkdownPersistenceLease } from "../markdownEditor/persistence/markdownPersistenceRegistry";
+import { SourceSessionHistory } from "./sourceSessionHistory";
 import { clearVisualDraft } from "./visualDrafts";
 import { clearTypingDraft } from "./visualTyping";
 
@@ -51,14 +53,50 @@ const REOPENED = "opening-typing-reopened";
 /** A state wait bounded by the test's own budget: a slow machine takes longer, never wrongly. */
 const within = (context: TestContext) => ({ timeout: context.task.timeout });
 
+/** The Source pane beside Visual: its accepted edits and the history both share. */
+function sourcePane(source: string) {
+  const file = { documentId: "paper", path: "paper.tex" };
+  let state = { draftSource: source, editVersion: 1 };
+  const lease = {
+    documentId: file.documentId,
+    target: { relativePath: file.path },
+    getSnapshot: () => state,
+    getPendingInput: () => null,
+  } as unknown as MarkdownPersistenceLease;
+  const history = new SourceSessionHistory(lease);
+  const write = (text: string) => {
+    state = { draftSource: text, editVersion: state.editVersion + 1 };
+  };
+  return {
+    history,
+    write,
+    owner() {
+      const now = { ...file, editVersion: state.editVersion };
+      return { ...now, files: [{ ...now, contents: state.draftSource }] };
+    },
+    type(text: string) {
+      const previous = state;
+      write(text);
+      history.accepted(lease, previous as ReturnType<typeof lease.getSnapshot>, text);
+    },
+  };
+}
+
 /** Mounts Visual on `source` and returns once its first blocks show. */
-async function mountVisual(source: string, context: TestContext, key = KEY, hold = true) {
+async function mountVisual(
+  source: string,
+  context: TestContext,
+  key = KEY,
+  hold = true,
+  pane?: ReturnType<typeof sourcePane>,
+) {
   opening.hold = hold;
   await page.viewport(1000, 800);
-  const shown = { source };
+  const shown = { source, show: (_source: string) => {} };
   function Harness() {
     const [value, setValue] = useState(source);
     const owner = useLatexVisualTestOwner(value);
+    shown.show = setValue;
     return (
       <LatexVisualEditor
         draftKey={key}
@@ -68,9 +106,19 @@ async function mountVisual(source: string, context: TestContext, key = KEY, hold
         disabled={false}
         onEditingChange={() => {}}
         onOpenSource={() => {}}
+        {...(pane && {
+          sourceOwner: pane.owner(),
+          sourceSession: pane.history,
+          liveHistory: pane.history.registerHistory,
+          readLiveProject: () => ({ editorSnapshot: owner.snapshot }) as never,
+        })}
         onEdit={(request) => {
-          const outcome = owner.edit(request);
+          // An edit from the shared history names the file it changes.
+          const patches = request.edit.physical?.[0]?.patches ?? request.edit.patches;
+          const { source } = request.edit;
+          const outcome = owner.edit({ ...request, edit: { source, patches } });
           if (outcome.accepted) {
+            pane?.write(outcome.snapshot.source);
             shown.source = outcome.snapshot.source;
             setValue(outcome.snapshot.source);
           }
@@ -140,17 +188,19 @@ function loadingAtInput(view: EditorView) {
 }
 
 /** A long document, still loading. */
-async function mountLoading(context: TestContext) {
-  const mounted = await mountVisual(LINES, context);
+async function mountLoading(context: TestContext, pane?: ReturnType<typeof sourcePane>) {
+  const mounted = await mountVisual(LINES, context, KEY, true, pane);
   expect(mounted.editor.view.dom.hasAttribute("data-latex-loading")).toBe(true);
   return mounted;
 }
 
 /**
  * Reopens a long document where it was read, 60 % down, and scrolls to the top
- * of the loaded slice while the blocks above it are still missing.
+ * of the loaded slice while the blocks above it are still missing. `drawn` waits
+ * for the browser to draw the pointed line and those above it, as a person does:
+ * until then their heights are estimates, and the line moves from under the point.
  */
-async function reopenMidway(context: TestContext) {
+async function reopenMidway(context: TestContext, { drawn = false } = {}) {
   {
     // Loaded, not laid out: the remembered block is what matters, not its formulas' previews.
     await using first = await mountVisual(LINES, context, REOPENED, false);
@@ -172,6 +222,18 @@ async function reopenMidway(context: TestContext) {
   // The reader scrolls up, which ends the reopened position's restore.
   view.dom.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: -800 }));
   view.dom.closest<HTMLElement>(".scient-latex-visual-scroll")!.scrollTop = 0;
+  if (drawn)
+    await expect
+      .poll(
+        () =>
+          [...view.dom.querySelectorAll(":scope > p")]
+            .slice(0, 4)
+            .every((line) =>
+              line.firstElementChild!.checkVisibility({ contentVisibilityAuto: true }),
+            ),
+        within(context),
+      )
+      .toBe(true);
   // The first word after the line's name, where the person points.
   const range = document.createRange();
   range.setStart(first.firstChild!, "Line0000 ".length);
@@ -301,6 +363,27 @@ describe("typing while a long document loads", () => {
     expect(mounted.editor.state.doc.childCount).toBe(LINE_COUNT + 1);
   });
 
+  it("undoes and redoes a character typed in Source", async (context) => {
+    using _fonts = { [Symbol.dispose]: stubLatexReadingFonts() };
+    const pane = sourcePane(LINES);
+    await using mounted = await mountLoading(context, pane);
+    const typed = LINES.replace("Line0000 alpha", "Line0000 qalpha");
+    await act(() => {
+      pane.type(typed);
+      mounted.shown.show(typed);
+    });
+    const { editor, shown } = mounted;
+    expect(editor.state.doc.childCount).toBe(LINE_COUNT + 1);
+    expect(editor.state.doc.textContent).toContain("Line0000 qalpha");
+
+    await act(() => expect(pane.history.replay(false)).toBe(true));
+    expect(shown.source).toBe(LINES);
+    expect(editor.state.doc.textContent).toContain("Line0000 alpha");
+    await act(() => expect(pane.history.replay(true)).toBe(true));
+    expect(shown.source).toBe(typed);
+    expect(editor.state.doc.childCount).toBe(LINE_COUNT + 1);
+  });
+
   /** Drops `XYZ` at the pointed word of a reopened, still loading document. */
   async function dropMidway(mounted: Awaited<ReturnType<typeof reopenMidway>>) {
     using input = loadingAtInput(mounted.editor.view);
@@ -322,22 +405,33 @@ describe("typing while a long document loads", () => {
     expect(mounted.shown.source.match(/XYZ/g)).toHaveLength(1);
   }
 
-  it("drops text where the pointer is, though blocks load above it", async (context) => {
-    using _fonts = { [Symbol.dispose]: stubLatexReadingFonts() };
-    await using mounted = await reopenMidway(context);
-    await dropMidway(mounted);
-  });
-
-  it("keeps the pointed line in place through the layout after a drop", async (context) => {
+  it("drops text at the pointed line and keeps it in place, though blocks load above it", async (context) => {
     using _fonts = { [Symbol.dispose]: stubLatexReadingFonts() };
     await using mounted = await reopenMidway(context);
     await dropMidway(mounted);
     expect(Math.abs((await settledTop(mounted, context)) - mounted.top)).toBeLessThan(2);
   });
 
+  it("places the caret where a click points in a line the browser has not drawn yet", async (context) => {
+    using _fonts = { [Symbol.dispose]: stubLatexReadingFonts() };
+    await using mounted = await reopenMidway(context, { drawn: true });
+    // The browser skips blocks it has yet to draw. Hold these in that state.
+    const undrawn = document.createElement("style");
+    undrawn.textContent =
+      ".scient-latex-visual-document > p:not([data-latex-measure]) { content-visibility: hidden; }";
+    document.head.append(undrawn);
+    using _undrawn = { [Symbol.dispose]: () => undrawn.remove() };
+    const line = document.elementFromPoint(mounted.point.x, mounted.point.y)!;
+    expect(line.textContent).toMatch(new RegExp(`^${mounted.line}`));
+    await batch(click(mounted.point.x, mounted.point.y));
+    const caret = document.getSelection()!;
+    expect(line.contains(caret.anchorNode)).toBe(true);
+    expect(caret.anchorOffset).toBe("Line0000 ".length);
+  });
+
   it("types where a click placed the caret, though blocks load above it", async (context) => {
     using _fonts = { [Symbol.dispose]: stubLatexReadingFonts() };
-    await using mounted = await reopenMidway(context);
+    await using mounted = await reopenMidway(context, { drawn: true });
     using input = loadingAtInput(mounted.editor.view);
     await batch([...click(mounted.point.x, mounted.point.y), ...typing("XYZ")]);
 

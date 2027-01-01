@@ -1,4 +1,4 @@
-// @effect-diagnostics globalDate:off nodeBuiltinImport:off -- Cookie expiries follow the wall clock Chromium uses; digests use node:crypto.
+// oxlint-disable effecttsgo/global-date, effecttsgo/node-builtin-import -- Cookie expiries follow the wall clock Chromium uses; digests use node:crypto.
 import {
   AccountsError,
   type AccountSessionsApplied,
@@ -9,16 +9,14 @@ import {
   type AccountSessionsReceiveResult,
   type AccountSessionsWithdrawInput,
   type AccountsQualifyCase,
-  AuthSessionId,
-  type BrowserProfileId,
   type BrowserProfileRecord,
-  type EnvironmentId,
   type ProfileReceived,
   type ReceivedUnit,
   type SessionCookie,
   type SessionReceiveOutcome,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import { AuthSessionId, type EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { BrowserProfileId } from "@t3tools/contracts/browserProfile";
 import {
   SENDER_KEEP_DAYS,
   applyUnit,

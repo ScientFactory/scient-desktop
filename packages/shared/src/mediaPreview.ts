@@ -59,11 +59,14 @@ const IMAGE_MIME_TYPE_BY_EXTENSION = new Map([
 const AUDIO_MIME_TYPE_BY_EXTENSION = new Map([
   [".mp3", "audio/mpeg"],
   [".wav", "audio/wav"],
+  [".wave", "audio/wav"],
   [".ogg", "audio/ogg"],
   [".oga", "audio/ogg"],
   [".flac", "audio/flac"],
   [".aac", "audio/aac"],
   [".m4a", "audio/mp4"],
+  [".m4b", "audio/mp4"],
+  [".m4r", "audio/mp4"],
   [".opus", "audio/ogg"],
   [".aiff", "audio/aiff"],
   [".webm-audio", "audio/webm"],
@@ -135,16 +138,6 @@ export function viewedImagePreviewPath(path: unknown): string | undefined {
     ? trimmed
     : undefined;
 }
-
-// SCIENT-FORK:START — moved from client-runtime: the server resolves the same path to copy it.
-/**
- * A tool reports the literal path it read, not a markdown destination. Escape what markdown
- * resolution would decode or split off, so a name like Grok's `sessions/%2FUsers...` survives.
- */
-export function viewedImageMarkdownSource(path: string): string {
-  return /^file:/i.test(path) ? path : path.replace(/[%#?]/g, encodeURIComponent);
-}
-// SCIENT-FORK:END
 
 export function isWorkspaceAudioPreviewPath(path: string): boolean {
   const extensionIndex = path.lastIndexOf(".");

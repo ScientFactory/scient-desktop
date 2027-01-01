@@ -4,14 +4,12 @@ import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import {
   AccountId,
-  EnvironmentId,
-  ProjectId,
-  ThreadId,
   defaultAccountControls,
   defaultBrowserProfileRecord,
   type AccountSummary,
   type AccountsSnapshot,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { DEFAULT_CLIENT_SETTINGS, type ClientSettings } from "@t3tools/contracts/settings";
 import { render } from "../../../test/render";
 import {
@@ -35,6 +33,8 @@ const state = vi.hoisted(() => ({
   protocol: 1 as number | undefined,
   primary: "synthetic" as string | null,
   rows: [] as AccountSummary[],
+  requests: {} as Partial<AccountsSnapshot>,
+  phase: "connected",
   results: {} as Record<string, unknown>,
   environments: [] as unknown[],
   copy: vi.fn(),
@@ -60,7 +60,7 @@ vi.mock("~/hooks/useSettings", async (original) => ({
 vi.mock("~/state/environments", async (original) => ({
   ...(await original<typeof import("~/state/environments")>()),
   usePrimaryEnvironmentId: () => state.primary,
-  useEnvironment: () => ({ label: "Lab server" }),
+  useEnvironment: () => ({ label: "Lab server", connection: { phase: state.phase } }),
   useEnvironments: () => ({ environments: state.environments, isReady: true }),
 }));
 
@@ -105,6 +105,7 @@ vi.mock("./useAccounts", () => ({
       profiles: [],
       agentAccess: true,
       approvals: [],
+      ...state.requests,
       customModelKeys: [],
       recentActivity: [],
       stores: {
@@ -895,54 +896,6 @@ it("reports partial removal, retries the failed copy and undoes only the removed
   delete state.results["accounts:remove"];
 });
 
-it("opens a saved login in place with its password, status, Edit and Remove", async () => {
-  using _fixture = fixture();
-  state.calls = [];
-  state.protocol = 2;
-  state.results["accounts:reveal"] = { value: "synthetic-saved-pass" };
-  const onEdit = vi.fn();
-  const logins = [
-    savedLogin("acc_savedyaacov", "cc\\yaacovc", {
-      secrets: { password: { source: { type: "scient" }, verifiedAt: "2026-11-24T00:00:00.000Z" } },
-    }),
-    savedLogin("acc_savedother1", "other@example.org", {
-      name: "example.org",
-      details: { kind: "website", sites: ["example.org"], username: "other@example.org" },
-    }),
-  ];
-  await using _screen = await render(
-    <SavedPasswordsDialog
-      accounts={logins}
-      environmentId={EnvironmentId.make("synthetic")}
-      canWrite
-      agentAccess
-      grouped
-      onEdit={onEdit}
-      onActivity={() => undefined}
-      onClose={() => undefined}
-    />,
-  );
-  // A click opens it in place: no editor, no dialog.
-  await page.getByRole("button", { name: "Details for tss2.ada.huji.ac.il" }).click();
-  expect(onEdit).not.toHaveBeenCalled();
-  await expect.element(page.getByText(/^Worked /)).toBeVisible();
-  await page.getByRole("button", { name: "Show password" }).click();
-  await expect.element(page.getByText("synthetic-saved-pass")).toBeVisible();
-  expect(state.calls).toContainEqual([
-    "record",
-    { accountId: "acc_savedyaacov", field: "password" },
-  ]);
-  await page.getByRole("button", { name: "Edit", exact: true }).click();
-  expect(onEdit).toHaveBeenCalledWith(logins[0]);
-  await page.getByRole("button", { name: "Remove", exact: true }).click();
-  await vi.waitFor(() =>
-    expect(state.calls).toContainEqual([
-      "record",
-      expect.objectContaining({ accountId: "acc_savedyaacov" }),
-    ]),
-  );
-});
-
 it("opens the logins the key offered on the page, by its origin and the key's site rule", async () => {
   using _fixture = fixture();
   state.protocol = 2;
@@ -1110,51 +1063,6 @@ it("lets the owner revoke after a failed copy, ignoring a late status reply", as
   await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
   await expect.element(screen.getByRole("button", { name: "Review" })).not.toBeInTheDocument();
   expect(state.settings.browserProfiles).toEqual([]);
-});
-
-it("offers university setup directly before a university is connected", async () => {
-  using _fixture = fixture();
-  state.results["accounts:plainKeys"] = [];
-  try {
-    await using _screen = await render(<AccountsPage />);
-    await expect.element(page.getByRole("button", { name: "Connect university" })).toBeVisible();
-    await expect
-      .element(page.getByRole("searchbox", { name: "Search saved accounts, keys and secrets" }))
-      .toBeVisible();
-  } finally {
-    delete state.results["accounts:plainKeys"];
-  }
-});
-
-it("keeps the button and search field still while checking accounts", async () => {
-  using _fixture = fixture();
-  const check = Promise.withResolvers<{ checked: number }>();
-  state.results["accounts:plainKeys"] = [];
-  state.results["accounts:check"] = check.promise;
-  try {
-    await using _screen = await render(<AccountsPage />);
-    const idle = page.getByRole("button", { name: "Check my accounts", exact: true });
-    const busy = page.getByRole("button", { name: "Checking…", exact: true });
-    const search = page.getByRole("searchbox", { name: "Search saved accounts, keys and secrets" });
-    await expect.element(idle).toBeVisible();
-    const bounds = (element: Element) => {
-      const { x, y, width, height } = element.getBoundingClientRect();
-      return { x, y, width, height };
-    };
-    const buttonBox = bounds(idle.element());
-    const searchBox = bounds(search.element());
-    await idle.click();
-    await expect.element(busy).toBeDisabled();
-    expect(bounds(busy.element())).toEqual(buttonBox);
-    expect(bounds(search.element())).toEqual(searchBox);
-    check.resolve({ checked: 1 });
-    await expect.element(idle).toBeEnabled();
-    expect(bounds(idle.element())).toEqual(buttonBox);
-  } finally {
-    check.resolve({ checked: 1 });
-    delete state.results["accounts:plainKeys"];
-    delete state.results["accounts:check"];
-  }
 });
 
 it("still says it is checking after the person leaves the page and returns", async () => {
@@ -1343,9 +1251,26 @@ it("opens automatic sign-in and verification codes directly from Accounts", asyn
     await expect.element(status).toBeVisible();
     await expect.element(ready, { timeout: 5500 }).not.toBeInTheDocument();
     await expect.element(page.getByText(/reader@mail.huji.ac.il/)).toBeVisible();
+    const requests = () =>
+      state.calls.filter((call) => Array.isArray(call) && call[1]?.field === "verification");
+    expect(requests()).toHaveLength(0);
+    state.results["accounts:reveal"] = { value: "123456", remainingMs: 30000 };
     await page.getByRole("button", { name: "Show verification codes" }).click();
-    await expect.element(page.getByText("••• •••")).toBeVisible();
+    await expect.element(page.getByText("123456")).toBeVisible();
+    await page.getByRole("dialog").getByRole("button", { name: "Copy", exact: true }).click();
+    expect(state.clipboard).toHaveBeenCalledWith("123456");
+    expect(requests()).toEqual([
+      [
+        "record",
+        {
+          accountId: "acc_synthetic02",
+          field: "verification",
+          verificationViewId: expect.any(String),
+        },
+      ],
+    ]);
   } finally {
+    delete state.results["accounts:reveal"];
     delete state.results["accounts:plainKeys"];
     delete state.results["accounts:signInAsPerson"];
     state.rows = [];
@@ -1354,20 +1279,111 @@ it("opens automatic sign-in and verification codes directly from Accounts", asyn
   }
 });
 
-it("reports access for each Mac source without prompting again after a grant", async () => {
+it("keeps a library repair with its computer and removes stale controls while disconnected", async () => {
   using _fixture = fixture();
-  const dialog = (messages: boolean) => (
-    <SignInCodesDialog
-      sources={{ messages: true }}
-      host={{ computer: "Lab Mac", readable: true, mail: true, messages }}
-      environmentId={EnvironmentId.make("synthetic")}
-      canWrite
-      onClose={() => undefined}
-    />
-  );
-  await using screen = await render(dialog(false));
-  await expect.element(page.getByText("Mail is available. Messages is unavailable.")).toBeVisible();
-  await screen.rerender(dialog(true));
-  await expect.element(page.getByText("Messages and Mail are available.")).toBeVisible();
-  await expect.element(page.getByText(/Needs Full Disk Access/)).not.toBeInTheDocument();
+  const rows = state.rows;
+  const primary = state.primary;
+  const protocol = state.protocol;
+  state.primary = "synthetic";
+  state.protocol = 11;
+  state.settings = { browserProfiles: [{ id: "work", name: "Work", kind: "persistent" }] };
+  state.results["accounts:plainKeys"] = [];
+  state.results["accounts:signInAsPerson"] = { finished: true };
+  state.rows = [
+    account,
+    {
+      ...account,
+      accountId: AccountId.make("acc_google001"),
+      secrets: {},
+      details: {
+        kind: "website",
+        sites: ["google.com"],
+        username: "signed-out@example.org",
+        profileId: "work",
+        origin: "browser-session",
+      },
+    },
+  ];
+  state.requests = {
+    supportsSignInDialog: true,
+    paperQueues: [
+      {
+        root: "synthetic",
+        waiting: 0,
+        saved: 0,
+        failed: 0,
+        paused: [],
+        requests: [{ kind: "sign-in", site: "University", accountId: account.accountId, count: 2 }],
+      },
+    ],
+  };
+  state.calls = [];
+  try {
+    await using screen = await render(<AccountsPage />);
+    const waiting = page.getByText("2 papers waiting");
+    await expect.element(waiting).toBeVisible();
+    const section = screen.container.querySelector("#accounts-needs-you")!;
+    expect(section.textContent).toContain("Lab server");
+    await page.getByRole("button", { name: "Review (1)" }).click();
+    await expect.element(page.getByText("Google · Work")).toBeVisible();
+    await page.getByRole("button", { name: "Show profile" }).click();
+    expect(document.activeElement?.id).toBe("accounts-profile-synthetic:work");
+    await page.getByRole("button", { name: "Sign in", exact: true }).first().click();
+    await expect
+      .poll(() => state.calls)
+      .toContainEqual([
+        "record",
+        expect.objectContaining({
+          accountId: account.accountId,
+          threadId: "scient-account-connection",
+        }),
+      ]);
+    state.phase = "disconnected";
+    await screen.rerender(<AccountsPage />);
+    await expect.element(page.getByText("Waiting for this computer to reconnect")).toBeVisible();
+    await expect.element(waiting).not.toBeInTheDocument();
+    state.phase = "connected";
+    state.requests = {};
+    state.rows = [];
+    await screen.rerender(<AccountsPage />);
+    await expect.element(page.getByText("Needs you", { exact: true })).not.toBeInTheDocument();
+  } finally {
+    state.phase = "connected";
+    state.rows = rows;
+    state.primary = primary;
+    state.protocol = protocol;
+    state.requests = {};
+    delete state.results["accounts:plainKeys"];
+    delete state.results["accounts:signInAsPerson"];
+  }
 });
+
+it.each(["missing", "unknown", "denied"] as const)(
+  "limits Mac access guidance when Messages is %s and Mail works",
+  async (messages) => {
+    using _fixture = fixture();
+    state.primary = "synthetic";
+    Object.defineProperty(window, "desktopBridge", {
+      configurable: true,
+      value: { openSystemSettings: vi.fn() },
+    });
+    await using _screen = await render(
+      <SignInCodesDialog
+        sources={{ messages: true }}
+        host={{ computer: "Lab Mac", readable: true, availability: { messages, mail: "ready" } }}
+        environmentId={EnvironmentId.make("synthetic")}
+        canWrite
+        onClose={() => undefined}
+      />,
+    );
+    const status = { missing: "Not set up", unknown: "Couldn't check", denied: "Access denied" }[
+      messages
+    ];
+    await expect
+      .element(page.getByText("Messages · " + status + " / Mail · Available"))
+      .toBeVisible();
+    expect(page.getByRole("button", { name: "Open Full Disk Access" }).elements()).toHaveLength(
+      messages === "denied" ? 1 : 0,
+    );
+  },
+);

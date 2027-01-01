@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - A bounded walk of the project folder on disk.
+// oxlint-disable effecttsgo/node-builtin-import -- A bounded walk of the project folder on disk.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import { isWorkspaceVideoPreviewPath } from "@t3tools/shared/filePreview";

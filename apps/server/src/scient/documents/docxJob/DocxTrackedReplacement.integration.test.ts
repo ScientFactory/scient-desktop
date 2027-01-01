@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Qualification hashes inputs and writes review evidence.
+// oxlint-disable effecttsgo/node-builtin-import -- Qualification hashes inputs and writes review evidence.
 /**
  * Real-engine qualification. Runs only with SCIENT_DOCUMENT_LAB_SOFFICE naming the pinned
  * LibreOffice; never downloads. SCIENT_DOCUMENT_LAB_EVIDENCE_OUT keeps the PDFs, the edited
@@ -17,22 +17,37 @@ import * as Exit from "effect/Exit";
 
 import {
   DATED_ID,
-  HEBREW_WORD,
   REVIEW,
   SIGNED_RANGE,
   fixtureBytes,
   hiddenIdFixture,
+  HEBREW_WORD,
   rightAlignedFixture,
 } from "./docxJob.testkit.ts";
 import { runDocxTrackedReplacement, type DocxJobResult } from "./DocxTrackedReplacementJob.ts";
 import { OfficeRenderer, makeOfficeRenderer, probeOfficeVersion } from "./OfficeRenderer.ts";
-import { OFFICE_TOOLCHAIN, isPinnedOfficeVersion } from "./officeToolchainManifest.ts";
+import {
+  OFFICE_TOOLCHAIN,
+  isPinnedOfficeVersion,
+  officePlatformArch,
+  pinnedOfficeVersion,
+} from "./officeToolchainManifest.ts";
 import { readPdfLayout, type PdfLayout } from "./pdfLayout.ts";
+
+function lineRightEdge(layout: PdfLayout, page: number, text: string): number {
+  const items = layout.pages[page - 1]!;
+  const anchor = items.find((item) => item.str.includes(text));
+  if (anchor === undefined) throw new Error(`Could not locate "${text}" on page ${page}.`);
+  return Math.max(
+    ...items.filter((item) => Math.abs(item.y - anchor.y) < 1).map((item) => item.x + item.width),
+  );
+}
 
 const soffice = process.env.SCIENT_DOCUMENT_LAB_SOFFICE?.trim() || null;
 const evidenceDirectory = process.env.SCIENT_DOCUMENT_LAB_EVIDENCE_OUT?.trim() || null;
 const stagingRoot = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "scient-docx-job-"));
 const platform = HostProcess.Platform.defaultValue();
+const platformArch = officePlatformArch(platform, HostProcess.Architecture.defaultValue());
 const hostEnvironment = HostProcess.Environment.defaultValue();
 const sha256 = (bytes: Uint8Array) => NodeCrypto.createHash("sha256").update(bytes).digest("hex");
 
@@ -60,18 +75,9 @@ const pagesWith = (layout: PdfLayout, text: string) =>
     items.some((item) => item.str.includes(text)) ? [index + 1] : [],
   );
 
-function lineRightEdge(layout: PdfLayout, page: number, text: string): number {
-  const items = layout.pages[page - 1]!;
-  const anchor = items.find((item) => item.str.includes(text));
-  if (anchor === undefined) throw new Error(`Could not locate "${text}" on page ${page}.`);
-  return Math.max(
-    ...items.filter((item) => Math.abs(item.y - anchor.y) < 1).map((item) => item.x + item.width),
-  );
-}
-
 const evidence: Record<string, unknown> = {
   platform: `${platform}-${HostProcess.Architecture.defaultValue()}`,
-  pinned: `${OFFICE_TOOLCHAIN.engine} ${OFFICE_TOOLCHAIN.version} ${OFFICE_TOOLCHAIN.buildId}`,
+  pinned: platformArch === undefined ? null : pinnedOfficeVersion(platformArch),
   scenarios: {},
 };
 const record = (name: string, result: DocxJobResult, extra: Record<string, unknown>) => {
@@ -113,7 +119,7 @@ describe.skipIf(soffice === null)("tracked replacement with the pinned LibreOffi
         hostEnvironment,
       }).pipe(Effect.provide(NodeServices.layer));
       evidence.engine = printed.trim();
-      expect(isPinnedOfficeVersion(printed)).toBe(true);
+      expect(platformArch !== undefined && isPinnedOfficeVersion(printed, platformArch)).toBe(true);
     }),
   );
 

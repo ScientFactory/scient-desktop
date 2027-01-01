@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Exercises a standalone packaged backend with synthetic state.
+// oxlint-disable effecttsgo/node-builtin-import -- Exercises a standalone packaged backend with synthetic state.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeHttp from "node:http";

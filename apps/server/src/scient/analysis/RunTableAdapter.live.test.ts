@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- gated test runs real tools on real files.
+// oxlint-disable effecttsgo/node-builtin-import -- gated test runs real tools on real files.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -6,7 +6,7 @@ import * as NodePath from "node:path";
 import * as NodeProcess from "node:process";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { COMPUTE_RUN_TABLE } from "@t3tools/contracts";
+import { COMPUTE_RUN_TABLE } from "@t3tools/contracts/scient/computeRunTable";
 import { ExecutionRunId } from "@scientfactory/execution";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";

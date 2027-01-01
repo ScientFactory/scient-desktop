@@ -3,14 +3,12 @@ import {
   AccountChange,
   AccountCodeSources,
   AccountNeedsYou,
+  AccountSet,
   AccountSite,
   AccountId,
-  CustomModelId,
-  CustomModelProtocol,
   AccountKeyLink,
   AccountKeyUse,
   BrowserProfileChoices,
-  BrowserProfileId,
   AccountsError,
   AccountSecretSummary,
   AccountSummary,
@@ -20,14 +18,19 @@ import {
   ReportingComputer,
   BrowserSourceProfile,
   AccountActivityEntry,
-  EnvironmentId,
-  IsoDateTime,
   OnePasswordStatus,
   UniversitySignOut,
-  TrimmedNonEmptyString,
   linksBrowserProfile,
-} from "@t3tools/contracts";
-import { Context, Effect, Layer, Option, Redacted, Schema } from "effect";
+} from "@t3tools/contracts/scient/accounts";
+import { CustomModelId, CustomModelProtocol } from "@t3tools/contracts/customModels";
+import { BrowserProfileId } from "@t3tools/contracts/browserProfile";
+import { EnvironmentId, IsoDateTime, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Redacted from "effect/Redacted";
+import * as Schema from "effect/Schema";
 import { ServerSecretStore } from "../../auth/ServerSecretStore.ts";
 import { AccountVault } from "./AccountVault.ts";
 
@@ -109,23 +112,36 @@ const SignOutSave = Schema.Struct({
   operationId: Schema.String,
   ref: Schema.String.check(Schema.isPattern(/^accounts-value-[a-f0-9-]{36}$/)),
 });
-/**
- * A scheduled task that runs only as one sign-in, in its profile, on this computer, kept until an
- * explicit unpin. `projectId`: the project that pinned it, whose tasks alone it binds. `waiting`:
- * when a run first waited; it runs once more on a newer sign-in. `waitingFor`: why (absent: a
- * sign-in). `replayedFor`: the sign-in (its `at`) a replay of this wait used, never used twice.
- */
-export const TaskPin = Schema.Struct({
-  scheduledTaskId: TrimmedNonEmptyString,
+/** A sign-in as a task was given it: who, in which profile, and where. */
+const PinnedSignIn = Schema.Struct({
   accountId: AccountId,
   profileId: BrowserProfileId,
-  environmentId: TrimmedNonEmptyString,
   username: Schema.String,
+  /** Where it signs in (`signInAddress`), and its sites; absent on a pin made before they were. */
+  address: Schema.optional(Schema.String),
+  sites: Schema.optional(Schema.Array(Schema.String)),
+});
+/** The account a scheduled task runs as, on this computer, kept until an explicit unpin. */
+export const TaskPin = Schema.Struct({
+  scheduledTaskId: TrimmedNonEmptyString,
+  ...PinnedSignIn.fields,
+  environmentId: TrimmedNonEmptyString,
+  /** The project its task is in; moved to another, the task stops until it is pinned again. */
   projectId: Schema.optional(TrimmedNonEmptyString),
   last: Schema.optional(Schema.Literals(["worked", "signed-out", "not-allowed", "unreachable"])),
+  /** When a run first waited; it runs once more on a newer sign-in. */
   waiting: Schema.optional(IsoDateTime),
+  /** Absent: a sign-in. */
   waitingFor: Schema.optional(Schema.Literals(["sign-in", "computer", "check", "identity"])),
+  /** The sign-in (its `at`) a replay of this wait used, never used twice. */
   replayedFor: Schema.optional(IsoDateTime),
+  /**
+   * When that sign-in doesn't work, a run may use another confirmed way into the account. Builds
+   * that don't know it keep the task to `accountId`.
+   */
+  anyWay: Schema.optional(Schema.Literal(true)),
+  /** The sign-in the last check that worked verified, when it isn't `accountId` (`pinInUse`). */
+  using: Schema.optional(PinnedSignIn),
 });
 export type TaskPin = typeof TaskPin.Type;
 
@@ -346,6 +362,8 @@ export const AccountsState = Schema.Struct({
   renewedAt: Schema.optional(Schema.Record(Schema.String, IsoDateTime)),
   /** Read one by one (`readTaskPins`): a pin that can't be read blocks its task, not the state. */
   taskPins: Schema.optional(Schema.Array(Schema.Unknown)),
+  /** What the person said about which ways in are one account (`scientAccountIdentity`). */
+  accountSets: Schema.optional(Schema.Array(AccountSet)),
   /** Rows renewal only looked at with nobody there and found signed out: first once someone is. */
   deferredRenewals: Schema.optional(Schema.Array(Schema.String)),
   /** Whether each row's last sign-in asked for a code no saved key answered (or a push). */
@@ -732,6 +750,7 @@ const READABLE_LISTS: ReadonlyArray<readonly [string, Schema.Top]> = [
   ["escrowJournal", EscrowJournalEntry],
   ["codeNotices", AccountCodeNotice],
   ["taskPins", Schema.Unknown],
+  ["accountSets", AccountSet],
   ["deferredRenewals", Schema.String],
 ];
 /** The lists read record by record: every list of the state must be one (`readableLists.test`). */

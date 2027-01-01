@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Private launcher files use the Accounts no-follow writer and exact-path cleanup.
+// oxlint-disable effecttsgo/node-builtin-import -- Private launcher files use the Accounts no-follow writer and exact-path cleanup.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeCrypto from "node:crypto";
@@ -6,11 +6,9 @@ import * as Effect from "effect/Effect";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
-import {
-  isReservedConnectorServerName,
-  type ProviderInstanceId,
-  type ProjectId,
-} from "@t3tools/contracts";
+import { isReservedConnectorServerName } from "@t3tools/contracts/scient/extensions";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { McpPluginKeyPolicy } from "@t3tools/provider-core/server/mcpSession";
 import { makeSessionFiles } from "../accounts/agent/sessionFiles.ts";
 import { readLocalPluginKeyStdioServers } from "./LocalPluginContents.ts";

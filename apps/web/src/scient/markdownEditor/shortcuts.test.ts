@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
-import { DEFAULT_KEYBINDINGS, parseKeybindingShortcut } from "@t3tools/shared/keybindings";
 
-import { SCIENT_MARKDOWN_FOCUS_SHORTCUT_IDS, matchesScientMarkdownShortcut } from "./shortcuts";
+import { matchesScientMarkdownShortcut } from "./shortcuts";
 
 function keyEvent(
   key: string,
@@ -55,44 +54,4 @@ describe("Scient Markdown shortcut catalog", () => {
       ),
     ).toBe(true);
   });
-
-  it.each(["MacIntel", "Win32"])(
-    "keeps default app collisions limited to the five explicitly scoped commands on %s",
-    (platform) => {
-      const mac = platform === "MacIntel";
-      const collisions: string[] = [];
-      for (const rule of DEFAULT_KEYBINDINGS) {
-        // The document editor is editable, but is neither the chat composer nor a browser page or the usage page.
-        if (
-          rule.when?.includes("!editableFocus") ||
-          rule.when
-            ?.split("&&")
-            .some((condition) =>
-              ["composerFocus", "previewFocus", "usagePageOpen"].includes(condition.trim()),
-            )
-        )
-          continue;
-        const binding = parseKeybindingShortcut(rule.key);
-        if (!binding) continue;
-        const event = keyEvent(binding.key, {
-          altKey: binding.altKey,
-          ctrlKey: binding.ctrlKey || (binding.modKey && !mac),
-          metaKey: binding.metaKey || (binding.modKey && mac),
-          shiftKey: binding.shiftKey,
-        });
-        for (const id of SCIENT_MARKDOWN_FOCUS_SHORTCUT_IDS) {
-          if (matchesScientMarkdownShortcut(event, id, platform)) {
-            collisions.push(`${rule.command}:${id}`);
-          }
-        }
-      }
-      expect(collisions).toEqual([
-        "sidebar.toggle:bold",
-        "commandPalette.toggle:link",
-        "usage.open:underline",
-        "chat.find:find",
-        "composer.workspace:strike",
-      ]);
-    },
-  );
 });

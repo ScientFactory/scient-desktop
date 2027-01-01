@@ -11,7 +11,8 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
-import { type ScopedThreadRef, type ThreadId } from "@t3tools/contracts";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
   CircleAlertIcon,
   CircleCheckIcon,
@@ -32,6 +33,7 @@ import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import {
   buildVisibleToastLayout,
   hasVisibleToastAction,
+  isLongErrorToastDescription,
   shouldHideCollapsedToastContent,
   shouldRenderThreadScopedToast,
 } from "./toast.logic";
@@ -39,6 +41,7 @@ import { useThreadRouteTarget } from "~/hooks/useThreadRouteTarget";
 import { useWorkingThreadPopout } from "~/threadPopoutStore";
 import { PortalContainerContext } from "./portal-container";
 import { SharedTooltipTrigger } from "./shared-tooltip";
+import { anchoredToastManager, toastManager } from "./toastManager";
 
 export type ThreadToastData = {
   threadRef?: ScopedThreadRef | null;
@@ -49,6 +52,7 @@ export type ThreadToastData = {
   onClose?: (() => void) | undefined;
   dismissAfterVisibleMs?: number;
   hideCopyButton?: boolean;
+  copyText?: string;
   additionalActions?: ReadonlyArray<{
     id: string;
     props: ComponentPropsWithoutRef<"button">;
@@ -78,41 +82,9 @@ export type ThreadToastData = {
     | "secondary";
 };
 
-type BaseToastManager = ReturnType<typeof Toast.createToastManager<ThreadToastData>>;
-type ToastManagerListener = Parameters<BaseToastManager[" subscribe"]>[0];
-type ToastManagerEvent = Parameters<ToastManagerListener>[0];
-
-/**
- * base-ui's manager drops events while no provider is subscribed. App services raise toasts
- * from before the first render, so hold those until a provider listens.
- */
-function createBufferedToastManager(): BaseToastManager {
-  const manager = Toast.createToastManager<ThreadToastData>();
-  const listeners = new Set<ToastManagerListener>();
-  const pending: ToastManagerEvent[] = [];
-  manager[" subscribe"]((event) => {
-    if (listeners.size === 0) {
-      pending.push(event);
-      return;
-    }
-    for (const listener of listeners) listener(event);
-  });
-  return {
-    ...manager,
-    " subscribe"(listener) {
-      listeners.add(listener);
-      for (const event of pending.splice(0)) listener(event);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
-  };
-}
-
-const toastManager = createBufferedToastManager();
-const anchoredToastManager = createBufferedToastManager();
 type ToastId = ReturnType<typeof toastManager.add>;
 const threadToastVisibleTimeoutRemainingMs = new Map<ToastId, number>();
+const TOAST_LIMIT = 3;
 
 const TOAST_ICONS = {
   error: CircleAlertIcon,
@@ -122,19 +94,14 @@ const TOAST_ICONS = {
   warning: TriangleAlertIcon,
 } as const;
 
-const ERROR_DESCRIPTION_CLAMP_MIN_CHARS = 180;
 function errorDescriptionClampClass(
   type: unknown,
   description: unknown,
   fullDescription: boolean | undefined,
 ): string | undefined {
-  if (fullDescription || type !== "error" || typeof description !== "string") {
-    return undefined;
-  }
-  if (description.length < ERROR_DESCRIPTION_CLAMP_MIN_CHARS) {
-    return undefined;
-  }
-  return "line-clamp-4";
+  return !fullDescription && isLongErrorToastDescription(type, description)
+    ? "line-clamp-4"
+    : undefined;
 }
 
 const toastCornerDismissClass = "absolute z-20 -top-1.5 -end-1.5";
@@ -185,6 +152,34 @@ function CopyErrorButton({ text }: { text: string }) {
 const toastExpandablePanelClassName =
   "mt-2 max-h-40 min-h-0 overflow-y-auto overscroll-contain pe-0.5 select-text";
 
+function ToastExpandToggle({
+  open,
+  onToggle,
+  expandLabel,
+  collapseLabel,
+}: {
+  open: boolean;
+  onToggle: () => void;
+  expandLabel: string;
+  collapseLabel: string;
+}) {
+  return (
+    <button
+      aria-expanded={open}
+      className="inline-flex cursor-pointer items-center gap-1 rounded-md py-0.5 text-start text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
+      onClick={onToggle}
+      type="button"
+    >
+      {open ? (
+        <ChevronUpIcon className="size-3.5 shrink-0 opacity-80" strokeWidth={2.25} />
+      ) : (
+        <ChevronDownIcon className="size-3.5 shrink-0 opacity-80" strokeWidth={2.25} />
+      )}
+      {open ? collapseLabel : expandLabel}
+    </button>
+  );
+}
+
 function ToastExpandableSection({
   children,
   labels,
@@ -199,19 +194,12 @@ function ToastExpandableSection({
 
   return (
     <div className="min-w-0">
-      <button
-        aria-expanded={open}
-        className="inline-flex cursor-pointer items-center gap-1 rounded-md py-0.5 text-start text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
-        onClick={() => setOpen((prev) => !prev)}
-        type="button"
-      >
-        {open ? (
-          <ChevronUpIcon className="size-3.5 shrink-0 opacity-80" strokeWidth={2.25} />
-        ) : (
-          <ChevronDownIcon className="size-3.5 shrink-0 opacity-80" strokeWidth={2.25} />
-        )}
-        {open ? collapseLabel : expandLabel}
-      </button>
+      <ToastExpandToggle
+        collapseLabel={collapseLabel}
+        expandLabel={expandLabel}
+        onToggle={() => setOpen((prev) => !prev)}
+        open={open}
+      />
       {open ? <div className={toastExpandablePanelClassName}>{children}</div> : null}
     </div>
   );
@@ -221,6 +209,31 @@ function ToastExpandableSection({
 // Compute message); it keeps its own reading order, so its punctuation stays at its end.
 function ownTextDirectionProps(text: unknown) {
   return ownDirectionProps(typeof text === "string" ? text : null);
+}
+
+// SCIENT-FORK: the description keeps its own reading order, as other toast text does.
+function ToastLongErrorDescription({ description }: { description: unknown }) {
+  const [open, setOpen] = useState(false);
+  const gt = useGT();
+
+  return (
+    <div className="min-w-0">
+      <Toast.Description
+        className={cn(
+          "min-w-0 select-text wrap-break-word text-muted-foreground",
+          open ? "max-h-48 overflow-y-auto overscroll-contain pe-0.5" : "line-clamp-4",
+        )}
+        data-slot="toast-description"
+        {...ownTextDirectionProps(description)}
+      />
+      <ToastExpandToggle
+        collapseLabel={gt`Show less`}
+        expandLabel={gt`Show more`}
+        onToggle={() => setOpen((prev) => !prev)}
+        open={open}
+      />
+    </div>
+  );
 }
 
 function ToastDescriptionAndExpandable({
@@ -243,6 +256,9 @@ function ToastDescriptionAndExpandable({
   const [open, setOpen] = useState(false);
 
   if (!expandableContent) {
+    if (!toastData?.fullDescription && isLongErrorToastDescription(toastType, toastDescription)) {
+      return <ToastLongErrorDescription description={toastDescription} />;
+    }
     return (
       <Toast.Description
         className={descriptionClassName}
@@ -352,8 +368,8 @@ function deriveToastBodyDescriptor(toast: {
   const secondaryActionVariant: NonNullable<ThreadToastData["secondaryActionVariant"]> =
     toast.data?.secondaryActionVariant ?? "outline";
   const copyErrorText =
-    toast.type === "error" && typeof toast.description === "string" && !toast.data?.hideCopyButton
-      ? toast.description
+    toast.type === "error" && !toast.data?.hideCopyButton
+      ? (toast.data?.copyText ?? (typeof toast.description === "string" ? toast.description : null))
       : null;
   const hasAdditionalActions = (toast.data?.additionalActions?.length ?? 0) > 0;
   const hasSecondaryAction = toast.data?.secondaryActionProps !== undefined;
@@ -620,7 +636,7 @@ export function AppToastProviders({ children }: { children: ReactNode }) {
 
 function ToastProvider({ children, position = "top-right", ...props }: ToastProviderProps) {
   return (
-    <Toast.Provider toastManager={toastManager} {...props}>
+    <Toast.Provider toastManager={toastManager} limit={TOAST_LIMIT} {...props}>
       {children}
       <Toasts position={position} />
     </Toast.Provider>
@@ -664,6 +680,21 @@ function Toasts({ position }: { position: ToastPosition }) {
       }
     }
   }, [toasts]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- moves DOM focus off a closing toast when Base UI picked a toast of another thread, which is not on screen
+  useEffect(() => {
+    const closing = visibleToasts.findIndex(
+      (toast) =>
+        toast.transitionStatus === "ending" &&
+        toast.ref?.current?.matches(":focus-visible, :has(:focus-visible)"),
+    );
+    if (closing === -1) return;
+    const isOpen = (toast: (typeof visibleToasts)[number]) => toast.transitionStatus !== "ending";
+    const next =
+      visibleToasts.slice(closing + 1).find(isOpen) ??
+      visibleToasts.slice(0, closing).findLast(isOpen);
+    next?.ref?.current?.focus();
+  }, [visibleToasts]);
 
   return (
     <ToastWindowPortal data-slot="toast-portal" container={workingPopout?.popups}>
@@ -752,7 +783,10 @@ function Toasts({ position }: { position: ToastPosition }) {
                   ? [isTop ? "up" : "down"]
                   : [onRightEdge ? "right" : "left", isTop ? "up" : "down"]
               }
-              toast={toast}
+              // Base UI counts its limit over every thread, not only the toasts shown here.
+              toast={
+                toast.limited && visibleIndex < TOAST_LIMIT ? { ...toast, limited: false } : toast
+              }
             >
               <ThreadToastVisibleAutoDismiss
                 dismissAfterVisibleMs={toast.data?.dismissAfterVisibleMs}

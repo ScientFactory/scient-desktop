@@ -1,10 +1,13 @@
-import {
-  DEFAULT_BROWSER_PROFILE_ID,
-  type AccountId,
-  type AccountSummary,
-  type EnvironmentId,
-  type UniversityBrowseInput,
-} from "@t3tools/contracts";
+import { DEFAULT_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile";
+import type { PreviewAutomationStatus } from "@t3tools/contracts/previewAutomation";
+import type {
+  AccountId,
+  AccountFilledTab,
+  AccountsSnapshot,
+  AccountSummary,
+  UniversityBrowseInput,
+} from "@t3tools/contracts/scient/accounts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { isLocalLoopbackHost, isPrivateNetworkHost } from "@t3tools/shared/hostClassification";
 import {
   openAthensLink,
@@ -14,13 +17,17 @@ import {
 } from "@t3tools/shared/scientPaperLinks";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import { PreviewAutomationBroker } from "../../mcp/PreviewAutomationBroker.ts";
-import { userRunInvocation } from "./checkAccounts.ts";
+import { reconnectUniversity, userRunInvocation } from "./checkAccounts.ts";
+import { signedOutHere } from "./signOuts.ts";
 import { AccountsService } from "./AccountsService.ts";
-import { signedOutOnPurpose } from "@t3tools/shared/scientAccountSignIn";
+import { articleUniversities } from "@t3tools/shared/scientAccountSignIn";
 import { isUniversityPage } from "./signInTabs.ts";
 import { routeSteps, routeUniversities, type RouteStep } from "../papers/paperRoutes.ts";
 import { workedAt } from "../papers/paperAttempt.ts";
@@ -32,6 +39,8 @@ const NO_ROUTE_MEMORY_MS = 60 * 60 * 1000;
 
 /** A reroute counts as access only once the journal's own page came back to the tab: until then. */
 const CONFIRM_MS = 2 * 60 * 1000;
+/** Someone has read an article this long as it is: it isn't reloaded under them any more. */
+const RECONNECT_WAIT = "60 seconds";
 
 /**
  * Per profile and journal: when it was brought in, or found to have no way in through a university.
@@ -43,9 +52,28 @@ const remembered = new Map<
     readonly at: number;
     readonly forMs: number;
     readonly through?: AccountId;
+    readonly tab?: Pick<UniversityBrowseInput, "threadId" | "tabId" | "profileId">;
     readonly proxyHost?: string;
   }
 >();
+
+/** Only the tab just sent to this university can request its normal password sign-in. */
+export function takeUniversityRoute(tab: AccountFilledTab, accountId: AccountId, now: number) {
+  for (const [key, pending] of remembered) {
+    if (
+      pending.through === accountId &&
+      pending.tab?.threadId === tab.threadId &&
+      pending.tab.tabId === tab.tabId &&
+      pending.tab.profileId === tab.universityProfileId &&
+      now - pending.at < CONFIRM_MS
+    ) {
+      const { tab: _spent, ...confirmation } = pending;
+      remembered.set(key, confirmation);
+      return true;
+    }
+  }
+  return false;
+}
 
 /**
  * Reads the page as a journal article only when it names a DOI or a journal for indexers, as
@@ -142,15 +170,14 @@ const stepAnswer = Effect.fn("University.stepAnswer")(function* (
 });
 
 /**
- * A journal article the person opened is reloaded once through their university, so the journal
- * knows them as the university's reader without any button. Only a university the person is
- * signed in to, in the profile it lives in, and only journal articles on the public web; OpenAthens
- * is told the article's DOI link or its plain address, nothing else the person browses.
+ * Reloads a journal article once through a university enabled in this profile, signing back in
+ * first, in the background, where its session ended and Scient can alone. Only articles on the
+ * public web; OpenAthens learns the article's plain address, nothing else the person browses.
  */
 export const openThroughUniversity = Effect.fn("University.browse")(function* (
   input: UniversityBrowseInput,
   environmentId: EnvironmentId,
-  accounts: ReadonlyArray<AccountSummary>,
+  snapshot: AccountsSnapshot,
 ) {
   if (!URL.canParse(input.url)) return { routed: false };
   const page = new URL(input.url);
@@ -160,19 +187,12 @@ export const openThroughUniversity = Effect.fn("University.browse")(function* (
     isPrivateNetworkHost(page.hostname)
   )
     return { routed: false };
-  // The paper route order among the rows signed in and living in this tab's profile: the
-  // university that last delivered from this publisher first, and at most one other.
   const worked = workedAt(publisherOf(input.url));
+  const now = yield* Clock.currentTimeMillis;
+  const allowed = articleUniversities(snapshot, input.profileId, now);
+  if (!allowed.length) return { routed: false };
   const candidates = routeUniversities(
-    accounts.filter((account) => {
-      const details = universityDetails(account.details);
-      return (
-        account.signIn?.state === "signed-in" &&
-        details !== undefined &&
-        (details.profileId ?? DEFAULT_BROWSER_PROFILE_ID) === input.profileId &&
-        !isUniversityPage(details, input.url)
-      );
-    }),
+    allowed.filter((account) => !isUniversityPage(universityDetails(account.details)!, input.url)),
     worked,
   );
   // A journal brought in through any university stays in; a university with no way in is skipped.
@@ -183,13 +203,12 @@ export const openThroughUniversity = Effect.fn("University.browse")(function* (
     const last = remembered.get(key);
     return last !== undefined && at - last.at < last.forMs;
   };
-  const now = yield* Clock.currentTimeMillis;
   if (known(routedKey, now)) return { routed: false };
   // A reroute waits for its own tab to come back with the article; no other call confirms it.
   const pendingKey = `${routedKey}|${input.tabId}`;
   // A library proxy rewrites the host. Its session covers only proxied pages.
   // Confirm its own return without suppressing the rewrite for the next raw link.
-  const viaProxy = accounts
+  const viaProxy = allowed
     .flatMap((row) => {
       const proxy = universityDetails(row.details)?.proxyUrl;
       if (!proxy || !URL.canParse(proxy)) return [];
@@ -222,7 +241,10 @@ export const openThroughUniversity = Effect.fn("University.browse")(function* (
   // Each page asks for itself: one the person left stops on its own before navigating.
   return yield* Effect.gen(function* () {
     const broker = yield* PreviewAutomationBroker;
-    const invoke = <A>(operation: "evaluate" | "navigate" | "accountWaitForLoad", body: unknown) =>
+    const invoke = <A>(
+      operation: "status" | "evaluate" | "navigate" | "accountWaitForLoad",
+      body: unknown,
+    ) =>
       broker.invoke<A>({
         scope: userRunInvocation(input.threadId, environmentId),
         operation,
@@ -230,6 +252,11 @@ export const openThroughUniversity = Effect.fn("University.browse")(function* (
         tabId: input.tabId,
         updateCurrentTab: false,
       });
+    // The browser owns the tab's profile. A delayed request must never switch profiles.
+    const status = yield* invoke<PreviewAutomationStatus>("status", {});
+    const tab = status.tabs?.find((item) => item.tabId === input.tabId);
+    if (!tab || (tab.profileId ?? DEFAULT_BROWSER_PROFILE_ID) !== input.profileId)
+      return { routed: false };
     // A journal's page can take seconds; it says it is an article once it has loaded.
     yield* invoke("accountWaitForLoad", {}).pipe(Effect.ignore);
     const read = yield* invoke<unknown>("evaluate", { expression: articlePageScript }).pipe(
@@ -257,15 +284,38 @@ export const openThroughUniversity = Effect.fn("University.browse")(function* (
       worked,
     ).filter((step) => step.account !== undefined);
     for (const step of steps) {
-      const university = step.account!;
+      const listed = step.account!;
+      if (yield* signedOutHere(listed, input.profileId)) continue;
       const answer = yield* stepAnswer(step, article);
-      const at = yield* Clock.currentTimeMillis;
       const lastOfRow = !steps.some(
-        (other) => steps.indexOf(other) > steps.indexOf(step) && other.account === university,
+        (other) => steps.indexOf(other) > steps.indexOf(step) && other.account === listed,
       );
       if (answer.kind === "none" && lastOfRow)
-        remembered.set(noneKey(university), { at, forMs: NO_ROUTE_MEMORY_MS });
+        remembered.set(noneKey(listed), {
+          at: yield* Clock.currentTimeMillis,
+          forMs: NO_ROUTE_MEMORY_MS,
+        });
       if (answer.kind !== "route") continue;
+      // Its session ended. The sign-in goes on if this page stops waiting: the next one needs it.
+      const university =
+        listed.signIn?.state === "signed-in"
+          ? listed
+          : yield* reconnectUniversity(listed.accountId, environmentId).pipe(
+              Effect.forkDetach,
+              Effect.flatMap(Fiber.join),
+              Effect.timeoutOption(RECONNECT_WAIT),
+              Effect.map(Option.getOrUndefined),
+            );
+      if (!university) return { routed: false };
+      // The way in was read from the row as listed. Edited meanwhile, the next article reads it anew.
+      if (
+        university !== listed &&
+        !routeSteps({ landingUrl: article.url, articleUrl: article.url }, [university]).some(
+          (now) => now.route === step.route && now.url === step.url,
+        )
+      )
+        return { routed: false };
+      const at = yield* Clock.currentTimeMillis;
       // Only the page the person is still on is reloaded; a newer one is theirs.
       const still = yield* invoke<unknown>("evaluate", { expression: whereScript }).pipe(
         Effect.orElseSucceed(() => null),
@@ -274,16 +324,24 @@ export const openThroughUniversity = Effect.fn("University.browse")(function* (
       // Another page of this journal may have been brought in meanwhile.
       if (known(routedKey, at)) return { routed: false };
       // Read again right before navigating: the person may have signed out of it meanwhile.
-      const current = (yield* (yield* AccountsService).snapshot).accounts.find(
-        (row) => row.accountId === university.accountId,
-      );
-      if (signedOutOnPurpose(current?.signIn)) return { routed: false };
+      if (yield* signedOutHere(university, input.profileId)) return { routed: false };
+      const current = yield* (yield* AccountsService).snapshot;
+      if (
+        !articleUniversities(current, input.profileId, at).some(
+          (row) =>
+            row.accountId === university.accountId &&
+            row.updatedAt === university.updatedAt &&
+            row.signIn?.state === "signed-in",
+        )
+      )
+        return { routed: false };
       const proxy =
         step.route === "library" ? new URL(step.url).hostname.replace(/^login[.]/u, "") : undefined;
       remembered.set(pendingKey, {
         at,
         forMs: CONFIRM_MS,
         through: university.accountId,
+        tab: { threadId: input.threadId, tabId: input.tabId, profileId: input.profileId },
         ...(proxy && proxy !== "go.openathens.net" ? { proxyHost: proxy } : {}),
       });
       const moved = yield* invoke("navigate", { url: answer.url }).pipe(Effect.option);

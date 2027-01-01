@@ -1,15 +1,11 @@
+import { ProviderDriverKind, type ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
-  AntigravitySettings,
-  ClaudeSettings,
-  CodexSettings,
-  ProviderDriverKind,
   type ProviderInstallCancelInput,
   type ProviderInstallState,
-  type ProviderInstanceId,
-  ProviderSetupError,
   type ProviderSetupInput,
-} from "@t3tools/contracts";
-import { resolveCommandPath } from "@t3tools/shared/shell";
+  ProviderSetupError,
+} from "@t3tools/contracts/providerSetup";
+import { AntigravitySettings, ClaudeSettings, CodexSettings } from "@t3tools/contracts/settings";
 import type { VendorCliInstallDriver } from "@t3tools/shared/vendorCliInstall";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -23,6 +19,7 @@ import * as Stream from "effect/Stream";
 import * as CodexInstallation from "./CodexInstallation.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as AntigravityInstallation from "./AntigravityInstallation.ts";
+import { customBinaryPaths } from "./managedRelease.ts";
 import { deriveProviderInstanceConfigMap } from "./ProviderInstanceRegistryHydration.ts";
 import * as ProviderInstanceRegistry from "./ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "./ProviderRegistry.ts";
@@ -34,10 +31,13 @@ import {
 
 import { rejectCodexSubscriptionSharing } from "../scient/providerLifecycle/codexSubscriptionSharingPolicy.ts";
 
+// SCIENT-FORK:START
+import { reconcileManagedRuntimeInstance } from "../scient/providerLifecycle/ManagedRuntimeCatalogReconciler.ts";
+// SCIENT-FORK:END
+
 const ANTIGRAVITY = ProviderDriverKind.make("antigravity");
 const CODEX = ProviderDriverKind.make("codex");
 const CLAUDE = ProviderDriverKind.make("claudeAgent");
-const hasBinaryPath = Schema.is(Schema.Struct({ binaryPath: Schema.String }));
 const decodeCodexSettings = Schema.decodeUnknownEffect(CodexSettings);
 const decodeAntigravitySettings = Schema.decodeUnknownEffect(AntigravitySettings);
 const decodeClaudeSettings = Schema.decodeUnknownEffect(ClaudeSettings);
@@ -222,7 +222,7 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
         instanceId,
         operation,
         detail:
-          "This instance uses a custom executable. Clear its binary path to manage installation in Scient.",
+          "This provider runs a custom executable. Clear Command in its settings to manage installation in Scient.",
       });
     // The vendor scripts install into these folders, so their verify step must look there too.
     const env = yield* withVendorCliInstallPath(
@@ -269,8 +269,16 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
     "ProviderInstallation.checkManagedRuntimeInstances",
   )(function* () {
     const entries = deriveProviderInstanceConfigMap(yield* settings.getSettings);
-    for (const instance of yield* instances.listInstances) {
-      if (instance.driverKind !== ANTIGRAVITY || !instance.enabled || !instance.refreshModels) {
+    // SCIENT-FORK:START — publish for every account before any slow model or sign-in checks.
+    const affected = (yield* instances.listInstances).filter(
+      (instance) => instance.driverKind === ANTIGRAVITY,
+    );
+    for (const instance of affected) {
+      yield* reconcileManagedRuntimeInstance(providers, instance.instanceId);
+    }
+    for (const instance of affected) {
+      // SCIENT-FORK:END
+      if (!instance.enabled || !instance.refreshModels) {
         continue;
       }
       const config = yield* decodeAntigravitySettings(
@@ -287,7 +295,14 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
       const all = yield* instances.listInstances;
       yield* Effect.forEach(
         all.filter((instance) => instance.driverKind === driver),
-        (instance) => providers.refreshInstance(instance.instanceId),
+        (instance) =>
+          // SCIENT-FORK:START — vendor installs and removal can change the selected copy.
+          reconcileManagedRuntimeInstance(
+            providers,
+            instance.instanceId,
+            driver !== ANTIGRAVITY && instance.enabled ? "vendor-installed" : undefined,
+          ).pipe(Effect.andThen(providers.refreshInstance(instance.instanceId))),
+        // SCIENT-FORK:END
         { discard: true },
       );
     },
@@ -367,24 +382,20 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
       });
     }
     const entries = yield* readEntries(input.instanceId, "remove-install");
-    const protectedPaths = yield* Effect.forEach(
-      Object.values(entries),
-      Effect.fnUntraced(function* (entry) {
-        if (!hasBinaryPath(entry.config) || !entry.config.binaryPath.trim()) {
-          return [];
-        }
-        const binaryPath = entry.config.binaryPath.trim();
-        const resolved = yield* resolveCommandPath(binaryPath, {
-          env: yield* mergeProviderInstanceEnvironment(entry.environment),
-        }).pipe(
-          Effect.provideService(FileSystem.FileSystem, fileSystem),
-          Effect.provideService(Path.Path, path),
-        );
-        return resolved === null ? [binaryPath] : [binaryPath, resolved];
-      }),
+    const protectedPaths = yield* customBinaryPaths(entries).pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
     );
+    if (protectedPaths === null) {
+      return yield* new ProviderSetupError({
+        instanceId: input.instanceId,
+        operation: "remove-install",
+        detail:
+          "A provider instance finds its command through a secret PATH. Set its full executable path before removing this runtime.",
+      });
+    }
     const state = yield* route
-      .remove(protectedPaths.flat())
+      .remove(protectedPaths)
       .pipe(Effect.mapError(failure(input.instanceId)));
     yield* refreshDriverInstances(driver);
     return state;

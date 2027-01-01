@@ -1,4 +1,4 @@
-// @effect-diagnostics globalJsonInEffect:off - parses a request body already bounded in size.
+// oxlint-disable effecttsgo/global-json-in-effect -- parses a request body already bounded in size.
 import { sha256 } from "@noble/hashes/sha2.js";
 import * as Effect from "effect/Effect";
 

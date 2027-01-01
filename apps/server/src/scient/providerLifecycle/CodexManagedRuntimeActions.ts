@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Managed Codex capability checks must verify the provider-owned companion executable beside the selected binary.
+// oxlint-disable effecttsgo/node-builtin-import -- Managed Codex capability checks must verify the provider-owned companion executable beside the selected binary.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -12,12 +12,12 @@ import {
   resolveReviewedCodexArtifact,
   type ManagedRuntimeArtifact,
 } from "@scientfactory/provider-runtime";
-import {
-  ProviderDriverKind,
-  type CodexSettings,
-  type ProviderManagedRuntimeAction,
-  type ProviderRuntimeSummary,
-} from "@t3tools/contracts";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { CodexSettings } from "@t3tools/contracts/settings";
+import type {
+  ProviderManagedRuntimeAction,
+  ProviderRuntimeSummary,
+} from "@t3tools/contracts/providerLifecycle";
 import {
   makeManualOnlyProviderMaintenanceCapabilities,
   type ProviderMaintenanceCapabilitiesResolver,
@@ -123,7 +123,12 @@ const qualifyManagedCodexRuntime = Effect.fn("CodexManagedRuntime.qualify")(func
 });
 
 export type CodexCapabilityCheck =
-  | { readonly healthy: true; readonly version: string | null }
+  | {
+      readonly healthy: true;
+      readonly version: string | null;
+      /** Started, but the account request stayed unanswered, as on a network that drops connections. */
+      readonly unanswered?: true;
+    }
   | { readonly healthy: false; readonly reason: string };
 
 const CODEX_CAPABILITY_TIMEOUT = "8 seconds";
@@ -183,17 +188,23 @@ const hasCapableCodex = Effect.fn("CodexManagedRuntime.hasCapableCodex")(functio
       cwd: input.cwd,
       environment: input.environment,
     }).pipe(
+      Effect.timeout(CODEX_CAPABILITY_TIMEOUT),
       Effect.flatMap(({ client, version }) =>
         client.request("account/read", {}).pipe(
           Effect.catchIf(isCodexAccountReadIncomplete, () => Effect.void),
-          Effect.as(version ?? null),
+          Effect.timeoutOption(CODEX_CAPABILITY_TIMEOUT),
+          Effect.map((answer): CodexCapabilityCheck => ({
+            healthy: true,
+            version: version ?? null,
+            // Codex asks OpenAI first, and a network that drops connections holds its answer
+            // for longer than this. That is not the installation's fault.
+            ...(Option.isNone(answer) ? { unanswered: true } : {}),
+          })),
         ),
       ),
     ),
   ).pipe(
     Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-    Effect.timeout(CODEX_CAPABILITY_TIMEOUT),
-    Effect.map((version): CodexCapabilityCheck => ({ healthy: true, version })),
     Effect.catchCause((cause) =>
       Effect.succeed<CodexCapabilityCheck>({
         healthy: false,
@@ -416,6 +427,16 @@ export const makeCodexManagedRuntimeResolution = Effect.fn("CodexManagedRuntime.
           },
           input.spawner,
         ));
+    const configuredCheckCache = yield* Ref.make<CodexCapabilityCheck | null>(null);
+    const probeConfiguredRuntime = probeRuntime(configuredBinaryPath).pipe(
+      Effect.tap((check) => Ref.set(configuredCheckCache, check)),
+    );
+    // Re-derive selection after runtime actions. Cache configured health to avoid app-server probes
+    // per summary, but drop that check before download so replacement decisions use current PATH
+    // state.
+    const configuredCheck = Effect.gen(function* () {
+      return (yield* Ref.get(configuredCheckCache)) ?? (yield* probeConfiguredRuntime);
+    });
     // A failed check hands the provider to PATH Codex until selection is
     // re-checked, so one slow start (a cold disk, a first-launch malware scan)
     // is retried before the private copy loses selection.
@@ -427,6 +448,18 @@ export const makeCodexManagedRuntimeResolution = Effect.fn("CodexManagedRuntime.
                 Effect.filterOrElse(
                   (check) => check.healthy,
                   () => probeRuntime(binaryPath),
+                ),
+                // Unanswered on both copies is the network; on this one alone, the copy.
+                Effect.filterOrElse(
+                  (check) => !(check.healthy && check.unanswered),
+                  (check) =>
+                    probeConfiguredRuntime.pipe(
+                      Effect.map((path): CodexCapabilityCheck =>
+                        path.healthy && !path.unanswered
+                          ? { healthy: false, reason: "it did not answer while PATH Codex did" }
+                          : check,
+                      ),
+                    ),
                 ),
               )
             : Effect.succeed<CodexCapabilityCheck>({
@@ -470,7 +503,6 @@ export const makeCodexManagedRuntimeResolution = Effect.fn("CodexManagedRuntime.
       yield* Ref.set(managedHealthCache, { launchPath: status.launchPath, check });
       return check.healthy;
     });
-    const probeConfiguredRuntime = probeRuntime(configuredBinaryPath);
     // Probe the configured PATH/custom binary whenever selection might still
     // choose it. Skip when the installed managed runtime has already passed
     // the capability probe and will win selection.
@@ -478,21 +510,8 @@ export const makeCodexManagedRuntimeResolution = Effect.fn("CodexManagedRuntime.
       hasCustomRuntime,
       managedRuntimeHealthy: initialManagedRuntimeHealthy,
     });
-    const initialConfiguredCheck = skipConfiguredProbe ? null : yield* probeConfiguredRuntime;
+    const initialConfiguredCheck = skipConfiguredProbe ? null : yield* configuredCheck;
     const configuredRuntimeHealthy = initialConfiguredCheck?.healthy ?? false;
-    // Re-derive selection after runtime actions. Cache configured health to avoid app-server probes
-    // per summary, but drop that check before download so replacement decisions use current PATH
-    // state.
-    const configuredCheckCache = yield* Ref.make<CodexCapabilityCheck | null>(
-      initialConfiguredCheck,
-    );
-    const configuredCheck = Effect.gen(function* () {
-      const cached = yield* Ref.get(configuredCheckCache);
-      if (cached !== null) return cached;
-      const probed = yield* probeConfiguredRuntime;
-      yield* Ref.set(configuredCheckCache, probed);
-      return probed;
-    });
     /** The PATH Codex's own release, once a probe has read it. */
     const systemVersionOf = (check: CodexCapabilityCheck | null) =>
       check?.healthy ? check.version : null;

@@ -1,7 +1,7 @@
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { platformFileIdentity } from "../workspace/PlatformFileIdentity.ts";
 import { ensureNativePrivateRetentionDirectory } from "../workspace/NativeFilePublication.ts";
-// @effect-diagnostics nodeBuiltinImport:off -- Real folders, Git and native publication.
+// oxlint-disable effecttsgo/node-builtin-import -- Real folders, Git and native publication.
 /**
  * The step-5 service over a real local bare repository standing in for
  * Overleaf, shared by the service tests and the agent-tool tests: two

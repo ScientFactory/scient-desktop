@@ -5,12 +5,12 @@
 import {
   type CommandId,
   type MessageId,
-  OrchestrationDispatchCommandError,
   RunId,
-  type ScientConversationFork,
   type ThreadId,
   type TurnId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { OrchestrationDispatchCommandError } from "@t3tools/contracts/orchestrationDispatch";
+import type { ScientConversationFork } from "@t3tools/contracts/scientConversationFork";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";

@@ -98,6 +98,60 @@
     "openWorld": true,
     "destructive": false
   },
+  "google_checkpoint": {
+    "effect": "external-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": false
+  },
+  "google_doc_edit": {
+    "effect": "external-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": true
+  },
+  "google_doc_read": {
+    "effect": "read",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": false
+  },
+  "google_menu": {
+    "effect": "external-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": true
+  },
+  "google_sheet_read": {
+    "effect": "read",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": false
+  },
+  "google_sheet_write": {
+    "effect": "external-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": true
+  },
   "html_preview": {
     "effect": "read",
     "approval": "none",
@@ -629,6 +683,15 @@
     "openWorld": true,
     "destructive": false
   },
+  "scient_compute_save": {
+    "effect": "workspace-write",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
+  },
   "scient_compute_sessions": {
     "effect": "read",
     "approval": "none",
@@ -845,6 +908,15 @@
     "openWorld": true,
     "destructive": true
   },
+  "scient_file_open": {
+    "effect": "workspace-write",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
+  },
   "scient_handoff_summary_read": {
     "effect": "read",
     "approval": "none",
@@ -1033,6 +1105,15 @@
     "blocksOnThread": false,
     "openWorld": true,
     "destructive": true
+  },
+  "scient_personal_details": {
+    "effect": "read",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
   },
   "scient_podcast_cancel": {
     "effect": "workspace-write",
@@ -1601,6 +1682,15 @@
     "openWorld": false,
     "destructive": true
   },
+  "scient_thread_delegation_claims": {
+    "effect": "workspace-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": true
+  },
   "scient_thread_force_stop": {
     "effect": "workspace-write",
     "approval": "ask",
@@ -1835,6 +1925,51 @@
     "openWorld": false,
     "destructive": false
   },
+  "scient_word_context": {
+    "effect": "read",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
+  },
+  "scient_word_edit": {
+    "effect": "workspace-write",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
+  },
+  "scient_word_read": {
+    "effect": "read",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
+  },
+  "scient_word_undo": {
+    "effect": "workspace-write",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
+  },
+  "scient_word_view": {
+    "effect": "read",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
+  },
   "scient_workflow": {
     "effect": "external-write",
     "approval": "ask",
@@ -1970,6 +2105,15 @@
     "openWorld": false,
     "destructive": false
   },
+  "unwatch_workflow_run": {
+    "effect": "workspace-write",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
+  },
   "watch_pull_request": {
     "effect": "workspace-write",
     "approval": "none",
@@ -1979,9 +2123,45 @@
     "openWorld": false,
     "destructive": false
   },
+  "watch_workflow_run": {
+    "effect": "workspace-write",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
+  },
+  "whatsapp_attachment": {
+    "effect": "read",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": false
+  },
+  "whatsapp_chat_state": {
+    "effect": "external-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": false
+  },
   "whatsapp_chats": {
     "effect": "read",
     "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": false
+  },
+  "whatsapp_connection": {
+    "effect": "external-write",
+    "approval": "ask",
     "load": "deferred",
     "blocksOnPerson": false,
     "blocksOnThread": false,
@@ -1997,9 +2177,90 @@
     "openWorld": true,
     "destructive": false
   },
+  "whatsapp_create_poll": {
+    "effect": "external-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": false
+  },
+  "whatsapp_delete": {
+    "effect": "external-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": true
+  },
+  "whatsapp_edit": {
+    "effect": "external-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": true
+  },
+  "whatsapp_forward": {
+    "effect": "external-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": false
+  },
+  "whatsapp_group": {
+    "effect": "read",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": false
+  },
+  "whatsapp_history": {
+    "effect": "external-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": false
+  },
   "whatsapp_messages": {
     "effect": "read",
     "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": false
+  },
+  "whatsapp_pin": {
+    "effect": "external-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": false
+  },
+  "whatsapp_poll": {
+    "effect": "read",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": false
+  },
+  "whatsapp_react": {
+    "effect": "external-write",
+    "approval": "ask",
     "load": "deferred",
     "blocksOnPerson": false,
     "blocksOnThread": false,
@@ -2031,6 +2292,15 @@
     "blocksOnPerson": false,
     "blocksOnThread": false,
     "openWorld": false,
+    "destructive": false
+  },
+  "whatsapp_vote": {
+    "effect": "external-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
     "destructive": false
   },
   "write_pull_request_guides": {

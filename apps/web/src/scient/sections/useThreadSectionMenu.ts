@@ -1,4 +1,6 @@
-import type { ContextMenuItem, EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
+import type { ContextMenuItem } from "@t3tools/contracts/ipc";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useMessages } from "gt-react";
 
 import type { SectionCreateAnchor } from "./NewSectionPopover";

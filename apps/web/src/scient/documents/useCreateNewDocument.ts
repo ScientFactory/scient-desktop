@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { msg, useMessages } from "gt-react";
 
 import { setProjectFileQueryData } from "~/components/files/projectFilesQueryState";
@@ -91,7 +91,14 @@ export function useCreateNewDocument() {
         return;
       }
       const { relativePath } = placed;
-      setProjectFileQueryData(environmentId, cwd, relativePath, contents, placed.revision);
+      setProjectFileQueryData(
+        environmentId,
+        cwd,
+        relativePath,
+        contents,
+        undefined,
+        placed.revision,
+      );
       newDocuments.set(
         { environmentId, cwd, relativePath },
         {

@@ -1,9 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 
-import { CommandId, OrchestrationV2DispatchCommandError } from "@t3tools/contracts";
+import { CommandId } from "@t3tools/contracts/baseSchemas";
+import { OrchestrationV2DispatchCommandError } from "@t3tools/contracts/orchestrationV2";
 import {
   acknowledgeQueueSubmission,
   queueSubmissionId,
+  rememberUploadedSubmission,
+  uploadSubmissionKey,
   composerSubmissionMatchesDraft,
   retireRejectedQueueSubmission,
 } from "./submission";
@@ -60,9 +63,53 @@ function withoutWebCrypto() {
 }
 
 describe("queueSubmissionId", () => {
-  it("reuses one identity for an unacknowledged retry of the same payload", async () => {
+  it("never replaces a restored identity when the payload changes or another window confirms it", async () => {
+    const id = await queueSubmissionId(target, payload);
+    expect(await queueSubmissionId(target, payload, id)).toBe(id);
+    await expect(queueSubmissionId(target, { ...payload, model: "other" }, id)).rejects.toThrow();
+    acknowledgeQueueSubmission(target, id);
+    await expect(queueSubmissionId(target, payload, id)).rejects.toThrow();
+    expect(localStorage.length).toBe(0);
+    expect(await queueSubmissionId(target, payload)).not.toBe(id);
+  });
+
+  it("allows only an unchanged uploaded file retry in its original outstanding thread", async () => {
+    const messageId = await queueSubmissionId(target, payload);
+    const key = uploadSubmissionKey("saved", ["file"]);
+    rememberUploadedSubmission(target, messageId, key);
+    const restore = (thread: string, upload: string) =>
+      queueSubmissionId(thread, { persisted: upload }, messageId, undefined, upload);
+    expect(await restore(target, key)).toBe(messageId);
+    await expect(restore(target, uploadSubmissionKey("changed", ["file"]))).rejects.toThrow();
+    await expect(restore(target, uploadSubmissionKey("saved", ["other"]))).rejects.toThrow();
+    await expect(restore("other", key)).rejects.toThrow();
+    acknowledgeQueueSubmission(target, messageId);
+    rememberUploadedSubmission(target, messageId, key);
+    await expect(restore(target, key)).rejects.toThrow();
+    expect(localStorage.length).toBe(0);
+  });
+
+  it("releases both file identities when an identical later send sees the first admission", async () => {
+    const original = await queueSubmissionId(target, payload);
+    const key = uploadSubmissionKey("saved", ["file"]);
+    rememberUploadedSubmission(target, original, key);
+    const next = await queueSubmissionId(
+      target,
+      { persisted: key },
+      undefined,
+      (id) => id === original,
+      key,
+    );
+    expect(next).not.toBe(original);
+    acknowledgeQueueSubmission(target, next);
+    expect(localStorage.length).toBe(0);
+  });
+
+  it("gives a newly composed message a fresh identity when a dismissed send is visible", async () => {
     const first = await queueSubmissionId(target, payload);
-    expect(await queueSubmissionId(target, payload)).toBe(first);
+    const admitted = (id: string) => id === first;
+    expect(await queueSubmissionId(target, payload, first, admitted)).toBe(first);
+    expect(await queueSubmissionId(target, payload, undefined, admitted)).not.toBe(first);
   });
 
   it("issues a new identity once the payload changes", async () => {

@@ -15,11 +15,16 @@ import {
   handleInlineAtomEditorKeyDown,
   leaveAtomEditor,
 } from "../prosemirror/safeSelection";
+import { ScientNestedTextField } from "./nestedTextField";
 
 export interface ScientMarkdownFootnoteNodeViewRegistration {
   readonly element: HTMLElement;
   readonly getPos: () => number | undefined;
-  readonly refresh: (presentation: ScientMarkdownFootnotePresentation) => void;
+  /**
+   * Hands the node view the document's footnote numbering. It is a getter: the owner computes it
+   * once per document only when a node view asks, so typing elsewhere does not renumber anything.
+   */
+  readonly refresh: (presentation: () => ScientMarkdownFootnotePresentation) => void;
   readonly setEditable: (editable: boolean) => void;
 }
 
@@ -33,9 +38,10 @@ export type ScientMarkdownCitationOpener = (
   at: { readonly x: number; readonly y: number },
 ) => boolean;
 
+/** The text a node's field shows; a citation's one-line field drops line ends. */
 function sourceValue(node: ProseMirrorNode): string {
   return node.type.name === "citation"
-    ? String(node.attrs.source)
+    ? String(node.attrs.source).replace(/[\r\n]+/gu, "")
     : footnoteBody(String(node.attrs.source));
 }
 
@@ -56,9 +62,10 @@ class ScientReferenceNodeView implements NodeView {
   private readonly label = document.createElement("span");
   private readonly marker: HTMLButtonElement | null;
   private readonly sourceEditor: HTMLInputElement | HTMLTextAreaElement | null;
+  private readonly sourceText: ScientNestedTextField | null;
   private readonly unregisterFootnote: (() => void) | null;
   private node: ProseMirrorNode;
-  private presentation: ScientMarkdownFootnotePresentation = new Map();
+  private presentation: () => ScientMarkdownFootnotePresentation = () => new Map();
 
   constructor(
     node: ProseMirrorNode,
@@ -87,6 +94,7 @@ class ScientReferenceNodeView implements NodeView {
       this.marker.addEventListener("click", this.handleMarkerClick);
       this.dom.append(this.marker);
       this.sourceEditor = null;
+      this.sourceText = null;
     } else {
       this.marker = null;
       this.label.className = "scient-markdown-reference-label";
@@ -111,10 +119,10 @@ class ScientReferenceNodeView implements NodeView {
         "aria-label",
         definition ? messages()(msg("Footnote text")) : messages()(msg("Citation source")),
       );
-      this.sourceEditor.addEventListener("mousedown", this.handleEditorMouseDown);
-      this.sourceEditor.addEventListener("input", this.handleInput);
-      this.sourceEditor.addEventListener("compositionend", this.handleInput);
-      this.sourceEditor.addEventListener("keydown", this.handleKeyDown);
+      const field: HTMLElement = this.sourceEditor;
+      field.addEventListener("mousedown", this.handleEditorMouseDown);
+      this.sourceText = new ScientNestedTextField(this.sourceEditor, this.writeEdit);
+      field.addEventListener("keydown", this.handleKeyDown);
       this.dom.append(this.sourceEditor);
     }
 
@@ -142,8 +150,7 @@ class ScientReferenceNodeView implements NodeView {
 
   selectNode(): void {
     this.dom.classList.add("is-selected");
-    if (!this.sourceEditor || !this.view.editable) return;
-    this.sourceEditor.value = sourceValue(this.node);
+    if (this.view.editable) this.syncField();
   }
 
   deselectNode(): void {
@@ -161,10 +168,10 @@ class ScientReferenceNodeView implements NodeView {
   destroy(): void {
     this.marker?.removeEventListener("mousedown", this.handleMarkerMouseDown);
     this.marker?.removeEventListener("click", this.handleMarkerClick);
-    this.sourceEditor?.removeEventListener("mousedown", this.handleEditorMouseDown);
-    this.sourceEditor?.removeEventListener("input", this.handleInput);
-    this.sourceEditor?.removeEventListener("compositionend", this.handleInput);
-    this.sourceEditor?.removeEventListener("keydown", this.handleKeyDown);
+    const field: HTMLElement | null = this.sourceEditor;
+    field?.removeEventListener("mousedown", this.handleEditorMouseDown);
+    this.sourceText?.destroy();
+    field?.removeEventListener("keydown", this.handleKeyDown);
     this.unregisterFootnote?.();
   }
 
@@ -183,13 +190,13 @@ class ScientReferenceNodeView implements NodeView {
   private readonly handleMarkerClick = (event: MouseEvent) => {
     if (event.button !== 0) return;
     event.preventDefault();
-    const entry = this.presentation.get(String(this.node.attrs.label));
+    const entry = this.presentation().get(String(this.node.attrs.label));
     if (entry?.definitionPosition === null || entry?.definitionPosition === undefined) return;
     this.navigateToDefinition(entry.definitionPosition);
   };
 
-  private readonly handleEditorMouseDown = (event: Event) => {
-    if (!(event instanceof MouseEvent) || event.button !== 0 || !this.view.editable) return;
+  private readonly handleEditorMouseDown = (event: MouseEvent) => {
+    if (event.button !== 0 || !this.view.editable) return;
     const position = this.getPos();
     if (position === undefined) return;
     // As with links, Command or Control-click follows a citation while writing.
@@ -212,22 +219,16 @@ class ScientReferenceNodeView implements NodeView {
     this.sourceEditor?.focus({ preventScroll: true });
   };
 
-  private readonly handleInput = (event: Event) => {
-    if (
-      !this.sourceEditor ||
-      !this.view.editable ||
-      (event instanceof InputEvent && event.isComposing)
-    ) {
-      return;
-    }
+  private readonly writeEdit = () => {
+    if (!this.sourceText || !this.view.editable) return;
     const position = this.getPos();
     if (position === undefined) return;
-    const value = this.sourceEditor.value;
-    this.fitCitationField(value);
     const currentNode = this.view.state.doc.nodeAt(position);
-    if (!currentNode || currentNode.type !== this.node.type || value === sourceValue(currentNode)) {
-      return;
-    }
+    if (!currentNode || currentNode.type !== this.node.type) return;
+    const current = sourceValue(currentNode);
+    const value = this.sourceText.takeEdit(current);
+    this.fitCitationField(value);
+    if (value === current) return;
     const attrs =
       currentNode.type.name === "citation"
         ? { ...currentNode.attrs, source: value }
@@ -238,8 +239,8 @@ class ScientReferenceNodeView implements NodeView {
     this.view.dispatch(this.view.state.tr.setNodeMarkup(position, undefined, attrs));
   };
 
-  private readonly handleKeyDown = (event: Event) => {
-    if (!(event instanceof KeyboardEvent)) return;
+  private readonly handleKeyDown = (event: KeyboardEvent) => {
+    if (event.isComposing) return;
     if (this.node.type.name === "citation" && this.sourceEditor instanceof HTMLInputElement) {
       const surroundingDirection = computedTextDirection(this.dom, "ltr");
       if (
@@ -271,19 +272,21 @@ class ScientReferenceNodeView implements NodeView {
     }
   }
 
+  private syncField(): void {
+    if (!this.sourceText || !this.sourceEditor) return;
+    this.sourceText.show(sourceValue(this.node));
+    this.fitCitationField(this.sourceEditor.value);
+  }
+
   private render(): void {
     if (this.node.type.name === "citation") {
-      const source = String(this.node.attrs.source);
-      this.label.textContent = `[${source}]`;
-      if (this.sourceEditor && this.sourceEditor !== document.activeElement) {
-        this.sourceEditor.value = source;
-        this.fitCitationField(source);
-      }
+      this.label.textContent = `[${String(this.node.attrs.source)}]`;
+      this.syncField();
       return;
     }
 
     const label = String(this.node.attrs.label);
-    const entry = this.presentation.get(label);
+    const entry = this.presentation().get(label);
     const number = entry?.number;
     if (this.marker) {
       const occurrence = Math.max(
@@ -307,22 +310,20 @@ class ScientReferenceNodeView implements NodeView {
 
     this.dom.id = scientMarkdownFootnoteDefinitionId(label);
     this.label.textContent = number === null || number === undefined ? "•" : `${number}.`;
-    this.renderBacklinks(entry?.referencePositions ?? [], label, number);
-    if (this.sourceEditor && this.sourceEditor !== document.activeElement) {
-      this.sourceEditor.value = sourceValue(this.node);
-    }
+    this.renderBacklinks(entry?.referencePositions.length ?? 0, label, number);
+    this.syncField();
   }
 
   private renderBacklinks(
-    referencePositions: readonly number[],
+    referenceCount: number,
     label: string,
     number: number | null | undefined,
   ): void {
     this.dom.querySelector(".scient-markdown-footnote-backlinks")?.remove();
-    if (referencePositions.length === 0) return;
+    if (referenceCount === 0) return;
     const backlinks = document.createElement("span");
     backlinks.className = "scient-markdown-footnote-backlinks";
-    referencePositions.forEach((position, index) => {
+    for (let index = 0; index < referenceCount; index += 1) {
       const backlink = document.createElement("button");
       backlink.type = "button";
       backlink.className = "scient-markdown-footnote-backlink";
@@ -338,9 +339,9 @@ class ScientReferenceNodeView implements NodeView {
       );
       backlink.setAttribute("aria-controls", scientMarkdownFootnoteReferenceId(label, index + 1));
       backlink.addEventListener("mousedown", (event) => event.preventDefault());
-      backlink.addEventListener("click", () => this.navigateToReference(position));
+      backlink.addEventListener("click", () => this.navigateToReference(label, index));
       backlinks.append(backlink);
-    });
+    }
     (this.sourceEditor ?? this.label).after(backlinks);
   }
 
@@ -351,9 +352,10 @@ class ScientReferenceNodeView implements NodeView {
     dom.focus({ preventScroll: true });
   }
 
-  private navigateToReference(position: number): void {
-    const node = this.view.state.doc.nodeAt(position);
-    if (!node) return;
+  /** Edits above a reference move it without renumbering, so its position is read on use. */
+  private navigateToReference(label: string, index: number): void {
+    const position = this.presentation().get(label)?.referencePositions[index];
+    if (position === undefined) return;
     this.view.dispatch(
       this.view.state.tr
         .setSelection(NodeSelection.create(this.view.state.doc, position))

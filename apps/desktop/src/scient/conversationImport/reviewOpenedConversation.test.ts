@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- temporary regular-file fixtures for OS-opened-file identity checks.
+// oxlint-disable effecttsgo/node-builtin-import -- temporary regular-file fixtures for OS-opened-file identity checks.
 import * as NodeEvents from "node:events";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";

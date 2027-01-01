@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- CmdStan, the model, its build and its draws are host files.
+// oxlint-disable effecttsgo/node-builtin-import -- CmdStan, the model, its build and its draws are host files.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";

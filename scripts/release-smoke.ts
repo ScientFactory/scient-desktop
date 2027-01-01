@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- copies the repo to a temp dir and runs release commands with execFileSync
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
@@ -56,6 +56,7 @@ const workspaceFiles = [
   "packages/scient-operations/package.json",
   "packages/scient-pdf-validation/package.json",
   "packages/scient-provider-runtime/package.json",
+  "packages/scient-sheets/package.json",
   "packages/scient-project-init/package.json",
   "packages/scient-citations/package.json",
   "packages/scient-cloud/package.json",
@@ -66,11 +67,13 @@ const workspaceFiles = [
   "packages/shared/package.json",
   "packages/ssh/package.json",
   "packages/tailscale/package.json",
+  "packages/terminal-ghostty/package.json",
   "packages/provider-core/package.json",
   "packages/provider-testing/package.json",
   "packages/provider-pi/package.json",
   "packages/provider-acp/package.json",
   "packages/provider-acp-registry/package.json",
+  "packages/provider-copilot/package.json",
   "packages/provider-cursor/package.json",
   "packages/provider-fx/package.json",
   "packages/provider-kiro/package.json",
@@ -83,6 +86,7 @@ const workspaceFiles = [
   "packages/secret-provider-onepassword/package.json",
   "packages/source-control-azure-devops/package.json",
   "packages/source-control-bitbucket/package.json",
+  "packages/source-control-bitbucket-data-center/package.json",
   "packages/source-control-core/package.json",
   "packages/source-control-cursor-origin/package.json",
   "packages/source-control-definitions/package.json",

@@ -1,5 +1,5 @@
 import { T, Var } from "gt-react";
-import { pdfCitationText, type PdfCitation } from "@t3tools/contracts";
+import { pdfCitationText, type PdfCitation } from "@t3tools/contracts/fileCitations";
 import { pdfCitationDocumentLabel, pdfCitationPages } from "@t3tools/shared/pdfCitations";
 import { useId, type ReactElement } from "react";
 

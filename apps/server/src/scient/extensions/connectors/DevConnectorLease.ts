@@ -3,20 +3,23 @@
  * its access token to dev apps on this machine, so no grant (and its rotating refresh token) is
  * ever copied. Mounted only in the registered home; used only where its copy wrote a binding.
  */
-// @effect-diagnostics nodeBuiltinImport:off -- Constant-time comparison and the home's default path.
+// oxlint-disable effecttsgo/node-builtin-import -- Constant-time comparison and the home's default path.
 import * as NodeCrypto from "node:crypto";
-// @effect-diagnostics nodeBuiltinImport:off -- Loopback requests that never take an HTTP proxy.
+// oxlint-disable effecttsgo/node-builtin-import -- Loopback requests that never take an HTTP proxy.
 import * as NodeHttp from "node:http";
-// @effect-diagnostics nodeBuiltinImport:off -- Constant-time comparison and the home's default path.
+// oxlint-disable effecttsgo/node-builtin-import -- Constant-time comparison and the home's default path.
 import * as NodeOS from "node:os";
-// @effect-diagnostics nodeBuiltinImport:off -- Constant-time comparison and the home's default path.
+// oxlint-disable effecttsgo/node-builtin-import -- Constant-time comparison and the home's default path.
 import * as NodePath from "node:path";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse } from "effect/http";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServer from "effect/http/HttpServer";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
 import {
   isLoopbackIpAddress,

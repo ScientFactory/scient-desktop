@@ -1,12 +1,6 @@
 import { assert, it } from "@effect/vitest";
-import {
-  CommandId,
-  MessageId,
-  ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ThreadId,
-} from "@t3tools/contracts";
+import { CommandId, MessageId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -134,6 +128,7 @@ it.effect("still records a send to a deleted thread as rejected", () =>
 
     const refused = yield* orchestrator.dispatch(send).pipe(Effect.flip);
     assert.equal(refused._tag, "OrchestratorDispatchError");
+    assert.equal(dispatchCommandRpcError(send, refused).commandDisposition, "rejected");
     const replayed = yield* orchestrator.dispatch(send).pipe(Effect.flip);
     assert.equal(replayed._tag, "OrchestratorCommandPreviouslyRejectedError");
   }).pipe(Effect.provide(layerTest)),

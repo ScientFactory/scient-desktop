@@ -30,6 +30,11 @@ export interface LoginBox {
 export interface LoginFieldRules {
   /** Two password fields or a new-password one mean sign-up or change-password: no username or password. */
   readonly refuseNewPasswordPage?: boolean | undefined;
+  /**
+   * Leave HUJI's ID, its email and PIN-and-code boxes out entirely. Scient's own sign-in reads those
+   * forms by their ids (`hujiDetectionScript`), and must never send a text by itself.
+   */
+  readonly skipHujiIdBoxes?: boolean | undefined;
 }
 
 /** The parts of page elements the detector reads, so it needs no DOM types. */
@@ -228,12 +233,21 @@ export function collectLoginFields<Input extends PageInput>(
   inputs: ReadonlyArray<Input>,
   rules: LoginFieldRules = {},
 ) {
-  // HUJI masks the national ID on its temporary-code tab. Only the email pair
-  // belongs to generic password fill and capture. The OTP pair has its own detector.
+  // HUJI masks the national ID like a password on its "With temporary code" and "With OTP" tabs.
+  // It is never a password: it says who the person is, beside the email on the first tab and before
+  // the PIN-and-code box on the other, which only Scient's own HUJI sign-in fills. The password tab,
+  // where a service offers one, and every later step are read as any site's.
   const here = (globalThis as { location?: { origin: string; pathname: string } }).location;
   const huji =
     here?.origin === "https://idp.cc.huji.ac.il" &&
     here.pathname.startsWith("/simplesaml/module.php/hujicc/");
+  const hujiId = (input: Input) =>
+    huji && (input.id === "hujicc-tz9" || input.id === "hujicc-otp-username");
+  const hujiOwn = (input: Input) =>
+    huji &&
+    (hujiId(input) ||
+      input.id === "hujicc-otp-password" ||
+      (rules.skipHujiIdBoxes === true && input.id === "hujicc-sms-email"));
   // A home page's "Enter your email" to sign up or subscribe asks for no saved login. A box marked
   // as a username does, and with a password box on show the form is read as before: some sites sign
   // in and up through one form.
@@ -277,6 +291,12 @@ export function collectLoginFields<Input extends PageInput>(
       (signsUp(step) && !/session/i.test(step))
     );
   };
+  const open = (input: Input) =>
+    !input.disabled &&
+    !input.readOnly &&
+    input.type !== "hidden" &&
+    !input.closest("[hidden], [inert]") &&
+    loginElementVisible(input);
   const fields = inputs.map((input) => {
     // What a person reads beside the box: placeholder, aria label, title, labels, labelledby.
     const text = [
@@ -297,13 +317,7 @@ export function collectLoginFields<Input extends PageInput>(
     return {
       type: input.type,
       autocomplete: input.autocomplete.toLowerCase(),
-      usable:
-        (!huji || input.id === "hujicc-username" || input.id === "hujicc-password-input") &&
-        !input.disabled &&
-        !input.readOnly &&
-        input.type !== "hidden" &&
-        !input.closest("[hidden], [inert]") &&
-        loginElementVisible(input),
+      usable: !hujiOwn(input) && open(input),
       joins: joins(input),
       label: [input.name, input.id, text].join(" "),
       text,
@@ -314,7 +328,25 @@ export function collectLoginFields<Input extends PageInput>(
       pattern: input.pattern,
     };
   });
-  return { inputs, ...detectLoginFields(fields, rules) };
+  const detected = detectLoginFields(fields, rules);
+  const id = rules.skipHujiIdBoxes ? -1 : inputs.findIndex((input) => hujiId(input) && open(input));
+  const idBox = inputs[id];
+  if (!idBox) return { inputs, ...detected, hujiStep: undefined };
+  // The ID goes first; on the texted-code tab, the email of the same form beside it.
+  const email = inputs.findIndex(
+    (input) =>
+      input.id === "hujicc-sms-email" &&
+      input.closest("form") === idBox.closest("form") &&
+      open(input),
+  );
+  return {
+    inputs,
+    username: id,
+    other: email,
+    password: -1,
+    otp: -1,
+    hujiStep: idBox.id === "hujicc-tz9" ? ("sms" as const) : ("otp" as const),
+  };
 }
 
 /**

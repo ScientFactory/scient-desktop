@@ -3,7 +3,7 @@ import {
   ManagedAntigravityRuntime,
   resolveReviewedAntigravityArtifact,
 } from "@scientfactory/provider-runtime";
-import type { AntigravitySettings } from "@t3tools/contracts";
+import type { AntigravitySettings } from "@t3tools/contracts/settings";
 
 import { makeNativeManagedRuntimeResolution } from "./ManagedProviderRuntimeActions.ts";
 

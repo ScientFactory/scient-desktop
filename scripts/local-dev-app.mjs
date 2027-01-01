@@ -8,6 +8,7 @@ import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 import {
   findOwnedDevelopmentProcesses,
+  PS_OPTIONS,
   readOwnedDevelopmentAppProcess,
   removeDevelopmentLaunchFiles,
   resolveDevelopmentAppDisplayName,
@@ -56,6 +57,7 @@ const BACKGROUND_ENVIRONMENT_KEYS = [
   // A loopback feedback service for live checks (infra/scient-feedback/scripts/dev.ts).
   "SCIENT_FEEDBACK_TEST_ENDPOINT",
   "SCIENT_DEV_SIGN_IN_AGENT",
+  "SCIENT_DEV_ANTIGRAVITY_BROWSER",
   "TMPDIR",
   // The standing stable app's launch (scripts/dev-app/controller.mjs).
   "SCIENT_DEV_APP_CHECKOUT",
@@ -398,9 +400,11 @@ export async function startAppInBackground({
       role: paths.role,
     });
     const binary = NodePath.join(paths.appBundlePath, "Contents", "MacOS", "Electron");
-    const command = spawnSync("ps", ["-p", String(coldClaim.receipt.coldPid), "-o", "command="], {
-      encoding: "utf8",
-    });
+    const command = spawnSync(
+      "ps",
+      ["-p", String(coldClaim.receipt.coldPid), "-o", "command="],
+      PS_OPTIONS,
+    );
     if (
       processStartToken(coldClaim.receipt.coldPid, { spawnSync }) !== coldClaim.receipt.coldStart ||
       command.status !== 0 ||
@@ -814,7 +818,11 @@ export async function guardIdentityHome(
  */
 export async function shareDevelopmentIdentity(
   paths,
-  { loadIdentity = () => import("./dev-identity.mjs"), writeLine = console.log } = {},
+  {
+    loadIdentity = () => import("./dev-identity.mjs"),
+    writeLine = console.log,
+    notify = showDevelopmentNotice,
+  } = {},
 ) {
   let identity;
   try {
@@ -850,6 +858,43 @@ export async function shareDevelopmentIdentity(
     const notice = await identity.identityUpdateNotice?.();
     if (notice) writeLine(notice);
   }
+  // The launch log is rarely read, so what needs the owner also shows on screen, once per change.
+  if (result.newNotice)
+    notify(`In the installed app: ${result.refreshNotice}. Run pnpm dev:identity refresh --apply.`);
+  if (result.status === "disabled" || !identity.sharedSignInProblem) return;
+  // Remember the outage across launcher processes, including apps using protected sync.
+  const warned = NodePath.join(paths.stateRoot, ".dev-chatgpt-unavailable");
+  try {
+    const problem = await identity.sharedSignInProblem();
+    if (!problem) {
+      NodeFS.rmSync(warned, { force: true });
+      return;
+    }
+    writeLine(problem);
+    if (pathExists(warned)) return;
+    notify(problem);
+    NodeFS.writeFileSync(warned, "", { flag: "wx", mode: 0o600 });
+  } catch (error) {
+    writeLine(`Could not check or report the shared ChatGPT sign-in (${String(error)}).`);
+  }
+}
+
+/** A macOS notification, which never takes focus. A missing one is no reason to stop a start. */
+function showDevelopmentNotice(message) {
+  if (hostPlatform !== "darwin") return;
+  NodeChildProcess.spawnSync(
+    "/usr/bin/osascript",
+    [
+      "-e",
+      "on run argv",
+      "-e",
+      'display notification (item 1 of argv) with title "Scient dev app"',
+      "-e",
+      "end run",
+      message,
+    ],
+    { stdio: "ignore", timeout: 5_000 },
+  );
 }
 
 async function runApp() {

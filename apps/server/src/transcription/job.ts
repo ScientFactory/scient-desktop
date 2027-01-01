@@ -1,9 +1,11 @@
-// @effect-diagnostics nodeBuiltinImport:off - The streaming pipeline shares the Promise filesystem boundary with the ledger.
+// oxlint-disable effecttsgo/node-builtin-import -- The streaming pipeline shares the Promise filesystem boundary with the ledger.
 import * as Schema from "effect/Schema";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import { atomicWrite, fingerprint, openLedger, timestamp, type Segment } from "./ledger.ts";
-import type { ModelSelection, RecordingSessionType, TranscriptionWord } from "@t3tools/contracts";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { RecordingSessionType } from "@t3tools/contracts/recordingSession";
+import type { TranscriptionWord } from "@t3tools/contracts/transcriptionWords";
 import type { CorrectionMode, CorrectionEstimate, CorrectionOutcome } from "./correction.ts";
 import { recognitionTerms } from "./words.ts";
 import { decodePcm } from "./media.ts";

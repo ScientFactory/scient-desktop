@@ -1,7 +1,10 @@
+import { refuseProjectFiles } from "./visualDraftQuota.testkit";
+import { SourceSessionHistory } from "./sourceSessionHistory";
 import { render as renderScreen, act, fakeTimers } from "../../../test/render";
 import { createTestCheckpointStore } from "~/scient/markdownEditor/persistence/markdownDraftCheckpointTestkit";
 import type * as MarkdownCheckpointModule from "~/scient/markdownEditor/persistence/markdownDraftCheckpoint";
-import { EnvironmentId, type ProjectReadFileResult } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ProjectReadFileResult } from "@t3tools/contracts/project";
 import type { MarkdownSaveIntent } from "@scientfactory/scient-markdown";
 import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 
@@ -46,7 +49,7 @@ vi.mock("@effect/atom-react", async (importOriginal) => {
   return { ...actual, useAtomValue: () => AsyncResult.initial() };
 });
 vi.mock("~/components/files/projectFilesQueryState", async () => {
-  const { ProjectReadFileError } = await import("@t3tools/contracts");
+  const { ProjectReadFileError } = await import("@t3tools/contracts/project");
   const { useSyncExternalStore } = await import("react");
   const subscribe = (listener: () => void) => {
     diskChanges.listeners.add(listener);
@@ -132,6 +135,7 @@ import { chapterEdges, tex, addPackage } from "./latexOwnership.testkit";
 import { project, walk } from "./latexVisualDocument.testkit";
 import { applyLatexVisualDocumentChange } from "./latexVisualDocument";
 import { clearVisualDraft, flushVisualDraft, readPersistedVisualDraft } from "./visualDrafts";
+import { useLatexSourceRecovery } from "./useLatexSourceRecovery";
 import { canApplyRecovery, readStartupRecovery } from "./visualRecovery";
 
 const environmentId = EnvironmentId.make("project-retirement");
@@ -213,6 +217,7 @@ describe("retiring the project's recovery copy", () => {
 
   /** The surface's wiring around the project editor: the open file's session and its pending flag. */
   function Surface(props: {
+    history?: SourceSessionHistory;
     lease: MarkdownPersistenceLease;
     echo?: LatexEditorSourceSnapshot;
     /** The root the open file is shown through; the open file itself by default. */
@@ -272,6 +277,7 @@ describe("retiring the project's recovery copy", () => {
           return outcome;
         }}
         flushReferenceEdits={props.lease.flushNow}
+        sourceSession={props.history}
         documentPersistence={[props.lease]}
         onEditingChange={() => {}}
         onOpenSource={() => {}}
@@ -280,6 +286,15 @@ describe("retiring the project's recovery copy", () => {
         onProjectStateChange={() => {}}
       />
     );
+  }
+  /** The surface's own recovery of the file whose choice is made, whether or not Visual is open. */
+  function FileRecovery({ lease }: { lease: MarkdownPersistenceLease }) {
+    useLatexSourceRecovery(
+      lease,
+      `${environmentId}\0${cwd}\0${lease.target.relativePath}`,
+      "source",
+    );
+    return null;
   }
   /** A surface whose open file is fixed text, for tests that only vary its includes. */
   function FixedSurface(props: { source: string; onEdit?: () => boolean }) {
@@ -415,6 +430,51 @@ describe("retiring the project's recovery copy", () => {
     await mount(fixture, <Surface lease={selected} />);
     return selected;
   }
+
+  it.each(["owned", "another window"])(
+    "checks the persisted project predecessor on a rapid twin undo (%s)",
+    async (writer) => {
+      await using fixture = await setup();
+      const source = tex("First $\\frac{1}{2}$.\n\nTwin $\\frac{1}{2}$ here.");
+      disk.set(path, { source, revision: "r1" });
+      const selected = await openRoot(fixture);
+      const other = JSON.stringify({ source: RECOVERED, baseRevision: "r2" });
+      const checkpoint = (result: LatexVisualEditOutcome) => {
+        const accepted = expectAccepted(result);
+        // Echo the editor checkpoint after the owner accepts the source.
+        visual.props!.projectRecovery!.checkpoint(accepted.snapshot);
+        return accepted;
+      };
+      for (const label of ["First", "Twin"]) {
+        const from = label + " $\\frac{1}{2}";
+        const to = label + " $\\frac{1}{27}";
+        const changed = source.replace(from, to);
+        let edit!: Extract<LatexVisualEditOutcome, { accepted: true }>;
+        await act(async () => {
+          edit = checkpoint(replaceVisualText(source, from, to));
+        });
+        expect(selected.getSnapshot().draftSource).toBe(changed);
+        expect(flushVisualDraft(KEY)).toBe(true);
+        expect(readPersistedVisualDraft(KEY)?.source).toBe(changed);
+        if (writer === "another window" && label === "Twin") localStorage.setItem(SLOT, other);
+        await act(async () => {
+          checkpoint(undo(edit));
+        });
+        // Idle project confirmation must beat the queued 200 ms replacement.
+        await settle(40);
+        expect(selected.getSnapshot()).toMatchObject({ pending: false, draftSource: source });
+        expect(writePaths).toEqual([]);
+        expect(disk.get(path)?.source).toBe(source);
+        if (writer === "another window" && label === "Twin") {
+          expect(localStorage.getItem(SLOT)).toBe(other);
+          expect(readStartupRecovery(KEY, { source }).recovery?.source).toBe(RECOVERED);
+        } else {
+          expect(readStartupRecovery(KEY, { source }).recovery).toBeNull();
+          expect(localStorage.getItem(SLOT)).toBeNull();
+        }
+      }
+    },
+  );
 
   it("keeps a prepared owned edit and its exact undo across a same-owner filename rename", async () => {
     await using fixture = await setup();
@@ -571,6 +631,7 @@ describe("retiring the project's recovery copy", () => {
     });
     await settle(20);
     expect(await loaded).toBe(true);
+    using _quota = refuseProjectFiles(SLOT);
     let checkpointRevision: string | undefined;
     await act(() => {
       const props = visual.props!;
@@ -646,6 +707,113 @@ describe("retiring the project's recovery copy", () => {
     }
     expect(localStorage.getItem(SLOT)).toBeNull();
   });
+
+  /** With a longer file nobody edits, unsaved work is stored file by file, not as one text. */
+  function setAlphaAndBeta() {
+    const root = tex("Intro alpha.\n\n\\input{chapter}\n\n\\input{long}");
+    disk.set(path, { source: root, revision: "r1" });
+    disk.set("chapter.tex", { source: "Opening beta.\n", revision: "c1" });
+    disk.set("long.tex", { source: "Unchanged. ".repeat(200), revision: "l1" });
+  }
+
+  // regression: the draft given up for the file's version was offered as unsaved work
+  it.each([
+    [path, "local"],
+    [path, "disk"],
+    ["chapter.tex", "local"],
+    ["chapter.tex", "disk"],
+  ] as const)("offers nothing on reopening after a choice (%s, %s)", async (file, kept) => {
+    await using fixture = await setup();
+    setAlphaAndBeta();
+    const sessions = [acquire(path), acquire("chapter.tex")];
+    const lease = sessions[file === path ? 0 : 1]!;
+    await mount(
+      fixture,
+      <>
+        <Surface lease={sessions[0]!} />
+        <FileRecovery lease={lease} />
+      </>,
+    );
+    await settle(20);
+    const word = file === path ? "alpha." : "beta.";
+    await act(async () => {
+      const edit = replaceVisualText(visual.props!.source, word, `${word} MINE`);
+      visual.props!.projectRecovery!.checkpoint(expectAccepted(edit).snapshot);
+      expect(flushVisualDraft(KEY)).toBe(true);
+    });
+    const theirs = disk.get(file)!.source.replace(word, `${word} THEIRS`);
+    disk.set(file, { source: theirs, revision: "outside" });
+    await act(async () => expect(await lease.flushNow({ stopOnConflict: true })).toBe(false));
+    expect(localStorage.getItem(SLOT)).toContain("MINE");
+    await act(async () => {
+      const chosen =
+        kept === "disk" ? lease.resolveWithDisk("outside") : lease.resolveWithLocal("outside");
+      if (kept === "local") await acknowledge();
+      expect(await chosen).toBe(true);
+    });
+    await settle(20);
+    expect(disk.get(file)!.source.includes("MINE")).toBe(kept === "local");
+    flushVisualDraft(KEY);
+    const { source, projectRecovery: project } = visual.props!;
+    expect(localStorage.getItem(SLOT)).toBeNull();
+    expect(readStartupRecovery(KEY, { source, project }).recovery).toBeNull();
+  });
+
+  // regression: the choice was skipped while another file was unsaved, and never made up for
+  it.each(["per file", "whole book", "queued edit"])(
+    "drops only the rejected file and keeps checkpointing the other chapter (%s)",
+    async (mode) => {
+      await using fixture = await setup();
+      setAlphaAndBeta();
+      if (mode === "whole book") disk.set("long.tex", { source: "Short.", revision: "l1" });
+      const [root, chapter] = [acquire(path), acquire("chapter.tex")];
+      await mount(
+        fixture,
+        <>
+          <Surface lease={root} />
+          <FileRecovery lease={root} />
+        </>,
+      );
+      await settle(20);
+      const editVisual = (from: string, to: string) =>
+        act(async () => {
+          const edit = replaceVisualText(visual.props!.source, from, to);
+          visual.props!.projectRecovery!.checkpoint(expectAccepted(edit).snapshot);
+        });
+      using quota = mode === "whole book" ? refuseProjectFiles(SLOT) : undefined;
+      for (const word of ["alpha.", "beta."]) {
+        await editVisual(word, `${word} MINE`);
+        expect(flushVisualDraft(KEY)).toBe(true);
+      }
+      expect(typeof readPersistedVisualDraft(KEY)?.source === "string").toBe(mode === "whole book");
+      quota?.mockRestore();
+      const queued = mode === "queued edit";
+      if (queued) await editVisual("beta. MINE", "beta. MINE queued");
+      const theirs = disk.get(path)!.source.replace("alpha.", "alpha. THEIRS");
+      disk.set(path, { source: theirs, revision: "outside" });
+      await act(async () => expect(await root.flushNow({ stopOnConflict: true })).toBe(false));
+      await act(async () => expect(await root.resolveWithDisk("outside")).toBe(true));
+      await settle(20);
+      expect(chapter.getSnapshot().pending).toBe(true);
+      const offered = () => {
+        const { source, projectRecovery: project } = visual.props!;
+        return readStartupRecovery(KEY, { source, project }).recovery;
+      };
+      expect(flushVisualDraft(KEY)).toBe(true);
+      const kept = queued ? "beta. MINE queued" : "beta. MINE";
+      expect(localStorage.getItem(SLOT)).toContain(kept);
+      expect(localStorage.getItem(SLOT)).not.toContain("alpha. MINE");
+      expect(offered()).toBeNull();
+      await editVisual(kept, "beta. NEXT");
+      expect(flushVisualDraft(KEY)).toBe(true);
+      expect(localStorage.getItem(SLOT)).toContain("beta. NEXT");
+      expect(localStorage.getItem(SLOT)).not.toContain("alpha. MINE");
+      await act(() => save(chapter));
+      await settle(20);
+      expect(localStorage.getItem(SLOT)).toBeNull();
+      expect(offered()).toBeNull();
+    },
+  );
 
   it("clears a stored copy that equals a file with nothing unsaved", async () => {
     await using fixture = await setup();
@@ -791,6 +959,104 @@ describe("retiring the project's recovery copy", () => {
 
     // The copy goes only once the write is acknowledged.
     await expectRetiredAfterWrite(record);
+  });
+
+  it.each(["single file", "included file"])(
+    "advances a second view's checkpoint to the newer edit in a %s",
+    async (kind) => {
+      await using fixture = await setup();
+      const withChapter = kind === "included file";
+      disk.set(path, {
+        source: tex(
+          withChapter ? `${"Unchanged root. ".repeat(30)}\n\n\\input{chapter}` : "Original.",
+        ),
+        revision: "r1",
+      });
+      if (withChapter) disk.set("chapter.tex", { source: "Original.", revision: "c1" });
+      const chapter = withChapter ? acquire("chapter.tex") : null;
+      const firstView = await openRoot(fixture);
+      await settle(20);
+      const edit = (from: string, to: string) => {
+        const props = visual.props!;
+        const outcome = expectAccepted(replaceVisualText(props.source, from, to));
+        props.projectRecovery!.checkpoint(outcome.snapshot);
+        return outcome.snapshot.source;
+      };
+      const expectCopy = (source: string, chapterSource: string) => {
+        const stored = readPersistedVisualDraft(KEY);
+        if (withChapter) {
+          expect(stored).toMatchObject({
+            source: null,
+            files: [{ path: "chapter.tex", source: chapterSource }],
+          });
+        } else expect(stored?.source).toBe(source);
+      };
+      const first = await act(() => edit("Original.", "First draft."));
+      expect(flushVisualDraft(KEY)).toBe(true);
+      expectCopy(first, "First draft.");
+      const latest = await act(() => edit("First draft.", "Latest draft."));
+      expectCopy(first, "First draft.");
+
+      await mount(fixture, <Surface lease={acquire(path)} />);
+      const reopened = visual.props!;
+      expect(reopened.source).toBe(latest);
+      expect(
+        readStartupRecovery(KEY, { source: reopened.source, project: reopened.projectRecovery! })
+          .recovery,
+      ).toBeNull();
+      expectCopy(latest, "Latest draft.");
+      await act(() => save(chapter ?? firstView));
+    },
+  );
+
+  it("recovers a detached chapter even when its replacement starts with identical text", async () => {
+    await using fixture = await setup();
+    const rootSource = tex(`${"Unchanged introduction. ".repeat(20)}\n\n\\input{a}`);
+    disk.set(path, { source: rootSource, revision: "r1" });
+    disk.set("a.tex", { source: "Original chapter.", revision: "a1" });
+    disk.set("b.tex", { source: "Shared chapter.", revision: "b1" });
+    acquire("a.tex");
+    const root = await openRoot(fixture);
+    await settle(20);
+    const edit = (from: string, to: string) => {
+      const props = visual.props!;
+      const outcome = expectAccepted(replaceVisualText(props.source, from, to));
+      props.projectRecovery!.checkpoint(outcome.snapshot);
+      return outcome.snapshot.source;
+    };
+    const first = await act(() => edit("Original chapter.", "Shared chapter."));
+    expect(flushVisualDraft(KEY)).toBe(true);
+    const detached = readPersistedVisualDraft(KEY);
+    expect(detached).toMatchObject({
+      source: null,
+      files: [{ path: "a.tex", source: "Shared chapter." }],
+    });
+
+    await act(() => {
+      expect(
+        root.change(rootSource.replace("\\input{a}", "\\input{b}"), root.getSnapshot().editVersion),
+      ).toBe(true);
+    });
+    await settle(20);
+    expect(visual.props!.source).toBe(first);
+    const latest = await act(() => edit("Shared chapter.", "New chapter draft."));
+    expect(flushVisualDraft(KEY)).toBe(false);
+    expect(readPersistedVisualDraft(KEY)).toEqual(detached);
+
+    const reopened = visual.props!;
+    expect(reopened.source).toBe(latest);
+    expect(
+      readStartupRecovery(KEY, { source: latest, project: reopened.projectRecovery! }).recovery,
+    ).toMatchObject({ source: null, text: "% a.tex\nShared chapter.", parked: true });
+    const replacement = readPersistedVisualDraft(KEY);
+    expect(replacement?.baseRevision).toContain("b.tex");
+    if (replacement?.source === null) {
+      expect(replacement.files).toContainEqual({
+        path: "b.tex",
+        source: "New chapter draft.",
+        baseRevision: "b1",
+      });
+    } else expect(replacement?.source).toBe(latest);
   });
 
   it("keeps it when an included file returns while its session has unsaved work", async () => {
@@ -1092,6 +1358,42 @@ describe("retiring the project's recovery copy", () => {
     });
   });
 
+  it.each([path, "one.tex"])(
+    "takes edits in every file while %s waits on a conflict, and leaves that file as it is",
+    async (held) => {
+      await using fixture = await setup();
+      disk.set(path, { source: tex("Root.\n\n\\input{one}\n\n\\input{two}"), revision: "r1" });
+      disk.set("one.tex", { source: "One.\n", revision: "o1" });
+      disk.set("two.tex", { source: "Two.\n", revision: "t1" });
+      await openRoot(fixture);
+      await settle(20);
+      const [conflicted, other] = [acquire(held), acquire("two.tex")];
+      const passage = held === path ? "Root" : "One";
+      await editCurrent(`${passage}.`, `${passage}, mine.`);
+      const theirs = disk.get(held)!.source.replace(`${passage}.`, `${passage}, theirs.`);
+      disk.set(held, { source: theirs, revision: "outside" });
+      // Preparing a build saves every file, and stops at the first conflict.
+      await act(async () => {
+        expect(await conflicted.flushNow({ stopOnConflict: true })).toBe(false);
+      });
+      await settle(2000);
+      const conflict = { externalSource: theirs, externalRevision: "outside" };
+      expect(conflicted.getSnapshot().conflict).toEqual(conflict);
+
+      await editCurrent("Two.", "Two, edited.");
+      await act(() => save(other));
+      expect(disk.get("two.tex")!.source).toBe("Two, edited.\n");
+      expect(conflicted.getSnapshot().conflict).toEqual(conflict);
+
+      await editCurrent(`${passage}, mine.`, `${passage}, mine too.`);
+      const mine = theirs.replace("theirs", "mine too");
+      expect(conflicted.getSnapshot().draftSource).toBe(mine);
+      await settle(5000);
+      expect(disk.get(held)!.source).toBe(theirs);
+      expect(conflicted.getSnapshot()).toMatchObject({ conflict, draftSource: mine });
+    },
+  );
+
   it("opens around a chapter that is not there and a file of the TeX distribution", async () => {
     await using fixture = await setup();
 
@@ -1341,6 +1643,34 @@ describe("retiring the project's recovery copy", () => {
     expect(disk.get("data.txt")!.source).toBe("Plain data.\n");
   });
 
+  it.each(["\\input{chapter}", "\\include{gone}"])(
+    "releases shared history after project discovery settles for %s",
+    async (addition) => {
+      await using fixture = await setup();
+      const root = tex("Intro.\n\n\\input{chapter}");
+      disk.set(path, { source: root, revision: "r1" });
+      disk.set("chapter.tex", { source: "Chapter.\n", revision: "c1" });
+      const lease = acquire(path, {});
+      const history = new SourceSessionHistory(lease);
+      await mount(fixture, <Surface lease={lease} history={history} />);
+      await settle(20);
+      expect(visual.props!.sourceOwner).toBeDefined();
+      history.registerHistory(() => true);
+      history.registerHistory(null);
+      expect(history.ownsHistory).toBe(true);
+      await act(async () => {
+        expect(
+          lease.change(
+            tex("Intro.\n\n\\input{chapter}\n" + addition),
+            lease.getSnapshot().editVersion,
+          ),
+        ).toBe(true);
+      });
+      await settle(20);
+      expect(visual.props!.sourceOwner).toBeUndefined();
+      expect(history.historyState()).toEqual({ shared: false, generation: 1 });
+    },
+  );
   it("updates repeated appearances from one native edit and undoes exact bytes before rendering", async () => {
     await using fixture = await setup();
 

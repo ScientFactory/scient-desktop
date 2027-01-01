@@ -3,7 +3,8 @@
  * process listens on the challenge's loopback redirect, so opening the page while it runs
  * finishes the sign-in there. Scient keeps the page server-side and never fetches it.
  */
-import type { OrchestrationV2PluginSignIn, ProviderThreadId, ThreadId } from "@t3tools/contracts";
+import type { OrchestrationV2PluginSignIn } from "@t3tools/contracts/scient/pluginSignIn";
+import type { ProviderThreadId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Predicate from "effect/Predicate";
 import type * as EffectAcpSchema from "effect-acp/compat";
 

@@ -1,10 +1,10 @@
 import { msg, T, useGT, useMessages } from "gt-react";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   ProviderConnectionAccount,
   ProviderManagedRuntimeAction,
-  ServerProvider,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerLifecycle";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import {
   CheckCircle2Icon,
   DownloadIcon,

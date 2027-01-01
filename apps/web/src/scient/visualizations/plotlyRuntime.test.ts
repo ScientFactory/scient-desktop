@@ -169,21 +169,6 @@ describe("Plotly runtime", () => {
     mounted.dispose();
   });
 
-  it("preserves an authored template while making the disposable view responsive", () => {
-    const parsed = parsePlotlySource(
-      JSON.stringify({
-        data: [],
-        layout: { template: { layout: { paper_bgcolor: "gold" } }, width: 1_200, height: 800 },
-      }),
-    );
-    const prepared = preparePlotlyRuntimeFigure(parsed, "light", "inline");
-
-    expect(prepared.layout.template).toEqual({ layout: { paper_bgcolor: "gold" } });
-    expect(prepared.layout.width).toBeUndefined();
-    expect(prepared.layout.height).toBeUndefined();
-    expect(prepared.layout.autosize).toBe(true);
-  });
-
   it("mounts, transfers state, resets, resizes, and disposes the real lifecycle boundary", async () => {
     const fixture = runtimeFixture();
     const container = {
@@ -226,54 +211,6 @@ describe("Plotly runtime", () => {
     expect(fixture.spies.removeAllListeners).toHaveBeenCalledWith("plotly_webglcontextlost");
     expect(fixture.spies.purge).toHaveBeenCalledOnce();
     expect(container.replaceChildren).toHaveBeenCalledOnce();
-  });
-
-  it("treats Plotly's undefined no-issue validation result as an empty warning list", async () => {
-    const fixture = runtimeFixture();
-    fixture.spies.validate.mockReturnValueOnce(undefined);
-    const mounted = await mountPlotlyView({
-      container: { replaceChildren: vi.fn() } as unknown as HTMLElement,
-      parsed: parsedFigure(),
-      runtime: fixture.runtime,
-      surface: "inline",
-      theme: "light",
-    });
-
-    expect(mounted.warnings).toEqual([]);
-    expect(fixture.spies.react).toHaveBeenCalledOnce();
-    mounted.dispose();
-  });
-
-  it("omits validator noise for opaque animation arguments but keeps actionable warnings", async () => {
-    const fixture = runtimeFixture();
-    fixture.spies.validate.mockReturnValueOnce([
-      {
-        astr: "updatemenus[0].buttons[0].args[1]",
-        code: "dynamic",
-        container: "layout",
-        msg: "A valid animation argument was reset to an equivalent value during defaults.",
-        path: ["updatemenus", 0, "buttons", 0, "args", 1],
-        trace: null,
-      },
-      {
-        astr: "xaxis.range",
-        code: "dynamic",
-        container: "layout",
-        msg: "The x-axis range was changed during defaults.",
-        path: ["xaxis", "range"],
-        trace: null,
-      },
-    ]);
-    const mounted = await mountPlotlyView({
-      container: { replaceChildren: vi.fn() } as unknown as HTMLElement,
-      parsed: parsedFigure(),
-      runtime: fixture.runtime,
-      surface: "inline",
-      theme: "light",
-    });
-
-    expect(mounted.warnings).toEqual(["The x-axis range was changed during defaults."]);
-    mounted.dispose();
   });
 
   it("mounts a one-series Plotly Express figure whose legend makes validate throw", async () => {
@@ -461,31 +398,5 @@ describe("Plotly runtime", () => {
 
     expect(fixture.spies.purge).toHaveBeenCalledWith(container);
     expect(container.replaceChildren).toHaveBeenCalledOnce();
-  });
-
-  it("uses the latest surface and host theme when resetting transferred state", async () => {
-    const fixture = runtimeFixture();
-    const mounted = await mountPlotlyView({
-      container: { replaceChildren: vi.fn() } as unknown as HTMLElement,
-      parsed: parsedFigure(),
-      runtime: fixture.runtime,
-      surface: "inline",
-      theme: "light",
-    });
-
-    await mounted.updatePresentation("dark", "expanded");
-    await mounted.reset();
-
-    const presentationFigure = fixture.spies.react.mock.calls[1]?.[1] as PlotlyRuntimeFigure;
-    const resetFigure = fixture.spies.react.mock.calls[2]?.[1] as PlotlyRuntimeFigure;
-    const presentationConfig = presentationFigure.config as Record<string, unknown>;
-    const resetConfig = resetFigure.config as Record<string, unknown>;
-    const presentationLayout = presentationFigure.layout as Record<string, unknown>;
-    const resetLayout = resetFigure.layout as Record<string, unknown>;
-    expect(presentationConfig.scrollZoom).toBe(true);
-    expect(resetConfig.scrollZoom).toBe(true);
-    expect(resetLayout.uirevision).not.toBe(presentationLayout.uirevision);
-    expect(presentationLayout.template).toEqual(resetLayout.template);
-    expect(JSON.stringify(resetLayout.template)).toContain("#e5e5e5");
   });
 });

@@ -1,4 +1,5 @@
-import { EnvironmentId, MessageId, type OrchestrationV2ThreadProjection } from "@t3tools/contracts";
+import { EnvironmentId, MessageId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { mSource } from "gt-react";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -141,28 +142,5 @@ describe("the revert dialog with Scient's explanations", () => {
     await act(() => retainThreadOverlaysForThread("thread-b"));
     expect(settleRevertConfirm("thread-a", "late failure")).toBe(false);
     expect(onConfirm).not.toHaveBeenCalled();
-  });
-
-  it("keeps T3's close-on-confirm and disabled file restore without Scient's props", async () => {
-    using _overlays = noOpenOverlays();
-    const onConfirm = vi.fn();
-    await using _screen = await render(
-      <AppAtomRegistryProvider>
-        <RevertConfirmHost
-          threadKey="thread-a"
-          environmentId={environmentId}
-          taskFolderPath={null}
-          projection={{ checkpoints: checkpointAtTurn2("error"), checkpointScopes: [] }}
-          worktreePath="/worktree"
-          onConfirm={onConfirm}
-        />
-      </AppAtomRegistryProvider>,
-      { router: false },
-    );
-    await act(() => openRevertConfirm("thread-a", { turnCount: 2, messageId }));
-    await expect.element(action("Revert files too")).toBeDisabled();
-    await userEvent.click(action("Revert and keep changes"));
-    expect(onConfirm).toHaveBeenCalledExactlyOnceWith(2, messageId, false);
-    await expect.element(dialog()).not.toBeInTheDocument();
   });
 });

@@ -14,6 +14,28 @@ export interface SourceFullTextCacheEntry {
   readonly document: FullTextSearchDocument;
 }
 
+/** One text with its folded pages; a text without words keeps none of its pages. */
+export function sourceFullTextEntry(
+  text: ScientSourceExtractedFullText,
+): SourceFullTextCacheEntry & { readonly cost: number } {
+  const kept = fullTextHasText(text) ? text : { ...text, pages: [] };
+  const pages = kept.pages.map((page) => ({
+    page: page.page,
+    folded: foldText(page.text, "search").text,
+  }));
+  return {
+    text: kept,
+    document: { key: text.sha256, pages },
+    cost:
+      ENTRY_COST +
+      kept.pages.reduce(
+        (total, page, index) =>
+          total + 2 * PAGE_COST + page.text.length + pages[index]!.folded.length,
+        0,
+      ),
+  };
+}
+
 /**
  * Least-recently-used cache of extracted text and its folded search pages,
  * bounded by entries and by cost. Text without any characters keeps no pages:
@@ -47,22 +69,7 @@ export function makeSourceFullTextCache(
         entries.set(text.sha256, cached);
         return cached;
       }
-      const kept = fullTextHasText(text) ? text : { ...text, pages: [] };
-      const pages = kept.pages.map((page) => ({
-        page: page.page,
-        folded: foldText(page.text, "search").text,
-      }));
-      const entry = {
-        text: kept,
-        document: { key: text.sha256, pages },
-        cost:
-          ENTRY_COST +
-          kept.pages.reduce(
-            (total, page, index) =>
-              total + 2 * PAGE_COST + page.text.length + pages[index]!.folded.length,
-            0,
-          ),
-      };
+      const entry = sourceFullTextEntry(text);
       entries.set(text.sha256, entry);
       cost += entry.cost;
       evict(text.sha256);

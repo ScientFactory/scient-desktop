@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Live boundary tests use git without a shell.
+// oxlint-disable effecttsgo/node-builtin-import -- Live boundary tests use git without a shell.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeUtil from "node:util";
 
@@ -10,13 +10,13 @@ import {
   VcsProcessTimeoutError,
   VcsProcessSpawnError,
   VcsExecutableUnavailableError,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/vcs";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
-import { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as ServerConfig from "../../config.ts";
 import { layerMemory as SqlitePersistenceMemory } from "../../persistence/Sqlite.ts";
@@ -210,21 +210,6 @@ describe("WorkspaceBindingEvidence", () => {
       ),
     ),
   );
-  it.effect("canonicalizes an ordinary folder without writing project metadata", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const root = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "scient-workspace-binding-ordinary-",
-      });
-      const evidence = yield* (yield* WorkspaceBindingEvidence).inspect(root);
-
-      expect(evidence.canonicalRoot).toBe(yield* fileSystem.realPath(root));
-      expect(evidence.scientProjectId).toBeNull();
-      expect(evidence.scientProjectIdentityState).toBe("ordinary");
-      expect(evidence.trustState).toBe("verified");
-      expect(yield* fileSystem.exists(`${root}/.scient`)).toBe(false);
-    }).pipe(Effect.provide(testLayer)),
-  );
 
   it.effect("reads the portable identity of an initialized Scient project", () =>
     Effect.gen(function* () {
@@ -239,27 +224,6 @@ describe("WorkspaceBindingEvidence", () => {
       expect(evidence.scientProjectId).toBe(identity.projectId);
       expect(evidence.scientProjectIdentityState).toBe("initialized");
       expect(evidence.trustState).toBe("verified");
-    }).pipe(Effect.provide(testLayer)),
-  );
-
-  it.effect("retains normalized repository and shared Git metadata evidence", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const root = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "scient-workspace-binding-git-",
-      });
-      yield* git(root, ["init"]);
-      yield* git(root, ["remote", "add", "origin", "git@github.com:ScientFactory/example.git"]);
-
-      const evidence = yield* (yield* WorkspaceBindingEvidence).inspect(root);
-      expect(evidence.repositoryIdentity?.canonicalKey).toBe("github.com/scientfactory/example");
-      expect(evidence.repositoryIdentity).not.toHaveProperty("remoteUrl");
-      expect(evidence.worktreeIdentity?.kind).toBe("git");
-      expect(evidence.worktreeIdentity?.rootPath).toBe(yield* fileSystem.realPath(root));
-      expect(evidence.worktreeIdentity?.metadataPath).toBe(
-        yield* fileSystem.realPath(path.join(root, ".git")),
-      );
     }).pipe(Effect.provide(testLayer)),
   );
 

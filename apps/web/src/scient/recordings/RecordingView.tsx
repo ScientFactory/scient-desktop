@@ -11,7 +11,7 @@ import {
   MenuTrigger,
 } from "../../components/ui/menu";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useGT, useLocale } from "gt-react";
 import {
   ArrowDownIcon,
@@ -30,8 +30,9 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from "../../components/u
 import { Popover, PopoverPopup, PopoverTrigger } from "../../components/ui/popover";
 import { Sheet, SheetPopup, SheetHeader, SheetTitle } from "../../components/ui/sheet";
 import { Toggle, ToggleGroup } from "../../components/ui/toggle-group";
-import { languageLabel } from "../../lib/languageLabel";
+import { speechLanguageLabel } from "@t3tools/client-runtime/speech-model-search";
 import { listRecordingNotes, transcriptionCommand } from "../../rpc/transcription";
+import { findBarStepFromKey } from "../../keybindings";
 import { useClientSettings } from "../../hooks/useSettings";
 import { ScientTooltip } from "../presentation/ScientTooltip";
 import { AskRecordingButton } from "./AskRecordingButton";
@@ -432,7 +433,7 @@ export function RecordingView({
               <dd>
                 {current.job.settings.language === "auto"
                   ? gt`Auto-detect`
-                  : languageLabel(current.job.settings.language, locale)}
+                  : speechLanguageLabel(current.job.settings.language, locale)}
               </dd>
               {current.created ? (
                 <>
@@ -540,7 +541,25 @@ export function RecordingView({
             <div className="ms-auto flex min-w-0 items-center gap-1">
               {!notesOpen &&
                 (showFind ? (
-                  <InputGroup className="w-64 max-w-full">
+                  <InputGroup
+                    className="w-64 max-w-full"
+                    role="search"
+                    aria-label={gt`Find in transcript`}
+                    onKeyDown={(event) => {
+                      if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229)
+                        return;
+                      const step = findBarStepFromKey(event.nativeEvent, findField.current);
+                      if (step !== null) {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        findNext(step);
+                      } else if (event.key === "Escape") {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        closeFind();
+                      }
+                    }}
+                  >
                     <InputGroupAddon>
                       <SearchIcon />
                     </InputGroupAddon>
@@ -562,10 +581,6 @@ export function RecordingView({
                           setFollow(false);
                           void list.current?.scrollToIndex({ index: match, animated: false });
                         }
-                      }}
-                      onKeyDown={(event) => {
-                        if (event.key === "Enter") findNext(event.shiftKey ? -1 : 1);
-                        if (event.key === "Escape") closeFind();
                       }}
                     />
                     <InputGroupAddon align="inline-end">

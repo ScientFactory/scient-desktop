@@ -3,11 +3,12 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Effect from "effect/Effect";
 import { AnalyticsService } from "./AnalyticsService.ts";
 import { makeAnalyticsUiAdapter } from "./AnalyticsUiAdapter.ts";
+import { makeTestAnalytics } from "../../testkit/AnalyticsFixtures.ts";
 
 function fixture() {
   const events: unknown[] = [];
   const service = AnalyticsService.of({
-    recordOwners: () => Effect.void,
+    ...makeTestAnalytics(),
     record: (name, properties) =>
       Effect.sync(() => {
         events.push({ name, properties });
@@ -19,6 +20,64 @@ function fixture() {
 }
 
 describe("UI operation collection context", () => {
+  it.effect("allows current UI actions, rejects server-only signals and stale contexts", () =>
+    Effect.gen(function* () {
+      const f = fixture();
+      const ui = makeAnalyticsUiAdapter(f.service, { available: true });
+      const collectionContext = (yield* ui.status).collectionContext;
+      const event = {
+        name: "work.observed",
+        properties: { signal: "agent_artifact", result: "opened" },
+      };
+      expect((yield* ui.record(event)).accepted).toBe(false);
+      expect((yield* ui.record({ ...event, collectionContext })).accepted).toBe(true);
+      for (const signal of [
+        "checkpoint",
+        "speech",
+        "machine",
+        "terminal",
+        "drained",
+        "startup",
+        "event_loop_stall",
+        "redirect",
+      ])
+        expect(
+          (yield* ui.record({ ...event, collectionContext, properties: { signal } })).accepted,
+        ).toBe(false);
+      expect(f.events).toEqual([event]);
+      for (const signal of ["experience", "dictation"]) {
+        const action = {
+          ...event,
+          properties: { signal, step: signal === "dictation" ? "recording" : "switch_ready" },
+        };
+        expect((yield* ui.record({ ...action, collectionContext: "stale" })).accepted).toBe(false);
+        expect((yield* ui.record({ ...action, collectionContext })).accepted).toBe(true);
+        expect(f.events.at(-1)).toEqual(action);
+      }
+    }).pipe(Effect.provide(NodeCrypto.layer)),
+  );
+  it.effect(
+    "takes an Office session only in its own context, and never the state of a switch",
+    () =>
+      Effect.gen(function* () {
+        const f = fixture();
+        const ui = makeAnalyticsUiAdapter(f.service, { available: true });
+        const collectionContext = (yield* ui.status).collectionContext;
+        const event = {
+          name: "office.session.ended",
+          properties: { app: "word", actions: ["bold"], actionVia: ["menu"], actionCounts: [2] },
+        };
+        expect((yield* ui.record(event)).accepted).toBe(false);
+        expect((yield* ui.record({ ...event, collectionContext: "stale" })).accepted).toBe(false);
+        expect((yield* ui.record({ ...event, collectionContext })).accepted).toBe(true);
+        const forged = {
+          name: "office.switch.observed",
+          properties: { app: "word", enabled: true },
+        };
+        expect((yield* ui.record({ ...forged, collectionContext })).accepted).toBe(false);
+        expect(f.events).toEqual([event]);
+      }).pipe(Effect.provide(NodeCrypto.layer)),
+  );
   it.effect("fences all voice stages across a server restart without exporting the context", () =>
     Effect.gen(function* () {
       const f = fixture();

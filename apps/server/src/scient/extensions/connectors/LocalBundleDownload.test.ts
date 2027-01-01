@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Local servers stand in for a bundle's address.
+// oxlint-disable effecttsgo/node-builtin-import -- Local servers stand in for a bundle's address.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeHttp from "node:http";
 import * as NodeOS from "node:os";

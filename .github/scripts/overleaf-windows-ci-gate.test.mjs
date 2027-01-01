@@ -1,3 +1,4 @@
+import "./git-fixture-env.cjs";
 import * as NodeAssert from "node:assert/strict";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
@@ -45,6 +46,9 @@ NodeTest.test(
       "pnpm-lock.yaml",
       "package.json",
       ".github/workflows/ci.yml",
+      ".github/scripts/ci-gate-inputs.mjs",
+      "vite.config.ts",
+      "vite.package.config.ts",
     ]) {
       NodeAssert.equal(needsWindowsOverleaf([path]), true, path);
     }

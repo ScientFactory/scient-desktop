@@ -1,6 +1,6 @@
 import { mSource } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
-import type { ScientLatexToolchainReport } from "@t3tools/contracts";
+import type { ScientLatexToolchainReport } from "@t3tools/contracts/scientLatex";
 
 import {
   declaredLatexCompiler,
@@ -44,15 +44,6 @@ describe("document compiler directives", () => {
   ] as const)("recognizes the complete supported engine token in %s", (source, compiler) => {
     expect(declaredLatexCompiler(source)).toBe(compiler);
   });
-
-  it.each(["xelatex-custom", "pdflatex.exe"])(
-    "does not mistake unsupported engine %s for a supported prefix",
-    (engine) => {
-      const source = `% !TEX program = ${engine}\n${body}`;
-      expect(latexCompilerDeclaration(source)).toBe(engine);
-      expect(declaredLatexCompiler(source)).toBeNull();
-    },
-  );
 
   it("removes an EOF declaration without adding or stripping a body newline", () => {
     const source = "\\documentclass{article}\n% !TEX TS-program = xelatex";

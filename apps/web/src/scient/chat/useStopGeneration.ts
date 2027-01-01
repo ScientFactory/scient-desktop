@@ -1,4 +1,4 @@
-import type { RunId } from "@t3tools/contracts";
+import type { RunId } from "@t3tools/contracts/baseSchemas";
 import type { ThreadStructure } from "@t3tools/client-runtime/state/models";
 import { useRef, useState } from "react";
 
@@ -30,7 +30,8 @@ export function useStopGeneration(input: {
     if (ownedRunId === undefined || turnItems === undefined) return false;
     let requested = false;
     for (const item of turnItems) {
-      if (item.runId !== ownedRunId || item.nodeId !== rootNodeId) continue;
+      if (item.runId !== ownedRunId || item.nodeId !== rootNodeId || item.status === "cancelled")
+        continue;
       if (item.type === "run_interrupt_result") return false;
       if (item.type === "run_interrupt_request") requested = true;
     }

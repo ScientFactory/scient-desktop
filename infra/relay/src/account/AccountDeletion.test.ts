@@ -36,6 +36,7 @@ const relaySettings: RelayConfiguration.RelayConfiguration["Service"] = {
   cloudMintPublicKey: "mint-public",
   managedEndpointBaseDomain: undefined,
   managedEndpointNamespace: "dev",
+  managedEndpointConnectorTokenKey: Redacted.make("unused"),
 };
 
 const sessionJwt = (issuer: string) =>

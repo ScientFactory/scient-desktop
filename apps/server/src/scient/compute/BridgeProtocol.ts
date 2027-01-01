@@ -1,6 +1,3 @@
-// @effect-diagnostics schemaSyncInEffect:off -- literal and payload decode are synchronous.
-// @effect-diagnostics missingEffectContext:off -- sync decode does not require runtime services.
-// @effect-diagnostics unknownInRequirementsChannel:off -- sync decode has no context requirements.
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 

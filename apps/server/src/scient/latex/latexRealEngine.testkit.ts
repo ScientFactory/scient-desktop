@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- the round trip reads the published PDF with Poppler.
+// oxlint-disable effecttsgo/node-builtin-import -- the round trip reads the published PDF with Poppler.
 /**
  * Real-engine scenarios for LatexBuildService with every production service. Two callers run
  * them: `LatexRealEngine.test.ts` against an engine already on PATH, and the TinyTeX asset
@@ -11,7 +11,7 @@ import * as NodePath from "node:path";
 import * as NodePlatformCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import type { PdfSourceDescriptor } from "@scientfactory/document-artifacts";
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { expect } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -209,6 +209,68 @@ export const compilesNestedRootFromFragment = (options: LatexRealEngineOptions =
         ]);
         yield* expectPublishedPdf(store, finished.descriptor);
       }),
+  );
+
+/**
+ * A paper that reads a source and a bibliography from another project and looks for a file that
+ * isn't there. Only a real engine shows how its records name them.
+ */
+export const followsInputsInAnotherProject = (options: LatexRealEngineOptions = {}) =>
+  scenario({ "shared/local.tex": "Local text.\n" }, options, (workspaceRoot) =>
+    Effect.gen(function* () {
+      const service = yield* LatexBuildService;
+      const workspaceFiles = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const other = yield* fileSystem.realPath(
+        yield* fileSystem.makeTempDirectoryScoped({ prefix: "scient-latex-engine-other-" }),
+      );
+      const save = (cwd: string, relativePath: string, contents: string) =>
+        workspaceFiles.writeFile({ cwd, relativePath, contents });
+      const reference = (title: string) =>
+        `@article{k,title={${title}},author={A},year={2020},journal={J}}\n`;
+      const named = `../../${NodePath.basename(other)}`;
+      yield* save(other, "shared.tex", "Shared text.\n");
+      yield* save(other, "bib/refs.bib", reference("One"));
+      yield* save(
+        workspaceRoot,
+        "paper/main.tex",
+        [
+          "\\documentclass{article}",
+          "\\begin{document}",
+          `\\input{../shared/local}\\input{${named}/shared}\\cite{k}`,
+          `\\IfFileExists{${named}/later/optional.tex}{Found.}{Missing.}`,
+          // latexmk runs BibTeX in the output folder, where a relative path leads elsewhere.
+          `\\bibliographystyle{plain}\\bibliography{${other.replaceAll("\\", "/")}/bib/refs}`,
+          "\\end{document}",
+          "",
+        ].join("\n"),
+      );
+      const input = { workspaceRoot, relativePath: "paper/main.tex" };
+      const state = service.status(input).pipe(Effect.map((snapshot) => snapshot.state));
+      const build = Effect.gen(function* () {
+        yield* service.requestBuild(input);
+        const finished = yield* awaitLatexBuildTerminal(service, input);
+        expect(finished).toMatchObject({ state: "succeeded", failureSummary: null });
+        expect(Object.keys(finished.visualSourceRevisions ?? {}).sort()).toEqual([
+          "paper/main.tex",
+          "shared/local.tex",
+        ]);
+      });
+      yield* build;
+      // Linux can give a new folder the inode of the build's work folder, which is gone by now.
+      yield* fileSystem.makeDirectory(NodePath.join(other, "chapters"));
+      yield* fileSystem.writeFileString(NodePath.join(other, "chapters/notes.tex"), "Notes.\n");
+      yield* save(other, "chapters/notes.tex", "Unrelated.\n");
+      expect(yield* state).toBe("succeeded");
+      yield* save(other, "shared.tex", "Changed text.\n");
+      expect(yield* state).toBe("idle");
+      yield* build;
+      yield* save(other, "bib/refs.bib", reference("Two"));
+      expect(yield* state).toBe("idle");
+      yield* build;
+      yield* save(other, "later/optional.tex", "Optional.\n");
+      expect(yield* state).toBe("idle");
+    }),
   );
 
 /**

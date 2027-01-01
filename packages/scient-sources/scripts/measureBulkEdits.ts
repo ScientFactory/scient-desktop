@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- A measurement script that builds real library and project folders.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console -- A measurement script that builds real library and project folders and prints its timings.
 /**
  * Times a bulk tag and its Undo on a large store, then pinning and unpinning; the scale gate reruns it.
  *   node scripts/measureBulkEdits.ts [--records 20000] [--edit 1000] [--backend library|project]

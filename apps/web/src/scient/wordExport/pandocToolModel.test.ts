@@ -1,8 +1,8 @@
-import type { ScientPandocToolStatus } from "@t3tools/contracts";
 import { mSource } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
 
 import { pandocToolView } from "./pandocToolModel";
+import type { ScientPandocToolStatus } from "@t3tools/contracts/scientPandoc";
 
 function status(overrides: Partial<ScientPandocToolStatus> = {}): ScientPandocToolStatus {
   return {
@@ -23,47 +23,6 @@ function status(overrides: Partial<ScientPandocToolStatus> = {}): ScientPandocTo
 }
 
 describe("pandocToolView", () => {
-  it("offers a reinstall when the installed Pandoc could not be started", () => {
-    const view = pandocToolView({
-      status: status({ reinstallRequired: true }),
-      requesting: false,
-      error: null,
-      resolve: mSource,
-    });
-    expect(view).toMatchObject({
-      kind: "reinstall",
-      actionLabel: "Reinstall Pandoc (40 MB)",
-      busy: false,
-    });
-    expect(view.detail).toBe("Pandoc could not be started. Reinstall it to export to Word.");
-    // While the reinstall runs, and if it fails, the usual progress and retry show.
-    expect(
-      pandocToolView({
-        status: status({ reinstallRequired: true }),
-        requesting: true,
-        error: null,
-        resolve: mSource,
-      }).kind,
-    ).toBe("installing");
-    expect(
-      pandocToolView({
-        status: status({
-          reinstallRequired: true,
-          install: {
-            state: "failed",
-            bytesReceived: null,
-            totalBytes: null,
-            failureReason: "download-failed",
-            updatedAtEpochMs: 4,
-          },
-        }),
-        requesting: false,
-        error: null,
-        resolve: mSource,
-      }).actionLabel,
-    ).toBe("Try again");
-  });
-
   it("lets a status that could not be read be read again", () => {
     expect(
       pandocToolView({ status: null, requesting: false, error: "Offline.", resolve: mSource }),

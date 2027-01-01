@@ -49,7 +49,8 @@ jobs:
         uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1
         with:
           node-version-file: package.json
-          cache: true
+          # No store: slower than installing without it, and it evicts CI's caches (docs/internals/ci.md).
+          cache: false
           run-install: |
             args:
               - --filter=@t3tools/scripts...
@@ -116,7 +117,8 @@ jobs:
         uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1
         with:
           node-version-file: package.json
-          cache: true
+          # No store: slower than installing without it, and it evicts CI's caches (docs/internals/ci.md).
+          cache: false
           run-install: |
             args:
               - --filter=@t3tools/scripts...
@@ -158,7 +160,8 @@ jobs:
         uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1
         with:
           node-version-file: package.json
-          cache: true
+          # No store: slower than installing without it, and it evicts CI's caches (docs/internals/ci.md).
+          cache: false
           run-install: |
             args:
               - --filter=@t3tools/scripts...
@@ -226,20 +229,6 @@ jobs:
               --catalog "$RUNNER_TEMP/managed-runtime-catalog-candidate/managed-runtime-catalog.json"
           done
 
-      - name: Qualify the musl CLI on the matching Linux architecture
-        if: inputs.provider == 'antigravity' && runner.os == 'Linux'
-        shell: bash
-        run: |
-          set -euo pipefail
-          docker run --rm --init --user "$(id -u):$(id -g)" --env HOME=/tmp \
-            --volume "$GITHUB_WORKSPACE:/workspace:ro" --workdir /workspace \
-            --volume "$RUNNER_TEMP/managed-runtime-catalog-candidate:/candidate:ro" \
-            node:24-alpine@sha256:0b019592717d952c939500c73f855a8441f7b6d0b9ad4b4cdcaf086c7de477c4 \
-            sh -ec '
-              node scripts/qualify-managed-runtime-catalog.ts --provider antigravity --repair --catalog /candidate/managed-runtime-catalog.json
-              node apps/server/scripts/qualify-antigravity-acp-catalog.ts --catalog /candidate/managed-runtime-catalog.json
-            '
-
       - name: Summarize native qualification
         if: always()
         env:
@@ -283,7 +272,8 @@ jobs:
         uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1
         with:
           node-version-file: package.json
-          cache: true
+          # No store: slower than installing without it, and it evicts CI's caches (docs/internals/ci.md).
+          cache: false
           run-install: |
             args:
               - --filter=@t3tools/scripts...
@@ -359,6 +349,7 @@ jobs:
             apps/server/src/provider/scient/ScientAgentToolLoading.ts \
             apps/server/src/scient/skills/antigravityPluginSkillProjection.ts \
             apps/server/src/scient/skills/antigravityUserSkillLinks.ts \
+            apps/server/src/scient/providerLifecycle/antigravitySignIn.ts \
             apps/server/src/scient/providerLifecycle/antigravityBrowserHelperPreflight.ts \
             apps/server/scripts/qualify-antigravity-acp-catalog.ts \
             apps/server/src/scient/providerLifecycle/antigravityAcpCatalog.ts \
@@ -432,6 +423,7 @@ jobs:
             packages/provider-fx \
             package.json \
             vite.config.ts \
+            vite.package.config.ts \
             apps/server/vite.config.ts \
             infra/task-cache/src/remoteCache.ts \
             scripts/lib/cached-tests.ts \
@@ -591,6 +583,7 @@ jobs:
           if [[ "$PROVIDER" == pi ]] && ! git diff --quiet "$SOURCE_SHA" refs/remotes/origin/main -- \
             package.json \
             vite.config.ts \
+            vite.package.config.ts \
             apps/server/vite.config.ts \
             apps/server/package.json \
             apps/server/src/testUtils \

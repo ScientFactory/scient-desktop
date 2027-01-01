@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalFetchInEffect:off -- The reviewed download boundary for Scient's pinned media tools, as for wacli and Pandoc: a streamed body under a host allowlist over compile-time-constant URLs, hashed by the host.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-fetch-in-effect -- The reviewed download boundary for Scient's pinned media tools, as for wacli and Pandoc: a streamed body under a host allowlist over compile-time-constant URLs, hashed by the host.
 /**
  * The order is the configured FFmpeg (SERVE_EMU_FFMPEG), then FFmpeg on PATH, then Scient's own
  * copy, downloaded on first use. Size and SHA-256 are checked before unpacking, and both
@@ -9,6 +9,7 @@ import * as NodeCrypto from "node:crypto";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
+import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -23,6 +24,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../../config.ts";
+import { AnalyticsService } from "../../telemetry/AnalyticsService.ts";
 import { runMediaTool } from "../../transcription/subtitleMedia.ts";
 import { artifactUrlRejection } from "../latex/LatexManagedToolchain.ts";
 import * as PandocArchiveUnpacker from "../pandoc/PandocArchiveUnpacker.ts";
@@ -71,13 +73,24 @@ class InstallStepFailure extends Schema.TaggedError<InstallStepFailure>()("Insta
 const failStep = (message: string, detail: string) =>
   Effect.fail(new InstallStepFailure({ message, detail }));
 
+const INSTALL_TIMED_OUT =
+  "Downloading Scient's audio tools took too long and was stopped. Try again.";
+
+/** The step a failed install stopped at, read from the fixed message the person sees. */
+function mediaToolsInstallStep(message: string): string {
+  if (message === DOWNLOAD_FAILED) return "download";
+  if (message === DOWNLOAD_MISMATCH) return "verify";
+  if (message === INSTALL_TIMED_OUT) return "timeout";
+  return message === SETUP_FAILED ? "setup" : "unknown";
+}
+
 function executableNames(platform: NodeJS.Platform) {
   const suffix = platform === "win32" ? ".exe" : "";
   return { ffmpeg: `ffmpeg${suffix}`, ffprobe: `ffprobe${suffix}` };
 }
 
 /** FFprobe beside a configured absolute FFmpeg, as transcription already looks for it. */
-export function configuredTools(value: string | undefined): MediaToolPaths | null {
+function configuredTools(value: string | undefined): MediaToolPaths | null {
   const ffmpeg = value?.trim();
   if (!ffmpeg) return null;
   const sibling = ffmpeg.replace(/ffmpeg(\.exe)?$/iu, "ffprobe$1");
@@ -90,7 +103,7 @@ export function configuredTools(value: string | undefined): MediaToolPaths | nul
 }
 
 /** `ffmpeg -version` starts with the program's name and the pinned release. */
-export function reportsRelease(stdout: string, program: string, release: string): boolean {
+function reportsRelease(stdout: string, program: string, release: string): boolean {
   return stdout.startsWith(`${program} version ${release} `);
 }
 
@@ -111,6 +124,39 @@ const make = Effect.gen(function* () {
   const environment = yield* HostProcess.Environment;
   const asset = resolveMediaToolsAsset(platform, yield* HostProcess.Architecture, manifest);
   const names = executableNames(platform);
+  const analytics = Option.getOrUndefined(yield* Effect.serviceOption(AnalyticsService));
+  /** One download of Scient's FFmpeg: whether it worked, the step it failed at, how long it took. */
+  const observeInstall = <A>(effect: Effect.Effect<A, MediaToolsError>) =>
+    analytics === undefined
+      ? effect
+      : Effect.flatMap(Clock.currentTimeMillis, (startedAt) =>
+          effect.pipe(
+            Effect.onExit((exit) =>
+              Effect.flatMap(Clock.currentTimeMillis, (endedAt) =>
+                analytics
+                  .record("feature.used", {
+                    feature: "media_tools.install",
+                    outcome: Exit.isSuccess(exit)
+                      ? "ok"
+                      : Exit.hasInterrupts(exit)
+                        ? "cancelled"
+                        : "error",
+                    ...Exit.match(exit, {
+                      onSuccess: () => ({}),
+                      onFailure: (cause) => {
+                        const error = Option.getOrUndefined(Cause.findErrorOption(cause));
+                        return error === undefined
+                          ? {}
+                          : { failureClass: mediaToolsInstallStep(error.message) };
+                      },
+                    }),
+                    durationMs: Math.max(0, endedAt - startedAt),
+                  })
+                  .pipe(Effect.ignoreCause),
+              ),
+            ),
+          ),
+        );
 
   const directory = path.join(config.stateDir, "media-tools");
   const recordPath = path.join(directory, RECORD_FILE);
@@ -337,11 +383,7 @@ const make = Effect.gen(function* () {
         Effect.timeoutOption(INSTALL_TIMEOUT),
         Effect.flatMap(
           Option.match({
-            onNone: () =>
-              failStep(
-                "Downloading Scient's audio tools took too long and was stopped. Try again.",
-                "timed out",
-              ),
+            onNone: () => failStep(INSTALL_TIMED_OUT, "timed out"),
             onSome: Effect.succeed,
           }),
         ),
@@ -376,7 +418,7 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         // A caller that waited on the gate finds the install the previous holder made.
         const found = yield* installed(asset);
-        return found ?? (yield* install(asset));
+        return found ?? (yield* observeInstall(install(asset)));
       }),
     );
   });

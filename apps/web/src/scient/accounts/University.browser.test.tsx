@@ -4,18 +4,19 @@ import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 import {
   AccountId,
-  DEFAULT_BROWSER_PROFILE_ID,
-  EnvironmentId,
-  ThreadId,
   defaultAccountControls,
   type AccountSummary,
   type AccountSignInAttempt,
-  PreviewTabId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import { DEFAULT_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { PreviewTabId } from "@t3tools/contracts/preview";
 import { render } from "../../../test/render";
-import { UniversityCrest } from "./University";
+import { DEFAULT_CLIENT_SETTINGS, type ClientSettings } from "@t3tools/contracts/settings";
+import { UniversityPicker, UniversityCrest } from "./University";
 
 const state = vi.hoisted(() => ({
+  protocol: 2,
   accounts: [] as AccountSummary[],
   attempts: [] as AccountSignInAttempt[],
   handoffs: [] as unknown[],
@@ -25,6 +26,8 @@ const state = vi.hoisted(() => ({
   /** Whether the server still has this sign-out open when the client asks. */
   open: true,
   holdCheck: false,
+  /** Rows Scient has seen sign in with nothing more asked. */
+  factors: {} as Record<string, "none">,
 }));
 vi.mock("~/state/environments", async (original) => ({
   ...(await original<typeof import("~/state/environments")>()),
@@ -34,6 +37,14 @@ vi.mock("@tanstack/react-router", async (original) => ({
   ...(await original<typeof import("@tanstack/react-router")>()),
   useNavigate: () => () => undefined,
 }));
+vi.mock("~/hooks/useSettings", async (original) => ({
+  ...(await original<typeof import("~/hooks/useSettings")>()),
+  useClientSettings: (select: (settings: ClientSettings) => unknown) =>
+    select({
+      ...DEFAULT_CLIENT_SETTINGS,
+      browserProfiles: [{ id: "lab", name: "Lab", kind: "persistent" }],
+    }),
+}));
 vi.mock("./useSignIn", () => ({ useSignIn: () => state.start }));
 vi.mock("./useAccounts", () => ({
   useAccounts: () => ({
@@ -42,12 +53,26 @@ vi.mock("./useAccounts", () => ({
       attempts: state.attempts,
       handoffs: state.handoffs,
       signInEnds: [],
-      accountsProtocol: 2,
+      signInFactors: state.factors,
+      accountsProtocol: state.protocol,
     },
     canWrite: true,
   }),
   useAccountCommand: (command: { label: string }) => async (input: unknown) => {
     state.calls.push([command.label, input]);
+    if (command.label === "accounts:searchUniversities")
+      return {
+        ok: true,
+        value: [
+          {
+            name: "Example University",
+            domain: "example.edu",
+            entityId: "https://idp.example.edu/",
+          },
+        ],
+      };
+    if (command.label === "accounts:save")
+      return { ok: true, value: { accountId: "acc_university" } };
     if (state.holdCheck) return await new Promise(() => {});
     if (command.label === "accounts:universitySignOut")
       return {
@@ -265,5 +290,69 @@ it("keeps the cached status visible during a passive check and skips deliberate 
     expect(state.calls).toEqual([]);
   } finally {
     state.holdCheck = false;
+  }
+});
+
+it("shows a university Scient can sign back in to as Ready, with nothing to mend", async () => {
+  const row = university("acc_huji_directory", {
+    institution: {
+      name: "Hebrew University",
+      entityId: "https://idp.huji.ac.il/openathens",
+      domain: "huji.ac.il",
+    },
+  });
+  state.accounts = [
+    {
+      ...row,
+      secrets: { password: { source: { type: "scient" } } },
+      signIn: { state: "signed-out", at: row.updatedAt },
+    },
+  ];
+  state.factors = { [row.accountId]: "none" };
+  state.start.mockClear();
+  try {
+    await using _screen = await render(
+      <UniversityCrest
+        environmentId={EnvironmentId.make("ready")}
+        threadId={ThreadId.make("synthetic-thread")}
+      />,
+    );
+    await page.getByRole("button", { name: "University: Hebrew University" }).click();
+    // regression: "Ready · Signed out" beside Sign in read as a broken connection.
+    await expect.element(page.getByText("Ready · Signs in when needed")).toBeVisible();
+    await page.getByRole("menuitem", { name: "Sign in now" }).click();
+    expect(state.start).toHaveBeenCalledWith(row.accountId, expect.anything());
+  } finally {
+    state.factors = {};
+  }
+});
+
+it("saves a university once with the chosen profiles, gated on server support", async () => {
+  state.accounts = [];
+  state.holdCheck = false;
+  const picker = () => <UniversityPicker environmentId={EnvironmentId.make("synthetic")} />;
+  await using screen = await render(picker());
+  const select = page.getByRole("combobox", { name: "University access" });
+  await expect.element(select).not.toBeInTheDocument();
+  state.protocol = 13;
+  try {
+    await screen.rerender(picker());
+    await expect.element(select).toHaveValue("matching");
+    await select.selectOptions("selected");
+    await expect.element(page.getByRole("checkbox", { name: "Main" })).toBeDisabled();
+    await expect.element(page.getByText("Incognito")).not.toBeInTheDocument();
+    await page.getByRole("checkbox", { name: "Lab" }).click();
+    await page.getByRole("searchbox").fill("example");
+    await page.getByRole("button", { name: /Example University/ }).click();
+    await vi.waitFor(() =>
+      expect(state.calls.at(-1)).toMatchObject([
+        "accounts:save",
+        {
+          details: { profileId: DEFAULT_BROWSER_PROFILE_ID, universityProfiles: ["lab"] },
+        },
+      ]),
+    );
+  } finally {
+    state.protocol = 2;
   }
 });

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Skill release verification is a Node filesystem boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- Skill release verification is a Node filesystem boundary.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
@@ -33,7 +33,7 @@ const SEMVER_PATTERN = new RegExp(
 export const isStrictSemver = (value: string): boolean => SEMVER_PATTERN.test(value);
 const verifiedFiles = new WeakMap<SkillRelease, ReadonlyMap<string, Uint8Array>>();
 
-// @effect-diagnostics-next-line extendsNativeError:off - @scientfactory/scient-skills has no Effect runtime; this is a local validation throw.
+// oxlint-disable-next-line effecttsgo/extends-native-error -- @scientfactory/scient-skills has no Effect runtime; this is a local validation throw.
 class SkillReleaseValidationError extends Error {
   override readonly name = "SkillReleaseValidationError";
 }
@@ -291,7 +291,7 @@ function releaseFromFiles(
   }
   if (derivedManifest && manifestBytes) {
     throw new SkillReleaseValidationError(
-      `Project and personal skills must not contain reserved file ${SCIENT_SKILL_MANIFEST_FILE}.`,
+      `Project, personal and plugin skills must not contain reserved file ${SCIENT_SKILL_MANIFEST_FILE}.`,
     );
   }
   const manifest =
@@ -437,6 +437,33 @@ export function personalSkillReleaseFromFiles(
     name,
     Object.entries(files).map(([relativePath, bytes]) => ({ relativePath, bytes })),
     personalManifest(name),
+  );
+}
+
+/**
+ * A plain Agent Skills folder from an Agent Plugins package. The plugin is the release's
+ * provenance, so its identity is derived like a personal skill's and a `scient.skill.json` is
+ * refused.
+ */
+export function addonSkillReleaseFromFiles(
+  directoryName: string,
+  files: Readonly<Record<string, Uint8Array>>,
+  addon: { readonly addonId: string; readonly addonVersion: string; readonly category: string },
+): SkillRelease {
+  return releaseFromFiles(
+    directoryName,
+    Object.entries(files).map(([relativePath, bytes]) => ({ relativePath, bytes })),
+    {
+      apiVersion: "scient.skills/v1alpha1",
+      id: `plugin.${addon.addonId}.${directoryName}`,
+      version: addon.addonVersion,
+      category: addon.category,
+      categoryDescription: "Skills from a plugin you added.",
+      displayOrder: 0,
+      supportedScopes: ["user"],
+      defaultInvocationPolicy: "automatic",
+      origin: { kind: "addon", addonId: addon.addonId, addonVersion: addon.addonVersion },
+    },
   );
 }
 

@@ -9,7 +9,11 @@ import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 import * as Exit from "effect/Exit";
 import * as PlatformError from "effect/PlatformError";
-import { DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS } from "@t3tools/contracts";
+import { DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS } from "@t3tools/contracts/speech";
+// SCIENT-FORK:START — observe only fixed local speech stage metadata in these tests.
+import { AnalyticsService } from "../telemetry/AnalyticsService.ts";
+import { disabledAnalyticsService } from "../telemetry/ScientAnalytics.ts";
+// SCIENT-FORK:END
 import * as ServerSettings from "../serverSettings.ts";
 import * as SpeechCleanupTagger from "./cleanup/CleanupTagger.ts";
 import * as SpeechModelStore from "./SpeechModelStore.ts";
@@ -105,6 +109,46 @@ const makeHarness = (initialModelId = PRIMARY_MODEL_ID) => {
 
 const pcm = () => new Uint8Array(new Float32Array([0.25]).buffer);
 
+// SCIENT-FORK:START — mark a GPU load retry only on the job that loaded the model.
+it.effect("reports cold CPU recovery once, without repeating it on warm dictations", () => {
+  const { native, loadNative, layer } = makeHarness(FALLBACK_MODEL_ID);
+  loadNative.mockImplementationOnce(async () =>
+    Object.assign(native, { backend: "CPU", loadedAfterCpuRetry: true }),
+  );
+  const record = vi.fn<AnalyticsService["Service"]["record"]>(() => Effect.succeed(true));
+  const analytics = Layer.succeed(AnalyticsService, { ...disabledAnalyticsService, record });
+  return Effect.gen(function* () {
+    const speech = yield* SpeechService.SpeechService;
+    for (let job = 0; job < 2; job++) {
+      yield* speech.dictateLocal(FALLBACK_MODEL_ID, pcm(), DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS);
+    }
+    expect(loadNative).toHaveBeenCalledTimes(1);
+    expect(record.mock.calls).toEqual([
+      [
+        "work.observed",
+        expect.objectContaining({
+          signal: "speech",
+          step: "inference",
+          backend: "cpu",
+          fallback: true,
+          cold: true,
+        }),
+      ],
+      [
+        "work.observed",
+        expect.objectContaining({
+          signal: "speech",
+          step: "inference",
+          backend: "cpu",
+          fallback: false,
+          cold: false,
+        }),
+      ],
+    ]);
+  }).pipe(Effect.provide(layer.pipe(Layer.provide(analytics))));
+});
+// SCIENT-FORK:END
+
 it("decodes a pooled Node Buffer without reading adjacent bytes", () => {
   const pool = Buffer.allocUnsafe(64);
   pool.fill(0xff);
@@ -155,6 +199,16 @@ it.effect(
   },
 );
 
+it.effect("reports a linked path that holds no catalog model", () => {
+  const { layer } = makeHarness();
+  return Effect.gen(function* () {
+    const speech = yield* SpeechService.SpeechService;
+    expect(yield* Effect.flip(speech.linkModels("/models/other.gguf"))).toMatchObject({
+      _tag: "SpeechModelUnmatchedError",
+    });
+  }).pipe(Effect.provide(layer));
+});
+
 it.effect("sends the chosen language in the spelling the loaded model advertises", () => {
   const { native, loadNative, layer } = makeHarness(MULTILINGUAL_STREAMING_MODEL_ID);
   return Effect.gen(function* () {
@@ -174,6 +228,19 @@ it.effect("sends the chosen language in the spelling the loaded model advertises
       expect(yield* stream.finish).toBe("hello");
     }).pipe(Effect.scoped);
     native.supportsStreaming = false;
+    // An older model file can claim translation that the catalog knows it cannot do.
+    yield* speech
+      .startStream({
+        ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+        speechLanguage: "fr",
+        speechTranslateToEnglish: true,
+      })
+      .pipe(Effect.scoped);
+    expect(native.begin).toHaveBeenLastCalledWith(
+      { timestamps: "none", language: "fr-FR" },
+      true,
+      "test.gguf",
+    );
     expect(
       yield* speech.transcribe(pcm(), {
         ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
@@ -490,6 +557,18 @@ it.effect("keeps released-client dictionary spellings and recognition hints work
       }),
     ).toBe("C#, but plain C.");
     expect(native.transcribe.mock.lastCall?.[1]).toMatchObject({ vocabulary: ["C#"] });
+    // Identifier boundaries and accented words, composed or decomposed, keep their text.
+    const accentedText = ` Résumé. ${"Résumé".normalize("NFD")}.`;
+    native.transcribe.mockResolvedValueOnce({ text: `_github_ _git hub_ github.${accentedText}` });
+    expect(
+      yield* speech.transcribe(pcm(), {
+        ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+        speechCustomWords: [
+          { term: "GitHub", aliases: ["git hub"] },
+          { term: "resume", aliases: [] },
+        ],
+      }),
+    ).toBe(`_github_ _git hub_ GitHub.${accentedText}`);
   }).pipe(Effect.provide(layer));
 });
 
@@ -647,6 +726,12 @@ it.effect.each([
     text: "Hm, Dr. " + "Böhm".normalize("NFD"),
     expected: "Dr. " + "Böhm".normalize("NFD"),
   },
+  {
+    cue: undefined,
+    remove: true,
+    text: "Um, mail hmm@example.com the x-uh header, um-um, from src/hmm -um now. Uh-uh.",
+    expected: "mail hmm@example.com the x-uh header, from src/hmm - now. Uh-uh.",
+  },
   { cue: "um", remove: true, text: "Make it red, um, blue.", expected: "Make it red, um, blue." },
   {
     cue: undefined,
@@ -702,6 +787,15 @@ it.effect("holds model ownership until the stream scope closes and preserves sil
       expect(native.feed.mock.calls[0]?.[0]).toHaveLength(160);
       expect(yield* stream.finish).toBe("hello");
     }).pipe(Effect.scoped);
+    // SCIENT-FORK:START — Scient queues dictation behind an open stream instead of refusing it,
+    // so the original-recording path is checked once the stream releases the model.
+    const invalid = yield* Effect.result(
+      speech.transcribe(new Uint8Array(0), DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, "m4a"),
+    );
+    expect(Result.isFailure(invalid) && invalid.failure).toMatchObject({
+      _tag: "SpeechInvalidAudioError",
+    });
+    // SCIENT-FORK:END
     expect(native.dispose).not.toHaveBeenCalled();
     yield* speech.selectModel(FALLBACK_MODEL_ID);
     expect(native.dispose).toHaveBeenCalledOnce();

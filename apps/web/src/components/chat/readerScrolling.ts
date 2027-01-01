@@ -1,3 +1,4 @@
+import { useOwnerWindow } from "~/lib/ownerWindow";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import {
   type Dispatch,
@@ -9,7 +10,7 @@ import {
   useState,
 } from "react";
 import type { LegendListRef } from "@legendapp/list/react";
-import type { MessageId, RunId } from "@t3tools/contracts";
+import type { MessageId, RunId } from "@t3tools/contracts/baseSchemas";
 import { resolveWorkGroupScrollAnchor } from "@t3tools/client-runtime/work-log/scroll-anchor";
 import type { MessagesTimelineRow } from "./MessagesTimeline.logic";
 import { returnToLiveFollow } from "./liveFollowOffset";
@@ -94,7 +95,7 @@ export function useSaveReadingPosition({
   listIdentityKey,
   anchorMessageId,
   contentInsetEndAdjustment,
-  paintedExpandedRunIds,
+  paintedRunFolds,
   paintedExpandedWorkGroupIds,
   paintedExpandedAttemptIds,
   workGroupViewState,
@@ -116,7 +117,7 @@ export function useSaveReadingPosition({
   listIdentityKey: string;
   anchorMessageId: MessageId | null;
   contentInsetEndAdjustment: number;
-  paintedExpandedRunIds: ReadingDisclosures["runs"];
+  paintedRunFolds: ReadingDisclosures["runs"];
   paintedExpandedWorkGroupIds: ReadingDisclosures["workGroups"];
   paintedExpandedAttemptIds: ReadingDisclosures["attempts"];
   workGroupViewState: ReadingDisclosures["workGroupState"];
@@ -156,13 +157,14 @@ export function useSaveReadingPosition({
       ...(following ? { followingPromptId: following } : {}),
       ...(anchorMessageId ? { anchorMessageId } : {}),
       disclosures: {
-        runs: paintedExpandedRunIds,
+        runs: paintedRunFolds,
         workGroups: paintedExpandedWorkGroupIds,
         attempts: paintedExpandedAttemptIds,
         workGroupState: workGroupViewState,
       },
     });
   });
+  const view = useOwnerWindow();
   const saveReadingPositionRef = useRef(saveReadingPosition);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps saveReadingPositionRef current with the latest closure for the pagehide listener
   useLayoutEffect(() => {
@@ -174,12 +176,12 @@ export function useSaveReadingPosition({
       saveReadingPositionRef.current(listIdentityKey);
       flushTimelinePositions();
     };
-    window.addEventListener("pagehide", save);
+    view.addEventListener("pagehide", save);
     return () => {
       save();
-      window.removeEventListener("pagehide", save);
+      view.removeEventListener("pagehide", save);
     };
-  }, [listIdentityKey]);
+  }, [listIdentityKey, view]);
   return saveReadingPosition;
 }
 
@@ -287,10 +289,11 @@ export function useReadingBookkeepingFrame({
     restoringRef.current = restoringThreadPosition;
     if (restored) handleScrollStable();
   }, [restoringThreadPosition, handleScrollStable]);
+  const view = useOwnerWindow();
   const bookkeepingFrameRef = useRef<number | null>(null);
   const handleScrollOnNextFrame: () => void = useStableCallback(() => {
     if (bookkeepingFrameRef.current !== null) return;
-    bookkeepingFrameRef.current = requestAnimationFrame(() => {
+    bookkeepingFrameRef.current = view.requestAnimationFrame(() => {
       bookkeepingFrameRef.current = null;
       keepReadingEndInView();
       handleScrollStable();
@@ -304,12 +307,12 @@ export function useReadingBookkeepingFrame({
   useEffect(
     () => () => {
       if (bookkeepingFrameRef.current !== null) {
-        cancelAnimationFrame(bookkeepingFrameRef.current);
+        view.cancelAnimationFrame(bookkeepingFrameRef.current);
         // Effect replay must be able to schedule again after cancelling this frame.
         bookkeepingFrameRef.current = null;
       }
     },
-    [],
+    [view],
   );
   return handleScrollOnNextFrame;
 }
@@ -418,12 +421,13 @@ export function startFollowResume({
   /** The view reached the follow's position without the reader navigating. */
   onResumed: () => void;
 }): () => void {
+  const view = viewport.scrollNode.ownerDocument.defaultView ?? window;
   let cancelled = false;
   let frame: number | null = null;
   const releaseScrollHold = viewport.holdProgrammaticScroll();
   const stop = () => {
     cancelled = true;
-    if (frame !== null) cancelAnimationFrame(frame);
+    if (frame !== null) view.cancelAnimationFrame(frame);
     releaseScrollHold();
     unsubscribe();
   };
@@ -439,7 +443,7 @@ export function startFollowResume({
     promptId,
     cancelled: () => cancelled,
     nextFrame: (step) => {
-      frame = requestAnimationFrame(step);
+      frame = view.requestAnimationFrame(step);
     },
     done: () => {
       if (cancelled) return;

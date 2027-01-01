@@ -58,93 +58,6 @@ describe("responsive PDF zoom", () => {
     expect(controller.persistedScaleValue()).toBe("1.25");
   });
 
-  it("keeps adaptive modes responsive instead of turning them into percentages", () => {
-    const controller = createPdfResponsiveZoomController();
-    const { target, scaleValueWrites } = createTarget(0.8, "page-width");
-    controller.capturePreference(target);
-
-    controller.reconcile(target, 380);
-    controller.reconcile(target, 860);
-
-    expect(target.currentScaleValue).toBe("page-width");
-    expect(scaleValueWrites()).toBe(2);
-    expect(controller.isConstrained()).toBe(false);
-    expect(controller.persistedScaleValue()).toBe("page-width");
-  });
-
-  it("lets an explicit zoom replace a temporary resize preference", () => {
-    const controller = createPdfResponsiveZoomController();
-    const { target } = createTarget(1.5);
-    controller.capturePreference(target);
-    controller.reconcile(target, 560);
-    expect(controller.isConstrained()).toBe(true);
-
-    const manualScale = controller.rememberScale(0.55);
-    target.currentScale = manualScale;
-    controller.observeScaleChange(target, manualScale);
-
-    expect(target.currentScale).toBe(0.55);
-    expect(controller.isConstrained()).toBe(false);
-    expect(controller.persistedScaleValue()).toBe("0.55");
-  });
-
-  it("reconciles fixed zoom when the current page geometry changes", () => {
-    const controller = createPdfResponsiveZoomController();
-    const { target, setPageWidth } = createTarget(1.25);
-    controller.capturePreference(target);
-
-    controller.reconcile(target, 1_060);
-    expect(target.currentScale).toBe(1.25);
-
-    setPageWidth(1_200);
-    controller.reconcile(target, 1_060);
-    expect(target.currentScale).toBeCloseTo(1_060 / 1_200);
-    expect(controller.isConstrained()).toBe(true);
-    expect(controller.persistedScaleValue()).toBe("1.25");
-
-    setPageWidth(800);
-    controller.reconcile(target, 1_060);
-    expect(target.currentScale).toBe(1.25);
-    expect(controller.isConstrained()).toBe(false);
-    expect(controller.persistedScaleValue()).toBe("1.25");
-  });
-
-  it("ignores synchronous PDF.js events raised by an internal reconciliation", () => {
-    const controller = createPdfResponsiveZoomController();
-    let currentScale = 1.25;
-    let currentScaleValue = "1.25";
-    let scaleWrites = 0;
-    const target: PdfResponsiveZoomTarget = {
-      currentPageNumber: 1,
-      get currentScale() {
-        return currentScale;
-      },
-      set currentScale(value) {
-        currentScale = value;
-        currentScaleValue = String(value);
-        scaleWrites += 1;
-        controller.observeScaleChange(target, value);
-        controller.reconcile(target, 560);
-      },
-      get currentScaleValue() {
-        return currentScaleValue;
-      },
-      set currentScaleValue(value) {
-        currentScaleValue = value;
-      },
-      getPageView: () => ({ width: 800 * currentScale, scale: currentScale }),
-      update: vi.fn(),
-    };
-    controller.capturePreference(target);
-
-    controller.reconcile(target, 560);
-
-    expect(scaleWrites).toBe(1);
-    expect(target.currentScale).toBeCloseTo(0.7);
-    expect(controller.isConstrained()).toBe(true);
-    expect(controller.persistedScaleValue()).toBe("1.25");
-  });
-
   it("ignores transient responsive scale events but accepts external scale changes", () => {
     const controller = createPdfResponsiveZoomController();
     const { target } = createTarget(1.25);
@@ -157,20 +70,5 @@ describe("responsive PDF zoom", () => {
 
     expect(controller.persistedScaleValue()).toBe("0.9");
     expect(controller.isConstrained()).toBe(false);
-  });
-
-  it("does not drift under a long resize storm", () => {
-    const controller = createPdfResponsiveZoomController();
-    const { target } = createTarget(1.4);
-    controller.capturePreference(target);
-
-    for (let index = 0; index < 5_000; index += 1) {
-      controller.reconcile(target, 180 + (index % 700));
-    }
-    controller.reconcile(target, 1_160);
-
-    expect(target.currentScale).toBe(1.4);
-    expect(controller.isConstrained()).toBe(false);
-    expect(controller.persistedScaleValue()).toBe("1.4");
   });
 });

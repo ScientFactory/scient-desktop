@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Synthetic app-private runtime state, no live endpoint or credentials.
+// oxlint-disable effecttsgo/node-builtin-import -- Synthetic app-private runtime state, no live endpoint or credentials.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeOS from "node:os";
@@ -6,15 +6,14 @@ import { expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { Effect, Fiber, Layer, Stream } from "effect";
-import {
-  ConnectorId,
-  EnvironmentId,
-  ExtensionsError,
-  ProjectId,
-  ProviderInstanceId,
-  ThreadId,
-} from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
+import { AccountId } from "@t3tools/contracts/scient/accounts";
+import { ConnectorId, ExtensionsError } from "@t3tools/contracts/scient/extensions";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { McpThreadInvocationScope } from "../../mcp/McpInvocationContext.ts";
 import { ProjectStoreV2 } from "../../orchestration-v2/ProjectStore.ts";
 import * as LocalDuplexProcess from "../execution/LocalDuplexProcess.ts";
@@ -84,12 +83,14 @@ it.effect(
       const connectorId = ConnectorId.make("con_pluginproxy01");
       const projectId = ProjectId.make("synthetic-project");
       let allowed = true;
+      const keyRow = AccountId.make("acc_syntheticplugin");
       yield* runtime.registerPluginKeyHttp!({
         connectorId,
         projectId,
         serverName: "plugin-proxy",
         displayName: "Synthetic plugin",
         url: "https://api.example.com/mcp",
+        usesAccounts: [keyRow],
         authorize: () =>
           allowed
             ? Effect.succeed({
@@ -135,6 +136,20 @@ it.effect(
           }),
         ),
       };
+      // A scheduled run is told whose key it sends, and one it refuses never leaves.
+      const asked: Array<ReadonlyArray<string> | undefined> = [];
+      const notFor = yield* runtime.forward({
+        ...request,
+        refuses: (connector) => {
+          asked.push(connector.usesAccounts);
+          return "Synthetic other account";
+        },
+      });
+      expect(Buffer.concat(yield* notFor.body.pipe(Stream.runCollect)).toString("utf8")).toContain(
+        "Synthetic other account",
+      );
+      expect(asked).toEqual([[keyRow]]);
+      expect(synthetic.headers).toEqual([]);
       const response = yield* runtime.forward(request);
       const body = yield* response.body.pipe(Stream.runCollect);
       const text = Buffer.concat(body).toString("utf8");

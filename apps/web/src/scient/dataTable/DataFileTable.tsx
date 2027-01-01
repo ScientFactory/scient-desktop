@@ -1,9 +1,5 @@
-import {
-  DataViewError,
-  type DataTableQuery,
-  type EnvironmentId,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { DataViewError, type DataTableQuery } from "@t3tools/contracts/scientData";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { savedViewReferences, savedViewUnresolvedRelations } from "@t3tools/shared/savedDataView";
 import * as Schema from "effect/Schema";
@@ -44,6 +40,7 @@ import {
   useOfficeReveal,
   type OfficeFile,
 } from "../office/officeQuote";
+import { useOfficeReading } from "../office/useOfficeReading";
 import { UseDataInAnalysis } from "./UseDataInAnalysis";
 
 const isDataViewError = Schema.is(DataViewError);
@@ -181,6 +178,19 @@ export function DataFileTable(props: {
     if (quotedRows?.sheet !== undefined && sheets.length > 0 && !sheets.includes(quotedRows.sheet))
       takeOfficeReveal(quotedRows);
   }, [quotedRows, sheets]);
+  // A workbook that is only read shows here, so the first rows are its opening.
+  const isWorkbook = /\.xlsx$/iu.test(props.name);
+  const reading = useOfficeReading(isWorkbook ? "xlsx" : null, {
+    citeThread: { environmentId: props.environmentId, threadId: props.threadId },
+    cwd: workspace?.cwd ?? "",
+    path: workspace?.path ?? props.absolutePath,
+  });
+  const { start, left } = reading;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- one opening for as long as the file is there
+  useEffect(() => {
+    start();
+    return left;
+  }, [start, left]);
   const loadPage = async (query: DataTableQuery) => {
     if (viewInput !== null) {
       const result = await readView({
@@ -198,7 +208,12 @@ export function DataFileTable(props: {
       environmentId: props.environmentId,
       input: { path: props.absolutePath, sheet, query },
     });
-    if (result._tag !== "Success") throw squashAtomCommandFailure(result);
+    if (result._tag !== "Success") {
+      const failure = squashAtomCommandFailure(result);
+      reading.failed(failure);
+      throw failure;
+    }
+    reading.ready({});
     setSheets(result.value.sheets);
     return result.value;
   };

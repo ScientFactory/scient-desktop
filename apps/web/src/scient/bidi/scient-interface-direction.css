@@ -54,6 +54,47 @@
 }
 
 /*
+ * Cut-off text takes the direction of its first letter (index.css), which would line Latin text up
+ * on the left; in a right-to-left interface it still lines up with the interface, as above. Text set
+ * to align some other way, or centered by its parent, keeps that. `text-start` there means the
+ * interface's start, as it does everywhere else.
+ */
+@layer base {
+  :root[dir="rtl"]
+    :is(.truncate, [class*="line-clamp-"]):not(
+      [dir],
+      code,
+      pre,
+      .font-mono,
+      body :is([dir], code, pre, .font-mono) *
+    ) {
+    text-align: match-parent;
+  }
+}
+
+:root:not([dir="rtl"])
+  :is(.truncate, [class*="line-clamp-"]).text-start:not(
+    [dir],
+    code,
+    pre,
+    .font-mono,
+    body :is([dir], code, pre, .font-mono) *
+  ) {
+  text-align: left;
+}
+
+:root[dir="rtl"]
+  :is(.truncate, [class*="line-clamp-"]).text-start:not(
+    [dir],
+    code,
+    pre,
+    .font-mono,
+    body :is([dir], code, pre, .font-mono) *
+  ) {
+  text-align: right;
+}
+
+/*
  * A name shortened in the middle lays out left to right (`MiddleTruncate`); in a right-to-left line,
  * a value shorter than its box still sits at the line's start, on the right.
  */
@@ -89,6 +130,31 @@
       ),
       textarea
     ):not([dir], body [dir] *) {
+    unicode-bidi: plaintext;
+    text-align: right;
+  }
+}
+
+/*
+ * Shared text fields set `dir="auto"`, which would start an empty field left to right. They follow
+ * rule A as well; a field set to `dir="ltr"` (monospace input) is still left alone.
+ */
+@layer base {
+  :root[dir="rtl"]
+    :is(
+      input:is(
+        :not([type]),
+        [type="text"],
+        [type="search"],
+        [type="url"],
+        [type="email"],
+        [type="tel"],
+        [type="number"],
+        [type="password"]
+      ),
+      textarea
+    )[dir="auto"]:not(body [dir] *) {
+    direction: rtl;
     unicode-bidi: plaintext;
     text-align: right;
   }

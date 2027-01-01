@@ -1,7 +1,12 @@
-import type { BrowserSearchEngine } from "@t3tools/contracts";
+import type { BrowserSearchEngine } from "@t3tools/contracts/settings";
 import * as Schema from "effect/Schema";
 
-import { isLocalLoopbackHost, isWildcardHost, normalizeHostname } from "./hostClassification.ts";
+import {
+  isLocalLoopbackHost,
+  isPrivateNetworkHost,
+  isWildcardHost,
+  normalizeHostname,
+} from "./hostClassification.ts";
 // SCIENT-FORK:START — typed hosts lose characters no domain can hold.
 import { cleanTypedHost } from "./scientAddressInput.ts";
 // SCIENT-FORK:END
@@ -87,6 +92,15 @@ const ADDRESS_HOST_PATTERN = new RegExp(
   String.raw`^(?:${LOCALHOST_NAME}|\d{1,3}(?:\.\d{1,3}){3}|\[[\da-f:.]+\])$`,
   "i",
 );
+// user@domain and nothing else: no password, port, path or backslash, and a last label that starts
+// with a letter, so an IPv4 form such as alice@127.1 stays an address.
+const BARE_EMAIL_PATTERN = /^[^\s@:/?#\\]+@(?:[^\s@:/?#\\.]+\.)+\p{L}[^\s@:/?#\\.]*\.?$/u;
+// name@1.2, name@1.2.3, or name@v1.2.3-beta: URL parsing would read the name as a username and the version as a host.
+const BARE_PACKAGE_VERSION_PATTERN =
+  /^[a-z\d-][a-z\d._-]*@v?\d+\.\d+(?:\.\d+)?(?:[-+][a-z\d.+-]+)?$/i;
+// 3.14, 1.2.3 or 1.2.3-beta and nothing else: URL parsing would expand 1.2.3 to the IPv4 address 1.2.0.3.
+// A port, path, query or fragment makes it an address, whose contents must not reach a search engine.
+const BARE_VERSION_PATTERN = /^(?:\d+\.){1,2}\d[^\s@:/?#\\.]*\.?$/;
 const BARE_HOST_PORT_PATTERN = /^[^/?#:@]+:\d+(?:[/?#]|$)/;
 // SCIENT-FORK:START — paper IDs open the paper, and a bare name needs a real domain ending.
 const DOI_INPUT = /^(?:doi:\s*)?(10\.\d{4,9}\/\S+)$/iu;
@@ -232,11 +246,35 @@ export function resolveAddressBarInput(
       // An unknown prefix such as "std::vector" or "re:invent" is text, not a scheme.
       return fillSearchUrlTemplate(searchUrlTemplate, trimmed);
     }
+    const version =
+      BARE_VERSION_PATTERN.test(address) || BARE_PACKAGE_VERSION_PATTERN.test(address);
+    if (!protocolRelative && (version || BARE_EMAIL_PATTERN.test(address))) {
+      let opensDirectly = false;
+      try {
+        const { hostname } = new URL(`https://${address}`);
+        // 10.0.1 or alice@10.0.1 may be a private host, which must not reach a search engine.
+        // Nothing is reachable in 0.0.0.0/8 except the wildcard, so 0.x versions still search.
+        opensDirectly =
+          isLoopbackHostname(hostname) ||
+          (version && !hostname.startsWith("0.") && isPrivateNetworkHost(hostname));
+      } catch {}
+      if (!opensDirectly) return fillSearchUrlTemplate(searchUrlTemplate, trimmed);
+    }
     const authority = address.split(/[/?#]/, 1)[0] ?? "";
     const host = authority.replace(/^[^@]*@/, "").replace(/:\d+$/, "");
     const hasPort = host.length < authority.replace(/^[^@]*@/, "").length;
-    // SCIENT-FORK:START — a dotted number is no website; a domain ends in letters.
-    const named = DOMAIN_NAME_PATTERN.test(host);
+    // SCIENT-FORK:START — keep a bare DOI prefix searchable. Short IPv4 addresses
+    // with a path or a private address recognized above still open directly. Any
+    // `.localhost` name is loopback, and with credentials (`alice@127.1`) a dotted name is an
+    // address. The host ends at a backslash, as browsers read one as a slash.
+    const typedHost = (address.split(/[/?#\\]/, 1)[0] ?? "")
+      .replace(/^[^@]*@/, "")
+      .replace(/:\d+$/, "");
+    const named =
+      (/^\d+(?:\.\d+){1,2}$/.test(typedHost) && !/^10\.\d{4,9}\/?$/.test(trimmed)) ||
+      DOMAIN_NAME_PATTERN.test(typedHost) ||
+      normalizeHostname(typedHost).endsWith(".localhost") ||
+      (authority.includes("@") && /^[^.]+(?:\.[^.]+)+\.?$/.test(typedHost));
     // SCIENT-FORK:END
     if (hasPort || ADDRESS_HOST_PATTERN.test(host) || named) {
       try {
@@ -246,6 +284,15 @@ export function resolveAddressBarInput(
   }
   // SCIENT-FORK: a search uses exactly what was typed.
   return fillSearchUrlTemplate(searchUrlTemplate, typed);
+}
+
+// RFC 6761 keeps every *.localhost name on loopback, and Chromium resolves them there.
+function isLoopbackHostname(hostname: string): boolean {
+  return (
+    isLocalLoopbackHost(hostname) ||
+    isWildcardHost(hostname) ||
+    normalizeHostname(hostname).endsWith(".localhost")
+  );
 }
 
 export function normalizePreviewUrl(rawUrl: string): string {
@@ -285,11 +332,7 @@ export function normalizePreviewUrl(rawUrl: string): string {
       protocol: parsed.protocol,
     });
   }
-  // RFC 6761 keeps every *.localhost name on loopback, and Chromium resolves them there.
-  const loopback =
-    isLocalLoopbackHost(parsed.hostname) ||
-    isWildcardHost(parsed.hostname) ||
-    normalizeHostname(parsed.hostname).endsWith(".localhost");
+  const loopback = isLoopbackHostname(parsed.hostname);
   // Re-parse rather than swap the protocol so an explicit :443 survives as a non-default HTTP port.
   if (!hasExplicitScheme && !useHttp && loopback) {
     return new URL(`http://${trimmed}`).href;

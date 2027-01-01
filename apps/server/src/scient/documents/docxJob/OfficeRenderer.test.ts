@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The profile URL is the platform's file URL.
 import * as NodeURL from "node:url";
 
 import { describe, expect, it } from "@effect/vitest";

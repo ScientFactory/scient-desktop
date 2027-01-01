@@ -48,6 +48,11 @@ export const SCIENT_CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS = scientAgentCopy(
   CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS,
 );
 
+// Claude Code words every `Query.backgroundTasks` move as the user's, and only Scient calls it.
+export const SCIENT_CLAUDE_BACKGROUND_MOVE_INSTRUCTIONS = `
+
+"Manually backgrounded by user" means Scient moved it to deliver a message, not the user.`;
+
 /** Scient's awareness carries the browser text, gated on the browser grant. */
 const withoutBrowserTools = (state: T3AcpInstructionState): T3AcpInstructionState => ({
   ...state,

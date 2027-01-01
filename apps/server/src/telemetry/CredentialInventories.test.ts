@@ -1,4 +1,4 @@
-import type { AccountId } from "@t3tools/contracts";
+import type { AccountId } from "@t3tools/contracts/scient/accounts";
 import { describe, expect, it } from "@effect/vitest";
 
 import { withKeyUse } from "../scient/accounts/keyRefusals.ts";

@@ -1,4 +1,5 @@
-import { EnvironmentId, ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { expect, it, vi } from "vite-plus/test";
 import { act, render } from "../../test/render";
@@ -13,10 +14,12 @@ const fixture = vi.hoisted(() => ({
   failClose: false,
   previewSessions: {} as Record<string, unknown>,
   shells: new Map<string, unknown>(),
+  dictations: new Set<string>(),
 }));
 vi.mock("../lib/terminalCloseConfirm", () => ({
   confirmTerminalClose: (labels: readonly string[]) => fixture.confirm(labels),
 }));
+vi.mock("../lib/draftHasUnsentWork", () => ({ draftHasUnsentWork: () => false }));
 vi.mock("../components/ChatView.logic", () => ({
   agentControlledBrowserCloseConfirmation: () => null,
 }));
@@ -26,6 +29,9 @@ vi.mock("../previewStateStore", () => ({
   setActivePreviewTab: () => {},
   beginPreviewSessionClose: () => {},
   cancelPreviewSessionClose: () => {},
+  // SCIENT-FORK:START
+  onThreadPreviewCleared: () => () => {},
+  // SCIENT-FORK:END
 }));
 vi.mock("../browser/previewRuntime", () => ({ rendersServerTabNatively: () => false }));
 vi.mock("../state/primaryEnvironment", async () => {
@@ -37,17 +43,26 @@ vi.mock("../state/session", () => ({
   readEnvironmentScope: (id: string) => fixture.allowed.has(id),
 }));
 vi.mock("../state/entities", () => ({
-  useQuietThreadProjection: () => null,
+  useThreadOutline: () => null,
   useThreadWorkspace: () => null,
   useProject: () => null,
   readThreadShell: (ref: ScopedThreadRef) => fixture.shells.get(ref.threadId) ?? null,
   waitForThreadShellRemoval: async () => true,
 }));
+vi.mock("../scient/voice/voiceProcessing", () => ({
+  forgetVoiceDrafts: (discarded: (draftKey: string) => boolean) => {
+    for (const key of fixture.dictations) if (discarded(key)) fixture.dictations.delete(key);
+  },
+}));
 vi.mock("../state/terminalSessions", () => ({ useKnownTerminalSessions: () => null }));
 vi.mock("../composerDraftStore", async () => {
   const Schema = await import("effect/Schema");
   return {
-    useComposerDraftStore: () => null,
+    // SCIENT-FORK: An unused side chat has no draft in flight when its tab closes.
+    composerTargetKey: (ref: ScopedThreadRef) => scopedThreadKey(ref),
+    useComposerDraftStore: Object.assign(() => null, {
+      getState: () => ({ sendingDraftsByThreadKey: {} }),
+    }),
     DraftId: Schema.String.pipe(Schema.brand("DraftId")),
   };
 });
@@ -159,3 +174,27 @@ it.each([
     ).toHaveLength(1);
   },
 );
+
+// SCIENT-FORK:START
+it("drops the dictation of an unused side chat its tab deletes, and no other", async () => {
+  const { original } = setup("single");
+  const sideChat = { ...original, threadId: ThreadId.make("side-chat") };
+  fixture.shells = new Map([[sideChat.threadId, { lineage: { sideChat: true } }]]);
+  fixture.dictations = new Set([scopedThreadKey(original), scopedThreadKey(sideChat)]);
+  useRightPanelStore.getState().openThread(original, sideChat.threadId);
+  const surface = selectThreadRightPanelState(
+    useRightPanelStore.getState().byThreadKey,
+    original,
+  ).surfaces.find((entry) => entry.kind === "thread")!;
+  function Side() {
+    const { closeSurface } = useRightPanelSurfaceClose({
+      threadRef: original,
+      terminalLabelsById: new Map(),
+    });
+    return <button onClick={() => closeSurface(surface)}>Close side chat</button>;
+  }
+  await using screen = await render(<Side />);
+  await screen.getByRole("button").click();
+  await vi.waitFor(() => expect([...fixture.dictations]).toEqual([scopedThreadKey(original)]));
+});
+// SCIENT-FORK:END

@@ -1,15 +1,13 @@
-// @effect-diagnostics nodeBuiltinImport:off
 import { assert, it } from "@effect/vitest";
 import {
   CommandId,
   MessageId,
   ProviderSessionId,
   ProviderThreadId,
-  ProviderInstanceId,
-  ProviderDriverKind,
   RunId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId, ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";

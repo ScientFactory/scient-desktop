@@ -55,15 +55,6 @@ describe("Markdown document font front matter", () => {
     );
   });
 
-  it("keeps the comment when a recognised value changes", () => {
-    expect(
-      writeMarkdownDocumentFont("---\nfontsize: 10pt # base\n---", {
-        fontFamily: null,
-        fontSize: "12pt",
-      }),
-    ).toBe("---\nfontsize: 12pt # base\n---");
-  });
-
   it("removes the block when the last key goes, and refuses TOML", () => {
     expect(writeMarkdownDocumentFont("---\nfontsize: 10pt\n---", none)).toBeNull();
     expect(

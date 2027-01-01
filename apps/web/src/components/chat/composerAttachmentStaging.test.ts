@@ -1,11 +1,7 @@
 import { mSource } from "gt-react";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
-import {
-  EnvironmentId,
-  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
-  RuntimeRequestId,
-  ThreadId,
-} from "@t3tools/contracts";
+import { EnvironmentId, RuntimeRequestId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts/chatAttachment";
 
 import {
   type ComposerFileAttachment,
@@ -93,10 +89,6 @@ describe("composer attachment limits", () => {
     expect(pasteError([image(8)])).toContain("80 MiB");
   });
 
-  it("refuses a nine-image paste", () => {
-    expect(pasteError(Array.from({ length: 9 }, (_, index) => image(index)))).toContain("80 MiB");
-  });
-
   it("counts an image with a held image's name, type and size as new: its bytes are unread", () => {
     const images = Array.from({ length: 8 }, (_, index) => image(index));
     addDraftImages(draftId, images);
@@ -105,7 +97,7 @@ describe("composer attachment limits", () => {
     );
   });
 
-  it("counts a retained image file, and a live image once with its saved copy", () => {
+  it("counts a live image once with its saved copy and leaves file attachments outside the inline quota", () => {
     const images = Array.from({ length: 7 }, (_, index) => image(index));
     addDraftImages(draftId, images);
     const store = useComposerDraftStore.getState();
@@ -137,7 +129,8 @@ describe("composer attachment limits", () => {
       uploadedAttachmentId: "pending-queued-photo",
     };
     store.addFiles(draftId, [retained]);
-    expect(pasteError([image(7)])).toContain("80 MiB");
+    expect(pasteError([image(7)])).toBeNull();
+    expect(pasteError([image(7), image(8)])).toContain("80 MiB");
   });
 
   it("counts an oversized image at the 10 MiB it compresses to, not its raw size", () => {

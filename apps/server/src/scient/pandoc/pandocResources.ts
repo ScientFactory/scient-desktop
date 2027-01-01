@@ -7,7 +7,7 @@ import {
   DOCUMENT_ASSET_URL_PREFIX,
   type DocumentAsset,
   type DocumentWarning,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientConversationExport";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -81,7 +81,7 @@ function looksLikeSvg(head: string): boolean {
 }
 
 /** What the leading bytes are, independent of any name or declared type. */
-export function sniffMediaType(bytes: Uint8Array): ImageMediaType | "application/pdf" | null {
+function sniffMediaType(bytes: Uint8Array): ImageMediaType | "application/pdf" | null {
   const starts = (signature: ReadonlyArray<number>) =>
     bytes.length >= signature.length && signature.every((byte, index) => bytes[index] === byte);
   if (starts([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) return "image/png";

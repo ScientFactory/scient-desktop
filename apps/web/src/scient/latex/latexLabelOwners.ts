@@ -52,7 +52,7 @@ function labelOwners(facts: LabelFacts): ReadonlyMap<string, Owner> {
   // \newtheorem{name} environments step their counter; \newtheorem*{name} ones step none.
   const theorems = new Set<string>();
   const unnumbered = new Set<string>();
-  const boundary = latexDocumentBoundary(source, commands);
+  const boundary = latexDocumentBoundary(source);
   const from = boundary?.bodyFrom ?? 0;
   const to = boundary?.bodyTo ?? source.length;
   for (const command of commands) {

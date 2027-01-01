@@ -2,7 +2,12 @@
  * Why a delegated task failed, for `mcp.delegated_task.finished`: read from the child run the task
  * reported, never from the task's result text.
  */
-import type { OrchestrationV2Run, OrchestrationV2Subagent } from "@t3tools/contracts";
+import type { RunId } from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2ConversationMessage,
+  OrchestrationV2Run,
+  OrchestrationV2Subagent,
+} from "@t3tools/contracts/orchestrationV2";
 import { latestRootProviderFailure } from "@t3tools/shared/orchestrationV2ThreadError";
 import * as Effect from "effect/Effect";
 
@@ -27,11 +32,18 @@ const UNKNOWN: DelegatedTaskFailure = { failurePhase: "unknown" };
 /** The child run that holds the task's outcome, as the orchestrator chose it when finalizing. */
 function taskRun(
   runs: ReadonlyArray<OrchestrationV2Run>,
+  messages: ReadonlyArray<OrchestrationV2ConversationMessage>,
   task: OrchestrationV2Subagent,
   forkedFromNodeId: string | undefined,
+  limitedRunIds: ReadonlySet<RunId>,
 ): OrchestrationV2Run | undefined {
   const owned = runs.filter((run) => run.delegatedTaskId === task.id);
-  if (owned.length > 0) return delegatedTaskResultRun(owned);
+  if (owned.length > 0)
+    return delegatedTaskResultRun(
+      owned,
+      task.cancelledRunId === undefined ? messages : [],
+      limitedRunIds,
+    );
   // The task that created the child thread drives its first runs without a task id.
   if (task.id !== forkedFromNodeId) return undefined;
   return runs
@@ -40,20 +52,23 @@ function taskRun(
 }
 
 export const delegatedTaskFailure = Effect.fn("DelegatedTaskFailure.summarize")(function* (
-  orchestrator: Pick<OrchestratorV2Shape, "getThreadRecords">,
+  orchestrator: Pick<OrchestratorV2Shape, "getThreadRecords" | "delegatedWaitState">,
   task: OrchestrationV2Subagent,
 ) {
   if (task.childThreadId === null) return UNKNOWN;
   const child = yield* orchestrator.getThreadRecords(
     task.childThreadId,
-    ["runs", "providerTurns", "turnItems"],
-    { turnItemTypes: ["error"] },
+    ["runs", "messages", "providerTurns", "turnItems", "subagents"],
+    { turnItemTypes: ["error"], omitSettledSubagents: true, messageRoles: ["user"] },
   );
+  const { limitedRunIds } = yield* orchestrator.delegatedWaitState(task.childThreadId, child);
   const forkedFrom = child.thread.forkedFrom;
   const run = taskRun(
     child.runs,
+    child.messages,
     task,
     forkedFrom?.type === "node" ? forkedFrom.nodeId : undefined,
+    limitedRunIds,
   );
   if (run === undefined || run.status !== "failed") return UNKNOWN;
   const started = child.providerTurns.some(

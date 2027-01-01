@@ -1,32 +1,29 @@
+import { makePersonalDetails } from "./personalDetails.ts";
 import type { SignInFactor } from "./signInCodes.ts";
-// @effect-diagnostics nodeBuiltinImport:off -- Opaque record ids use the operating system CSPRNG.
+// oxlint-disable effecttsgo/node-builtin-import -- Opaque record ids use the operating system CSPRNG.
 import * as NodeCrypto from "node:crypto";
+import * as Context from "effect/Context";
 import * as Equal from "effect/Equal";
 import {
+  type AccountNeedsYou,
   type AccountCodeNotice,
   ACCOUNTS_PROTOCOL,
   GOOGLE_SITE,
   ACCOUNT_SECRET_FIELDS,
   BACKUP_CODE_ID,
   SAVED_KEY_CODE_ID,
-  DEFAULT_BROWSER_PROFILE_ID,
   defaultBrowserProfileRecord,
   verificationCheckboxEnabled,
-  isBuiltInBrowserProfileId,
-  INCOGNITO_BROWSER_PROFILE_ID,
   SessionCookie,
   type ProfileOperation,
   type ProfileStoreOutcome,
-  type ProjectId,
   type ProfileOperateResult,
-  type ThreadId as ProfileThreadId,
   AccountId,
   acceptsCustomModelKey,
   accountName,
   acceptsTextGeneratorKey,
   sameAuthStyle,
   acceptsSpeechKey,
-  type CustomModelProtocol,
   AccountSaveInput,
   AccountMatchSignInInput,
   AccountsError,
@@ -53,31 +50,37 @@ import {
   isSpeechAccountOrigin,
   keyServesUse,
   type AccountTarget,
-  type BrowserProfileId,
   type BrowserProfileRecord,
   type BrowserProfileSource,
   type AccountValueSource,
   type AccountWriteStore,
   linksBrowserProfile,
-  SourceControlProviderKind,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
 import {
-  Cache,
-  Clock,
-  DateTime,
-  Deferred,
-  Duration,
-  Effect,
-  Exit,
-  Layer,
-  Option,
-  PubSub,
-  Redacted,
-  Schema,
-  Scope,
-  Semaphore,
-  Stream,
-} from "effect";
+  DEFAULT_BROWSER_PROFILE_ID,
+  isBuiltInBrowserProfileId,
+  INCOGNITO_BROWSER_PROFILE_ID,
+  type BrowserProfileId,
+} from "@t3tools/contracts/browserProfile";
+import type { ProjectId, ThreadId as ProfileThreadId } from "@t3tools/contracts/baseSchemas";
+import type { CustomModelProtocol } from "@t3tools/contracts/customModels";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import * as Cache from "effect/Cache";
+import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as PubSub from "effect/PubSub";
+import * as Queue from "effect/Queue";
+import * as Redacted from "effect/Redacted";
+import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
+import * as Semaphore from "effect/Semaphore";
+import * as Stream from "effect/Stream";
 import { SourceControlProviderRegistry } from "../../sourceControl/SourceControlProviderRegistry.ts";
 import { GitHubSourceControlCredential } from "../extensions/connectors/GitHubSourceControlCredential.ts";
 import {
@@ -85,6 +88,7 @@ import {
   fail,
   privateKeyId,
   SPEECH_KEY_OUTSIDE_PROJECT,
+  laterThan,
   typedDigest,
   type AccountKeyConsumer,
   type AccountSessionScope,
@@ -103,7 +107,7 @@ import {
   withRowsIntoMain,
   withSignedOutSite,
 } from "./mainRecord.ts";
-import { SignInAttempts } from "./agent/signInAttempts.ts";
+import { SignInAttempts, wakeCodeWait } from "./agent/signInAttempts.ts";
 import {
   backupCodeList,
   backupCodesValue,
@@ -111,23 +115,28 @@ import {
   usedCodeDigest,
 } from "./backupCodes.ts";
 import { sourceIdOf, sourceName, SOURCES_EXPIRE_MS, SOURCES_FRESH_MS } from "./browserSources.ts";
-import { codeSourcesReadable } from "./signIn/codeSourcesHelper.ts";
+import { checkMacCodeSources } from "./signIn/codeSourcesHelper.ts";
 import { codeSenderSites } from "./signIn/mailCodes.ts";
 import {
   type ConnectedCodeReader,
   listConnectedSources,
   readConnectedSources,
 } from "./signIn/connectedCodeSources.ts";
-import { signedOutOfSite, withoutSignOuts, withSignOut } from "./signOuts.ts";
+import { onSignOutSites, signedOutOfSite, withoutSignOuts, withSignOut } from "./signOuts.ts";
 import { keyNeedId, withNeedsYouSettled } from "./needsYou.ts";
 import {
   pinBinds,
+  PINNED_ELSEWHERE,
+  pinInUse,
   pinRefusal,
   taskPinIn,
   readTaskPins,
+  shownTaskPins,
   UNKNOWN_RUN,
   UNKNOWN_RUN_REFUSAL,
   UNREADABLE_PIN,
+  WAY_GONE,
+  withPinsMoved,
 } from "./taskPinRules.ts";
 import { clientProfile, issueJar, issueUnit, withSendLog, withShared } from "./sendLog.ts";
 import { capturedCredentialAnalytics, keyCredential } from "./accountCredentialAnalytics.ts";
@@ -194,6 +203,7 @@ import {
   withRemovedLogins,
 } from "./removedAccounts.ts";
 import { parseTotp, hujiAuthenticator } from "./signIn/totp.ts";
+import { browsingUniversities } from "@t3tools/shared/scientUniversityGroups";
 import { universityDetails } from "@t3tools/shared/scientPaperLinks";
 import {
   attemptKeys,
@@ -227,6 +237,7 @@ import {
   sameLoginKey,
   type LoginKey,
 } from "@t3tools/shared/scientLoginIdentity";
+import { sameSets, setsTouched, withSorting } from "@t3tools/shared/scientAccountIdentity";
 import type { CustomModelAccountResolver } from "../../customModels.ts";
 
 const missing = () => fail("not-found", "The account no longer exists.");
@@ -639,11 +650,6 @@ const withProfileVersions = (
   });
   return changed ? { ...next, profiles } : next;
 };
-/** A row's `updatedAt` only moves forward, so two edits in one millisecond still differ. */
-const laterThan = (previous: string, at: string) =>
-  Date.parse(at) > Date.parse(previous)
-    ? at
-    : DateTime.formatIso(DateTime.makeUnsafe(Date.parse(previous) + 1));
 const APPROVAL_WAIT_MS = 10 * 60_000;
 const CARDS_KEPT = 500;
 const FALLBACK_GAP_MS = 24 * 60 * 60_000;
@@ -655,6 +661,11 @@ const RESERVE_FOR_MS = 15 * 60_000;
 const FACTOR_KEPT_MS = 7 * 24 * 60 * 60_000;
 const PENDING_LOOK_GAP = Duration.minutes(1);
 const ATTEMPTS_KEPT = 500;
+
+/** The task this fiber is editing (`withTaskEdit`). */
+const EditingTask = Context.Reference<string | undefined>("t3/scient/accounts/EditingTask", {
+  defaultValue: () => undefined,
+});
 
 /** An imported entry as the login it names: its site (its port included) and tenant address. */
 const importedLogin = (entry: { site: string; username: string; loginUrl: string }) => ({
@@ -668,6 +679,7 @@ const decodeMatch = Schema.decodeEffect(AccountMatchSignInInput);
 const now = DateTime.now.pipe(Effect.map(DateTime.formatIso));
 /** Activity lines Scient writes itself, which carry no value or address. */
 const FIXED_DETAILS = new Set([
+  "Verification code shown",
   "Password shown",
   "Previous password shown",
   "Earlier password shown",
@@ -843,6 +855,8 @@ export const layer = Layer.effect(
         };
       });
     let recentActivity: ReadonlyArray<AccountActivityEntry> = [];
+    // A row in the open dialog rotates continuously. Keep only its Activity grouping, never its code.
+    const verificationViews = new Map<string, number>();
     let takeAccess:
       | ((links: ReadonlyArray<AccountKeyLink>) => Effect.Effect<void, AccountsError>)
       | undefined;
@@ -863,21 +877,31 @@ export const layer = Layer.effect(
       string,
       { until: number; values: Map<string, Redacted.Redacted<string>> }
     >();
-    const conversationGrants = new Set<string>();
-    const grantKey = (threadId: string, target: AccountTarget) =>
+    /** The conversations the person approved, per login or profile. */
+    const conversationGrants = new Map<string, Set<string>>();
+    const grantKey = (target: AccountTarget) =>
       JSON.stringify([
-        threadId,
         target.type,
         target.type === "account" ? target.accountId : target.profileId,
       ]);
+    const grantedIn = (threadId: string, target: AccountTarget) =>
+      conversationGrants.get(grantKey(target))?.has(threadId) === true;
     const handoffs = new Map<string, AccountHandoff>();
     const attempts = new Map<string, AccountSignInAttempt>();
+    const browserNeeds = new Map<string, AccountNeedsYou>();
+    // Keep dismissed notices quiet for the rest of the run, without persisting run IDs.
+    const notifiedBrowserRuns = yield* Cache.make<string, void>({
+      lookup: () => Effect.void,
+      capacity: 512,
+    });
     const signInEnds = new Map<AccountId, AccountSignInEnd>();
     const paperQueues = new Map<string, PaperQueueSummary>();
     // In memory only, never trimmed while the server runs: a forgotten entry would expose a filled
     // page. The account autofill put into a tab, keyed by thread and tab.
     const filledTabs = new Map<string, { accountId: AccountId; url: string }>();
     const handoffReveals = new Map<string, Effect.Effect<void, AccountsError>>();
+    /** The digits behind each hand-off's `codes`: kept out of the snapshot, by hand-off. */
+    const handoffDigits = new Map<string, ReadonlyMap<string, Redacted.Redacted<string>>>();
     const cancelledHandoffs = new Set<string>();
     const chosenCodes = new Map<string, HandoffCodeChoice>();
     /** Hand-offs whose one click has been made: a second, from any device, is refused. */
@@ -1260,7 +1284,7 @@ export const layer = Layer.effect(
         }));
       // One item per step: a sign-in's entry waits behind its live hand-off, which says the same.
       const waiting = new Set([...handoffs.values()].map((handoff) => handoff.accountId));
-      const needsYou = (state.needsYou ?? []).filter(
+      const needsYou = [...(state.needsYou ?? []), ...browserNeeds.values()].filter(
         (need) =>
           !(
             need.accountId &&
@@ -1316,6 +1340,15 @@ export const layer = Layer.effect(
             : clientProfile(profile),
         ),
         ...(state.profileChoices ? { profileChoices: state.profileChoices } : {}),
+        ...(state.accountSets?.length ? { accountSets: state.accountSets } : {}),
+        ...(state.taskPins?.length
+          ? {
+              taskPins: shownTaskPins(
+                state.taskPins,
+                state.accounts.map(({ summary }) => summary),
+              ),
+            }
+          : {}),
         codeSources: state.codeSources ?? { messages: true },
         renewAutomatically: state.renewAutomatically ?? true,
         signInFactors: factorsNow(),
@@ -1360,7 +1393,12 @@ export const layer = Layer.effect(
           onePassword: state.onePasswordStatus,
           cli: cliStores.statuses(),
         },
-        handoffs: [...handoffs.values()],
+        // A source just turned off takes its codes with it, before its sign-in looks again.
+        handoffs: [...handoffs.values()].map((handoff) =>
+          handoff.codes?.every(codeSourceOn) === false
+            ? { ...handoff, codes: handoff.codes.filter(codeSourceOn) }
+            : handoff,
+        ),
         ...(needsYou.length ? { needsYou } : {}),
         attempts: [...attempts.values()],
         signInEnds: [...signInEnds.values()],
@@ -1645,6 +1683,9 @@ export const layer = Layer.effect(
     let batch: { dirty: boolean; written: AccountsState; reserved: Array<string> } | undefined;
     /** Every stored list read whole at start: else nothing is swept this run. */
     let everyListRead = true;
+    /** Orders sign-outs and sign-ins acted on, so a look can tell what happened since it began. */
+    let signOutSequence = 0;
+    const signInActions = new Map<AccountId, number>();
     const commit = Effect.fn("AccountsService.commit")(function* (
       proposed: AccountsState,
       usageOnly = false,
@@ -1678,7 +1719,9 @@ export const layer = Layer.effect(
       const revised = withRevisions(
         state,
         withNeedsYouSettled(
-          withCurrentRefusals(withRemovedInUse(withUnreadableReleased(state, historied))),
+          withCurrentRefusals(
+            withRemovedInUse(withUnreadableReleased(state, withPinsMoved(state, historied))),
+          ),
         ),
       );
       // An escrow whose row is gone goes, unless its token is held for a record that didn't read
@@ -1734,9 +1777,19 @@ export const layer = Layer.effect(
           ? {}
           : { escrowJournal }),
       };
+      const actedOn = () => {
+        if (next.accounts === state.accounts) return;
+        const was = new Map(
+          state.accounts.map(({ summary }) => [summary.accountId, summary.signIn]),
+        );
+        for (const { summary } of next.accounts)
+          if (summary.signIn?.by === "action" && summary.signIn !== was.get(summary.accountId))
+            signInActions.set(summary.accountId, ++signOutSequence);
+      };
       // Invalidate before the first write: cache hits must not bypass an in-flight revocation.
       if (!usageOnly) bindingRevision++;
       if (batch) {
+        actedOn();
         state = next;
         renameReceipts(renamed);
         batch.dirty = true;
@@ -1749,6 +1802,7 @@ export const layer = Layer.effect(
           }),
         ),
       );
+      actedOn();
       state = next;
       renameReceipts(renamed);
       // A restored slot goes with the last row naming its escrow; the escrow itself, with the sweep.
@@ -1872,8 +1926,6 @@ export const layer = Layer.effect(
       // Merged into Main or removed: no agent uses it, whatever its controls were.
       return record.retired || record.removed ? { ...record, access: "off" as const } : record;
     };
-    /** When each Google row was first answered absent or not valid, until a second answer. */
-    const googleOutSince = new Map<string, number>();
     /** A run of a pinned scheduled task uses its pinned sign-in and profile only. */
     const pinnedRefusal = (scope: AccountUseScope, target: AccountTarget) => {
       if (scope.scheduledTaskId === UNKNOWN_RUN) {
@@ -1889,13 +1941,17 @@ export const layer = Layer.effect(
         const row = target.type === "account" ? findAccount(target.accountId)?.summary : undefined;
         return row !== undefined && row.details.kind !== "website" ? undefined : UNREADABLE_PIN;
       }
-      return pin === undefined || !pinBinds(pin, scope.projectId)
-        ? undefined
-        : pinRefusal(
-            pin,
-            target,
-            target.type === "account" ? findAccount(target.accountId)?.summary : undefined,
-          );
+      if (pin === undefined) return undefined;
+      const row = target.type === "account" ? findAccount(target.accountId)?.summary : undefined;
+      if (!pinBinds(pin, scope.projectId))
+        return row !== undefined && row.details.kind !== "website" ? undefined : PINNED_ELSEWHERE;
+      const inUse = pinInUse(pin, {
+        accounts: pin.using ? state.accounts.map(({ summary }) => summary) : [],
+        accountSets: state.accountSets,
+      });
+      if (inUse === undefined)
+        return row !== undefined && row.details.kind !== "website" ? undefined : WAY_GONE;
+      return pinRefusal(inUse, target, row);
     };
     /** `authorizeUse`'s check, for a caller already holding the lock. */
     const useRefusal = (
@@ -1920,8 +1976,7 @@ export const layer = Layer.effect(
               state.agentAccess,
               controls,
               scope,
-              scope.threadId !== undefined &&
-                conversationGrants.has(grantKey(scope.threadId, target)),
+              scope.threadId !== undefined && grantedIn(scope.threadId, target),
             ).decision === "allowed") &&
         (use?.key === undefined || (row !== undefined && keyServesUse(row.summary, use.key))) &&
         (use?.since === undefined || unchangedSince(row, use.since.updatedAt)) &&
@@ -1984,11 +2039,14 @@ export const layer = Layer.effect(
       );
     /** One pin or trigger edit at a time per scheduled task (`withTaskEdit`). */
     const taskEdits = new Map<string, Semaphore.Semaphore>();
-    const withTaskEdit = <A, E, R>(scheduledTaskId: string, effect: Effect.Effect<A, E, R>) => {
-      const lock = taskEdits.get(scheduledTaskId) ?? Semaphore.makeUnsafe(1);
-      taskEdits.set(scheduledTaskId, lock);
-      return lock.withPermits(1)(effect);
-    };
+    const withTaskEdit = <A, E, R>(scheduledTaskId: string, effect: Effect.Effect<A, E, R>) =>
+      Effect.flatMap(EditingTask, (editing) => {
+        // A save made inside an edit of the same task is part of it.
+        if (editing === scheduledTaskId) return effect;
+        const lock = taskEdits.get(scheduledTaskId) ?? Semaphore.makeUnsafe(1);
+        taskEdits.set(scheduledTaskId, lock);
+        return lock.withPermits(1)(Effect.provideService(effect, EditingTask, scheduledTaskId));
+      });
     const destinationLock = (item: string) => {
       let lock = destinationLocks.get(item);
       if (!lock) destinationLocks.set(item, (lock = Semaphore.makeUnsafe(1)));
@@ -2003,6 +2061,8 @@ export const layer = Layer.effect(
       sourceId === "whatsapp"
         ? state.codeSources?.whatsapp === true
         : state.codeSources?.mailboxes?.includes(sourceId) === true;
+    const codeSourceOn = ({ sourceId }: { readonly sourceId?: string | undefined }) =>
+      sourceId === undefined ? macCodesOn() : connectedOn(sourceId);
     /**
      * A switch that is on, whether or not its source can be read this moment: a code already found
      * stays usable while WhatsApp syncs or a connector's status flips.
@@ -2012,7 +2072,6 @@ export const layer = Layer.effect(
       state.codeSources?.whatsapp === true ||
       (state.codeSources?.mailboxes?.length ?? 0) > 0;
     /** Sign-outs this process recorded, by sequence: an attempt compares them at each write. */
-    let signOutSequence = 0;
     let recentSignOuts: ReadonlyArray<SignOut & { readonly sequence: number }> = [];
     const signOutRecorded = (profileId: BrowserProfileId, site: string) => {
       signOutSequence++;
@@ -2086,7 +2145,9 @@ export const layer = Layer.effect(
         return yield* fail("conflict", "This copy changed. Review it and try again.");
       const next = {
         ...controls,
-        ...(input.access ? { access: input.access, allowedProjects: [] } : {}),
+        ...(input.access
+          ? { access: input.access, allowedProjects: input.allowedProjects ?? [] }
+          : {}),
         ...(input.scope ? { scope: input.scope } : {}),
       };
       if (input.target.type === "account") {
@@ -2111,7 +2172,12 @@ export const layer = Layer.effect(
               ...(input.visibility ? { visibility: input.visibility } : {}),
             },
       );
+      // Off ends the approvals conversations were given: Ask after it asks them again.
+      if (input.access === "off") conversationGrants.delete(grantKey(input.target));
       yield* denyRevoked;
+      const written =
+        input.target.type === "account" ? findAccount(input.target.accountId) : undefined;
+      return written === undefined ? {} : { updatedAt: written.summary.updatedAt };
     });
     /** An agent's change, with its chat, for the person to see (AMENDMENTS 56). */
     const appendChange = Effect.fn("AccountsService.appendChange")(function* (
@@ -2642,6 +2708,8 @@ export const layer = Layer.effect(
         (oldWebsite?.hujiOtp &&
           !(details.kind === "website" && details.hujiOtp) &&
           !input.removeHujiOtp) ||
+        (oldWebsite?.universityProfiles !== undefined &&
+          (details.kind !== "website" || details.universityProfiles === undefined)) ||
         (oldWebsite?.passwordPeers?.length && !peers)
       )
         return yield* fail(
@@ -2738,13 +2806,40 @@ export const layer = Layer.effect(
           catch: () => fail("invalid-input", "Check the HUJI authenticator key and code interval."),
         });
       }
+      // A HUJI login keeps the person's ID without codes too: HUJI's ID tabs take it. Removing
+      // the codes setup removes its ID with it.
+      const idOnly =
+        period === undefined && oldWebsite?.hujiOtp === undefined && hujiAccount(input.details);
+
+      const id = input.secrets.hujiId;
+      // Kept in Scient alone, like the codes setup's ID.
+      if (
+        idOnly &&
+        id &&
+        id.type !== "clear" &&
+        (id.type !== "scient" || !/^\d{9}$/.test(id.value) || id.saveTo !== undefined)
+      )
+        return yield* fail("invalid-input", "Use your 9-digit HUJI ID.");
+      // Another username is another person: their ID never stays beside it.
+      if (
+        idOnly &&
+        !id &&
+        existing?.summary.secrets.hujiId &&
+        (oldWebsite?.username ? loginUserKey(oldWebsite.username) : undefined) !==
+          (input.details.kind === "website" && input.details.username
+            ? loginUserKey(input.details.username)
+            : undefined)
+      )
+        input = { ...input, secrets: { ...input.secrets, hujiId: { type: "clear" } } };
       const permitted = period
         ? [...ACCOUNT_SECRET_FIELDS.website, ...HUJI_SIGN_IN_FIELDS]
-        : input.details.kind === "cli-login"
-          ? input.details.variables
-              .filter((variable) => variable.secret)
-              .map((variable) => variable.name)
-          : ACCOUNT_SECRET_FIELDS[input.details.kind];
+        : idOnly
+          ? [...ACCOUNT_SECRET_FIELDS.website, "hujiId"]
+          : input.details.kind === "cli-login"
+            ? input.details.variables
+                .filter((variable) => variable.secret)
+                .map((variable) => variable.name)
+            : ACCOUNT_SECRET_FIELDS[input.details.kind];
       if (Object.keys(input.secrets).some((field) => !permitted.includes(field)))
         return yield* fail("invalid-input", "This secret field is not valid for the account kind.");
       const timestamp = yield* now;
@@ -2878,6 +2973,14 @@ export const layer = Layer.effect(
             copies: actual.filter((source) => source.type !== "scient"),
             ...(input.details.kind === "api-key" && !isSpeech && Redacted.value(value).length > 4
               ? { hint: Redacted.value(value).slice(-4) }
+              : {}),
+            // Another key in its place may be anyone's, and its hint alone can't always say so.
+            ...(input.details.kind === "api-key"
+              ? unchanged
+                ? old?.changedAt === undefined
+                  ? {}
+                  : { changedAt: old.changedAt }
+                : { changedAt: timestamp }
               : {}),
             ...(field === "recovery"
               ? {
@@ -5109,9 +5212,22 @@ export const layer = Layer.effect(
      */
     const tabAttempts = new Map<
       string,
-      { accountId: AccountId; ref: string; identity: string; origin: string; until: number }
+      {
+        accountId: AccountId;
+        ref: string;
+        identity: string;
+        origin: string;
+        until: number;
+        away: boolean;
+      }
     >();
-    const openAttempt = (account: StoredAccount, ref: string, origin: string, at: number) => {
+    const openAttempt = (
+      account: StoredAccount,
+      ref: string,
+      origin: string,
+      at: number,
+      away: boolean,
+    ) => {
       for (const [id, entry] of tabAttempts)
         if (entry.until <= at || tabAttempts.size >= ATTEMPTS_KEPT) tabAttempts.delete(id);
       const attemptId = NodeCrypto.randomUUID();
@@ -5121,6 +5237,7 @@ export const layer = Layer.effect(
         identity: identityOf(account.summary),
         origin,
         until: at + ATTEMPT_FOR_MS,
+        away,
       });
       return attemptId;
     };
@@ -5452,11 +5569,13 @@ export const layer = Layer.effect(
         }
         return values;
       }).pipe(Effect.withSpan("AccountsService.redactionValues")),
-      setHandoff: Effect.fn("AccountsService.setHandoff")((handoff, reveal) =>
+      setHandoff: Effect.fn("AccountsService.setHandoff")((handoff, reveal, digits) =>
         locked(
           Effect.gen(function* () {
             if (cancelledHandoffs.has(handoff.handoffId)) return;
             handoffs.set(handoff.handoffId, handoff);
+            if (digits?.size) handoffDigits.set(handoff.handoffId, digits);
+            else handoffDigits.delete(handoff.handoffId);
             // A newer card, or one offering no Use saved, ends a click on the one before.
             forgetSaved(handoff.handoffId, handoff.useSavedRevision ?? "");
             if (reveal) handoffReveals.set(handoff.handoffId, reveal);
@@ -5470,6 +5589,7 @@ export const layer = Layer.effect(
             signInAttempts.privateSignIns.endCard(handoffId);
             handoffs.delete(handoffId);
             handoffReveals.delete(handoffId);
+            handoffDigits.delete(handoffId);
             cancelledHandoffs.delete(handoffId);
             forgetSaved(handoffId);
             chosenCodes.delete(handoffId);
@@ -5657,31 +5777,63 @@ export const layer = Layer.effect(
             cancelledHandoffs.add(handoffId);
             signInAttempts.privateSignIns.endCard(handoffId);
             handoffs.delete(handoffId);
+            handoffDigits.delete(handoffId);
             forgetSaved(handoffId);
             yield* publish(false);
           }),
         ),
       ),
-      setNeedsYou: Effect.fn("AccountsService.setNeedsYou")((need) =>
+      setNeedsYou: Effect.fn("AccountsService.setNeedsYou")((need, browserRunId) =>
         locked(
           Effect.gen(function* () {
+            if (need.browserTabId) {
+              if (!browserNeeds.has(need.needId)) {
+                browserNeeds.set(need.needId, { ...need, since: yield* now });
+                yield* publish(false);
+              }
+              return;
+            }
+            if (browserRunId && (yield* Cache.has(notifiedBrowserRuns, browserRunId))) return;
             const kept = state.needsYou?.find((entry) => entry.needId === need.needId);
-            const since = kept?.since ?? (yield* now);
+            const refresh =
+              need.needId.startsWith("browser-task:") ||
+              need.needId.startsWith("connector-return:");
+            const since = !refresh && kept ? kept.since : yield* now;
             const others = (state.needsYou ?? []).filter((entry) => entry.needId !== need.needId);
             // Nothing a key or binding depends on changes.
             yield* commit({ ...state, needsYou: [...others, { ...need, since }] }, true);
+            if (browserRunId) yield* Cache.set(notifiedBrowserRuns, browserRunId, undefined);
           }),
         ),
       ),
-      clearNeedsYou: Effect.fn("AccountsService.clearNeedsYou")((needId) =>
+      hasReturnNotice: Effect.fn("AccountsService.hasReturnNotice")((threadId, completed) =>
+        Effect.sync(
+          () =>
+            state.needsYou?.some(
+              (need) =>
+                need.needId === "connector-return:" + threadId ||
+                (completed && need.needId.startsWith("browser-task:")),
+            ) ?? false,
+        ),
+      ),
+      clearNeedsYou: Effect.fn("AccountsService.clearNeedsYou")((needId, before) =>
         locked(
           Effect.suspend(() =>
-            state.needsYou?.some((entry) => entry.needId === needId)
-              ? commit(
-                  { ...state, needsYou: state.needsYou.filter((entry) => entry.needId !== needId) },
-                  true,
-                )
-              : Effect.void,
+            browserNeeds.delete(needId)
+              ? publish(false)
+              : state.needsYou?.some(
+                    (entry) =>
+                      entry.needId === needId &&
+                      (before === undefined || Date.parse(entry.since) < before),
+                  )
+                ? commit(
+                    {
+                      ...state,
+                      needsYou: state.needsYou.filter((entry) => entry.needId !== needId),
+                    },
+                    true,
+                  )
+                : Effect.void,
           ),
         ),
       ),
@@ -5711,15 +5863,29 @@ export const layer = Layer.effect(
               return yield* fail("not-found", "The code is no longer waiting.");
             // A backup code, the saved key and a text the phone read are the person's own; a found
             // code goes in only while the switch it was found under is on, before the click counts.
-            if (
-              found &&
-              !(found.sourceId === undefined ? macCodesOn() : connectedOn(found.sourceId))
-            )
+            if (found && !codeSourceOn(found))
               return yield* fail("denied", "Sign-in codes are off.");
             if (claimedCodes.has(handoffId))
               return yield* fail("conflict", "A code already went in for this sign-in.");
             claimedCodes.add(handoffId);
             chosenCodes.set(handoffId, choice);
+            yield* wakeCodeWait(signInAttempts, handoffId);
+          }),
+        ),
+      ),
+      showHandoffCodes: Effect.fn("AccountsService.showHandoffCodes")((handoffId) =>
+        locked(
+          Effect.gen(function* () {
+            const handoff = handoffs.get(handoffId);
+            if (!handoff || Date.parse(handoff.expiresAt) <= (yield* Clock.currentTimeMillis))
+              return yield* fail("not-found", "The code is no longer waiting.");
+            const digits = handoffDigits.get(handoffId);
+            return (handoff.codes ?? []).flatMap((offered) => {
+              const code = digits?.get(offered.codeId);
+              return code && codeSourceOn(offered)
+                ? [{ codeId: offered.codeId, code: Redacted.value(code) }]
+                : [];
+            });
           }),
         ),
       ),
@@ -5742,7 +5908,11 @@ export const layer = Layer.effect(
           return chosen;
         }),
       ),
+      personalDetails: makePersonalDetails(persistence),
       snapshot: Effect.tap(locked(snapshotNow), () => refreshShown),
+      summaryOf: Effect.fn("AccountsService.summaryOf")((accountId: AccountId) =>
+        Effect.sync(() => findAccount(accountId)?.summary),
+      ),
       verifyVault: vault.verify,
       probeVault: vault.probe,
       apiKeys: locked(
@@ -6058,6 +6228,17 @@ export const layer = Layer.effect(
           }),
         ),
       ),
+      sort: Effect.fn("AccountsService.sort")((input) =>
+        locked(
+          Effect.suspend(() => {
+            const { accountSets = [], ...rest } = state;
+            if (!sameSets(setsTouched(accountSets, input), input.was))
+              return fail("conflict", "These were sorted again since. Nothing was changed.");
+            const next = withSorting(accountSets, input);
+            return commit(next.length === 0 ? rest : { ...rest, accountSets: next });
+          }),
+        ),
+      ),
       // Unreadable, renewal only looks.
       renewAutomatically: locked(Effect.sync(() => state.renewAutomatically ?? true)).pipe(
         Effect.orElseSucceed(() => false),
@@ -6136,7 +6317,7 @@ export const layer = Layer.effect(
                       state.agentAccess,
                       controls,
                       scope,
-                      conversationGrants.has(grantKey(scope.threadId, target)),
+                      grantedIn(scope.threadId, target),
                     ).decision !== "allowed" ||
                     pinnedRefusal(scope, target) !== undefined
                   )
@@ -7184,6 +7365,29 @@ export const layer = Layer.effect(
       ),
       signedOut: Effect.sync(() => state.signedOut ?? []),
       signOutSequence: Effect.sync(() => signOutSequence),
+      notSignedInSince: Effect.fn("AccountsService.notSignedInSince")(
+        (sequence, profileId, sites) =>
+          Effect.sync(() => {
+            const outs = recentSignOuts.filter(
+              (entry) => entry.profileId === profileId && entry.sequence > sequence,
+            );
+            const signedIn = state.accounts.flatMap(
+              ({ summary: { accountId, details, signIn } }) => {
+                const at = signInActions.get(accountId) ?? 0;
+                return details.kind === "website" &&
+                  (details.profileId ?? DEFAULT_BROWSER_PROFILE_ID) === profileId &&
+                  signIn?.state === "signed-in" &&
+                  at > sequence
+                  ? details.sites.filter(
+                      (own) =>
+                        !outs.some((out) => out.sequence > at && onSignOutSites([own], [out.site])),
+                    )
+                  : [];
+              },
+            );
+            return sites.filter((site) => !onSignOutSites(signedIn, [site]));
+          }),
+      ),
       signOutsSince: Effect.fn("AccountsService.signOutsSince")((sequence) =>
         Effect.sync(() => recentSignOuts.filter((entry) => entry.sequence > sequence)),
       ),
@@ -7408,30 +7612,40 @@ export const layer = Layer.effect(
         return yield* locked(Effect.sync(() => taskPinIn(state.taskPins, scheduledTaskId)));
       }),
       updateTaskPin: Effect.fn("AccountsService.updateTaskPin")((scheduledTaskId, update, opts) =>
-        locked(
-          Effect.gen(function* () {
-            const read = readTaskPins(state.taskPins);
-            const current = read.pins.find((pin) => pin.scheduledTaskId === scheduledTaskId);
-            const unreadable = read.unreadable.some(
-              (pin) => pin.scheduledTaskId === scheduledTaskId,
-            );
-            const next = update(current);
-            const drop = unreadable && (next !== undefined || opts?.dropUnreadable === true);
-            if (next === current && !drop) return;
-            // Every other stored entry stays as it is, an unreadable one included.
-            const others = (state.taskPins ?? []).filter(
-              (entry) =>
-                !(
-                  typeof entry === "object" &&
-                  entry !== null &&
-                  (entry as { scheduledTaskId?: unknown }).scheduledTaskId === scheduledTaskId
-                ),
-            );
-            yield* commit(
-              { ...state, taskPins: next === undefined ? others : [...others, next] },
-              true,
-            );
-          }),
+        // Never onto the pin a save of its task holds, in between.
+        withTaskEdit(
+          scheduledTaskId,
+          locked(
+            Effect.gen(function* () {
+              const read = readTaskPins(state.taskPins);
+              const current = read.pins.find((pin) => pin.scheduledTaskId === scheduledTaskId);
+              const unreadable = read.unreadable.some(
+                (pin) => pin.scheduledTaskId === scheduledTaskId,
+              );
+              const next = update(current);
+              const drop = unreadable && (next !== undefined || opts?.dropUnreadable === true);
+              if (next === current && !drop) return;
+              // Every other stored entry stays as it is, an unreadable one included.
+              const others = (state.taskPins ?? []).filter(
+                (entry) =>
+                  !(
+                    typeof entry === "object" &&
+                    entry !== null &&
+                    (entry as { scheduledTaskId?: unknown }).scheduledTaskId === scheduledTaskId
+                  ),
+              );
+              yield* commit(
+                {
+                  ...state,
+                  taskPins:
+                    next === undefined
+                      ? others
+                      : [...others, next === "held" ? { scheduledTaskId } : next],
+                },
+                true,
+              );
+            }),
+          ),
         ),
       ),
       mainWithdrawn: Effect.fn("AccountsService.mainWithdrawn")((sites) =>
@@ -7931,11 +8145,14 @@ export const layer = Layer.effect(
                     "profileId" in summary.details &&
                     summary.details.profileId === input.profileId,
                 );
-              const address = ({ summary }: StoredAccount) =>
-                summary.details.kind === "website" ? summary.details.username : undefined;
-              for (const { email } of input.sessions)
+              const sameAddress = ({ summary }: StoredAccount, email: string) =>
+                summary.details.kind === "website" &&
+                loginUserKey(summary.details.username) === loginUserKey(email);
+              const sessions = input.sessions ?? [];
+              let recheckAfterMs = 0;
+              for (const { email } of sessions)
                 if (
-                  !rows().some((account) => address(account) === email) &&
+                  !rows().some((account) => sameAddress(account, email)) &&
                   !(state.removedLogins ?? []).some((marker) =>
                     removedHere(
                       marker,
@@ -7959,34 +8176,50 @@ export const layer = Layer.effect(
               const at = yield* now;
               const nowMs = Date.parse(at);
               for (const account of rows()) {
-                const valid = input.sessions.some(
-                  (session) => session.email === address(account) && session.valid,
+                const valid = sessions.some(
+                  (session) => sameAddress(account, session.email) && session.valid,
                 );
-                const seen = valid ? ("signed-in" as const) : ("signed-out" as const);
                 const last = account.summary.signIn;
-                // Absent or not valid once may be a bad answer: for a row not already signed out
-                // it stands only when a second answer, a minute or more later, says the same.
-                const rowId = account.summary.accountId;
-                if (seen === "signed-in") googleOutSince.delete(rowId);
-                else if (last?.state !== "signed-out") {
-                  const first = googleOutSince.get(rowId);
-                  if (first === undefined || nowMs - first < GOOGLE_OUT_CONFIRM_MS) {
-                    if (first === undefined) googleOutSince.set(rowId, nowMs);
+                if (!valid && signedOutOnPurpose(last)) continue;
+                const unavailable = input.sessions === null;
+                const first = last?.googlePending ? Date.parse(last.at) : undefined;
+                // A missed check is never evidence of expiry. After an outage or a long
+                // gap, start a fresh confirmation rather than relying on an old answer.
+                const pending =
+                  !valid &&
+                  !unavailable &&
+                  last?.state !== "signed-out" &&
+                  (first === undefined ||
+                    nowMs - first < GOOGLE_OUT_CONFIRM_MS ||
+                    nowMs - first > GOOGLE_RECHECK_WRITE_MS);
+                if (pending) {
+                  const elapsed = first === undefined ? 0 : nowMs - first;
+                  const remaining =
+                    elapsed >= 0 && elapsed < GOOGLE_OUT_CONFIRM_MS
+                      ? GOOGLE_OUT_CONFIRM_MS - elapsed
+                      : GOOGLE_OUT_CONFIRM_MS;
+                  recheckAfterMs = Math.max(recheckAfterMs, remaining);
+                  if (first !== undefined && elapsed >= 0 && elapsed < GOOGLE_OUT_CONFIRM_MS)
                     continue;
-                  }
-                  googleOutSince.delete(rowId);
                 }
+                const seen = valid
+                  ? "signed-in"
+                  : unavailable || pending
+                    ? "unknown"
+                    : "signed-out";
                 // Google lists this address in the profile, so the row is that session.
                 const { details } = account.summary;
                 const recorded =
                   details.kind === "website" &&
                   details.origin === undefined &&
-                  input.sessions.some((session) => session.email === address(account))
+                  sessions.some((session) => sameAddress(account, session.email))
                     ? { ...details, origin: "browser-session" as const }
                     : details;
                 if (
                   recorded === details &&
                   last?.state === seen &&
+                  !!last.unreachable === unavailable &&
+                  !!last.googlePending === pending &&
                   nowMs - Date.parse(last.at) < GOOGLE_RECHECK_WRITE_MS
                 )
                   continue;
@@ -8000,8 +8233,8 @@ export const layer = Layer.effect(
                     profileId: input.profileId,
                     from: last?.state ?? "none",
                     to: seen,
-                    listed: input.sessions.length,
-                    valid: input.sessions.filter((session) => session.valid).length,
+                    listed: sessions.length,
+                    valid: sessions.filter((session) => session.valid).length,
                   });
                 yield* commit(
                   replaceAccount({
@@ -8009,12 +8242,19 @@ export const layer = Layer.effect(
                     summary: {
                       ...account.summary,
                       details: recorded,
-                      signIn: { state: seen, at, by },
+                      signIn: {
+                        state: seen,
+                        at,
+                        by,
+                        ...(unavailable ? { unreachable: true as const } : {}),
+                        ...(pending ? { googlePending: true as const } : {}),
+                      },
                     },
                   }),
                   true,
                 );
               }
+              return recheckAfterMs ? { recheckAfterMs } : {};
             }),
           ),
         ),
@@ -8066,7 +8306,7 @@ export const layer = Layer.effect(
                   state.agentAccess,
                   controls,
                   scope,
-                  conversationGrants.has(grantKey(scope.threadId, target)),
+                  grantedIn(scope.threadId, target),
                 )
               : ({ decision: "denied", reason: "off" } as const);
           }),
@@ -8113,7 +8353,7 @@ export const layer = Layer.effect(
       codeSourcesOn: Effect.sync(anyCodeSourceOn),
       macCodesOn: Effect.sync(macCodesOn),
       codeSourceOn: Effect.fn("AccountsService.codeSourceOn")((sourceId) =>
-        Effect.sync(() => (sourceId === undefined ? macCodesOn() : connectedOn(sourceId))),
+        Effect.sync(() => codeSourceOn({ sourceId })),
       ),
       codeSourcesVersion: Effect.sync(() => codeSourcesVersion),
       registerCodeReader: Effect.fn("AccountsService.registerCodeReader")((reader) =>
@@ -8124,7 +8364,7 @@ export const layer = Layer.effect(
       readConnectedCodes: Effect.fn("AccountsService.readConnectedCodes")((look) =>
         state.codeSources?.whatsapp !== true && !state.codeSources?.mailboxes?.length
           ? Effect.succeed([])
-          : readConnectedSources(codeReaders, connectedOn, look),
+          : readConnectedSources(codeReaders, connectedOn, look, state.codeSources),
       ),
       undoPasswordUpdate: Effect.fn("AccountsService.undoPasswordUpdate")(function* (undoId) {
         const { result, mirrors } = yield* locked(
@@ -8327,10 +8567,10 @@ export const layer = Layer.effect(
       checkCodeSources: Effect.gen(function* () {
         if (sources.codesHost === undefined)
           return yield* fail("unavailable", "Sign-in codes come from a Mac's Messages and Mail.");
-        const readable = yield* codeSourcesReadable();
+        const result = yield* checkMacCodeSources();
         // Every client's row reads the answer just written.
         yield* publish(false);
-        return readable;
+        return result;
       }),
       setCodeSources: Effect.fn("AccountsService.setCodeSources")((input) =>
         locked(
@@ -8468,7 +8708,12 @@ export const layer = Layer.effect(
               after &&
               authorizationDecision(state.agentAccess, after, entry.scope).decision !== "denied"
             )
-              conversationGrants.add(grantKey(entry.scope.threadId, entry.approval.target));
+              conversationGrants.set(
+                grantKey(entry.approval.target),
+                new Set(conversationGrants.get(grantKey(entry.approval.target))).add(
+                  entry.scope.threadId,
+                ),
+              );
             yield* Deferred.succeed(entry.answer, decision);
           }),
         ),
@@ -9062,7 +9307,7 @@ export const layer = Layer.effect(
       filledTab: Effect.fn("AccountsService.filledTab")((threadId, tabId) =>
         Effect.sync(() => filledTabs.get(`${threadId}\u0000${tabId}`)),
       ),
-      reveal: Effect.fn("AccountsService.reveal")(function* (accountId, field, version) {
+      reveal: Effect.fn("AccountsService.reveal")(function* (accountId, field, version, viewId) {
         // Only a settings request from the HUJI form can display this ID.
         // Keep it out of the account list and re-check the exact revision.
         if (field === "huji-enrollment") {
@@ -9141,12 +9386,21 @@ export const layer = Layer.effect(
                 },
                 catch: () => fail("unavailable", "Check the authenticator setup."),
               });
-              yield* appendActivity({
-                target: { type: "account", accountId },
-                action: "credentials",
-                decision: "allowed",
-                detail: "Verification code shown",
-              });
+              const view = viewId && `${accountId}:${current.summary.updatedAt}:${viewId}`;
+              if (!view || (verificationViews.get(view) ?? 0) <= timestamp)
+                yield* appendActivity({
+                  target: { type: "account", accountId },
+                  action: "credentials",
+                  decision: "allowed",
+                  detail: "Verification code shown",
+                });
+              if (view) {
+                for (const [key, until] of verificationViews)
+                  if (until <= timestamp || verificationViews.size >= 500)
+                    verificationViews.delete(key);
+                // A long pause or a reopened dialog starts a new entry.
+                verificationViews.set(view, timestamp + code.remainingMs + 60_000);
+              }
               return code;
             }),
           );
@@ -9429,7 +9683,7 @@ export const layer = Layer.effect(
         },
       ),
       fillValues: Effect.fn("AccountsService.fillValues")(
-        function* (accountId, origin, tab, recordAs, autoSubmit) {
+        function* (accountId, origin, tab, recordAs, autoSubmit, hujiTab) {
           const matching = Effect.suspend(() => {
             const account = findAccount(accountId);
             if (!account) return missing();
@@ -9438,13 +9692,23 @@ export const layer = Layer.effect(
               ? Effect.succeed({ account, details })
               : fail("denied", "The page does not match this account's sites.");
           });
-          yield* locked(matching);
-          const { values, version } = yield* readOutside(accountId, ["password", "totp"]);
+          const found = yield* locked(matching);
+          // HUJI's code tabs take the saved national ID, never a password, and with proven codes
+          // the PIN and the authenticator's current code. Read alone: a password store that is
+          // locked, or a broken site code, never blocks them.
+          const hujiPage =
+            hujiTab === true &&
+            hujiAccount(found.details) &&
+            URL.parse(origin)?.origin === "https://idp.cc.huji.ac.il";
+          if (hujiTab === true && !hujiPage)
+            return yield* fail("denied", "Only HUJI's sign-in takes a HUJI login's ID.");
+          const fields = hujiPage ? ["hujiId", "hujiPin", "hujiKey"] : ["password", "totp"];
+          const { values, version } = yield* readOutside(accountId, fields);
           return yield* locked(
             Effect.gen(function* () {
               const { account, details } = yield* matching;
               // The username and the values filled must be of one version of the row.
-              if (valuesVersion(account, ["password", "totp"]) !== version)
+              if (valuesVersion(account, fields) !== version)
                 return yield* fail("conflict", "The account changed meanwhile. Try again.");
               let otp: string | undefined;
               if (values.totp) {
@@ -9464,8 +9728,8 @@ export const layer = Layer.effect(
                   catch: () => fail("unavailable", "A one-time password could not be generated."),
                 });
               }
-              // Typed now: in use, for the history's bound.
-              const ref = account.values["password"];
+              // Typed now: in use, for the history's bound. HUJI's code tabs type no password.
+              const ref = hujiPage ? undefined : account.values["password"];
               const stamp = yield* now;
               const typed = historyOf(accountId).some((entry) => entry.ref === ref);
               yield* commit({
@@ -9507,25 +9771,120 @@ export const layer = Layer.effect(
               }
               // The sign-in's result names this fill by a one-time `attempt`; a submit by itself
               // is granted only within the site's budget, counted in the same write.
+              const destination = tab?.universityProfileId;
               const attempt =
                 values.password && ref
-                  ? openAttempt(account, ref, origin, yield* Clock.currentTimeMillis)
+                  ? openAttempt(
+                      account,
+                      ref,
+                      origin,
+                      yield* Clock.currentTimeMillis,
+                      destination !== undefined,
+                    )
                   : undefined;
               const submit =
                 autoSubmit === true &&
                 attempt !== undefined &&
                 ref !== undefined &&
+                (destination === undefined ||
+                  // Only a known university sign-in origin, never a new subdomain or shared IdP.
+                  (details.institution !== undefined &&
+                    details.sites.includes(new URL(origin).origin) &&
+                    siteMatches([details.institution.domain], origin) &&
+                    !signedOutOfSite(
+                      { details: { ...details, profileId: destination } },
+                      state.signedOut ?? [],
+                    ) &&
+                    browsingUniversities(
+                      state.accounts.map((row) => row.summary),
+                      state.profiles,
+                      destination,
+                    ).some((row) => row.accountId === accountId))) &&
                 (yield* grantSubmit(account, ref, new URL(origin).origin, attempt));
+              // As Scient's own HUJI sign-in reads it: the saved ID, else a username that is one.
+              const hujiId = !hujiPage
+                ? undefined
+                : values.hujiId
+                  ? Redacted.value(values.hujiId)
+                  : account.summary.secrets.hujiId === undefined &&
+                      /^\d{9}$/.test(details.username ?? "")
+                    ? details.username
+                    : undefined;
+              // Only codes HUJI accepted, never ones it refused since: the person submits them.
+              const key = account.summary.secrets.hujiKey;
+              const period = details.hujiOtp;
+              const codeAt = yield* Clock.currentTimeMillis;
+              const hujiCode =
+                hujiId &&
+                period !== undefined &&
+                key?.verifiedAt !== undefined &&
+                key.refusedAt === undefined &&
+                values.hujiPin &&
+                values.hujiKey
+                  ? yield* Effect.try({
+                      try: () =>
+                        Redacted.value(values.hujiPin!) +
+                        hujiAuthenticator(Redacted.value(values.hujiKey!), period).generate({
+                          timestamp: codeAt,
+                        }),
+                      catch: () => fail("unavailable", "HUJI's code could not be generated."),
+                    })
+                  : undefined;
               return {
                 ...(details.username === undefined ? {} : { username: details.username }),
                 ...(values.password ? { password: Redacted.value(values.password) } : {}),
                 ...(otp ? { otp } : {}),
+                ...(hujiId ? { hujiId } : {}),
+                ...(hujiCode ? { hujiCode, hujiPeriod: period } : {}),
                 ...(attempt === undefined ? {} : { attempt }),
                 ...(submit ? { submit: true as const } : {}),
               };
             }),
           );
         },
+      ),
+      rememberHujiId: Effect.fn("AccountsService.rememberHujiId")((origin, id, email) =>
+        locked(
+          Effect.gen(function* () {
+            if (URL.parse(origin)?.origin !== "https://idp.cc.huji.ac.il" || !/^\d{9}$/.test(id))
+              return false;
+            const person = loginUserKey(email);
+            // HUJI texted a code for this ID and email: the logins saved under that email, in any
+            // profile. One with codes keeps the ID it was set up with.
+            const theirs = state.accounts
+              .map((row) => row.summary)
+              .filter(
+                ({ details }) =>
+                  details.kind === "website" &&
+                  hujiAccount(details) &&
+                  details.hujiOtp === undefined &&
+                  siteMatches(details.sites, origin) &&
+                  !!details.username &&
+                  loginUserKey(details.username) === person,
+              );
+            let saved = false;
+            for (const row of theirs) {
+              if (row.details.kind !== "website" || /^\d{9}$/.test(row.details.username ?? ""))
+                continue;
+              const current = findAccount(row.accountId)?.values.hujiId;
+              if (current && Redacted.value(yield* readValue(current)) === id) continue;
+              yield* save({
+                accountId: row.accountId,
+                name: row.name,
+                details: row.details,
+                secrets: { hujiId: { type: "scient", value: id } },
+              });
+              yield* appendActivity({
+                target: { type: "account", accountId: row.accountId },
+                action: "credentials",
+                decision: "allowed",
+                detail: "HUJI ID kept from HUJI's sign-in",
+              });
+              saved = true;
+            }
+            return saved;
+          }),
+        ),
       ),
       forSession: Effect.fn("AccountsService.forSession")((scope, profileIds) =>
         locked(
@@ -9592,7 +9951,7 @@ export const layer = Layer.effect(
                         state.agentAccess,
                         controls,
                         scope,
-                        conversationGrants.has(grantKey(scope.threadId, target)),
+                        grantedIn(scope.threadId, target),
                       );
                 const audit = {
                   target,
@@ -10017,35 +10376,46 @@ export const layer = Layer.effect(
           Effect.sync(() => samePinnedSession(findAccount(accountId)?.pinnedSession, digest)),
         ).pipe(Effect.orElseSucceed(() => false)),
       ),
-      recordCheck: Effect.fn("AccountsService.recordCheck")((accountId, { username, ...check }) =>
-        locked(
-          Effect.gen(function* () {
-            const account = findAccount(accountId);
-            // Google's own answer (`googleSessionsSeen`) is the one writer of its rows.
-            if (!account || isGoogleSessionRow(account.summary)) return;
-            const { details } = account.summary;
-            // A page naming who is signed in names a session row that had no one yet.
-            const named =
-              username !== undefined &&
-              check.state === "signed-in" &&
-              details.kind === "website" &&
-              details.username === undefined &&
-              account.summary.secrets.password === undefined
-                ? {
-                    ...account.summary,
-                    details: { ...details, username, origin: "browser-session" as const },
-                  }
-                : account.summary;
-            const summary = withSignIn(
-              named,
-              { ...check, at: yield* now },
-              yield* Clock.currentTimeMillis,
-              "look",
-            );
-            if (summary === account.summary) return;
-            yield* commit(replaceAccount({ ...account, summary }), true);
-          }),
-        ),
+      recordCheck: Effect.fn("AccountsService.recordCheck")(
+        (accountId, { username, ...check }, began) =>
+          locked(
+            Effect.gen(function* () {
+              const account = findAccount(accountId);
+              // Google's own answer (`googleSessionsSeen`) is the one writer of its rows.
+              if (!account || isGoogleSessionRow(account.summary)) return;
+              if (
+                began !== undefined &&
+                ((signInActions.get(accountId) ?? 0) > began ||
+                  (check.state === "signed-in" &&
+                    signedOutOfSite(
+                      account.summary,
+                      recentSignOuts.filter((entry) => entry.sequence > began),
+                    )))
+              )
+                return;
+              const { details } = account.summary;
+              // A page naming who is signed in names a session row that had no one yet.
+              const named =
+                username !== undefined &&
+                check.state === "signed-in" &&
+                details.kind === "website" &&
+                details.username === undefined &&
+                account.summary.secrets.password === undefined
+                  ? {
+                      ...account.summary,
+                      details: { ...details, username, origin: "browser-session" as const },
+                    }
+                  : account.summary;
+              const summary = withSignIn(
+                named,
+                { ...check, at: yield* now },
+                yield* Clock.currentTimeMillis,
+                "look",
+              );
+              if (summary === account.summary) return;
+              yield* commit(replaceAccount({ ...account, summary }), true);
+            }),
+          ),
       ),
       recordUse: Effect.fn("AccountsService.recordUse")(
         (
@@ -10165,7 +10535,9 @@ export const layer = Layer.effect(
                   (logged.signInOutcome === "needs-user" || logged.signInOutcome === "failed") &&
                   seen?.state === "signed-in" &&
                   Date.parse(seen.at) >= since;
+                // A different profile can prove a password but never this profile's session.
                 const entry =
+                  (bound?.away && logged.signInOutcome === "signed-in") ||
                   versionMoved ||
                   signedInSince ||
                   stale ||
@@ -10324,7 +10696,7 @@ export const layer = Layer.effect(
                   // The person's own sign-in is newer than any sign-out of this row still clearing.
                   const ops = replaced.universitySignOuts ?? [];
                   const kept =
-                    byPerson && !stale
+                    byPerson && !stale && !bound?.away
                       ? ops.filter((op) => !op.accountIds.includes(account.summary.accountId))
                       : ops;
                   // A copy's own session isn't signed in by another's: only its password is proven.
@@ -10388,6 +10760,14 @@ export const layer = Layer.effect(
                     },
                     true,
                   );
+                  // A different profile's sign-in cannot resume papers in the original profile.
+                  if (
+                    byPerson &&
+                    attempt !== undefined &&
+                    entry.signInOutcome === "signed-in" &&
+                    signInAttempts.browserSignIns
+                  )
+                    yield* Queue.offer(signInAttempts.browserSignIns, accountId);
                 } else if (Object.keys(ledger).length) yield* commit({ ...state, ...ledger }, true);
               }
             }),

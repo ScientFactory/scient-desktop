@@ -4,14 +4,13 @@
  * each instance. None of it is persisted; ProviderRegistry overlays it on
  * every snapshot it publishes.
  */
-import {
-  isProviderAvailable,
-  type ProviderConnectionAccount,
-  type ProviderConnectionOperation,
-  type ProviderInstanceId,
-  type ProviderRuntimeSummary,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import { isProviderAvailable, type ServerProvider } from "@t3tools/contracts/server";
+import type {
+  ProviderConnectionAccount,
+  ProviderConnectionOperation,
+  ProviderRuntimeSummary,
+} from "@t3tools/contracts/providerLifecycle";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Ref from "effect/Ref";
@@ -225,8 +224,20 @@ export const makeScientProviderTransientState = Effect.fnUntraced(function* () {
             const current = previous.get(input.instanceId);
             next.set(
               input.instanceId,
-              input.preserveOperation && current?.operation
-                ? { ...input.runtime, operation: current.operation }
+              input.preserveOperation && current
+                ? {
+                    ...input.runtime,
+                    // A successful replacement supersedes a failure on the old copy.
+                    operation:
+                      current.operation?.status === "failed" &&
+                      (current.source !== input.runtime.source ||
+                        current.managedVersion !== input.runtime.managedVersion)
+                        ? null
+                        : current.operation,
+                    ...(current.pendingRecovery !== undefined
+                      ? { pendingRecovery: current.pendingRecovery }
+                      : {}),
+                  }
                 : input.runtime,
             );
           }
@@ -291,9 +302,11 @@ export function overlayScientProviderTransientState(
       ...providerWithRuntime,
       connection: {
         ...providerWithRuntime.connection,
-        accounts: accounts.map((account) =>
-          signedOut.has(account.id) ? { ...account, connected: false } : account,
-        ),
+        accounts: accounts.map((account) => {
+          if (!signedOut.has(account.id)) return account;
+          const { signInOptional: _refused, ...refused } = account;
+          return { ...refused, connected: false };
+        }),
       },
     };
   }

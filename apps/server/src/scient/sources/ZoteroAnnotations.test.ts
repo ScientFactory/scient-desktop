@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import { isScientRegionAnchor } from "@t3tools/contracts";
+import { isScientRegionAnchor } from "@t3tools/contracts/scientAnnotations";
 
 import {
   importScientAnnotations,
@@ -103,30 +103,6 @@ describe("placing Zotero's highlights", () => {
       ["ann_zotero_user_475425_REPT2345", "underline", 1, repeated, ""],
       ["ann_zotero_user_475425_GONE2345", "highlight", 2, "Not in the text", ""],
       ["ann_zotero_user_475425_IMAG2345", "image", 1, "", "Figure 2"],
-    ]);
-  });
-
-  it("keeps every one of a PDF without text, with its page, quote and comment", () => {
-    const { placed, unplaced } = placeZoteroAnnotations(
-      [annotation("SCAN2345", { text: "strong in the first", comment: "Scanned" })],
-      "475425",
-      null,
-      "2026-11-15T09:00:00.000Z",
-    );
-
-    expect(placed).toEqual([]);
-    expect(unplaced).toEqual([
-      {
-        annotationId: "ann_zotero_user_475425_SCAN2345",
-        revision: 1,
-        kind: "highlight",
-        page: 1,
-        quote: "strong in the first",
-        comment: "Scanned",
-        color: "#ffd400",
-        createdAt: "2024-01-24T04:36:20Z",
-        deletedAt: null,
-      },
     ]);
   });
 

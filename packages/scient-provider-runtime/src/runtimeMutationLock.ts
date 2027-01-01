@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off globalDate:off globalConsole:off -- This package is the reviewed Node process and filesystem boundary for app-private provider runtimes.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers, effecttsgo/global-date, effecttsgo/global-console -- This package is the reviewed Node process and filesystem boundary for app-private provider runtimes.
 import * as NodeCrypto from "node:crypto";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
@@ -54,7 +54,7 @@ export interface ManagedRuntimeMutationLock {
 }
 
 /** Another owner took over a lock whose heartbeat looked overdue. */
-// @effect-diagnostics-next-line extendsNativeError:off - @scientfactory/provider-runtime has no Effect runtime; callers catch it as a native error.
+// oxlint-disable-next-line effecttsgo/extends-native-error -- @scientfactory/provider-runtime has no Effect runtime; callers catch it as a native error.
 export class ManagedRuntimeMutationLockLostError extends Error {
   constructor() {
     super("Another owner took over the managed runtime mutation lock.");

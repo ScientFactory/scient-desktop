@@ -1,4 +1,4 @@
-// @effect-diagnostics globalDate:off globalTimers:off -- Playwright's context events run outside Effect.
+// oxlint-disable effecttsgo/global-date, effecttsgo/global-timers -- Playwright's context events run outside Effect.
 import { KEPT_SESSION_SECONDS } from "@t3tools/shared/scientSessionCookies";
 import type { BrowserContext, Cookie } from "playwright-core";
 

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Inspects the executor's scratch directory on disk.
+// oxlint-disable effecttsgo/node-builtin-import -- Inspects the executor's scratch directory on disk.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
@@ -11,7 +11,6 @@ import {
   OVERLEAF_COMMIT_IDENTITY,
   buildOverleafGitEnvironment,
   isSupportedGitVersion,
-  parseGitVersion,
 } from "./OverleafGitExecutor.ts";
 
 import { withExecutor } from "./OverleafGitExecutor.testkit.ts";
@@ -77,12 +76,6 @@ describe("Overleaf Git environment", () => {
 });
 
 describe("Overleaf Git version gate", () => {
-  it("parses common version strings", () => {
-    expect(parseGitVersion("git version 2.54.0 (Apple Git-157)\n")).toEqual([2, 54]);
-    expect(parseGitVersion("git version 2.39.5.windows.1")).toEqual([2, 39]);
-    expect(parseGitVersion("not git")).toBeNull();
-  });
-
   it(`accepts ${MINIMUM_GIT_VERSION.join(".")} and newer only`, () => {
     expect(isSupportedGitVersion([2, 38])).toBe(false);
     expect(isSupportedGitVersion([2, 39])).toBe(true);

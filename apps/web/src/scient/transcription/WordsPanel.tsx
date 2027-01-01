@@ -5,12 +5,10 @@ import {
   AuthFilesystemWriteScope,
   AuthOrchestrationOperateScope,
   AuthSettingsWriteScope,
-  WS_METHODS,
-  type EnvironmentId,
-  type ProjectId,
-  type WordsCommand,
-  type WordsCommandResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { WordsCommand, WordsCommandResult } from "@t3tools/contracts/transcriptionWords";
 import { useGT } from "gt-react";
 import { useEffect, useState } from "react";
 import { Button } from "~/components/ui/button";

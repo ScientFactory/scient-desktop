@@ -5,22 +5,26 @@ import {
   RuntimeRequestId,
   ThreadId,
   TurnItemId,
+  type CommandId,
+  type RunId,
+} from "@t3tools/contracts/baseSchemas";
+import {
   OrchestrationV2ConversationMessageJson,
   OrchestrationV2TurnItemJson,
-  type CommandId,
-  type ScientConversationFork,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2TurnItem,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ExecutionNode,
   type OrchestrationV2PlanArtifact,
-  type RunId,
-  type ChatAttachment,
-  type ThreadForkAttachmentCopy,
-  type UserInputAttachmentAnswerPayload,
-  questionAnswerMessageId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type {
+  ScientConversationFork,
+  ThreadForkAttachmentCopy,
+} from "@t3tools/contracts/scientConversationFork";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import type { UserInputAttachmentAnswerPayload } from "@t3tools/contracts/providerPolicy";
+import { questionAnswerMessageId } from "@t3tools/contracts/scientQuestionAnswer";
 import { resolveForkInitialization } from "@t3tools/shared/orchestrationV2ForkInitialization";
 import type * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -50,6 +54,11 @@ export class ConversationForkPlanError extends Schema.TaggedError<ConversationFo
     return this.detail;
   }
 }
+
+/** A settled empty reply says nothing, and the chat hides it once its run has a real one. */
+const isBlankSettledReply = (
+  item: Extract<OrchestrationV2TurnItem, { readonly type: "assistant_message" }>,
+) => !item.streaming && (item.attachments?.length ?? 0) === 0 && !/\S/.test(item.text);
 
 const itemJson = Schema.fromJsonString(OrchestrationV2TurnItemJson);
 const messageJson = Schema.fromJsonString(OrchestrationV2ConversationMessageJson);
@@ -89,8 +98,8 @@ export const planConversationFork = Effect.fn("ScientConversationFork.plan")(fun
   let end = -1;
   let inheritedAnswer: OrchestrationV2TurnItem | undefined;
   let boundaryRunId: RunId | null = null;
-  // The fork stops inside a run that is still working.
-  let cutsOpenRun = false;
+  // The fork stops inside its run, which went on or still may.
+  let cutsRun = false;
   if (source.kind === "settled-run" || source.kind === "running-turn") {
     const run = projection.runs.find((run) => run.id === source.runId);
     if (!run) return yield* reject("The selected run is unavailable.");
@@ -163,14 +172,27 @@ export const planConversationFork = Effect.fn("ScientConversationFork.plan")(fun
       ) {
         return yield* reject("Choose a response from the conversation, not a nested task.");
       }
+      const lastOfRun = rows.findLastIndex(({ item: candidate }) =>
+        belongsToBoundary(candidate, item),
+      );
       // A finished reply inside a run that is still working (a message queued
       // after it, say) forks through that reply; the run's later work stays out.
-      cutsOpenRun =
+      // The run may settle before the fork is confirmed, so a run that went on past
+      // the reply is cut there too. Only trailing facts belong to a run's last reply.
+      cutsRun =
         run !== undefined &&
-        !["completed", "failed", "interrupted", "cancelled", "waiting"].includes(run.status);
-      const lastInBoundary = cutsOpenRun
-        ? clicked
-        : rows.findLastIndex(({ item: candidate }) => belongsToBoundary(candidate, item));
+        (!["completed", "failed", "interrupted", "cancelled", "waiting"].includes(run.status) ||
+          rows
+            .slice(clicked + 1, lastOfRun + 1)
+            .some(
+              ({ item: later }) =>
+                belongsToBoundary(later, item) &&
+                (later.type === "user_message" ||
+                  (later.type === "assistant_message" &&
+                    later.delivery !== "async" &&
+                    !isBlankSettledReply(later))),
+            ));
+      const lastInBoundary = cutsRun ? clicked : lastOfRun;
       end = lastInBoundary < 0 ? clicked : lastInBoundary;
     }
   }
@@ -454,7 +476,7 @@ export const planConversationFork = Effect.fn("ScientConversationFork.plan")(fun
     plans: [...plans.values()],
     nodes: [...nodes.values()],
     boundaryRunId,
-    cutsOpenRun,
+    cutsRun,
   };
 });
 

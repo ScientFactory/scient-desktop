@@ -40,9 +40,12 @@ import type {
   EnvironmentOperationForbiddenError as EnvironmentOperationForbiddenErrorSchema,
   EnvironmentRequestInvalidError as EnvironmentRequestInvalidErrorSchema,
   EnvironmentResourceNotFoundError as EnvironmentResourceNotFoundErrorSchema,
-  EnvironmentScopeRequiredError as EnvironmentScopeRequiredErrorSchema,
 } from "../environmentHttp.ts";
+import type { EnvironmentScopeRequiredError as EnvironmentScopeRequiredErrorSchema } from "../environmentConnectHttp.ts";
 import {
+  OfficeSaveRequest,
+  OfficeSaveResult,
+  OfficeSaveError,
   ScientProjectInspectRequest,
   ScientProjectInspection,
   ScientProjectInitializeRequest,
@@ -58,6 +61,10 @@ import {
   ScientSourceSavePageResult,
   ScientSourceDetailRequest,
   ScientSourceDetailResult,
+  ScientLinkSourceRequest,
+  ScientLinkSourceResult,
+  ScientLinkPreviewRequest,
+  ScientLinkPreviewResult,
   ScientSourceJournalIconRequest,
   ScientSourceJournalIconResult,
   ScientSourceMetadataRefreshRequest,
@@ -333,6 +340,14 @@ export function makeScientEnvironmentHttpGroups({
   // class-definition or composition seams.
   class EnvironmentScientProjectHttpApi extends HttpApiGroup.make("scientProject")
     .add(
+      HttpApiEndpoint.post("saveOffice", "/api/scient/projects/office/save", {
+        headers: OptionalBearerHeaders,
+        payload: OfficeSaveRequest,
+        success: OfficeSaveResult,
+        error: [EnvironmentHttpCommonError, OfficeSaveError],
+      }).middleware(EnvironmentAuthenticatedAuth),
+    )
+    .add(
       HttpApiEndpoint.post("inspect", "/api/scient/projects/inspect", {
         headers: OptionalBearerHeaders,
         payload: ScientProjectInspectRequest,
@@ -387,6 +402,22 @@ export function makeScientEnvironmentHttpGroups({
         headers: OptionalBearerHeaders,
         payload: ScientSourceSavePageRequest,
         success: ScientSourceSavePageResult,
+        error: EnvironmentHttpCommonError,
+      }).middleware(EnvironmentAuthenticatedAuth),
+    )
+    .add(
+      HttpApiEndpoint.post("linkPreview", "/api/scient/sources/link-preview", {
+        headers: OptionalBearerHeaders,
+        payload: ScientLinkPreviewRequest,
+        success: ScientLinkPreviewResult,
+        error: EnvironmentHttpCommonError,
+      }).middleware(EnvironmentAuthenticatedAuth),
+    )
+    .add(
+      HttpApiEndpoint.post("linkSource", "/api/scient/sources/link-source", {
+        headers: OptionalBearerHeaders,
+        payload: ScientLinkSourceRequest,
+        success: ScientLinkSourceResult,
         error: EnvironmentHttpCommonError,
       }).middleware(EnvironmentAuthenticatedAuth),
     )

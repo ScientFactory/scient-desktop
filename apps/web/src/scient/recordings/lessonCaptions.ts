@@ -38,7 +38,7 @@ export type CaptionClip = {
 };
 
 /** Cuts frames into clips: at a pause once a clip is long enough, or at the longest length. */
-export class CaptionWindows {
+class CaptionWindows {
   private frames: Float32Array[] = [];
   private samples = 0;
   private quietSamples = 0;

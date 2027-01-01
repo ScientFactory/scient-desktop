@@ -1,12 +1,12 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- reason not recorded before the move to Oxlint
 import * as NodeFS from "node:fs";
 import * as NodeSqlite from "node:sqlite";
 import * as NodeUtil from "node:util";
 import {
   OrchestrationV2ProviderFailure,
   type OrchestrationV2DomainEvent,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -228,20 +228,21 @@ export class ScientCapacityFailureObservation {
       Effect.onExit((exit) => {
         if (Exit.isSuccess(exit) || this.captured) return Effect.void;
         this.captured = true;
-        return Effect.gen({ self: this }, function* () {
+        const observation = this;
+        return Effect.gen(function* () {
           const owners = yield* liveOwners.pipe(Effect.timeout("100 millis"), Effect.exit);
           yield* Effect.sync(() => {
             try {
-              this.publish({
-                phase: this.phase,
-                threadId: this.threadId,
+              observation.publish({
+                phase: observation.phase,
+                threadId: observation.threadId,
                 originalCause: describe(exit.cause),
-                writes: this.writes,
-                droppedWrites: this.droppedWrites,
+                writes: observation.writes,
+                droppedWrites: observation.droppedWrites,
                 liveOwners: Exit.isSuccess(owners)
                   ? owners.value
                   : { unavailable: describe(owners.cause) },
-                sql: this.readSql(),
+                sql: observation.readSql(),
               });
             } catch (error) {
               // Best-effort diagnostic output cannot mask the original Cause.

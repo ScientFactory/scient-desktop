@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Exercises the workflow's Git publication against a disposable local remote.
+// oxlint-disable effecttsgo/node-builtin-import -- Exercises the workflow's Git publication against a disposable local remote.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -200,6 +200,8 @@ describe("publication guards", () => {
     ],
     ["pi", "apps/server/src/provider/pi/PiRpcClient.ts", true],
     ["droid", "vite.config.ts", true],
+    ["droid", "vite.package.config.ts", true],
+    ["pi", "vite.package.config.ts", true],
     ["omp", "apps/server/src/provider/omp/OmpTarget.ts", true],
     ["omp", "apps/server/src/provider/pi/PiRpcClient.ts", false],
     ["muse", "packages/provider-muse/src/index.ts", true],

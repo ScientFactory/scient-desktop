@@ -1,24 +1,8 @@
 import { describe, expect, it } from "@effect/vitest";
 import { mSource } from "gt-react";
-
-import {
-  getAvailableNewFolderName,
-  joinProjectPath,
-  resolveDroppedProjectFolder,
-} from "./projectEntry";
+import { resolveDroppedProjectFolder } from "./projectEntry";
 
 describe("project entry helpers", () => {
-  it("chooses a collision-safe new folder name", () => {
-    expect(getAvailableNewFolderName(["New folder", "new FOLDER 2"])).toBe("New folder 3");
-  });
-
-  it("joins POSIX and Windows browse paths", () => {
-    expect(joinProjectPath("/Users/me/Studies/", "New folder")).toBe(
-      "/Users/me/Studies/New folder",
-    );
-    expect(joinProjectPath("C:\\Studies\\", "New folder")).toBe("C:\\Studies\\New folder");
-  });
-
   it("accepts one Electron-resolved folder and rejects files", () => {
     const folder = {} as File;
     expect(

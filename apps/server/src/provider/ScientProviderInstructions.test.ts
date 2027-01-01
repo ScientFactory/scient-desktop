@@ -52,7 +52,7 @@ describe("Scient provider instruction composition", () => {
     assert.equal(buildScientOrchestrationSystemPrompt(true), SCIENT_ORCHESTRATION_INSTRUCTIONS);
   });
 
-  it("preserves ACP slash commands, mode changes, and MCP-dependent instruction injection", () => {
+  it("preserves ACP mode changes and MCP-dependent instruction injection", () => {
     const prompt = "Continue.";
     const defaultState = {
       interactionMode: "default",
@@ -60,10 +60,6 @@ describe("Scient provider instruction composition", () => {
       hasDeviceTools: false,
       hasBrowserTools: true,
     } as const;
-    assert.equal(
-      buildScientAcpPromptWithInstructions({ prompt: "/help", state: defaultState }),
-      "/help",
-    );
     assert.equal(
       buildScientAcpPromptWithInstructions({
         prompt,

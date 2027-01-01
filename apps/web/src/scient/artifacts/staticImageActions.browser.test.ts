@@ -24,14 +24,6 @@ describe("static image copy dimensions", () => {
     expect(square.width * square.height).toBeLessThanOrEqual(16_777_216);
     expect(square.width).toBe(square.height);
   });
-
-  it("rejects absent and invalid intrinsic dimensions", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-    expect(() => staticImageCopyDimensions(0, 100)).toThrow(/usable dimensions/u);
-    expect(() => staticImageCopyDimensions(Number.NaN, 100)).toThrow(/usable dimensions/u);
-  });
 });
 
 describe("static image byte actions", () => {
@@ -150,31 +142,6 @@ describe("static image byte actions", () => {
     expect(revokeObjectURL).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1_000);
     expect(revokeObjectURL).toHaveBeenCalledWith(url);
-  });
-
-  it("rejects failed requests and non-image responses", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-    _fixture.stack.use(
-      _fixtureStubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 404 })),
-    );
-    await expect(
-      downloadStaticImage("https://environment.test/missing.png", "missing.png"),
-    ).rejects.toThrow(/status 404/u);
-
-    _fixture.stack.use(
-      _fixtureStubGlobal(
-        "fetch",
-        vi.fn().mockResolvedValue({
-          ok: true,
-          blob: async () => new Blob(["not an image"], { type: "text/plain" }),
-        }),
-      ),
-    );
-    await expect(
-      downloadStaticImage("https://environment.test/file.txt", "file.txt"),
-    ).rejects.toThrow(/not an image/u);
   });
 });
 

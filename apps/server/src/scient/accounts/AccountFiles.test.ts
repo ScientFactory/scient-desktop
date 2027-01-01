@@ -1,10 +1,15 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Verify synthetic owner-only on-disk storage.
+// oxlint-disable effecttsgo/node-builtin-import -- Verify synthetic owner-only on-disk storage.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { expect, it } from "@effect/vitest";
-import { NodeCrypto, NodeServices } from "@effect/platform-node";
-import { Context, Effect, Layer, Option, Redacted } from "effect";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Redacted from "effect/Redacted";
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../../config.ts";
 import { makeAccountVault, AccountVault } from "./AccountVault.ts";

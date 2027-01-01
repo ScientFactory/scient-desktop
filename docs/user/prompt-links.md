@@ -54,7 +54,9 @@ puts the prompt in that thread's composer. If you already typed a draft there, S
 before it replaces it.
 
 `repo` and `pr` URLs work on any source control host Scient supports, such as GitLab or
-Bitbucket Cloud. Links to other hosts are refused, and a repository off GitHub is always shown
+Bitbucket Cloud. For a self-hosted server such as `git.example.com`, first open a project from
+that server and [sign in](./source-control.md) on the machine that runs the project.
+Links to other hosts are refused, and a repository off GitHub is always shown
 with its host.
 
 Scient removes characters you cannot see, such as zero-width and hidden tag characters, because

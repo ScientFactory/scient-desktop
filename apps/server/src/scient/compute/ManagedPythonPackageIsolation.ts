@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- app-owned unpublished package files only.
+// oxlint-disable effecttsgo/node-builtin-import -- app-owned unpublished package files only.
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";

@@ -9,14 +9,19 @@ import * as Logger from "effect/Logger";
 import * as References from "effect/References";
 import * as Tracer from "effect/Tracer";
 import * as SecureRandom from "effect/crypto/SecureRandom";
-import { HttpClient, HttpClientRequest, HttpRouter, HttpServerResponse } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Etag from "effect/http/Etag";
 import type * as HttpMethod from "effect/http/HttpMethod";
 import * as HttpPlatform from "effect/http/HttpPlatform";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
-import { EnvironmentHttpApi, EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentHttpApi } from "@t3tools/contracts/environmentHttp";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { SCIENT_CHUNKED_UPLOAD_ROUTE_PREFIX } from "@t3tools/contracts/scient/chunkedAttachmentUpload";
 import { ASSET_ROUTE_PREFIX } from "../../assets/AssetAccess.ts";
 import * as AssetSigner from "../../assets/AssetSigner.ts";
 import { ATTACHMENT_UPLOAD_ROUTE_PREFIX } from "../../assets/AttachmentUpload.ts";
@@ -39,6 +44,7 @@ import * as WebhookRoute from "../../scheduledTasks/webhookRoute.ts";
 import { SourceControlDrivers } from "../../sourceControl/builtInDrivers.ts";
 import * as Workflows from "../../workflows/Workflows.ts";
 import * as WorkspacePaths from "../../workspace/WorkspacePaths.ts";
+import { chunkedAttachmentUploadRouteLayer } from "../attachments/ChunkedAttachmentUpload.ts";
 import * as SignedUrlRouteMisses from "./SignedUrlRouteMisses.ts";
 
 class WebhookTestApi extends HttpApi.make("environment").add(EnvironmentHttpApi.groups.webhooks) {}
@@ -76,6 +82,7 @@ const serveSignedRoutes = Effect.fn("serveSignedRoutes")(function* () {
     ),
     ServerHttp.layerAssetRoute,
     ServerHttp.layerAttachmentUploadRoute,
+    chunkedAttachmentUploadRouteLayer,
     // Stands in for the app's static route, which answers every other GET.
     HttpRouter.add("GET", "*", HttpServerResponse.text("index")),
     SignedUrlRouteMisses.layer,
@@ -128,6 +135,7 @@ const serveSignedRoutes = Effect.fn("serveSignedRoutes")(function* () {
 
 const webhookUrl = `${WEBHOOK_ROUTE_PREFIX}/hook-1/${TOKEN}`;
 const uploadUrl = `${ATTACHMENT_UPLOAD_ROUTE_PREFIX}/payload.${TOKEN}`;
+const chunkedUploadUrl = `${SCIENT_CHUNKED_UPLOAD_ROUTE_PREFIX}/payload.${TOKEN}`;
 
 // Requests that reach a signed route, with the status that route answers.
 const matched: ReadonlyArray<readonly [HttpClientRequest.HttpClientRequest, number]> = [
@@ -137,6 +145,8 @@ const matched: ReadonlyArray<readonly [HttpClientRequest.HttpClientRequest, numb
   [HttpClientRequest.head(webhookUrl), 405],
   [HttpClientRequest.get(`${ASSET_ROUTE_PREFIX}/payload.${TOKEN}/image.png`), 404],
   [HttpClientRequest.post(uploadUrl), 404],
+  [HttpClientRequest.post(`${chunkedUploadUrl}/chunks/0?sha256=${"0".repeat(64)}`), 404],
+  [HttpClientRequest.post(`${chunkedUploadUrl}/complete?sha256=${"0".repeat(64)}`), 404],
 ];
 
 // Requests under a signed prefix that match none of its routes.
@@ -151,6 +161,8 @@ const misses: ReadonlyArray<HttpClientRequest.HttpClientRequest> = [
   HttpClientRequest.get(uploadUrl),
   HttpClientRequest.put(uploadUrl),
   HttpClientRequest.options(uploadUrl),
+  HttpClientRequest.get(`${chunkedUploadUrl}/chunks/0`),
+  HttpClientRequest.put(`${chunkedUploadUrl}/chunks/0`),
 ];
 
 describe("signed URL route misses", () => {

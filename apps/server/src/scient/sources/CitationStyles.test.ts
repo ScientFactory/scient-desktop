@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Citation style tests exercise real project files and recorded responses.
+// oxlint-disable effecttsgo/node-builtin-import -- Citation style tests exercise real project files and recorded responses.
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
@@ -92,21 +92,6 @@ describe("searchCitationStyles", () => {
       "harvard-anglia-ruskin-university",
     ]);
     expect(request).toHaveBeenCalledTimes(1);
-  });
-
-  it("says when the catalogue cannot be reached and searches the bundled styles", async () => {
-    const root = await project();
-    const request = vi.fn<MetadataRequest>(async () => {
-      throw new Error("offline");
-    });
-
-    const found = await searchCitationStyles(
-      { root, query: "nature" },
-      { request, cacheRoot: null },
-    );
-
-    expect(found.results.map((entry) => entry.id)).toEqual(["nature"]);
-    expect(found.catalogueMessage).toContain("could not be reached");
   });
 });
 

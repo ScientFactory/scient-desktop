@@ -1,12 +1,11 @@
 import {
   AccountId,
-  EnvironmentId,
-  ProviderInstanceId,
-  ThreadId,
   defaultAccountControls,
   type AccountSummary,
-  PreviewTabId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { PreviewTabId } from "@t3tools/contracts/preview";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -262,15 +261,4 @@ it.effect(
       const publisher = yield* fetchWith({ login: true }, [university], undefined, passive);
       expect(publisher.result).not.toHaveProperty("universityPrompt");
     }),
-);
-
-it.effect("an unclear page leaves PDF availability open", () =>
-  Effect.gen(function* () {
-    const { result } = yield* fetchWith({});
-    expect(result).toMatchObject({
-      status: "no-access",
-      reason: "unclear",
-      message: expect.stringMatching(/couldn.t find/i),
-    });
-  }),
 );

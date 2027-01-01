@@ -1,4 +1,5 @@
-import type { AccountSummary, ConnectorSummary } from "@t3tools/contracts";
+import type { AccountSummary } from "@t3tools/contracts/scient/accounts";
+import type { ConnectorSummary } from "@t3tools/contracts/scient/extensions";
 import { expect, it } from "vite-plus/test";
 
 import { accountRepairPrompt, connectorRepairPrompt } from "./credentialRepair";

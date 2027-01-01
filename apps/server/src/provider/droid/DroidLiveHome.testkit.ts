@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- reads the process table and waits on processes it didn't start.
+// oxlint-disable effecttsgo/node-builtin-import -- reads the process table and waits on processes it didn't start.
 /**
  * Droid's `exit-courier` (cloud sync, reaping its children) runs detached in its own process group
  * and writes under HOME after its session exits. A live test removes its HOME only once no Droid
@@ -10,7 +10,7 @@ import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { Effect } from "effect";
+import * as Effect from "effect/Effect";
 
 const execFile = NodeUtil.promisify(NodeChildProcess.execFile);
 

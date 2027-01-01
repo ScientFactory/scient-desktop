@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Packaged entry for the Scient analytics worker.
 import * as NodeWorkerThreads from "node:worker_threads";
 
 import { startAnalyticsWorker } from "@scientfactory/analytics/worker";

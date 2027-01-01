@@ -1,22 +1,30 @@
 import { useAtomMount, useAtomSet } from "@effect/atom-react";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import {
-  type ControlledHtmlPdfRenderResult,
-  type EnvironmentId,
-  type ScientDocumentHostOperation,
-  type ScientDocumentHostRequest,
-} from "@t3tools/contracts";
+import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
+import type { ControlledHtmlPdfRenderResult } from "@t3tools/contracts/htmlPdfBuild";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type {
+  ScientDocumentHostOperation,
+  ScientDocumentHostRequest,
+} from "@t3tools/contracts/scientDocumentHost";
 import * as Base64Url from "effect/encoding/Base64Url";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { useEffect, useState } from "react";
 
 import { resolveAssetUrl } from "~/assets/assetUrls";
 import { previewBridge } from "~/components/preview/previewBridge";
 import { randomUUID } from "~/lib/utils";
-import { useRightPanelStore } from "~/rightPanelStore";
+import {
+  openPanelInPlace,
+  rightPanelHostRef,
+  selectActiveRightPanelSurface,
+  useRightPanelStore,
+} from "~/rightPanelStore";
+import { useServerConfigs } from "~/state/entities";
 import { useEnvironments, useEnvironmentHttpBaseUrl } from "~/state/environments";
 import { scientDocumentPdfEnvironment } from "~/state/scientDocumentPdf";
 import { useAtomCommand } from "~/state/use-atom-command";
+import { requestActiveSurfaceDeparture } from "../fileSurfaces/activeSurfaceDeparture";
 import { scientGeneratedPdfSurface } from "../rightPanel/surfaces";
 import { renderDocumentPagePdfForHost } from "./documentPagePdf";
 import {
@@ -25,7 +33,7 @@ import {
   type ScientDocumentRequestHandler,
 } from "./documentHostRequestConsumer";
 
-/** Four controlled document operations; none needs or creates an interactive browser tab. */
+/** Controlled document operations; none needs or creates an interactive browser tab. */
 export async function executeScientDocumentHostRequest(
   environmentId: EnvironmentId,
   httpBaseUrl: string | null,
@@ -59,6 +67,10 @@ export async function executeScientDocumentHostRequest(
         bytesBase64: Base64Url.encode(artifact.data),
       } satisfies ControlledHtmlPdfRenderResult;
     }
+    case "documentWordView": {
+      const { renderWordPages } = await import("./wordPages");
+      return renderWordPages(request.input, signal);
+    }
     case "documentPagePdfRender": {
       if (httpBaseUrl === null)
         throw new ScientDocumentHostExecutionError({
@@ -67,6 +79,62 @@ export async function executeScientDocumentHostRequest(
       const rendered = await renderDocumentPagePdfForHost(httpBaseUrl, request.input);
       signal?.throwIfAborted();
       return rendered;
+    }
+    case "documentFilePresent": {
+      const { relativePath } = request.input;
+      const panelRef = rightPanelHostRef(threadRef);
+      const panelKey = scopedThreadKey(panelRef);
+      // The broker picks one renderer. Only claim selection in the window elected for this panel.
+      const desktop = typeof window === "undefined" ? undefined : window.desktopBridge;
+      if (desktop) {
+        const chosen = await desktop
+          .receivesPreviewReveal?.(panelKey, `file:${request.requestId}`)
+          .catch(() => false);
+        signal?.throwIfAborted();
+        if (!chosen) return {};
+      }
+
+      let panelPath = projectPanelPath(relativePath);
+      if (panelKey !== scopedThreadKey(threadRef)) {
+        const { resolvePanelFilePath, threadPanelRoot } =
+          await import("~/components/chat/ChatMarkdownMedia");
+        signal?.throwIfAborted();
+        const root = threadPanelRoot(threadRef);
+        if (panelRef.environmentId !== environmentId || !root || !threadPanelRoot(panelRef))
+          return {};
+        panelPath = resolvePanelFilePath(threadRef, panelPath, root);
+      }
+      if (scopedThreadKey(rightPanelHostRef(threadRef)) !== panelKey) return {};
+      // A held departure must not steal focus later, after the agent has reported unconfirmed.
+      let allowed = false;
+      requestActiveSurfaceDeparture(panelRef, `file:${panelPath}`, () => {
+        allowed = true;
+      });
+      if (!allowed) return {};
+
+      const panels = useRightPanelStore.getState();
+      const existing = panels.byThreadKey[panelKey]?.surfaces.find(
+        (surface) =>
+          surface.kind === "file" && !surface.attachment && surface.relativePath === panelPath,
+      );
+      // Reopening would issue another reveal and reset how the reader is displaying the file.
+      openPanelInPlace(() => {
+        if (existing) {
+          panels.keepFile(threadRef, panelPath);
+          panels.activateSurface(threadRef, existing.id);
+        } else {
+          panels.openFile(threadRef, panelPath);
+        }
+      });
+      const selected = selectActiveRightPanelSurface(
+        useRightPanelStore.getState().byThreadKey,
+        panelRef,
+      );
+      return selected?.kind === "file" &&
+        !selected.attachment &&
+        selected.relativePath === panelPath
+        ? { relativePath }
+        : {};
     }
     case "documentPdfPresent":
       if (request.input.source._tag !== "generated-pdf")
@@ -150,6 +218,7 @@ function ScientDocumentHostRequestConsumer(
 /** Host lifetime follows desktop environment connections, including background document builds. */
 export function ScientDocumentHosts() {
   const { environments } = useEnvironments();
+  const configs = useServerConfigs();
   if (typeof window === "undefined" || !window.desktopBridge) return null;
   const supportedOperations: ScientDocumentHostOperation[] = [
     "documentPdfPresent",
@@ -163,7 +232,11 @@ export function ScientDocumentHosts() {
         <ScientDocumentEnvironmentHost
           key={environment.environmentId}
           environmentId={environment.environmentId}
-          supportedOperations={supportedOperations}
+          supportedOperations={
+            configs.get(environment.environmentId)?.environment.capabilities.wordEditor
+              ? [...supportedOperations, "documentFilePresent", "documentWordView"]
+              : supportedOperations
+          }
         />
       ))}
     </>

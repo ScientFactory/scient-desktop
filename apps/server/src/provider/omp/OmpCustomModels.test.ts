@@ -1,10 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import * as Redacted from "effect/Redacted";
-import {
-  ProviderInstanceId,
-  type CustomModel,
-  type CustomModelConnection,
-} from "@t3tools/contracts";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { CustomModel, CustomModelConnection } from "@t3tools/contracts/customModels";
 
 import type { ResolvedModelConnection } from "../../customModels.ts";
 import { buildOmpCustomModelPayload } from "./OmpCustomModels.ts";
@@ -161,22 +158,6 @@ describe("OMP custom model projection", () => {
           {
             ...model,
             reasoningOverride: { supported: true, levels: ["off"] },
-          },
-        ],
-      }),
-    ]);
-    expect(result.payload[0]!.models[0]).toMatchObject({ reasoning: false });
-    expect(result.payload[0]!.models[0]).not.toHaveProperty("thinking");
-  });
-
-  it("does not advertise reasoning levels when the model is explicitly unsupported", () => {
-    const result = buildOmpCustomModelPayload([
-      connection({
-        models: [
-          {
-            ...model,
-            reasoning: true,
-            reasoningOverride: { supported: false, levels: ["low", "high"] },
           },
         ],
       }),

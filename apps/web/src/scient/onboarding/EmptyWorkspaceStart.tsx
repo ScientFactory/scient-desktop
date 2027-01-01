@@ -1,4 +1,4 @@
-import { AuthOrchestrationOperateScope, sessionGrantsScope } from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope, sessionGrantsScope } from "@t3tools/contracts/auth";
 import { useRouter } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 

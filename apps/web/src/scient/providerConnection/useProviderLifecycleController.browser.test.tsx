@@ -1,16 +1,16 @@
 import { render as _fixtureRender, type Screen, act } from "../../../test/render";
 import { useLayoutEffect, type ReactNode } from "react";
 
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
-  EnvironmentId,
-  ProviderDriverKind,
   ProviderConnectionError,
-  ProviderInstanceId,
   type ProviderRuntimePlan,
-  type ServerProvider,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerLifecycle";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import * as Cause from "effect/Cause";
 import { describe, expect, it, vi } from "vite-plus/test";
+import { OnboardingSignInContext } from "./onboardingSignIn";
 import { useProviderLifecycleController } from "./useProviderLifecycleController";
 
 async function _setupFixture0(_fixture: _Fixture) {
@@ -35,6 +35,13 @@ async function _cleanupFixture1(_fixture: _Fixture) {
   vi.unstubAllGlobals();
 }
 
+const routing = vi.hoisted(() =>
+  vi.fn<() => { target: { _tag: string; connectionId?: string } } | null>(),
+);
+vi.mock("../../state/session", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../state/session")>()),
+  readPreparedConnection: routing,
+}));
 const start = vi.hoisted(() => vi.fn());
 const prepare = vi.hoisted(() => vi.fn());
 const planAtom = vi.hoisted(() => Symbol("planProviderRuntime"));
@@ -46,7 +53,7 @@ vi.mock("../../state/server", () => ({
     {},
     {
       get: (_target, name) =>
-        name === "startProviderRuntime"
+        name === "startProviderRuntime" || name === "startProviderConnection"
           ? startAtom
           : name === "planProviderRuntime"
             ? planAtom
@@ -97,6 +104,62 @@ describe("useProviderLifecycleController runtime start", () => {
     await mount(_fixture, <Probe />);
     return result;
   };
+
+  it("requests the Antigravity tab only on a local desktop using the system browser", async () => {
+    await using fixture = _createFixture();
+    fixture.cleanup.defer(() => _cleanupFixture1(fixture));
+    await _setupFixture2(fixture);
+    const agy = {
+      ...provider,
+      driver: ProviderDriverKind.make("antigravity"),
+      instanceId: ProviderInstanceId.make("antigravity"),
+    };
+    start.mockResolvedValue({ _tag: "Success", value: { providers: [agy] } });
+    let result!: ReturnType<typeof useProviderLifecycleController>;
+    function Probe() {
+      const value = useProviderLifecycleController({ environmentId, provider: agy });
+      useLayoutEffect(() => {
+        result = value;
+      });
+      return null;
+    }
+    await mount(fixture, <Probe />);
+    routing.mockReturnValue({ target: { _tag: "PrimaryConnectionTarget" } });
+    vi.stubGlobal("desktopBridge", undefined);
+    await result.startConnection("antigravity_google");
+    vi.stubGlobal("desktopBridge", {});
+    await result.startConnection("antigravity_google");
+    await result.startConnection("antigravity_google", "connect", "code");
+    await result.startConnection("antigravity_google", "reauthenticate");
+    for (const connection of [
+      { target: { _tag: "SshConnectionTarget" } },
+      { target: { _tag: "BearerConnectionTarget", connectionId: "paired" } },
+      null,
+    ]) {
+      routing.mockReturnValue(connection);
+      await result.startConnection("antigravity_google");
+    }
+    routing.mockReturnValue({ target: { _tag: "PrimaryConnectionTarget" } });
+    await mount(
+      fixture,
+      <OnboardingSignInContext.Provider
+        value={{ chromeProfile: "Profile 2", requested: vi.fn(), installed: vi.fn() }}
+      >
+        <Probe />
+      </OnboardingSignInContext.Provider>,
+    );
+    await result.startConnection("antigravity_google");
+    expect(start.mock.calls.map(([request]) => request.input.antigravityBrowser)).toEqual([
+      undefined,
+      true,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+    ]);
+  });
 
   const stale = () => ({
     _tag: "Failure",

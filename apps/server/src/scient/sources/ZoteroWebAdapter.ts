@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- zotero.org HTTPS transport and temporary PDF copies for import.
+// oxlint-disable effecttsgo/node-builtin-import -- zotero.org HTTPS transport and temporary PDF copies for import.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";

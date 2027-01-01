@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- opt-in qualification of an explicitly selected native runtime.
 import * as NodeProcess from "node:process";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -8,6 +7,7 @@ import {
   ComputeProjectId,
   ComputeSessionId,
   TERMINAL_COMPUTE_EXECUTION_STATUSES,
+  TERMINAL_COMPUTE_SESSION_STATUSES,
   type ComputeSessionRecord,
 } from "@scientfactory/compute";
 import { describe, expect, it } from "@effect/vitest";
@@ -100,6 +100,20 @@ describe.runIf(Boolean(PYTHON))("native Run fresh", () => {
             ),
           );
         });
+        const finish = Effect.fn("FreshCompute.finish")(function* (sessionId: ComputeSessionId) {
+          const session = yield* eventually(
+            service
+              .getSession({ projectId: PROJECT, sessionId })
+              .pipe(
+                Effect.map((session) =>
+                  session && TERMINAL_COMPUTE_SESSION_STATUSES.has(session.status) ? session : null,
+                ),
+              ),
+          );
+          // A failed start is an end too. Show why instead of waiting for a stop that never comes.
+          expect(session).toMatchObject({ status: "stopped", lostReason: null });
+          return session;
+        });
         expect((yield* submit(persistent, "seed", "scient_kept = 73")).result?.status).toBe(
           "succeeded",
         );
@@ -137,27 +151,16 @@ describe.runIf(Boolean(PYTHON))("native Run fresh", () => {
           // Retry only after explicitly freeing the sole slot, then prove sequential reuse.
           for (const request of requests) {
             yield* service.startSession(request);
-            yield* eventually(
-              service
-                .getSession({ projectId: PROJECT, sessionId: request.sessionId })
-                .pipe(Effect.map((session) => (session?.status === "stopped" ? session : null))),
-            );
+            yield* finish(request.sessionId);
           }
         } else {
           yield* Effect.forEach(requests, (request) => service.startSession(request), {
             concurrency: 2,
           });
         }
-        const finished = yield* Effect.forEach(
-          requests,
-          (request) =>
-            eventually(
-              service
-                .getSession({ projectId: PROJECT, sessionId: request.sessionId })
-                .pipe(Effect.map((session) => (session?.status === "stopped" ? session : null))),
-            ),
-          { concurrency: 2 },
-        );
+        const finished = yield* Effect.forEach(requests, (request) => finish(request.sessionId), {
+          concurrency: 2,
+        });
         for (const [index, session] of finished.entries()) {
           const executions = yield* service.listExecutions({
             projectId: PROJECT,

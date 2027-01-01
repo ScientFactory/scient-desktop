@@ -7,11 +7,13 @@
 import type {
   ExtensionPluginContents,
   ExtensionSkillDocument,
-  ModelSelection,
   ProviderStoreInstallResult,
   ProviderStoreEntry,
   ProviderStorePage,
   ProviderStoreSearchInput,
+} from "@t3tools/contracts/scient/extensions";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type {
   ProviderAuthorizationUrlKind,
   ProviderConnectionFailureReason,
   ProviderConnectionMethod,
@@ -20,12 +22,13 @@ import type {
   ProviderRuntimeOperationStatus,
   ProviderRuntimePlan,
   ProviderRuntimeSummary,
-  ServerProviderMcpServer,
-  ServerProviderPlugin,
+} from "@t3tools/contracts/providerLifecycle";
+import type { ServerProviderMcpServer, ServerProviderPlugin } from "@t3tools/contracts/server";
+import type {
   VoiceTranscriptionLanguage,
   VoiceTranscriptCorrectionError,
-  ChatGptDictationError,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/voice";
+import type { ChatGptDictationError } from "@t3tools/contracts/scient/chatGptDictation";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import type * as Effect from "effect/Effect";
 import type * as Stream from "effect/Stream";
@@ -270,6 +273,7 @@ export interface ProviderConnectionAttempt {
   readonly userCode?: string | undefined;
   /** What the provider asks the user to do or paste, shown as written. */
   readonly instructions?: string | undefined;
+  readonly responseExpiresAt?: string | undefined;
   readonly authorizationResponseKind?: "code" | "callback_url" | undefined;
   /**
    * Some official browser flows return a code or redirect URL that must be handed
@@ -343,6 +347,8 @@ export interface ProviderManagedRuntimeProgress {
 }
 
 export interface ProviderManagedRuntimeActions {
+  /** Recheck the configured executable when an external installer has changed it. */
+  readonly refreshConfiguredRuntime?: Effect.Effect<void> | undefined;
   readonly getSummary: Effect.Effect<ProviderRuntimeSummary, ProviderConnectionActionFailure>;
   readonly plan: (
     action: ProviderManagedRuntimeAction,

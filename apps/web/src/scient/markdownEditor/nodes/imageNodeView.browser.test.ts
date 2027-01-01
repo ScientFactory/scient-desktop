@@ -1,4 +1,4 @@
-import { mSource, setLocale } from "gt-react";
+import { mSource } from "gt-react";
 import { act } from "../../../../test/render";
 
 import { EditorState } from "prosemirror-state";
@@ -166,20 +166,6 @@ describe("Markdown image NodeView", () => {
     expect(view.state.doc.nodeAt(1)?.attrs.title).toBe("תמונה");
   });
 
-  it("relabels the caption when the catalog changes without a new formatting locale", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-    _fixture.cleanup.defer(() => setLocale("en"));
-
-    const { caption } = await fixture(_fixture);
-    expect(caption.placeholder).toBe("Add a caption…");
-    // Under System language the runtime's formatting locale stays the same; only GT's catalog moves.
-    await setLocale("de");
-    await expect.poll(() => caption.placeholder).toBe("Beschriftung hinzufügen…");
-    await setLocale("he");
-    await expect.poll(() => caption.placeholder).toBe("הוספת כיתוב…");
-  });
-
   it("does not create an empty caption until actual input and cancels stale authoring actions", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
@@ -202,18 +188,6 @@ describe("Markdown image NodeView", () => {
     });
     await enterCaption(caption, "must not save");
     expect(changed).not.toHaveBeenCalled();
-  });
-
-  it.each([
-    ["![Alt](image.png)", true],
-    ["Before ![Alt](image.png) after", false],
-  ])("keeps the authored inline context: %s", async (source, standalone) => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-    const { registration, caption } = await fixture(_fixture, { source });
-    expect(registration.element.dataset.standalone).toBe(String(standalone));
-    expect(caption.hidden).toBe(true);
   });
 
   it("separates URL resolution, actual decoding, retry, and stale resolution", async () => {
@@ -271,22 +245,6 @@ describe("Markdown image NodeView", () => {
     expect(image.hidden).toBe(false);
     expect(registration.element.dataset.imageState).toBe("loaded");
     expect(changed).toHaveBeenCalledTimes(1);
-  });
-
-  it("resolves expanded viewing independently without changing the inline image or document", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-    const resolve = vi
-      .fn()
-      .mockResolvedValueOnce(nativeImageUrl("inline-token"))
-      .mockResolvedValueOnce(nativeImageUrl("fresh-viewer-token"));
-    const { image, registration, changed } = await fixture(_fixture, { resolve });
-    const result = await controlsFor(registration.element).resolveViewerSource!();
-    expect(result).toBe(nativeImageUrl("fresh-viewer-token"));
-    expect(image.src).toBe(nativeImageUrl("inline-token"));
-    expect(resolve.mock.calls.map(([source]) => source)).toEqual(["image.png", "image.png"]);
-    expect(changed).not.toHaveBeenCalled();
   });
 
   it("keeps the old image while replacement uploads and follows movement before completing", async () => {

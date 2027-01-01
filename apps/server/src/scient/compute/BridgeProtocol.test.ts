@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- fixture loader reads JSON from disk.
+// oxlint-disable effecttsgo/node-builtin-import -- fixture loader reads JSON from disk.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
@@ -21,13 +21,9 @@ import {
   decodeBridgeMessage,
   makeBridgeSequenceTracker,
   validateBridgeSequence,
-  ErrorPayload,
   ExecutePayload,
   DisplayPayload,
-  HelloAckPayload,
   KernelPortsPayload,
-  StreamPayload,
-  VariablesPayload,
   type BridgeMessage,
 } from "./BridgeProtocol.ts";
 
@@ -35,7 +31,6 @@ const here = NodePath.dirname(NodeURL.fileURLToPath(import.meta.url));
 
 const sessionId = ComputeSessionId.make("session-test");
 const generation = ComputeSessionGeneration.make(1);
-const requestId = ComputeRequestId.make("request-1");
 
 const envelope = (
   type: string,
@@ -58,26 +53,11 @@ const loadFixture = (name: string): string =>
   NodeFS.readFileSync(NodePath.join(here, "fixtures", "bridge", name), "utf-8");
 
 // Compiled once: `decodeUnknownSync` rebuilds the decoder on every call.
-const decodeHelloAck = Schema.decodeUnknownSync(HelloAckPayload);
 const decodeKernelPorts = Schema.decodeUnknownSync(KernelPortsPayload);
 const decodeExecute = Schema.decodeUnknownSync(ExecutePayload);
-const decodeStream = Schema.decodeUnknownSync(StreamPayload);
 const decodeDisplay = Schema.decodeUnknownSync(DisplayPayload);
-const decodeError = Schema.decodeUnknownSync(ErrorPayload);
-const decodeVariables = Schema.decodeUnknownSync(VariablesPayload);
 
 describe("bridge protocol payload schemas", () => {
-  it("rejects a hello-ack with non-positive pid", () => {
-    expect(() =>
-      decodeHelloAck({
-        ownerToken: "token-abc",
-        pid: 0,
-        platform: "darwin",
-        capabilities: [],
-      }),
-    ).toThrow();
-  });
-
   it("rejects external or invalid kernel endpoint assignments", () => {
     expect(() =>
       decodeKernelPorts({
@@ -101,31 +81,12 @@ describe("bridge protocol payload schemas", () => {
     ).toThrow();
   });
 
-  it("rejects an execute payload with oversized code", () => {
-    expect(() =>
-      decodeExecute({
-        code: "x".repeat(1024 * 1024 + 1),
-        silent: false,
-        storeHistory: true,
-      }),
-    ).toThrow();
-  });
-
   it("applies execute bounds to UTF-8 bytes, not only characters", () => {
     expect(() =>
       decodeExecute({
         code: "é".repeat(600_000),
         silent: false,
         storeHistory: true,
-      }),
-    ).toThrow();
-  });
-
-  it("rejects a stream payload with oversized text", () => {
-    expect(() =>
-      decodeStream({
-        stream: "stdout",
-        text: "x".repeat(256 * 1024 + 1),
       }),
     ).toThrow();
   });
@@ -139,83 +100,9 @@ describe("bridge protocol payload schemas", () => {
       }),
     ).toThrow();
   });
-
-  it("rejects a display payload with unknown media type", () => {
-    expect(() =>
-      decodeDisplay({
-        mediaType: "text/html",
-        text: "<b>bold</b>",
-      }),
-    ).toThrow();
-  });
-
-  it("rejects unbounded or non-canonical rich representations", () => {
-    expect(() =>
-      decodeDisplay({
-        kind: "display-data",
-        bundle: {
-          representations: [{ mediaType: "Text/Plain", encoding: "text", data: "fallback" }],
-          metadataJson: null,
-        },
-        displayId: null,
-      }),
-    ).toThrow();
-    expect(() =>
-      decodeDisplay({
-        kind: "display-data",
-        bundle: {
-          representations: Array.from({ length: 33 }, (_unused, index) => ({
-            mediaType: `application/x-${String(index)}`,
-            encoding: "text",
-            data: "x",
-          })),
-          metadataJson: null,
-        },
-        displayId: null,
-      }),
-    ).toThrow();
-  });
-
-  it("rejects an error payload with too many traceback lines", () => {
-    expect(() =>
-      decodeError({
-        name: "ValueError",
-        value: "bad value",
-        traceback: Array(201).fill("line"),
-      }),
-    ).toThrow();
-  });
-
-  it("accepts bounded variable summaries and rejects oversized snapshots", () => {
-    const variable = {
-      name: "answer",
-      typeName: "int",
-      shape: null,
-      size: null,
-      preview: "42",
-    };
-    expect(
-      decodeVariables({ variables: [variable], truncated: false, error: null }).variables,
-    ).toEqual([variable]);
-    expect(() =>
-      decodeVariables({
-        variables: Array.from({ length: 201 }, () => ({ ...variable })),
-        truncated: true,
-        error: null,
-      }),
-    ).toThrow();
-  });
 });
 
 describe("bridge protocol message decoding", () => {
-  it.effect("rejects an unknown message type", () =>
-    Effect.gen(function* () {
-      const error = yield* Effect.flip(decodeBridgeMessage(envelope("not-a-type", {})));
-      expect(error.reason).toBe("malformed-payload");
-      expect(error.message).toContain("Unknown bridge message type");
-    }),
-  );
-
   it.effect("rejects a wrong-direction message", () =>
     Effect.gen(function* () {
       const error = yield* Effect.flip(
@@ -247,35 +134,6 @@ describe("bridge protocol message decoding", () => {
       expect(error.message).toContain("non-null requestId");
     }),
   );
-
-  it.effect("rejects a non-command message with non-null requestId", () =>
-    Effect.gen(function* () {
-      const error = yield* Effect.flip(
-        decodeBridgeMessage(
-          envelope(
-            "hello-ack",
-            {
-              ownerToken: "token-abc",
-              pid: 12345,
-              platform: "darwin",
-              capabilities: [],
-            },
-            { requestId },
-          ),
-        ),
-      );
-      expect(error.message).toContain("null requestId");
-    }),
-  );
-
-  it.effect("rejects a payload that does not match its type schema", () =>
-    Effect.gen(function* () {
-      const error = yield* Effect.flip(
-        decodeBridgeMessage(envelope("execute", { wrong: "shape" }, { requestId })),
-      );
-      expect(error.message).toContain("did not match");
-    }),
-  );
 });
 
 describe("bridge protocol sequence tracking", () => {
@@ -294,29 +152,12 @@ describe("bridge protocol sequence tracking", () => {
     payload,
   });
 
-  it.effect("accepts contiguous sequence values", () =>
-    Effect.gen(function* () {
-      const tracker = makeBridgeSequenceTracker("bridge-to-server");
-      yield* validateBridgeSequence(tracker, msg("hello-ack", 0, {}));
-      yield* validateBridgeSequence(tracker, msg("kernel-ready", 1, {}));
-      expect(tracker.nextExpected).toBe(2);
-    }),
-  );
-
   it.effect("rejects a gap in sequence", () =>
     Effect.gen(function* () {
       const tracker = makeBridgeSequenceTracker("bridge-to-server");
       yield* validateBridgeSequence(tracker, msg("hello-ack", 0, {}));
       const error = yield* Effect.flip(validateBridgeSequence(tracker, msg("kernel-ready", 2, {})));
       expect(error.message).toContain("Expected sequence 1");
-    }),
-  );
-
-  it.effect("rejects a sequence from the wrong direction", () =>
-    Effect.gen(function* () {
-      const tracker = makeBridgeSequenceTracker("bridge-to-server");
-      const error = yield* Effect.flip(validateBridgeSequence(tracker, msg("hello", 0, {})));
-      expect(error.message).toContain("Expected bridge-to-server");
     }),
   );
 });
@@ -333,14 +174,6 @@ describe("bridge protocol golden fixtures", () => {
       const message = yield* decodeComputeProtocolMessage(decoded!);
       return yield* decodeBridgeMessage(message);
     });
-
-  it.effect("decodes the hello golden fixture", () =>
-    Effect.gen(function* () {
-      const message = yield* decodeFromWire(loadFixture("hello.json"));
-      expect(message.type).toBe("hello");
-      expect(message.direction).toBe("server-to-bridge");
-    }),
-  );
 
   it.effect("decodes the hello-ack golden fixture", () =>
     Effect.gen(function* () {

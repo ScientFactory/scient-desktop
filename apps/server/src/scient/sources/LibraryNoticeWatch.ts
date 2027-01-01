@@ -1,4 +1,4 @@
-// @effect-diagnostics globalDate:off -- The check's time is kept with the Library as an ISO timestamp.
+// oxlint-disable effecttsgo/global-date -- The check's time is kept with the Library as an ISO timestamp.
 import {
   readScientLibraryNoticeWatch,
   recordScientLibraryNoticeCheck,

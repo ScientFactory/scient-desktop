@@ -266,7 +266,7 @@ function isTranscriptNoise(line: string): boolean {
 }
 
 /** `latexmk`'s own collected error summary, joined, or `null` when it printed none. */
-export function latexmkErrorSummary(transcript: string): string | null {
+function latexmkErrorSummary(transcript: string): string | null {
   const lines = transcript.split(/\r?\n/u);
   const entries: string[] = [];
   let collecting = false;
@@ -325,4 +325,82 @@ export function summarizeLatexFailure(diagnostics: readonly LatexDiagnostic[]): 
       ? `${firstError.file}:${firstError.line}: `
       : "";
   return `${location}${firstError.message}`;
+}
+
+/**
+ * TeX's own error kinds, first match wins. Each pattern reads TeX's fixed wording only; the
+ * class is all that leaves the computer, never the message, a command, file or package name.
+ */
+const TEX_ERROR_CLASSES: ReadonlyArray<readonly [className: string, pattern: RegExp]> = [
+  ["undefined_control_sequence", /^Undefined control sequence/iu],
+  ["missing_package", /^LaTeX Error: File [`'"].*\.(?:sty|cls)['"]? not found/iu],
+  [
+    "missing_file",
+    /^(?:LaTeX Error: File [`'"].*not found|I can't find file|File [`'"].*not found)/iu,
+  ],
+  ["undefined_environment", /^LaTeX Error: Environment .* undefined/iu],
+  ["mismatched_environment", /^LaTeX Error: \\begin\{.*\} on input line \d+ ended by \\end/iu],
+  ["missing_begin_document", /^LaTeX Error: Missing \\begin\{document\}/iu],
+  ["already_defined", /^LaTeX Error: Command .* already defined/iu],
+  ["option_clash", /^LaTeX Error: Option clash/iu],
+  ["preamble_only", /^LaTeX Error: Can be used only in preamble/iu],
+  ["no_line_to_end", /^LaTeX Error: There's no line here to end/iu],
+  [
+    "float_error",
+    /^(?:LaTeX Error: (?:Not in outer par mode|Float\(s\) lost|Too many unprocessed floats))/iu,
+  ],
+  ["unicode_character", /(?:Unicode character|Invalid UTF-8|Package inputenc Error)/iu],
+  ["missing_dollar", /^(?:Missing \$ inserted|Display math should end with \$\$)/iu],
+  [
+    "unbalanced_braces",
+    /^(?:Missing [{}] inserted|Extra \}|Too many \}'s|Argument of .* has an extra \})/iu,
+  ],
+  [
+    "misplaced_alignment",
+    /^(?:Misplaced (?:alignment tab character|\\(?:cr|noalign|omit))|Extra alignment tab)/iu,
+  ],
+  ["runaway_argument", /^(?:Runaway argument|File ended while scanning|Paragraph ended before)/iu],
+  ["missing_number", /^(?:Missing number|Illegal unit of measure)/iu],
+  ["double_script", /^Double (?:superscript|subscript)/iu],
+  [
+    "missing_control_sequence",
+    /^Missing (?:control sequence|\\endcsname|\\right\.|\\cr) inserted/iu,
+  ],
+  ["capacity_exceeded", /^TeX capacity exceeded/iu],
+  [
+    "font_error",
+    /(?:Font .* not (?:found|loadable)|Metric \(TFM\) file|fontspec error|font .* not found)/iu,
+  ],
+  ["write_failed", /^I can't write on file/iu],
+  [
+    "bibliography",
+    /(?:biber|bibtex|\.bbl|Illegal, another \\bibstyle|I found no \\(?:citation|bibdata))/iu,
+  ],
+  [
+    "graphics",
+    /(?:Package graphics Error|Unknown graphics extension|Cannot determine size of graphic)/iu,
+  ],
+  ["package_error", /^Package [A-Za-z0-9_-]+ Error/iu],
+  ["class_error", /^Class [A-Za-z0-9_-]+ Error/iu],
+  ["latex_error", /^LaTeX Error/iu],
+  [
+    "emergency_stop",
+    /^(?:Emergency stop|\*\*\* \(job aborted|Fatal error occurred|==>\s*Fatal error)/iu,
+  ],
+];
+
+/**
+ * The bounded class of a failed build's first TeX error, for analytics: `other` for an error TeX
+ * worded otherwise, `none` when the build reported no error. Emergency stops and latexmk's
+ * verdict are what follows the cause, so they count only when nothing else was reported.
+ */
+export function latexErrorClass(diagnostics: readonly LatexDiagnostic[]): string {
+  const errors = diagnostics.filter((diagnostic) => diagnostic.severity === "error");
+  if (errors.length === 0) return "none";
+  const classes = errors.map(
+    (diagnostic) =>
+      TEX_ERROR_CLASSES.find(([, pattern]) => pattern.test(diagnostic.message.trim()))?.[0] ??
+      "other",
+  );
+  return classes.find((name) => name !== "emergency_stop" && name !== "other") ?? classes[0]!;
 }

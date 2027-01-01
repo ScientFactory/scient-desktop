@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- This is the fixed-loopback Zotero transport boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- This is the fixed-loopback Zotero transport boundary.
 import * as NodeHttp from "node:http";
 import * as NodeURL from "node:url";
 

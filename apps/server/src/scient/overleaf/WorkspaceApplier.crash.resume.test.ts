@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- reason not recorded before the move to Oxlint
 // Linux and macOS: steps a crash cut short, resumed by the next apply. Split from
 // WorkspaceApplier.crash.test.ts so the macOS Overleaf job can run the halves side by side.
 import * as NodeFSP from "node:fs/promises";

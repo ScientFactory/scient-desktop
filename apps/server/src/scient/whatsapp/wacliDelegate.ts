@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- wacli's send delegate is a private Unix socket or Windows named pipe that speaks one JSON line each way.
+// oxlint-disable effecttsgo/node-builtin-import -- wacli's send delegate is a private Unix socket or Windows named pipe that speaks one JSON line each way.
 /**
  * Sending through the running `wacli sync --follow` directly, over the delegate it opens for
  * other wacli commands (protocol version 1 of the pinned release): message text and recipients

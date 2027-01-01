@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Personal skill discovery is a bounded filesystem boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- Personal skill discovery is a bounded filesystem boundary.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 

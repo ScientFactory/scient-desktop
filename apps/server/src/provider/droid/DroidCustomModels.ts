@@ -1,15 +1,15 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The pure custom-model ID fingerprint retains its persisted identity.
+// oxlint-disable effecttsgo/node-builtin-import -- The pure custom-model ID fingerprint retains its persisted identity.
 import * as NodeCrypto from "node:crypto";
-import { customModelImageInput, droidAdaptiveClaudeLevels } from "@t3tools/contracts";
+import { customModelImageInput, droidAdaptiveClaudeLevels } from "@t3tools/contracts/customModels";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { preferredReasoningLevel } from "@t3tools/shared/model";
 import type {
   CustomModel,
   CustomModelConnection,
   CustomModelProtocol,
-  ProviderInstanceId,
-  ServerProviderModel,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/customModels";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProviderModel } from "@t3tools/contracts/server";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -423,7 +423,7 @@ export const makeDroidCustomModelsRuntimeFactory = Effect.fn(
           const sessionStartMarker = path.join(directory, "session-started");
           yield* fs.writeFileString(
             overlayPath,
-            // @effect-diagnostics-next-line globalJsonInEffect:off
+            // oxlint-disable-next-line effecttsgo/global-json-in-effect -- reason not recorded before the move to Oxlint
             JSON.stringify({
               // Off stops Droid uploading messages and titles to Factory for the
               // whole process (verified against Droid 0.213.0 and 0.230.0).

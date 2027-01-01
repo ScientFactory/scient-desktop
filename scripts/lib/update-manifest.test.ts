@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Manifest parser tests read committed format fixtures.
+// oxlint-disable effecttsgo/node-builtin-import -- Manifest parser tests read committed format fixtures.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 

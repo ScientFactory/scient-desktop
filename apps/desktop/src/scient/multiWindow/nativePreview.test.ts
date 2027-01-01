@@ -93,7 +93,7 @@ it("moves a single guest and ignores the old window's delayed release and close"
   };
   const presentation = { ...mount, lease: "b", action: "layout", layout } as const;
   await updatePreviewSurface(b, presentation);
-  expect(view.setBounds).toHaveBeenCalledWith({ x: -300, y: -150, width: 300, height: 150 });
+  expect(view.setBounds).toHaveBeenCalledWith({ x: -299, y: -149, width: 300, height: 150 });
   expect(view.setVisible).toHaveBeenCalledWith(true);
   expect(b.webContents.focus).not.toHaveBeenCalled();
   vi.mocked(b.isFocused).mockReturnValue(true);
@@ -191,5 +191,78 @@ it("sizes the hidden page at the owner's zoom and keeps that size while undispla
     expect(await layoutScript(0, 0)).not.toContain('"width":');
   } finally {
     disposePreviewSurface("hidden");
+  }
+});
+
+it("parks a drawing page inside the window at its full size, unscaled and nearly transparent", async () => {
+  const owner = appWindow();
+  const id = { tabId: "parked", lease: "a" };
+  const layout = {
+    x: 40,
+    y: 60,
+    top: 0,
+    left: 0,
+    visible: false,
+    drawing: true,
+    pageWidth: 800,
+    pageHeight: 600,
+    width: 400,
+    height: 300,
+    scale: 0.5,
+  };
+  const ready = updatePreviewSurface(owner, {
+    ...id,
+    action: "mount",
+    partition: "test",
+    src: "about:blank",
+    layout,
+  });
+  const view = mocks.views.at(-1)!;
+  try {
+    view.webContents.emit(
+      "did-attach-webview",
+      {},
+      Object.assign(new NodeEvents.EventEmitter(), { id: 49, isDestroyed: () => false }),
+    );
+    await ready;
+    const park = async (pageWidth: number, pageHeight: number) => {
+      await updatePreviewSurface(owner, {
+        ...id,
+        action: "layout",
+        layout: { ...layout, pageWidth, pageHeight },
+      });
+      return {
+        bounds: view.setBounds.mock.lastCall?.[0],
+        script: String(view.webContents.executeJavaScript.mock.lastCall?.[0]),
+      };
+    };
+    const parked = await park(800, 600);
+    // A view wholly outside the window is neither drawn nor captured; a smaller one shrinks
+    // the guest's raster. One pixel of the full-size page stays at the content's corner.
+    expect(parked.bounds).toEqual({ x: -1199, y: -899, width: 1200, height: 900 });
+    expect(parked.bounds.x + parked.bounds.width).toBe(1);
+    expect(parked.bounds.y + parked.bounds.height).toBe(1);
+    expect(view.setVisible).toHaveBeenLastCalledWith(true);
+    expect(parked.script).toContain('"transform":"none"');
+    expect(parked.script).toContain('"left":"0px","top":"0px"');
+    expect(parked.script).toContain('opacity = "0.01"');
+    // The one pixel inside the window takes no click to the page, and gives the keyboard back.
+    expect(parked.script).toContain('pointerEvents = "none"');
+    view.webContents.emit("focus");
+    expect(owner.webContents.focus).toHaveBeenCalledOnce();
+    // An undisplayed slot measures 0; the page keeps the size it last had.
+    expect((await park(0, 0)).bounds).toEqual(parked.bounds);
+    await updatePreviewSurface(owner, {
+      ...id,
+      action: "layout",
+      layout: { ...layout, visible: true },
+    });
+    expect(view.setBounds).toHaveBeenLastCalledWith({ x: 60, y: 90, width: 600, height: 450 });
+    expect(String(view.webContents.executeJavaScript.mock.lastCall?.[0])).toContain('opacity = ""');
+    // A shown page keeps the focus the person gives it.
+    view.webContents.emit("focus");
+    expect(owner.webContents.focus).toHaveBeenCalledOnce();
+  } finally {
+    disposePreviewSurface("parked");
   }
 });

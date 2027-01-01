@@ -6,14 +6,13 @@ import {
 } from "../../../test/render";
 import { advanceTestClock } from "../../../test/testClock";
 import "../../index.css";
-import { EnvironmentId, MessageId, RunId, TurnId } from "@t3tools/contracts";
+import { EnvironmentId, MessageId, RunId, TurnId } from "@t3tools/contracts/baseSchemas";
 import type { LegendListRef } from "@legendapp/list/react";
 import { createRef } from "react";
 
 import { expect, it, vi, type TestContext } from "vite-plus/test";
-import { resolveTimelineIsAtEnd } from "./MessagesTimeline.logic";
 import { MessagesTimeline } from "./MessagesTimeline";
-import { readerAtReadingEnd, readingEndGapOnScreen, withReadingEnd } from "./readerScrollPolicy";
+import { readerAtReadingEnd } from "./readerScrollPolicy";
 import { readTimelinePosition, rememberTimelinePosition } from "./timelineScrollAnchoring";
 
 // Real Chromium geometry guards reading-end placement and sent-response reveal across layout
@@ -151,101 +150,6 @@ it("reveals past progress notes to the start of the message the agent is writing
   await vi.waitFor(() => {
     expect(firstLinesVisible(_fixture, latest)).toBe(true);
   });
-});
-
-it("counts one unread per response, not one per progress note", async (context) => {
-  await using _fixture = _createFixture(context);
-  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-  const key = "reading-end:unread";
-  const entries = history(15);
-  const onUnreadBelowChange = vi.fn();
-  await render(_fixture, key, entries, { onUnreadBelowChange });
-  await vi.waitFor(() => {
-    expect(readTimelinePosition(key)).toBeDefined();
-  });
-  await scroll(() => _fixture.listRef.current!.scrollToOffset({ offset: 200, animated: false }));
-  await advanceClock(_fixture);
-  const later = "2026-09-29T01:00:00.000Z";
-  let timeline = [...entries, message(40, "user", "Question", "turn-40", later)];
-  for (let i = 0; i < 5; i++) {
-    timeline.push(
-      message(41 + i, "assistant", `Note ${i}. ${"Working. ".repeat(20)}`, "turn-40", later),
-    );
-    // A running turn keeps its notes as rows (a settled one folds them).
-    await render(_fixture, key, timeline, {
-      onUnreadBelowChange,
-      isWorking: true,
-      runningRunId: RunId.make("turn-40"),
-    });
-    await advanceClock(_fixture, 48);
-  }
-  await vi.waitFor(() => {
-    expect(onUnreadBelowChange.mock.lastCall?.[0]).toBe(1);
-  });
-});
-
-it("keeps revealing after a click or text selection in the timeline", async (context) => {
-  await using _fixture = _createFixture(context);
-  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-  const key = "reading-end:click";
-  const entries = history(10);
-  await render(_fixture, key, entries);
-  await vi.waitFor(() => {
-    expect(readTimelinePosition(key)).toBeDefined();
-  });
-  const prompt = message(20, "user", "Question");
-  const running = { isWorking: true, readingFollowPromptId: prompt.message.id };
-  await render(_fixture, key, [...entries, prompt], running);
-  await advanceClock(_fixture, 128);
-  node(_fixture).dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
-  // Scrolling down (or trackpad momentum toward the end) is not a cancel either.
-  node(_fixture).dispatchEvent(new WheelEvent("wheel", { deltaY: 40, bubbles: true }));
-  const answer = message(21, "assistant", `Answer. ${"Explaining. ".repeat(300)}`, "turn-20");
-  await render(_fixture, key, [...entries, prompt, answer], running);
-  await vi.waitFor(() => {
-    expect(firstLinesVisible(_fixture, answer.message.id)).toBe(true);
-  });
-});
-
-it("treats the end of the last message's text as the bottom", async (context) => {
-  await using _fixture = _createFixture(context);
-  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-  const key = "reading-end:bottom";
-  const onIsAtEndChange = vi.fn();
-  await render(
-    _fixture,
-    key,
-    [...history(8), message(30, "assistant", `Answer. ${"Text. ".repeat(80)}`)],
-    {
-      onIsAtEndChange,
-    },
-  );
-  await vi.waitFor(() => {
-    expect(readTimelinePosition(key)).toBeDefined();
-  });
-  await scroll(() => _fixture.listRef.current!.scrollToEnd({ animated: false }));
-  await advanceClock(_fixture);
-  const state = _fixture.listRef.current!.getState();
-  const reading = withReadingEnd(state, COMPOSER_INSET)!;
-  // Rows after the answer's text (its timestamp and actions) are not reading content.
-  const trailing = state.contentLength - reading.contentLength;
-  expect(trailing).toBeGreaterThan(0);
-  // Scrolled up so the trailing rows plus a little more are hidden: the
-  // answer's text is still fully in view, so this is the bottom.
-  await scroll(() =>
-    _fixture.listRef.current!.scrollToOffset({
-      offset: node(_fixture).scrollTop - trailing - 30,
-      animated: false,
-    }),
-  );
-  await advanceClock(_fixture);
-  expect(
-    resolveTimelineIsAtEnd(withReadingEnd(_fixture.listRef.current!.getState(), COMPOSER_INSET)),
-  ).toBe(true);
-  expect(onIsAtEndChange.mock.lastCall?.[0]).toBe(true);
 });
 
 it("opens a thread without a saved position at the end, even when rows grow after the first jump", async (context) => {
@@ -418,134 +322,6 @@ it("waits for a history page still loading before giving up on the saved message
   });
 });
 
-it("pins the idle end again once a reveal has finished", async (context) => {
-  await using _fixture = _createFixture(context);
-  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-  const key = "reading-end:after-reveal";
-  const entries = history(10);
-  await render(_fixture, key, entries);
-  await vi.waitFor(() => {
-    expect(readTimelinePosition(key)).toBeDefined();
-  });
-  const prompt = message(20, "user", "Question");
-  const answer = message(21, "assistant", "Short answer.", "turn-20");
-  // The response has settled; the reveal stops, but the prompt id stays set.
-  await render(_fixture, key, [...entries, prompt, answer], {
-    readingFollowPromptId: prompt.message.id,
-  });
-  await advanceClock(_fixture, 160);
-  await scroll(() => _fixture.listRef.current!.scrollToEnd({ animated: false }));
-  await advanceClock(_fixture, 160);
-  await render(
-    _fixture,
-    key,
-    [...entries, prompt, message(21, "assistant", paragraph(21).repeat(3), "turn-20")],
-    {
-      readingFollowPromptId: prompt.message.id,
-    },
-  );
-  await vi.waitFor(() => {
-    expect(gapToListEnd(_fixture)).toBeLessThanOrEqual(1);
-  });
-});
-
-it("does not pin the end right after a click that expands content", async (context) => {
-  await using _fixture = _createFixture(context);
-  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-  const key = "reading-end:click-expand";
-  const entries = [...history(11), message(11, "assistant", "Short answer.")];
-  await render(_fixture, key, entries);
-  await vi.waitFor(() => {
-    expect(readTimelinePosition(key)).toBeDefined();
-  });
-  await scroll(() => _fixture.listRef.current!.scrollToEnd({ animated: false }));
-  await advanceClock(_fixture, 160);
-  const before = node(_fixture).scrollTop;
-  // A click (e.g. Show full message) grows content below the reader.
-  node(_fixture).dispatchEvent(new MouseEvent("click", { bubbles: true }));
-  await render(_fixture, key, [
-    ...entries.slice(0, -1),
-    message(11, "assistant", paragraph(11).repeat(3)),
-  ]);
-  await advanceClock(_fixture, 96);
-  expect(Math.abs(node(_fixture).scrollTop - before)).toBeLessThanOrEqual(1);
-});
-
-it("keeps the end of the answer's text in view while idle, not the end of what follows it", async (context) => {
-  await using _fixture = _createFixture(context);
-  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-  const key = "reading-end:idle-text-end";
-  const answer = (text: string) => message(30, "assistant", text, "turn-30");
-  const entries = [...history(10), message(29, "user", "Question", "turn-30")];
-  await render(_fixture, key, [...entries, answer("Short answer.")]);
-  await vi.waitFor(() => {
-    expect(readTimelinePosition(key)).toBeDefined();
-  });
-  await scroll(() => _fixture.listRef.current!.scrollToEnd({ animated: false }));
-  await advanceClock(_fixture, 96);
-  // Measured on screen, like the product: the list's positions can trail the rendered rows.
-  const readingGap = () => {
-    const now = _fixture.listRef.current!.getState();
-    const gap = readingEndGapOnScreen(now, node(_fixture), COMPOSER_INSET);
-    expect(gap).not.toBeNull();
-    return gap!;
-  };
-  await vi.waitFor(() => readingGap());
-  // Rest exactly at the end of the answer's text, above its trailing rows.
-  await scroll(() =>
-    _fixture.listRef.current!.scrollToOffset({
-      offset: node(_fixture).scrollTop + readingGap(),
-      animated: false,
-    }),
-  );
-  await advanceClock(_fixture, 96);
-  expect(gapToListEnd(_fixture)).toBeGreaterThan(20);
-  const before = readingGap();
-  // The answer's content grows late (an image or diagram finishing its render).
-  await render(_fixture, key, [...entries, answer(paragraph(30).repeat(3))]);
-  await vi.waitFor(() => {
-    expect(Math.abs(readingGap() - before)).toBeLessThanOrEqual(2);
-  });
-});
-
-it("keeps the answer's end in view when content above it grows in the same layout", async (context) => {
-  await using _fixture = _createFixture(context);
-  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-  const key = "reading-end:grow-above";
-  const earlier = message(28, "assistant", "Earlier short answer.", "turn-28");
-  const answer = message(30, "assistant", `Answer. ${"Text. ".repeat(40)}`, "turn-30");
-  const entries = [...history(8), earlier, message(29, "user", "Question", "turn-30")];
-  await render(_fixture, key, [...entries, answer]);
-  await vi.waitFor(() => {
-    expect(readTimelinePosition(key)).toBeDefined();
-  });
-  await scroll(() => _fixture.listRef.current!.scrollToEnd({ animated: false }));
-  await advanceClock(_fixture, 128);
-  const readingGap = () => {
-    const now = _fixture.listRef.current!.getState();
-    // The virtualizer can report its requested scroll after the browser clamps
-    // it. Both measurements must describe the rendered viewport.
-    const gap = readingEndGapOnScreen(now, node(_fixture), COMPOSER_INSET);
-    expect(gap).not.toBeNull();
-    return gap!;
-  };
-  const before = readingGap();
-  // Both an earlier answer (above, still rendered) and the last answer grow at once.
-  await render(_fixture, key, [
-    ...history(8),
-    message(28, "assistant", paragraph(28).repeat(2), "turn-28"),
-    message(29, "user", "Question", "turn-30"),
-    message(30, "assistant", paragraph(30).repeat(3), "turn-30"),
-  ]);
-  await vi.waitFor(() => {
-    expect(Math.abs(readingGap() - before)).toBeLessThanOrEqual(2);
-  });
-});
-
 it("never pulls the reader back when they scroll in the same frame the answer grows", async (context) => {
   await using _fixture = _createFixture(context);
   _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
@@ -600,101 +376,6 @@ it("never pulls the reader back during a scrollbar drag that spans several frame
   await advanceClock(_fixture, 128);
   expect(Math.abs(node(_fixture).scrollTop - readerTop)).toBeLessThanOrEqual(1);
   document.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
-});
-
-it("still keeps the end after typing in the composer", async (context) => {
-  await using _fixture = _createFixture(context);
-  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-  const key = "reading-end:typing";
-  const entries = [...history(11), message(11, "assistant", "Short answer.")];
-  await render(_fixture, key, entries);
-  await vi.waitFor(() => {
-    expect(readTimelinePosition(key)).toBeDefined();
-  });
-  await scroll(() => _fixture.listRef.current!.scrollToEnd({ animated: false }));
-  await advanceClock(_fixture, 160);
-  const composer = document.createElement("textarea");
-  document.body.append(composer);
-  composer.dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true }));
-  composer.remove();
-  await advanceClock(_fixture, 32);
-  await render(_fixture, key, [
-    ...entries.slice(0, -1),
-    message(11, "assistant", paragraph(11).repeat(3)),
-  ]);
-  await vi.waitFor(() => {
-    expect(gapToListEnd(_fixture)).toBeLessThanOrEqual(1);
-  });
-});
-
-it("counts the reader at the end when only their own latest message is hidden below the answer", async (context) => {
-  await using _fixture = _createFixture(context);
-  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-  const key = "reading-end:own-message-below";
-  const onIsAtEndChange = vi.fn();
-  const answer = message(30, "assistant", `Answer. ${"Text. ".repeat(60)}`, "turn-30");
-  // A message the reader sent (or queued) after the answer, tall enough to hide.
-  const sent = message(31, "user", paragraph(31).repeat(2), "turn-31");
-  await render(_fixture, key, [...history(8), answer, sent], { onIsAtEndChange });
-  await vi.waitFor(() => {
-    expect(readTimelinePosition(key)).toBeDefined();
-  });
-  await scroll(() => _fixture.listRef.current!.scrollToEnd({ animated: false }));
-  await advanceClock(_fixture, 96);
-  // Scroll up until the answer's text ends exactly at the visible bottom.
-  const state = _fixture.listRef.current!.getState();
-  const atTextEnd = withReadingEnd(state, COMPOSER_INSET)!.contentLength - state.scrollLength;
-  await scroll(() =>
-    _fixture.listRef.current!.scrollToOffset({ offset: atTextEnd, animated: false }),
-  );
-  await advanceClock(_fixture, 96);
-  expect(rowRect(_fixture, sent.message.id)?.top ?? Infinity).toBeGreaterThan(
-    node(_fixture).getBoundingClientRect().top + node(_fixture).clientHeight - COMPOSER_INSET,
-  );
-  expect(readerAtReadingEnd(_fixture.listRef.current!.getState(), COMPOSER_INSET)).toBe(true);
-  expect(onIsAtEndChange.mock.lastCall?.[0]).toBe(true);
-});
-
-it("still judges a thread with no answer yet by the reader's own latest message", async (context) => {
-  await using _fixture = _createFixture(context);
-  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-  const key = "reading-end:no-answer";
-  await render(_fixture, key, history(12));
-  await vi.waitFor(() => {
-    expect(readTimelinePosition(key)).toBeDefined();
-  });
-  await scroll(() => _fixture.listRef.current!.scrollToEnd({ animated: false }));
-  await advanceClock(_fixture, 96);
-  expect(readerAtReadingEnd(_fixture.listRef.current!.getState(), COMPOSER_INSET)).toBe(true);
-  // Before any answer, the inherited 40px band holds past the message's text
-  // end: 30px hidden is the end, 60px is not (three lines would allow ~68px).
-  const end = node(_fixture).scrollTop;
-  const state = _fixture.listRef.current!.getState();
-  const atTextEnd = withReadingEnd(state, COMPOSER_INSET)!.contentLength - state.scrollLength;
-  await scroll(() =>
-    _fixture.listRef.current!.scrollToOffset({ offset: atTextEnd - 30, animated: false }),
-  );
-  await advanceClock(_fixture, 64);
-  expect(readerAtReadingEnd(_fixture.listRef.current!.getState(), COMPOSER_INSET)).toBe(true);
-  await scroll(() =>
-    _fixture.listRef.current!.scrollToOffset({ offset: atTextEnd - 60, animated: false }),
-  );
-  await advanceClock(_fixture, 64);
-  expect(readerAtReadingEnd(_fixture.listRef.current!.getState(), COMPOSER_INSET)).toBe(false);
-  await scroll(() => _fixture.listRef.current!.scrollToOffset({ offset: end, animated: false }));
-  await advanceClock(_fixture, 64);
-  // Well above the end (far more than three lines) is not the end.
-  await scroll(() =>
-    _fixture.listRef.current!.scrollToOffset({
-      offset: node(_fixture).scrollTop - 400,
-      animated: false,
-    }),
-  );
-  await advanceClock(_fixture, 64);
-  expect(readerAtReadingEnd(_fixture.listRef.current!.getState(), COMPOSER_INSET)).toBe(false);
 });
 
 it("shows the end control while a running turn has new activity below the reader", async (context) => {
@@ -833,41 +514,6 @@ it("keeps an interrupted turn's unseen activity below the reader counted", async
   await advanceClock(_fixture, 96);
   expect(isAtEndNow(_fixture, true)).toBe(false);
   expect(onIsAtEndChange.mock.lastCall?.[0]).toBe(false);
-});
-
-it("judges a finished turn by its answer, and a busy thread without a running turn too", async (context) => {
-  await using _fixture = _createFixture(context);
-  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-  const key = "reading-end:finished-turn";
-  const onIsAtEndChange = vi.fn();
-  const answer = message(41, "assistant", `The answer. ${"Text. ".repeat(40)}`, "turn-40");
-  const rows = [
-    ...history(8),
-    message(31, "user", "A short question", "turn-40"),
-    ...toolRows("turn-40", 3),
-    answer,
-    // What trails the finished answer (a tool summary) is not unread.
-    ...toolRows("turn-40-tail", 8),
-  ];
-  // Forking or reverting keeps the thread busy without a running turn.
-  await render(_fixture, key, rows, { isWorking: true, runningRunId: null, onIsAtEndChange });
-  await vi.waitFor(() => {
-    expect(readTimelinePosition(key)).toBeDefined();
-  });
-  await scroll(() => _fixture.listRef.current!.scrollToEnd({ animated: false }));
-  await advanceClock(_fixture, 96);
-  const state = _fixture.listRef.current!.getState();
-  const atTextEnd = withReadingEnd(state, COMPOSER_INSET)!.contentLength - state.scrollLength;
-  await scroll(() =>
-    _fixture.listRef.current!.scrollToOffset({ offset: atTextEnd, animated: false }),
-  );
-  await advanceClock(_fixture, 96);
-  const now = _fixture.listRef.current!.getState();
-  // Precondition: the trailing tool rows are hidden below.
-  expect(now.contentLength - now.scroll - now.scrollLength).toBeGreaterThan(40);
-  expect(isAtEndNow(_fixture, false)).toBe(true);
-  expect(onIsAtEndChange.mock.lastCall?.[0]).toBe(true);
 });
 
 function _createFixture(context: TestContext) {

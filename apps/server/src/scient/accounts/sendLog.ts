@@ -1,11 +1,11 @@
-import {
-  type AccountSummary,
-  type BrowserProfileId,
-  type BrowserProfileRecord,
-  type EnvironmentId,
-  type ProfileSendLog,
-  type ProfileSharedWith,
-} from "@t3tools/contracts";
+import type {
+  AccountSummary,
+  BrowserProfileRecord,
+  ProfileSendLog,
+  ProfileSharedWith,
+} from "@t3tools/contracts/scient/accounts";
+import type { BrowserProfileId } from "@t3tools/contracts/browserProfile";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { isHostUnit, shareable, unitSites } from "@t3tools/shared/scientSessionCookies";
 
 import { effectiveProfile } from "./AccountDecisions.ts";

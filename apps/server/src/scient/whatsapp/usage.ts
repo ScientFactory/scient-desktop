@@ -7,6 +7,7 @@ type Action =
   | "linked"
   | "link_failed"
   | "connection_failed"
+  | "reconnected"
   | "enabled"
   | "request"
   | "reply"
@@ -18,7 +19,8 @@ export const chatKind = (address: string) => (address.endsWith("@g.us") ? "group
 
 export const makeWhatsAppUsage = Effect.gen(function* () {
   const service = Option.getOrUndefined(yield* Effect.serviceOption(AnalyticsService));
-  return (action: Action, kind?: "direct" | "group", durationMs?: number) =>
+  /** `sinceBrokeMs`: on `reconnected`, how long the connection had been down. */
+  return (action: Action, kind?: "direct" | "group", durationMs?: number, sinceBrokeMs?: number) =>
     service === undefined
       ? Effect.void
       : service
@@ -26,6 +28,7 @@ export const makeWhatsAppUsage = Effect.gen(function* () {
             feature: "whatsapp." + action,
             ...(kind ? { variant: kind } : {}),
             ...(durationMs !== undefined && durationMs >= 0 ? { durationMs } : {}),
+            ...(sinceBrokeMs !== undefined && sinceBrokeMs >= 0 ? { sinceBrokeMs } : {}),
           })
           .pipe(Effect.ignoreCause);
 });

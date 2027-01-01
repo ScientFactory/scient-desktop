@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - the deploy plan checks whether the share app was built.
+// oxlint-disable effecttsgo/node-builtin-import -- the deploy plan checks whether the share app was built.
 import * as NodeFS from "node:fs";
 
 import type * as Alchemy from "alchemy";

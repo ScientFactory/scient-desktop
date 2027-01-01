@@ -2,17 +2,19 @@ import {
   AuthOrchestrationOperateScope,
   AuthPreviewOperateScope,
   AuthTerminalOperateScope,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+} from "@t3tools/contracts/auth";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { getTerminalLabel } from "@t3tools/shared/terminalLabelsCopy";
 import { agentControlledBrowserCloseConfirmation } from "../components/ChatView.logic";
+import { composerTargetKey, useComposerDraftStore } from "../composerDraftStore";
 import { useClosedViewStore } from "../closedViewStore";
 import { closePreviewSession } from "../components/preview/closePreviewSession";
 import { useThreadTerminalActions } from "../components/terminal/useThreadTerminalActions";
 import { useMessages } from "gt-react";
 
 import { useOwnerWindow } from "~/lib/ownerWindow";
+import { draftHasUnsentWork } from "../lib/draftHasUnsentWork";
 import { confirmTerminalClose } from "../lib/terminalCloseConfirm";
 import { focusPanelTerminalAfterClose } from "../lib/terminalFocus";
 import { readLocalApi } from "../localApi";
@@ -27,6 +29,7 @@ import {
   deleteThreadPodcast,
   hasUnfinishedThreadPodcast,
 } from "../scient/podcast/threadPodcastDraft";
+import { forgetVoiceDrafts } from "../scient/voice/voiceProcessing";
 import { readThreadShell, waitForThreadShellRemoval } from "../state/entities";
 import { previewEnvironment } from "../state/preview";
 import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
@@ -106,6 +109,14 @@ export function useRightPanelSurfaceClose(input: {
       const sideChatRef = scopeThreadRef(ref.environmentId, surface.threadId);
       // Podcast drafts and writers have no chat message the server can use as a keep signal.
       if (hasUnfinishedThreadPodcast(sideChatRef)) return;
+      // The server cannot see a draft, or a message still on its way out. Keep the tab reopenable.
+      const { sendingDraftsByThreadKey } = useComposerDraftStore.getState();
+      if (
+        draftHasUnsentWork(sideChatRef) ||
+        sendingDraftsByThreadKey[composerTargetKey(sideChatRef)] !== undefined
+      ) {
+        return;
+      }
       // The server keeps a side chat with a run or message. Reopen cannot tell one it deleted from
       // an idle subagent the shell leaves out, so forget the tab once the server has removed it.
       void deleteThread({
@@ -114,6 +125,7 @@ export function useRightPanelSurfaceClose(input: {
       }).then(async (result) => {
         if (result._tag !== "Success" || !(await waitForThreadShellRemoval(sideChatRef))) return;
         deleteThreadPodcast(sideChatRef);
+        forgetVoiceDrafts((draftKey) => draftKey === scopedThreadKey(sideChatRef));
         useClosedViewStore.getState().forget({ kind: "panel-tab", threadRef: ref, surface });
       });
     }

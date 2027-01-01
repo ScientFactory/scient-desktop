@@ -13,22 +13,28 @@ import {
   type CheckpointRef,
   type CommandId,
   EventId,
-  OrchestrationDispatchCommandError,
-  type ForkOptions,
-  type ForkReadiness,
-  type GetForkOptionsInput,
-  type OrchestrationV2AppThread,
-  type OrchestrationV2Command,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2ThreadProjection,
   type RunId,
-  type ScientConversationFork,
-  type ScientThreadForkBoundary,
   ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import { OrchestrationDispatchCommandError } from "@t3tools/contracts/orchestrationDispatch";
+import type {
+  ForkOptions,
+  ForkReadiness,
+  GetForkOptionsInput,
+  ScientConversationFork,
+  ScientThreadForkBoundary,
+} from "@t3tools/contracts/scientConversationFork";
+import type {
+  OrchestrationV2AppThread,
+  OrchestrationV2Command,
+  OrchestrationV2DomainEvent,
+  OrchestrationV2ThreadProjection,
+} from "@t3tools/contracts/orchestrationV2";
+import {
   VcsCheckpointUnavailableError,
   VcsError,
   VcsProcessTimeoutError,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/vcs";
 import { deriveForkTitle } from "@t3tools/shared/scientForkTitle";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -295,7 +301,10 @@ const make = Effect.gen(function* () {
         : unverified(fallbackCwd);
     const originCwd = projection.thread.worktreePath ?? project.value.workspaceRoot;
     const originAvailable = yield* baseline.workspaceExists(originCwd);
-    const sourceRun = projection.runs.find((run) => run.id === plan.boundaryRunId);
+    // A run's checkpoint holds its final files, which a fork cut inside the run must not claim.
+    const sourceRun = plan.cutsRun
+      ? undefined
+      : projection.runs.find((run) => run.id === plan.boundaryRunId);
     let fromCheckpointRef =
       projection.checkpoints.find(
         (checkpoint) => checkpoint.id === sourceRun?.checkpointId && checkpoint.status === "ready",
@@ -537,7 +546,7 @@ const make = Effect.gen(function* () {
             messageId: source.messageId,
             position: "before" as const,
           }
-        : plan.boundaryRunId !== null && !(source.kind === "assistant-response" && plan.cutsOpenRun)
+        : plan.boundaryRunId !== null && !(source.kind === "assistant-response" && plan.cutsRun)
           ? { type: "run" as const, threadId: projection.thread.id, runId: plan.boundaryRunId }
           : source.kind === "assistant-response"
             ? {

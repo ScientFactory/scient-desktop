@@ -1,8 +1,5 @@
-import {
-  threadSectionCatalogsEqual,
-  ThreadSectionId,
-  type ThreadSection,
-} from "@t3tools/contracts";
+import { threadSectionCatalogsEqual, type ThreadSection } from "@t3tools/contracts/settings";
+import { ThreadSectionId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "vitest";
 
 import { type LiveLayout, writeCatalog } from "./catalogWrite";

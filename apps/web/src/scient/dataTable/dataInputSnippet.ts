@@ -25,7 +25,7 @@ export function dataInputSnippet(path: string, language: DataSnippetLanguage, sh
 
   const sqlPath = `'${path.replaceAll("'", "''")}'`;
   const relation = /\.(tsv|tab)$/iu.test(path)
-    ? `read_csv(${sqlPath}, header = true, delim = '${"\t"}')`
+    ? `read_csv(${sqlPath}, header = true, delim = '\t')`
     : sqlPath;
   const sql = quote(`SELECT * FROM ${relation}`);
   const view = isSavedDataView(path);

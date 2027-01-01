@@ -5,8 +5,8 @@ import * as Schema from "effect/Schema";
 import type {
   OrchestrationV2PlanStep,
   OrchestrationV2ProviderTurnTokenUsage,
-  ThreadTokenUsageSnapshot,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type { ThreadTokenUsageSnapshot } from "@t3tools/contracts/providerRuntime";
 import type { NativeRequestUsage } from "@t3tools/provider-core/server/turnUsage";
 
 // SCIENT-FORK: optional RPC observations are validated independently of turn routing.

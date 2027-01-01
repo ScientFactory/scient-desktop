@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Real paths of thread checkouts.
+// oxlint-disable effecttsgo/node-builtin-import -- Real paths of thread checkouts.
 /** The Overleaf service for routes/agent tools: coordinator behind workspace
  * authority and the stored token. Only a conflict stops a sync; editors are saved
  * in every window before any folder write, holding the connection throughout.
@@ -11,7 +11,8 @@ import { platformFileIdentity } from "../workspace/PlatformFileIdentity.ts";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
-import { overleafFilesystemRefusalText, ThreadId } from "@t3tools/contracts";
+import { overleafFilesystemRefusalText } from "@t3tools/contracts/scientOverleaf";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -1450,6 +1451,41 @@ export class OverleafSync extends Context.Service<OverleafSync, OverleafSyncShap
 
 export const makeOverleafSync = make;
 
+/** Run candidates alone miss background work that outlives a turn. The active shell index
+ * includes those candidates too, without building shells for idle or archived threads. */
+export const overleafActiveThreads = Effect.fn("OverleafSync.activeThreads")(
+  function* (
+    threads: Pick<ThreadManagementService["Service"], "listActiveShellIndex" | "getShellSnapshot">,
+    projects: Pick<ProjectService["Service"], "snapshot">,
+  ) {
+    const index = yield* threads.listActiveShellIndex();
+    const threadIds = index.filter((thread) => thread.mayBeLive).map((thread) => thread.id);
+    if (threadIds.length === 0) return [];
+    const shell = yield* threads.getShellSnapshot({ location: "active", threadIds });
+    const snapshot = yield* projects.snapshot;
+    const roots = new Map(snapshot.projects.map((project) => [project.id, project.workspaceRoot]));
+    return shell.threads.flatMap((thread) => {
+      const checkoutPath = thread.worktreePath ?? roots.get(thread.projectId);
+      const working =
+        thread.activeRunId !== null ||
+        (thread.activityRunStatus ?? null) !== null ||
+        (thread.pendingBackgroundTasks?.length ?? 0) > 0;
+      return !working || checkoutPath === undefined
+        ? []
+        : [
+            {
+              threadId: thread.id,
+              title: thread.title,
+              checkoutPath,
+              parentThreadId: thread.lineage.parentThreadId,
+              subagent: thread.lineage.relationshipToParent === "subagent",
+            },
+          ];
+    });
+  },
+  Effect.orElseSucceed(() => null),
+);
+
 /**
  * The server's Overleaf service: its own state store, private repositories,
  * applier and Git, under `stateDir/overleaf`. Running threads come from the
@@ -1480,33 +1516,6 @@ export const layer = Layer.unwrap(
         const environmentId = yield* (yield* ServerEnvironment.ServerEnvironment).getEnvironmentId;
         const threads = yield* ThreadManagementService;
         const projects = yield* ProjectService;
-        const activeThreads = Effect.gen(function* () {
-          const [shell, snapshot] = yield* Effect.all([
-            threads.getShellSnapshot(),
-            projects.snapshot,
-          ]);
-          const roots = new Map(
-            snapshot.projects.map((project) => [project.id, project.workspaceRoot]),
-          );
-          return shell.threads.flatMap((thread) => {
-            const checkoutPath = thread.worktreePath ?? roots.get(thread.projectId);
-            const working =
-              thread.activeRunId !== null ||
-              (thread.activityRunStatus ?? null) !== null ||
-              (thread.pendingBackgroundTasks?.length ?? 0) > 0;
-            return !working || checkoutPath === undefined
-              ? []
-              : [
-                  {
-                    threadId: thread.id,
-                    title: thread.title,
-                    checkoutPath,
-                    parentThreadId: thread.lineage.parentThreadId,
-                    subagent: thread.lineage.relationshipToParent === "subagent",
-                  },
-                ];
-          });
-        }).pipe(Effect.orElseSucceed(() => null));
         const service = yield* make({
           stateRoot,
           environmentId,
@@ -1514,7 +1523,7 @@ export const layer = Layer.unwrap(
           get publicationHelper() {
             return acceptedNativeFilePublicationHelper(helperPath) ?? null;
           },
-          activeThreads,
+          activeThreads: overleafActiveThreads(threads, projects),
         });
         yield* Effect.forkScoped(service.recordGenerations);
         const guard =

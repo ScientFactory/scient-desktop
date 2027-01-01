@@ -2,7 +2,7 @@ import {
   AccountSetupPage,
   AccountsError,
   type AccountSignInAsPersonInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
 import {
   hasAuthenticatorPeriod,
   singleAuthenticatorEntry,
@@ -43,6 +43,8 @@ const read = Schema.decodeUnknownSync(
   ),
 );
 const used = new Map<string, number>();
+// The same still-valid capture can be retried before dispatch. Never transmit its identity.
+const attempts = new Map<string, number>();
 const lifetime = 10 * 60_000;
 
 function enrollment(
@@ -174,7 +176,14 @@ export const prepareHuji = Effect.fn("Accounts.prepareHuji")(function* (
               ? "sample"
               : "unknown";
       const key = matchedHujiKey(data.key, setup.sample, now);
-      if (trial) trial.stage = "preflight";
+      if (trial) {
+        trial.stage = "preflight";
+        if (data.seal) {
+          for (const [id, end] of attempts) if (end <= now) attempts.delete(id);
+          trial.retry = attempts.has(data.seal.sealId);
+          attempts.set(data.seal.sealId, data.seal.at + lifetime);
+        }
+      }
       return {
         accountId: input.accountId,
         threadId: input.threadId,

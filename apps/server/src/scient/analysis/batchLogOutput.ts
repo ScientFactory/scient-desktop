@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Stata and SAS leave their results in host files.
+// oxlint-disable effecttsgo/node-builtin-import -- Stata and SAS leave their results in host files.
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
@@ -151,7 +151,7 @@ const STATA_RETURN_CODE = /^r\((\d+)\);\s*$/u;
 const STATA_TRAILER = /^(?:\s*|end of do-file\s*|r\(\d+\);\s*)$/u;
 
 /** Batch Stata exits 0 after an error; a log that ends in r(#); is the real signal. */
-export function stataError(
+function stataError(
   log: string,
 ): { readonly code: number; readonly message: string; readonly command: string | null } | null {
   const lines = log.split("\n");

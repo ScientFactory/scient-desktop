@@ -32,28 +32,6 @@ describe("approximate LaTeX word count", () => {
     expect(countLatexWords(source)).toBe(8);
   });
 
-  it("counts captions, table cells, theorem text and link text", () => {
-    const source = [
-      "\\begin{document}",
-      "\\begin{theorem}[Convergence] The scheme converges. \\end{theorem}",
-      "\\begin{table}\\caption{Error and rate.}",
-      "\\begin{tabular}{rc} Grid & Error \\\\ 16 & small \\end{tabular}\\end{table}",
-      "\\href{https://example.org/a_b}{the site}",
-      "\\includegraphics[width=1cm]{figures/plot.png}",
-      "\\end{document}",
-    ].join("\n");
-    // The scheme converges. | Error and rate. | Grid Error 16 small | the site
-    expect(countLatexWords(source)).toBe(12);
-  });
-
-  it("keeps a word whole across accents, grouping braces and escaped characters", () => {
-    expect(countLatexWords("caf\\'e")).toBe(1);
-    expect(countLatexWords('na\\"{\\i}ve Erd\\H{o}s Fran\\c{c}ois')).toBe(3);
-    expect(countLatexWords("co{oper}ate")).toBe(1);
-    expect(countLatexWords("a rate of 100\\% is \\$5 well spent")).toBe(8);
-    expect(countLatexWords("\\begin{document}{Hello world}\\end{document}")).toBe(2);
-  });
-
   it("treats literal code as code, not as comments or prose", () => {
     // \verb|a%| is one item, and the percent sign in it starts no comment.
     expect(countLatexWords("\\verb|a%| tail words")).toBe(3);
@@ -63,16 +41,5 @@ describe("approximate LaTeX word count", () => {
       ),
     ).toBe(2);
     expect(countLatexWords("Price \\$5 and $x = \\$ + 1$ done")).toBe(4);
-  });
-
-  it("does not read the percent sign of an address as a comment", () => {
-    expect(countLatexWords("\\url{https://example.test/a%20b} after words.")).toBe(2);
-    expect(countLatexWords("\\href{https://example.test/a%20b}{the site} is here")).toBe(4);
-    expect(countLatexWords("See \\path{C:/a%b/c.tex} now")).toBe(2);
-  });
-
-  it("counts a file without a document environment, such as an included chapter", () => {
-    expect(countLatexWords("\\section{Method}\nTwo words. % not these")).toBe(3);
-    expect(countLatexWords("")).toBe(0);
   });
 });

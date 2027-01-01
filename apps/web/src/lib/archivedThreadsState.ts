@@ -7,11 +7,13 @@ import {
 } from "@t3tools/client-runtime/state/shell";
 import {
   type ArchivedSnapshotEntry,
+  archivedRelationshipRevision, // SCIENT-FORK
   createArchivedThreadSnapshotsAtomFamily,
   makeArchivedThreadsEnvironmentKey,
 } from "@t3tools/client-runtime/state/threads";
-import type { EnvironmentId, ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 
 import { orchestrationEnvironment } from "../state/orchestration";
 import { serverEnvironment } from "../state/server";
@@ -36,6 +38,8 @@ const archivedSnapshotsAtom = createArchivedThreadSnapshotsAtomFamily({
 
 export function refreshArchivedThreadsForEnvironment(environmentId: EnvironmentId): void {
   appAtomRegistry.refresh(archivedSnapshotAtom(environmentId));
+  // SCIENT-FORK: don't enumerate or load inactive relationship queries.
+  appAtomRegistry.update(archivedRelationshipRevision(environmentId), (revision) => revision + 1);
 }
 
 function readArchivedSnapshot(environmentId: EnvironmentId) {

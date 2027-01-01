@@ -1,4 +1,5 @@
-import type { CodexSettings, ProviderConnectionMethod } from "@t3tools/contracts";
+import type { CodexSettings } from "@t3tools/contracts/settings";
+import type { ProviderConnectionMethod } from "@t3tools/contracts/providerLifecycle";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";

@@ -1,4 +1,4 @@
-import type { DesktopBridge, DesktopUpdateState } from "@t3tools/contracts";
+import type { DesktopBridge, DesktopUpdateState } from "@t3tools/contracts/ipc";
 import { installBootErrorUpdateSaveHandling } from "./desktopUpdateSaveBridge";
 
 // SCIENT-FORK:START — recovery stays dependency-free and uses Scient's installed distribution.
@@ -33,7 +33,8 @@ export async function resolveTriageCommand(bridge: DesktopBridge | undefined) {
     const state = await bridge?.cliCommand.getState();
     // Windows reports onPath from its PATH entry alone; only an existing launcher proves it runs.
     if (state?.launcherPath) {
-      return state.onPath
+      // In WSL-only mode onPath describes the distro, not the host shell this command is pasted into.
+      return state.onPath && state.wslDistro === undefined
         ? FALLBACK_TRIAGE_COMMAND
         : `${launcherCommand(state.launcherPath)} triage`;
     }

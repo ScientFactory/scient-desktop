@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Linking reads and writes project and library files.
+// oxlint-disable effecttsgo/node-builtin-import -- Linking reads and writes project and library files.
 import * as NodeFSP from "node:fs/promises";
 
 import {

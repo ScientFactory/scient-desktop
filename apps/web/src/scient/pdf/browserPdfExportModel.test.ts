@@ -1,4 +1,5 @@
-import { EnvironmentFilePath, EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentFilePath } from "@t3tools/contracts/fileOpening";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 
 import { browserExportLogicalDocumentKey, browserExportReceiptUrl } from "./browserPdfExportModel";

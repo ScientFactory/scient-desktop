@@ -1,5 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off -- This owned Promise-based Sources coordinator assigns its store operation ID synchronously.
-// @effect-diagnostics globalDate:off -- Check records keep the interoperable ISO timestamp the store uses.
+// oxlint-disable effecttsgo/node-builtin-import -- This owned Promise-based Sources coordinator assigns its store operation ID synchronously.
+// oxlint-disable effecttsgo/global-date -- Check records keep the interoperable ISO timestamp the store uses.
 import * as NodeCrypto from "node:crypto";
 
 import { observeSourceImport, type SourceImportObserver } from "./SourceImportObservation.ts";

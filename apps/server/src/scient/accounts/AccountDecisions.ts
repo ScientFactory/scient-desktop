@@ -6,10 +6,10 @@ import {
   type AccountSignInState,
   type AccountSummary,
   type AccountTarget,
-  type BrowserProfileId,
   type BrowserProfileRecord,
-  type ProjectId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import type { BrowserProfileId } from "@t3tools/contracts/browserProfile";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
   agentAccessOff,
   type AccountAccessControls,

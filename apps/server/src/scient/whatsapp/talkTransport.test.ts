@@ -1,7 +1,7 @@
 import { invitationText } from "./signInMessage.ts";
 import { readMessages } from "./wacliJson.ts";
 import { describe, expect, it } from "@effect/vitest";
-import { WhatsAppToolError } from "@t3tools/contracts";
+import { WhatsAppToolError } from "@t3tools/contracts/scient/whatsapp";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -117,6 +117,7 @@ function fakeDeps(scenario: Scenario) {
             return { ok: false, error: `unexpected ${name}` } as const;
         }
       }),
+    sendTyping: () => Effect.void,
     doctor: Effect.sync(() => ({
       authenticated: true,
       session_revoked: false,
@@ -126,16 +127,14 @@ function fakeDeps(scenario: Scenario) {
     connectedAt: Effect.succeed(
       "connectedAt" in scenario ? scenario.connectedAt : NOW - 60 * 60_000,
     ),
-    sendText:
-      scenario.sendText ??
-      ((request) =>
-        Effect.sync(() => {
-          sends.push(request);
-          return `SENT${sends.length}`;
-        })),
+    // The service saves what it sent before it answers.
+    sendText: (request) =>
+      (scenario.sendText?.(request) ?? Effect.sync(() => `SENT${sends.push(request)}`)).pipe(
+        Effect.tap((id) => Effect.sync(() => void sent.push(id))),
+      ),
     sendFile: (request) =>
       Effect.sync(() => {
-        files.push(request);
+        sent.push(`FILE${files.push(request)}`);
         return `FILE${files.length}`;
       }),
     downloadMedia: (input) =>
@@ -145,7 +144,6 @@ function fakeDeps(scenario: Scenario) {
       }),
     sent: {
       has: (id) => Effect.sync(() => sent.includes(id)),
-      add: (id) => Effect.sync(() => void sent.push(id)),
       unconfirmed: (text) => Effect.sync(() => (scenario.unconfirmed ?? []).includes(text.trim())),
     },
   };
@@ -283,7 +281,7 @@ describe("talkTransport", () => {
         yield* Deferred.succeed(release, undefined);
         expect(yield* Fiber.join(send)).toBe("SENT1");
         expect(yield* Fiber.join(read)).toBeUndefined();
-        expect(sends).toEqual([{ to: OWN, text: "Scient · done", replyTo: "M1", allowSelf: true }]);
+        expect(sends).toEqual([{ to: OWN, text: "Scient · done", replyTo: "M1" }]);
         expect(sent).toEqual(["SENT1"]);
         // Only one person or group: never another chat, and never empty text.
         for (const chat of ["972500000002@s.whatsapp.net", "status@broadcast", "123@newsletter"]) {
@@ -743,6 +741,35 @@ describe("authorized chats", () => {
     }),
   );
 
+  it.effect("finds what the owner quoted under another of their ids", () =>
+    Effect.gen(function* () {
+      const owner = "972500000009@s.whatsapp.net";
+      const lid = "777@lid";
+      const from = { FromMe: false, SenderJID: lid };
+      const messages = {
+        [`${lid}/M1`]: row({ ...from, ChatJID: lid, Text: "and this?", quoted_msg_id: "Q1" }),
+        [`${owner}/Q1`]: row({ ...from, ChatJID: owner, MsgID: "Q1", Text: "the first draft" }),
+      };
+      const { deps } = fakeDeps({ messages });
+      const talk = yield* makeTalkTransport({
+        ...deps,
+        owner: Effect.succeed({ jid: owner, also: [lid] }),
+      });
+      const request = yield* talk.message(lid, "M1", true, true);
+      if (!request) return expect.fail("missing request");
+      expect(yield* talk.quote(request, true)).toEqual({ text: "the first draft" });
+    }),
+  );
+
+  it.effect("tells its own sends apart while the store can't be read", () =>
+    Effect.gen(function* () {
+      const { talk, sent } = yield* transportFor({ unreadable: ["messages show"] });
+      sent.push("mine");
+      expect(yield* talk.sentHere(OTHER, "mine", "yes")).toBe(true);
+      expect(yield* talk.sentHere(OTHER, "theirs", "yes")).toBe(false);
+    }),
+  );
+
   it.effect("resolve a quote under an unprefixed owner request only when allowed", () =>
     Effect.gen(function* () {
       const messages = {
@@ -775,9 +802,9 @@ describe("authorized chats", () => {
       expect(yield* talk.sendChat(DM, "Scient · the answer", "M2")).toBe("SENT2");
       expect(yield* talk.sendChat(OWN, "Scient · the answer")).toBe("SENT3");
       expect(sends).toEqual([
-        { to: GROUP, text: "Scient · the answer", replyTo: "M1", allowSelf: false },
-        { to: DM, text: "Scient · the answer", replyTo: "M2", allowSelf: false },
-        { to: OWN, text: "Scient · the answer", replyTo: undefined, allowSelf: true },
+        { to: GROUP, text: "Scient · the answer", replyTo: "M1" },
+        { to: DM, text: "Scient · the answer", replyTo: "M2" },
+        { to: OWN, text: "Scient · the answer", replyTo: undefined },
       ]);
       expect(sent).toEqual(["SENT1", "SENT2", "SENT3"]);
       expect(calls.some((call) => call.startsWith("groups"))).toBe(false);
@@ -898,4 +925,44 @@ it.effect(
       });
       expect(agent.map((m) => m.text)).toEqual(["normal"]);
     }),
+);
+
+it.effect("reads the conversation before a request and the groups a person writes in", () =>
+  Effect.gen(function* () {
+    const DANA = "15555550100@s.whatsapp.net";
+    const fake = yield* transportFor({
+      ownerPage: ok({
+        messages: [
+          // wacli lists newest first and compares whole seconds.
+          row({ MsgID: "late", ChatJID: DANA, Timestamp: iso(NOW + 1_000), Text: "After" }),
+          row({ MsgID: "timeless", ChatJID: DANA, Timestamp: "", Text: "No time" }),
+          row({ MsgID: "same", ChatJID: DANA, Timestamp: iso(NOW + 300), Text: "Same second" }),
+          row({ MsgID: "gone", ChatJID: DANA, Revoked: true, Text: "Deleted for everyone" }),
+          row({ MsgID: "mine", ChatJID: DANA, DeletedForMe: true, Text: "Deleted for me" }),
+          row({ MsgID: "fwd", ChatJID: DANA, IsForwarded: true, Text: "Passed on" }),
+          row({ MsgID: "n2", ChatJID: DANA, FromMe: false, SenderName: "Dana", Text: "Tuesday?" }),
+          row({ MsgID: "n1", ChatJID: DANA, Text: "Hi Dana" }),
+          row({ MsgID: "x", ChatJID: GROUP, ChatName: "Lab", FromMe: false }),
+          row({ MsgID: "y", ChatJID: GROUP, ChatName: "Lab", FromMe: false }),
+        ],
+      }),
+    });
+    const rows = yield* fake.talk.conversation(DANA, NOW + 500, 25);
+    expect(rows.map((m) => [m.id, m.senderName, m.forwarded ?? false])).toEqual([
+      ["n1", "me", false],
+      ["n2", "Dana", false],
+      ["fwd", "me", true],
+      ["same", "me", false],
+    ]);
+    expect(fake.calls.at(-1)).toBe(
+      `messages list --chat=${DANA} --before=${iso(NOW + 1_000)} --limit=25`,
+    );
+    expect(yield* fake.talk.groupsOf(DANA)).toEqual([{ jid: GROUP, name: "Lab" }]);
+    expect(fake.calls.at(-1)).toBe(`messages list --sender=${DANA} --limit=500`);
+    // Only a real chat or person is read.
+    expect((yield* failure(fake.talk.conversation("status@broadcast", NOW, 25))).code).toBe(
+      "invalid-input",
+    );
+    expect(yield* fake.talk.groupsOf(GROUP)).toEqual([]);
+  }),
 );

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Tests read the committed Word fixture from disk.
+// oxlint-disable effecttsgo/node-builtin-import -- Tests read the committed Word fixture from disk.
 import * as NodeFS from "node:fs";
 import * as NodeURL from "node:url";
 

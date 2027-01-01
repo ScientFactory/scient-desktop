@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The pass checks project folders before handing them to the Promise-based move.
+// oxlint-disable effecttsgo/node-builtin-import -- The pass checks project folders before handing them to the Promise-based move.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 

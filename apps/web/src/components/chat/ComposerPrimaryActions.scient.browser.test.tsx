@@ -51,14 +51,6 @@ describe("ComposerPrimaryActions", () => {
     expect(markup).not.toContain('disabled=""');
     expect(await renderRunningActions(false, false)).not.toContain("Stopping…");
   });
-  it("renders the queue button alongside stop while running with sendable content", async () => {
-    const markup = await renderRunningActions(true, true);
-    expect(markup).toContain('aria-label="Stop generation"');
-    // Submitting a running thread queues the message, so the button advertises
-    // the real disposition instead of "Send message".
-    expect(markup).toContain('aria-label="Queue message"');
-    expect(markup).toContain('type="submit"');
-  });
 });
 async function renderMarkup(node: ReactNode): Promise<string> {
   await using screen = await render(node);

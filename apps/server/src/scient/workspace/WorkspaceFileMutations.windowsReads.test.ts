@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Real folders, with the host taken for Windows.
+// oxlint-disable effecttsgo/node-builtin-import -- Real folders, with the host taken for Windows.
 /**
  * On Windows the native publication helper can be unavailable: refused by its install folder's
  * permissions, or slow on a cold start. A plain read publishes nothing, so it must still work,

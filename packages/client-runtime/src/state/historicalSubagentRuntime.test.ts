@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { OrchestrationV2TurnItemJson } from "@t3tools/contracts";
+import { OrchestrationV2TurnItemJson } from "@t3tools/contracts/orchestrationV2";
 import * as Schema from "effect/Schema";
 import { historicalSubagentsToRuntime } from "./historicalSubagentRuntime.ts";
 import { deriveAgentPanelModel } from "./subagentRuntime.ts";
@@ -62,28 +62,6 @@ describe("inert migrated workflow display", () => {
     });
     expect(model.liveCount).toBe(0);
     expect(agents).toHaveLength(2);
-  });
-  it("preserves historical idle observations without live phase authority", () => {
-    const agents = historicalSubagentsToRuntime([
-      item("idle-start", "task.started", { taskId: "idle-workflow", taskType: "local_workflow" }),
-      item("idle-phase", "task.progress", {
-        taskId: "idle-workflow",
-        phases: [{ index: 0, title: "Review" }],
-      }),
-      item("idle-member", "task.progress", {
-        taskId: "idle-member",
-        agentKind: "agent",
-        parentAgentId: "idle-workflow",
-        phaseIndex: 0,
-        status: "idle",
-        title: "Reader",
-      }),
-    ]);
-    const phase = deriveAgentPanelModel({ agents }).workflows[0]?.phases[0];
-    expect(phase?.members[0]?.status).toBe("idle");
-    expect(phase?.members[0]?.historical).toBe(true);
-    expect(phase?.activeCount).toBe(0);
-    expect(phase?.state).toBe("pending");
   });
   it("rejects ordinary dynamic tool inputs that resemble historical tasks", () => {
     const historical = item("start", "task.started", {

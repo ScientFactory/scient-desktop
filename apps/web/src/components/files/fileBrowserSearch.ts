@@ -1,4 +1,4 @@
-export const FILE_SEARCH_QUERY_MAX_LENGTH = 256;
+const FILE_SEARCH_QUERY_MAX_LENGTH = 256;
 
 /** Keep stale-query detection aligned with the exact bounded query sent to the server. */
 export function resolveFileBrowserSearchValue(value: string): {

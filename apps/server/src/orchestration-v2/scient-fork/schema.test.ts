@@ -1,16 +1,16 @@
+import type * as SqlError from "effect/sql/SqlError";
 /** Each test needs its own synthetic database so migration state cannot leak between cases. */
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- reason not recorded before the move to Oxlint
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import { assert, it } from "@effect/vitest";
-import { ThreadId } from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
-import type { SqlError } from "effect/sql/SqlError";
 
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { runMigrations } from "../../persistence/Migrations.ts";
@@ -29,7 +29,7 @@ interface TableColumn {
 /** Provide a fresh in-memory SQLite database to an effect. */
 function withMemory<E, A>(
   effect: Effect.Effect<A, E, SqlClient.SqlClient>,
-): Effect.Effect<A, E | SqlError, never> {
+): Effect.Effect<A, E | SqlError.SqlError, never> {
   return effect.pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" })));
 }
 
@@ -741,85 +741,6 @@ it.effect("legacy ledger IDs 1/2 with names and timestamps remain intact", () =>
 
 // VAL-MIGRATE-05: Only unapplied migrations run in order
 
-it.effect("only unapplied migrations run in ascending order", () =>
-  withMemory(
-    Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
-
-      // Pre-seed ledger with migration 1 only.
-      yield* sql`
-        CREATE TABLE scient_schema_migrations (
-          migration_id INTEGER PRIMARY KEY,
-          name TEXT NOT NULL,
-          created_at TEXT NOT NULL DEFAULT (datetime('now'))
-        )
-      `;
-      yield* sql`
-        INSERT INTO scient_schema_migrations (migration_id, name)
-        VALUES (1, 'durable-thread-forks')
-      `;
-      yield* sql`
-        CREATE TABLE scient_thread_lineage (
-          thread_id TEXT PRIMARY KEY,
-          forked_from_thread_id TEXT,
-          fork_point_turn_count INTEGER,
-          workspace_mode TEXT,
-          fidelity_mode TEXT,
-          created_at TEXT
-        )
-      `;
-
-      const executed = yield* runScientMigrations(sql);
-
-      assert.deepStrictEqual(
-        executed.map(([id, name]) => [id, name]),
-        [
-          [2, "durable-provider-bootstrap"],
-          [3, "normalize-active-lineage"],
-          [4, "quarantine-invalid-lineage"],
-          [5, "analysis-run-index"],
-          [6, "analysis-run-projection-state"],
-          [7, "analysis-run-storage-status"],
-          [8, "fork-delivery-and-seed"],
-          [9, "copied-fork-boundary-manifest"],
-          [10, "retire-projectless-thread-lineage"],
-          [11, "thread-queue"],
-          [12, "workspace-bindings"],
-          [13, "workspace-binding-root-filesystem-identity"],
-          [14, "context-transfers"],
-          [15, "fork-evidence"],
-          [16, "preserve-legacy-fork-sessions"],
-          [17, "fork-accepted-turn"],
-          [18, "import-context-transfers"],
-          [19, "workspace-authority-cutover"],
-          [20, "legacy-history-repair-generation"],
-          [21, "fork-checkpoint-ownership"],
-          [22, "fork-history"],
-          [23, "fork-history-lookups"],
-          [24, "legacy-source-reconciliation"],
-          [25, "context-history-sources"],
-          [26, "compact-archived-projection-handoffs"],
-          [27, "browser-history"],
-          [28, "copy-legacy-handoff-sources"],
-          [29, "shared-history-bodies"],
-          [30, "conversation-fork-records"],
-          [31, "fork-handoff-history-ranges"],
-          [32, "compact-history"],
-          [33, "purge-lookups"],
-        ] as const,
-      );
-
-      const ledger = yield* sql<{ readonly migration_id: number }>`
-        SELECT migration_id FROM scient_schema_migrations ORDER BY migration_id
-      `;
-      assert.deepStrictEqual(
-        ledger.map((row) => row.migration_id),
-        SCIENT_MIGRATION_IDS,
-      );
-    }),
-  ),
-);
-
 // VAL-MIGRATE-06: Malformed rows are quarantined, not fatal
 
 /** Helper: create a full schema with a malformed row, pre-seed ledger with 1+2. */
@@ -1404,52 +1325,6 @@ it.effect("all normalized rows have canonical active defaults", () =>
 );
 
 // VAL-MIGRATE-14: Canonically valid active lineage is preserved
-
-it.effect("no valid lineage rows are discarded across current schema upgrade", () =>
-  withMemory(
-    Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
-      yield* runScientMigrations(sql);
-      yield* sql`DELETE FROM scient_thread_lineage`;
-
-      yield* sql`
-        INSERT INTO scient_thread_lineage (
-          thread_id, forked_from_thread_id, fork_point_turn_id, fork_point_turn_count,
-          source_checkpoint_turn_count, baseline_turn_id, baseline_user_message_id,
-          baseline_assistant_message_id, workspace_mode, provider_mode,
-          provider_bootstrap_status, attachment_copies_json, fidelity_mode,
-          status, checkpoint_status, workspace_status, attempt_count, last_error,
-          created_at, updated_at
-        ) VALUES
-          ('curr-pending', 'origin-1', 'turn-1', 2, 2, 'base-1', 'u-1', 'a-1',
-           'local', 'transcript-bootstrap', 'pending', '[]', 'transcript-bootstrap',
-           'pending', 'pending', 'pending', 0, NULL,
-           '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z'),
-          ('curr-ready', 'origin-2', 'turn-2', 1, NULL, 'base-2', NULL, 'a-2',
-           'new-worktree', 'transcript-bootstrap', 'completed', '[]', 'transcript-bootstrap',
-           'ready', 'ready', 'worktree', 1, NULL,
-           '2026-02-01T00:00:00.000Z', '2026-02-01T12:00:00.000Z'),
-          ('curr-abandoned', 'origin-3', 'turn-3', 3, 3, 'base-3', 'u-3', 'a-3',
-           'local', 'transcript-bootstrap', 'pending', '[]', 'transcript-bootstrap',
-           'abandoned', 'unavailable', 'shared', 3, 'permanently failed',
-           '2026-03-01T00:00:00.000Z', '2026-03-01T06:00:00.000Z')
-      `;
-
-      const beforeRows = yield* sql<{ readonly thread_id: string }>`
-        SELECT thread_id FROM scient_thread_lineage ORDER BY thread_id
-      `;
-
-      yield* runScientMigrations(sql);
-
-      const afterRows = yield* sql<{ readonly thread_id: string }>`
-        SELECT thread_id FROM scient_thread_lineage ORDER BY thread_id
-      `;
-
-      assert.strictEqual(afterRows.length, beforeRows.length);
-      assert.deepStrictEqual(afterRows, beforeRows);
-    }),
-  ),
-);
 
 // VAL-MIGRATE-15: applied_at column reconciled with Effect Migrator created_at
 

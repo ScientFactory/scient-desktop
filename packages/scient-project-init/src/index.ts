@@ -1,5 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off -- This package is the filesystem boundary for project setup.
-// @effect-diagnostics globalDate:off -- Project manifests record interoperable ISO timestamps.
+// oxlint-disable effecttsgo/node-builtin-import -- This package is the filesystem boundary for project setup.
+// oxlint-disable effecttsgo/global-date -- Project manifests record interoperable ISO timestamps.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
@@ -17,6 +17,8 @@ import {
 export const SCIENT_INBOX_MARKER = ".scient-inbox";
 export const SCIENT_PROJECT_FILE = "PROJECT.md";
 export const SCIENT_AGENTS_FILE = "AGENTS.md";
+/** Notes agents create through the project-memory skill when needed; setup never creates them. */
+export const SCIENT_MEMORY_FILES = ["PROGRESS.md", "MEMORY.md"] as const;
 export const SCIENT_IDENTITY_FILE = ".scient/project.json";
 export const SCIENT_TRANSACTION_FILE = ".scient/project-init.json";
 export const SCIENT_PREVIOUS_TRANSACTION_FILE = ".scient/init-transaction.json";

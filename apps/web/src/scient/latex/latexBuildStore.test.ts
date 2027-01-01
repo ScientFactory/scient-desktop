@@ -1,9 +1,9 @@
-import {
-  EnvironmentId,
-  type ScientLatexBuildSnapshot,
-  type ScientLatexManagedInstallState,
-  type ScientLatexToolchainStatus,
-} from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type {
+  ScientLatexBuildSnapshot,
+  ScientLatexManagedInstallState,
+  ScientLatexToolchainStatus,
+} from "@t3tools/contracts/scientLatex";
 import {
   ArtifactAuthority,
   ArtifactId,
@@ -160,6 +160,20 @@ afterEach(() => {
 });
 
 describe("latexBuildStore", () => {
+  it("ignores a delayed toolchain reply from a previous opening of the same file", async () => {
+    const delayed = Promise.withResolvers<ReturnType<typeof missingToolchain>>();
+    readLatexToolchain.mockReturnValueOnce(delayed.promise);
+    const first = startWatchingLatexBuild(target);
+    first();
+    const second = startWatchingLatexBuild(target);
+    await settle();
+    expect(readLatexBuild(target).toolchainReport?.kind).toBe("latexmk");
+    delayed.resolve(missingToolchain());
+    await settle();
+    expect(readLatexBuild(target).toolchainReport?.kind).toBe("latexmk");
+    second();
+  });
+
   it("builds an unbuilt document, then polls until the build is terminal", async () => {
     openUnbuilt();
     readLatexBuildStatus
@@ -312,6 +326,79 @@ describe("latexBuildStore", () => {
     stop();
   });
 
+  it("keeps a build request pending until an answer newer than it is shown", async () => {
+    readLatexBuildStatus.mockResolvedValueOnce(snapshot("failed"));
+    const stop = startWatchingLatexBuild(target);
+    await settle();
+
+    let answerRequest = () => {};
+    requestLatexBuild.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          answerRequest = () => resolve(snapshot("queued"));
+        }),
+    );
+    let answerPoll = () => {};
+    readLatexBuildStatus.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          answerPoll = () => resolve(snapshot("running"));
+        }),
+    );
+    requestLatexRebuild(target);
+    await settle();
+    // The build starting changes the document's binding while the request is
+    // still unanswered: the poll it triggers overtakes the request's answer.
+    notifyLatexBindingChange(target);
+    await settle();
+    answerRequest();
+    await settle();
+    // Only the failed build from before the request is known: the request must
+    // still read as pending, or Rebuild shows idle in the middle of a build.
+    expect(readLatexBuild(target).snapshot?.state).toBe("failed");
+    expect(readLatexBuild(target).requesting).toBe(true);
+
+    answerPoll();
+    await settle();
+    expect(readLatexBuild(target).snapshot?.state).toBe("running");
+    expect(readLatexBuild(target).requesting).toBe(false);
+    stop();
+  });
+
+  it("leaves no build request pending once nobody watches the document", async () => {
+    readLatexBuildStatus.mockResolvedValueOnce(snapshot("failed"));
+    const stop = startWatchingLatexBuild(target);
+    await settle();
+
+    let answerRequest = () => {};
+    requestLatexBuild.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          answerRequest = () => resolve(snapshot("queued"));
+        }),
+    );
+    let answerPoll = () => {};
+    readLatexBuildStatus.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          answerPoll = () => resolve(snapshot("running"));
+        }),
+    );
+    requestLatexRebuild(target);
+    await settle();
+    notifyLatexBindingChange(target);
+    await settle();
+    answerRequest();
+    await settle();
+    // The poll overtook the request's answer: the request still reads as pending.
+    expect(readLatexBuild(target).requesting).toBe(true);
+    // The document closes before the poll answers.
+    stop();
+    answerPoll();
+    await settle();
+    expect(readLatexBuild(target).requesting).toBe(false);
+  });
+
   it("does not compile merely because an unreachable environment comes back", async () => {
     readLatexBuildStatus
       .mockRejectedValueOnce(new Error("Failed to fetch"))
@@ -327,6 +414,27 @@ describe("latexBuildStore", () => {
     expect(requestLatexBuild).not.toHaveBeenCalled();
     expect(readLatexBuild(target).snapshot?.state).toBe("idle");
     stop();
+  });
+
+  it("keeps Rebuild pending across a status answer while checking for a newly installed engine", async () => {
+    readLatexBuildStatus.mockResolvedValue(snapshot("failed", { toolchain: missingProbe() }));
+    readLatexToolchain.mockResolvedValue(missingToolchain());
+    const stop = startWatchingLatexBuild(target);
+    await settle();
+    try {
+      const probe = Promise.withResolvers<Awaited<ReturnType<typeof readLatexToolchain>>>();
+      readLatexToolchain.mockReturnValueOnce(probe.promise);
+      requestLatexRebuild(target, { reprobeToolchain: true });
+      notifyLatexBindingChange(target);
+      await settle();
+      expect(readLatexBuild(target).requesting).toBe(true);
+      probe.resolve(missingToolchain());
+      await settle();
+      expect(requestLatexBuild).toHaveBeenCalledTimes(1);
+      expect(readLatexBuild(target).requesting).toBe(false);
+    } finally {
+      stop();
+    }
   });
 
   it("re-probes before a hand-asked rebuild when this environment found no engine", async () => {

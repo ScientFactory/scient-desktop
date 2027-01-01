@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- reason not recorded before the move to Oxlint
 /**
  * Earlier versions of the files Scient overwrites, kept outside the project. This is what
  * makes a save safe to simply happen: nothing it replaces is gone. Keeping a copy never

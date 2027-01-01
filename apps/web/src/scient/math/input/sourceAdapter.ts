@@ -49,16 +49,14 @@ export function sourceMathController<Annotation>(
       if (!editor.getFile() || editor.isComposing || !selections || selections.length !== 1)
         return null;
       const source = editor.getText();
-      const selection = selections[0]!;
-      return {
-        source,
-        format,
-        editable: editable(),
-        selection: {
-          from: sourceOffset(source, selection.start),
-          to: sourceOffset(source, selection.end),
-        },
-      };
+      const { start, end } = selections[0]!;
+      const from = sourceOffset(source, start);
+      // A caret needs one scan of the source, not two.
+      const to =
+        end.line === start.line && end.character === start.character
+          ? from
+          : sourceOffset(source, end);
+      return { source, format, editable: editable(), selection: { from, to } };
     },
     apply(expected, edit) {
       if (!editable() || editor.isComposing || editor.getText() !== expected.source) return false;

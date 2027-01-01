@@ -2,15 +2,16 @@ import type { NarrationPreference } from "../voice/PodcastNarrationSettings";
 import { useAtomValue } from "@effect/atom-react";
 import {
   DEFAULT_PHONON_PODCAST_VOICES,
-  MAX_PODCAST_TRANSCRIPT_CHARACTERS,
   DESKTOP_PODCAST_NARRATOR_NAMES,
-  WS_METHODS,
-  type EnvironmentId,
-  type PodcastJobState,
   type PodcastLanguage,
-  type ProjectId,
+} from "@t3tools/contracts/scient/chatGptDictation";
+import {
+  MAX_PODCAST_TRANSCRIPT_CHARACTERS,
+  type PodcastJobState,
   type ProjectPodcastJobInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/project";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
   createEnvironmentRpcCommand,
   runAtomCommand,
@@ -18,7 +19,7 @@ import {
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
 import { compareSemverVersions } from "@t3tools/shared/semver";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useGT } from "gt-react";
 import { useEffect, useEffectEvent } from "react";
 import { useStore } from "zustand";
@@ -28,7 +29,7 @@ import {
   subscribeProjectFilesRefresh,
 } from "~/components/files/projectFilesQueryState";
 import { useClientSettings, useClientSettingsHydrationStatus } from "~/hooks/useSettings";
-import { languageLabel } from "~/lib/languageLabel";
+import { speechLanguageLabel } from "@t3tools/client-runtime/speech-model-search";
 import { appAtomRegistry, subscribeAtomChanges } from "~/rpc/atomRegistry";
 import { useProject } from "~/state/entities";
 import { useEnvironmentProviders } from "~/state/environments";
@@ -286,7 +287,7 @@ export function usePodcastAudio({
       case "cloud-unselected":
         return gt`Choose a cloud narrator connected to this environment.`;
       case "language":
-        return gt`${{ narrator: narratorName }} can’t narrate in ${{ language: languageLabel(language, navigator.language) }}. Choose another narrator or language.`;
+        return gt`${{ narrator: narratorName }} can’t narrate in ${{ language: speechLanguageLabel(language, navigator.language) }}. Choose another narrator or language.`;
       case "project":
         return gt`Select a project to use cloud narration.`;
       case "permission":

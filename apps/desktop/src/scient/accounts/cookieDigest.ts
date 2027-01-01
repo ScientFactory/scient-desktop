@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- A one-way fingerprint of a cookie value.
+// oxlint-disable effecttsgo/node-builtin-import -- A one-way fingerprint of a cookie value.
 import * as NodeCrypto from "node:crypto";
 
 /**

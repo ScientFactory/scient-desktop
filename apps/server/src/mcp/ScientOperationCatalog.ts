@@ -4,12 +4,14 @@ import { ScientPodcastsToolkit } from "./toolkits/podcasts/tools.ts";
 import { ScientAccountsToolkit } from "../scient/accounts/agent/tools.ts";
 // SCIENT-FORK:END
 import { makeOperationRegistry } from "@scientfactory/operations";
-import type { Tool } from "effect/ai";
+import type * as Tool from "effect/ai/Tool";
 
 import { operationDefinitionForTool } from "./ScientOperationTool.ts";
 import { ScientAnnotationsToolkit } from "./toolkits/annotations/tools.ts";
+import { ScientOfficeToolkit } from "./toolkits/office/tools.ts";
 import { ScientBrowserNetworkToolkit } from "./toolkits/browserNetwork/tools.ts";
 import { ScientComputeToolkit } from "./toolkits/compute/tools.ts";
+import { ScientGoogleToolkit } from "./toolkits/google/tools.ts";
 import { ScientDocumentJobsToolkit } from "./toolkits/documents/docxTrackedReplaceTool.ts";
 import {
   ScientDocumentRuntimeToolkit,
@@ -52,6 +54,7 @@ export const scientTools = [
   ...Object.values(ScientReferencesToolkit.tools),
   ...Object.values(ScientSystematicReviewsToolkit.tools),
   ...Object.values(ScientAnnotationsToolkit.tools),
+  ...Object.values(ScientOfficeToolkit.tools),
   ...Object.values(ScientSkillsToolkit.tools),
   ...Object.values(ScientDocumentsToolkit.tools),
   ...Object.values(ScientDocumentRuntimeToolkit.tools),
@@ -62,6 +65,7 @@ export const scientTools = [
   ...Object.values(ScientPodcastsToolkit.tools),
   ...Object.values(ScientThreadsToolkit.tools),
   ...Object.values(ScientBrowserNetworkToolkit.tools),
+  ...Object.values(ScientGoogleToolkit.tools),
 ];
 export type ScientToolName = (typeof scientTools)[number]["name"];
 

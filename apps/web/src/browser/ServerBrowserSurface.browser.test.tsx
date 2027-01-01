@@ -1,6 +1,6 @@
 import "~/index.css";
 
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
   PreviewStreamControl,
   PreviewStreamEvents,
@@ -94,6 +94,24 @@ async function renderSurface(
 const keys = () => mocks.sent.filter((input) => input.type === "key");
 
 // SCIENT-FORK:START — Uses this suite's private canvas and stream fixtures.
+it("Take over uses the automatically released control request and Hand back remains optional", async () => {
+  setup();
+  const { screen, canvas } = await renderSurface("agent");
+  await using _screen = screen;
+  const surface = canvas.closest("[data-server-browser-surface]")!;
+  const button = () => surface.querySelector("button")!;
+  expect(button().textContent).toBe("Take over");
+  await userEvent.click(button());
+  expect(mocks.sent).toEqual([{ type: "takeControl" }]);
+  const handlers = mocks.createClient.mock.calls.at(-1)![1];
+  await act(() =>
+    handlers.onControl?.({ controller: "you", canOperate: true, generation: 2, dialog: null }),
+  );
+  expect(button().textContent).toBe("Hand back");
+  await userEvent.click(button());
+  expect(mocks.sent.at(-1)).toEqual({ type: "releaseControl" });
+});
+
 it("keeps private sign-in input while excluding transfers, copying and browser controls", async () => {
   setup();
   const { screen, canvas, input } = await renderSurface("agent", "synthetic-claim");

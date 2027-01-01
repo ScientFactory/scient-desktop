@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Bounded capture reads the real manuscript folder.
+// oxlint-disable effecttsgo/node-builtin-import -- Bounded capture reads the real manuscript folder.
 /** What a manual sync sees in the manuscript folder (plan 4.9, contract 8): base files plus new
  * files sent by default; a per-capture rule skips build leftovers, hidden and oversize files and
  * Scient's top-level project files; no `.gitignore`. Repos, links, reserved/app files, OS droppings
@@ -9,9 +9,13 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as Schema from "effect/Schema";
 
-import type { ScientOverleafFilesystemRefusalReason } from "@t3tools/contracts";
+import type { ScientOverleafFilesystemRefusalReason } from "@t3tools/contracts/scientOverleaf";
 
-import { SCIENT_AGENTS_FILE, SCIENT_PROJECT_FILE } from "@scientfactory/project-init";
+import {
+  SCIENT_AGENTS_FILE,
+  SCIENT_MEMORY_FILES,
+  SCIENT_PROJECT_FILE,
+} from "@scientfactory/project-init";
 
 import { bytesRevision, isPlainTemporaryName } from "../workspace/RetainedFileMutation.ts";
 import { assertOverleafHostPath, OverleafFilesystemError } from "./overleafHostPaths.ts";
@@ -100,12 +104,12 @@ const BUILD_OUTPUT = [
   ".bbl",
 ];
 /**
- * Files Scient writes at a project's top for itself; never part of a paper there.
+ * Files Scient and its agents write at a project's top for itself; never part of a paper there.
  * Compared by collision key: on a disk that ignores letter case, `agents.md` is
  * the file Scient reads and writes as `AGENTS.md`.
  */
 const SCIENT_PROJECT_FILES = new Set(
-  [SCIENT_AGENTS_FILE, SCIENT_PROJECT_FILE].map(manuscriptCollisionKey),
+  [SCIENT_AGENTS_FILE, SCIENT_PROJECT_FILE, ...SCIENT_MEMORY_FILES].map(manuscriptCollisionKey),
 );
 
 export type OverleafExclusionReason =

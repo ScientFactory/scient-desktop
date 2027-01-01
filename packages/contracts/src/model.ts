@@ -134,6 +134,7 @@ export type CustomModelSetting = typeof CustomModelSetting.Type;
 
 const CODEX_DRIVER_KIND = ProviderDriverKind.make("codex");
 const CLAUDE_DRIVER_KIND = ProviderDriverKind.make("claudeAgent");
+const COPILOT_DRIVER_KIND = ProviderDriverKind.make("githubCopilot");
 const CURSOR_DRIVER_KIND = ProviderDriverKind.make("cursor");
 const GROK_DRIVER_KIND = ProviderDriverKind.make("grok");
 const FX_DRIVER_KIND = ProviderDriverKind.make("fx");
@@ -147,13 +148,16 @@ const OMP_DRIVER_KIND = ProviderDriverKind.make("omp");
 const SCIENT_DRIVER_KIND = ProviderDriverKind.make("scient");
 const ANTIGRAVITY_DRIVER_KIND = ProviderDriverKind.make("antigravity");
 
-export const DEFAULT_MODEL = "gpt-6.1-sol";
+export const DEFAULT_MODEL = "gpt-6.3-astra";
 
 /** First model present in model/list wins; otherwise use Codex's isDefault. */
 export const PREFERRED_DEFAULT_CODEX_MODELS: ReadonlyArray<string> = [
   DEFAULT_MODEL,
+  // SCIENT-FORK:START — never fall to the smallest tier.
+  "gpt-6.2-sol",
+  "gpt-6.1-sol",
   "gpt-6-astra",
-  "gpt-6-luna",
+  // SCIENT-FORK:END
 ];
 export const PREFERRED_DEFAULT_ANTIGRAVITY_MODELS: ReadonlyArray<string> = [
   "gemini-3.7-flash",
@@ -184,11 +188,12 @@ export const MUSE_DEFAULT_MODEL = "default";
 
 export const DEFAULT_MODEL_BY_PROVIDER: Partial<Record<ProviderDriverKind, string>> = {
   [CODEX_DRIVER_KIND]: DEFAULT_MODEL,
-  [CLAUDE_DRIVER_KIND]: "claude-opus-5-5",
+  [CLAUDE_DRIVER_KIND]: "claude-opus-5-6",
   [CURSOR_DRIVER_KIND]: "auto",
   // Scient keeps its own OpenCode default: upstream moved to an older slug.
-  [OPENCODE_DRIVER_KIND]: "openai/gpt-6.1-sol",
+  [OPENCODE_DRIVER_KIND]: "openai/gpt-6.3-astra",
   [ANTIGRAVITY_DRIVER_KIND]: ANTIGRAVITY_DEFAULT_MODEL,
+  [COPILOT_DRIVER_KIND]: "auto",
   [FX_DRIVER_KIND]: "default",
   // Keeps the Kiro session's current model; real models come from its `model` config option.
   [KIRO_DRIVER_KIND]: "default",
@@ -252,12 +257,13 @@ export const MODEL_SLUG_ALIASES_BY_PROVIDER: Partial<
 };
 
 /** Canonical first-party provider order across Settings, onboarding, and pickers. */
-export const PROVIDER_DISPLAY_ORDER: ReadonlyArray<ProviderDriverKind> = [
+const PROVIDER_DISPLAY_ORDER: ReadonlyArray<ProviderDriverKind> = [
   SCIENT_DRIVER_KIND,
   CODEX_DRIVER_KIND,
   CLAUDE_DRIVER_KIND,
   ANTIGRAVITY_DRIVER_KIND,
   OPENCODE_DRIVER_KIND,
+  COPILOT_DRIVER_KIND,
   DROID_DRIVER_KIND,
   PI_DRIVER_KIND,
   OMP_DRIVER_KIND,
@@ -286,6 +292,7 @@ export const PROVIDER_DISPLAY_NAMES: Partial<Record<ProviderDriverKind, string>>
   [CODEX_DRIVER_KIND]: "Codex",
   [CLAUDE_DRIVER_KIND]: "Claude",
   [CURSOR_DRIVER_KIND]: "Grok Build",
+  [COPILOT_DRIVER_KIND]: "GitHub Copilot",
   [GROK_DRIVER_KIND]: "Grok Build (legacy ACP)",
   [FX_DRIVER_KIND]: "fx",
   [KIRO_DRIVER_KIND]: "Kiro",

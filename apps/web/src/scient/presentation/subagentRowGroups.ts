@@ -1,5 +1,5 @@
 import type { AgentPanelModel } from "@t3tools/client-runtime/state/subagentRuntime";
-import type { OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts";
+import type { OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts/orchestrationV2";
 
 const EMPTY_SUBAGENT_WORKFLOW_IDS: ReadonlyMap<string, string> = new Map();
 const subagentWorkflowIdsCache = new WeakMap<

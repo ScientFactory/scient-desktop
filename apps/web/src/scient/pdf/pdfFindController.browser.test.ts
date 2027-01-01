@@ -44,6 +44,15 @@ describe("PDF search across lines", () => {
   });
 
   it.each([
+    ["café cooperate", "\u00ad", []],
+    ["co\u00adoperate", "cooperate", ["co\u00adoperate"]],
+    ["cooperate", "co\u00adoperate", ["cooperate"]],
+    ["cafe\u0301-\nteria", "caféteria", ["cafe\u0301-teria"]],
+    ["Wi-\nFi", "wi-fi", ["Wi-Fi"]],
+    ["Wi-Fi only", "wi\u2011fi", ["Wi-Fi"]],
+    ["Wi\u2011Fi only", "wi-fi", ["Wi\u2011Fi"]],
+    ["foo-\n-\nbar", "foo--bar", ["foo--bar"]],
+    ["foo-\n-\nbar", "- bar", []],
     ["p-\nvalue p-value pvalue", "p-value", ["p-value", "p-value"]],
     ["p-\nvalue p-value pvalue", "pvalue", ["p-value", "pvalue"]],
     ["p\u00ad\nvalue", "p-value", ["p\u00advalue"]],

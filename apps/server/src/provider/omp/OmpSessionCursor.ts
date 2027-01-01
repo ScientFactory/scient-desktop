@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Resume containment is a pure lexical path check, shared with tests, and must not depend on the Effect Path service.
+// oxlint-disable effecttsgo/node-builtin-import -- Resume containment is a pure lexical path check, shared with tests, and must not depend on the Effect Path service.
 import * as NodeCrypto from "node:crypto";
 import * as NodePath from "node:path";
 
@@ -113,7 +113,7 @@ export const ompSessionDirectoryKey = (instanceId: string, threadId: string): st
   NodeCrypto.createHash("sha256").update(`${instanceId}\0${threadId}`).digest("hex").slice(0, 32);
 
 /**
- * Resume across patch versions of the same major. With `resumesEarlier`, also resume a session an
+ * Resume within a major and across the qualified 18 → 19 upgrade. With `resumesEarlier`, allow an
  * earlier release of any major wrote; a later one's is still refused.
  */
 export const ompMajorCompatible = (
@@ -124,7 +124,7 @@ export const ompMajorCompatible = (
   const storedMajor = Number.parseInt(stored.split(".")[0] ?? "", 10);
   const runningMajor = Number.parseInt(running.split(".")[0] ?? "", 10);
   if (!Number.isInteger(storedMajor) || storedMajor <= 0) return false;
-  if (storedMajor === runningMajor) return true;
+  if (storedMajor === runningMajor || (storedMajor === 18 && runningMajor === 19)) return true;
   return resumesEarlier && Number.isInteger(runningMajor) && runningMajor > storedMajor;
 };
 

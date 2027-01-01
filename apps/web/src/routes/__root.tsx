@@ -1,6 +1,8 @@
 import { ScientAnswerBadgeCoordinator } from "../scient/answerAttention/ScientAnswerBadgeCoordinator";
 import { ComputeQuitGuardReport } from "../scient/compute/ComputeQuitGuardReport";
-import { type ServerLifecycleWelcomePayload } from "@t3tools/contracts";
+import { useBroadcastMode } from "~/hooks/useBroadcastMode";
+import { reportClientError } from "~/lib/clientErrorReporting";
+import type { ServerLifecycleWelcomePayload } from "@t3tools/contracts/server";
 import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
 import {
   Outlet,
@@ -19,7 +21,7 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { APP_DISPLAY_NAME, APP_VERSION } from "../branding";
 import { AppSidebarLayout } from "../components/AppSidebarLayout";
-import { CommandPalette } from "../components/CommandPalette";
+import { CommandPalette } from "../components/CommandPaletteHost";
 import { CustomSnoozeDialogHost, UseInAnotherAppDialogHost } from "../components/LazyRootDialogs";
 import { AddProjectToMachineDialogHost } from "../components/AddProjectToMachineDialog";
 import { ThreadHandoffDialogHost } from "../components/chat/ThreadHandoffDialog";
@@ -27,6 +29,7 @@ import { ThreadGroupDialogHost } from "../components/ThreadGroupDialog";
 import { ThreadPopoutHost } from "../components/ThreadPopoutHost";
 // SCIENT-FORK: conversation export dialog.
 import { ConversationExportDialogHost } from "../scient/conversationExport/ConversationExportDialog";
+import { WhatsAppConnectDialogHost } from "../scient/extensions/WhatsAppConnections";
 import { ConversationImportDialogHost } from "../scient/conversationImport/ConversationImportDialog";
 // SCIENT-FORK:START — the What's new state and dialog, shared by the sidebar card and About.
 import {
@@ -58,7 +61,7 @@ import { WorktreeLayoutApprovalDialogHost } from "../components/WorktreeLayoutAp
 import { DevReplayHost } from "../components/DevReplayHost";
 import { ChatGptWelcomeCoordinator } from "../components/settings/ChatGptWelcomeCoordinator";
 import { FirstRunGate } from "../components/onboarding/FirstRunGate";
-import { ConnectOnboardingDialog } from "../components/cloud/ConnectOnboardingDialog";
+import { ConnectOnboardingDialogHost } from "../components/cloud/ConnectOnboardingDialogHost";
 // SCIENT-FORK:START — on the desktop, signing in sets up Scient Connect.
 import { ScientConnectBridge } from "../scient/connect/ScientConnectBridge";
 // SCIENT-FORK:END
@@ -75,6 +78,7 @@ import { SettingsAnalyticsObserver } from "../scient/analytics/SettingsAnalytics
 import { ReopenClosedViewShortcut } from "../components/ReopenClosedViewShortcut";
 import { isShellLessPage } from "../components/sidebar/mainAppLocation";
 import { ProjectCloneToastCoordinator } from "../components/ProjectCloneToastCoordinator";
+import { DesktopHostRequestNotice } from "../components/cloud/HostRequests";
 import { ConnectDeviceApprovalCoordinator } from "../components/ConnectDeviceApprovalCoordinator";
 import { ThemeEditorHost } from "../components/settings/ThemeEditorHost";
 import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
@@ -185,6 +189,7 @@ export const Route = createRootRoute({
   // SCIENT-FORK:END
   component: RootRouteView,
   errorComponent: RootRouteErrorView,
+  onCatch: (error) => reportClientError("router.error", error),
   notFoundComponent: RootRouteNotFoundView,
   head: () => ({
     meta: [{ name: "title", content: APP_DISPLAY_NAME }],
@@ -213,6 +218,7 @@ function RootRouteNotFoundView() {
 }
 
 function RootRouteView() {
+  useBroadcastMode(window);
   // SCIENT-FORK: the toasts sit around the whole page in the shell (AppToastProviders).
   return (
     // One tooltip for every trigger in the app: mounting a tooltip per trigger made opening a
@@ -267,7 +273,7 @@ function RootRouteBranch() {
       {isElectron ? <RunningThreadKeepAlive /> : null}
       <RelayClientInstallDialog />
       {/* SCIENT-FORK:START — on the desktop, signing in sets up Scient Connect; no wizard. */}
-      {isElectron ? <ScientConnectBridge /> : <ConnectOnboardingDialog />}
+      {isElectron ? <ScientConnectBridge /> : <ConnectOnboardingDialogHost />}
       {/* SCIENT-FORK:END */}
       <SshPasswordPromptDialog />
       <SnapShotCoordinator />
@@ -281,6 +287,7 @@ function RootRouteBranch() {
       <ThreadGroupDialogHost />
       {/* SCIENT-FORK: conversation export dialog; imports wait while /welcome is open. */}
       <ConversationExportDialogHost />
+      <WhatsAppConnectDialogHost />
       <ConversationImportDialogHost suspended={isWelcome} />
       {/* SCIENT-FORK:START — What's new dialog; the sidebar card and About both open it. */}
       <ScientReleaseNotesDialogHost />
@@ -300,6 +307,7 @@ function RootRouteBranch() {
       <ThreadWorkspaceDialogHost />
       <ProjectCloneToastCoordinator />
       <ConnectDeviceApprovalCoordinator />
+      {isElectron ? <DesktopHostRequestNotice /> : null}
       <AddProjectToMachineDialogHost />
       <UseInAnotherAppDialogHost />
       {import.meta.env.DEV && primaryEnvironmentAuthenticated ? <DevReplayHost /> : null}
@@ -372,6 +380,7 @@ function isTransientSessionError(error: unknown) {
 }
 
 function RootRouteErrorView({ error }: ErrorComponentProps) {
+  useBroadcastMode(window);
   const router = useRouter();
   const gt = useGT();
   const message = errorMessage(error, useMessages()) ?? gt`An unexpected router error occurred.`;

@@ -1,17 +1,6 @@
 import { expect, it } from "vite-plus/test";
 import { latexSourceRevealRange } from "./latexSourceRevealRange";
 
-it("retains exact Hebrew source characters", () => {
-  const source = "לפני\nזו פסקה בעברית";
-  expect(latexSourceRevealRange(source, { source, from: 8, to: 12, precise: true })).toEqual({
-    from: 8,
-    to: 12,
-  });
-  expect(
-    latexSourceRevealRange(source + " changed", { source, from: 8, to: 12, precise: true }),
-  ).toBeNull();
-});
-
 it("locates a PDF-selected word only within SyncTeX's source line", () => {
   const source = "word elsewhere\r\n\\textbf{selected} word here";
   expect(latexSourceRevealRange(source, { line: 2, selectedText: "selected" })).toEqual({

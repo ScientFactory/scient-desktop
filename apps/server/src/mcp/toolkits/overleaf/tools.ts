@@ -12,10 +12,11 @@ import {
   ScientOverleafSyncResult,
   ScientOverleafUndoableSends,
   ScientOverleafUndoResult,
-  SecretRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientOverleaf";
+import { SecretRef } from "@t3tools/contracts/baseSchemas";
 import * as Schema from "effect/Schema";
-import { Tool, Toolkit } from "effect/ai";
+import * as Tool from "effect/ai/Tool";
+import * as Toolkit from "effect/ai/Toolkit";
 
 import { ScientOperation, type OperationDefinition } from "../../ScientOperationTool.ts";
 import * as AgentInvocationContext from "../../../scient/operations/AgentInvocationContext.ts";

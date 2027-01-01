@@ -6,7 +6,7 @@ import type { PreparedConnection } from "@t3tools/client-runtime/connection";
 import type {
   ScientProjectInitializationResult,
   ScientProjectInspection,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientProject";
 
 import { runtime } from "./runtime";
 

@@ -1,8 +1,6 @@
-// @effect-diagnostics nodeBuiltinImport:off
-// @effect-diagnostics globalFetch:off
-// @effect-diagnostics globalFetchInEffect:off
-// @effect-diagnostics globalTimers:off
-// @effect-diagnostics preferSchemaOverJson:off
+// oxlint-disable effecttsgo/node-builtin-import -- reason not recorded before the move to Oxlint
+// oxlint-disable effecttsgo/global-fetch -- reason not recorded before the move to Oxlint
+// oxlint-disable effecttsgo/global-timers -- reason not recorded before the move to Oxlint
 import * as NodeFS from "node:fs";
 
 import type { OmpRpcProcessOptions } from "./OmpRpcProcess.ts";

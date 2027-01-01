@@ -1,4 +1,3 @@
-// @effect-diagnostics globalTimers:off globalDate:off - Electron callbacks and an isolated preload, outside any Effect runtime.
 import type { WebContents } from "electron";
 
 export const PINCH_ZOOM_CHANNEL = "preview:pinch-zoom";

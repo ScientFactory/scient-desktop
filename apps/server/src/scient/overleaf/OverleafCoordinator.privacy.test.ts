@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Real folders, macOS access lists and native publication.
+// oxlint-disable effecttsgo/node-builtin-import -- Real folders, macOS access lists and native publication.
 /**
  * The applier writes manuscript bytes into private folders only: one that an
  * access list opens to everyone is refused before anything is written there,

@@ -26,8 +26,8 @@ Droid supports two existing-account modes:
   browser flow itself. Factory owns the browser, callback, and credential store; Scient receives no
   password or token and does not invent or parse a sign-in URL.
 - **`FACTORY_API_KEY`** (advanced): when this environment variable is set, either in the environment
-  Scient starts with or under **Environment** in Droid's settings, Droid uses it directly. The key
-  is passed to the CLI only, and Scient's Droid screens never display it; under **Environment**,
+  Scient starts with or under **Environment variables** in Droid's settings, Droid uses it directly. The key
+  is passed to the CLI only, and Scient's Droid screens never display it; under **Environment variables**,
   mark the variable as sensitive so its value is stored separately and hidden. Interactive account
   actions are hidden because they cannot manage an environment-owned key.
 
@@ -93,7 +93,7 @@ running; an unknown host, an untrusted TLS certificate, a connection that is not
 personal Factory settings or import their credentials.
 
 Scient makes the requests to your endpoint in Droid's place, with the proxy settings (`HTTP_PROXY`,
-`HTTPS_PROXY`, `NO_PROXY`) and the certificate authorities of the Droid instance's **Environment**:
+`HTTPS_PROXY`, `NO_PROXY`) and the certificate authorities of the Droid instance's **Environment variables**:
 a company gateway signed by a private CA works once `NODE_EXTRA_CA_CERTS` (or `SSL_CERT_FILE`) names
 the CA file there, as it does for Droid itself; if that file cannot be read, the certificate error
 says so. Scient never switches certificate verification off for these requests, so

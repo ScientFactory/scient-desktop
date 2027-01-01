@@ -1,4 +1,5 @@
-import { usableRegistryContactEmail, type ServerSettings } from "@t3tools/contracts";
+import { usableRegistryContactEmail } from "@t3tools/contracts/scient/sourcesSettings";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";

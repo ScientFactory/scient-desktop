@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Tests exercise the app-private policy filesystem.
+// oxlint-disable effecttsgo/node-builtin-import -- Tests exercise the app-private policy filesystem.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

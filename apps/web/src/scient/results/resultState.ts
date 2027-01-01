@@ -1,5 +1,8 @@
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import type { ComputeResultCause, ComputeResultParameter } from "@t3tools/contracts";
+import type {
+  ComputeResultCause,
+  ComputeResultParameter,
+} from "@t3tools/contracts/scientComputeResults";
 import type { ResultReferenceState } from "@t3tools/shared/computeResults";
 import { msg, type Msg } from "gt-react";
 

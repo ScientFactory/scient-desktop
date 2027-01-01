@@ -4,7 +4,7 @@ import {
   type ScientSourceFilter,
   type ScientSourcesOrganization,
 } from "@scientfactory/scient-sources";
-import type { ScientSourcesOverviewResult } from "@t3tools/contracts";
+import type { ScientSourcesOverviewResult } from "@t3tools/contracts/scientSources";
 
 type SourceSummary = ScientSourcesOverviewResult["records"][number];
 

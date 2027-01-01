@@ -1,12 +1,11 @@
 import { msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   PaperItem,
   PaperQueueSummary,
   PaperRequest,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
 import { useNavigate } from "@tanstack/react-router";
 import { XIcon } from "lucide-react";
 import { useState, useEffect } from "react";
@@ -27,29 +26,7 @@ import { useSignIn } from "./useSignIn";
 import { showPublisher } from "./BackgroundBrowser";
 import { useAccountBrowser } from "./useAccountBrowser";
 import { useAccountCommand, useAccounts } from "./useAccounts";
-import type { MessageResolver } from "~/i18n/messages";
-
-function requestLine(request: PaperRequest, resolve: MessageResolver) {
-  const site = request.site?.replace(/^www\./iu, "");
-  switch (request.kind) {
-    case "university":
-      return resolve(msg("University access needed"));
-    case "sign-in":
-      return site ? resolve(msg`Sign in to ${{ site }}`) : resolve(msg("Sign-in needed"));
-    case "check":
-      return site
-        ? resolve(msg`${{ site }} requires verification`)
-        : resolve(msg("Publisher verification needed"));
-    case "terms":
-      return site
-        ? resolve(msg`Review terms from ${{ site }}`)
-        : resolve(msg("Review publisher terms"));
-    case "access":
-      return site
-        ? resolve(msg`An agent needs access to ${{ site }}`)
-        : resolve(msg("An agent needs browser access"));
-  }
-}
+import { paperRequestLine } from "@t3tools/shared/scientSignInPage";
 
 const paperName = (item: PaperItem) =>
   item.title?.trim() || item.doi || (item.url && URL.parse(item.url)?.hostname);
@@ -63,7 +40,7 @@ const ACTION_LABELS: Readonly<Record<PaperRequest["kind"], string | Msg>> = {
 };
 
 /** One line per thing only the user can do; acting on it releases every paper waiting on it. */
-function Requests({
+export function PaperActions({
   environmentId,
   queue,
   papers,
@@ -181,7 +158,7 @@ function Requests({
             className="flex flex-wrap items-center gap-2"
           >
             <div className="min-w-0 flex-1 basis-36">
-              <div className="text-sm font-medium">{requestLine(request, messages)}</div>
+              <div className="text-sm font-medium">{paperRequestLine(request, messages)}</div>
               {matching && count > 1 ? (
                 <details className="text-xs text-muted-foreground">
                   <summary className="cursor-pointer">{amount}</summary>
@@ -361,7 +338,7 @@ export function PaperQueueBand({
           ) : null}
         </div>
       ) : null}
-      <Requests
+      <PaperActions
         papers={papers}
         environmentId={environmentId}
         queue={queue}
@@ -403,7 +380,7 @@ export function ThreadPaperRequests({
 }) {
   return (
     <div className="mb-2 grid gap-1.5 rounded-lg border bg-card p-3">
-      <Requests
+      <PaperActions
         environmentId={environmentId}
         queue={queue}
         canWrite={canWrite}

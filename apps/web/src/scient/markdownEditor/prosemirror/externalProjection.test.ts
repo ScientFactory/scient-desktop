@@ -15,9 +15,10 @@ describe("incremental rich external updates", () => {
       previousSource: local,
       editVersion: session.session.editVersion + 1,
     };
-    const commit = session.prepareExternalUpdate(update);
-    expect(commit).not.toBeNull();
-    commit!();
+    const prepared = session.prepareSourceUpdate(update);
+    expect(prepared.kind).toBe("ready");
+    if (prepared.kind !== "ready") throw new Error(`The update is ${prepared.kind}.`);
+    expect(prepared.apply()).toBe(true);
     return update;
   };
   it("keeps the local selection and undo/redo while an agent appends", () => {

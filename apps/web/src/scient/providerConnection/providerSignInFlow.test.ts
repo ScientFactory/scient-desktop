@@ -1,10 +1,7 @@
-import {
-  EnvironmentId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ProviderConnectionOperation,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ProviderConnectionOperation } from "@t3tools/contracts/providerLifecycle";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 const toast = vi.hoisted(() => ({ add: vi.fn() }));
@@ -461,7 +458,7 @@ describe("provider sign-in page opening", () => {
     const id = await startWithLostReply();
     const copied = storage.clone();
     vi.resetModules();
-    vi.stubGlobal("window", { sessionStorage: copied });
+    vi.stubGlobal("window", Object.assign(new EventTarget(), { sessionStorage: copied }));
     const second = await import("./providerSignInFlow");
     expect(second.observeProviderSignInSnapshots).not.toBe(observeProviderSignInSnapshots);
     second.resetProviderSignInForTests({
@@ -536,11 +533,23 @@ describe("provider sign-in page opening", () => {
     expect(storage.getItem(STORAGE_KEY)).toBeNull();
   });
 
-  it("keeps the id after an unknown claim outcome and asks again on the next snapshot", async () => {
+  it("recovers a lost reply once without another snapshot and uses the same opening id", async () => {
     const id = await startWithLostReply();
     server.failNext(1);
     observe(operation({ signInRequestId: id }));
     await settle();
+    expect(server.claim).toHaveBeenCalledTimes(2);
+    const [first, second] = server.claim.mock.calls;
+    expect(first![1].openingId).toBeTruthy();
+    expect(first![1].openingId).toBe(second![1].openingId);
+    expect(open).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the id after an unknown claim outcome and asks again on the next snapshot", async () => {
+    const id = await startWithLostReply();
+    server.failNext(1);
+    observe(operation({ signInRequestId: id }));
+    await vi.advanceTimersByTimeAsync(100);
     expect(open).not.toHaveBeenCalled();
     expect(storage.getItem(STORAGE_KEY)).toContain(id);
 

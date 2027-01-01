@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Independently hashes the exact bytes Git must preserve.
+// oxlint-disable effecttsgo/node-builtin-import -- Independently hashes the exact bytes Git must preserve.
 import * as NodeChildProcess from "node:child_process";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeCrypto from "node:crypto";

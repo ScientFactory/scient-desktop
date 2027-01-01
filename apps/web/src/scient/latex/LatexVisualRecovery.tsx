@@ -41,7 +41,10 @@ export function LatexVisualRecoveryBar({
   onRetry,
 }: Props) {
   const gt = useGT();
-  const [open, setOpen] = useState(false);
+  const [comparison, setComparison] = useState<string | null>(null);
+  const open = comparison !== null;
+  const changed = open && comparison !== currentSource;
+  const [copyFailed, setCopyFailed] = useState(false);
   const [notApplied, setNotApplied] = useState(false);
   const differences =
     open && recovery.source !== null ? compareRecoveredSource(currentSource, recovery.source) : [];
@@ -70,7 +73,11 @@ export function LatexVisualRecoveryBar({
           ? gt`Found from an earlier session. Compare to use or discard them.`
           : gt`Found from an earlier session. Editing resumes once you use or discard them.`;
   const shown = notApplied ? gt`${{ status: message }} · not applied, compare again` : message;
-  const toggle = () => setOpen((value) => !value);
+  const toggle = () => {
+    setComparison(open ? null : currentSource);
+    setNotApplied(false);
+    setCopyFailed(false);
+  };
   return (
     <div className="scient-latex-visual-recovery" role="status">
       <ScientTooltip content={detail}>
@@ -91,7 +98,7 @@ export function LatexVisualRecoveryBar({
           <T>Retry</T>
         </button>
       ) : null}
-      <button type="button" data-wide="" onClick={onDiscard}>
+      <button type="button" data-wide="" disabled={changed} onClick={onDiscard}>
         <T>Discard</T>
       </button>
       {/* In a narrow footer the line is one action, and Discard moves into the comparison. */}
@@ -141,6 +148,16 @@ export function LatexVisualRecoveryBar({
               ))}
             </ol>
           )}
+          {changed && (
+            <p role="alert">
+              <T>The source changed. Close and reopen this comparison before choosing a version.</T>
+            </p>
+          )}
+          {copyFailed && (
+            <p role="alert">
+              <T>Copy failed. Select the recovered text and copy it manually.</T>
+            </p>
+          )}
           <div className="scient-latex-visual-recovery-actions">
             {differences.length > 0 ? (
               <span className="scient-latex-visual-recovery-legend" aria-hidden="true">
@@ -155,7 +172,12 @@ export function LatexVisualRecoveryBar({
             <button
               type="button"
               onClick={() => {
-                void navigator.clipboard?.writeText(recovery.text).catch(() => {});
+                if (!navigator.clipboard) setCopyFailed(true);
+                else
+                  void navigator.clipboard.writeText(recovery.text).then(
+                    () => setCopyFailed(false),
+                    () => setCopyFailed(true),
+                  );
               }}
             >
               <T>Copy</T>
@@ -165,15 +187,15 @@ export function LatexVisualRecoveryBar({
                 <T>Retry</T>
               </button>
             ) : null}
-            <button type="button" data-compact="" onClick={onDiscard}>
+            <button type="button" data-compact="" disabled={changed} onClick={onDiscard}>
               <T>Discard</T>
             </button>
             {applicable && differences.length > 0 ? (
               <button
                 type="button"
                 data-primary=""
-                disabled={disabled}
-                onClick={() => setNotApplied(!onApply(currentSource))}
+                disabled={disabled || changed}
+                onClick={() => setNotApplied(!onApply(comparison))}
               >
                 <T>Use recovered</T>
               </button>

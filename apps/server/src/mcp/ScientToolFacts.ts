@@ -1,5 +1,6 @@
 import * as Context from "effect/Context";
-import { McpSchema, Tool } from "effect/ai";
+import * as McpSchema from "effect/ai/McpSchema";
+import * as Tool from "effect/ai/Tool";
 
 import { ScientOperation } from "./ScientOperationTool.ts";
 
@@ -108,6 +109,8 @@ export const SCIENT_TOOL_FACT_DECLARATIONS: Readonly<Record<string, ToolFactsDec
     load: "core",
     openWorld: false,
   },
+  // Can let other people ask in a chat, with a thread's permissions.
+  whatsapp_connection: { effect: "external-write", approval: "ask", openWorld: true },
   scient_pending_request: {
     effect: "external-write",
     approval: "ask",
@@ -247,6 +250,7 @@ export const SCIENT_TOOL_FACT_DECLARATIONS: Readonly<Record<string, ToolFactsDec
     openWorld: true,
     destructive: false,
   },
+  scient_personal_details: { effect: "read", openWorld: false },
   scient_accounts_list: { effect: "read", openWorld: false },
   // Reads that keep Scient's own bookkeeping (reviewed 2026-12-05; see ToolEffect "read").
   // Resumes papers already queued when a restart interrupted the queue, so publishers are reached.
@@ -255,6 +259,9 @@ export const SCIENT_TOOL_FACT_DECLARATIONS: Readonly<Record<string, ToolFactsDec
   scient_account_check: { effect: "read", openWorld: true },
   // Saves a response body too large to return inline as a scratch file under the thread.
   preview_network: { effect: "read", openWorld: false },
+  // Export a Google file through the person's tab; a large result is a scratch file under the thread.
+  google_sheet_read: { effect: "read", openWorld: true },
+  google_doc_read: { effect: "read", openWorld: true },
   // Re-links a connection record to a restored folder; the project and Overleaf are untouched.
   scient_overleaf_status: { effect: "read", openWorld: false },
   // The project Library backend caches extracted PDF text on first read.

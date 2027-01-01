@@ -1,5 +1,7 @@
 import { expect, it } from "@effect/vitest";
-import { EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { claudeConnectors } from "../../scient/extensions/ClaudeConnectorRegistration.ts";
 import { claudeMcpQueryOverrides } from "./ClaudeAdapter.ts";
 import { codexThreadRuntimeParams } from "./CodexAdapter.ts";
 const alias = "pkey-synthetic";
@@ -31,11 +33,14 @@ const session = {
   ],
 };
 it("registers the Claude proxy under the original scoped plugin server name", () => {
-  const result = claudeMcpQueryOverrides({
-    mcpSession: { ...session, pluginKeyServerNames: { [alias]: "plugin:sample:api" } },
-    readOnlySandbox: false,
-  });
+  const mcpSession = { ...session, pluginKeyServerNames: { [alias]: "plugin:sample:api" } };
+  const result = claudeMcpQueryOverrides({ mcpSession, readOnlySandbox: false });
   expect(Object.keys(result.mcpServers ?? {})).toEqual(["scient", "plugin:sample:api"]);
+  // The delivery receipt follows it under that name, and it never gives way.
+  expect(claudeConnectors(mcpSession, [])).toMatchObject({
+    yielding: [],
+    pluginServers: { [alias]: "plugin:sample:api" },
+  });
   expect(result.mcpServers?.["plugin:sample:api"]).toMatchObject({
     type: "http",
     url: session.connectors[0]!.url,
@@ -45,6 +50,7 @@ it("keeps Codex's original server key while disabling its native plugin transpor
   const result = codexThreadRuntimeParams({
     backgroundCompaction: false,
     lateBackgroundCompaction: false,
+    mcpToolRefresh: false,
     threadId: null,
     mcpSession: { ...session, pluginKeyServerNames: { [alias]: "api.v1" } },
   });
@@ -74,6 +80,7 @@ it("delivers only launcher paths for Claude and Codex stdio replacements", () =>
   const codex = codexThreadRuntimeParams({
     backgroundCompaction: false,
     lateBackgroundCompaction: false,
+    mcpToolRefresh: false,
     threadId: null,
     mcpSession: { ...mcpSession, pluginKeyStdioServers: [{ ...launcher, serverName: "api.v1" }] },
   });
@@ -92,6 +99,7 @@ it("has Codex list a connector's tools again when told they changed", () => {
     codexThreadRuntimeParams({
       backgroundCompaction: false,
       lateBackgroundCompaction: false,
+      mcpToolRefresh: false,
       threadId: null,
       mcpSession: session,
     }).config[feature],
@@ -101,6 +109,7 @@ it("has Codex list a connector's tools again when told they changed", () => {
     codexThreadRuntimeParams({
       backgroundCompaction: false,
       lateBackgroundCompaction: false,
+      mcpToolRefresh: false,
       threadId: null,
       mcpSession: withoutConnectors,
     }).config[feature],

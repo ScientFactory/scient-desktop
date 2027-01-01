@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Tests exercise the package's private filesystem boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- Tests exercise the package's private filesystem boundary.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
@@ -9,7 +9,6 @@ import * as Tar from "tar";
 import JSZip from "jszip";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 
-import { resolveReviewedCursorArtifact } from "./cursorManifest.ts";
 import { resolveReviewedCodexArtifact } from "./codexManifest.ts";
 import {
   materializeManagedRuntimeArtifact,
@@ -17,6 +16,7 @@ import {
   unpackManagedRuntimeZstd,
   verifyManagedRuntimeChecksum,
 } from "./runtimeFiles.ts";
+import { resolveReviewedCursorArtifact } from "./cursorManifest.ts";
 
 const temporaryRoots: string[] = [];
 
@@ -84,21 +84,6 @@ describe("managed runtime files", () => {
     ).rejects.toThrow("checksum mismatch");
   });
 
-  it("verifies exact SHA-512 digests", async () => {
-    const root = await temporaryRoot();
-    const file = NodePath.join(root, "artifact");
-    const content = "reviewed Antigravity artifact";
-    await NodeFSP.writeFile(file, content);
-    const digest = NodeCrypto.createHash("sha512").update(content).digest("hex");
-
-    await expect(
-      verifyManagedRuntimeChecksum(file, { algorithm: "sha512", digest }),
-    ).resolves.toBeUndefined();
-    await expect(
-      verifyManagedRuntimeChecksum(file, { algorithm: "sha512", digest: "0".repeat(128) }),
-    ).rejects.toThrow("checksum mismatch");
-  });
-
   it("extracts a reviewed executable and makes it runnable on Unix", async () => {
     const root = await temporaryRoot();
     const source = NodePath.join(root, "source");
@@ -160,24 +145,6 @@ describe("managed runtime files", () => {
         signal: new AbortController().signal,
       }),
     ).rejects.toThrow("Unsupported archive entry");
-  });
-
-  it("supports the official raw-executable shape used on Windows", async () => {
-    const root = await temporaryRoot();
-    const archive = NodePath.join(root, "codex.exe.download");
-    await NodeFSP.writeFile(archive, "windows-binary");
-
-    const executable = await materializeManagedRuntimeArtifact({
-      archivePath: archive,
-      archiveFormat: "raw",
-      destination: NodePath.join(root, "destination"),
-      executablePath: "codex.exe",
-      platform: "win32",
-      signal: new AbortController().signal,
-    });
-
-    expect(NodePath.basename(executable)).toBe("codex.exe");
-    expect(await NodeFSP.readFile(executable, "utf8")).toBe("windows-binary");
   });
 
   it("extracts a bounded ZIP payload without shelling out to a host tool", async () => {

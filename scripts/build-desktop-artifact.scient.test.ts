@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Tests use Node's glob matcher to verify electron-builder exclusions.
+// oxlint-disable effecttsgo/node-builtin-import -- Tests use Node's glob matcher to verify electron-builder exclusions.
 import * as NodeCrypto from "node:crypto";
 import * as NodePath from "node:path";
 
@@ -19,7 +19,8 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { windowsSystemTar } from "./lib/windows-tar.ts";
 
 import {
@@ -35,6 +36,7 @@ import {
   validatePackagedDesktopRuntimeResources,
   resolveServerRuntimeDependencies,
   resolveDesktopUpdateChannel,
+  stageWindowsServerDist,
   stageWslRuntimeArchive,
   validateDesktopBuildPackageVersions,
   validateWindowsPackagedPayload,
@@ -62,7 +64,11 @@ import {
 import { windowsCursorFiles, windowsTranscribeFiles } from "./lib/windows-payload.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
-import { makeWindowsPayloadFixture } from "./build-desktop-artifact.scient.testkit.ts";
+import {
+  cursorFixtureContents,
+  makeWindowsPayloadFixture,
+  writeLicensedPackages,
+} from "./build-desktop-artifact.scient.testkit.ts";
 
 const stagePackageExtensions = {
   "electron-webauthn": { peerDependenciesMeta: { typescript: { optional: true } } },
@@ -116,6 +122,7 @@ const makeSlimWindowsFixture = Effect.fn("test.makeSlimWindowsFixture")(function
   readonly injectWslArchive?: boolean;
   readonly omitResourceMonitor?: boolean;
   readonly omitSlimWslMarker?: boolean;
+  readonly unlistedPackage?: string;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -127,6 +134,10 @@ const makeSlimWindowsFixture = Effect.fn("test.makeSlimWindowsFixture")(function
   yield* fs.makeDirectory(path.dirname(nativePath), { recursive: true });
   yield* fs.writeFileString(serverEntryPath, "console.log('server');\n");
   yield* fs.writeFileString(nativePath, "MZ native-binary");
+  const cursorFiles = windowsCursorFiles("x64", false).map(
+    (name) => `node_modules/@cursor/${name}`,
+  );
+  yield* writeLicensedPackages({ sourceDir, cursorFiles, omit: options?.unlistedPackage });
 
   const generatedAsarPath = path.join(tempDir, WINDOWS_SERVER_ASAR_RESOURCE);
   if (options?.injectLinuxAsarEntry) {
@@ -155,6 +166,10 @@ const makeSlimWindowsFixture = Effect.fn("test.makeSlimWindowsFixture")(function
   yield* fs.makeDirectory(path.join(resourcesDir, "resource-monitor"), { recursive: true });
   yield* fs.makeDirectory(path.join(resourcesDir, "file-exchange"), { recursive: true });
   yield* fs.makeDirectory(path.join(resourcesDir, "synctex-runtime"), { recursive: true });
+  yield* fs.makeDirectory(path.join(resourcesDir, "windows-launcher"), { recursive: true });
+  for (const name of ["scient-win-launcher.exe", "7z.exe", "7z.dll", "LICENSE.7zip"]) {
+    yield* fs.writeFileString(path.join(resourcesDir, "windows-launcher", name), name);
+  }
   const appAsarSourceDir = path.join(tempDir, "app-asar-source");
   yield* fs.makeDirectory(appAsarSourceDir, { recursive: true });
   yield* fs.writeFileString(
@@ -183,12 +198,10 @@ const makeSlimWindowsFixture = Effect.fn("test.makeSlimWindowsFixture")(function
   for (const file of ["synctex.exe", "provenance.json", "LICENSE.synctex", "LICENSE.zlib"]) {
     yield* fs.writeFileString(path.join(resourcesDir, "synctex-runtime", file), file);
   }
-  for (const file of windowsCursorFiles("x64", false).map(
-    (name) => `node_modules/@cursor/${name}`,
-  )) {
+  for (const file of cursorFiles) {
     const target = path.join(resourcesDir, file);
     yield* fs.makeDirectory(path.dirname(target), { recursive: true });
-    yield* fs.writeFileString(target, "component fixture");
+    yield* fs.writeFileString(target, cursorFixtureContents(file));
   }
   for (const file of windowsTranscribeFiles("x64")) {
     const target = path.join(
@@ -307,6 +320,22 @@ describe("Scient WSL runtime archive", () => {
           if (markerFailure._tag === "WindowsPackagedPayloadValidationError") {
             assert.strictEqual(markerFailure.reason, "sidecar-invalid");
           }
+
+          const unlisted = yield* makeSlimWindowsFixture({
+            unlistedPackage: "@cursor/sdk-win32-x64",
+          });
+          const licenseFailure = yield* validateWindowsPackagedPayload({
+            stageDistDir: unlisted.stageDistDir,
+            appExecutableName: unlisted.appExecutableName,
+            targetArch: "x64",
+            expectWslRuntime: false,
+            linuxServerBackend: false,
+          }).pipe(Effect.flip);
+          assert.strictEqual(licenseFailure._tag, "WindowsPackagedPayloadValidationError");
+          if (licenseFailure._tag === "WindowsPackagedPayloadValidationError") {
+            assert.strictEqual(licenseFailure.reason, "license-notices-missing");
+            assert.deepStrictEqual(licenseFailure.missingFiles, ["@cursor/sdk-win32-x64@1.0.0"]);
+          }
         }),
       ).pipe(Effect.provide(linuxHostLayer)),
   );
@@ -317,6 +346,43 @@ it.layer(NodeServices.layer)("build-desktop-artifact (Scient packaging)", (it) =
     assert.equal(resolveDesktopUpdateChannel("0.0.17-nightly.20260413.42"), "nightly");
     assert.equal(resolveDesktopUpdateChannel("0.0.17"), "latest");
   });
+
+  it.effect("keeps every standalone server entry at its original path on Windows", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped();
+        const source = path.join(root, "dist");
+        const stage = path.join(root, "stage");
+        yield* fs.makeDirectory(source);
+        const entries = [
+          "bin.mjs",
+          "server.mjs",
+          "claude-history-worker.mjs",
+          "analytics-worker.mjs",
+          "overleaf-packaging-probe.mjs",
+          "pdf-validation-worker.mjs",
+          "pdf.worker.mjs",
+          "service-launcher.mjs",
+          "sign-in-codes-worker.mjs",
+          "speech-packaging-probe.mjs",
+          "tool-discovery-worker.mjs",
+        ];
+        yield* fs.writeFileString(path.join(source, "shared.mjs"), "export const value = 42;");
+        for (const name of entries) {
+          yield* fs.writeFileString(
+            path.join(source, name),
+            'export { value } from "./shared.mjs";',
+          );
+        }
+        yield* stageWindowsServerDist(source, stage, path.join(root, "server.asar"));
+        for (const name of entries) {
+          assert.isTrue(yield* fs.exists(path.join(stage, name)), name);
+        }
+      }),
+    ).pipe(Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })))),
+  );
 
   it.effect("packages real Beta with the isolated feed and the existing app identity", () =>
     Effect.gen(function* () {
@@ -791,6 +857,10 @@ it.layer(NodeServices.layer)("build-desktop-artifact (Scient packaging)", (it) =
       for (const archive of ["app.asar", "server.asar"]) {
         const asarPath = path.join(root, archive);
         if (archive === "server.asar") {
+          // The server sidecar must also unpack a native binary. A bridge alone cannot satisfy that check.
+          const native = path.join(source, "node_modules", "native");
+          yield* fs.makeDirectory(native, { recursive: true });
+          yield* fs.writeFileString(path.join(native, "addon.node"), "MZ native-binary");
           yield* packWindowsServerAsar({ sourceDir: source, asarPath, arch: "x64" });
         } else {
           yield* Effect.promise(() =>
@@ -1162,33 +1232,56 @@ it.layer(NodeServices.layer)("build-desktop-artifact (Scient packaging)", (it) =
     ),
   );
 
-  it.effect("enforces the original core budget after validating component inventories", () =>
+  it.effect(
+    "enforces the core budget including large web assets after validating component inventories",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const fixture = yield* makeWindowsPayloadFixture({ copyUnpackedNatives: true });
+          // Fifteen core files plus 75 reach T3's new 90-file limit. Components have a separate allowance of 35.
+          for (let index = 0; index < 75; index += 1) {
+            yield* fs.writeFileString(
+              path.join(fixture.packagedAppDir, `padding-${index}.txt`),
+              "core",
+            );
+          }
+          const options = {
+            stageDistDir: fixture.stageDistDir,
+            appExecutableName: fixture.appExecutableName,
+            targetArch: "x64" as const,
+          };
+          const valid = yield* validateWindowsPackagedPayload(options);
+          assert.equal(valid.fileCount, 125);
+          yield* fs.writeFileString(path.join(fixture.packagedAppDir, "spill.txt"), "core");
+          const error = yield* validateWindowsPackagedPayload(options).pipe(Effect.flip);
+          assert.instanceOf(error, WindowsPackagedPayloadValidationError);
+          assert.equal(error.reason, "file-limit-exceeded");
+          assert.equal(error.fileCount, 126);
+          assert.equal(error.fileLimit, 125);
+          assert.include(error.message, "core=91");
+        }),
+      ).pipe(Effect.provideService(HostProcess.Platform, "linux")),
+  );
+
+  it.effect("rejects a WSL runtime package that the license list omits", () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const fixture = yield* makeWindowsPayloadFixture({ copyUnpackedNatives: true });
-        // Fixture has ten core files, plus the 35 approved component files.
-        for (let index = 0; index < 70; index += 1) {
-          yield* fs.writeFileString(
-            path.join(fixture.packagedAppDir, `padding-${index}.txt`),
-            "core",
-          );
-        }
-        const options = {
+        const fixture = yield* makeWindowsPayloadFixture({
+          copyUnpackedNatives: true,
+          wslRuntime: "valid",
+          unlistedPackage: "node-pty",
+        });
+        const error = yield* validateWindowsPackagedPayload({
           stageDistDir: fixture.stageDistDir,
           appExecutableName: fixture.appExecutableName,
-          targetArch: "x64" as const,
-        };
-        const valid = yield* validateWindowsPackagedPayload(options);
-        assert.equal(valid.fileCount, 115);
-        yield* fs.writeFileString(path.join(fixture.packagedAppDir, "spill.txt"), "core");
-        const error = yield* validateWindowsPackagedPayload(options).pipe(Effect.flip);
+          targetArch: "x64",
+          expectWslRuntime: true,
+        }).pipe(Effect.flip);
         assert.instanceOf(error, WindowsPackagedPayloadValidationError);
-        assert.equal(error.reason, "file-limit-exceeded");
-        assert.equal(error.fileCount, 116);
-        assert.equal(error.fileLimit, 115);
-        assert.include(error.message, "core=81");
+        assert.equal(error.reason, "license-notices-missing");
+        assert.deepStrictEqual(error.missingFiles, ["node-pty"]);
       }),
     ).pipe(Effect.provideService(HostProcess.Platform, "linux")),
   );

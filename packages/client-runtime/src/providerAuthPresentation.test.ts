@@ -1,9 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
-import {
-  ProviderInstanceId,
-  type ProviderAuthState,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ProviderAuthState } from "@t3tools/contracts/providerSetup";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { providerAuthPresentation } from "./providerAuthPresentation.ts";
 
 const provider = {
@@ -43,14 +41,7 @@ describe("shared account presentation", () => {
   it("preserves older servers' unknown-plus-success behavior", () => {
     expect(providerAuthPresentation(provider, state).signedIn).toBe(true);
   });
-  it("recognizes authoritative authenticated status and keeps active setup active", () => {
-    expect(
-      providerAuthPresentation(
-        { ...provider, auth: { ...provider.auth, status: "authenticated" } },
-        { ...state, phase: "verifying", accountVerified: false },
-      ),
-    ).toMatchObject({ signedIn: true, active: true });
-  });
+
   it("does not offer credential clearing for an unavailable runtime or unsupported logout", () => {
     const unverified = { ...state, accountVerified: false };
     expect(

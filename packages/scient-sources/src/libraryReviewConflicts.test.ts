@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- A pick writes review files in real folders.
+// oxlint-disable effecttsgo/node-builtin-import -- A pick writes review files in real folders.
 import * as NodeAsyncHooks from "node:async_hooks";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";

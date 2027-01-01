@@ -1,9 +1,7 @@
 import type { LegendListRef } from "@legendapp/list/react";
-import {
-  EnvironmentId,
-  type OrchestrationV2ThreadProjection,
-  type RoomGuestView,
-} from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
+import type { RoomGuestView } from "@t3tools/contracts/scient/threadRoom";
 import {
   deriveRunlessWorkStartedAt,
   deriveThreadActivityRun,
@@ -132,7 +130,9 @@ export function RoomThread({
     activeThreadKey: threadKey,
     // Not a server thread: new turns follow the end instead of anchoring near the top.
     isServerThread: false,
-    serverProjection: null,
+    detailLoaded: false,
+    conversationRows: [],
+    workRows: [],
     threadStatus: "live",
     activeActivityRun: activityRun,
     activeRunningTurnId: runningRunId,
@@ -245,7 +245,7 @@ export function RoomThread({
                   />
                 </HostImageUrlContext>
                 {follow.showScrollToBottom ? (
-                  <div className="pointer-events-none absolute inset-x-0 bottom-4 z-30 flex justify-center">
+                  <div className="pointer-events-none absolute inset-x-0 bottom-4 z-30 flex select-none justify-center">
                     <div className="pointer-events-auto">
                       <Button
                         onPointerDown={(event) => event.preventDefault()}

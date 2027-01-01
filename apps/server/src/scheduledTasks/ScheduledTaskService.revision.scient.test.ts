@@ -1,16 +1,13 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
+import { ProjectId, ScheduledTaskId, SecretRef, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { SCHEDULED_TASK_CHANGED_ELSEWHERE } from "@t3tools/contracts/scient/scheduledTaskRevision";
 import {
-  ProjectId,
-  ProviderInstanceId,
-  SCHEDULED_TASK_CHANGED_ELSEWHERE,
   type ScheduledTask,
-  ScheduledTaskId,
   type ScheduledTaskUpsertInput,
-  SecretRef,
-  ThreadId,
   scheduledTaskThreadMode,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scheduledTask";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";

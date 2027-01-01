@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Dedicated Scient analytics worker entry.
 import * as NodeWorkerThreads from "node:worker_threads";
 
 import { startAnalyticsWorker } from "./workerRuntime.ts";

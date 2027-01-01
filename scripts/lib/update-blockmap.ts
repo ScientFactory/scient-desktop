@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Release verification reads immutable artifact files.
+// oxlint-disable effecttsgo/node-builtin-import -- Release verification reads immutable artifact files.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeZlib from "node:zlib";

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// @effect-diagnostics nodeBuiltinImport:off globalConsole:off - a one-shot catalog tool; synchronous Node APIs keep it small.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console -- a one-shot catalog tool; synchronous Node APIs keep it small.
 // Fills a language's GT catalogs in batches that a translator (person or agent) works through.
 //
 //   vp run i18n:translate export <locale> <dir> [--batch-size 300] [--skip-kept-by <locale>]

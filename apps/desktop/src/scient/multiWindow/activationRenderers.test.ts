@@ -1,10 +1,9 @@
-// @effect-diagnostics nodeBuiltinImport:off - Stands in for an Electron webContents.
 import * as NodeEvents from "node:events";
 import {
   DESKTOP_APP_ACTIVATION_PROTOCOL_VERSION,
   type DesktopAppActivationRequest,
   type DesktopAppActivationResponse,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/desktopAppActivation";
 import * as Effect from "effect/Effect";
 import type * as Electron from "electron";
 import { describe, expect, it } from "vite-plus/test";

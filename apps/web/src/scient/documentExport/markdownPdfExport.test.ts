@@ -2,7 +2,7 @@ import type {
   ScientDocumentPageRenderResult,
   ScientDocumentPdfPrepared,
   ScientDocumentPdfPublished,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientDocumentExport";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {

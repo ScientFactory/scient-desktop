@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Moves are keyed by the project folder's real path.
+// oxlint-disable effecttsgo/node-builtin-import -- Moves are keyed by the project folder's real path.
 import { nestedLocation, readNestedLibraries } from "@scientfactory/scient-sources/project-files";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
@@ -17,7 +17,7 @@ import {
   type ScientLibraryMoveProgress,
 } from "@scientfactory/scient-sources/library-move";
 import type { ScientLibraryLocation } from "@scientfactory/scient-sources/library-root";
-import type { ScientSourcesMoveStatus } from "@t3tools/contracts";
+import type { ScientSourcesMoveStatus } from "@t3tools/contracts/scientSources";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";

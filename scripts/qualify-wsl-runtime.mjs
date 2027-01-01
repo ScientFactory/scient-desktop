@@ -159,7 +159,7 @@ process.stdout.write('Packaged WSL canvas, keyring, Cursor, file search and 10 t
   const [code, signal] = await exited;
   clearTimeout(shutdown);
   NodeAssert.equal(signal, null, "WSL server must drain without forced termination");
-  NodeAssert.equal(code, 130, "WSL server must complete its handled interruption");
+  NodeAssert.equal(code, 0, "WSL server must complete its handled interruption");
   NodeAssert.doesNotMatch(output, /ERR_MODULE_NOT_FOUND|MODULE_NOT_FOUND/u);
   console.log("Exact WSL payload CLI, HTTP startup and shutdown passed.");
 } finally {

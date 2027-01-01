@@ -1,5 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off -- A backup copies the personal library's files.
-// @effect-diagnostics globalDate:off -- Backups carry interoperable ISO timestamps.
+// oxlint-disable effecttsgo/node-builtin-import -- A backup copies the personal library's files.
+// oxlint-disable effecttsgo/global-date -- Backups carry interoperable ISO timestamps.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";

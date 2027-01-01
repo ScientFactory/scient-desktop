@@ -6,7 +6,8 @@ import {
   issueCommentDraftAtom,
 } from "@t3tools/client-runtime/state/issues";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId, IssueCommentAudience, IssueRef } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { IssueCommentAudience, IssueRef } from "@t3tools/contracts/issue";
 import { useMessages, msg, useGT } from "gt-react";
 import { ArrowUpIcon, ChevronDownIcon } from "lucide-react";
 import { useContext, useRef } from "react";
@@ -66,7 +67,7 @@ export function IssueCommentComposer({
 
   const submit = async (text: string) => {
     if (blocked !== null) return;
-    const pending = beginIssueCommentPost(registry, draftAtom, text);
+    const pending = beginIssueCommentPost(registry, draftAtom, { body: text, audience });
     if (pending === null) return;
     const form = textareaRef.current?.form;
     if (form?.contains(document.activeElement)) form.focus({ preventScroll: true });

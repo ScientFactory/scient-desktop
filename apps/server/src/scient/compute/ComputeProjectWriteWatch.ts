@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- one native recursive watch over a host project folder.
+// oxlint-disable effecttsgo/node-builtin-import -- one native recursive watch over a host project folder.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
@@ -172,14 +172,14 @@ export function makeProjectWriteWatches(input: {
       return written;
     };
     const onAbort = () => resolve(false);
-    // @effect-diagnostics-next-line globalTimers:off -- the native watch is a plain-Promise adapter.
+    // oxlint-disable-next-line effecttsgo/global-timers -- the native watch is a plain-Promise adapter.
     const timer = setTimeout(onAbort, timeoutMs);
     // Keep both markers until the window is confirmed. Removing the first too early can
     // coalesce its creation and deletion before the native watcher delivers either event.
     const retry =
       retryAfterMs === undefined
         ? undefined
-        : // @effect-diagnostics-next-line globalTimers:off -- the native watch is a plain-Promise adapter.
+        : // oxlint-disable-next-line effecttsgo/global-timers -- the native watch is a plain-Promise adapter.
           setTimeout(() => void writeMarker(), retryAfterMs);
     signal.addEventListener("abort", onAbort, { once: true });
     try {

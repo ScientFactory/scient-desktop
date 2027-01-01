@@ -1,4 +1,5 @@
 import { type PointerEvent, useState } from "react";
+import { isPressMove } from "~/lib/pressPointer";
 // SCIENT-FORK:START — Windows uses ew-resize for horizontal drags.
 import { resizeCursorForPlatform } from "~/lib/utils";
 // SCIENT-FORK:END
@@ -15,7 +16,8 @@ interface ResizeSession {
   /** The first `resize` argument is clamped; the second retains pointer intent. */
   bounds: ResizeBounds;
   resize: (width: number, rawWidth: number) => number;
-  cancelOnInterrupt?: boolean;
+  /** Asked after the last pointer position is applied; without it an interrupted drag commits. */
+  cancelOnInterrupt?: () => boolean;
   finish: (width: number, moved: boolean) => void;
   cleanup?: (committed: boolean) => void;
 }
@@ -28,6 +30,7 @@ interface ActiveDrag<T extends HTMLElement> {
   session: ResizeSession;
   target: T;
   pointerId: number;
+  pointerType: string;
   startX: number;
   pendingX: number;
   // SCIENT-FORK:START — a mirrored layout puts the handle on the opposite side.
@@ -36,7 +39,6 @@ interface ActiveDrag<T extends HTMLElement> {
   width: number;
   moved: boolean;
   frame: number | null;
-  onBlur: () => void;
 }
 
 function createResizeDrag<T extends HTMLElement>() {
@@ -60,7 +62,7 @@ function createResizeDrag<T extends HTMLElement>() {
     if (active.frame !== null) cancelAnimationFrame(active.frame);
     // The handle's own window: a thread pop-out is another one.
     const doc = active.target.ownerDocument;
-    doc.defaultView?.removeEventListener("blur", active.onBlur);
+    doc.defaultView?.removeEventListener("blur", interrupt);
     if (commit) flush();
     // Release can synchronously dispatch lostpointercapture.
     drag = null;
@@ -75,12 +77,21 @@ function createResizeDrag<T extends HTMLElement>() {
     if (commit) active.session.finish(active.width, active.moved);
   };
 
+  const interrupt = () => {
+    flush();
+    finish(!drag?.session.cancelOnInterrupt?.());
+  };
+
   const end = (event: PointerEvent<T>, usePosition: boolean) => {
     const active = drag;
     if (!active || active.pointerId !== event.pointerId) return;
     event.preventDefault();
-    if (usePosition) active.pendingX = event.clientX;
-    finish(usePosition || !active.session.cancelOnInterrupt);
+    if (usePosition) {
+      active.pendingX = event.clientX;
+      finish(true);
+    } else {
+      interrupt();
+    }
   };
 
   return {
@@ -103,13 +114,13 @@ function createResizeDrag<T extends HTMLElement>() {
       }
       event.preventDefault();
       event.stopPropagation();
-      const onBlur = () => finish(!session.cancelOnInterrupt);
       const doc = event.currentTarget.ownerDocument;
-      doc.defaultView?.addEventListener("blur", onBlur);
+      doc.defaultView?.addEventListener("blur", interrupt);
       drag = {
         session,
         target: event.currentTarget,
         pointerId: event.pointerId,
+        pointerType: event.pointerType,
         startX: event.clientX,
         pendingX: event.clientX,
         // SCIENT-FORK:START
@@ -118,7 +129,6 @@ function createResizeDrag<T extends HTMLElement>() {
         width: session.width,
         moved: false,
         frame: null,
-        onBlur,
       };
       // SCIENT-FORK:START — platform-aware resize cursor.
       doc.body.style.cursor = resizeCursorForPlatform("horizontal", navigator.platform);
@@ -127,7 +137,7 @@ function createResizeDrag<T extends HTMLElement>() {
     },
     onPointerMove(event: PointerEvent<T>) {
       const active = drag;
-      if (!active || active.pointerId !== event.pointerId) return;
+      if (!active || !isPressMove(active, event)) return;
       event.preventDefault();
       active.pendingX = event.clientX;
       if (Math.abs(event.clientX - active.startX) > 2) active.moved = true;

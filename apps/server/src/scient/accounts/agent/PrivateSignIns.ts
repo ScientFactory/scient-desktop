@@ -1,18 +1,20 @@
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off -- hash the verified job without storing its phone or sender id.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers -- hash the verified job without storing its phone or sender id.
 import * as NodeCrypto from "node:crypto";
-import {
-  type AccountHandoff,
-  type AccountSignInLinkResult,
-  type GuestSignInInput,
-  type GuestSignInResult,
-  type AccountHandoffAccess,
-  type AccountHandoffAccessInput,
-  type PreviewTabId,
-  type RunId,
-  type ThreadId,
-} from "@t3tools/contracts";
+import type {
+  AccountHandoff,
+  AccountSignInLinkResult,
+  GuestSignInInput,
+  GuestSignInResult,
+  AccountHandoffAccess,
+  AccountHandoffAccessInput,
+} from "@t3tools/contracts/scient/accounts";
+import type { PreviewTabId } from "@t3tools/contracts/preview";
+import type { RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { DEFAULT_HOSTED_APP_URL } from "@t3tools/shared/connectAuth";
-import { Clock, DateTime, Deferred, Effect } from "effect";
+import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
 
 /** The listener supplies these from its live Message Yourself jobs, never from an agent argument. */
 interface Job {
@@ -308,7 +310,7 @@ export class PrivateSignIns {
       };
       const attempt = this.protect(current);
       attempt.show(card.handoffId, card.site, Math.min(Date.parse(card.expiresAt), until));
-      current.expiry = this.expire(card.handoffId);
+      current.expiry = this.#expire(card.handoffId);
       if (this.#shared.size >= 256) this.#shared.delete(this.#shared.keys().next().value!);
       this.#shared.add(card.handoffId);
     },
@@ -326,7 +328,7 @@ export class PrivateSignIns {
   }
 
   // This link outlives the owner's RPC. Release even if neither browser comes back.
-  private expire(id: string) {
+  #expire(id: string) {
     const timer = setTimeout(() => this.cancel(id), LINK_MS);
     timer.unref();
     return () => clearTimeout(timer);
@@ -345,7 +347,7 @@ export class PrivateSignIns {
       const current: ProtectedTab = { ...input };
       const attempt = this.protect(current);
       attempt.show(id, input.site, (yield* Clock.currentTimeMillis) + LINK_MS);
-      current.expiry = this.expire(id);
+      current.expiry = this.#expire(id);
       const result = yield* this.status(id);
       if (result.state !== "ready") this.cancel(id);
       return result;
@@ -507,8 +509,24 @@ export class PrivateSignIns {
       : Effect.undefined;
   }
 
+  // Keep a successful or uncertain handoff until close. Only the attempt which
+  // reserved a clean tab can release it after a proven no-write response.
+  readonly #details = new Map<string, string>();
+  holdsDetails(tabId: string) {
+    return this.#details.has(tabId);
+  }
+  holdDetails(tabId: string, token: string) {
+    if (this.#tabs.has(tabId)) return false;
+    this.#details.set(tabId, this.#details.has(tabId) ? "" : token);
+    for (const viewer of this.#ordinary.get(tabId) ?? []) viewer.abort();
+    return true;
+  }
+  releaseDetails(tabId: string, token?: string) {
+    if (token === undefined || (token && this.#details.get(tabId) === token))
+      this.#details.delete(tabId);
+  }
   protected(tabId: string) {
-    return this.#tabs.has(tabId);
+    return this.holdsDetails(tabId) || this.#tabs.has(tabId);
   }
 
   /** Someone on another device was let in and is using this tab. */

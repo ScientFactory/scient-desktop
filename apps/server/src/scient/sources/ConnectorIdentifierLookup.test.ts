@@ -1,5 +1,5 @@
-// @effect-diagnostics globalDate:off -- A fixed Date makes retrieval timestamps deterministic.
-// @effect-diagnostics nodeBuiltinImport:off -- Each case adds its source to a temporary project.
+// oxlint-disable effecttsgo/global-date -- A fixed Date makes retrieval timestamps deterministic.
+// oxlint-disable effecttsgo/node-builtin-import -- Each case adds its source to a temporary project.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

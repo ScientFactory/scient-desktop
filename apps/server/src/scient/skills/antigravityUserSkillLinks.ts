@@ -3,7 +3,7 @@
  * directories, remove dangling links, and recheck each launch so later-installed user skills can
  * replace empty agent-created directories.
  */
-// @effect-diagnostics-next-line nodeBuiltinImport:off - Effect's remove cannot remove only an empty directory.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's remove cannot remove only an empty directory.
 import * as NodeFSP from "node:fs/promises";
 
 import * as Effect from "effect/Effect";

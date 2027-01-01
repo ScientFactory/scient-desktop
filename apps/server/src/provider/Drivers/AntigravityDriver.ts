@@ -1,13 +1,11 @@
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import {
-  ANTIGRAVITY_DEFAULT_MODEL,
-  AntigravitySettings,
-  ProviderDriverKind,
-  ProviderSetupError,
-  RuntimeMode,
-  settingsSecretLiteral,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import { ANTIGRAVITY_DEFAULT_MODEL } from "@t3tools/contracts/model";
+import { AntigravitySettings } from "@t3tools/contracts/settings";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import { ProviderSetupError } from "@t3tools/contracts/providerSetup";
+import { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import { settingsSecretLiteral } from "@t3tools/contracts/settingsSecretValue";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import {
   createProviderVersionAdvisory,
   homebrewOwnershipFromCommandPath,
@@ -44,7 +42,8 @@ import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 // SCIENT-FORK: Marketplace plugin actions and the usage-limit probe read over HTTP.
-import { HttpClient } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import type { McpServer } from "effect-acp/compat";
 import * as AcpErrors from "effect-acp/errors";
 
 import {
@@ -59,6 +58,7 @@ import {
   antigravityModelOptions,
   AntigravityProviderCapabilities,
   antigravitySessionMode,
+  antigravitySharesProcess,
   isAntigravityTextGenerationAvailable,
   legacyAntigravityFamily,
 } from "../acp/AntigravityConfig.ts";
@@ -67,12 +67,25 @@ import type { AntigravityStructuredGenerationInput } from "../../textGeneration/
 import { makeAntigravityAcpVoiceTranscriptCorrection } from "../../scient/voice/AntigravityAcpVoiceTranscriptCorrection.ts";
 // SCIENT-FORK:END
 import type { ScientProviderDriver, ScientProviderInstance } from "../ScientProviderInstance.ts";
+// SCIENT-FORK:START — only fixed categories leave the login process.
+import {
+  AntigravityBrowserRequested,
+  canOpenAntigravityBrowser,
+  supportsAntigravityBrowser,
+  signInLimits,
+  signInMessages,
+  signInProblem,
+  type SignInProblem,
+} from "../../scient/providerLifecycle/antigravitySignIn.ts";
+// SCIENT-FORK:END
 import { makeAntigravityAuth, type AntigravityAuth } from "../AntigravityAuth.ts";
 import * as AntigravityInstallation from "../AntigravityInstallation.ts";
 import { isLauncherExecutable } from "../localBinaryProbe.ts";
 import { brokenRuntimeError } from "../providerCompatibility.ts";
 import * as AntigravityUsage from "./AntigravityUsage.ts";
 import {
+  ANTIGRAVITY_HELPER_RESOURCE_MESSAGE,
+  AntigravityHelperResourceError,
   antigravityAuthConfigIssue,
   antigravityAuthLabel,
   antigravityAuthUsesBrowser,
@@ -80,10 +93,13 @@ import {
   isAntigravitySignInRequiredError,
   prepareAntigravityProfile,
   resolveAntigravityInstanceDirectories,
+  splitSessionEnvironment,
   type AntigravityAuthConfig,
 } from "../antigravityAuthSupport.ts";
 import type { AntigravityAcpRuntimeInput } from "../acp/AntigravityAcpSupport.ts";
+import { makeAntigravitySessionShell } from "../acp/AntigravitySessionShell.ts";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
+import { makeSharedAcpProcesses } from "@t3tools/provider-acp/server/SharedAcpProcess";
 import type { ServerProviderDraft } from "@t3tools/provider-core/server/snapshotProbe";
 import {
   removeAntigravitySessionFiles,
@@ -91,7 +107,10 @@ import {
 } from "../acp/AntigravitySessionFiles.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
-import type { AntigravityAdapterRuntimeInput } from "../../orchestration-v2/Adapters/AntigravityAdapter.ts";
+import type {
+  AntigravityAdapterOptions,
+  AntigravityAdapterRuntimeInput,
+} from "../../orchestration-v2/Adapters/AntigravityAdapter.ts";
 import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
 import {
   AntigravityProbeIncompatibility,
@@ -133,9 +152,32 @@ export const antigravityCatalogMatching: ModelCatalog.CatalogMatching = {
   family: (slug) => slug.replace(/-(low|medium|high)$/, ""),
 };
 // SCIENT-FORK:END
+const isAntigravityHelperResourceError = Schema.is(AntigravityHelperResourceError);
 const isAcpRequestError = Schema.is(AcpErrors.AcpRequestError);
 const isProviderSetupError = Schema.is(ProviderSetupError);
 const isAcpErrorDetails = Schema.is(Schema.Struct({ details: Schema.String }));
+/**
+ * Threads that agree on this share a process. While agy connects a session's HTTP MCP servers it
+ * starts no turn in any session, for up to 10 seconds, so a dead server only slows its own users.
+ * T3's own address for a server differs per worktree, so its name counts there.
+ */
+const sharedProcessKey = (
+  executable: AntigravityInstallation.AntigravityExecutable,
+  { process, session }: ReturnType<typeof splitSessionEnvironment>,
+  mcpServers: ReadonlyArray<McpServer>,
+) =>
+  JSON.stringify([
+    executable.executablePath,
+    executable.version,
+    process,
+    mcpServers
+      .map((server) => {
+        const url = "url" in server ? String(server.url) : "";
+        return url.startsWith(`${session.T3_ACP_MCP_ENDPOINT}/`) ? String(server.name) : url;
+      })
+      .toSorted(),
+  ]);
+
 const RememberedRuntimeModes = Schema.fromJsonString(
   Schema.Struct({ authMethod: Schema.String, modes: Schema.Array(RuntimeMode) }),
 );
@@ -415,7 +457,7 @@ export const AntigravityDriver: ScientProviderDriver<
     }
 
     const digest = yield* Digest.Digest;
-    const random = yield* SecureRandom.SecureRandom;
+    const random = yield* SecureRandom.SecureRandom; // SCIENT-FORK: connection actions
     const fileSystem = yield* FileSystem.FileSystem;
     // SCIENT-FORK: Marketplace plugin actions and the usage-limit probe read over HTTP.
     const httpClient = yield* HttpClient.HttpClient;
@@ -474,7 +516,7 @@ export const AntigravityDriver: ScientProviderDriver<
       ),
       Effect.orElseSucceed(() => undefined),
     );
-    // The health check does not run a PATH agy, so start from the version and commands last saved.
+    // The health check does not run a PATH agy, so start from the metadata last saved.
     const cachedStatus = yield* resolveProviderStatusCachePath({
       cacheDir: host.paths.providerStatusCacheDir,
       instanceId,
@@ -487,7 +529,11 @@ export const AntigravityDriver: ScientProviderDriver<
       cachedStatus?.instanceId === instanceId &&
       cachedStatus.driver === DRIVER &&
       cachedStatus.auth.type === auth.authMethod
-        ? { version: cachedStatus.version, slashCommands: cachedStatus.slashCommands }
+        ? {
+            version: cachedStatus.version,
+            slashCommands: cachedStatus.slashCommands,
+            models: cachedStatus.models,
+          }
         : undefined;
     for (const directory of [
       directories.runtimeTemp,
@@ -664,7 +710,14 @@ export const AntigravityDriver: ScientProviderDriver<
                 detail: nodeRuntimeUnavailableMessage("Antigravity sign-in"),
                 cause,
               })
-            : cause,
+            : isAntigravityHelperResourceError(cause.cause)
+              ? new ProviderSetupError({
+                  instanceId,
+                  operation: "start",
+                  detail: ANTIGRAVITY_HELPER_RESOURCE_MESSAGE,
+                  cause,
+                })
+              : cause,
         ),
       );
       // Read after the profile is prepared: on Windows that copies the user's current mcp_config.json.
@@ -675,7 +728,7 @@ export const AntigravityDriver: ScientProviderDriver<
         Effect.orElseSucceed((): ReadonlyArray<string> => []),
       );
       const logFile =
-        profileMcpLogFile === undefined || profileMcpNames.length === 0
+        profileMcpLogFile === undefined
           ? undefined
           : yield* fileSystem
               .makeDirectory(path.dirname(profileMcpLogFile), { recursive: true })
@@ -741,10 +794,43 @@ export const AntigravityDriver: ScientProviderDriver<
       | { readonly identity: ExternalExecutableIdentity; readonly version: string }
       | undefined;
 
+    const sharedProcesses = yield* makeSharedAcpProcesses<{
+      readonly shell: Effect.Success<ReturnType<typeof makeAntigravitySessionShell>>;
+      readonly logFile: string | undefined;
+    }>();
+
+    const startSharedProcess = Effect.fn("AntigravityDriver.startSharedProcess")(function* (
+      spawnAcpAgent: (typeof AcpSessionRuntime)["spawnAcpAgent"],
+      spawn: AcpSessionRuntime.AcpSpawnInput & { readonly env: NodeJS.ProcessEnv },
+      logFile: string | undefined,
+    ) {
+      const shell = yield* makeAntigravitySessionShell({
+        directory: directories.shells,
+        environment: spawn.env,
+      }).pipe(
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+        Effect.provideService(Path.Path, path),
+        Effect.provideService(HostProcess.Platform, hostPlatform),
+        Effect.mapError(
+          (cause) =>
+            new AcpErrors.AcpTransportError({
+              detail: "Could not prepare the shell for Antigravity's commands.",
+              cause,
+            }),
+        ),
+      );
+      const agent = yield* spawnAcpAgent(
+        { ...spawn, env: { ...spawn.env, ...shell.environment } },
+        { shared: true },
+      ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
+      return { launch: { shell, logFile }, agent };
+    });
+
     const makeRuntime = Effect.fn("AntigravityDriver.makeRuntime")(function* (
       input: AntigravityAdapterRuntimeInput,
+      options?: { readonly shareProcess: boolean },
     ): Effect.fn.Return<
-      AcpSessionRuntime.AcpSessionRuntime["Service"],
+      Effect.Success<ReturnType<AntigravityAdapterOptions["makeRuntime"]>>,
       AcpErrors.AcpError | ProviderSetupError,
       Scope.Scope
     > {
@@ -764,7 +850,22 @@ export const AntigravityDriver: ScientProviderDriver<
         profileMcpLogFile,
       );
       if (executable.harnessPath !== null) onPairedHarness?.(); // SCIENT-FORK
-      const { makeAntigravityAcpRuntime } = yield* loadAcpSupport;
+      const { makeAntigravityAcpRuntime, spawnAcpAgent } = yield* loadAcpSupport;
+      let sharedLogFile: string | undefined;
+      const mcpServers = (runtimeInput.httpMcpServers ?? []).filter(
+        (server) => !profileMcpNames.includes(String(server.name)),
+      );
+      const shared =
+        options?.shareProcess === true &&
+        antigravitySharesProcess({
+          platform: hostPlatform,
+          authMethod: auth.authMethod,
+          version: executable.version,
+          environment: processEnvironment,
+          mcpServers,
+        })
+          ? splitSessionEnvironment(spawn.env ?? {}, processEnvironment)
+          : undefined;
       const runtime = yield* makeAntigravityAcpRuntime({
         ...runtimeInput,
         runtimeVersion: executable.version,
@@ -772,7 +873,36 @@ export const AntigravityDriver: ScientProviderDriver<
         childProcessSpawner: spawner,
         spawn,
         profileMcpNames,
-      }).pipe(Effect.provideService(SecureRandom.SecureRandom, random));
+        ...(shared === undefined
+          ? {}
+          : {
+              threadId: shared.session.T3CODE_THREAD_ID,
+              connect: sharedProcesses
+                .connect({
+                  key: sharedProcessKey(executable, shared, mcpServers),
+                  start: startSharedProcess(
+                    spawnAcpAgent,
+                    // The process outlives this thread, so it must not hold on to its worktree.
+                    { ...spawn, cwd: profileDirectory, env: shared.process },
+                    profileMcpLogFile,
+                  ),
+                  onSession: ({ shell }, sessionId) =>
+                    shell.setSessionEnvironment(sessionId, shared.session).pipe(
+                      Effect.catch((cause) =>
+                        Effect.logWarning("Antigravity commands will lack their thread variables", {
+                          cause,
+                        }),
+                      ),
+                    ),
+                })
+                .pipe(
+                  Effect.map(({ launch, agent }) => {
+                    sharedLogFile = launch.logFile;
+                    return agent;
+                  }),
+                ),
+            }),
+      });
       const startCompatible = Effect.fn("AntigravityDriver.startCompatible")(function* () {
         // A launcher can select a different runtime based on the thread's environment.
         const observeVersion = executable.version === null && threadEnvironment === undefined;
@@ -794,6 +924,7 @@ export const AntigravityDriver: ScientProviderDriver<
       });
       return {
         ...runtime,
+        profileMcpLogFile: sharedLogFile,
         setMode: (modeId: string) =>
           runtime.getModeState.pipe(
             Effect.flatMap((modeState) =>
@@ -848,6 +979,8 @@ export const AntigravityDriver: ScientProviderDriver<
       const runtime = yield* makeRuntime({
         cwd,
         mcpServers: [],
+        // SCIENT-FORK: the default 90-second ACP ceiling would cut short the setup allowance.
+        startupRequestTimeout: signInLimits.session,
         ...(input.onAuthorizationUrl ? { onAuthorizationUrl: input.onAuthorizationUrl } : {}),
       });
       return {
@@ -866,6 +999,7 @@ export const AntigravityDriver: ScientProviderDriver<
     // The agy CLI ignores T3's browser helper during ACP `authenticate`, so Google sign-in runs its
     // remote-friendly `--login`, which stores the sign-in where the ACP process reads it.
     const codeLogin = Effect.fn("AntigravityDriver.codeLogin")(function* (input: {
+      readonly onSpawn: Effect.Effect<void>; // SCIENT-FORK
       readonly onAuthorizationUrl: (url: string) => Effect.Effect<void, AcpErrors.AcpError>;
     }) {
       if (auth.authMethod !== "oauth-personal") return undefined;
@@ -888,10 +1022,62 @@ export const AntigravityDriver: ScientProviderDriver<
               }),
           ),
         );
-      const { executable, spawn } = yield* prepareSpawn(cwd, processEnvironment);
+      const { executable, spawn, profileMcpNames } = yield* prepareSpawn(cwd, processEnvironment); // SCIENT-FORK
       if (executable.harnessPath !== null) return undefined; // SCIENT-FORK: see above.
       const failed = (detail: string, cause?: unknown) =>
         new ProviderSetupError({ instanceId, operation: "start", detail, cause });
+      // SCIENT-FORK:START — explicit local desktop sign-in only. Keep profile and file storage flags,
+      // and close the browser process before the ordinary separate session check.
+      const version = executable.version;
+      const refused = yield* runtimeIncompatibility(executable, version);
+      if (refused)
+        return yield* new AcpErrors.AcpTransportError({ detail: refused.detail, cause: refused });
+      if (
+        (yield* AntigravityBrowserRequested) &&
+        canOpenAntigravityBrowser(
+          hostPlatform,
+          yield* HostProcess.Environment,
+          processEnvironment,
+          version,
+        )
+      ) {
+        // The helper captures a link for manual sign-in. Here the CLI opens its own page.
+        const {
+          SSH_CONNECTION: _synthetic,
+          BROWSER: _captureHelper,
+          ...browserEnv
+        } = spawn.env ?? {};
+        const browserScope = yield* Scope.fork(yield* Effect.scope);
+        const interactive = yield* Effect.gen(function* () {
+          const { makeAntigravityAcpRuntime } = yield* loadAcpSupport;
+          const runtime = yield* makeAntigravityAcpRuntime({
+            cwd,
+            mcpServers: [],
+            profileMcpNames,
+            runtimeVersion: executable.version,
+            authMethod: auth.authMethod,
+            childProcessSpawner: spawner,
+            spawn: { ...spawn, env: browserEnv },
+            startupRequestTimeout: signInLimits.session,
+          });
+          const info = yield* runtime.initialize();
+          return supportsAntigravityBrowser(info, version) ? runtime : undefined;
+        }).pipe(
+          Effect.provideService(Scope.Scope, browserScope),
+          // Reserve time for code entry within the preparation deadline if initialize hangs.
+          Effect.timeout("2 minutes"),
+          Effect.orElseSucceed(() => undefined),
+        );
+        if (interactive) {
+          yield* input.onSpawn;
+          return {
+            completed: interactive.authenticate("oauth-personal").pipe(Effect.asVoid),
+          };
+        }
+        // No page has been requested yet. Fall back without running two logins.
+        yield* Scope.close(browserScope, Exit.void);
+      }
+      // SCIENT-FORK:END
       // Without a display it prints the link only, instead of opening a browser on this machine.
       const { DISPLAY: _display, WAYLAND_DISPLAY: _wayland, ...env } = spawn.env ?? {};
       const resolvedLogin = yield* resolveSpawnCommand(spawn.command, [...spawn.args, "--login"], {
@@ -907,28 +1093,60 @@ export const AntigravityDriver: ScientProviderDriver<
           }),
         )
         .pipe(Effect.mapError((cause) => failed("Could not start Antigravity sign-in.", cause)));
+      // SCIENT-FORK:START — record delivery failure even if the child never exits.
+      yield* input.onSpawn;
+      let problem: SignInProblem | undefined;
+      const deliveryFailed = yield* Deferred.make<never, ProviderSetupError>();
       const code = yield* Deferred.make<string>();
-      yield* Stream.fromEffect(Deferred.await(code)).pipe(
-        Stream.map((response) => `${response}\n`),
-        Stream.encodeText,
-        Stream.run(child.stdin),
-        Effect.ignore,
+      // Attach the writer only once there is a response. A child can close stdin
+      // before the user answers. Its exit and stderr explain why.
+      yield* Deferred.await(code).pipe(
+        Effect.flatMap((response) =>
+          Stream.make(`${response}\n`).pipe(Stream.encodeText, Stream.run(child.stdin)),
+        ),
+        Effect.catch(() =>
+          Effect.gen(function* () {
+            // Give a concurrent process exit precedence over a broken pipe.
+            yield* Effect.sleep("250 millis");
+            if (yield* child.isRunning.pipe(Effect.orElseSucceed(() => true))) {
+              yield* Deferred.fail(deliveryFailed, failed(signInMessages.delivery));
+            }
+          }),
+        ),
         Effect.forkScoped,
       );
+      let linkSeen = false;
       const output = yield* child.stdout.pipe(
         Stream.decodeText(),
         Stream.splitLines,
         Stream.map((line) => line.trim()),
-        Stream.runForEach((line) =>
-          line.startsWith("https://accounts.google.com/")
-            ? input.onAuthorizationUrl(line)
-            : Effect.void,
-        ),
+        Stream.runForEach((line) => {
+          if (line.startsWith("https://accounts.google.com/")) {
+            linkSeen = true;
+            return input.onAuthorizationUrl(line);
+          }
+          problem = signInProblem(line, problem);
+          return Effect.void;
+        }),
         Effect.forkScoped,
       );
-      yield* Stream.runDrain(child.stderr).pipe(Effect.ignore, Effect.forkScoped);
+      const errors = yield* child.stderr.pipe(
+        Stream.decodeText(),
+        Stream.splitLines,
+        Stream.runForEach((line) =>
+          Effect.sync(() => {
+            problem = signInProblem(line, problem);
+          }),
+        ),
+        Effect.ignore,
+        Effect.forkScoped,
+      );
       return {
-        submit: (response: string) => Deferred.succeed(code, response).pipe(Effect.asVoid),
+        submit: (response: string) =>
+          Effect.suspend(() => {
+            problem = undefined;
+            return Deferred.succeed(code, response).pipe(Effect.asVoid);
+          }),
         completed: Effect.gen(function* () {
           // Stdout closes when the process exits, or this fails first on an unusable link.
           yield* Fiber.join(output).pipe(
@@ -940,11 +1158,14 @@ export const AntigravityDriver: ScientProviderDriver<
             Effect.mapError((cause) => failed("Antigravity sign-in stopped unexpectedly.", cause)),
           );
           if (Number(exitCode) !== 0) {
+            yield* Fiber.join(errors).pipe(Effect.timeoutOption("1 second"));
+            const submitted = yield* Deferred.isDone(code);
             return yield* failed(
-              "Antigravity could not finish Google sign-in. Start sign-in again.",
+              signInMessages[problem ?? (submitted ? "exchange" : linkSeen ? "delivery" : "link")],
             );
           }
-        }),
+        }).pipe(Effect.raceFirst(Deferred.await(deliveryFailed))),
+        // SCIENT-FORK:END
       };
     });
 
@@ -954,9 +1175,14 @@ export const AntigravityDriver: ScientProviderDriver<
         AcpSessionRuntime.AcpSessionRuntime["Service"],
         "getEvents" | "drainEvents" | "setModel"
       >,
+      // SCIENT-FORK:START — the login path publishes the usable session before enrichment.
+      alreadyPublished = false,
     ) {
-      yield* provider.onSessionStarted(started);
-      yield* authFlow.onSignedInElsewhere;
+      if (!alreadyPublished) {
+        yield* provider.onSessionStarted(started);
+        yield* authFlow.onSignedInElsewhere;
+      }
+      // SCIENT-FORK:END
       yield* Stream.runForEach(runtime.getEvents(), (event) => {
         if (event._tag === "EventStreamBarrier") {
           return Deferred.succeed(event.acknowledge, undefined).pipe(Effect.asVoid);
@@ -987,13 +1213,29 @@ export const AntigravityDriver: ScientProviderDriver<
       instanceId,
       makeRuntime: makeDisposableRuntime,
       // A new sign-in may be another account; drop any in-flight quota read first.
-      onAuthenticated: (started, runtime) =>
+      // SCIENT-FORK:START — publish the first session directly. Probe other models only
+      // after login releases ownership, under the same gate as a user-initiated refresh.
+      onAuthenticated: (started) =>
         Effect.suspend(() => provider.onSignedIn).pipe(
-          Effect.andThen(publishCatalog(started, runtime)),
+          Effect.andThen(provider.onSessionStarted(started)),
         ),
+      afterReady: (started, runtime) =>
+        antigravityModelOptions(started.sessionSetupResult.configOptions ?? []).length > 1
+          ? refreshGate.withPermits(1)(publishCatalog(started, runtime, true))
+          : undefined,
+      // SCIENT-FORK:END
       onSignedOut: Effect.suspend(() => provider.onSignedOut),
       usesBrowser: antigravityAuthUsesBrowser(auth.authMethod),
       codeLogin,
+      // SCIENT-FORK: which runtime the last check resolved, for a failed sign-in's analytics.
+      runtimeFacts: () =>
+        activeObservation === undefined
+          ? undefined
+          : {
+              runtimeSource: activeObservation.executable.source,
+              runtimeVersionKnown: activeObservation.executable.version !== null,
+              runtimeVersion: activeObservation.executable.version ?? undefined, // SCIENT-FORK
+            },
     });
 
     // Health checks must not open an ACP session; PATH agy only runs a cached --version / acp --help probe.
@@ -1211,15 +1453,16 @@ export const AntigravityDriver: ScientProviderDriver<
             ?.slug ?? catalog?.defaultChatModel,
       ),
     );
+    // Until a session reports models, the picker shows the ones last saved.
+    const models = Effect.map(provider.snapshot.getSnapshot, (snapshot) =>
+      snapshot.models.length > 0 ? snapshot.models : (rememberedMetadata?.models ?? []),
+    );
     const supportsNativeGoals = provider.snapshot.getSnapshot.pipe(
       Effect.map(
         (snapshot) => snapshot.slashCommands?.some((command) => command.name === "goal") === true,
       ),
     );
     const orchestrationAdapter = yield* makeLazyProviderAdapter({
-      // SCIENT-FORK:START — the ACP adapter accepts the host MCP session before it loads.
-      mcpSessionInjection: true,
-      // SCIENT-FORK:END
       instanceId,
       driver: DRIVER,
       checksVersionAtHandshake: true,
@@ -1247,9 +1490,11 @@ export const AntigravityDriver: ScientProviderDriver<
         return yield* makeAntigravityAdapter({
           instanceId,
           selfInvocation,
-          makeRuntime,
+          environment: processEnvironment,
+          makeRuntime: (input) => makeRuntime(input, { shareProcess: true }),
           withProcess: authFlow.withProcess,
           defaultModel,
+          models,
           supportsNativeGoals,
           profileDirectory,
           onSessionStarted: (started, cwd, session) =>
@@ -1283,6 +1528,7 @@ export const AntigravityDriver: ScientProviderDriver<
           makeAntigravityTextGeneration({
             profileDirectory,
             defaultModel,
+            models,
             withProcess: authFlow.withProcess,
             makeRuntime: (cwd) =>
               makeRuntime({

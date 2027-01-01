@@ -71,9 +71,9 @@ competing save queues for one file.
 
 The current document coordinator retries failed saves and normally keeps the
 person's text after a conflicting outside change, offering the other version
-back. A conflicting restored session draft asks **Keep my draft** or **Use the
-file**. These rules do not make every intermediate field or recovery state
-restart-safe. [Saving workspace files](scient-file-saving.md) owns publication,
+back. A conflicting draft that was restored, or waited for another window, asks
+**Keep my draft** or **Use the file**. These rules do not make every intermediate
+field or recovery state restart-safe. [Saving workspace files](scient-file-saving.md) owns publication,
 history, notices, retry behavior and filesystem limits.
 
 Two important divisions remain:
@@ -176,12 +176,14 @@ are unchanged.
 - **Opt-in tool setup.** Run
   `node scripts/document-lab-office.mjs setup` in a candidate checkout. It
   downloads the LibreOffice build pinned in
-  `apps/server/src/scient/documents/docxJob/officeToolchainManifest.ts`, rejects
-  any other size or digest and unpacks it without a system install. On macOS it
+  `apps/server/src/scient/documents/docxJob/officeToolchainManifest.ts` from
+  [Scient's mirror](../operations/document-lab-office-mirror.md) or, failing that,
+  The Document Foundation's servers, rejects any other size or digest and unpacks it without a
+  system install. `--archive <file>` uses that file or fails. On macOS it
   copies the app out of the DMG, on Windows it uses an administrative MSI unpack,
   and on Linux it requires `dpkg-deb` and the LibreOffice runtime libraries.
   `--use-installed` records an existing install
-  that prints the pinned version, marked `host-install` because its bytes were not
+  that prints the pinned version and build, marked `host-install` because its bytes were not
   digest-checked. At start the server registers the tool only in a desktop dev
   candidate with a valid receipt, and only after the engine prints the pinned
   version and build. Other targets, including Arm Windows and Arm Linux, never

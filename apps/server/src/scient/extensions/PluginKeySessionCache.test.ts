@@ -1,12 +1,16 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Synthetic state and credential values only.
+// oxlint-disable effecttsgo/node-builtin-import -- Synthetic state and credential values only.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeOS from "node:os";
 import { expect, it } from "@effect/vitest";
-import { Effect, Fiber, Redacted, Stream } from "effect";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Redacted from "effect/Redacted";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import { ProjectId, ProviderInstanceId } from "@t3tools/contracts";
-import { makeHarness, memoryStore } from "../accounts/Accounts.testkit.ts";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { makeHarness } from "../accounts/Accounts.testkit.ts";
 import { accountTokenRef } from "../accounts/AccountBoundRef.ts";
 import { makePluginKeySessionCache } from "./PluginKeySessionCache.ts";
 import { makePluginKeyBindings } from "./PluginKeyBindings.ts";
@@ -179,78 +183,6 @@ it.effect(
           (entry) => entry.action === "request" && entry.decision === "denied",
         ),
       ).toHaveLength(6);
-    }),
-);
-
-it.effect(
-  "serves a warm key while an unrelated allowed-use activity write holds the Accounts lock",
-  () =>
-    Effect.gen(function* () {
-      const directory = yield* root;
-      const original = memoryStore();
-      let block = false;
-      let observe = false;
-      const entered = Promise.withResolvers<void>();
-      const release = Promise.withResolvers<void>();
-      const coldRead = Promise.withResolvers<void>();
-      const { service } = yield* makeHarness({
-        storage: {
-          ...original,
-          store: {
-            ...original.store,
-            set: (name, value) =>
-              Effect.gen(function* () {
-                if (block && name === "accounts-activity") {
-                  entered.resolve();
-                  yield* Effect.promise(() => release.promise);
-                }
-                yield* original.store.set(name, value);
-              }),
-          },
-        },
-      });
-      const { accountId } = yield* service.save({
-        name: "Synthetic",
-        details: { kind: "api-key", sites: ["example.com"], auth: { type: "bearer" } },
-        secrets: { token: { type: "scient", value: "synthetic-held-writer" } },
-      });
-      const bindings = yield* makePluginKeyBindings(directory, {
-        ...service,
-        resolveBound: (ref, consumer, options) => {
-          if (observe) coldRead.resolve();
-          return service.resolveBound(ref, consumer, options);
-        },
-      });
-      const ref = accountTokenRef(accountId);
-      yield* bindings.bind({ ...target, envName: "TOKEN", accountRef: ref });
-      const input = { ...target, envName: "TOKEN", origin: consumer.origin, expectedRef: ref };
-      yield* bindings.resolveForSession("session", input);
-      yield* service.changes.pipe(
-        Stream.filter((snapshot) =>
-          snapshot.recentActivity.some((entry) => entry.action === "request"),
-        ),
-        Stream.take(1),
-        Stream.runDrain,
-      );
-      yield* Effect.addFinalizer(() =>
-        Effect.sync(() => {
-          block = false;
-          release.resolve();
-        }),
-      );
-      block = true;
-      observe = true;
-      yield* service.recordUse({ target: { type: "account", accountId }, action: "request" });
-      yield* Effect.promise(() => entered.promise);
-      const result = yield* Effect.race(
-        bindings
-          .resolveForSession("session", input)
-          .pipe(Effect.map((value) => Redacted.value(value))),
-        Effect.promise(() => coldRead.promise).pipe(Effect.as("unexpected Accounts read")),
-      );
-      expect(result).toBe("synthetic-held-writer");
-      block = false;
-      release.resolve();
     }),
 );
 

@@ -6,8 +6,8 @@ import type {
   ConversationReasoning,
   ConversationSnapshotV1,
   ConversationWorkLogEntry,
-  TurnId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientConversationExport";
+import type { TurnId } from "@t3tools/contracts/baseSchemas";
 import {
   deriveTerminalAssistantMessageIds,
   deriveTurnFolds,

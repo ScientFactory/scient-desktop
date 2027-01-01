@@ -1,14 +1,14 @@
-// @effect-diagnostics nodeBuiltinImport:off -- PNG verification and hashes are server-owned.
+// oxlint-disable effecttsgo/node-builtin-import -- PNG verification and hashes are server-owned.
 import * as NodeCrypto from "node:crypto";
 
 import { mermaidSourcesInMarkdown } from "@scientfactory/scient-markdown";
-import {
-  type DocumentAsset,
-  type DocumentBundle,
-  type ScientWordDiagramCapture,
-  type ScientWordDiagramPlan,
-  type Sha256Digest,
-} from "@t3tools/contracts";
+import type {
+  DocumentAsset,
+  DocumentBundle,
+  ScientWordDiagramCapture,
+  ScientWordDiagramPlan,
+  Sha256Digest,
+} from "@t3tools/contracts/scientConversationExport";
 import * as Schema from "effect/Schema";
 
 import { mermaidDiagramAssetId } from "./pandocPreparation.ts";

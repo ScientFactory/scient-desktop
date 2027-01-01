@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Release artifact tests use isolated temporary files.
+// oxlint-disable effecttsgo/node-builtin-import -- Release artifact tests use isolated temporary files.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";

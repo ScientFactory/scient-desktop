@@ -1,5 +1,5 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { askedForLibrary } from "./getPaper.ts";
@@ -8,7 +8,7 @@ import { importScientSource } from "@scientfactory/scient-sources/store";
 import * as FileSystem from "effect/FileSystem";
 import { AgentInvocationContext } from "../operations/AgentInvocationContext.ts";
 import { userRunInvocation } from "../accounts/checkAccounts.ts";
-import { ThreadId } from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ScientSourcesBackend } from "../sources/SourcesBackend.ts";
 
 const invocationWith = (capabilities: ReadonlyArray<"accounts" | "sources:write">) => ({

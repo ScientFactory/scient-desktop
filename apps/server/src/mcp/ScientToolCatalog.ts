@@ -1,4 +1,4 @@
-import type { Tool } from "effect/ai";
+import type * as Tool from "effect/ai/Tool";
 
 import { CustomModelsToolkit } from "../scient/customModels/agent/tools.ts";
 import { ThreadSectionsToolkit } from "../scient/threadSections/tools.ts";

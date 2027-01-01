@@ -1,7 +1,7 @@
-import { ConnectorId } from "@t3tools/contracts";
+import { ConnectorId } from "@t3tools/contracts/scient/extensions";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import { TestClock } from "effect/testing";
+import * as TestClock from "effect/testing/TestClock";
 import type { ConnectorRuntimeShape } from "../extensions/ExtensionsServices.ts";
 import { mailboxCodeReader } from "./mailboxCodeSource.ts";
 
@@ -62,21 +62,6 @@ describe("a connected mailbox as a code source", () => {
     }),
   );
 
-  it.effect("calls an Outlook-named connector without the mail search unsupported", () =>
-    Effect.gen(function* () {
-      const tools = { search: false, updatedAt: "2026-12-08T09:00:00.000Z" };
-      const { runtime, calls } = runtimeWith(tools);
-      const reader = mailboxCodeReader(runtime);
-      expect(yield* reader.read("mailbox:con_outlook01", look)).toEqual([]);
-      expect((yield* reader.sources).map(({ state }) => state)).toEqual(["unsupported"]);
-      // Updated to one that has it: ready again after its next read.
-      tools.search = true;
-      yield* reader.read("mailbox:con_outlook01", look);
-      expect((yield* reader.sources).map(({ state }) => state)).toEqual(["ready"]);
-      expect(calls).toHaveLength(2);
-    }),
-  );
-
   it.effect("offers the switch again once the connector changes or after a while", () =>
     Effect.gen(function* () {
       const tools = { search: false, updatedAt: "2026-12-08T09:00:00.000Z" };
@@ -110,3 +95,23 @@ describe("a connected mailbox as a code source", () => {
     }),
   );
 });
+
+it.effect("distinguishes missing searches and invalid replies from an empty search", () =>
+  Effect.gen(function* () {
+    const { runtime } = runtimeWith({ search: false });
+    const id = "mailbox:con_outlook01";
+    expect(yield* mailboxCodeReader(runtime).read(id, look)).toBeUndefined();
+    for (const [text, expected] of [
+      ["bad reply", undefined],
+      ['{"error":"not signed in","messages":[]}', undefined],
+      ['{"messages":[{"subject":"unexpected shape"}]}', undefined],
+      ['{"messages":[]}', []],
+    ] as const) {
+      const reader = mailboxCodeReader({
+        ...runtime,
+        callForCodes: () => Effect.succeed({ text }),
+      });
+      expect(yield* reader.read(id, look)).toEqual(expected);
+    }
+  }),
+);

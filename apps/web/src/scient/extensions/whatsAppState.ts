@@ -2,12 +2,9 @@ import {
   createEnvironmentRpcCommand,
   createEnvironmentRpcSubscriptionAtomFamily,
 } from "@t3tools/client-runtime/state/runtime";
-import {
-  type EnvironmentId,
-  WS_METHODS,
-  type WhatsAppLinkState,
-  type WhatsAppStatus,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import type { WhatsAppLinkState, WhatsAppStatus } from "@t3tools/contracts/scient/whatsapp";
 
 import { connectionAtomRuntime } from "../../connection/runtime";
 import { useEnvironmentSubscription } from "../../state/query";
@@ -43,14 +40,29 @@ export const unlinkWhatsApp = createEnvironmentRpcCommand(connectionAtomRuntime,
 });
 
 /** The live status, or null until the server's first answer, with why it cannot answer. */
-export function useWhatsAppStatus(environmentId: EnvironmentId | null): {
+export function useWhatsAppStatus(
+  environmentId: EnvironmentId | null,
+  /** Scient's own number instead of the user's WhatsApp. */
+  account?: "scient",
+): {
   readonly status: WhatsAppStatus | null;
   readonly error: string | null;
 } {
   const view = useEnvironmentSubscription(
-    environmentId === null ? null : whatsAppStatus({ environmentId, input: {} }),
+    environmentId === null
+      ? null
+      : whatsAppStatus({ environmentId, input: account ? { account } : {} }),
   );
   return { status: view.data, error: view.error };
+}
+
+/** The user's number or Scient's own, whichever is linked: either makes WhatsApp usable. */
+export function useWhatsAppLink(
+  environmentId: EnvironmentId | null,
+): WhatsAppLinkState | undefined {
+  const mine = useWhatsAppStatus(environmentId).status?.state;
+  const scients = useWhatsAppStatus(environmentId, "scient").status?.state;
+  return isWhatsAppInstalled(mine) || !isWhatsAppInstalled(scients) ? mine : scients;
 }
 
 export function isWhatsAppInstalled(state: WhatsAppLinkState | undefined): boolean {

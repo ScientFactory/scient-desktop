@@ -455,8 +455,6 @@ export async function runStressScenario<R extends DocumentReconciliation>(
     else if (roll < 0.87) await toggleConnection();
     else if (roll < 0.9) toggleComposition();
     else if (snapshot().conflict !== null) choose();
-    else if (snapshot().attention !== null && snapshot().publicationOutcome === "unchanged")
-      void current.coordinator.reviewUnchangedRefusal(disk.revision);
     else if (snapshot().error !== null) void current.coordinator.retry();
     else if (roll < 0.95) current.coordinator.setConnected(true);
     checkRefusedMerge();
@@ -473,8 +471,6 @@ export async function runStressScenario<R extends DocumentReconciliation>(
     if (composing) toggleComposition();
     // The watcher eventually reports the last agent write, even if no hint did.
     if (round === 0) current.coordinator.noteFreshnessHint();
-    if (snapshot().attention !== null && snapshot().publicationOutcome === "unchanged")
-      void current.coordinator.reviewUnchangedRefusal(disk.revision);
     while (pending.length > 0) {
       await completeOldest(false);
       checkRefusedMerge();

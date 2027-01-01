@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalFetch:off globalTimers:off globalDate:off globalRandom:off -- This package is the reviewed Node filesystem and download boundary for app-private provider runtimes; all network and timer dependencies are injectable or bounded at its public API, and retry spacing reads the clock and randomness directly.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-fetch, effecttsgo/global-timers, effecttsgo/global-date, effecttsgo/global-random -- This package is the reviewed Node filesystem and download boundary for app-private provider runtimes; all network and timer dependencies are injectable or bounded at its public API, and retry spacing reads the clock and randomness directly.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
@@ -58,7 +58,7 @@ export type ManagedRuntimeFailureClass =
   | "busy"
   | "other";
 
-// @effect-diagnostics-next-line extendsNativeError:off - @scientfactory/provider-runtime has no Effect runtime; callers catch it as a native error.
+// oxlint-disable-next-line effecttsgo/extends-native-error -- @scientfactory/provider-runtime has no Effect runtime; callers catch it as a native error.
 export class ManagedRuntimeFileError extends Error {
   readonly failureClass: ManagedRuntimeFailureClass | undefined;
   /** Whether trying the same change again later may succeed, when the class alone can't say. */
@@ -135,7 +135,7 @@ function assertAllowedHttpsUrl(url: URL, allowedHosts: ReadonlySet<string>): voi
 }
 
 /** A failure another try can fix: a busy server, a dropped connection, a stall. */
-// @effect-diagnostics-next-line extendsNativeError:off - internal to the download loop; never leaves this module.
+// oxlint-disable-next-line effecttsgo/extends-native-error -- internal to the download loop; never leaves this module.
 class TransientDownloadFailure extends Error {
   readonly kind: "status" | "connection" | "stalled" | "cut-off";
   /** Short reason for progress text, e.g. `HTTP 504`. */

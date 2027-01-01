@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Saved folders are plain folders on this computer.
+// oxlint-disable effecttsgo/node-builtin-import -- Saved folders are plain folders on this computer.
 /**
  * Folders Scient keeps for the user (personal skills, local connectors) change in one step. Each
  * change leaves `<stamp>-created|replaced|removed`: the earlier folder (empty for a new one) and
@@ -16,7 +16,7 @@ const ENTRY = /^(.+)-(created|replaced|removed)(\.meta)?$/u;
 
 export type HistoryKind = "created" | "replaced" | "removed";
 
-// @effect-diagnostics-next-line extendsNativeError:off -- plain async folder helpers; owners map it to their typed errors.
+// oxlint-disable-next-line effecttsgo/extends-native-error -- plain async folder helpers; owners map it to their typed errors.
 export class FolderHistoryError extends Error {
   override readonly name = "FolderHistoryError";
   readonly reason: "unsafe" | "not-found" | "no-history";

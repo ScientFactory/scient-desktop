@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Checks filesystem ownership and permissions without opening credentials.
+// oxlint-disable effecttsgo/node-builtin-import -- Checks filesystem ownership and permissions without opening credentials.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 

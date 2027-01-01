@@ -1,4 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off -- gated integration test uses an explicitly selected Python.
+// oxlint-disable effecttsgo/node-builtin-import -- gated integration test runs an explicitly selected Python.
+import * as NodeChildProcess from "node:child_process";
 import * as NodeProcess from "node:process";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -18,11 +19,31 @@ import * as LocalComputeStore from "./LocalComputeStore.ts";
 import * as ScientificRuntimePreferences from "./ScientificRuntimePreferences.ts";
 import { ComputeSessionService, layerWithRuntimeBindings } from "./ComputeSessionService.ts";
 import { pythonRuntimeBinding } from "./PythonComputeRuntime.ts";
+import { PROBE_SCRIPT, parseProbeOutput } from "./PythonRuntimeAdapter.ts";
 
 const TEST_PYTHON = NodeProcess.env.SCIENT_TEST_PYTHON;
 const PYTHON = ComputeLanguageId.make("python");
 
+/** Makes any Python look like one on Windows, where these calls wait for WMI. */
+const WMI_IS_STALLED = [
+  "import importlib.metadata, json, os, platform, sys",
+  "def stalled(*_): raise SystemExit('the probe asked WMI')",
+  "platform.machine = platform.uname = platform.win32_ver = stalled",
+  "sys.platform = 'win32'",
+  "os.environ.pop('PROCESSOR_ARCHITEW6432', None)",
+  "os.environ['PROCESSOR_ARCHITECTURE'] = 'AMD64'",
+].join("\n");
+
 describe.runIf(Boolean(TEST_PYTHON))("Python Compute service integration", () => {
+  it("checks a Python on Windows without asking WMI", () => {
+    const stdout = NodeChildProcess.execFileSync(
+      TEST_PYTHON!,
+      ["-I", "-c", `${WMI_IS_STALLED}\n${PROBE_SCRIPT}`],
+      { encoding: "utf8" },
+    );
+    expect(parseProbeOutput(stdout)).toMatchObject({ architecture: "AMD64", platform: "win32" });
+  });
+
   it.live("starts and closes the real kernel twice through verifyRuntime", () =>
     Effect.scoped(
       Effect.gen(function* () {

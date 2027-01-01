@@ -1,5 +1,5 @@
 import { expect, it } from "vite-plus/test";
-import type { ApiKeyAuth } from "@t3tools/contracts";
+import type { ApiKeyAuth } from "@t3tools/contracts/scient/accounts";
 import { accountRequest, checkAccountRequest, publicAccountAddresses } from "./request.ts";
 
 it("limits methods, origins and literal network addresses before account use", () => {

@@ -1,4 +1,4 @@
-import type { ScientPluginSummary } from "@t3tools/contracts";
+import type { ScientPluginSummary } from "@t3tools/contracts/scient/extensions";
 import { PlugIcon, type LucideIcon } from "lucide-react";
 import compute from "./icons/compute.svg";
 import devices from "./icons/devices.svg";

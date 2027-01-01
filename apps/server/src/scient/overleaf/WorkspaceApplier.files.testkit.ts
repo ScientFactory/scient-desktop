@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- reason not recorded before the move to Oxlint
 /**
  * The file layer an applier test runs on: real native publication and private
  * retention under `root`. Free of the test runner, so a child process can run

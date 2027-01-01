@@ -22,6 +22,7 @@ export const FILL = "scient:accounts:fill";
 export const CAPTURE_ALLOWED = "scient:accounts:capture-allowed";
 export const CAPTURE = "scient:accounts:capture";
 export const CAPTURED = "scient:accounts:captured";
+export const HUJI_ID_TYPED = "scient:accounts:huji-id-typed";
 
 export const LOGIN_FORM = "scient:accounts:login-form";
 export const SIGN_IN_PAGE = "scient:accounts:sign-in-page";
@@ -51,3 +52,12 @@ export const READ_SESSIONS = "scient:accounts:read-sessions";
 export const CHROME_SIGN_IN_BROWSER = "scient:accounts:chrome-sign-in-browser";
 export const CHROME_SIGN_IN = "scient:accounts:chrome-sign-in";
 export const END_CHROME_SIGN_IN = "scient:accounts:end-chrome-sign-in";
+export const DETAIL_FOCUS = "scient:accounts:detail-focus";
+export const INSERT_DETAIL = "scient:accounts:insert-detail";
+export const DETAIL_RESULT = "scient:accounts:detail-result";
+/** App to desktop: a tab's code buttons. Back: whether its code box is in view, and presses. */
+export const OFFER_CODES = "scient:accounts:offer-codes";
+export const CODE_OFFER = "scient:accounts:code-offer";
+/** Desktop to page preload: watch the code box. Back: where it is. */
+export const WATCH_CODE_BOX = "scient:accounts:watch-code-box";
+export const CODE_BOX = "scient:accounts:code-box";

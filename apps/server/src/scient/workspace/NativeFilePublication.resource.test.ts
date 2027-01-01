@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Real staged native resource and receipt negative controls.
+// oxlint-disable effecttsgo/node-builtin-import -- Real staged native resource and receipt negative controls.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";

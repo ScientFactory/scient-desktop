@@ -2,7 +2,7 @@
  * Copying rendered math from chat. A selection that starts or ends inside an
  * equation copies the whole equation, and the HTML flavour carries each
  * equation's TeX source (`data-markdown-copy`) instead of KaTeX's visual and
- * accessibility DOM. Mounted by `markdown-clipboard.ts`.
+ * accessibility DOM. Mounted by `@t3tools/shared/markdownClipboard` (scientClipboard.ts).
  */
 
 const MATH_COPY_SELECTOR =

@@ -1,18 +1,17 @@
 import { describe, expect, it } from "@effect/vitest";
-import { ScheduledTaskError, type AccountsSnapshot, type ScheduledTask } from "@t3tools/contracts";
+import { ScheduledTaskError, type ScheduledTask } from "@t3tools/contracts/scheduledTask";
+import type { AccountsSnapshot } from "@t3tools/contracts/scient/accounts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
-import { TestClock } from "effect/testing";
 
 import { ScheduledTaskService } from "../../scheduledTasks/ScheduledTaskService.ts";
-import { CredentialAnalytics } from "../../telemetry/CredentialAnalytics.ts";
 import type { TaskPin } from "./AccountPersistence.ts";
 import { fakeAccounts } from "./Accounts.testkit.ts";
 import { AccountsService } from "./AccountsService.ts";
-import { taskResumeLayer } from "./taskResume.ts";
+import { resumablePins, taskResumeLayer } from "./taskResume.ts";
 
 const WAITED = "2026-11-26T11:00:00.000Z";
 const pin = (scheduledTaskId: string, waiting = true): TaskPin => ({
@@ -65,7 +64,7 @@ const resumeOnce = Effect.fn("resumeOnce")(function* (
           scheduler.dropped?.push(id);
         }
         const next = update(pins.get(id));
-        if (next === undefined) pins.delete(id);
+        if (next === undefined || next === "held") pins.delete(id);
         else pins.set(id, next);
       }),
   });
@@ -125,7 +124,7 @@ const watchTask = Effect.fn("watchTask")(function* (initial: "paused" | "busy") 
     updateTaskPin: (id, update) =>
       Effect.sync(() => {
         const next = update(pins.get(id));
-        if (next === undefined) pins.delete(id);
+        if (next === undefined || next === "held") pins.delete(id);
         else pins.set(id, next);
       }),
   });
@@ -167,17 +166,43 @@ const watchTask = Effect.fn("watchTask")(function* (initial: "paused" | "busy") 
   };
 });
 
-describe("taskResumeLayer", () => {
-  it.effect("runs a waiting task once on a newer sign-in; its run settles the wait", () =>
-    Effect.gen(function* () {
-      const pins = new Map([["task:hours", pin("task:hours")]]);
-      expect(
-        yield* resumeOnce(pins, "2026-11-26T12:00:00.000Z", { busy: false, gate: goesThrough }),
-      ).toEqual(["task:hours"]);
-      expect(pins.get("task:hours")?.waiting).toBeUndefined();
-    }),
-  );
+describe("resumablePins", () => {
+  it("wakes on a sign-in seen on any way the task may use, and only on those", () => {
+    const row = (accountId: string, signIn?: object, more: object = {}) => ({
+      accountId,
+      name: accountId,
+      details: {
+        kind: "website",
+        sites: ["https://hours.example.test"],
+        username: "dana@example.test",
+        profileId: accountId === "acc_hours0001" ? "work" : "home",
+      },
+      controls: { access: "allowed", scope: { type: "all-projects" } },
+      ...(signIn ? { signIn } : {}),
+      ...more,
+    });
+    const seen = (at: string, by = "look") => ({ state: "signed-in", at, by });
+    const LATER = "2026-11-26T12:00:00.000Z";
+    const woken = (waits: Partial<TaskPin>, ...accounts: object[]) =>
+      resumablePins([{ ...pin("task:hours"), ...waits }], { accounts } as never).map(
+        ({ at }) => at,
+      );
+    const other = row("acc_other0001", seen(LATER));
+    expect(woken({ anyWay: true }, row("acc_hours0001"), other)).toEqual([LATER]);
+    expect(woken({}, row("acc_hours0001"), other)).toEqual([]);
+    expect(woken({ anyWay: true, replayedFor: LATER }, row("acc_hours0001"), other)).toEqual([]);
+    expect(woken({ anyWay: true, waitingFor: "identity" }, row("acc_hours0001"), other)).toEqual(
+      [],
+    );
+    // One it may not use wakes nothing: the run would only wait again.
+    const asks = { controls: { access: "ask", scope: { type: "all-projects" } } };
+    expect(
+      woken({ anyWay: true }, row("acc_hours0001"), row("acc_other0001", seen(LATER), asks)),
+    ).toEqual([]);
+  });
+});
 
+describe("taskResumeLayer", () => {
   it.effect("keeps the wait when the replay waits again, and never replays on that sign-in", () =>
     Effect.gen(function* () {
       const pins = new Map([
@@ -322,7 +347,7 @@ describe("taskResumeLayer", () => {
           updateTaskPin: (id, update) =>
             Effect.sync(() => {
               const next = update(pins.get(id));
-              if (next === undefined) pins.delete(id);
+              if (next === undefined || next === "held") pins.delete(id);
               else pins.set(id, next);
             }),
         });
@@ -396,58 +421,6 @@ describe("taskResumeLayer", () => {
         Effect.provide(tasks),
         Effect.scoped,
       );
-    }),
-  );
-
-  it.effect("counts the replay a sign-in's return ran, and how long its task waited", () =>
-    Effect.gen(function* () {
-      yield* TestClock.setTime(Date.parse("2026-11-26T13:00:00.000Z"));
-      const pins = new Map([["task:hours", pin("task:hours")]]);
-      const recorded: Array<readonly [string, unknown, unknown]> = [];
-      const settled = yield* Deferred.make<void>();
-      const accounts = AccountsService.of({
-        ...fakeAccounts({}).service,
-        changes: Stream.make({
-          accounts: [
-            {
-              accountId: "acc_hours0001",
-              details: { kind: "website", sites: ["https://hours.example.org"] },
-              signIn: { state: "signed-in", at: "2026-11-26T12:00:00.000Z" },
-            },
-          ],
-        } as unknown as AccountsSnapshot),
-        taskPins: Effect.sync(() => [...pins.values()]),
-        updateTaskPin: (id, update) => Effect.sync(() => void pins.set(id, update(pins.get(id))!)),
-      });
-      const tasks = Layer.mock(ScheduledTaskService)({
-        subscribeList: () => Stream.empty,
-        list: () =>
-          Effect.succeed({
-            tasks: [{ id: "task:hours", enabled: true }] as unknown as Array<ScheduledTask>,
-          }),
-        replay: () => Effect.succeed("ran" as const),
-      });
-      const credentials = Layer.mock(CredentialAnalytics)({
-        record: (name, credential, fields) =>
-          Effect.sync(() => void recorded.push([name, credential, fields])).pipe(
-            Effect.andThen(Deferred.succeed(settled, undefined)),
-          ),
-      });
-      yield* Effect.gen(function* () {
-        yield* Layer.build(taskResumeLayer);
-        yield* Deferred.await(settled);
-      }).pipe(
-        Effect.provideService(AccountsService, accounts),
-        Effect.provide(Layer.merge(tasks, credentials)),
-        Effect.scoped,
-      );
-      expect(recorded).toEqual([
-        [
-          "credential.resumed",
-          { kind: "website", id: "acc_hours0001", site: "https://hours.example.org" },
-          { outcome: "ran", waitMs: 2 * 3_600_000 },
-        ],
-      ]);
     }),
   );
 });

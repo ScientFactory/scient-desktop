@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- reason not recorded before the move to Oxlint
 /** Host-owned namespace adapter. Policy, records and recovery stay in the mutation service. */
 import {
   armNativeCheckDeadline,
@@ -444,7 +444,7 @@ function helperServer(helperPath: string): HelperServer {
       reply = "";
       if (!closing) {
         hold(false);
-        // @effect-diagnostics-next-line globalTimers:off -- The helper process owns this plain-Promise lifecycle.
+        // oxlint-disable-next-line effecttsgo/global-timers -- The helper process owns this plain-Promise lifecycle.
         idle = setTimeout(() => void close(false), 1000);
         idle.unref();
       }

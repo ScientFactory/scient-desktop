@@ -6,15 +6,15 @@ import {
   getAddProjectInitialQuery,
   getCloneDestinationPath,
   getCloneDirectoryPath,
+  projectPathWhitespaceMessage,
   projectSubdirectory,
 } from "@t3tools/client-runtime/operations/projects";
+import { hasUnrepresentableProjectPathWhitespace } from "@t3tools/client-runtime/state/projects";
 import { resolvePastedPath } from "@t3tools/shared/path";
-import {
-  type EnvironmentId,
-  type ProjectIgnoredFile,
-  type ScopedProjectRef,
-  resolveEnvironmentMachineKind,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedProjectRef } from "@t3tools/contracts/environment";
+import type { ProjectIgnoredFile } from "@t3tools/contracts/project";
+import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import {
   type CloneProtocol,
   cloneUrlForProtocol,
@@ -27,7 +27,7 @@ import { useMessages, T, useGT, Var, plural, part } from "gt-react";
 import { create } from "zustand";
 
 import { type DraftId, useComposerDraftStore } from "../composerDraftStore";
-import { useAddProjectTargets, type AddProjectTarget } from "../hooks/useAddProjectTargets";
+import { useAddProjectTargets } from "../hooks/useAddProjectTargets";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { useLogicalProjectEnvironments } from "../hooks/useLogicalProjectEnvironments";
 import {
@@ -46,6 +46,7 @@ import { holdProjectCloneToasts, silenceProjectCloneToasts } from "../state/proj
 import { projectEnvironment } from "../state/projects";
 import { useDebouncedValue } from "../state/queries";
 import { useEnvironmentQuery } from "../state/query";
+import { getEnvironmentBrowsePlatform } from "./CommandPalette.logic";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { Button } from "./ui/button";
 import { Checkbox } from "./ui/checkbox";
@@ -112,16 +113,20 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
   const { environments } = useEnvironments();
   const logicalEnvironments = useLogicalProjectEnvironments(project, false);
   const availableTargets = useAddProjectTargets(project, logicalEnvironments);
-  const targets = request.onReady
-    ? availableTargets.filter((target) => target.environmentId === request.targetEnvironmentId)
-    : availableTargets;
+  // A machine leaves the live list once the clone gives it the project, so keep what was submitted.
+  const [submittedTargets, setSubmittedTargets] = useState<typeof availableTargets | null>(null);
+  const submitting = submittedTargets !== null;
+  const targets =
+    submittedTargets ??
+    (request.onReady
+      ? availableTargets.filter((target) => target.environmentId === request.targetEnvironmentId)
+      : availableTargets);
   const [targetId, setTargetId] = useState(request.targetEnvironmentId);
-  const [copyTarget, setCopyTarget] = useState<AddProjectTarget | null>(null);
   const defaultTarget =
     targets.toSorted(
       (a, b) => a.label.localeCompare(b.label) || a.environmentId.localeCompare(b.environmentId),
     )[0] ?? null;
-  const target = copyTarget ?? targets.find((t) => t.environmentId === targetId) ?? defaultTarget;
+  const target = targets.find((t) => t.environmentId === targetId) ?? defaultTarget;
   const source = environments.find((env) => env.environmentId === request.projectRef.environmentId);
   // An environment on an older version reports the remote URL as configured, login included.
   const sourceUrl = withoutRemoteUrlCredentials(
@@ -199,7 +204,6 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
     0,
   );
 
-  const [submitting, setSubmitting] = useState(false);
   const [progress, setProgress] = useState<FolderCopyProgress | null>(null);
   const [cancelling, setCancelling] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -269,13 +273,24 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
       setError(gt`Choose a folder on the other machine.`);
       return;
     }
-    setSubmitting(true);
+    if (
+      hasUnrepresentableProjectPathWhitespace(
+        destinationPath.trim(),
+        getEnvironmentBrowsePlatform(targetEnvironment?.serverConfig?.environment.platform.os),
+      )
+    ) {
+      setError(m(projectPathWhitespaceMessage));
+      return;
+    }
+    setSubmittedTargets(targets);
     setError(null);
+    // The defaults follow live machine and file lists, so a retry could pick others.
+    setTargetId(target.environmentId);
+    setSelected(selectedFiles);
     const requestedId = newProjectId();
     if (copyFolder) {
       const controller = new AbortController();
       pendingFolderCopy.current = controller;
-      setCopyTarget(target);
       try {
         const projectId = await copyProjectFolder({
           source: request.projectRef,
@@ -299,9 +314,8 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
           if (controller.signal.aborted) close();
           else {
             setError(thrownErrorMessage(cause, m) ?? gt`Could not copy the project folder.`);
-            setSubmitting(false);
+            setSubmittedTargets(null);
             setProgress(null);
-            setCopyTarget(null);
           }
         }
       }
@@ -325,6 +339,9 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
           remoteUrl,
           destinationPath: destinationPath.trim(),
           files: [...selectedFiles.keys()],
+          base64:
+            capabilities?.base64FileTransfer === true &&
+            targetEnvironment?.serverConfig?.environment.capabilities.base64FileTransfer === true,
         },
         request.onReady ? { waitUntilReady: true } : undefined,
       );
@@ -341,7 +358,7 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
     } catch (cause) {
       if (useRequest.getState().request === request) {
         setError(thrownErrorMessage(cause, m) ?? gt`Could not start the clone.`);
-        setSubmitting(false);
+        setSubmittedTargets(null);
       }
     }
     releaseToastHold();
@@ -425,8 +442,9 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
                 )}
               </div>
               <div className="flex min-w-0 flex-col gap-1">
-                {targets.length > 1 && copyTarget === null ? (
+                {targets.length > 1 ? (
                   <Select
+                    disabled={submitting}
                     value={target?.environmentId ?? null}
                     onValueChange={(value) => {
                       if (!value) return;
@@ -478,6 +496,7 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
                 </Label>
                 {sshUrl && httpsUrl ? (
                   <ToggleGroup
+                    disabled={submitting}
                     aria-label={gt`Clone protocol`}
                     value={protocol ? [protocol] : []}
                     onValueChange={(next) => {
@@ -505,8 +524,9 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
               </Label>
               <Input
                 id={`${id}-path`}
+                dir="ltr"
                 value={destinationPath}
-                disabled={copyFolder && submitting}
+                readOnly={submitting}
                 onChange={(event) => {
                   setPathOverride(resolvePastedPath(destinationPath, event.target.value));
                   setError(null);
@@ -528,7 +548,13 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
                         {gt`${{ selected: selectedFiles.size }} of ${{ total: allIgnoredFiles.data?.files.length ?? 0 }}`}
                         {selectedBytes > 0 ? ` · ${formatBytes(selectedBytes)}` : ""}
                       </span>
-                      <Button type="button" variant="ghost" size="xs" onClick={toggleShownFiles}>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="xs"
+                        disabled={submitting}
+                        onClick={toggleShownFiles}
+                      >
                         {allCopyableSelected
                           ? gt({ context: "select no files" })`None`
                           : gt({ context: "select all files" })`All`}
@@ -539,6 +565,7 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
                 {canSearchFiles && (allIgnoredFiles.data?.truncated || fileQuery.length > 0) ? (
                   // Native search inputs clear on Escape even during IME composition.
                   <Input
+                    dir="ltr"
                     size="sm"
                     type="text"
                     role="searchbox"
@@ -563,7 +590,13 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
                   />
                 ) : null}
                 {ignoredFiles.error ? (
-                  <p className="text-destructive-foreground text-xs">{ignoredFiles.error}</p>
+                  <p
+                    key="ignored-files-error"
+                    role="alert"
+                    className="text-destructive-foreground text-xs"
+                  >
+                    {ignoredFiles.error}
+                  </p>
                 ) : files.length === 0 ? (
                   <p className="text-muted-foreground text-xs">
                     {!ignoredFiles.isSuccess
@@ -579,7 +612,7 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
                         key={file.path}
                         file={file}
                         checked={selectedFiles.has(file.path)}
-                        disabled={atSelectionLimit && !selectedFiles.has(file.path)}
+                        disabled={submitting || (atSelectionLimit && !selectedFiles.has(file.path))}
                         onCheckedChange={(checked) => toggleFile(file, checked)}
                       />
                     ))}

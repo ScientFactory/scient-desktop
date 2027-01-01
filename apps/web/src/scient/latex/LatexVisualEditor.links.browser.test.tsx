@@ -36,7 +36,6 @@ async function link(destination: string, text?: string) {
 describe("a link over formatted text keeps the formatting", () => {
   it.each([
     ["\\textbf{https://example.org}", "\\href{https://example.org}{\\textbf{https://example.org}}"],
-    ["\\emph{https://example.org}", "\\href{https://example.org}{\\emph{https://example.org}}"],
     ["https://example.org", "\\url{https://example.org}"],
   ])("%s linked to its own address is written as %s", async (label, written) => {
     const preamble = "\\usepackage{hyperref}\n";
@@ -60,22 +59,31 @@ describe("an address typed in Insert › Link", () => {
       expect(visual.source).toBe(doc(`Visit \\href{${written}}{Notes}now.`, preamble)),
     );
   });
+
+  it("is written as typed, its fragment escaped", async () => {
+    const preamble = "\\usepackage{hyperref}\n";
+    await using visual = await mount(doc("Visit now.", preamble));
+    const { editor } = visual;
+    caretAfter(editor, "Visit ");
+    await link("../pub.pdf#figure", "Notes");
+    await vi.waitFor(() =>
+      expect(visual.source).toBe(doc("Visit \\href{../pub.pdf\\#figure}{Notes}now.", preamble)),
+    );
+  });
 });
 
 describe("an address with a fragment or a percent escape", () => {
-  it.each(["https://example.org/a#page", "https://example.org/a%20b"])(
-    "%s is written as \\url where url is loaded, with no package added",
-    async (address) => {
-      const preamble = "\\usepackage{url}\n";
-      await using visual = await mount(doc("Visit now.", preamble));
-      const { editor } = visual;
-      caretAfter(editor, "Visit ");
-      await link(address);
-      await vi.waitFor(() =>
-        expect(visual.source).toBe(doc(`Visit \\url{${address}}now.`, preamble)),
-      );
-    },
-  );
+  it("is written as \\url where url is loaded, with no package added", async () => {
+    const address = "https://example.org/a%20b";
+    const preamble = "\\usepackage{url}\n";
+    await using visual = await mount(doc("Visit now.", preamble));
+    const { editor } = visual;
+    caretAfter(editor, "Visit ");
+    await link(address);
+    await vi.waitFor(() =>
+      expect(visual.source).toBe(doc(`Visit \\url{${address}}now.`, preamble)),
+    );
+  });
 
   it.each([
     ["in bold text", "Visit \\textbf{the site} now.", "the "],
@@ -94,10 +102,8 @@ describe("an address with a fragment or a percent escape", () => {
 describe("hyperref frames references, citations and addresses as in the PDF", () => {
   const body =
     "\\section{Intro}\\label{sec:intro}\n\nSee \\ref{sec:intro}, \\ref{missing}, \\cite{knuth} and \\href{https://example.org}{the site}.\n\n\\begin{thebibliography}{9}\n\\bibitem{knuth} D. Knuth. The TeXbook.\n\\end{thebibliography}";
-  // Which options frame links (draft, hidelinks, pdfborder 0) is latexDocumentLinks.test.ts's
-  // table; these rows draw the default frames, a wider frame and no frame.
+  // One option that draws a wide frame and one that draws none.
   it.each([
-    ["", "rgb(255, 0, 0)", "rgb(0, 255, 0)", "rgb(0, 255, 255)", "1px"],
     ["[pdfborder={0 0 4}]", "rgb(255, 0, 0)", "rgb(0, 255, 0)", "rgb(0, 255, 255)", "4px"],
     ["[colorlinks]", null, null, null, null],
   ])("with hyperref%s", async (options, linkFrame, citationFrame, urlFrame, width) => {

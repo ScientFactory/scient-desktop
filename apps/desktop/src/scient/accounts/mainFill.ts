@@ -1,17 +1,14 @@
-// @effect-diagnostics globalDate:off cryptoRandomUUID:off cryptoRandomUUIDInEffect:off -- Cookie transactions run as plain async Electron work.
+// oxlint-disable effecttsgo/global-date, effecttsgo/crypto-random-uuid-in-effect -- Cookie transactions run as plain async Electron work.
+import { BrowserImportSourceId, type BrowserImportResult } from "@t3tools/contracts/browserImport";
 import {
-  BrowserImportSourceId,
   BrowserProfileId,
   DEFAULT_BROWSER_PROFILE_ID,
-  EnvironmentId,
-  GOOGLE_SITE,
   INCOGNITO_BROWSER_PROFILE_ID,
-  IsoDateTime,
-  PRIMARY_LOCAL_ENVIRONMENT_ID,
-  type BrowserImportResult,
-  type DesktopFillMainResult,
-  type SessionCookie,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/browserProfile";
+import { EnvironmentId, IsoDateTime } from "@t3tools/contracts/baseSchemas";
+import { GOOGLE_SITE, type SessionCookie } from "@t3tools/contracts/scient/accounts";
+import { PRIMARY_LOCAL_ENVIRONMENT_ID } from "@t3tools/contracts/ipc";
+import type { DesktopFillMainResult } from "@t3tools/contracts/scient/desktopAccountsBridge";
 import {
   applyUnit,
   isLive,

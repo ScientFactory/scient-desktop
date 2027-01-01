@@ -1,13 +1,15 @@
-import type { EnvironmentId, ResolvedKeybindingsConfig } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 import { isHostPath } from "@t3tools/shared/path";
 import * as Schema from "effect/Schema";
 import { useGT } from "gt-react";
-import { lazy, Suspense, type ReactNode } from "react";
+import { lazy, Suspense, type ComponentProps, type ReactNode } from "react";
 
 import { FileExplorerPane } from "~/components/files/FileExplorerPane";
 import { Button } from "~/components/ui/button";
 import { Kbd } from "~/components/ui/kbd";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
+import { type ThreadWorkspace, useThreadFilesMutationId } from "~/hooks/useWorkspaceRevision";
 import { useWindowPreference } from "~/scient/multiWindow/windowPreferences";
 import { shortcutLabelForCommand } from "~/keybindings";
 import type { OpenFileOptions, RightPanelSurface } from "~/rightPanelStore";
@@ -125,39 +127,60 @@ export function PanelFilesLayout(props: {
     SCIENT_DEFAULT_RENDER_MARKDOWN,
     Schema.Boolean,
   );
-  if (
-    !open ||
-    !panelFilesColumnApplies(props.surface) ||
-    !props.cwd ||
-    props.projectName === null
-  ) {
-    return page;
-  }
-  // The file viewer's resizable explorer, so every tab shares the file list's width.
+  // Keep the page under the same parents when a tab gains or loses the Files column.
+  // Without a column, these wrappers must not add layout boxes.
+  const showFiles =
+    open && panelFilesColumnApplies(props.surface) && props.cwd && props.projectName !== null;
   return (
-    <div className="@container/panel-files flex min-h-0 flex-1">
-      <div className="flex min-h-0 min-w-0 flex-1 @max-[30rem]/panel-files:[&>aside]:hidden">
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col">{page}</div>
-        <FileExplorerPane resizable>
-          <Suspense fallback={null}>
-            <FileBrowserPanel
-              key={`${props.environmentId}:${props.cwd}`}
-              environmentId={props.environmentId}
-              cwd={props.cwd}
-              projectName={props.projectName}
-              selectedPath={null}
-              selectedPathRevealId={0}
-              onOpenFile={props.onOpenFile}
-              onOpenFileSource={props.onOpenFileSource}
-              onOpenFilePreview={(path) => {
-                setRenderMarkdownPreferred(true);
-                props.onOpenFile(path);
-              }}
-              workspaceMutationId={props.workspaceMutationId}
-            />
-          </Suspense>
-        </FileExplorerPane>
+    <div className={showFiles ? "@container/panel-files flex min-h-0 flex-1" : "contents"}>
+      <div
+        className={
+          showFiles
+            ? "flex min-h-0 min-w-0 flex-1 @max-[30rem]/panel-files:[&>aside]:hidden"
+            : "contents"
+        }
+      >
+        <div className={showFiles ? "flex min-h-0 min-w-0 flex-1 flex-col" : "contents"}>
+          {page}
+        </div>
+        {showFiles ? (
+          <FileExplorerPane resizable>
+            <Suspense fallback={null}>
+              <FileBrowserPanel
+                key={`${props.environmentId}:${props.cwd}`}
+                environmentId={props.environmentId}
+                cwd={props.cwd}
+                projectName={props.projectName}
+                selectedPath={null}
+                selectedPathRevealId={0}
+                onOpenFile={props.onOpenFile}
+                onOpenFileSource={props.onOpenFileSource}
+                onOpenFilePreview={(path) => {
+                  setRenderMarkdownPreferred(true);
+                  props.onOpenFile(path);
+                }}
+                workspaceMutationId={props.workspaceMutationId}
+              />
+            </Suspense>
+          </FileExplorerPane>
+        ) : null}
       </div>
     </div>
+  );
+}
+
+export function ThreadPanelFilesLayout({
+  workspace,
+  filesHead,
+  ...props
+}: Omit<ComponentProps<typeof PanelFilesLayout>, "workspaceMutationId"> & {
+  readonly workspace: ThreadWorkspace;
+  readonly filesHead: string | null;
+}) {
+  return (
+    <PanelFilesLayout
+      {...props}
+      workspaceMutationId={useThreadFilesMutationId(workspace.detailRef, filesHead)}
+    />
   );
 }

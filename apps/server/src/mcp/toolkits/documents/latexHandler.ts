@@ -1,11 +1,13 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The immutable PDF path is server-owned.
+// oxlint-disable effecttsgo/node-builtin-import -- The immutable PDF path is server-owned.
 import type {
   ScientLatexBuildSnapshot,
   ScientLatexDiagnostic,
+} from "@t3tools/contracts/scientLatex";
+import type {
   ScientLatexPdfBuildDiagnostic,
   ScientLatexPdfBuildInput,
   ScientLatexPdfBuildResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/latexPdfBuild";
 import * as NodeCrypto from "node:crypto";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
@@ -230,7 +232,7 @@ export const buildScientLatexForInvocation = Effect.fn("ScientLatexBuild.build")
   const { invocation, root } = authority;
   const workspaceFiles = yield* WorkspaceFileSystem;
   const mutationEpoch = yield* workspaceFiles
-    .getMutationEpoch({ cwd: root })
+    .getMutationEpoch({ cwd: root, scope: "declared" })
     .pipe(
       Effect.mapError(() =>
         toolError(
@@ -293,7 +295,7 @@ export const buildScientLatexForInvocation = Effect.fn("ScientLatexBuild.build")
     );
   }
   const observedMutationEpoch = yield* workspaceFiles
-    .getMutationEpoch({ cwd: latexSource.canonicalRoot })
+    .getMutationEpoch({ cwd: latexSource.canonicalRoot, scope: "declared" })
     .pipe(
       Effect.mapError(() =>
         toolError(
@@ -486,6 +488,14 @@ export const buildScientLatexForInvocation = Effect.fn("ScientLatexBuild.build")
             ),
           ),
         );
+        const publishedButStale = (message: string) =>
+          toolError("partial-publication", message, {
+            sourcePath: latexSource.sourcePath,
+            rootSourcePath: successfulSnapshot.rootRelativePath,
+            outputPath: output.outputPath,
+            publishedSource: source,
+            ...(receipt.mutationId === undefined ? {} : { mutationId: receipt.mutationId }),
+          });
         if (
           receipt.publicationEpoch === undefined ||
           !(yield* builds.acknowledgeOutputPublication({
@@ -496,16 +506,16 @@ export const buildScientLatexForInvocation = Effect.fn("ScientLatexBuild.build")
             publicationEpoch: receipt.publicationEpoch,
           }))
         )
-          return yield* toolError(
-            "partial-publication",
+          return yield* publishedButStale(
             "The project PDF was published, but its original build evidence could not be bound to the exact retained publication receipt.",
-            {
-              sourcePath: latexSource.sourcePath,
-              rootSourcePath: successfulSnapshot.rootRelativePath,
-              outputPath: output.outputPath,
-              publishedSource: source,
-              ...(receipt.mutationId === undefined ? {} : { mutationId: receipt.mutationId }),
-            },
+          );
+        // Compare only. Rebinding the build to this later epoch would hide a concurrent save.
+        const currentEpoch = yield* workspaceFiles
+          .getMutationEpoch({ cwd: latexSource.canonicalRoot, scope: "declared" })
+          .pipe(Effect.orElseSucceed(() => null));
+        if (currentEpoch !== receipt.publicationEpoch)
+          return yield* publishedButStale(
+            "Scient wrote the PDF but could not confirm its inputs were still current. Rebuild before using it.",
           );
         return {
           _tag: "written" as const,

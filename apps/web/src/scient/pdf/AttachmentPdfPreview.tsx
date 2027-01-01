@@ -4,7 +4,7 @@ import type {
   PdfSourceResolution,
   PdfSourceResolver,
 } from "@scientfactory/document-artifacts";
-import { ThreadId, type EnvironmentId } from "@t3tools/contracts";
+import { ThreadId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { lazy, Suspense, useEffect, useState } from "react";
 
 import { useAssetUrlState } from "~/assets/assetUrls";

@@ -1,7 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 
 import {
-  stripDesktopOriginHeaders,
+  rewriteMainWindowRequestHeaders,
   type MainWindowRequestHeaderPolicy,
 } from "./RemoteRequestHeaders.ts";
 
@@ -10,6 +10,7 @@ const packagedPolicy: MainWindowRequestHeaderPolicy = {
   // SCIENT-FORK:START — Electron keeps one listener per session, so it covers every open app window.
   mainWebContentsIds: new Set([42]),
   // SCIENT-FORK:END
+  appVersion: "0.1.18",
   clerkFrontendApiHostname: "clerk.t3.codes",
   isDevelopment: false,
 };
@@ -18,7 +19,7 @@ describe("RemoteRequestHeaders", () => {
   it.each(["https://remote.example.com/.well-known/t3/environment"])(
     "strips Origin and Sec-Fetch-* on outbound main-window %s requests",
     (url) => {
-      const headers = stripDesktopOriginHeaders(packagedPolicy, {
+      const headers = rewriteMainWindowRequestHeaders(packagedPolicy, {
         url,
         webContentsId: 42,
         frame: { parent: null },
@@ -41,7 +42,7 @@ describe("RemoteRequestHeaders", () => {
   );
 
   it("strips lowercase origin headers and allows null frames (WebSocket upgrades and workers)", () => {
-    const headers = stripDesktopOriginHeaders(packagedPolicy, {
+    const headers = rewriteMainWindowRequestHeaders(packagedPolicy, {
       url: "wss://remote.example.com/ws",
       webContentsId: 42,
       frame: null,
@@ -57,24 +58,34 @@ describe("RemoteRequestHeaders", () => {
     });
   });
 
-  it("preserves headers for Clerk frontend API requests", () => {
-    for (const url of ["https://clerk.t3.codes/v1/client", "https://CLERK.T3.CODES./v1/client"]) {
-      const headers = stripDesktopOriginHeaders(packagedPolicy, {
+  it("names Scient to Clerk's frontend API and keeps its other headers", () => {
+    const originHeaders = { Origin: "t3code://app", "Sec-Fetch-Site": "cross-site" };
+    for (const [url, otherHeaders] of [
+      ["https://clerk.t3.codes/v1/client", originHeaders],
+      ["https://CLERK.T3.CODES./v1/client", originHeaders],
+      // Chromium sends no Origin on simple GETs.
+      ["https://clerk.t3.codes/v1/environment", {}],
+    ] as const) {
+      const headers = rewriteMainWindowRequestHeaders(packagedPolicy, {
         url,
         webContentsId: 42,
         frame: { parent: null },
         requestHeaders: {
-          Origin: "t3code://app",
-          "Sec-Fetch-Site": "cross-site",
+          ...otherHeaders,
+          "User-Agent":
+            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) T3Code/0.1.18 Chrome/146.0.0.0 Electron/44.0.0 Safari/537.36",
         },
       });
-      assert.isUndefined(headers);
+      assert.deepEqual(headers, {
+        ...otherHeaders,
+        "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) Gecko/20100101 Scient/0.1.18",
+      });
     }
   });
 
   it("never touches sandboxed iframes (Origin: null), subframes, or other webContents", () => {
     assert.isUndefined(
-      stripDesktopOriginHeaders(packagedPolicy, {
+      rewriteMainWindowRequestHeaders(packagedPolicy, {
         url: "https://remote.example.com/api/test",
         webContentsId: 42,
         frame: { parent: null },
@@ -86,7 +97,7 @@ describe("RemoteRequestHeaders", () => {
     );
 
     assert.isUndefined(
-      stripDesktopOriginHeaders(packagedPolicy, {
+      rewriteMainWindowRequestHeaders(packagedPolicy, {
         url: "https://remote.example.com/api/test",
         webContentsId: 42,
         frame: { parent: {} },
@@ -98,7 +109,7 @@ describe("RemoteRequestHeaders", () => {
     );
 
     assert.isUndefined(
-      stripDesktopOriginHeaders(packagedPolicy, {
+      rewriteMainWindowRequestHeaders(packagedPolicy, {
         url: "https://remote.example.com/api/test",
         webContentsId: 99,
         frame: { parent: null },
@@ -110,7 +121,7 @@ describe("RemoteRequestHeaders", () => {
     );
 
     assert.isUndefined(
-      stripDesktopOriginHeaders(packagedPolicy, {
+      rewriteMainWindowRequestHeaders(packagedPolicy, {
         url: "https://remote.example.com/api/test",
         webContentsId: undefined,
         frame: null,
@@ -122,7 +133,7 @@ describe("RemoteRequestHeaders", () => {
     );
 
     assert.isUndefined(
-      stripDesktopOriginHeaders(packagedPolicy, {
+      rewriteMainWindowRequestHeaders(packagedPolicy, {
         url: "https://remote.example.com/api/test",
         webContentsId: 42,
         frame: { parent: null },

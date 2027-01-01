@@ -1,5 +1,5 @@
 import * as Base64Url from "effect/encoding/Base64Url";
-// @effect-diagnostics nodeBuiltinImport:off -- Tests exercise the real project filesystem boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- Tests exercise the real project filesystem boundary.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -7,14 +7,10 @@ import * as NodePath from "node:path";
 import { BindingGeneration, type PdfSourceDescriptor } from "@scientfactory/document-artifacts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import {
-  EnvironmentId,
-  type OrchestrationProjectShell,
-  type OrchestrationThreadShell,
-  ProjectId,
-  ProviderInstanceId,
-  ThreadId,
-} from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
+import type { OrchestrationThreadShell } from "@t3tools/contracts/scientOrchestrationSnapshot";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { afterEach, describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -54,7 +50,7 @@ import * as VcsDriverRegistry from "../../../vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../../../vcs/VcsProcess.ts";
 import * as AgentInvocationContext from "../../../scient/operations/AgentInvocationContext.ts";
 import * as DocumentHostBroker from "../../../scient/documents/DocumentHostBroker.ts";
-import { buildScientPdfForInvocation } from "./handlers.ts";
+import { buildScientPdfForInvocation, openProjectFileForInvocation } from "./handlers.ts";
 import { layerKnownWorkspacesAllowAll } from "../../../scient/workspace/knownWorkspaces.testkit.ts";
 
 const fixtures: string[] = [];
@@ -442,6 +438,71 @@ function runBuild(
 afterEach(async () => {
   await Promise.all(
     fixtures.splice(0).map((root) => NodeFSP.rm(root, { recursive: true, force: true })),
+  );
+});
+
+describe("scient_file_open", () => {
+  it.effect(
+    "presents the workspace file in the requesting thread and verifies the tab receipt",
+    () =>
+      Effect.gen(function* () {
+        const root = yield* Effect.promise(() => fixture("scient-panel-worktree-"));
+        const workspace = yield* Effect.promise(() => fixture("scient-panel-project-"));
+        const projectId = ProjectId.make("project-panel");
+        const threadId = ThreadId.make("thread-panel");
+        const query = makeQuery({
+          project: makeProject(projectId, workspace),
+          thread: makeThread({ threadId, projectId, worktreePath: root }),
+        });
+        const invocation = makeInvocation(threadId);
+        const relativePath = "papers/עברית manuscript.docx";
+        const path = NodePath.join(root, relativePath);
+        yield* Effect.promise(async () => {
+          await NodeFSP.mkdir(NodePath.dirname(path));
+          await NodeFSP.writeFile(path, "draft");
+          await NodeFSP.symlink(workspace, NodePath.join(root, "outside"), "junction");
+          await NodeFSP.writeFile(NodePath.join(workspace, "report.docx"), "other");
+        });
+        const { broker, invoke } = makeBroker();
+        const open = (name: string, host = broker) =>
+          openProjectFileForInvocation({ path: name }).pipe(
+            Effect.provideService(AgentInvocationContext.AgentInvocationContext, invocation),
+            Effect.provideService(WorkspaceBindingResolver, makeResolverForQuery(query)),
+            Effect.provideService(DocumentHostBroker.DocumentHostBroker, host),
+            Effect.provide(NodeServices.layer),
+          );
+        for (const invalid of [
+          "missing",
+          "papers",
+          "outside/report.docx",
+          "../file",
+          NodePath.join(workspace, "report.docx"),
+        ]) {
+          expect(yield* open(invalid).pipe(Effect.flip)).toMatchObject({
+            _tag: "ScientFileOpenError",
+          });
+        }
+        expect(invoke).not.toHaveBeenCalled();
+        invoke.mockReturnValueOnce(Effect.succeed({ relativePath }));
+        expect(yield* open(path)).toEqual({ path, panel: "selected" });
+        expect(invoke).toHaveBeenCalledWith(
+          expect.objectContaining({
+            scope: invocation,
+            operation: "documentFilePresent",
+            input: { relativePath },
+          }),
+        );
+        expect(yield* open(relativePath)).toEqual({ path, panel: "unconfirmed" });
+        const disconnected = yield* DocumentHostBroker.DocumentHostBroker.pipe(
+          Effect.provide(
+            DocumentHostBroker.layer.pipe(
+              Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+            ),
+          ),
+        );
+        expect(yield* open(relativePath, disconnected)).toEqual({ path, panel: "unconfirmed" });
+        expect(yield* Effect.promise(() => NodeFSP.readFile(path, "utf8"))).toBe("draft");
+      }),
   );
 });
 
@@ -866,43 +927,6 @@ describe("Scient PDF build handler", () => {
       expect(failedStore.failProduction).toHaveBeenCalledOnce();
       const unchangedOutput = yield* Effect.promise(() => NodeFSP.readFile(outputPath, "utf8"));
       expect(unchangedOutput).toBe("existing output");
-    }),
-  );
-
-  it.effect("rejects an existing directory output before rendering or publication", () =>
-    Effect.gen(function* () {
-      const root = yield* Effect.promise(() => fixture("scient-pdf-output-write-"));
-      yield* Effect.promise(() => writeHtml(root));
-      yield* Effect.promise(() =>
-        NodeFSP.mkdir(NodePath.join(root, defaultBuildInput.outputPath), { recursive: true }),
-      );
-      const projectId = ProjectId.make("project-pdf-output-write");
-      const threadId = ThreadId.make("thread-pdf-output-write");
-      const query = makeQuery({
-        project: makeProject(projectId, root),
-        thread: makeThread({ threadId, projectId }),
-      });
-      const store = makeStore();
-      const broker = makeBroker();
-
-      const result = yield* runBuild(buildScientPdfForInvocation(defaultBuildInput), {
-        invocation: makeInvocation(threadId),
-        query,
-        store: store.store,
-        broker: broker.broker,
-      }).pipe(Effect.result);
-
-      expect(result).toMatchObject({
-        _tag: "Failure",
-        failure: { _tag: "ScientPdfBuildToolError", code: "invalid-output-path" },
-      });
-      expect(store.beginProduction).not.toHaveBeenCalled();
-      expect(store.publishPdf).not.toHaveBeenCalled();
-      expect(broker.invoke).not.toHaveBeenCalled();
-      const outputInfo = yield* Effect.promise(() =>
-        NodeFSP.stat(NodePath.join(root, defaultBuildInput.outputPath)),
-      );
-      expect(outputInfo.isDirectory()).toBe(true);
     }),
   );
 

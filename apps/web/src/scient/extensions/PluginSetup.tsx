@@ -1,4 +1,5 @@
-import { AuthProvidersManageScope, type ServerProvider } from "@t3tools/contracts";
+import { AuthProvidersManageScope } from "@t3tools/contracts/auth";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { Link } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 

@@ -1,24 +1,24 @@
-// @effect-diagnostics nodeBuiltinImport:off globalJsonInEffect:off - Notes and their manifests live alongside the project transcript.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-json-in-effect -- Notes and their manifests live alongside the project transcript.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeCrypto from "node:crypto";
+import { CommandId, ThreadId, type ProjectId } from "@t3tools/contracts/baseSchemas";
+import { RecordingSessionId } from "@t3tools/contracts/recordingSession";
+import { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
-  CommandId,
-  RecordingSessionId,
-  ModelSelection,
-  ThreadId,
   isProviderAvailable,
   isProviderTextGenerationCapable,
-  resolveProjectProviderInstanceEnabled,
-  type ProjectId,
-  type RuntimeMode,
   type ServerProvider,
+} from "@t3tools/contracts/server";
+import {
+  resolveProjectProviderInstanceEnabled,
   type ServerSettings,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import * as Clock from "effect/Clock";
 import {
   pickModelSelection,
-  resolveChatModelFromOptions,
+  resolveInstanceAutomaticModel,
   resolveSelectableModel,
 } from "@t3tools/shared/model";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
@@ -27,7 +27,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Intake from "../orchestration-v2/ThreadMessageIntake.ts";
-import * as Providers from "../provider/ProviderInstanceRegistry.ts";
+import * as Providers from "../provider/ProviderRegistry.ts";
 import * as Projects from "../project/ProjectService.ts";
 import * as Settings from "../serverSettings.ts";
 import { atomicWrite } from "./ledger.ts";
@@ -119,9 +119,19 @@ export function resolveRecordingNotesModel(
     )
       return null;
     const models = provider.models.filter((model) => model.supportsTextGeneration !== false);
-    const slug = automatic
-      ? resolveChatModelFromOptions(provider.driver, selection.model, models)
-      : resolveSelectableModel(provider.driver, selection.model, models);
+    const slug =
+      resolveSelectableModel(provider.driver, selection.model, models) ??
+      (automatic
+        ? resolveInstanceAutomaticModel({
+            driver: provider.driver,
+            models: provider.models,
+            preferences: defaults.providerModelPreferences?.[provider.instanceId],
+            favoriteSlugs: (defaults.favorites ?? []).flatMap((favorite) =>
+              favorite.provider === provider.instanceId ? [favorite.model] : [],
+            ),
+            accepts: (model) => model.supportsTextGeneration !== false,
+          })
+        : undefined);
     return slug && models.some((model) => model.slug === slug && !model.unavailableReason)
       ? pickModelSelection(selection, provider.instanceId, slug)
       : null;
@@ -150,9 +160,8 @@ const notesModel = Effect.fn("RecordingNotes.notesModel")(function* (
   const settings = yield* Settings.ServerSettingsService;
   const configured = yield* settings.getSettings;
   const defaults = resolveProjectSettings(configured, project.id, project).settings;
-  const registry = yield* Providers.ProviderInstanceRegistry;
-  const instances = yield* registry.listInstances;
-  const providers = yield* Effect.forEach(instances, (instance) => instance.snapshot.getSnapshot);
+  // The published catalogs, so notes start on the default a new chat shows.
+  const providers = yield* (yield* Providers.ProviderRegistry).getProviders;
   const modelSelection = resolveRecordingNotesModel(
     configured,
     project,

@@ -17,6 +17,8 @@ export interface VoiceWavClip {
   readonly base64: string;
   readonly sampleRateHz: typeof VOICE_CLIP_SAMPLE_RATE_HZ;
   readonly durationMs: number;
+  /** Whether it stands clear of the microphone's own noise long enough to hold speech, if measured. */
+  readonly spoken?: boolean;
 }
 
 /**
@@ -30,12 +32,35 @@ export function encodeWavClip(
   frames: readonly Float32Array[],
   inputSampleRate: number,
 ): VoiceWavClip {
-  const mono = concatFrames(frames);
-  const resampled = resampleAudio(mono, inputSampleRate, VOICE_CLIP_SAMPLE_RATE_HZ);
-  const wavBytes = encodeWav(resampled);
-  const base64 = Base64.encode(wavBytes);
-  const durationMs = Math.round((resampled.length / VOICE_CLIP_SAMPLE_RATE_HZ) * 1000);
-  return { wavBytes, base64, sampleRateHz: VOICE_CLIP_SAMPLE_RATE_HZ, durationMs };
+  const { wavBytes, durationMs } = encodeWavBytes(frames, inputSampleRate);
+  return {
+    wavBytes,
+    base64: Base64.encode(wavBytes),
+    sampleRateHz: VOICE_CLIP_SAMPLE_RATE_HZ,
+    durationMs,
+  };
+}
+
+/** The clip without its transport projection, for audio that waits on disk until it is sent. */
+export function encodeWavBytes(frames: readonly Float32Array[], inputSampleRate: number) {
+  const resampled = resampleAudio(concatFrames(frames), inputSampleRate, VOICE_CLIP_SAMPLE_RATE_HZ);
+  return {
+    wavBytes: encodeWav(resampled),
+    durationMs: Math.round((resampled.length / VOICE_CLIP_SAMPLE_RATE_HZ) * 1000),
+  };
+}
+
+/** The samples of a clip this module encoded. */
+export function decodeWavSamples(wavBytes: Uint8Array): Float32Array {
+  const view = new DataView(wavBytes.buffer, wavBytes.byteOffset, wavBytes.byteLength);
+  const samples = new Float32Array(
+    Math.max(0, Math.floor((wavBytes.byteLength - WAV_HEADER_BYTES) / BYTES_PER_SAMPLE)),
+  );
+  for (let index = 0; index < samples.length; index += 1) {
+    const value = view.getInt16(WAV_HEADER_BYTES + index * BYTES_PER_SAMPLE, true);
+    samples[index] = value < 0 ? value / 0x8000 : value / 0x7fff;
+  }
+  return samples;
 }
 
 function concatFrames(frames: readonly Float32Array[]): Float32Array {
@@ -96,7 +121,7 @@ function resampleAudio(input: Float32Array, inputRate: number, outputRate: numbe
   return output;
 }
 
-function encodeWav(samples: Float32Array): Uint8Array {
+function encodeWav(samples: Float32Array): Uint8Array<ArrayBuffer> {
   const dataSize = samples.length * BYTES_PER_SAMPLE;
   const buffer = new ArrayBuffer(WAV_HEADER_BYTES + dataSize);
   const view = new DataView(buffer);

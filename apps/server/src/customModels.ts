@@ -1,19 +1,19 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The settings transaction assigns an opaque credential ID synchronously before committing.
+// oxlint-disable effecttsgo/node-builtin-import -- The settings transaction assigns an opaque credential ID synchronously before committing.
 import * as NodeCrypto from "node:crypto";
 import {
   CustomModelError,
   requiresDedicatedCustomModelKey,
   DEDICATED_CUSTOM_MODEL_KEY_MESSAGE,
-  type AccountsError,
   validateCustomModelConnection,
   supportsModelConnections,
   type CustomModelConnection,
   type CustomModelSaveInput,
   type CustomModelsSettings,
-  type ModelReasoningMetadata,
-  type ProviderInstanceId,
-  type ServerSettings,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/customModels";
+import type { AccountsError } from "@t3tools/contracts/scient/accounts";
+import type { ModelReasoningMetadata } from "@t3tools/contracts/modelReasoning";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";

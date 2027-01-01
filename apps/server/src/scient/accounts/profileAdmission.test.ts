@@ -1,16 +1,15 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Issued files are real files in a temporary folder.
+// oxlint-disable effecttsgo/node-builtin-import -- Issued files are real files in a temporary folder.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { describe, expect, it } from "@effect/vitest";
-import {
-  BrowserProfileId,
-  EnvironmentId,
-  ProjectId,
-  ThreadId,
-  type PreviewAutomationStatus,
-} from "@t3tools/contracts";
-import { Deferred, Effect, Fiber, Stream } from "effect";
+import { BrowserProfileId } from "@t3tools/contracts/browserProfile";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { PreviewAutomationStatus } from "@t3tools/contracts/previewAutomation";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Stream from "effect/Stream";
 import { makeHarness } from "./Accounts.testkit.ts";
 import { AccountsService } from "./AccountsService.ts";
 import { profileGrant } from "./accessChanges.ts";

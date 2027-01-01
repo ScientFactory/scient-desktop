@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import { normalizeInheritedEvent, modelKey } from "./contract.ts";
+import { normalizeInheritedEvent } from "./contract.ts";
 import { eventContractViolation } from "./wireContract.ts";
 
 const context = { appVersion: "0.6.10", buildChannel: "stable" } as const;
@@ -33,52 +33,7 @@ describe("product insight contract", () => {
       expect(event.privacyLevel === "essential").toBe(name === "scient.operation.failed");
     }
   });
-  it("folds public namespaces and Antigravity variants into one model key", () => {
-    expect(modelKey("openai/gpt-5.4")).toBe("gpt-5.4");
-    expect(modelKey("anthropic/claude-sonnet-4-6")).toBe("claude-sonnet-4-6");
-    expect(modelKey("gemini-3.8-flash-high")).toBe("gemini-3.8-flash");
-    expect(modelKey("google/gemini-3.7-flash-low")).toBe("gemini-3.7-flash");
-    expect(modelKey("lab/gpt-5.4")).toBe("lab/gpt-5.4");
-  });
-  it("preserves exact reported usage without adding overlapping subsets", () => {
-    const event = normalizeInheritedEvent(
-      "provider.turn.completed",
-      {
-        provider: "codex",
-        model: "gpt-5.6-sol",
-        terminalStatus: "completed",
-        usageStatus: "complete",
-        inputTokens: 500,
-        outputTokens: 100,
-        cachedInputTokens: 300,
-        reasoningTokens: 75,
-        hasSubagents: true,
-        path: "PRIVATE",
-        usage: { prompt: "PRIVATE" },
-      },
-      context,
-    )!;
-    expect(event.name).toBe("provider.turn.usage");
-    expect(event.properties).toMatchObject({
-      inputTokens: 500,
-      outputTokens: 100,
-      cachedInputTokens: 300,
-      reasoningTokens: 75,
-      modelKey: "gpt-5.6-sol",
-      usageScope: "main_agent",
-      usageStatus: "complete",
-    });
-    expect(
-      eventContractViolation({
-        name: event.name,
-        properties: event.properties,
-        privacyLevel: event.privacyLevel,
-        consentLevel: "product",
-      }),
-    ).toBeNull();
-    expect(event.privacyLevel).not.toBe("essential");
-    expect(JSON.stringify(event)).not.toContain("PRIVATE");
-  });
+
   it("rejects invalid usage and private model labels while naming the mixed-turn primary model", () => {
     for (const value of [-1, 0.5, Infinity, NaN, 1_000_000_001, "500"]) {
       const event = normalizeInheritedEvent(

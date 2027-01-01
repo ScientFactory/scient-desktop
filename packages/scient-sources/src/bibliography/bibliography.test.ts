@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Parser fixtures are read synchronously from disk.
+// oxlint-disable effecttsgo/node-builtin-import -- Parser fixtures are read synchronously from disk.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The private folder's name is a host random value.
+// oxlint-disable effecttsgo/node-builtin-import -- The private folder's name is a host random value.
 /**
  * Windows TeX cannot handle non-ASCII profile paths, even via short names. Move a pre-locked
  * private folder on the same volume into ProgramData and persist its NTFS identity; never adopt a
@@ -84,7 +84,7 @@ export function isPrivateTexFolder(input: {
 }
 
 /** The SID in `whoami /user /fo csv /nh` output: `"host\name","S-1-5-21-…"`. */
-export function windowsUserSid(output: string): string | null {
+function windowsUserSid(output: string): string | null {
   return /"(S-1-[0-9-]+)"\s*$/u.exec(output.trim())?.[1] ?? null;
 }
 

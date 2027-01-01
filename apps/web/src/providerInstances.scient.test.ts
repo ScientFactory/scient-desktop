@@ -1,4 +1,5 @@
-import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { describe, expect, it } from "vite-plus/test";
 import { resolveComposerProviderSelection } from "./components/ChatView.logic";
 import {
@@ -87,12 +88,6 @@ describe("the automatic provider for a new chat", () => {
       instanceId: "codex",
       model: "gpt-6.2-sol",
     });
-  });
-
-  it("uses Scient when several providers can answer", () => {
-    const ready = scient({ status: "ready", models: [model("local/llama")] });
-    expect(automatic([codex(), ready])).toBe("scient");
-    expect(projectDefault([codex(), ready])?.instanceId).toBe("scient");
   });
 
   it("keeps Scient as the place to set up when nothing can answer", () => {

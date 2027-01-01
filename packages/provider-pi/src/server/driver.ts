@@ -3,17 +3,18 @@
  * enter through the optional resolver; protocol, probing and sessions remain
  * provider-package code.
  */
-import type { ServerProvider, ServerSettings } from "@t3tools/contracts";
-import { ProviderDriverKind } from "@t3tools/contracts";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import type { ServerSettings } from "@t3tools/contracts/settings";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as HttpClient from "effect/http/HttpClient";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import { PiSettings } from "../settings.ts";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
@@ -24,7 +25,7 @@ import {
 import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
 import { piUsageReader, type PiUsageReaderEnv } from "./usage.ts";
 import { PiMaintenanceResolver } from "./maintenance.ts";
-import type { PiAdapterOptions, PiAdapterDriverEnv } from "./adapter.ts";
+import type { PiAdapterOptions, PiAdapterDriverEnv, PiExtensionFreeModels } from "./adapter.ts";
 import { PiProviderCapabilities } from "./capabilities.ts";
 import { makePiRpcClient } from "./rpcClient.ts";
 import type { makePiRpcConnection } from "./rpc.ts";
@@ -45,6 +46,8 @@ import {
 import { withInstanceIdentity } from "@t3tools/provider-core/server/instanceIdentity";
 import type { ServerProviderDraft } from "@t3tools/provider-core/server/snapshotProbe";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
+import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   makeCachedProviderMaintenanceResolution,
   resolveProviderMaintenanceCapabilitiesEffect,
@@ -109,7 +112,6 @@ export interface PiRuntimeResolution<Requirements = never, Extension extends obj
   ) => Effect.Effect<ProviderInstance & Extension, ProviderDriverError, Requirements>;
   readonly decorateSnapshot?: (snapshot: ServerProvider) => ServerProvider;
 }
-
 export interface PiDriverOptions<Requirements = never, Extension extends object = {}> {
   readonly resolveRuntime?: (
     input: PiRuntimeResolverInput,
@@ -173,6 +175,10 @@ export function makePiDriver<Requirements = never, Extension extends object = {}
       const effectiveConfig = {
         ...runtime.effectiveConfig,
         enabled: input.enabled,
+        binaryPath: expandHomePath(
+          runtime.effectiveConfig.binaryPath,
+          yield* HostProcess.HomeDirectory,
+        ),
       } satisfies PiSettings;
       const effectiveEnvironment = runtime.effectiveEnvironment;
       const makeRpcClient = runtime.makeRpcClient ?? makePiRpcClient;
@@ -218,12 +224,13 @@ export function makePiDriver<Requirements = never, Extension extends object = {}
           Effect.provideService(Path.Path, path),
         ),
       );
+      const extensionFreeModels = yield* Ref.make<PiExtensionFreeModels>({
+        listed: undefined,
+        rejected: new Set(),
+      });
       const orchestrationAdapter = yield* makeLazyProviderAdapter({
         instanceId: input.instanceId,
         driver: DRIVER_KIND,
-        // SCIENT-FORK:START — the adapter accepts the host MCP session before it loads.
-        mcpSessionInjection: true,
-        // SCIENT-FORK:END
         getCapabilities: () => Effect.succeed(PiProviderCapabilities),
         planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
         loadModule: () => import("./adapter.ts"),
@@ -235,6 +242,7 @@ export function makePiDriver<Requirements = never, Extension extends object = {}
           return yield* makePiAdapter({
             instanceId: input.instanceId,
             settings: effectiveConfig,
+            extensionFreeModels,
             environment: effectiveEnvironment,
             ...(runtime.makeConnection === undefined
               ? {}
@@ -273,6 +281,7 @@ export function makePiDriver<Requirements = never, Extension extends object = {}
               probeCwd,
               makeRpcClient,
               host.compatibility,
+              (listed) => Ref.set(extensionFreeModels, { listed, rejected: new Set<string>() }),
             ),
           ),
           Effect.map(stampSnapshot),

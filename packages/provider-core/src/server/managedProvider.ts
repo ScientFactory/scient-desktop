@@ -1,8 +1,8 @@
+import type { ServerProvider } from "@t3tools/contracts/server";
 import {
   DEFAULT_PROVIDER_HEALTH_REFRESH_INTERVAL,
-  type ServerProvider,
   ServerSettingsError,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
 import { resolveServerBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -25,6 +25,7 @@ import {
   applyUsageLimitsUpdate,
   makeUsageLimits,
   resolveUsageLimitsAfterProbe,
+  usageCredentialKeys,
   usageProbeTime,
 } from "./usageLimits.ts";
 import { retainUnavailableAgentModels } from "./snapshotProbe.ts";
@@ -38,17 +39,23 @@ interface ProviderSnapshotState {
   readonly checked: boolean;
   // False while an explicit refresh holds publication for its one-shot enrichment.
   readonly published: boolean;
+  // SCIENT-FORK: the last account list a check read; a failed check has none.
+  readonly accounts: NonNullable<ServerProvider["connection"]>["accounts"];
 }
 
 function withUsageLimits(
   snapshot: ServerProvider,
   usageLimits: ServerProvider["usageLimits"],
+  auth: ServerProvider["auth"],
 ): ServerProvider {
-  if (snapshot.usageLimits === usageLimits) {
-    return snapshot;
+  if (snapshot.auth === auth && snapshot.usageLimits === usageLimits) return snapshot;
+  if (auth !== snapshot.auth) {
+    const credential = usageCredentialKeys.get(snapshot.auth);
+    if (credential) usageCredentialKeys.set(auth, credential);
   }
+  if (usageLimits) return { ...snapshot, auth, usageLimits };
   const { usageLimits: _previous, ...rest } = snapshot;
-  return usageLimits ? { ...rest, usageLimits } : rest;
+  return { ...rest, auth };
 }
 
 // A probe cannot know the latest version, so until enrichment looks it up again, keep the last
@@ -64,6 +71,27 @@ function keepKnownLatestVersion(previous: ServerProvider, probed: ServerProvider
     known.currentVersion === currentVersion
     ? { ...probed, versionAdvisory: known }
     : probed;
+}
+
+/**
+ * Drops an unsupported reading that `auth` may have outgrown, such as an API key replaced by a
+ * subscription. Keeping it through a failed read would also stop recovery and streamed windows.
+ */
+function limitsForSignIn(
+  { auth: previous, usageLimits }: ServerProvider,
+  auth: ServerProvider["auth"],
+) {
+  if (usageLimits?.unavailable?.reason !== "unsupported") return usageLimits;
+  const signedOut = (value: ServerProvider["auth"]) => value.status === "unauthenticated";
+  const changed =
+    previous.endpointUnknown ||
+    signedOut(previous) !== signedOut(auth) ||
+    // A failed check omits the type and endpoint.
+    (previous.type !== undefined && auth.type !== undefined && previous.type !== auth.type) ||
+    (auth.status === "authenticated" &&
+      !auth.endpointUnknown &&
+      previous.endpoint !== auth.endpoint);
+  return changed ? undefined : usageLimits;
 }
 
 const FAILED_CHECK_RECHECK_DELAY = "30 seconds";
@@ -129,6 +157,8 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
   readonly awaitEnrichmentOnRefresh?: boolean;
   readonly refreshInterval?: Duration.Input;
   readonly refreshOnInterval?: boolean | ((snapshot: ServerProvider) => boolean);
+  /** Counts the first interval from the end of the startup check instead of from creation. */
+  readonly delayFirstInterval?: boolean;
   readonly checkProviderOnSettingsChange?: (previous: Settings, next: Settings) => boolean;
   /** A published check this accepts is retried after 30 seconds instead of the full interval. */
   readonly retryCheckSoon?: (snapshot: ServerProvider) => boolean;
@@ -156,10 +186,12 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     usageAuthLabel: undefined,
     checked: false,
     published: true,
+    accounts: initialSnapshot.connection?.accounts,
   });
   const settingsRef = yield* Ref.make(initialSettings);
   const recheckPendingRef = yield* Ref.make(false);
   const refreshIntervalChanges = yield* Queue.sliding<void>(1);
+  const firstCheck = yield* Deferred.make<void>();
   const enrichmentFiberRef = yield* Ref.make<Fiber.Fiber<void, unknown> | null>(null);
   const enrichmentBarrierRef = yield* Ref.make<{
     readonly generation: number;
@@ -190,14 +222,12 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
       }
       // Enrichment must not revert usage updates newer than its input snapshot.
       const merged = withUsageLimits(
-        state.usageAuthLabel === undefined
-          ? nextSnapshot
-          : {
-              ...nextSnapshot,
-              auth: { ...nextSnapshot.auth, label: state.usageAuthLabel ?? undefined },
-            },
+        nextSnapshot,
         // SCIENT-FORK: a signed-out snapshot has no account, so it drops the last account's limits.
         nextSnapshot.auth.status === "unauthenticated" ? undefined : state.snapshot.usageLimits,
+        state.usageAuthLabel === undefined
+          ? nextSnapshot.auth
+          : { ...nextSnapshot.auth, label: state.usageAuthLabel ?? undefined },
       );
       if (state.published && Equal.equals(state.snapshot, merged)) {
         return [null, state] as const;
@@ -359,6 +389,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
           const differs = (a: string | undefined, b: string | undefined) =>
             a !== undefined && b !== undefined && a !== b;
           const switchedAccount =
+            usageCredentialKeys.get(probedSnapshot.auth) !== usageCredentialKeys.get(previous) ||
             differs(probedSnapshot.auth.email?.toLowerCase(), previous.email?.toLowerCase()) ||
             differs(probedSnapshot.auth.workspaceId, previous.workspaceId);
           const usageLimits = switchedAccount
@@ -367,7 +398,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
                 state.snapshot.usageLimits !== usageBeforeProbe
               ? state.snapshot.usageLimits
               : resolveUsageLimitsAfterProbe({
-                  published: state.snapshot.usageLimits,
+                  published: limitsForSignIn(state.snapshot, probedSnapshot.auth),
                   probed: probedSnapshot.usageLimits,
                   retainedWorkspace: probedSnapshot.auth.workspaceId ? undefined : state.snapshot,
                 });
@@ -380,24 +411,15 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
               : state.snapshot.auth.workspaceId;
           const retainedSnapshot = settingsDiffer
             ? probedSnapshot
-            : retainUnavailableAgentModels(state.snapshot, probedSnapshot);
+            : retainUnavailableAgentModels(state.snapshot, probedSnapshot, state.accounts);
           const usageAuthLabel =
             !switchedAccount && usageLimits?.checkedAt === state.snapshot.usageLimits?.checkedAt
               ? state.usageAuthLabel
               : undefined;
-          const labeledProbe =
-            usageAuthLabel === undefined
-              ? retainedSnapshot
-              : {
-                  ...retainedSnapshot,
-                  auth: { ...retainedSnapshot.auth, label: usageAuthLabel ?? undefined },
-                };
-          const usageSnapshot = withUsageLimits(
-            workspaceId && !labeledProbe.auth.workspaceId
-              ? { ...labeledProbe, auth: { ...labeledProbe.auth, workspaceId } }
-              : labeledProbe,
-            usageLimits,
-          );
+          let auth = retainedSnapshot.auth;
+          if (usageAuthLabel !== undefined) auth = { ...auth, label: usageAuthLabel ?? undefined };
+          if (workspaceId && !auth.workspaceId) auth = { ...auth, workspaceId };
+          const usageSnapshot = withUsageLimits(retainedSnapshot, usageLimits, auth);
           const next = input.enrichSnapshot
             ? keepKnownLatestVersion(state.snapshot, usageSnapshot)
             : usageSnapshot;
@@ -409,6 +431,9 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
               usageAuthLabel,
               checked: true,
               published: !deferPublish,
+              accounts:
+                probedSnapshot.connection?.accounts ??
+                (settingsDiffer ? undefined : state.accounts),
             },
           ] as const;
         });
@@ -458,8 +483,9 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
           return [null, state] as const;
         }
         const snapshot = withUsageLimits(
-          relabel ? { ...state.snapshot, auth: { ...auth, label } } : state.snapshot,
+          state.snapshot,
           usageLimits,
+          relabel ? { ...auth, label } : auth,
         );
         return [
           state.published ? snapshot : null,
@@ -535,6 +561,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
       const differs = (a: string | undefined, b: string | undefined) =>
         a !== undefined && b !== undefined && a !== b;
       const concurrentSwitch =
+        usageCredentialKeys.get(state.snapshot.auth) !== usageCredentialKeys.get(before.auth) ||
         differs(state.snapshot.auth.email?.toLowerCase(), before.auth.email?.toLowerCase()) ||
         differs(state.snapshot.auth.workspaceId, before.auth.workspaceId);
       if (concurrentSwitch) return [null, state] as const;
@@ -545,7 +572,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
       const usageLimits = probedSwitched
         ? probed
         : resolveUsageLimitsAfterProbe({
-            published: state.snapshot.usageLimits,
+            published: limitsForSignIn(state.snapshot, state.snapshot.auth),
             probed,
             retainedWorkspace: probedAuth?.workspaceId ? undefined : state.snapshot,
           });
@@ -576,10 +603,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
           };
         }
       }
-      const snapshot = withUsageLimits(
-        nextAuth === baseAuth ? state.snapshot : { ...state.snapshot, auth: nextAuth },
-        usageLimits,
-      );
+      const snapshot = withUsageLimits(state.snapshot, usageLimits, nextAuth);
       const usageAuthLabel = probedSwitched
         ? undefined
         : (probedAuth?.label ?? state.usageAuthLabel);
@@ -718,7 +742,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
           recheckPending && Duration.toMillis(Duration.fromInputUnsafe(configuredInterval)) > 0
             ? FAILED_CHECK_RECHECK_DELAY
             : configuredInterval;
-        // @effect-diagnostics-next-line raceFirstWithSleepToTimeout:off - races the interval against a settings-change signal, not a timeout
+        // oxlint-disable-next-line effecttsgo/race-first-with-sleep-to-timeout -- races the interval against a settings-change signal, not a timeout
         return Effect.raceFirst(
           Effect.sleep(
             Duration.toMillis(Duration.fromInputUnsafe(refreshInterval)) <= 0
@@ -747,6 +771,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
       Effect.ignoreCause({ log: true }),
     ),
   ).pipe(
+    (loop) => (input.delayFirstInterval ? Effect.andThen(Deferred.await(firstCheck), loop) : loop),
     // Runs for the provider's lifetime; under this span every check would join one endless trace.
     Effect.updateContext(Context.omit(Tracer.ParentSpan)<never>),
     Effect.forkScoped,
@@ -763,6 +788,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
       ),
     ),
     Effect.ignoreCause({ log: true }),
+    Effect.ensuring(Deferred.succeed(firstCheck, undefined)),
     Effect.forkScoped,
   );
 
@@ -770,9 +796,15 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     resolveMaintenance: input.resolveMaintenance,
     getSnapshot: Ref.get(snapshotStateRef).pipe(Effect.map((state) => state.snapshot)),
     isAwaitingFirstCheck: Ref.get(snapshotStateRef).pipe(Effect.map((state) => !state.checked)),
-    refresh: input
-      .resolveMaintenance({ fresh: true })
-      .pipe(Effect.andThen(refreshSnapshot), Effect.tapError(Effect.logError), Effect.orDie),
+    refresh: Ref.get(snapshotStateRef).pipe(
+      // Resolving can contact the vendor or spawn its CLI, which a disabled instance must not do.
+      Effect.flatMap(({ snapshot }) =>
+        snapshot.enabled ? input.resolveMaintenance({ fresh: true }) : Effect.void,
+      ),
+      Effect.andThen(refreshSnapshot),
+      Effect.tapError(Effect.logError),
+      Effect.orDie,
+    ),
     applyUsageLimits,
     refreshUsage: () => refreshUsage(),
     get streamChanges() {

@@ -1,4 +1,5 @@
-import type { PluginKeyTarget, ProviderInstanceId } from "@t3tools/contracts";
+import type { PluginKeyTarget } from "@t3tools/contracts/scient/extensions";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { McpPluginKeyPolicy } from "@t3tools/provider-core/server/mcpSession";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";

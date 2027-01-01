@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Release tooling tests use isolated temporary filesystem fixtures.
+// oxlint-disable effecttsgo/node-builtin-import -- Release tooling tests use isolated temporary filesystem fixtures.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";

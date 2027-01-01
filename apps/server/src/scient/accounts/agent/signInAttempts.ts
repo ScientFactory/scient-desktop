@@ -2,11 +2,14 @@ import * as Queue from "effect/Queue";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import type * as Latch from "effect/Latch";
 import * as Layer from "effect/Layer";
 import type * as Redacted from "effect/Redacted";
 import * as Semaphore from "effect/Semaphore";
-import type { AccountId, PreviewTabId } from "@t3tools/contracts";
+import type { AccountId } from "@t3tools/contracts/scient/accounts";
+import type { PreviewTabId } from "@t3tools/contracts/preview";
 
+import type { PreviewBrowser } from "../../../preview/PreviewBrowser.ts";
 import type { AgentInvocationContext } from "../../operations/AgentInvocationContext.ts";
 import type { SignInSubmission } from "../signIn/decision.ts";
 import { PrivateSignIns } from "./PrivateSignIns.ts";
@@ -159,13 +162,24 @@ export class SignInAttempts extends Context.Service<
     readonly browserSignIns?: Queue.Queue<AccountId>;
     /** By tab: the person's tabs whose history may still show a code Scient typed. */
     readonly privateHistory: Map<PreviewTabId, PrivateHistory>;
+    /** Idle time between checks of a code card, outside the browser command queue. */
+    readonly codePollDelay: (ms: number) => Effect.Effect<void>;
     /** The sign-ins waiting on a person, each told when the browser says its tab closed. */
     readonly tabWaits: Set<{
       readonly tabId: PreviewTabId;
       readonly closed: Deferred.Deferred<void>;
+      readonly handoffId: string;
+      readonly codeChosen: Latch.Latch;
     }>;
     /** Earliest retry after submitting a HUJI setup test, per login. */
+    /** The browser host owns runtime selection. Accounts may execute in a different service layer. */
+    readonly trialHost: { current?: () => "desktop" | PreviewBrowser["Service"] };
     readonly hujiRetryAt: Map<string, number>;
+    /**
+     * By thread and tab (`personSignInKey`): agent tabs left on a sign-in only the person can
+     * finish, with the page asked for. The agent's next look there waits for them.
+     */
+    readonly personSignIns: Map<string, { readonly requestedUrl: string; landed?: boolean }>;
     /** By account: when its sign-in attempts of the last hour began. */
     readonly attemptTimes: Map<string, Array<number>>;
     /** Runs `effect` as the only attempt on `key`; others on that key wait their turn. */
@@ -177,6 +191,10 @@ export class SignInAttempts extends Context.Service<
     ) => Effect.Effect<A, E, R>;
     /** Keys with a lock now: held, or waited for. */
     readonly lockedKeys: () => ReadonlyArray<string>;
+    /** When everything now on `key` is over; nothing while it is free. */
+    readonly settled: (key: string) => Effect.Effect<void> | undefined;
+    /** How many times `key` was taken, to tell whether an attempt came and went meanwhile. */
+    readonly taken: (key: string) => number;
   }
 >()("t3/scient/accounts/agent/signInAttempts") {}
 
@@ -191,6 +209,7 @@ export function makeSignInAttempts(): SignInAttempts["Service"] {
     { invocation: Invocation; tabId: PreviewTabId; origin: string }
   >();
   const attemptTimes = new Map<string, Array<number>>();
+  const takenTimes = new Map<string, number>();
   const locks = new Map<
     string,
     {
@@ -208,7 +227,10 @@ export function makeSignInAttempts(): SignInAttempts["Service"] {
     keptFailures,
     privateHistory: new Map(),
     tabWaits: new Set(),
+    codePollDelay: Effect.sleep,
+    trialHost: {},
     hujiRetryAt: new Map(),
+    personSignIns: new Map(),
     attemptTimes,
     exclusive: Effect.fn("SignInAttempts.exclusive")(function* <A, E, R>(
       key: string,
@@ -226,6 +248,7 @@ export function makeSignInAttempts(): SignInAttempts["Service"] {
           };
           locks.set(key, entry);
           entry.users++;
+          takenTimes.set(key, (takenTimes.get(key) ?? 0) + 1);
           return entry;
         }),
         (entry) =>
@@ -242,8 +265,22 @@ export function makeSignInAttempts(): SignInAttempts["Service"] {
       );
     }),
     lockedKeys: () => [...locks.keys()],
+    settled: (key) => {
+      const entry = locks.get(key);
+      return entry && Deferred.await(entry.settled);
+    },
+    taken: (key) => takenTimes.get(key) ?? 0,
   });
 }
+
+/** Wake just the card that won the claim. The choice itself stays in Accounts. */
+export const wakeCodeWait = Effect.fn("Accounts.wakeCodeWait")(function* (
+  attempts: SignInAttempts["Service"],
+  handoffId: string,
+) {
+  for (const wait of attempts.tabWaits)
+    if (wait.handoffId === handoffId) yield* wait.codeChosen.open;
+});
 
 const HOUR_MS = 3_600_000;
 

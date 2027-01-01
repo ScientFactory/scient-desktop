@@ -1,7 +1,8 @@
 import type { ReactNode } from "react";
 
 import type { Editor } from "@tiptap/core";
-import { EditorState, NodeSelection } from "@tiptap/pm/state";
+import { closeHistory } from "@tiptap/pm/history";
+import { EditorState, NodeSelection, TextSelection } from "@tiptap/pm/state";
 import { EditorView } from "@tiptap/pm/view";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vitest/browser";
@@ -17,19 +18,27 @@ vi.mock("~/scient/presentation/ScientTooltip", () => ({
 vi.mock("~/assets/assetUrls", () => import("./latexAssetUrls.testkit"));
 
 import { mountVisual, type MountedVisual } from "./latexVisualBrowser.testkit";
+import { AfterDisplayCaret } from "./latexObjectCaret";
+import { createWorkspaceFocusController } from "~/lib/workspaceFocus";
 import "./scient-latex.css";
 
 const draftKey = "clipboard-regression";
 const document = (body: string, packages = "amsmath,hyperref,natbib") =>
   `\\documentclass{article}\n\\usepackage{${packages}}\n\\begin{document}\n${body}\n\\end{document}`;
 
-/** Some clipboard operations reopen the same file or drag into a fresh editor. */
+/** Some clipboard operations reopen the same file. */
 function clipboardFixture() {
   let current: MountedVisual | undefined;
   const close = async () => current?.[Symbol.asyncDispose]();
   return {
-    async mount(body: string, disabled = false, packages?: string, projectIncomplete = false) {
-      current = await mountVisual(draftKey, document(body, packages), {
+    async mount(
+      body: string,
+      disabled = false,
+      packages?: string,
+      projectIncomplete = false,
+      eol = "\n",
+    ) {
+      current = await mountVisual(draftKey, document(body, packages).replaceAll("\n", eol), {
         viewport: [1300, 900],
         width: 1100,
         height: 850,
@@ -162,6 +171,22 @@ it("moves a locked note across words by cut and paste and by drag, both ways", a
     await expect.poll(() => fixture.source).toBe(document(`One word end${note}.`));
     await fixture.close();
   }
+});
+
+// Once the caret leaves a paragraph, the browser finds no text in it until its next frame.
+it("drops a note at the pointer in a paragraph the caret has just left", async () => {
+  await using fixture = clipboardFixture();
+  const editor = await fixture.mount(String.raw`One \marginpar{A} word.` + "\n\nNext Yon.");
+  const moved = document(String.raw`One  word.` + "\n\n" + String.raw`Next Yon\marginpar{A}.`);
+  drag(editor, after(editor, "Yon"));
+  await expect.poll(() => fixture.source).toBe(moved);
+  // The first drop's rendering of the paragraph has ended: the second must do it again.
+  const target = editor.view.nodeDOM(editor.state.doc.firstChild!.nodeSize) as HTMLElement;
+  expect(target.textContent).toContain("Next Yon");
+  await expect.poll(() => target.style.contentVisibility).toBe("");
+  editor.commands.undo();
+  drag(editor, after(editor, "Yon"));
+  await expect.poll(() => fixture.source).toBe(moved);
 });
 
 it("cuts, drags and pastes beside a piece by the piece's own bytes alone", async () => {
@@ -317,7 +342,7 @@ it.each(PIECE_CASES)(
     const original = document(body, packages);
     const cutBody = document(layout(left.replace("P", piece)), packages);
     const movedTo = (place: string) => cutBody.replace(place, `${place}${piece}`);
-    let editor = await fixture.mount(body, false, packages);
+    const editor = await fixture.mount(body, false, packages);
     const undoTo = async (operation: string, expected: string) => {
       editor.commands.undo();
       return settle(`${operation}, undo`, expected);
@@ -340,11 +365,8 @@ it.each(PIECE_CASES)(
       },
       () => cutAndPaste("paste back", null),
       () => cutAndPaste("paste elsewhere", "Zed"),
-      // Within its paragraph or item, then into the next one, each on a fresh mount: a
-      // synthetic second drag after an undo can miss its drop point.
+      // Within its paragraph or item, then into the next one.
       ...["Zed", "Yon"].map((place) => async () => {
-        await fixture.close();
-        editor = await fixture.mount(body, false, packages);
         drag(editor, after(editor, place), index);
         if (await settle(`drag to ${place}`, movedTo(place)))
           await undoTo(`drag to ${place}`, original);
@@ -634,10 +656,15 @@ it("moves a paragraph Visual would respell by cut and paste, keeping its bytes",
 
 it("keeps the spaces around pasted LaTeX and a pasted formula", async () => {
   await using fixture = clipboardFixture();
-  const editor = await fixture.mount("AB.");
+  const table = "\\begin{tabular}{ll}\nName & Value \\\\\nA & 1 \\\\\n\\end{tabular}";
+  const shown = "\\begin{equation}\ny = 2\n\\end{equation}";
+  const raw = "\\begin{mystery}\nkept as written\n\\end{mystery}";
+  const editor = await fixture.mount(
+    `AB.\n\nNext.\n\nMiddle.\n\n${table}\n\nShown.\n\n${shown}\n\nRaw.\n\n${raw}\n\nEnd.`,
+  );
   const original = fixture.source;
-  const paste = (text: string) => {
-    editor.commands.setTextSelection(2);
+  const paste = (text: string, at = 2) => {
+    editor.commands.setTextSelection(at);
     const transfer = new DataTransfer();
     transfer.setData("text/plain", text);
     clipboard(editor, "paste", transfer);
@@ -647,11 +674,52 @@ it("keeps the spaces around pasted LaTeX and a pasted formula", async () => {
   await expect.poll(() => fixture.source).toBe(original.replace("AB.", "A \\textbf{word} B."));
   paste(" $x$ ");
   await expect.poll(() => fixture.source).toBe(original.replace("AB.", "A $x$  \\textbf{word} B."));
+  // Keys typed after an equation pasted at a paragraph's end go after it. The app gives focus
+  // that a closing field drops to the nearest control in view: here, a cell of the table.
+  fixture.host.dataset.workspaceArea = "panel";
+  fixture.host.style.cssText = "display:flex;flex-direction:column;width:1100px;height:600px";
+  const workspace = createWorkspaceFocusController(globalThis.document);
+  using _workspace = { [Symbol.dispose]: workspace.dispose };
+  const equation = "\\begin{equation}\nz = 1\n\\end{equation}";
+  let expected = fixture.source;
+  for (const [line, keys, below, typed] of [
+    ["B.", "abc", "\n\nNext.", "\n\nabc\n\nNext."],
+    ["Middle.", "def", `\n\n${table}`, `\n\ndef\n\n${table}`],
+    ["End.", "ghi", "", "\n\nghi"],
+    ["Next.", "{Delete}jk", "\n\nMiddle.", "\n\njkMiddle."],
+    // Before an object Delete does nothing: it selected the object, and the next key replaced it.
+    ["def", "{Delete}lm", `\n\n${table}`, `\n\nlm\n\n${table}`],
+    ["Shown.", "{Delete}no", `\n\n${shown}`, `\n\nno\n\n${shown}`],
+    ["Raw.", "{Delete}pq", `\n\n${raw}`, `\n\npq\n\n${raw}`],
+  ] as const) {
+    editor.view.focus();
+    paste(equation, after(editor, line));
+    await expect.poll(() => globalThis.document.activeElement).not.toBe(globalThis.document.body);
+    editor.view.dispatch(closeHistory(editor.state.tr));
+    await userEvent.keyboard(keys);
+    const put = expected.replace(line + below, () => `${line}\n\n${equation}${below}`);
+    expected = expected.replace(line + below, () => `${line}\n\n${equation}${typed}`);
+    await expect.poll(() => fixture.source).toBe(expected);
+    editor.commands.undo();
+    await expect.poll(() => fixture.source).toBe(put);
+    editor.commands.redo();
+    await expect.poll(() => fixture.source).toBe(expected);
+  }
+  // The caret does not pass to the equation before when the pasted one is removed.
+  paste(equation, after(editor, "End."));
+  const { head } = editor.state.selection;
+  const second = editor.schema.nodes.latexDisplayMath!.create({ tex: "w" });
+  const two = editor.state.apply(editor.state.tr.insert(head, second));
+  expect(two.selection).toBeInstanceOf(AfterDisplayCaret);
+  expect(two.apply(two.tr.delete(head, head + 1)).selection).toBeInstanceOf(TextSelection);
 });
 
-it("pastes text from elsewhere as typed and LaTeX it would respell as written", async () => {
+it.each([
+  ["CR LF", "an LF", "\r\n", "\n"],
+  ["LF", "a CR LF", "\n", "\r\n"],
+])("pastes text as typed and %s LaTeX as written, in %s file", async (_, _file, copied, eol) => {
   await using fixture = clipboardFixture();
-  const editor = await fixture.mount("Alpha.");
+  const editor = await fixture.mount("Alpha.", false, undefined, false, eol);
   const original = fixture.source;
   const paste = (text: string, type = "text/plain") => {
     editor.commands.setTextSelection(2);
@@ -660,10 +728,11 @@ it("pastes text from elsewhere as typed and LaTeX it would respell as written", 
     clipboard(editor, "paste", transfer);
   };
   // The review's probe: the comment and spacing are kept as written, or nothing is pasted.
-  paste("A  \\textit{kept} % comment\nB.", "application/x-latex");
+  // Only its line end becomes this file's.
+  paste(`A  \\textit{kept} % comment${copied}B.`, "application/x-latex");
   await expect
     .poll(() => fixture.source)
-    .toBe(original.replace("Alpha.", "AA  \\textit{kept} % comment\nB.lpha."));
+    .toBe(original.replace("Alpha.", `AA  \\textit{kept} % comment${eol}B.lpha.`));
   paste(String.raw`\textit{x} % end`, "application/x-latex");
   await expect
     .element(page.getByText("This edit is unavailable in Visual. Edit this part in Source."))

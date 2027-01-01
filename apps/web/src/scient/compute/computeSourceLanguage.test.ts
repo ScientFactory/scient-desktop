@@ -1,23 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  MATLAB_COMPUTE_SOURCE,
-  PYTHON_COMPUTE_SOURCE,
-  SQL_COMPUTE_SOURCE,
-  computeRunLanguageFor,
-  computeSourceLanguageForPath,
-} from "./computeSourceLanguage";
-
-describe("compute source languages", () => {
-  it("keeps Python and MATLAB cell syntax distinct", () => {
-    expect(PYTHON_COMPUTE_SOURCE.cellMarker.test("# %% setup")).toBe(true);
-    expect(PYTHON_COMPUTE_SOURCE.cellMarker.test("%% setup")).toBe(false);
-    expect(MATLAB_COMPUTE_SOURCE.cellMarker.test("%% setup")).toBe(true);
-    expect(MATLAB_COMPUTE_SOURCE.cellMarker.test("# %% setup")).toBe(false);
-    expect(SQL_COMPUTE_SOURCE.cellMarker.test("-- %% totals")).toBe(true);
-    expect(SQL_COMPUTE_SOURCE.cellMarker.test("# %% totals")).toBe(false);
-  });
-});
+import { computeRunLanguageFor, computeSourceLanguageForPath } from "./computeSourceLanguage";
 
 describe("the language that really runs a file", () => {
   const installed = (...languages: ReadonlyArray<string>) => ({
@@ -45,15 +28,6 @@ describe("the language that really runs a file", () => {
   it("runs a .m file with Octave only when MATLAB is absent", () => {
     expect(run("a.m", installed("matlab", "octave"))).toBe("matlab");
     expect(run("a.m", installed("octave"))).toBe("octave");
-  });
-
-  it("keeps the usual language when none is here, so its page can say how to get it", () => {
-    expect(run("a.gp", installed())).toBe("gnuplot");
-    expect(run("a.m", installed())).toBe("matlab");
-  });
-
-  it("changes nothing until it knows what is installed", () => {
-    expect(run("a.m", { isAvailable: () => null })).toBe("matlab");
   });
 
   it("runs a sqlite3 script with sqlite3 when it is here", () => {

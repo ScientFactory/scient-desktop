@@ -1,14 +1,24 @@
-import { CommandId, type ModelSelection, type RunId, type ThreadId } from "@t3tools/contracts";
+import { CommandId, type RunId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
-import {
-  WS_METHODS,
-  ORCHESTRATION_WS_METHODS,
-  type EnvironmentId,
-  type OrchestrationV2ShellSnapshot,
-} from "@t3tools/contracts";
+import * as Fiber from "effect/Fiber";
+import * as Option from "effect/Option";
+// SCIENT-FORK: keep the queue placement of a streamed admission.
+import * as Result from "effect/Result";
+import * as Stream from "effect/Stream";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import { msg } from "gt-i18n";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import { ORCHESTRATION_WS_METHODS } from "@t3tools/contracts/scientOrchestrationRpcMethods";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ShellSnapshot } from "@t3tools/contracts/orchestrationV2";
 
+import { translatableMessage } from "../errors/translatable.ts";
+import { EnvironmentRpcUnavailableError, isLostTransportCause } from "../rpc/client.ts";
 import { createOptimisticThreadLifecycle } from "./threadLifecycle.ts";
 import { type EnvironmentShellState, shellCommandHistoryInvalidated } from "./environmentShells.ts";
 
@@ -26,6 +36,7 @@ import {
   // SCIENT-FORK:START
   forkConversation,
   // SCIENT-FORK:END
+  type StartThreadTurnInput,
   type UpdateThreadMetadataInput,
   archiveThread,
   closeGuestShare,
@@ -34,7 +45,7 @@ import {
   runThreadRoomAction,
   sendRoomMessageToAgent,
   cancelQueuedRun,
-  createThread,
+  confirmSideChatTurn,
   deleteThread,
   editQueuedRun,
   interruptThreadTurn,
@@ -154,6 +165,57 @@ export function createThreadEnvironmentAtoms<R, E>(
       threadOf,
     );
   }
+
+  const startTurn = Effect.fn("ThreadCommands.startTurn")(function* (input: StartThreadTurnInput) {
+    if (input.bootstrap || input.dispatchMode === "restart" || input.dispatchMode === "start")
+      return yield* startThreadTurn(input);
+    const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+    const threads = yield* EnvironmentThreads.EnvironmentThreads;
+    const ref = { environmentId: supervisor.target.environmentId, threadId: input.threadId };
+    // The run can arrive before its message. The mobile outbox drops its copy of the text on
+    // release, so wait for both.
+    const accepted = threads.changes(ref, { onlyIfOpen: true }).pipe(
+      // SCIENT-FORK:START — report queue placement from the same update that proved admission.
+      Stream.filterMap((state) => {
+        if (state.status !== "live" || Option.isNone(state.data)) return Result.failVoid;
+        const thread = state.data.value;
+        // An explicit Queue send may have started already. Auto and Steer can restart a turn,
+        // so only a queued run confirms them.
+        const run = thread.runs.findLast(
+          (run) =>
+            run.userMessageId === input.message.messageId &&
+            (input.dispatchMode === "queue" || run.status === "queued"),
+        );
+        if (
+          !run ||
+          !thread.messages.some(
+            (message) => message.id === run.userMessageId && message.runId === run.id,
+          )
+        )
+          return Result.failVoid;
+        return Result.succeed({ sequence: state.sequence, queued: run.status === "queued" });
+      }),
+      Stream.runHead,
+      Effect.flatMap(Option.match({ onNone: () => Effect.never, onSome: Effect.succeed })),
+      // SCIENT-FORK:END
+    );
+    // Session setup and attachment uploads finish before the thread can show the message.
+    const sent = yield* Deferred.make<void>();
+    // Detached: interrupting the request would cancel the host's work after the commit. Its own
+    // timeout, or the environment closing, ends it.
+    const dispatch = yield* startThreadTurn({
+      ...input,
+      onSent: () => {
+        input.onSent?.();
+        Deferred.doneUnsafe(sent, Effect.void);
+      },
+    }).pipe(Effect.forkDetach);
+    return yield* Effect.raceFirst(
+      Fiber.join(dispatch),
+      Deferred.await(sent).pipe(Effect.andThen(accepted)),
+    ).pipe(Effect.onInterrupt(() => Fiber.interrupt(dispatch)));
+  });
+
   const loadEarlierHistory = Effect.fn("ThreadCommands.loadEarlierHistory")(function* (
     input: LoadEarlierThreadHistoryInput,
   ) {
@@ -170,6 +232,17 @@ export function createThreadEnvironmentAtoms<R, E>(
         throughStart: input.throughStart,
       },
     );
+  });
+
+  const saveLatestPage = Effect.fn("ThreadCommands.saveLatestPage")(function* (input: {
+    readonly threadId: ThreadId;
+  }) {
+    const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+    const threads = yield* EnvironmentThreads.EnvironmentThreads;
+    yield* threads.saveLatestPage({
+      environmentId: supervisor.target.environmentId,
+      threadId: input.threadId,
+    });
   });
 
   // Runs whether or not the server accepted the interrupt, so a stale cached item still
@@ -256,7 +329,6 @@ export function createThreadEnvironmentAtoms<R, E>(
   const sent = {
     armTitleRegeneration: threadCommand("regenerate-title", armTitleRegeneration),
 
-    create: threadCommand("create", createThread),
     delete: threadCommand("delete", deleteThread),
     closeGuestShare: threadCommand("close-guest-share", closeGuestShare),
     resolveGuestMessage: threadCommand("resolve-guest-message", resolveGuestMessage),
@@ -295,7 +367,8 @@ export function createThreadEnvironmentAtoms<R, E>(
     setRuntimeMode: threadCommand("set-runtime-mode", setThreadRuntimeMode),
     setInteractionMode: threadCommand("set-interaction-mode", setThreadInteractionMode),
     setToolOverrides: threadCommand("set-tool-overrides", setThreadToolOverrides),
-    startTurn: threadCommand("start-turn", startThreadTurn),
+    confirmSideChatTurn: threadCommand("confirm-side-chat-turn", confirmSideChatTurn),
+    startTurn: threadCommand("start-turn", startTurn),
     interruptTurn: threadCommand("interrupt-turn", interruptTurn),
     respondToApproval: threadCommand("respond-to-approval", respondToThreadApproval),
     respondToUserInput: threadCommand("respond-to-user-input", respondToThreadUserInput),
@@ -334,6 +407,16 @@ export function createThreadEnvironmentAtoms<R, E>(
       retryWorkspacePreparation,
     ),
     editQueuedRun: threadCommand("edit-queued-run", editQueuedRun),
+    // One page at a time per environment, so a burst of finished threads cannot crowd the socket.
+    saveLatestPage: createEnvironmentCommand(runtime, {
+      label: "environment-data:commands:thread:save-latest-page",
+      execute: saveLatestPage,
+      scheduler,
+      concurrency: {
+        mode: "serial",
+        key: ({ environmentId }) => `latest-page:${environmentId}`,
+      },
+    }),
     loadEarlierHistory: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:load-earlier-history",
       execute: loadEarlierHistory,
@@ -384,8 +467,40 @@ export function createThreadEnvironmentAtoms<R, E>(
     unsnooze: rowAction(sent.unsnooze),
     pin: rowAction(sent.pin),
     unpin: rowAction(sent.unpin),
+    setGroup: rowAction(sent.setGroup),
   };
   const optimistic = createOptimisticThreadLifecycle(runtime, snapshotAtom);
+  /**
+   * Shows `update` before the reply. A dropped connection interrupts the request, and callers say
+   * nothing about an interrupt. Here the row goes back, so it fails with a reason.
+   */
+  const early = <
+    Input extends { readonly threadId: ThreadId },
+    A extends { readonly sequence: number },
+    CE,
+  >(
+    command: AtomCommand<Target<Input>, A, CE>,
+    update: (input: Input) => ThreadCommandQueue.ThreadShellUpdate,
+  ) => {
+    const { label, run } = optimistic.wrap(command, update);
+    return {
+      label,
+      run: (registry: AtomRegistry.AtomRegistry, target: Target<Input>) =>
+        run(registry, target).pipe(
+          Effect.catchCauseIf(
+            (cause) => isLostTransportCause(cause),
+            () =>
+              Effect.fail(
+                new EnvironmentRpcUnavailableError({
+                  environmentId: target.environmentId,
+                  outcomeUnknown: true,
+                  ...translatableMessage(msg("The connection dropped before this finished.")),
+                }),
+              ),
+          ),
+        ),
+    };
+  };
   const disconnectedAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => {
       const connection = AsyncResult.getOrElse(
@@ -395,6 +510,7 @@ export function createThreadEnvironmentAtoms<R, E>(
       return connection !== null && connectionProjectionPhase(connection[0]) === "disconnected";
     }),
   );
+  const renameMetadata = early(commands.updateMetadata, ThreadShellUpdates.rename);
   const regenerateTitle = {
     label: commands.armTitleRegeneration.label,
     run: (
@@ -462,9 +578,28 @@ export function createThreadEnvironmentAtoms<R, E>(
       sectionId: input.sectionId,
     })),
     // SCIENT-FORK:END
+    // A new title shows until the server publishes it; other metadata is sent as before.
+    updateMetadata: {
+      label: commands.updateMetadata.label,
+      run: (
+        registry: AtomRegistry.AtomRegistry,
+        target: {
+          readonly environmentId: EnvironmentId;
+          readonly input: UpdateThreadMetadataInput;
+        },
+      ) =>
+        (target.input.title === undefined ? commands.updateMetadata : renameMetadata).run(
+          registry,
+          target,
+        ),
+    },
     setModelSelection: optimistic.wrap(
       commands.setModelSelection,
       ThreadShellUpdates.setModelSelection,
     ),
+    markUnread: early(commands.markUnread, () => ThreadShellUpdates.markUnread),
+    setGroup: early(commands.setGroup, ThreadShellUpdates.setGroup),
+    archive: early(commands.archive, () => ThreadShellUpdates.archive),
+    delete: early(commands.delete, ThreadShellUpdates.remove),
   };
 }

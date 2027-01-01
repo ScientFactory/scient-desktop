@@ -4,9 +4,9 @@ import {
   type WhatsAppChat,
   type WhatsAppMessage,
   type WhatsAppStatus,
-} from "@t3tools/contracts";
-import { DateTime, Effect, Stream } from "effect";
-import type { WhatsAppService } from "../whatsapp/WhatsAppService.ts";
+} from "@t3tools/contracts/scient/whatsapp";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
 import { whatsappCodeReader } from "./whatsappCodeSource.ts";
 
 const now = Date.UTC(2026, 11, 8, 10);
@@ -50,10 +50,6 @@ const fakeWhatsApp = (input: {
   const opened: Array<string> = [];
   const service = {
     status: Effect.succeed({ state: input.status, deviceName: "Scient", platformSupported: true }),
-    changes: Stream.empty,
-    startLink: Effect.die("unused"),
-    cancelLink: Effect.die("unused"),
-    unlink: Effect.die("unused"),
     listChats: () =>
       input.fails
         ? Effect.fail(new WhatsAppToolError({ code: "not-connected", message: "Not connected." }))
@@ -63,15 +59,11 @@ const fakeWhatsApp = (input: {
         opened.push(chat);
         return input.messages?.[chat] ?? [];
       }),
-    searchMessages: () => Effect.die("unused"),
-    searchContacts: () => Effect.die("unused"),
-    sendText: () => Effect.die("unused"),
-    sendFile: () => Effect.die("unused"),
-  } satisfies WhatsAppService["Service"];
+  } satisfies Parameters<typeof whatsappCodeReader>[0];
   return { service, opened };
 };
 
-const linked = { _tag: "Linked", account: "+15550100", connection: "connected" } as never;
+const linked = { _tag: "Linked", account: "+15550100", connection: "connected" } as const;
 
 describe("sign-in codes from WhatsApp", () => {
   it.effect(
@@ -182,3 +174,50 @@ describe("sign-in codes from WhatsApp", () => {
     }),
   );
 });
+
+it.effect("checks the service chat even behind five busy DMs and keeps it when one fails", () =>
+  Effect.gen(function* () {
+    const { service, opened } = fakeWhatsApp({
+      status: linked,
+      chats: [
+        ...Array.from({ length: 5 }, (_, i) => chat(String(i), "Other", "dm", now + 5000)),
+        chat("business", "Example", "dm"),
+      ],
+      messages: { business: [message("m", "business", "Example", "Code 482913")] },
+    });
+    const reader = whatsappCodeReader({
+      ...service,
+      listMessages: (input) =>
+        input.chat === "0"
+          ? Effect.fail(new WhatsAppToolError({ code: "not-connected", message: "unavailable" }))
+          : service.listMessages(input),
+    });
+    expect((yield* reader.read("whatsapp", look))?.map((item) => item.code)).toEqual(["482913"]);
+    expect(opened).toContain("business");
+    expect(opened.length).toBeLessThanOrEqual(5);
+  }),
+);
+
+it.effect(
+  "uses the listed DM name when missing on a message and treats offline silence as unavailable",
+  () =>
+    Effect.gen(function* () {
+      const status = { ...linked, connection: "offline" as const };
+      const offline = fakeWhatsApp({ status });
+      expect(yield* whatsappCodeReader(offline.service).read("whatsapp", look)).toBeUndefined();
+      const cached = fakeWhatsApp({
+        status,
+        chats: [chat("dm", "Example", "dm")],
+        messages: {
+          dm: [
+            message("one", "dm", "", "Code 482913"),
+            message("different", "other", "Example", "Code 111111"),
+          ],
+        },
+      });
+      const found = yield* whatsappCodeReader(cached.service).read("whatsapp", look);
+      expect(found?.map(({ senderName, code }) => [senderName, code])).toEqual([
+        ["Example", "482913"],
+      ]);
+    }),
+);

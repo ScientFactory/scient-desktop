@@ -1,5 +1,5 @@
 import { render as _fixtureRender } from "../../../test/render";
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { Editor } from "@tiptap/core";
 import { NodeSelection, TextSelection } from "@tiptap/pm/state";
 import { useState, type ReactNode } from "react";
@@ -15,7 +15,7 @@ vi.mock("~/assets/assetUrls", () => import("./latexAssetUrls.testkit"));
 vi.mock("../sources/client", () => ({ readScientSources: mocks.readScientSources }));
 
 import { LatexVisualEditor } from "./LatexVisualEditor";
-import { useLatexVisualTestOwner } from "./latexVisualTestOwner";
+import { readMountedLatexVisualTestEditor, useLatexVisualTestOwner } from "./latexVisualTestOwner";
 import { clearVisualDraft } from "./visualDrafts";
 import "./scient-latex.css";
 
@@ -83,9 +83,12 @@ async function renderHarness(stack: AsyncDisposableStack) {
   stack.use(await _fixtureRender(<Harness />, { container, router: false }));
   const chip = page.getByRole("button", { name: String.raw`LaTeX source \todo{check this}` });
   await expect.element(chip).toBeVisible();
-  const editor = (
-    container.querySelector(".scient-latex-visual-document") as HTMLElement & { editor: Editor }
-  ).editor;
+  // Not before it is initialized: opening then puts the caret at the start of the document.
+  const editor = await vi.waitFor(() => {
+    const mounted = readMountedLatexVisualTestEditor(container);
+    expect(mounted).not.toBeNull();
+    return mounted!;
+  });
   const atoms: Record<string, number> = {};
   editor.state.doc.descendants((node, position) => {
     if (node.type.name === "latexInlineCommand") atoms[String(node.attrs.name)] = position;
@@ -142,14 +145,16 @@ it("shows a selected prose macro's source on Enter instead of splitting the para
   expect(editor.state.doc.childCount).toBe(1);
 });
 
-it("selects a chip on the first click and opens it on the next", async () => {
+it("keeps selection passive on both clicks and opens from the footer", async () => {
   await using stack = new AsyncDisposableStack();
   const { editor, chip } = await renderHarness(stack);
   await chip.click();
   expect(editor.state.selection).toBeInstanceOf(NodeSelection);
-  const field = page.getByRole("textbox", { name: "Piece LaTeX source" });
+  const field = page.getByRole("textbox", { name: "Selection LaTeX" });
   await expect.element(field).not.toBeInTheDocument();
   await chip.click();
+  await expect.element(field).not.toBeInTheDocument();
+  await page.getByRole("button", { name: "Edit LaTeX", exact: true }).click();
   await expect.element(field).toBeVisible();
 });
 
@@ -158,6 +163,7 @@ it("shows a selected chip's exact source from its footer", async () => {
   const { editor, chip } = await renderHarness(stack);
   await chip.click();
   expect(editor.state.selection).toBeInstanceOf(NodeSelection);
+  await page.getByRole("button", { name: "Edit LaTeX", exact: true }).click();
   await page.getByRole("button", { name: "Open Source" }).click();
   await vi.waitFor(() => expect(mocks.reveal).toHaveBeenCalled());
   const owner = mocks.reveal.mock.calls[0]![0] as { source: string; from: number; to: number };

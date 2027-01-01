@@ -1,11 +1,12 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- reason not recorded before the move to Oxlint
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it, expect } from "@effect/vitest";
-import { ProviderInstanceId, type ServerSettings } from "@t3tools/contracts";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as FileSystem from "effect/FileSystem";
@@ -13,7 +14,7 @@ import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
-import { TestClock } from "effect/testing";
+import * as TestClock from "effect/testing/TestClock";
 
 import type { ResolvedModelConnection } from "../../customModels.ts";
 import * as OmpExecutableGate from "./OmpExecutableGate.ts";
@@ -56,7 +57,7 @@ const response = (command: string, data: unknown = {}) => ({
 });
 
 const responseStatus = (url: string, init?: RequestInit) =>
-  // @effect-diagnostics-next-line globalFetchInEffect:off
+  // oxlint-disable-next-line effecttsgo/global-fetch-in-effect -- reason not recorded before the move to Oxlint
   Effect.promise(() => fetch(url, init).then((result) => result.status));
 
 const fakeProcess = (
@@ -261,7 +262,7 @@ it.effect("keeps a process its owner replaces on the connections it started with
       yield* client.setModel("scient_local", "local-model");
       yield* client.refreshModels!();
       const served = yield* Effect.promise(() =>
-        // @effect-diagnostics-next-line globalFetchInEffect:off
+        // oxlint-disable-next-line effecttsgo/global-fetch-in-effect -- reason not recorded before the move to Oxlint
         fetch(extension.url, { headers: extension.headers }).then((response) => response.text()),
       );
       expect(served).toContain(connection.baseUrl);

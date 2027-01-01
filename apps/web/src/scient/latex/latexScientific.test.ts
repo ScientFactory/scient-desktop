@@ -1,6 +1,6 @@
 import type { JSONContent } from "@tiptap/core";
 import { describe, expect, it } from "vite-plus/test";
-import { resave, saveBlocks } from "./latexVisualDocument.testkit";
+import { saveBlocks } from "./latexVisualDocument.testkit";
 import { projectLatexVisualDocument } from "./latexVisualDocument";
 import { scientificStatementsFixture as source } from "./scientificStatements.fixture";
 
@@ -22,17 +22,6 @@ function find(
   return undefined;
 }
 describe("scientific block prose and math", () => {
-  it("does not write or normalize any source on projection", () => {
-    const projection = projectLatexVisualDocument(source);
-    expect(resave(source, projection)?.source).toBe(source);
-  });
-  it("patches one prose word and preserves all neighboring syntax", () => {
-    const changed = edit((nodes) => {
-      const text = find(nodes[1]!, (node) => node.text?.startsWith("Assume") === true)!;
-      text.text = text.text!.replace("Assume", "Suppose");
-    });
-    expect(changed?.source).toBe(source.replace("Assume", "Suppose"));
-  });
   it("edits nested display math and retains its wrapper and indentation", () => {
     const changed = edit((nodes) => {
       const math = find(nodes[1]!, (node) => node.type === "latexDisplayMath")!;

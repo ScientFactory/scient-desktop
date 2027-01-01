@@ -3,13 +3,17 @@ import { useAtomValue } from "@effect/atom-react";
 import { clientHostEnvironmentAtom } from "~/state/clientHostEnvironment";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { filePreviewDelimiter } from "@t3tools/shared/delimitedPreview";
-import type { AssetResource, EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
+import type { AssetResource } from "@t3tools/contracts/assets";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
-import { readFilePreviewResponse } from "@t3tools/client-runtime/file-preview";
+import { downloadWithRetry, readFilePreviewResponse } from "@t3tools/client-runtime/file-preview";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Cause from "effect/Cause";
 import {
+  type FilePreviewDecodeError,
+  isFilePreviewDecodeError,
   filePreviewKind,
   officePreviewKind,
   FILE_TEXT_PREVIEW_MAX_BYTES,
@@ -44,6 +48,7 @@ import { toastManager } from "~/components/ui/toast";
 import { namedClipboardTarget, useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { useClientSettings } from "~/hooks/useSettings";
 import { useFileContextMenu } from "~/fileContextMenu";
+import { lazyPanel } from "~/lib/lazyPanel";
 import { cn } from "~/lib/utils";
 import { mediaFailureCopy, UNSUPPORTED_PREVIEW_TITLE } from "~/scient/fileSurfaces/fileFailureCopy";
 
@@ -53,14 +58,18 @@ import { attachmentPdfMount } from "~/scient/pdf/attachmentPdfMount";
 import { OfficeFileContext, type OfficeFile } from "~/scient/office/officeQuote";
 // SCIENT-FORK:END
 import { useShelfHidden } from "~/scient/documentShelf/ScientDocumentShelf"; // SCIENT-FORK
+import { focusFullscreenVideo } from "~/lib/videoFullscreenFocus";
 
 import type { AttachPreviewFile } from "../media/mediaContent";
 import { localFileUrl } from "./archiveImageUrl";
 import { BinaryFilePreview } from "./BinaryFilePreview";
+import { previewFailureText } from "./previewFailureMessages";
 import { PreviewImage } from "./PreviewImage";
 import { AudioPreview, browserCanPlayAudio } from "./AudioPreview";
 import { BrowserDocumentFrame } from "./BrowserDocumentFrame";
-import { DelimitedTablePreview } from "./DelimitedTablePreview";
+import { LargeTextPreview } from "./LargeTextPreview";
+import { FontFilePreview } from "./FontFilePreview";
+import { OfficeFilePreview } from "./OfficeFilePreview";
 import {
   FILE_SURFACE_SUBHEADER_CLASS,
   FileSurfaceAction,
@@ -72,33 +81,18 @@ import {
 } from "./fileSurfaceChrome";
 import { RenderedMarkdownFind } from "./RenderedMarkdownFind";
 
-const LargeTextViewer = lazy(() => import("./LargeTextViewer"));
-
 // SCIENT-FORK: Only the main app opens notebooks. Keep chat out of the standalone EPUB bundle.
-const NotebookPreview = lazy(() => import("./NotebookPreview"));
-const OfficeFilePreview = lazy(() =>
-  import("./OfficeFilePreview").then((module) => ({ default: module.OfficeFilePreview })),
-);
-
-const FontFilePreview = lazy(() =>
-  import("./FontFilePreview").then((module) => ({ default: module.FontFilePreview })),
-);
-
+const NotebookPreview = lazyPanel(() => import("./NotebookPreview"), <FileSurfaceLoading />);
 const MermaidFilePreview = lazy(() =>
   import("./MermaidFilePreview").then((module) => ({ default: module.MermaidFilePreview })),
 );
 
-const SourcePreview = lazy(() => import("./ReadOnlySourcePreview"));
+export const ReadOnlySourcePreview = lazyPanel(
+  () => import("./ReadOnlySourcePreview"),
+  <FileSurfaceLoading className="p-4" />,
+);
 
 const STALE_URL_MS = 5 * 60_000;
-
-export function ReadOnlySourcePreview(props: { name: string; text: string; wordWrap?: boolean }) {
-  return (
-    <Suspense fallback={<FileSurfaceLoading className="p-4" />}>
-      <SourcePreview {...props} />
-    </Suspense>
-  );
-}
 
 function renderedToggleLabel(
   mode: "markdown" | "mermaid" | "html" | "table",
@@ -113,9 +107,10 @@ function renderedToggleLabel(
   return rendered ? resolve(msg("Show HTML source")) : resolve(msg("Show rendered page"));
 }
 
-// Removing a video leaves its download open. React can reattach the ref in the same commit.
-function cancelDetachedVideo(video: HTMLVideoElement | null) {
+function attachVideo(video: HTMLVideoElement | null) {
   if (!video) return;
+  video.onfullscreenchange = () => focusFullscreenVideo(video);
+  // Removing a video leaves its download open. React can reattach the ref in the same commit.
   return () =>
     queueMicrotask(() => {
       if (video.isConnected) return;
@@ -245,9 +240,16 @@ export function AttachmentFilePreview(props: {
   const [revision, setRevision] = useState(0);
   const [content, setContent] = useState<{ text: string; truncated: boolean } | null>(null);
   const [error, setError] = useState<AttachmentFailure | null>(null);
-  const [contentError, setContentError] = useState<string | null>(null);
+  const [contentError, setContentError] = useState<string | FilePreviewDecodeError | null>(null);
   const copyContents = useRef<(() => Promise<string>) | null>(null);
   const authorizedAt = useRef(0);
+  /** The request that `remoteUrl` answers. */
+  const openRequest = useRef<string | null>(null);
+  /** The URL whose bytes a viewer that downloads for itself has read. */
+  const loadedViewerUrl = useRef<string | null>(null);
+  /** A large text's download is tried once more by itself, as `downloadWithRetry` does for others. */
+  const retriedDownload = useRef(false);
+  const reauthorize = useEffectEvent(() => refresh());
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- creates a URL for the local file and revokes it on cleanup
   useEffect(() => {
     const file = props.file;
@@ -277,35 +279,6 @@ export function AttachmentFilePreview(props: {
     };
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Retry must read the local file again.
   }, [props.file, props.name, revision]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- authorizes a remote attachment URL from the server and ignores the result after cleanup
-  useEffect(() => {
-    if (props.file) return;
-    let cancelled = false;
-    // oxlint-disable-next-line react/set-state-in-effect -- A new preview request clears its previous URL and error.
-    setRemoteUrl(null);
-    setError(null);
-    void refresh()
-      .then((url) => {
-        if (cancelled) return;
-        if (!url)
-          throw new Error(readMessages()(msg("Reconnect to the environment and try again.")));
-        authorizedAt.current = Date.now();
-        setRemoteUrl(url);
-      })
-      .catch((cause: unknown) => {
-        if (!cancelled)
-          setError({
-            kind: "load",
-            message:
-              thrownErrorMessage(cause, readMessages()) ??
-              readMessages()(msg("The attachment is unavailable.")),
-          });
-      });
-    return () => {
-      cancelled = true;
-    };
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Retry must reauthorize the remote file.
-  }, [props.file, refresh, revision]);
   const url = props.file ? (localUrl?.file === props.file ? localUrl.url : null) : remoteUrl;
   const streamsText =
     kind === "text" &&
@@ -323,7 +296,7 @@ export function AttachmentFilePreview(props: {
     const file = props.file;
     void (async () => {
       if (!file && Date.now() - authorizedAt.current > STALE_URL_MS) {
-        const target = await refresh();
+        const target = await reauthorize();
         if (controller.signal.aborted) return;
         if (!target)
           throw new Error(readMessages()(msg("Reconnect to the environment and try again.")));
@@ -333,28 +306,89 @@ export function AttachmentFilePreview(props: {
           return;
         }
       }
-      const response = file
-        ? { ok: true, body: file.stream() }
-        : await fetch(url, {
-            signal: controller.signal,
-            ...(props.sizeBytes > 0
-              ? { headers: { Range: `bytes=0-${FILE_TEXT_PREVIEW_MAX_BYTES}` } }
-              : {}),
-            cache: revision === 0 ? "default" : "reload",
-          });
-      const result = await readFilePreviewResponse(response, controller.signal);
+      const { signal } = controller;
+      const result = file
+        ? await readFilePreviewResponse({ ok: true, body: file.stream() }, signal)
+        : await downloadWithRetry(
+            async (_, isRetry) =>
+              readFilePreviewResponse(
+                await fetch(url, {
+                  signal,
+                  ...(props.sizeBytes > 0
+                    ? { headers: { Range: `bytes=0-${FILE_TEXT_PREVIEW_MAX_BYTES}` } }
+                    : {}),
+                  cache: revision === 0 && !isRetry ? "default" : "reload",
+                }),
+                signal,
+              ),
+            { signal },
+          );
       if (!controller.signal.aborted) setContent(result);
     })().catch((cause: unknown) => {
       if (!controller.signal.aborted)
         setContentError(
-          thrownErrorMessage(cause, readMessages()) ??
-            readMessages()(msg("Could not load this file.")),
+          isFilePreviewDecodeError(cause)
+            ? cause
+            : (thrownErrorMessage(cause, readMessages()) ??
+                readMessages()(msg("Could not load this file."))),
         );
     });
     return () => controller.abort();
-  }, [url, needsText, streamsText, revision, props.sizeBytes, props.file, refresh]);
+  }, [url, needsText, streamsText, revision, props.sizeBytes, props.file]);
+  const unsupported = needsText && typeof contentError === "object" ? contentError : null;
   const failure: AttachmentFailure | null =
-    error ?? (needsText && contentError !== null ? { kind: "load", message: contentError } : null);
+    error ??
+    (needsText && typeof contentError === "string"
+      ? { kind: "load", message: contentError }
+      : null);
+  const isLoaded = useEffectEvent(
+    () =>
+      failure === null &&
+      (needsText && !streamsText
+        ? content !== null || unsupported !== null
+        : loadedViewerUrl.current === url || ["image", "audio", "video"].includes(kind)),
+  );
+  const request = JSON.stringify([props.asset?.environmentId, resource, revision]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- authorizes a remote attachment URL from the server and ignores the result after cleanup
+  useEffect(() => {
+    if (props.file) return;
+    // Losing or regaining the connection changes `refresh`, not the file: what is open stays, and
+    // reconnecting loads again only what has not finished. That includes every HTML file, as only
+    // an HTML render tells when it is complete.
+    const isOpen = openRequest.current === request;
+    if (isOpen && isLoaded()) return;
+    let cancelled = false;
+    if (!isOpen) {
+      openRequest.current = null;
+      setRemoteUrl(null);
+      setError(null);
+    }
+    void refresh()
+      .then((next) => {
+        if (cancelled) return;
+        if (!next) {
+          if (isOpen) return;
+          throw new Error(readMessages()(msg("Reconnect to the environment and try again.")));
+        }
+        authorizedAt.current = Date.now();
+        openRequest.current = request;
+        setError(null);
+        setRemoteUrl(next);
+        // SCIENT-FORK: no reconnect count; Scient's PDF reader reloads by itself.
+      })
+      .catch((cause: unknown) => {
+        if (!cancelled && !isOpen)
+          setError({
+            kind: "load",
+            message:
+              thrownErrorMessage(cause, readMessages()) ??
+              readMessages()(msg("The attachment is unavailable.")),
+          });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [props.file, refresh, request]);
   const defaultWordWrap = useClientSettings((settings) => settings.wordWrap);
   const [wordWrapOverride, setWordWrapOverride] = useState<boolean | null>(null);
   const wordWrap = wordWrapOverride ?? defaultWordWrap;
@@ -426,6 +460,10 @@ export function AttachmentFilePreview(props: {
         }
       : hostOfficeFile;
   // SCIENT-FORK:END
+  const handleViewerLoad = () => {
+    loadedViewerUrl.current = url;
+  };
+
   const body = scientPdf ? (
     <AttachmentPdfPreview
       environmentId={scientPdf.environmentId}
@@ -449,24 +487,29 @@ export function AttachmentFilePreview(props: {
       }}
     />
   ) : streamsText && url ? (
-    <Suspense fallback={<FileSurfaceLoading />}>
-      <LargeTextViewer
-        key={`${url}:${rendered}:${revision}`}
-        name={props.name}
-        src={url}
-        sizeBytes={props.sizeBytes}
-        isLocalFile={isLocalFile}
-        onRetry={() => setRevision((value) => value + 1)}
-        delimiter={rendered ? delimiter : null}
-        copyContents={copyContents}
-        wordWrap={wordWrap}
-      />
-    </Suspense>
-  ) : !url || (needsText && !content) ? (
+    <LargeTextPreview
+      key={`${url}:${rendered}:${revision}`}
+      name={props.name}
+      src={url}
+      sizeBytes={props.sizeBytes}
+      isLocalFile={isLocalFile}
+      onRetry={() => setRevision((value) => value + 1)}
+      onLoad={handleViewerLoad}
+      onDownloadError={() => {
+        if (retriedDownload.current) return;
+        retriedDownload.current = true;
+        setRevision((value) => value + 1);
+      }}
+      delimiter={rendered ? delimiter : null}
+      copyContents={copyContents}
+      wordWrap={wordWrap}
+    />
+  ) : !url || (needsText && !content && !unsupported) ? (
     <FileSurfaceLoading />
   ) : needsText && content ? (
     delimiter && rendered ? (
-      <DelimitedTablePreview
+      <LargeTextPreview
+        key={props.name}
         name={props.name}
         text={content.text}
         truncated={content.truncated}
@@ -503,38 +546,39 @@ export function AttachmentFilePreview(props: {
       kind={kind}
       isLocalFile={isLocalFile}
       onRetry={() => setRevision((value) => value + 1)}
+      onLoad={handleViewerLoad}
     />
   ) : kind === "font" ? (
-    <Suspense fallback={<FileSurfaceLoading />}>
-      <FontFilePreview src={url} name={props.name} />
-    </Suspense>
+    <FontFilePreview src={url} name={props.name} onLoad={handleViewerLoad} />
   ) : officeKind ? (
-    <Suspense fallback={<FileSurfaceLoading />}>
-      {/* SCIENT-FORK: the file the Office reader's quotes name. */}
-      <OfficeFileContext value={officeFile}>
-        <OfficeFilePreview
-          NotebookPreview={NotebookPreview}
-          src={url}
-          name={props.name}
-          kind={officeKind}
-          sizeBytes={props.sizeBytes}
-          isLocalFile={isLocalFile}
-        />
-      </OfficeFileContext>
-    </Suspense>
-  ) : kind === "html" ? (
+    // SCIENT-FORK: the file the Office reader's quotes name.
+    <OfficeFileContext value={officeFile}>
+      <OfficeFilePreview
+        NotebookPreview={NotebookPreview}
+        src={url}
+        name={props.name}
+        kind={officeKind}
+        sizeBytes={props.sizeBytes}
+        isLocalFile={isLocalFile}
+        onLoad={handleViewerLoad}
+      />
+    </OfficeFileContext>
+  ) : kind === "html" && rendered ? (
     <BrowserDocumentFrame
       src={url}
       title={props.name}
       htmlRender={props.htmlRender === true}
       threadRef={props.threadRef}
+      // The page that loads after a reconnect replaces the open one once it is ready.
+      documentId={kind === "html" ? props.name : undefined}
+      onComplete={handleViewerLoad}
     />
   ) : kind === "audio" && browserCanPlayAudio(props) ? (
     <AudioPreview src={url} name={props.name} onError={() => setError(MEDIA_LOAD_FAILURE)} />
   ) : kind === "video" ? (
     <div className="flex min-h-0 flex-1 items-center justify-center bg-black">
       <video
-        ref={cancelDetachedVideo}
+        ref={attachVideo}
         controls
         playsInline
         src={url}
@@ -556,7 +600,11 @@ export function AttachmentFilePreview(props: {
     <FileSurfaceMessage
       // SCIENT-FORK: the title in the active language.
       title={messages(UNSUPPORTED_PREVIEW_TITLE)}
-      description={unsupportedPreviewDescription(props.name, messages)}
+      description={
+        unsupported
+          ? previewFailureText(unsupported, messages)
+          : unsupportedPreviewDescription(props.name, messages)
+      }
     >
       {revealLabel ? (
         <Button variant="outline" size="sm" onClick={reveal}>

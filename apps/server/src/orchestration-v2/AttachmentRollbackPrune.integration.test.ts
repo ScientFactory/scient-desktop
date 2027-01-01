@@ -1,28 +1,30 @@
 import * as DocumentText from "../provider/DocumentText.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
+import { ChatAttachmentId, type ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import {
-  ChatAttachmentId,
   CommandId,
   EventId,
   MessageId,
   ProjectId,
-  ProviderInstanceId,
   ProviderThreadId,
   CheckpointId,
   RunId,
   RuntimeRequestId,
   ThreadId,
   TurnItemId,
-  type ChatAttachment,
-  type OrchestrationV2AppThread,
-  type OrchestrationV2ConversationMessage,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2Run,
-  type OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type {
+  OrchestrationV2AppThread,
+  OrchestrationV2ConversationMessage,
+  OrchestrationV2DomainEvent,
+  OrchestrationV2Run,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as TestClock from "effect/testing/TestClock";
+import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -31,6 +33,7 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as SqlClient from "effect/sql/SqlClient";
 import { attachmentStoragePaths } from "../attachmentPaths.ts";
 import { createAttachmentId, resolveAttachmentPath } from "../attachmentStore.ts";
 import { ServerConfig } from "../config.ts";
@@ -420,13 +423,18 @@ it.live("retains files and enqueues no prune when the rollback projection transa
             ),
           ],
         });
-        const missing = ThreadId.make("missing-owner");
-        const result = yield* Effect.flatMap(EventSink.EventSinkV2, (failingSink) =>
-          failingSink.writeWithEffects({
-            events: [
-              event("run.updated", threadId, { ...failed, status: "rolled_back" }),
-              event("message.updated", missing, message(missing, "missing", null, [])),
-            ],
+        const sql = yield* SqlClient.SqlClient;
+        const events = yield* EventStore.EventStoreV2;
+        const before = yield* events.latestSequence();
+        // Both atomic batches and ordinary transactions must undo the event and projection.
+        yield* sql`
+          CREATE TRIGGER reject_rollback AFTER UPDATE ON orchestration_v2_projection_runs
+          WHEN NEW.status = 'rolled_back'
+          BEGIN SELECT RAISE(ABORT, 'injected rollback projection failure'); END
+        `;
+        const result = yield* sink
+          .writeWithEffects({
+            events: [event("run.updated", threadId, { ...failed, status: "rolled_back" })],
             effects: [
               {
                 id: "failed-prune",
@@ -435,34 +443,11 @@ it.live("retains files and enqueues no prune when the rollback projection transa
                 request: request([file.attachment.id], [failed.id]),
               },
             ],
-          }),
-        ).pipe(
-          Effect.provide(
-            Layer.fresh(EventSink.layer).pipe(
-              Layer.provide(
-                Layer.succeed(ProjectionStore.ProjectionStoreV2, {
-                  ...store,
-                  applyStoredEvents: (events) => {
-                    const failure = events.findIndex(({ event }) => event.threadId === missing);
-                    if (failure < 0) return store.applyStoredEvents(events);
-                    return store.applyStoredEvents(events.slice(0, failure)).pipe(
-                      Effect.andThen(
-                        Effect.fail(
-                          new ProjectionStore.ProjectionStoreApplyEventError({
-                            eventType: events[failure]!.event.type,
-                            cause: "Injected projector failure after rollback run update",
-                          }),
-                        ),
-                      ),
-                    );
-                  },
-                }),
-              ),
-            ),
-          ),
-          Effect.exit,
-        );
-        expect(result._tag).toBe("Failure");
+          })
+          .pipe(Effect.exit);
+        if (result._tag === "Success") return expect.fail("Expected rollback projection to fail");
+        expect(Cause.pretty(result.cause)).toContain("injected rollback projection failure");
+        expect(yield* events.latestSequence()).toBe(before);
         expect((yield* store.getThreadRecords(threadId, ["runs"])).runs[0]?.status).toBe("failed");
         expect(Option.isNone(yield* outbox.get("failed-prune"))).toBe(true);
         expect(yield* fs.readFileString(file.filename)).toBe("evidence");

@@ -1,15 +1,18 @@
 import { useEffect } from "react";
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
-import type { DesktopBridge, DesktopUpdateState } from "@t3tools/contracts";
+import type { DesktopBridge, DesktopUpdateState } from "@t3tools/contracts/ipc";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-import { Atom, AtomRegistry } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { msg } from "gt-react";
 
 import { markedTextEnglish, type MarkedText } from "@t3tools/client-runtime/errors";
+
+import { APP_VERSION } from "../branding";
 
 type DesktopUpdateBridge = Pick<DesktopBridge, "getUpdateState" | "onUpdateState">;
 
@@ -135,4 +138,26 @@ export function useDesktopUpdateState(options?: {
   }, [refreshOnMount, request]);
   // SCIENT-FORK:END
   return AsyncResult.getOrElse(useAtomValue(desktopUpdateStateAtom), () => null);
+}
+
+// Derived so download progress does not re-render components that only read the version.
+const runningAppVersionAtom = Atom.make(
+  (get) =>
+    AsyncResult.getOrElse(get(desktopUpdateStateAtom), () => null)?.currentVersion ?? APP_VERSION,
+).pipe(Atom.withLabel("desktop:running-app-version"));
+
+/** The installed app's version. A custom frontend's APP_VERSION is only its own build's. */
+export function useRunningAppVersion(): string {
+  return useAtomValue(runningAppVersionAtom);
+}
+
+/** `useRunningAppVersion` for code that can run before the update state has loaded. */
+export async function readRunningAppVersion(
+  bridge: Pick<DesktopBridge, "getUpdateState"> | undefined,
+): Promise<string> {
+  try {
+    return (await bridge?.getUpdateState())?.currentVersion ?? APP_VERSION;
+  } catch {
+    return APP_VERSION;
+  }
 }

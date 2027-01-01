@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Tests exercise private installation and durable receipts with fixture bytes.
+// oxlint-disable effecttsgo/node-builtin-import -- Tests exercise private installation and durable receipts with fixture bytes.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";

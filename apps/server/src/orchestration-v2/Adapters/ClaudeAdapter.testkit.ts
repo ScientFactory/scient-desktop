@@ -1,4 +1,4 @@
-import { ClaudeSettings } from "@t3tools/contracts";
+import { ClaudeSettings } from "@t3tools/contracts/settings";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -20,6 +20,7 @@ import {
 import type { ProviderReplayGate } from "@t3tools/provider-testing/replayGate";
 import {
   ClaudeAgentSdkReplayTranscript,
+  type ClaudeQueryOpenFrame,
   type ClaudeQueryRunner,
   replayQueryRunnerError,
   nativeSessionIdFor,
@@ -30,6 +31,18 @@ import {
 import { makeReplayQueryRunner } from "./ClaudeAdapter.replay-query.testkit.ts";
 
 const DEFAULT_CLAUDE_SETTINGS = Schema.decodeSync(ClaudeSettings)({});
+
+// SCIENT-FORK:START — simulate the SDK's on-disk session for native fork replays.
+const writeReplaySession = Effect.fnUntraced(function* (directory: string, sessionId: string) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  yield* fileSystem.writeFileString(
+    path.join(directory, `${sessionId}.jsonl`),
+    `{"type":"user","message":{"role":"user","content":"replay"},"sessionId":"${sessionId}"}\n`,
+    { flag: "wx" },
+  );
+});
+// SCIENT-FORK:END
 
 function replayQueryRunnerService(
   transcript: ClaudeAgentSdkReplayTranscript,
@@ -43,7 +56,19 @@ function replayQueryRunnerService(
   return ClaudeAdapter.ClaudeAgentSdkQueryRunner.of({
     allocateSessionId: Effect.succeed(nativeSessionIdFor(transcript)),
     open: (input) => replay(() => queryRunner.open(input)),
-    forkSession: (input) => replay(() => queryRunner.forkSession(input)),
+    // SCIENT-FORK:START — the adapter publishes the SDK's copy from its isolated home.
+    forkSession: (input) =>
+      Effect.gen(function* () {
+        const fork = yield* replay(() => queryRunner.forkSession(input));
+        const home = input.environment.CLAUDE_CONFIG_DIR;
+        if (!home) return yield* Effect.die("Missing replay fork home");
+        const path = yield* Path.Path;
+        yield* writeReplaySession(path.join(home, "projects", "c"), fork.sessionId).pipe(
+          Effect.orDie,
+        );
+        return fork;
+      }).pipe(Effect.provide(NodeServices.layer)),
+    // SCIENT-FORK:END
     subagentLaunchToolUseId: (input) => replay(() => queryRunner.subagentLaunchToolUseId(input)),
     subagentModel: () => Effect.succeed(null),
     assertComplete: replay(() => queryRunner.assertComplete()),
@@ -123,6 +148,44 @@ const writeReplayTaskOutputFiles = Effect.fn("ClaudeReplay.writeTaskOutputFiles"
   return tmpRoot;
 });
 
+/** A Claude home holding a saved conversation for each session the replay resumes, as the CLI leaves it. */
+const writeReplayResumedSessions = Effect.fn("ClaudeReplay.writeResumedSessions")(function* (
+  transcript: ClaudeAgentSdkReplayTranscript,
+) {
+  const resumedIds = new Set<string>();
+  // SCIENT-FORK:START — seed the sources, but let recorded forks create their own copies.
+  const forkedIds = new Set<string>();
+  for (const entry of transcript.entries) {
+    if (entry.type !== "expect_outbound" && entry.type !== "emit_inbound") continue;
+    if (typeof entry.frame !== "object" || entry.frame === null) continue;
+    const frame = entry.frame as Record<string, unknown>;
+    if (entry.type === "emit_inbound") {
+      if (frame.type === "session.forked" && typeof frame.sessionId === "string") {
+        forkedIds.add(frame.sessionId);
+      }
+      continue;
+    }
+    if (frame.type === "session.fork" && typeof frame.sessionId === "string") {
+      resumedIds.add(frame.sessionId);
+    }
+    if (frame.type !== "query.open") continue;
+    const resume = (entry.frame as ClaudeQueryOpenFrame).options.resume;
+    if (typeof resume === "string") resumedIds.add(resume);
+  }
+  for (const sessionId of forkedIds) resumedIds.delete(sessionId);
+  // SCIENT-FORK:END
+  if (resumedIds.size === 0) return undefined;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const configDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "claude-replay-home-" });
+  const projectDir = path.join(configDir, "projects", "replay-project");
+  yield* fileSystem.makeDirectory(projectDir, { recursive: true });
+  for (const sessionId of resumedIds) {
+    yield* writeReplaySession(projectDir, sessionId);
+  }
+  return configDir;
+});
+
 function layerClaudeProviderAdapterRegistryReplay(
   transcript: ClaudeAgentSdkReplayTranscript,
   options: {
@@ -135,15 +198,23 @@ function layerClaudeProviderAdapterRegistryReplay(
     makeReplayServerConfig(transcript.scenario).pipe(Effect.orDie),
   ).pipe(Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
   return Layer.unwrap(
-    writeReplayTaskOutputFiles(transcript).pipe(
+    Effect.all([
+      writeReplayTaskOutputFiles(transcript),
+      writeReplayResumedSessions(transcript),
+    ]).pipe(
       Effect.orDie,
-      Effect.map((tmpRoot) =>
+      Effect.map(([tmpRoot, configDir]) =>
         ProviderAdapterRegistry.layerFromAdaptersEffect(
           ClaudeAdapter.createClaudeAdapter(
             {
               instanceId: ClaudeAdapter.CLAUDE_DEFAULT_INSTANCE_ID,
               displayName: undefined,
-              environment: [{ name: "CLAUDE_CODE_TMPDIR", value: tmpRoot, sensitive: false }],
+              environment: [
+                { name: "CLAUDE_CODE_TMPDIR", value: tmpRoot, sensitive: false },
+                ...(configDir === undefined
+                  ? []
+                  : [{ name: "CLAUDE_CONFIG_DIR", value: configDir, sensitive: false }]),
+              ],
               enabled: true,
               config: DEFAULT_CLAUDE_SETTINGS,
             },

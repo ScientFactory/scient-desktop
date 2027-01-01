@@ -1,20 +1,25 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- contained reads and writes open with O_NOFOLLOW and O_NONBLOCK, which Effect's FileSystem cannot pass
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 
 import type {
   ProjectFilePublicationAttention,
-  FilesystemEntryMetadata,
-  FilesystemGetMetadataInput,
-  FilesystemGetMetadataResult,
   ProjectReadFileInput,
   ProjectReadFileResult,
   ProjectWriteFileInput,
   ProjectWriteFileResult,
-} from "@t3tools/contracts";
-import { PROJECT_MISSING_FILE_REVISION } from "@t3tools/contracts";
+} from "@t3tools/contracts/project";
+import type {
+  FilesystemEntryMetadata,
+  FilesystemGetMetadataInput,
+  FilesystemGetMetadataResult,
+} from "@t3tools/contracts/filesystem";
+import { PROJECT_MISSING_FILE_REVISION } from "@t3tools/contracts/project";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
+import { fileContentRevision } from "@t3tools/shared/fileContentRevision";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Option from "effect/Option";
+import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { isNetworkPath } from "@t3tools/shared/path";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -65,6 +70,8 @@ import { fileHeaderMimeType } from "./fileHeaderMimeType.ts";
 import { toHostDrivePath } from "./hostDrivePath.ts";
 
 const PROJECT_READ_FILE_MAX_BYTES = 1024 * 1024;
+// A file that was opened below the read limit can grow past it while somebody types.
+const SAVE_COMPARE_MAX_BYTES = 8 * PROJECT_READ_FILE_MAX_BYTES;
 // Reading a file whose bytes never arrive (macOS evicted it to iCloud and the sync is stalled) holds a
 // libuv pool thread until the OS answers; no timeout or interruption frees it. Two lanes leave half of
 // the default four-thread pool to the rest of the server.
@@ -164,6 +171,19 @@ export class WorkspaceBinaryFileError extends Schema.TaggedError<WorkspaceBinary
   }
 }
 
+export class WorkspaceFileChangedError extends Schema.TaggedError<WorkspaceFileChangedError>()(
+  "WorkspaceFileChangedError",
+  {
+    workspaceRoot: Schema.String,
+    relativePath: Schema.String,
+    resolvedPath: Schema.String,
+  },
+) {
+  override get message(): string {
+    return `Workspace file '${this.relativePath}' in '${this.workspaceRoot}' changed on disk and was not written: ${this.resolvedPath}`;
+  }
+}
+
 // SCIENT-FORK:START — mutation errors and types, kept importable from here.
 export { WorkspaceFileExistsError, WorkspaceFileRevisionConflictError };
 export type {
@@ -229,6 +249,7 @@ export class WorkspaceFileSystem extends Context.Service<
     ) => Effect.Effect<
       ProjectWriteFileResult,
       | WorkspaceFileSystemError
+      | WorkspaceFileChangedError
       | WorkspacePaths.WorkspacePathOutsideRootError
       | KnownWorkspaces.UnknownWorkspaceError
     >;
@@ -637,12 +658,11 @@ export const make = Effect.gen(function* () {
   });
   // SCIENT-FORK:END
 
-  const readResolvedFile = Effect.fn("WorkspaceFileSystem.readResolvedFile")(function* (
+  const readTarget = Effect.fn("WorkspaceFileSystem.readTarget")(function* (
     input: ProjectReadFileInput,
-    purpose: "view" | "contained",
-    mappedPath?: string,
+    target: Effect.Success<ReturnType<typeof resolveReadTarget>>,
+    maxBytes: number,
   ) {
-    const target = yield* resolveReadTarget(input, purpose, mappedPath);
     const absentResult = {
       relativePath: target.relativePath,
       contents: "",
@@ -692,7 +712,7 @@ export const make = Effect.gen(function* () {
       (handle) =>
         Effect.gen(function* () {
           if (handle === null) return absentResult;
-          const stat = yield* Effect.tryPromise({
+          const statHandle = Effect.tryPromise({
             try: () => handle.stat(),
             catch: (cause) =>
               new WorkspaceFileSystemOperationError({
@@ -704,47 +724,83 @@ export const make = Effect.gen(function* () {
                 cause,
               }),
           });
-          if (!stat.isFile()) {
-            return yield* new WorkspacePathNotFileError({
-              workspaceRoot: input.cwd,
-              relativePath: input.relativePath,
-              resolvedPath: realTargetPath,
-            });
-          }
-
-          const bytesToRead = Math.min(stat.size, PROJECT_READ_FILE_MAX_BYTES);
-          const buffer = Buffer.alloc(bytesToRead);
+          let stat = yield* statHandle;
+          let fileBytes: Buffer = Buffer.alloc(0);
           let offset = 0;
-          while (offset < bytesToRead) {
-            const { bytesRead } = yield* Effect.tryPromise({
-              try: () => handle.read(buffer, offset, bytesToRead - offset, offset),
-              catch: (cause) =>
-                new WorkspaceFileSystemOperationError({
-                  workspaceRoot: input.cwd,
-                  relativePath: input.relativePath,
-                  resolvedPath: realTargetPath,
-                  operationPath: realTargetPath,
-                  operation: "read",
-                  cause,
-                }),
-            });
-            if (bytesRead <= 0) break;
-            offset += bytesRead;
+          // A file another program is still writing is read again: a torn read
+          // is no revision to edit against. Publication rechecks every byte.
+          for (let attempt = 0; ; attempt++) {
+            if (!stat.isFile()) {
+              return yield* new WorkspacePathNotFileError({
+                workspaceRoot: input.cwd,
+                relativePath: input.relativePath,
+                resolvedPath: realTargetPath,
+              });
+            }
+            const bytesToRead = Math.min(stat.size, maxBytes);
+            const buffer = Buffer.alloc(bytesToRead);
+            offset = 0;
+            while (offset < bytesToRead) {
+              const { bytesRead } = yield* Effect.tryPromise({
+                try: () => handle.read(buffer, offset, bytesToRead - offset, offset),
+                catch: (cause) =>
+                  new WorkspaceFileSystemOperationError({
+                    workspaceRoot: input.cwd,
+                    relativePath: input.relativePath,
+                    resolvedPath: realTargetPath,
+                    operationPath: realTargetPath,
+                    operation: "read",
+                    cause,
+                  }),
+              });
+              if (bytesRead <= 0) break;
+              offset += bytesRead;
+            }
+            fileBytes = buffer.subarray(0, offset);
+            const after = yield* statHandle;
+            const torn =
+              offset !== bytesToRead ||
+              after.size !== stat.size ||
+              after.mtimeMs !== stat.mtimeMs ||
+              after.ctimeMs !== stat.ctimeMs;
+            if (!torn) break;
+            if (attempt === 3) {
+              // Still being written. A paper or bibliography is edited where the author's text
+              // wins over the file, so it waits for the next change. Any other file, such as a
+              // growing log, is shown as it stands: its revision is of these bytes, and a save
+              // against it is refused unless the file holds exactly them.
+              if (!/\.(?:tex|latex|ltx|md|markdown|bib)$/iu.test(input.relativePath)) break;
+              return yield* new WorkspaceFileSystemOperationError({
+                workspaceRoot: input.cwd,
+                relativePath: input.relativePath,
+                resolvedPath: realTargetPath,
+                operationPath: realTargetPath,
+                operation: "read",
+                cause: new Error("The file kept changing while it was read."),
+              });
+            }
+            // The first repeat is immediate: one finished write is the usual case.
+            if (attempt > 0) yield* Effect.sleep("25 millis");
+            stat = after;
           }
-          const fileBytes = buffer.subarray(0, offset);
-          const truncated = stat.size > PROJECT_READ_FILE_MAX_BYTES;
+          const truncated = stat.size > maxBytes;
           const binaryFileError = () =>
             new WorkspaceBinaryFileError({
               workspaceRoot: input.cwd,
               relativePath: input.relativePath,
               resolvedPath: realTargetPath,
             });
-          if (fileBytes.includes(0)) return yield* binaryFileError();
+          const base64 = input.encoding === "base64";
+          if (!base64 && fileBytes.includes(0)) return yield* binaryFileError();
           // Fatal decoding rejects invalid UTF-8, since U+FFFD contents would corrupt the file on save.
           // Streaming decode drops a character the byte limit split, instead of rejecting it.
           const contents = yield* Effect.try({
             try: () =>
-              new TextDecoder("utf-8", { fatal: true }).decode(fileBytes, { stream: truncated }),
+              base64
+                ? fileBytes.toString("base64")
+                : new TextDecoder("utf-8", { fatal: true }).decode(fileBytes, {
+                    stream: truncated,
+                  }),
             catch: binaryFileError,
           });
           return {
@@ -791,6 +847,17 @@ export const make = Effect.gen(function* () {
       }),
     );
   });
+  // SCIENT-FORK:START — Scient's reads resolve their target by purpose before T3's read.
+  const readResolvedFile = Effect.fn("WorkspaceFileSystem.readResolvedFile")(function* (
+    input: ProjectReadFileInput,
+    purpose: "view" | "contained",
+    mappedPath?: string,
+    maxBytes = PROJECT_READ_FILE_MAX_BYTES,
+  ) {
+    const target = yield* resolveReadTarget(input, purpose, mappedPath);
+    return yield* readTarget(input, target, maxBytes);
+  });
+  // SCIENT-FORK:END
   const settledReadFailure = (
     error: WorkspaceFileSystemError | WorkspacePaths.WorkspacePathOutsideRootError,
     attention: ProjectFilePublicationAttention | null,
@@ -1104,6 +1171,9 @@ export const make = Effect.gen(function* () {
   // A retried save keeps its first BOM decision, so it replays the same bytes even after
   // another program changed the file; mutation receipts are matched by those bytes.
   const bomDecisions = new Map<string, boolean>();
+  // One at a time per file: two saves made from the same text must not both replace it.
+  const writeLocks = yield* KeyedLock.make<string>();
+  const inodeLocks = yield* KeyedLock.make<string>();
   const writeFile: WorkspaceFileSystem["Service"]["writeFile"] = Effect.fn(
     "WorkspaceFileSystem.writeFile",
   )(function* (input, hostEditing = false) {
@@ -1123,16 +1193,67 @@ export const make = Effect.gen(function* () {
       (yield* fileSystem.exists(realTargetPath).pipe(Effect.orElseSucceed(() => false)));
     // readFile decodes the BOM away, so an editor save would otherwise drop it from the file.
     const keepsBom =
-      decided ??
-      (replacesFile &&
-        !input.contents.startsWith(UTF8_BOM) &&
-        (yield* Effect.promise(() => startsWithUtf8Bom(realTargetPath))));
+      input.encoding !== "base64" &&
+      (decided ??
+        (replacesFile &&
+          !input.contents.startsWith(UTF8_BOM) &&
+          (yield* Effect.promise(() => startsWithUtf8Bom(realTargetPath)))));
     if (input.mutationId !== undefined && decided === undefined) {
       bomDecisions.set(input.mutationId, keepsBom);
       if (bomDecisions.size > 512) bomDecisions.delete(bomDecisions.keys().next().value!);
     }
     const contents = keepsBom ? UTF8_BOM + input.contents : input.contents;
-    const saved = yield* mutations.writeFile({ ...input, ...target, contents });
+    // T3's `ifRevisions` check runs here, before Scient's write, under the same per-file lock.
+    const write = Effect.gen(function* () {
+      if (input.ifRevisions !== undefined) {
+        // The text to write is fine too: another client, or a save whose answer got lost, wrote it.
+        const accepted = [...input.ifRevisions, fileContentRevision(input.contents)];
+        const expected = yield* readResolvedFile(
+          { ...target, allowMissing: true },
+          "contained",
+          undefined,
+          SAVE_COMPARE_MAX_BYTES,
+        ).pipe(
+          Effect.map(
+            (disk: ProjectReadFileResult) =>
+              disk.exists !== false &&
+              !disk.truncated &&
+              accepted.includes(fileContentRevision(disk.contents)),
+          ),
+          Effect.catchTags({ WorkspaceBinaryFileError: () => Effect.succeed(false) }),
+        );
+        if (!expected) {
+          return yield* new WorkspaceFileChangedError({
+            workspaceRoot: input.cwd,
+            relativePath: input.relativePath,
+            resolvedPath: realTargetPath,
+          });
+        }
+      }
+      return yield* mutations.writeFile({ ...input, ...target, contents });
+    });
+    // Hard links share an inode. Always take the path lock first.
+    const save = writeLocks.withLock(
+      realTargetPath,
+      Effect.gen(function* () {
+        const info = yield* fileSystem.stat(realTargetPath).pipe(Effect.option);
+        if (Option.isNone(info)) return yield* write;
+        const { dev, ino, nlink } = info.value;
+        if (Option.isNone(ino) || Option.getOrElse(nlink, () => 1n) <= 1n) return yield* write;
+        return yield* inodeLocks.withLock(`${dev}:${ino.value}`, write);
+      }),
+    );
+    // Runs detached, so a client that disconnects does not wait for a disk that hangs. Until the
+    // write starts, its interrupt still stops the save.
+    const saved = yield* Effect.uninterruptibleMask((restore) =>
+      Effect.forkDetach(save).pipe(
+        Effect.flatMap((fiber) =>
+          restore(Fiber.join(fiber)).pipe(
+            Effect.onInterrupt(() => Effect.forkDetach(Fiber.interrupt(fiber))),
+          ),
+        ),
+      ),
+    );
     return external ? { ...saved, relativePath: input.relativePath } : saved;
   });
   const createBinaryFile: WorkspaceFileSystem["Service"]["createBinaryFile"] = (input) =>
@@ -1174,6 +1295,7 @@ export const make = Effect.gen(function* () {
     discardFileVersion,
     withSettledFileRead,
     getMutationEpoch,
+    watchOutsideReads,
     withWorkspacePublicationFence,
     withSettledWorkspaceRead,
     resolveFileMutation,
@@ -1201,6 +1323,7 @@ export const make = Effect.gen(function* () {
     discardFileVersion,
     withSettledFileRead,
     getMutationEpoch,
+    watchOutsideReads,
     withWorkspacePublicationFence,
     withSettledWorkspaceRead,
     resolveFileMutation,

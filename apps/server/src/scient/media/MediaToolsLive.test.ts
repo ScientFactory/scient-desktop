@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The install is exercised against a local HTTP server serving a real tar.gz fixture.
+// oxlint-disable effecttsgo/node-builtin-import -- The install is exercised against a local HTTP server serving a real tar.gz fixture.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
@@ -287,21 +287,4 @@ describe.skipIf(HOST_PLATFORM === "win32")("MediaToolsLive", () => {
       expect(artifacts.requests()).toBe(0);
     }).pipe(Effect.scoped),
   );
-});
-
-describe("configuredTools", () => {
-  it("finds FFprobe beside an absolute FFmpeg on every platform", () => {
-    expect(MediaToolsLive.configuredTools("C:\\Tools\\ffmpeg.exe")?.ffprobe).toBe(
-      "C:\\Tools\\ffprobe.exe",
-    );
-    expect(MediaToolsLive.configuredTools("ffmpeg")?.ffprobe).toBe("ffprobe");
-    expect(MediaToolsLive.configuredTools("  ")).toBeNull();
-  });
-
-  it("matches only the pinned release banner", () => {
-    const banner = "ffmpeg version 9.0.3-scient1 Copyright (c) 2000-2026 the FFmpeg developers";
-    expect(MediaToolsLive.reportsRelease(banner, "ffmpeg", RELEASE)).toBe(true);
-    expect(MediaToolsLive.reportsRelease(banner, "ffmpeg", "9.0.3-scient2")).toBe(false);
-    expect(MediaToolsLive.reportsRelease(banner, "ffprobe", RELEASE)).toBe(false);
-  });
 });

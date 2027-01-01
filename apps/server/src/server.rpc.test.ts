@@ -1,21 +1,14 @@
-// @effect-diagnostics nodeBuiltinImport:off
 import * as NodePlatformCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import {
-  DEFAULT_SERVER_SETTINGS,
-  type CustomModelsSettings,
-  ProjectId,
-  type ProviderAuthState,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ProviderSetupError,
-  type ServerProvider,
-  type ServerLifecycleStreamEvent,
-  ThreadId,
-  UsageLimitSourceId,
-  WS_METHODS,
-} from "@t3tools/contracts";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import type { CustomModelsSettings } from "@t3tools/contracts/customModels";
+import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { type ProviderAuthState, ProviderSetupError } from "@t3tools/contracts/providerSetup";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider, ServerLifecycleStreamEvent } from "@t3tools/contracts/server";
+import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { assert, it } from "@effect/vitest";
 import { assertTrue } from "@effect/vitest/utils";
 import * as Deferred from "effect/Deferred";
@@ -30,8 +23,10 @@ import * as Ref from "effect/Ref";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import { type ChildProcess, ChildProcessSpawner } from "effect/process";
-import { HttpBody, HttpClient } from "effect/http";
+import type * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as HttpBody from "effect/http/HttpBody";
+import * as HttpClient from "effect/http/HttpClient";
 import { type ProviderAuthController } from "./provider/ProviderAuthService.ts";
 import { AntigravityInstallationError } from "./provider/AntigravityInstallation.ts";
 import { type ProviderInstance } from "@t3tools/provider-core/server/driver";
@@ -588,8 +583,25 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
           get orchestrationAdapter(): never {
             throw new Error("Sign-in must not open native sessions");
           },
-          get snapshot(): never {
-            throw new Error("Sign-in must not probe snapshots");
+          // Sign-in reads the provider's sign-in state, as T3's does, and never refreshes it.
+          snapshot: {
+            resolveMaintenance: () => Effect.die("Sign-in must not probe snapshots"),
+            getSnapshot: Effect.succeed({
+              instanceId: providerSetupInstanceId,
+              driver: providerSetupDriver,
+              enabled: true,
+              installed: true,
+              version: null,
+              status: "ready",
+              auth: { status: "unauthenticated" },
+              checkedAt: "2026-04-11T00:00:00.000Z",
+              models: [],
+              slashCommands: [],
+              skills: [],
+            } satisfies ServerProvider),
+            refresh: Effect.die("Sign-in must not probe snapshots"),
+            streamChanges: Stream.empty,
+            applyUsageLimits: () => Effect.die("Sign-in must not probe snapshots"),
           },
           get textGeneration(): never {
             throw new Error("Sign-in must not generate text");
@@ -768,7 +780,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
                         Effect.as(
                           "Mach Virtual Memory Statistics: (page size of 16384 bytes)\n" +
                             "Pages free: 10.\nPages inactive: 20.\nPages speculative: 5.\n" +
-                            "Pages purgeable: 999.\n",
+                            "Pages purgeable: 4.\nFile-backed pages: 12.\n",
                         ),
                       )
                     : Effect.succeed(""),
@@ -782,7 +794,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
         const [first, second] = yield* Effect.all([hostResources.read, hostResources.read], {
           concurrency: "unbounded",
         });
-        assert.equal(first.availableMemoryBytes, 35 * 16384);
+        assert.equal(first.availableMemoryBytes, 26 * 16384);
         assert.deepEqual(first, second);
         assert.deepEqual(yield* hostResources.read, first);
         assert.equal(yield* Ref.get(commandCalls), 1);
@@ -808,7 +820,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
                     }
                     return (
                       "Mach Virtual Memory Statistics: (page size of 4096 bytes)\n" +
-                      "Pages free: 10.\nPages inactive: 20.\nPages speculative: 5.\n"
+                      "Pages free: 10.\nPages purgeable: 3.\nFile-backed pages: 15.\n"
                     );
                   }),
               }),
@@ -821,7 +833,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
         yield* Deferred.await(started);
         yield* Fiber.interrupt(firstRead);
         const recovered = yield* hostResources.read;
-        assert.equal(recovered.availableMemoryBytes, 35 * 4096);
+        assert.equal(recovered.availableMemoryBytes, 28 * 4096);
         assert.equal(yield* Ref.get(commandCalls), 2);
       }).pipe(TestClock.withLive),
     );

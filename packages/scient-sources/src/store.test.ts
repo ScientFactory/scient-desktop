@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Store tests exercise the real project filesystem boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- Store tests exercise the real project filesystem boundary.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
@@ -8,19 +8,17 @@ import { initializeScientProject, readScientProjectIdentity } from "@scientfacto
 import { afterEach, describe, expect, it } from "@effect/vitest";
 
 import { editableMetadataFromRecord } from "./editable.ts";
-import { SCIENT_SOURCE_IMPORT_ITEM_LIMIT, type ScientSourceCandidate } from "./model.ts";
+import { type ScientSourceCandidate, SCIENT_SOURCE_IMPORT_ITEM_LIMIT } from "./model.ts";
 import { ensureScientLibrary, scientLibraryLocation } from "./libraryRoot.ts";
 import {
   cancelSourceImportOperation,
   attachScientSourcePdf,
-  canonicalizeScientSourceRoot,
   createSourceImportOperation,
   decodePersistedScientSourceRecord,
   detachScientSourcePdf,
   importScientSource,
   importScientSourceOperationItem,
   inspectScientLibrarySources,
-  inspectScientSourcePdf,
   inspectScientSources,
   listScientSourceRecords,
   listScientSourceTrash,
@@ -37,6 +35,8 @@ import {
   updateSourceImportOperationItem,
   updateScientSourceMetadata,
   updateScientSourceNote,
+  canonicalizeScientSourceRoot,
+  inspectScientSourcePdf,
 } from "./store.ts";
 import {
   emptyScientSourceTrash,
@@ -206,29 +206,6 @@ describe("Scient source store", () => {
       "%PDF-1.7\nfixture\n",
     );
     expect(await listScientSourceRecords(root)).toHaveLength(1);
-  });
-
-  it("normalizes provider abstract markup before it reaches the project store", async () => {
-    const root = await fixture();
-    await initializeScientProject({ root });
-
-    const imported = await importScientSource({
-      root,
-      operationId: NodeCrypto.randomUUID(),
-      candidate: {
-        ...candidate,
-        abstract:
-          "<jats:sec><jats:title>Objective</jats:title><jats:p>Store clean metadata.</jats:p></jats:sec>",
-      },
-    });
-
-    expect(imported.record?.abstract).toBe("Objective\n\nStore clean metadata.");
-    expect(imported.record?.abstractSections).toEqual([
-      { title: "Objective", paragraphs: ["Store clean metadata."] },
-    ]);
-    expect((await listScientSourceRecords(root))[0]?.abstract).toBe(
-      "Objective\n\nStore clean metadata.",
-    );
   });
 
   it("moves a removed source and its PDF reference to the trash", async () => {

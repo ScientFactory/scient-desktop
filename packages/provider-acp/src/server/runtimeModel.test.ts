@@ -12,7 +12,6 @@ import {
   parseSessionModeState,
   parseSessionUpdateEvent,
   sessionUpdateCountsAsLoadReplayActivity,
-  syntheticLoadSessionResponseFromInitialize,
   toolCallProgressLength,
   toolCallVisibleOutputChanged,
   withTrackedChangedPaths,
@@ -70,11 +69,10 @@ describe("AcpRuntimeModel", () => {
     ).toBe(true);
   });
 
-  it("keeps initialize mode state whose modes have null descriptions", () => {
-    const response = syntheticLoadSessionResponseFromInitialize({
-      protocolVersion: 1,
-      _meta: {
-        modeState: {
+  it("keeps mode state whose modes have null descriptions", () => {
+    expect(
+      parseSessionModeState({
+        modes: {
           currentModeId: "code",
           availableModes: [
             { id: "ask", name: "Ask", description: null },
@@ -82,10 +80,8 @@ describe("AcpRuntimeModel", () => {
           ],
           _meta: null,
         },
-      },
-    } satisfies EffectAcpSchema.InitializeResponse);
-
-    expect(parseSessionModeState(response)).toEqual({
+      }),
+    ).toEqual({
       currentModeId: "code",
       availableModes: [
         { id: "ask", name: "Ask" },
@@ -1368,6 +1364,25 @@ describe("extractMcpToolCallIdentity", () => {
     expect(extractMcpToolCallIdentity(toolCall)).toEqual({
       server: "t3-code",
       tool: "html_render",
+    });
+  });
+
+  // regression: #61476 omp runs the deferred tool_call proxy as a bash command.
+  it("unwraps the tool_call proxy when omp runs it as a shell command", () => {
+    const command = `mcp__t3_code_tool_call html_render --arguments '{"title":"GenUI test card","height":97,"html":"<div>hi</div>"}'`;
+    const toolCall = toolCallFromUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: "toolu_omp_proxy",
+      kind: "execute",
+      title: "Terminal",
+      status: "pending",
+      rawInput: { command },
+    });
+
+    expect(extractMcpToolCallIdentity(toolCall)).toEqual({
+      server: "t3-code",
+      tool: "html_render",
+      input: { title: "GenUI test card", height: 97, html: "<div>hi</div>" },
     });
   });
 

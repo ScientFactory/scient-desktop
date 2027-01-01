@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Workspace reads use an open fd with a hard byte cap.
+// oxlint-disable effecttsgo/node-builtin-import -- Workspace reads use an open fd with a hard byte cap.
 import * as NodeFS from "node:fs";
 import type * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- reason not recorded before the move to Oxlint
 import * as NodeFS from "node:fs";
 import * as Mime from "effect/http/Mime";
 import {
@@ -9,7 +9,7 @@ import {
   type EnvironmentFilePrepareResult,
   type EnvironmentFilePresentation,
   type EnvironmentFileTextEncoding,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/fileOpening";
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";

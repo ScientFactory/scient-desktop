@@ -3,7 +3,8 @@ import {
   getEnvironmentScientAnalyticsStatus,
   recordEnvironmentScientAnalyticsEvent,
 } from "@t3tools/client-runtime/state/scient-analytics";
-import type { ScientAnalyticsUiEvent, EnvironmentId } from "@t3tools/contracts";
+import type { ScientAnalyticsUiEvent } from "@t3tools/contracts/scientAnalytics";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useEffect, useEffectEvent, useRef } from "react";
 import * as Option from "effect/Option";
 
@@ -104,6 +105,18 @@ export function recordScientAnalyticsInContext(
 ): void {
   const prepared = readPreparedConnection(environmentId);
   if (prepared !== null) gate.recordInContext(prepared, context, event);
+}
+
+/** Observe current state after initial status discovery. Never buffer an action that
+ * happened before consent. The caller disposes this on route or visibility change. */
+export function observeReadyComposer(
+  environmentId: EnvironmentId,
+  read: () => ScientAnalyticsUiEvent | null,
+  recorded: () => void,
+) {
+  const connection = readPreparedConnection(environmentId);
+  if (!connection) return;
+  return gate.observeView(connection, read, recorded).dispose;
 }
 
 export function useRecordScientAnalytics() {

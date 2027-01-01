@@ -24,6 +24,17 @@ or **Android**, then scan the QR code with your phone or tablet. You can also op
 If you see **Use Scient on your phone** on the Welcome page, choose **Set up**
 for the download code and instructions for connecting to this computer.
 
+Open **Settings → Providers** on your phone to see each account once across
+the connected computers. Tap an account and choose a computer to change its
+settings, turn it off or remove it there. To add a provider, choose one or
+more computers. Installation and sign-in happen on those computers.
+
+You can install a missing command-line tool during setup, reuse a saved
+ChatGPT account or sign in to another one. For an ACP agent, search the
+registry or enter the command yourself. Open the provider on a computer to
+install a recommended version, copy the update command or remove a managed
+runtime.
+
 After setup, [choose which notifications you receive](mobile-notifications.md).
 
 ## First launch
@@ -89,6 +100,14 @@ is needed. **Remove** cleans up owned shortcuts and leaves unrelated commands
 and user-managed PATH entries alone. Internal bundled launchers remain
 available to the app; an update does not recreate a removed `t3` shortcut.
 
+On Windows with **WSL only** on, Settings installs the `scient` command inside
+that WSL distro instead, in `~/.local/bin` or `~/bin`. Run it from a WSL
+terminal. It uses the app's WSL data and runs the server copy the app last
+started in WSL, so it works once the app has started there. If the app had to
+run its WSL server from the Windows installation instead, the command reports
+that it is not set up until a later start succeeds. It needs Node.js on that
+distro's PATH. A `t3` command in the distro is left alone.
+
 If another `scient` command would run first, Settings refuses to overwrite or
 hide it and reports its path. Resolve that conflict yourself or run the
 bundled launcher directly at the path shown. You can still remove an owned
@@ -142,10 +161,11 @@ computer.
 | Pi                  | Use Scient's managed **Install** action or [set up Pi](./providers-pi.md#setup) with Node.js 22.19 or newer, then run `pi` and `/login`.                                                                |
 | Muse Code           | Install [Muse Code](https://dev.meta.ai/docs/muse-code) on the server, run `muse login`, then enable it in Settings → Providers.                                                                        |
 | fx                  | Install [fx](https://fx.sh) with `curl -fsSL https://fx.sh/setup.sh \| bash`, then run `fx login`.                                                                                                      |
-| ACP Registry agents | Add GitHub Copilot and other [ACP agents](./providers-acp.md#add-an-agent) from **Settings → Providers → Add provider → Show more**.                                                                    |
+| GitHub Copilot      | Run `npm install -g @github/copilot`, add GitHub Copilot in **Settings → Providers**, then sign in there. See [GitHub Copilot](./providers-copilot.md).                                                 |
+| ACP Registry agents | Add other [ACP agents](./providers-acp.md#add-an-agent) from **Settings → Providers → Add provider → Show more**.                                                                                       |
 
 Provider CLIs must be on the server's `PATH`. If Scient cannot find one, set its
-**Binary path** in provider settings, especially when using a version manager.
+**Command** in provider settings, especially when using a version manager.
 Grok Build doesn't need a CLI. Codex connected through ChatGPT and Antigravity can use their
 managed runtimes without a `PATH` entry.
 
@@ -180,7 +200,8 @@ For provider-specific setup and accounts, see [Codex](./providers-codex.md),
 [Droid](./providers-droid.md),
 [OpenCode](./providers-opencode.md), [Antigravity](./providers-antigravity.md),
 [Kiro](./providers-kiro.md), [Muse Code](./providers-muse.md), [Pi](./providers-pi.md),
-[Oh My Pi](./providers-omp.md), [fx](./providers-fx.md), and
+[Oh My Pi](./providers-omp.md), [fx](./providers-fx.md),
+[GitHub Copilot](./providers-copilot.md), and
 [ACP Registry agents](./providers-acp.md).
 
 ### Provider check timeouts
@@ -208,6 +229,7 @@ greater than 2147483647; unset or invalid values keep the defaults.
 | Provider            | Environment variable                   |
 | ------------------- | -------------------------------------- |
 | Codex               | `T3CODE_CODEX_PROBE_TIMEOUT_MS`        |
+| GitHub Copilot      | `T3CODE_COPILOT_PROBE_TIMEOUT_MS`      |
 | Claude              | `T3CODE_CLAUDE_PROBE_TIMEOUT_MS`       |
 | Grok Build          | `T3CODE_CURSOR_PROBE_TIMEOUT_MS`       |
 | Antigravity         | `T3CODE_ANTIGRAVITY_PROBE_TIMEOUT_MS`  |

@@ -1,13 +1,13 @@
-// @effect-diagnostics globalTimers:off - imperative WebSocket callbacks own and clear their response deadline.
+// oxlint-disable effecttsgo/global-timers -- imperative WebSocket callbacks own and clear their response deadline.
 import { msg } from "gt-i18n";
 import { translatableError } from "../errors/translatable.ts";
 import {
   SPEECH_STREAM_MAX_CHUNK_BYTES,
-  type SpeechAudioEncoding,
   SpeechStreamEvent,
+  type SpeechAudioEncoding,
   type SpeechStreamText,
   type SpeechTranscriptionOptions,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/speech";
 import * as Schema from "effect/Schema";
 import { encodeSpeechPcm16 } from "@t3tools/shared/speech";
 
@@ -21,6 +21,10 @@ export function openSpeechStream(input: {
   readonly audioEncoding?: SpeechAudioEncoding;
   /** False asks the environment to acknowledge audio without transcript text. */
   readonly partialText?: boolean;
+  // SCIENT-FORK:START — Scient dictates with its own model choice.
+  /** Only when the environment's speech status advertises `supportsStreamModel`. */
+  readonly modelId?: string;
+  // SCIENT-FORK:END
   readonly signal: AbortSignal;
   readonly canSend: () => boolean;
   readonly onText: (text: SpeechStreamText) => void;
@@ -83,6 +87,7 @@ export function openSpeechStream(input: {
     if (closed) return;
     closed = true;
     cleanup();
+    settleDrained(); // SCIENT-FORK
     rejectFinal(error);
     socket.close();
     if (notify) input.onError(error);
@@ -95,6 +100,15 @@ export function openSpeechStream(input: {
     );
   };
   const abort = () => fail(translatableError(msg("Voice transcription was cancelled.")), false);
+  // SCIENT-FORK:START — a finished recording is sent only as fast as the environment takes it.
+  let drainedWaiters: (() => void)[] = [];
+  const settleDrained = () => {
+    if (!closed && pendingBytes > 0) return;
+    const waiting = drainedWaiters;
+    drainedWaiters = [];
+    for (const resolve of waiting) resolve();
+  };
+  // SCIENT-FORK:END
   const pump = () => {
     if (!isReady || closed || finishSent) return;
     if (!input.canSend()) return fail(translatableError(msg("Voice consent was revoked.")));
@@ -104,6 +118,7 @@ export function openSpeechStream(input: {
       socket.send(chunk);
       armTimeout();
     }
+    settleDrained(); // SCIENT-FORK
     // The environment handles frames in order, so finish follows the last audio at once
     // instead of a round trip later.
     if (finishing && pendingBytes === 0) {
@@ -121,6 +136,7 @@ export function openSpeechStream(input: {
           options: input.options,
           ...(input.audioEncoding === "pcm16" ? { audioEncoding: "pcm16" } : {}),
           ...(input.partialText === false ? { partialText: false } : {}),
+          ...(input.modelId === undefined ? {} : { modelId: input.modelId }), // SCIENT-FORK
         }),
       );
   });
@@ -198,5 +214,12 @@ export function openSpeechStream(input: {
       return final;
     },
     cancel: abort,
+    // SCIENT-FORK:START
+    /** Resolves once every fed sample has been sent, or the stream has ended. */
+    drained: () =>
+      closed || pendingBytes === 0
+        ? Promise.resolve()
+        : new Promise<void>((resolve) => drainedWaiters.push(resolve)),
+    // SCIENT-FORK:END
   };
 }

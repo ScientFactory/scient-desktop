@@ -1,5 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The project citation style is plain project files beside the Promise-based Sources store.
-// @effect-diagnostics globalDate:off -- The style setting keeps the interoperable ISO timestamp the store uses.
+// oxlint-disable effecttsgo/node-builtin-import -- The project citation style is plain project files beside the Promise-based Sources store.
+// oxlint-disable effecttsgo/global-date -- The style setting keeps the interoperable ISO timestamp the store uses.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
@@ -24,7 +24,7 @@ import {
   type ScientCitationStyleSummary,
   type ScientCitationStylesResult,
   type ScientProjectCitationStyle,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientBibliography";
 import * as Schema from "effect/Schema";
 
 import { isNodeError } from "../workspace/WorkspaceFileErrors.ts";

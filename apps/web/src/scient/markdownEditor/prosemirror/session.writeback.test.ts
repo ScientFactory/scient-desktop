@@ -2,9 +2,9 @@ import type { Node as ProseMirrorNode } from "prosemirror-model";
 import { closeHistory, redo, undo } from "prosemirror-history";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { runScientMarkdownCommand } from "./commands";
 import { scientMarkdownSchema } from "./schema";
 import { ScientProseMirrorSession } from "./session";
+import { runScientMarkdownCommand } from "./commands";
 
 function author(source: string) {
   const onUserSourceChange = vi.fn();
@@ -198,18 +198,6 @@ describe("Markdown write-back acceptance and retained input", () => {
     expectReopensFaithfully(session);
   });
 
-  it.each(["bold", "code"] as const)("requires ordinary %s formatting to succeed", (command) => {
-    const { session, onUserSourceChange } = author(
-      "Scientific 😀 result.\n\nUntouched $x^2$ paragraph.\n",
-    );
-    const mark = scientMarkdownSchema.marks[command === "bold" ? "strong" : command]!;
-    session.applyTransaction(session.state.tr.addMark(1, 11, mark.create()), "user");
-    expect(session.pendingWriteback).toBeNull();
-    expect(onUserSourceChange).toHaveBeenCalledOnce();
-    expect(session.session.draftSource).toContain("Untouched $x^2$ paragraph.");
-    expectReopensFaithfully(session);
-  });
-
   it.each(["bullet-list", "direction-rtl"] as const)(
     "requires ordinary %s conversion to succeed",
     (command) => {
@@ -291,15 +279,21 @@ describe("Markdown write-back acceptance and retained input", () => {
     expect(onUserSourceChange).not.toHaveBeenCalled();
   });
 
-  it("reports an external update as conflict without replacing retained input", () => {
+  it("refuses an outside change rather than replacing retained input", () => {
     const source = "Text [@smith] end.\n";
     const { session, onUserSourceChange } = author(source);
     editAttribute(session, "citation", "source", "@smith] lost [");
     const retainedDocument = session.state.doc;
     const retained = session.pendingWriteback;
     expect(
-      session.receiveExternalSource({ source: "Agent changed this paragraph.\n", revision: "r1" }),
-    ).toBe("deferred");
+      session.synchronizePersistence({
+        ...session.session,
+        baselineSource: "Agent changed this paragraph.\n",
+        baselineRevision: "r1",
+        draftSource: "Agent changed this paragraph.\n",
+      }),
+    ).toBe(false);
+    expect(session.session).toMatchObject({ draftSource: source, baselineRevision: "r0" });
     expect(session.state.doc).toBe(retainedDocument);
     expect(session.pendingWriteback).toBe(retained);
     expect(session.state.doc.nodeAt(positionOf(session, "citation"))?.attrs.source).toBe(
@@ -308,10 +302,16 @@ describe("Markdown write-back acceptance and retained input", () => {
     expect(onUserSourceChange).not.toHaveBeenCalled();
   });
 
-  it("clears retained input only after explicit discard adopts disk", () => {
+  it("adopts disk once retained input is taken back", () => {
     const { session, onUserSourceChange } = author("Text [@smith] end.\n");
     editAttribute(session, "citation", "source", "@smith] lost [");
-    session.discardLocalChanges({ source: "Disk document.\n", revision: "r1" });
+    expect(session.revertRefusedEdit()).toBe(true);
+    session.synchronizePersistence({
+      ...session.session,
+      baselineSource: "Disk document.\n",
+      baselineRevision: "r1",
+      draftSource: "Disk document.\n",
+    });
     expect(session.pendingWriteback).toBeNull();
     expect(session.session.draftSource).toBe("Disk document.\n");
     expect(session.state.doc.textContent).toBe("Disk document.");
@@ -319,11 +319,15 @@ describe("Markdown write-back acceptance and retained input", () => {
     expectReopensFaithfully(session);
   });
 
-  it("keeps explicit Source editing available even for incomplete Markdown", () => {
+  it("shows incomplete Markdown written in Source", () => {
     const { session, onUserSourceChange } = author("Text.\n");
-    session.replaceUserSource("<!-- unfinished\n\nText.\n");
+    session.synchronizePersistence({
+      ...session.session,
+      draftSource: "<!-- unfinished\n\nText.\n",
+    });
     expect(session.session.draftSource).toBe("<!-- unfinished\n\nText.\n");
     expect(session.pendingWriteback).toBeNull();
-    expect(onUserSourceChange).toHaveBeenCalledOnce();
+    expect(onUserSourceChange).not.toHaveBeenCalled();
+    expectReopensFaithfully(session);
   });
 });

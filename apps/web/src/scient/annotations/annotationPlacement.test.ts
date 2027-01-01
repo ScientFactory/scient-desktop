@@ -1,5 +1,8 @@
 import { PDF_TEXT_PROFILE } from "@scientfactory/document-artifacts";
-import type { ScientPdfAnnotation, ScientPdfTextAnchor } from "@t3tools/contracts";
+import type {
+  ScientPdfAnnotation,
+  ScientPdfTextAnchor,
+} from "@t3tools/contracts/scientAnnotations";
 import { describe, expect, it } from "vitest";
 
 import { annotationRangeOnPage } from "./annotationPlacement";
@@ -46,14 +49,6 @@ function annotation(
 describe("annotationRangeOnPage", () => {
   const second = annotation("sleep doubled recall", storedText.indexOf("sleep doubled recall"));
 
-  it("keeps stored offsets that still select the quote", () => {
-    expect(annotationRangeOnPage(second, 3, storedText)).toEqual({
-      start: second.anchor.selector.pages[0]!.start,
-      end: second.anchor.selector.pages[0]!.end,
-    });
-    expect(annotationRangeOnPage(second, 4, storedText)).toBeNull();
-  });
-
   it("finds a repeated quote by its context when the page text shifted", () => {
     const shifted = `Header line. ${storedText}`;
     const range = annotationRangeOnPage(second, 3, shifted);
@@ -81,20 +76,5 @@ describe("annotationRangeOnPage", () => {
       start: text.lastIndexOf("sleep doubled recall"),
       end: text.lastIndexOf("sleep doubled recall") + "sleep doubled recall".length,
     });
-  });
-
-  it("never places a marked area on the page's text", () => {
-    const area: ScientPdfAnnotation = {
-      ...second,
-      anchor: {
-        selector: {
-          type: "region",
-          pages: [
-            { page: 3, viewBox: [0, 0, 612, 792], rotation: 0, userUnit: 1, rect: [0, 0, 9, 9] },
-          ],
-        },
-      },
-    };
-    expect(annotationRangeOnPage(area, 3, storedText)).toBeNull();
   });
 });

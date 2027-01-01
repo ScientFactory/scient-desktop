@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- electron-builder hook runs after Authenticode.
+// oxlint-disable effecttsgo/node-builtin-import -- electron-builder hook runs after Authenticode.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { publicationDigest } from "@t3tools/shared/scientPublicationArtifact";

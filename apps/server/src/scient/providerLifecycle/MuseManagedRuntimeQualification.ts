@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Native qualification owns a disposable home and closes MSP before removing it.
+// oxlint-disable effecttsgo/node-builtin-import -- Native qualification owns a disposable home and closes MSP before removing it.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

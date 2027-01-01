@@ -1,4 +1,4 @@
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useRouter } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 import { useEffect, useState } from "react";
@@ -31,21 +31,18 @@ export default function RecordingPanel({
   const [refresh, setRefresh] = useState(0);
   const [openPart, setOpenPart] = useState<string>();
   const source = openPart ?? surface.source;
+  const workspaceRoot = project?.workspaceRoot;
   const list = useRecordingRead(
-    project ? JSON.stringify([surface.id, source]) : "",
+    workspaceRoot ? JSON.stringify([surface.id, source]) : "",
     async (signal) => {
+      if (!workspaceRoot) return;
       const [revisions, files, sessions] = await Promise.all([
-        transcriptionCommand("list", project!.workspaceRoot, { includeCreated: true }, signal),
-        transcriptionCommand("media-list", project!.workspaceRoot, {}, signal).catch(() => ({
+        transcriptionCommand("list", workspaceRoot, { includeCreated: true }, signal),
+        transcriptionCommand("media-list", workspaceRoot, {}, signal).catch(() => ({
           media: [],
         })),
         surface.sessionId
-          ? transcriptionCommand(
-              "session",
-              project!.workspaceRoot,
-              { command: { kind: "list" } },
-              signal,
-            )
+          ? transcriptionCommand("session", workspaceRoot, { command: { kind: "list" } }, signal)
           : undefined,
       ]);
       const file = files.media.find((item) => item.source === source);

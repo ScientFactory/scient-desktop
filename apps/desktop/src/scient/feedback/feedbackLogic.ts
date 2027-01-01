@@ -1,5 +1,5 @@
-// @effect-diagnostics globalDate:off -- plain helpers over wall-clock log stamps.
-import { SCIENT_FEEDBACK_ORIGIN } from "@t3tools/contracts";
+// oxlint-disable effecttsgo/global-date -- plain helpers over wall-clock log stamps.
+import { SCIENT_FEEDBACK_ORIGIN } from "@t3tools/contracts/scient/feedback";
 
 /**
  * Where reports go. Release builds use the Scient service; development builds only a loopback

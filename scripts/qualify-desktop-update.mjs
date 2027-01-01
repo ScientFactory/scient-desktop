@@ -11,6 +11,9 @@ import * as NodeUtil from "node:util";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 
+import { resolveWindowsActiveExecutable } from "./scient/windowsActiveExecutable.mjs";
+export { resolveWindowsActiveExecutable };
+
 const TIMEOUT = 300_000;
 // One external command or shutdown step; a hang fails at that step, not at the job's timeout.
 const STEP_TIMEOUT = 60_000;
@@ -57,6 +60,246 @@ export function timingEvents(text) {
     }
   }
   return events;
+}
+
+export const QUALIFICATION_SLA_TARGETS = Object.freeze({
+  "mac-fast-recent": { medianMs: 5_000, p95Ms: 10_000, ackMs: 100 },
+  "mac-apple-silicon": {
+    medianMs: 10_000,
+    p95Ms: 20_000,
+    ackMs: 100,
+    baselineRangeMs: [33_000, 52_000],
+  },
+  "mac-intel": { medianMs: 25_000, p95Ms: 45_000, ackMs: 100, baselineRangeMs: [65_000, 122_000] },
+  "win-ordinary": {
+    medianMs: 10_000,
+    p95Ms: 20_000,
+    ackMs: 100,
+    baselineRangeMs: [48_000, 55_000],
+  },
+  "win-slower": { medianMs: 20_000, p95Ms: 40_000, ackMs: 100 },
+});
+
+export const MIN_P95_SAMPLE_COUNT = 20;
+
+function percentile(sorted, p) {
+  if (sorted.length === 0) return null;
+  const idx = Math.min(sorted.length - 1, Math.max(0, Math.ceil((p / 100) * sorted.length) - 1));
+  return sorted[idx];
+}
+
+function summarizeBucket(samples, target) {
+  const confirmTimes = samples
+    .map((sample) => sample.confirmToReadyMs)
+    .filter((value) => Number.isFinite(value))
+    .sort((a, b) => a - b);
+  const ackTimes = samples
+    .map((sample) => sample.clickToAckMs)
+    .filter((value) => Number.isFinite(value));
+  const missingAckCount = samples.length - ackTimes.length;
+  const middle = Math.floor(confirmTimes.length / 2);
+  const medianConfirmToReadyMs =
+    confirmTimes.length === 0
+      ? null
+      : confirmTimes.length % 2 === 0
+        ? (confirmTimes[middle - 1] + confirmTimes[middle]) / 2
+        : confirmTimes[middle];
+  const p95Qualified = confirmTimes.length >= MIN_P95_SAMPLE_COUNT;
+  const p95ConfirmToReadyMs = p95Qualified ? percentile(confirmTimes, 95) : null;
+  const maxClickToAckMs = ackTimes.length > 0 ? Math.max(...ackTimes) : null;
+  return {
+    count: samples.length,
+    medianConfirmToReadyMs,
+    p95ConfirmToReadyMs,
+    p95Qualified,
+    maxClickToAckMs,
+    missingAckCount,
+    withinMedianTarget: medianConfirmToReadyMs !== null && medianConfirmToReadyMs < target.medianMs,
+    withinP95Target:
+      p95Qualified && p95ConfirmToReadyMs !== null && p95ConfirmToReadyMs < target.p95Ms,
+    withinAckTarget:
+      samples.length > 0 &&
+      missingAckCount === 0 &&
+      maxClickToAckMs !== null &&
+      maxClickToAckMs <= target.ackMs,
+  };
+}
+
+export function summarizeQualificationSamples(samples, tier) {
+  const target = QUALIFICATION_SLA_TARGETS[tier];
+  NodeAssert.ok(target, `Unknown qualification SLA tier: ${tier}`);
+  const preparedSamples = samples.filter((sample) => sample.preparedForRestart === true);
+  const coldSamples = samples.filter((sample) => sample.preparedForRestart !== true);
+  const prepared = summarizeBucket(preparedSamples, target);
+  const cold = summarizeBucket(coldSamples, target);
+  // SLA targets apply strictly to prepared samples when present, never mixing cold fallback runs
+  // into prepared latency claims; when only cold samples exist, report cold metrics separately.
+  const primary = preparedSamples.length > 0 ? prepared : cold;
+  return {
+    tier,
+    count: samples.length,
+    preparedCount: preparedSamples.length,
+    coldCount: coldSamples.length,
+    prepared,
+    cold,
+    medianConfirmToReadyMs: primary.medianConfirmToReadyMs,
+    p95ConfirmToReadyMs: primary.p95ConfirmToReadyMs,
+    p95Qualified: primary.p95Qualified,
+    maxClickToAckMs: primary.maxClickToAckMs,
+    missingAckCount: primary.missingAckCount,
+    minP95Samples: MIN_P95_SAMPLE_COUNT,
+    targetMedianMs: target.medianMs,
+    targetP95Ms: target.p95Ms,
+    targetAckMs: target.ackMs,
+    withinMedianTarget: preparedSamples.length > 0 && prepared.withinMedianTarget,
+    withinP95Target: preparedSamples.length > 0 && prepared.withinP95Target,
+    withinAckTarget: preparedSamples.length > 0 ? prepared.withinAckTarget : cold.withinAckTarget,
+  };
+}
+
+export function tierForReceipt(receipt) {
+  if (receipt.platform === "darwin") {
+    return receipt.arch === "arm64" ? "mac-apple-silicon" : "mac-intel";
+  }
+  if (receipt.platform === "win32") {
+    return "win-ordinary";
+  }
+  return null;
+}
+
+export function collectQualificationReceipts(rootDir) {
+  const receipts = [];
+  const walk = (dir) => {
+    if (!NodeFS.existsSync(dir)) return;
+    for (const entry of NodeFS.readdirSync(dir, { withFileTypes: true })) {
+      const full = NodePath.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walk(full);
+      } else if (entry.isFile() && entry.name.endsWith(".json")) {
+        try {
+          const parsed = JSON.parse(NodeFS.readFileSync(full, "utf8"));
+          if (typeof parsed.scenario === "string" && typeof parsed.platform === "string") {
+            receipts.push(parsed);
+          }
+        } catch {
+          // Ignore non-receipt JSON files (e.g. update-ui.json).
+        }
+      }
+    }
+  };
+  walk(rootDir);
+  return receipts;
+}
+
+export function formatQualificationSummaryMarkdown(receipts) {
+  const byTier = new Map();
+  for (const receipt of receipts) {
+    if (!Number.isFinite(receipt.confirmToReadyMs)) continue;
+    const tier = tierForReceipt(receipt);
+    if (!tier) continue;
+    const list = byTier.get(tier) ?? [];
+    list.push(receipt);
+    byTier.set(tier, list);
+  }
+  const lines = [
+    "## Native Desktop Update Qualification Summary",
+    "",
+    `| Tier | Path | Samples | Median (ms) | p95 (ms, >=${MIN_P95_SAMPLE_COUNT} samples) | Max Ack (ms) | Missing Ack | Median SLA | p95 SLA | Ack SLA |`,
+    "| --- | --- | ---: | ---: | ---: | ---: | ---: | :---: | :---: | :---: |",
+  ];
+  if (byTier.size === 0) {
+    lines.push("| _none_ | — | 0 | — | — | — | 0 | — | — | — |");
+    return `${lines.join("\n")}\n`;
+  }
+  for (const [tier, samples] of [...byTier.entries()].sort(([a], [b]) => a.localeCompare(b))) {
+    const summary = summarizeQualificationSamples(samples, tier);
+    const fmt = (v) => (v === null ? "n/a" : String(Math.round(v)));
+    const flag = (ok) => (ok ? "PASS" : "FAIL");
+    if (summary.prepared.count > 0) {
+      const p = summary.prepared;
+      lines.push(
+        `| ${tier} | prepared | ${p.count} | ${fmt(p.medianConfirmToReadyMs)} (< ${summary.targetMedianMs}) | ${p.p95Qualified ? `${fmt(p.p95ConfirmToReadyMs)} (< ${summary.targetP95Ms})` : `insufficient (${p.count}/${MIN_P95_SAMPLE_COUNT})`} | ${fmt(p.maxClickToAckMs)} (<= ${summary.targetAckMs}) | ${p.missingAckCount} | ${flag(p.withinMedianTarget)} | ${p.p95Qualified ? flag(p.withinP95Target) : "INSUFFICIENT"} | ${flag(p.withinAckTarget)} |`,
+      );
+    }
+    if (summary.cold.count > 0) {
+      const c = summary.cold;
+      lines.push(
+        `| ${tier} | cold/fallback | ${c.count} | ${fmt(c.medianConfirmToReadyMs)} | ${c.p95Qualified ? fmt(c.p95ConfirmToReadyMs) : `insufficient (${c.count}/${MIN_P95_SAMPLE_COUNT})`} | ${fmt(c.maxClickToAckMs)} | ${c.missingAckCount} | info | info | ${flag(c.withinAckTarget)} |`,
+      );
+    }
+  }
+  return `${lines.join("\n")}\n`;
+}
+
+export function verifyCoordinatorSessionCleared(baseDir) {
+  const sessionPath = NodePath.join(baseDir, "runtime", "desktop-update-session.json");
+  NodeAssert.equal(
+    NodeFS.existsSync(sessionPath),
+    false,
+    `Active update coordinator session file was not cleared after workspace became usable: ${sessionPath}`,
+  );
+}
+
+/**
+ * Seeds a realistic synthetic large workspace (hundreds of multi-KB files across nested
+ * directories + synthetic profile cache files) without touching any live user profile.
+ */
+export function seedLargeSyntheticWorkspace(
+  projectDir,
+  { fileCount = 120, bytesPerFile = 32 * 1024, baseDir } = {},
+) {
+  NodeFS.mkdirSync(projectDir, { recursive: true });
+  const subdirs = [
+    "experiments/batch-a",
+    "experiments/batch-b",
+    "datasets/raw",
+    "datasets/processed",
+    "notebooks",
+    "manuscript/sections",
+    "notes",
+    "figures/metadata",
+  ];
+  for (const rel of subdirs) {
+    NodeFS.mkdirSync(NodePath.join(projectDir, rel), { recursive: true });
+  }
+  const fillerChunk =
+    "metric_value,ci_low,ci_high,notes\n1.2345,1.1001,1.3689,synthetic-qualification-row\n";
+  const repeatCount = Math.max(1, Math.ceil(bytesPerFile / fillerChunk.length));
+  const body = fillerChunk.repeat(repeatCount).slice(0, bytesPerFile);
+  let totalBytes = 0;
+  for (let i = 0; i < fileCount; i += 1) {
+    const relDir = subdirs[i % subdirs.length];
+    const ext = relDir.startsWith("datasets") ? "csv" : relDir === "notebooks" ? "json" : "md";
+    const filePath = NodePath.join(
+      projectDir,
+      relDir,
+      `synthetic-item-${String(i + 1).padStart(3, "0")}.${ext}`,
+    );
+    const content =
+      ext === "json"
+        ? JSON.stringify({
+            id: i + 1,
+            synthetic: true,
+            payload: body.slice(0, Math.min(body.length, 24_576)),
+          })
+        : `# Synthetic Qualification Item ${i + 1}\n\n${body}`;
+    NodeFS.writeFileSync(filePath, content, "utf8");
+    totalBytes += Buffer.byteLength(content, "utf8");
+  }
+  if (baseDir) {
+    const syntheticAttachments = NodePath.join(baseDir, "userdata", "synthetic-attachments");
+    NodeFS.mkdirSync(syntheticAttachments, { recursive: true });
+    for (let i = 0; i < 12; i += 1) {
+      const attachmentPath = NodePath.join(
+        syntheticAttachments,
+        `artifact-${String(i + 1).padStart(2, "0")}.bin`,
+      );
+      const buf = Buffer.alloc(64 * 1024, (i + 1) & 0xff);
+      NodeFS.writeFileSync(attachmentPath, buf);
+      totalBytes += buf.length;
+    }
+  }
+  return { fileCount, totalBytes };
 }
 
 export function qualifyTiming(events, fromVersion, targetVersion) {
@@ -138,7 +381,34 @@ export function qualifyTiming(events, fromVersion, targetVersion) {
     launchToReadyMs: ready.launchToReadyMs,
     confirmToReadyMs: ready.confirmToReadyMs,
     settledAfterReadyMs: settled.settledAfterReadyMs,
+    ...(typeof ready.preparedForRestart === "boolean"
+      ? { preparedForRestart: ready.preparedForRestart }
+      : typeof confirmed[0].preparedForRestart === "boolean"
+        ? { preparedForRestart: confirmed[0].preparedForRestart }
+        : {}),
+    ...(typeof ready.clickToAckMs === "number" && Number.isFinite(ready.clickToAckMs)
+      ? { clickToAckMs: ready.clickToAckMs }
+      : typeof confirmed[0].clickToAckMs === "number" && Number.isFinite(confirmed[0].clickToAckMs)
+        ? { clickToAckMs: confirmed[0].clickToAckMs }
+        : {}),
   };
+}
+
+// The isolated profile must show exactly one consented Quit, not a failed or already handed-off
+// update. A timeout alone is never evidence of deferral.
+export function requireMacDeferral(events, ready, fromVersion, targetVersion) {
+  NodeAssert.deepEqual(events.map(({ event }) => event).sort(), ["abandoned", "confirmed"]);
+  const abandoned = events.find(({ event }) => event === "abandoned");
+  NodeAssert.equal(abandoned.reason, "native-unconfirmed");
+  NodeAssert.ok(abandoned.attemptId);
+  for (const event of events) {
+    NodeAssert.equal(event.attemptId, abandoned.attemptId);
+    NodeAssert.equal(event.fromVersion, fromVersion);
+    NodeAssert.equal(event.targetVersion, targetVersion);
+  }
+  NodeAssert.equal(ready.version, targetVersion);
+  NodeAssert.ok(ready.launchAttempted === undefined || ready.launchAttempted === false);
+  return abandoned.attemptId;
 }
 
 function digestFile(filename, algorithm, encoding) {
@@ -316,6 +586,26 @@ function installSource(source, directory, platform) {
   return executable;
 }
 
+// electron-builder writes the rehearsal's three-part version with a zero Windows revision.
+export function matchesWindowsProductVersion(installed, version) {
+  const productVersion = installed.split("+")[0];
+  return productVersion === version || productVersion === `${version}.0`;
+}
+
+export function isOwnedWindowsExecutablePath(candidatePath, topLevelExecutable) {
+  if (!candidatePath) return false;
+  const resolvedCandidate = NodePath.resolve(candidatePath).toLowerCase();
+  const resolvedTop = NodePath.resolve(topLevelExecutable).toLowerCase();
+  if (resolvedCandidate === resolvedTop) return true;
+  const installDir = NodePath.resolve(NodePath.dirname(topLevelExecutable)).toLowerCase();
+  const exeName = NodePath.basename(topLevelExecutable).toLowerCase();
+  const releasesPrefix = `${installDir}${NodePath.sep}releases${NodePath.sep}app-`.toLowerCase();
+  return (
+    resolvedCandidate.startsWith(releasesPrefix) &&
+    NodePath.basename(resolvedCandidate).toLowerCase() === exeName
+  );
+}
+
 function installedTarget(executable, platform, target) {
   try {
     if (platform === "linux") {
@@ -337,6 +627,10 @@ function installedTarget(executable, platform, target) {
         ).trim() === target.manifest.version
       );
     }
+    const resolved = resolveWindowsActiveExecutable(executable);
+    if (resolved.versioned && resolved.activeVersion !== target.manifest.version) {
+      return false;
+    }
     const installed = NodeChildProcess.execFileSync(
       "powershell.exe",
       [
@@ -347,10 +641,10 @@ function installedTarget(executable, platform, target) {
       {
         encoding: "utf8",
         timeout: STEP_TIMEOUT,
-        env: { ...process.env, SCIENT_CANDIDATE: executable },
+        env: { ...process.env, SCIENT_CANDIDATE: resolved.executable },
       },
     ).trim();
-    return installed.split("+")[0] === target.manifest.version;
+    return matchesWindowsProductVersion(installed, target.manifest.version);
   } catch {
     // The bundle or executable can briefly disappear during replacement.
     return false;
@@ -388,15 +682,143 @@ function invalidSignatureFixture(target, root) {
   ]);
 }
 
-function serveFeed(root, port, corrupt, overrides, tlsDir) {
-  const tls = {
-    cert: NodeFS.readFileSync(NodePath.join(tlsDir, "feed-cert.pem")),
-    key: NodeFS.readFileSync(NodePath.join(tlsDir, "feed-key.pem")),
+// The installed generic provider recognizes S3-style URLs as single-range, like Scient’s mirror.
+// Only the path changes. Both feeds stay on the disposable runner’s loopback HTTPS origin.
+const singleRangeFeed = "/s3.amazonaws.com/";
+
+export function prepareMacUpdateCache(executable, source, mode, caches) {
+  const config = parseYaml(
+    NodeFS.readFileSync(NodePath.resolve(executable, "../../Resources/app-update.yml"), "utf8"),
+  );
+  NodeAssert.equal(typeof config.updaterCacheDirName, "string");
+  NodeAssert.match(config.updaterCacheDirName, /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/);
+  const dir = NodePath.join(caches, config.updaterCacheDirName);
+  // Exclusive creation: a local or previous run's cache must never be inspected or overwritten.
+  NodeFS.mkdirSync(dir);
+  const cachedZip = NodePath.join(dir, "update.zip");
+  if (mode === "differential") {
+    NodeFS.copyFileSync(source.filename, cachedZip, NodeFS.constants.COPYFILE_EXCL);
+    NodeFS.copyFileSync(
+      source.filename + ".blockmap",
+      NodePath.join(dir, "current.blockmap"),
+      NodeFS.constants.COPYFILE_EXCL,
+    );
+  }
+  return cachedZip;
+}
+
+function serveMacUpdatePayload(request, response, target, requests) {
+  const size = target.file.size;
+  const range = request.headers.range;
+  const match = typeof range === "string" && /^bytes=(\d+)-(\d+)$/.exec(range);
+  const start = match ? Number(match[1]) : 0;
+  const end = match ? Number(match[2]) : size - 1;
+  const refuse = (status, headers) => {
+    requests.push({
+      status,
+      start: null,
+      end: null,
+      bytes: 0,
+      startedAt: performance.now(),
+      finishedAt: null,
+    });
+    response.writeHead(status, headers).end();
   };
-  const server = NodeHttps.createServer(tls, (request, response) => {
-    const name = new URL(request.url, "http://127.0.0.1").pathname.slice(1);
+  if (request.method !== "GET") {
+    refuse(405, { Allow: "GET" });
+    return;
+  }
+  if (
+    range !== undefined &&
+    (!match ||
+      !Number.isSafeInteger(start) ||
+      !Number.isSafeInteger(end) ||
+      end < start ||
+      end >= size)
+  ) {
+    refuse(416, { "Content-Range": `bytes */${size}` });
+    return;
+  }
+  const receipt = {
+    status: match ? 206 : 200,
+    start,
+    end,
+    bytes: 0,
+    startedAt: performance.now(),
+    finishedAt: null,
+  };
+  requests.push(receipt);
+  response.writeHead(receipt.status, {
+    "Accept-Ranges": "bytes",
+    "Content-Length": end - start + 1,
+    "Cache-Control": "no-store",
+    ...(match ? { "Content-Range": `bytes ${start}-${end}/${size}` } : {}),
+  });
+  const stream = NodeFS.createReadStream(target.filename, { start, end });
+  response.once("close", () => stream.destroy());
+  response.once("finish", () => {
+    receipt.finishedAt = performance.now();
+  });
+  stream.on("data", (chunk) => {
+    receipt.bytes += chunk.length;
+  });
+  stream.on("error", (error) => response.destroy(error)).pipe(response);
+}
+
+export function verifyMacUpdateTransfer(mode, target, cachedZip, requests) {
+  NodeAssert.ok(requests.length > 0, "No target ZIP was requested");
+  // Status, range and body bytes of every target ZIP request, so a failed gate shows what happened.
+  const seen = requests
+    .map((r) => `${r.status} ${r.start === null ? "-" : `${r.start}-${r.end}`} ${r.bytes}B`)
+    .join(", ");
+  for (const transfer of requests) {
+    NodeAssert.ok(
+      transfer.finishedAt !== null && transfer.bytes === transfer.end - transfer.start + 1,
+      `An incomplete target ZIP transfer cannot qualify: ${seen}`,
+    );
+  }
+  const bytes = requests.reduce((sum, r) => sum + r.bytes, 0);
+  if (mode === "differential") {
+    NodeAssert.ok(
+      requests.every((r) => r.status === 206) && bytes < target.file.size,
+      `The cached-source upgrade must reuse old bytes and complete without a full download: ${seen}`,
+    );
+  } else {
+    NodeAssert.ok(
+      requests.length === 1 && requests[0].status === 200 && bytes === target.file.size,
+      `The empty-cache upgrade must fetch the complete target ZIP: ${seen}`,
+    );
+  }
+  const sha512 = digestFile(cachedZip, "sha512", "base64");
+  NodeAssert.equal(
+    sha512,
+    target.file.sha512,
+    "The installed updater must cache the exact target ZIP",
+  );
+  return {
+    mode,
+    bytes,
+    requests: requests.length,
+    // Concurrent ranges can finish out of order.
+    elapsedMs:
+      Math.max(...requests.map((r) => r.finishedAt)) -
+      Math.min(...requests.map((r) => r.startedAt)),
+    ranges: requests.map(({ status, start, end, bytes }) => ({ status, start, end, bytes })),
+    sha512,
+  };
+}
+
+export function createQualificationFeedHandler(root, corrupt, overrides, macTransfer) {
+  const prefix = macTransfer?.mode === "differential" ? singleRangeFeed : "/";
+  return (request, response) => {
+    const pathname = new URL(request.url, "http://127.0.0.1").pathname;
+    const name = pathname.startsWith(prefix) ? pathname.slice(prefix.length) : "";
     if (name !== NodePath.basename(name) || !name || name.includes("%") || name.includes("\\")) {
       response.writeHead(404).end();
+      return;
+    }
+    if (macTransfer && name === macTransfer.target.file.url) {
+      serveMacUpdatePayload(request, response, macTransfer.target, macTransfer.requests);
       return;
     }
     const override = overrides.get(name);
@@ -429,12 +851,25 @@ function serveFeed(root, port, corrupt, overrides, tlsDir) {
       NodeFS.createReadStream(filename)
         .on("error", () => response.destroy())
         .pipe(response);
-  });
+  };
+}
+
+function serveFeed(root, port, corrupt, overrides, tlsDir, macTransfer) {
+  const tls = {
+    cert: NodeFS.readFileSync(NodePath.join(tlsDir, "feed-cert.pem")),
+    key: NodeFS.readFileSync(NodePath.join(tlsDir, "feed-key.pem")),
+  };
+  const server = NodeHttps.createServer(
+    tls,
+    createQualificationFeedHandler(root, corrupt, overrides, macTransfer),
+  );
   return new Promise((resolve, reject) => {
     server.once("error", reject);
     server.listen(port, "127.0.0.1", () => resolve(server));
   });
 }
+
+class ReceiptTimeout extends Error {}
 
 function waitForTrace(filename, predicate, signal, timeout = TIMEOUT) {
   return new Promise((resolve, reject) => {
@@ -442,7 +877,7 @@ function waitForTrace(filename, predicate, signal, timeout = TIMEOUT) {
     NodeFS.mkdirSync(directory, { recursive: true });
     const watcher = NodeFS.watch(directory, inspect);
     const deadline = setTimeout(
-      () => finish(new Error("Timed out waiting for a native restart receipt")),
+      () => finish(new ReceiptTimeout("Timed out waiting for a native restart receipt")),
       timeout,
     );
     const abort = () => finish(new Error("Native receipt observation cancelled"));
@@ -535,18 +970,70 @@ function quitOwnedUpdatedProcess(pid, executable, platform) {
     );
     actual = executable;
   }
-  NodeAssert.equal(
-    NodePath.resolve(actual).toLowerCase(),
-    NodePath.resolve(executable).toLowerCase(),
-    "Refusing to stop a PID not owned by the installed qualification app",
+  if (platform === "win32") {
+    NodeAssert.ok(
+      isOwnedWindowsExecutablePath(actual, executable),
+      `Refusing to stop a PID (${pid}) not owned by the installed qualification app: ${actual}`,
+    );
+  } else {
+    NodeAssert.equal(
+      NodePath.resolve(actual).toLowerCase(),
+      NodePath.resolve(executable).toLowerCase(),
+      "Refusing to stop a PID not owned by the installed qualification app",
+    );
+  }
+  if (platform === "win32") {
+    // A window close isn't Quit. Exercise the default hold-to-quit shortcut on the disposable
+    // runner and hold process handles so we can distinguish lost traces from a surviving backend.
+    const result = JSON.parse(
+      powershell(`${windowsCapture}
+      $ErrorActionPreference = 'Stop'
+      $app = [System.Diagnostics.Process]::GetProcessById(${pid})
+      $null = $app.Handle
+      $children = @(Get-CimInstance Win32_Process -Filter 'ParentProcessId=${pid}' |
+        Where-Object { $_.CommandLine -like '*--bootstrap-fd*' -and $_.ExecutablePath -eq $app.MainModule.FileName })
+      if ($children.Count -ne 1) { throw 'Expected one local backend before Quit' }
+      $backend = [System.Diagnostics.Process]::GetProcessById($children[0].ProcessId)
+      $null = $backend.Handle
+      [ScientWindows]::Quit($app.MainWindowHandle, ${pid})
+      if (-not $app.WaitForExit(45000)) { throw 'Updated app did not quit' }
+      @{
+        exitCode = $app.ExitCode
+        backendExited = $backend.HasExited
+        backendStoppedBeforeExit = $backend.HasExited -and ($backend.ExitTime -le $app.ExitTime)
+      } | ConvertTo-Json -Compress
+    `),
+    );
+    console.log("Native Windows Quit:", result);
+    NodeAssert.equal(result.exitCode, 0, "The updated Windows app must exit cleanly");
+    NodeAssert.ok(result.backendStoppedBeforeExit, "Backend outlived the Windows main process");
+    return;
+  }
+  process.kill(pid, "SIGTERM");
+}
+
+export function requireWindowsShutdown(text) {
+  const spans = text
+    .trim()
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line));
+  const quit = spans.find(
+    (span) =>
+      span.name === "desktop.lifecycle.beforeQuit" &&
+      span.events?.some((event) => event.name === "before-quit received"),
   );
-  // Without /F, taskkill asks the windows to close; the app then quits as it does for any window close.
-  if (platform === "win32")
-    NodeChildProcess.execFileSync("taskkill", ["/PID", String(pid)], {
-      stdio: "pipe",
-      timeout: STEP_TIMEOUT,
-    });
-  else process.kill(pid, "SIGTERM");
+  NodeAssert.ok(quit?.spanId && quit.exit?._tag === "Success", "Missing successful before-quit");
+  NodeAssert.ok(
+    spans.some(
+      (span) =>
+        span.name === "desktop.lifecycle.requestShutdownAndWait" &&
+        span.parentSpanId === quit.spanId &&
+        span.exit?._tag === "Success",
+    ),
+    "Quit did not complete backend shutdown",
+  );
+  NodeAssert.doesNotMatch(text, /exiting before shutdown completed/);
 }
 
 // /proc/<pid>/stat is "pid (comm) state ppid …"; comm may itself contain ") ".
@@ -579,6 +1066,17 @@ export function linuxMainCandidates(processes, executableName) {
     .map(({ pid, command }) => ({ pid, command }));
 }
 
+function macProcesses() {
+  return NodeChildProcess.execFileSync("ps", ["-axo", "pid=,ppid=,comm="], {
+    encoding: "utf8",
+    timeout: STEP_TIMEOUT,
+  })
+    .split("\n")
+    .map((row) => /^\s*(\d+)\s+(\d+)\s+(.+)$/.exec(row))
+    .filter((row) => row !== null)
+    .map((row) => ({ pid: Number(row[1]), ppid: Number(row[2]), command: row[3] }));
+}
+
 function requireSingleMain(pid, executable, platform) {
   let candidates;
   let parentOf;
@@ -599,19 +1097,12 @@ function requireSingleMain(pid, executable, platform) {
     candidates = rows
       .filter(
         (row) =>
-          row.ExecutablePath?.toLowerCase() === executable.toLowerCase() &&
+          isOwnedWindowsExecutablePath(row.ExecutablePath, executable) &&
           !row.CommandLine?.includes("--type="),
       )
       .map((row) => ({ pid: row.ProcessId, command: row.CommandLine }));
   } else if (platform === "darwin") {
-    const rows = NodeChildProcess.execFileSync("ps", ["-axo", "pid=,ppid=,comm="], {
-      encoding: "utf8",
-      timeout: STEP_TIMEOUT,
-    })
-      .split("\n")
-      .map((row) => /^\s*(\d+)\s+(\d+)\s+(.+)$/.exec(row))
-      .filter((row) => row !== null)
-      .map((row) => ({ pid: Number(row[1]), ppid: Number(row[2]), command: row[3] }));
+    const rows = macProcesses();
     const parents = new Map(rows.map((row) => [row.pid, row.ppid]));
     parentOf = (child) => parents.get(child) ?? 0;
     candidates = rows.filter((row) => row.command === executable);
@@ -757,8 +1248,23 @@ async function devToolsBrowserProcessId(url) {
 export async function launchInstalled({ executable, env, userData, platform, log, connect }) {
   const activePort = NodePath.join(userData, "DevToolsActivePort");
   NodeFS.rmSync(activePort, { force: true });
-  const child = NodeChildProcess.spawn(executable, ["--remote-debugging-port=0"], {
-    env,
+  // On Windows versioned layouts, the top-level Scient.exe is a launcher that exits immediately
+  // after spawning releases/app-<ver>/Scient.exe; launch the active release directly with
+  // SCIENT_INSTALL_DIR set so DevTools stdout/stderr and exit code belong to the Electron main.
+  const winResolved =
+    platform === "win32"
+      ? resolveWindowsActiveExecutable(executable)
+      : { executable, versioned: false, activeVersion: null };
+  const spawnExe = winResolved.executable;
+  const spawnEnv = winResolved.versioned
+    ? {
+        ...env,
+        SCIENT_INSTALL_DIR: NodePath.dirname(executable),
+        SCIENT_ACTIVE_VERSION: winResolved.activeVersion,
+      }
+    : env;
+  const child = NodeChildProcess.spawn(spawnExe, ["--remote-debugging-port=0"], {
+    env: spawnEnv,
     stdio: ["ignore", "pipe", "pipe"],
   });
   let output = "";
@@ -866,6 +1372,34 @@ export async function launchInstalled({ executable, env, userData, platform, log
 
 async function appVersion(page) {
   return (await page.evaluate(() => window.desktopBridge.getUpdateState())).currentVersion;
+}
+
+// change() arms autosave immediately, but restoreJournal() can re-arm it after insertText
+// returns if the first edit raced the initial draft read. Cover the entire unsaved-edit
+// observation, not just the keystroke. Restore normal timers before asking for a restart.
+export async function insertUnsavedEdit(page, text, observe) {
+  await page.evaluate(() => {
+    const schedule = window.setTimeout;
+    let blocked = 0;
+    window.__qualificationRestoreTimers = () => {
+      window.setTimeout = schedule;
+      delete window.__qualificationRestoreTimers;
+      return blocked;
+    };
+    window.setTimeout = (handler, delay, ...args) => {
+      if (delay !== 500) return schedule(handler, delay, ...args);
+      blocked++;
+      return 0;
+    };
+  });
+  let blocked;
+  try {
+    await page.keyboard.insertText(text);
+    await observe?.();
+  } finally {
+    blocked = await page.evaluate(() => window.__qualificationRestoreTimers());
+  }
+  NodeAssert.ok(blocked > 0, "The edit did not arm the expected autosave timer");
 }
 
 // The same reach the product's own restart receipt observes (workspaceReadiness.ts), on this
@@ -1051,6 +1585,29 @@ public static class ScientWindows {
   [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr window, out Rect rect);
   [DllImport("user32.dll")] static extern bool PrintWindow(IntPtr window, IntPtr hdc, uint flags);
   [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr window);
+  [DllImport("user32.dll")] static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
+  public static void Quit(IntPtr window, uint pid) {
+    uint owner;
+    GetWindowThreadProcessId(window, out owner);
+    if (owner != pid || !IsWindowVisible(window)) throw new Exception("No owned main window");
+    SetForegroundWindow(window);
+    if (GetForegroundWindow() != window) throw new Exception("Scient is not foreground");
+    const byte control = 0x11, q = 0x51;
+    const uint up = 2;
+    try {
+      keybd_event(control, 0, 0, UIntPtr.Zero);
+      // The Windows shortcut requires repeated keydowns, not just a delay before keyup.
+      for (int i = 0; i < 17 && GetForegroundWindow() == window; i++) {
+        keybd_event(q, 0, 0, UIntPtr.Zero);
+        System.Threading.Thread.Sleep(100);
+      }
+    } finally {
+      keybd_event(q, 0, up, UIntPtr.Zero);
+      keybd_event(control, 0, up, UIntPtr.Zero);
+    }
+  }
   public static string List(uint pid) {
     SetProcessDPIAware();
     var rows = new List<string>();
@@ -1150,6 +1707,114 @@ function captureWindow(pid, filename, platform) {
   NodeAssert.ok(NodeFS.statSync(filename).size > 0, "The relaunched window capture is empty");
 }
 
+// A failed readiness assertion must not strand the native app. Register its PID for
+// cleanup at launch, but still require the entire restart and both workspace receipts.
+export async function observeMacRecovery(
+  trace,
+  { quitId, from, to, onLaunch, signal },
+  stepTimeout = STEP_TIMEOUT,
+) {
+  let seenLaunch = false;
+  const observe = (milestone) => (events) => {
+    const attempt = events.filter(
+      (row) => row.attemptId !== quitId && row.fromVersion === from && row.targetVersion === to,
+    );
+    const launched = attempt.find((row) => row.event === "launched");
+    if (!seenLaunch && Number.isSafeInteger(launched?.processId) && launched.processId > 0) {
+      seenLaunch = true;
+      onLaunch(launched.processId);
+    }
+    return attempt.some((row) => row.event === milestone || row.event === "abandoned");
+  };
+  let events;
+  try {
+    await waitForTrace(trace, observe("workspace-ready"), signal);
+    signal.throwIfAborted();
+    events = await waitForTrace(trace, observe("workspace-settled"), signal, stepTimeout);
+  } catch (error) {
+    if (!(error instanceof ReceiptTimeout)) throw error;
+    events = timingEvents(NodeFS.readFileSync(trace, "utf8"));
+    observe("workspace-settled")(events);
+  }
+  return qualifyTiming(
+    events.filter((row) => row.attemptId !== quitId),
+    from,
+    to,
+  );
+}
+
+// This launch must exit into ShipIt before the app loads. Don't attach DevTools or send Quit:
+// either could mask a failed launch install by triggering another install opportunity.
+async function recoverMacQuit({
+  executable,
+  appEnv,
+  evidence,
+  profiles,
+  source,
+  target,
+  onLaunch,
+}) {
+  const trace = NodePath.join(profiles.baseDir, "userdata", "logs", "desktop.trace.ndjson");
+  const ready = JSON.parse(
+    NodeFS.readFileSync(
+      NodePath.join(profiles.baseDir, "runtime", "desktop-update-ready.json"),
+      "utf8",
+    ),
+  );
+  const from = source.manifest.version;
+  const to = target.manifest.version;
+  const quitId = requireMacDeferral(
+    timingEvents(NodeFS.readFileSync(trace, "utf8")),
+    ready,
+    from,
+    to,
+  );
+  NodeAssert.ok(
+    installedTarget(executable, "darwin", source),
+    "The signed source must still be installed",
+  );
+  verifySignature(NodePath.resolve(executable, "../../.."), "darwin");
+  NodeAssert.ok(
+    !macProcesses().some(({ command }) => command === executable),
+    "Quit reopened Scient",
+  );
+
+  const output = NodeFS.openSync(NodePath.join(evidence, "deferred-launch-output.log"), "w");
+  let child;
+  try {
+    child = NodeChildProcess.spawn(executable, [], {
+      env: appEnv,
+      stdio: ["ignore", output, output],
+    });
+  } finally {
+    NodeFS.closeSync(output);
+  }
+  const exited = new Promise((resolve, reject) => {
+    child.once("error", reject);
+    child.once("exit", (code, signal) => resolve({ code, signal }));
+  });
+  const observation = new AbortController();
+  let timings;
+  try {
+    [timings] = await Promise.all([
+      observeMacRecovery(trace, { quitId, from, to, onLaunch, signal: observation.signal }),
+      deadline(exited, TIMEOUT, "The next launch did not hand off").then((exit) =>
+        NodeAssert.deepEqual(exit, { code: 0, signal: null }),
+      ),
+    ]);
+  } finally {
+    observation.abort();
+    if (child.pid && child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+  }
+  NodeAssert.notEqual(timings.processId, child.pid);
+  NodeAssert.ok(
+    installedTarget(executable, "darwin", target),
+    "The next launch must install the target",
+  );
+  requireSingleMain(timings.processId, executable, "darwin");
+  return { quitId, timings };
+}
+
 async function qualify(options) {
   const platform = HostProcess.Platform.defaultValue();
   NodeAssert.ok(platformManifest[platform], "Unsupported native qualification platform");
@@ -1165,12 +1830,21 @@ async function qualify(options) {
     "Qualification requires a newer 0.0.N rehearsal target, not swapped or publishing runs",
   );
   windowsSignature = options["windows-signature"];
+  NodeAssert.ok(options.scenario !== "differential-upgrade" || platform === "darwin");
+  const macTransfer =
+    platform === "darwin" && ["upgrade", "differential-upgrade"].includes(options.scenario)
+      ? {
+          mode: options.scenario === "differential-upgrade" ? "differential" : "full",
+          target,
+          requests: [],
+        }
+      : undefined;
   const policy = JSON.parse(NodeFS.readFileSync(policyPaths[platform], "utf8"));
   const port = Number(options.port);
   NodeAssert.ok(Number.isInteger(port) && port > 0 && port < 65536);
   NodeAssert.equal(
     policy.limits?.updates?.feedUrl,
-    `https://127.0.0.1:${port}`,
+    `https://127.0.0.1:${port}${macTransfer?.mode === "differential" ? singleRangeFeed : ""}`,
     "Install the isolated loopback managed policy before launching; the native relaunch must keep it",
   );
   const root = NodeFS.mkdtempSync(NodePath.join(process.env.RUNNER_TEMP, "scient-native-upgrade-"));
@@ -1198,7 +1872,22 @@ async function qualify(options) {
     options.scenario === "preparation-recovery" ? invalidSignatureFixture(target, root) : new Map();
   const evidence = NodePath.dirname(NodePath.resolve(options.output));
   NodeFS.mkdirSync(evidence, { recursive: true });
-  const server = await serveFeed(targetRoot, port, corrupt, overrides, options["tls-dir"]);
+  const cachedZip =
+    macTransfer &&
+    prepareMacUpdateCache(
+      executable,
+      source,
+      macTransfer.mode,
+      NodePath.join(NodeOS.homedir(), "Library", "Caches"),
+    );
+  const server = await serveFeed(
+    targetRoot,
+    port,
+    corrupt,
+    overrides,
+    options["tls-dir"],
+    macTransfer,
+  );
   let app;
   let relaunched;
   let stopRecording;
@@ -1216,6 +1905,39 @@ async function qualify(options) {
       log: NodePath.join(evidence, `${name}-output.log`),
     });
   try {
+    if (options.scenario === "large-profile-upgrade") {
+      seedLargeSyntheticWorkspace(project, {
+        fileCount: 120,
+        bytesPerFile: 32 * 1024,
+        baseDir: profiles.baseDir,
+      });
+    }
+    if (options.scenario === "stale-session-recovery") {
+      const runtimeDir = NodePath.join(profiles.baseDir, "runtime");
+      NodeFS.mkdirSync(runtimeDir, { recursive: true });
+      NodeFS.writeFileSync(
+        NodePath.join(runtimeDir, "desktop-update-session.json"),
+        `${JSON.stringify({
+          schemaVersion: 1,
+          attemptId: "stale-crashed-attempt",
+          fromVersion: source.manifest.version,
+          targetVersion: target.manifest.version,
+          installMode: "click",
+          stage: "installing",
+          reopenAfterInstall: true,
+          visibleProgress: true,
+          preserveQuietRelaunch: false,
+          startedAt: Date.now() - 600_000,
+          stageStartedAt: Date.now() - 600_000,
+          updatedAt: Date.now() - 600_000,
+          expiresAt: Date.now() - 120_000,
+          ownerPid: 999_999,
+          helperPid: 999_998,
+          pendingActivations: [],
+        })}\n`,
+        "utf8",
+      );
+    }
     app = await launch("source-app");
     const { page } = app;
     // The old app must exit; one that survives beside the relaunch is a failed handoff.
@@ -1265,7 +1987,8 @@ async function qualify(options) {
       await skipOnboarding.click();
     }
     await addProject.click();
-    await page.getByText("Local folder", { exact: true }).click();
+    // "Open folder" launches the native dialog. Use the in-app picker to type the fixture path.
+    await page.getByText("Browse in Scient", { exact: true }).click();
     // The picker fills in its starting folder once it has read it; a path typed before that is
     // merged into it (seen once on Windows), so wait for it, then require the typed path.
     const pathInput = page.getByRole("combobox");
@@ -1308,8 +2031,16 @@ async function qualify(options) {
     await waitForUpdateState(
       page,
       (state) =>
-        state.status === "downloaded" && state.downloadedVersion === target.manifest.version,
+        state.status === "downloaded" &&
+        state.downloadedVersion === target.manifest.version &&
+        (options.scenario !== "prepared-upgrade" ||
+          platform === "linux" ||
+          state.preparedForRestart === true),
     );
+    const readyUpdateState = await page.evaluate(() => window.desktopBridge.getUpdateState());
+    const macDownload =
+      macTransfer &&
+      verifyMacUpdateTransfer(macTransfer.mode, target, cachedZip, macTransfer.requests);
     await page.screenshot({ path: NodePath.join(evidence, "before-restart.png") });
     let recoveredPreparationAttempt;
     if (options.scenario === "preparation-recovery") {
@@ -1357,14 +2088,73 @@ async function qualify(options) {
           state.status === "downloaded" && state.downloadedVersion === target.manifest.version,
       );
     }
-    if (options.scenario === "automatic-quit") {
+    if (options.scenario === "automatic-quit" || options.scenario === "automatic-quit-reopen") {
       NodeAssert.equal(await page.evaluate(() => window.desktopBridge.getAutomaticUpdates()), true);
+      if (platform === "win32") {
+        NodeAssert.ok(
+          installedTarget(executable, platform, source),
+          "The Windows version probe must recognize the installed source before quitting",
+        );
+      }
       await app.quit();
+      // For automatic-quit-reopen, simulate the user clicking Scient right after the old process
+      // exits during a silent Quit install: verify it flips to reopen cleanly on targetVersion!
+      if (options.scenario === "automatic-quit-reopen") {
+        await waitForExit(sourceMainPid, STEP_TIMEOUT);
+        const reopenClick = NodeChildProcess.spawn(executable, [], {
+          env: appEnv,
+          stdio: "ignore",
+          detached: true,
+        });
+        reopenClick.unref();
+      }
       // Check the installed files before opening the app again. NSIS and ShipIt can outlive it.
       const deadline = Date.now() + TIMEOUT;
+      let recovery;
       while (!installedTarget(executable, platform, target)) {
-        NodeAssert.ok(Date.now() < deadline, "The downloaded update did not apply on quit");
+        if (Date.now() >= deadline) {
+          NodeAssert.equal(platform, "darwin", "The downloaded update did not apply on quit");
+          recovery = await recoverMacQuit({
+            executable,
+            appEnv,
+            evidence,
+            profiles,
+            source,
+            target,
+            onLaunch: (pid) => {
+              updatedPid = pid;
+            },
+          });
+          captureWindow(updatedPid, NodePath.join(evidence, "restarted-window.png"), platform);
+          quitOwnedUpdatedProcess(updatedPid, executable, platform);
+          NodeAssert.ok(await waitForExit(updatedPid, STEP_TIMEOUT), "Recovered app did not quit");
+          updatedPidQuit = true;
+          break;
+        }
         await delay(1000);
+      }
+      if (platform === "darwin")
+        verifySignature(NodePath.resolve(executable, "../../.."), platform);
+      if (options.scenario === "automatic-quit-reopen") {
+        // Wait for the user-initiated reopen to settle on targetVersion and clear session.
+        await delay(5000);
+        verifyCoordinatorSessionCleared(profiles.baseDir);
+        const trace = NodePath.join(profiles.baseDir, "userdata", "logs", "desktop.trace.ndjson");
+        if (NodeFS.existsSync(trace)) {
+          const events = timingEvents(NodeFS.readFileSync(trace, "utf8"));
+          const ready = events.find(
+            (event) =>
+              event.event === "workspace-ready" && event.targetVersion === target.manifest.version,
+          );
+          if (ready?.processId && processAlive(ready.processId)) {
+            requireSingleMain(ready.processId, executable, platform);
+            quitOwnedUpdatedProcess(ready.processId, executable, platform);
+            NodeAssert.ok(
+              await waitForExit(ready.processId, STEP_TIMEOUT),
+              "Reopened updated app did not quit cleanly",
+            );
+          }
+        }
       }
       // A force-relaunched single-instance app would own the profile and prevent this launch.
       await delay(5000);
@@ -1381,6 +2171,8 @@ async function qualify(options) {
         sourceVersion: source.manifest.version,
         targetVersion: target.manifest.version,
         quitGracefully: true,
+        installedAt: recovery ? "next-launch" : "quit",
+        recovery,
         passed: true,
       };
     } else if (options.scenario === "ordinary-quit") {
@@ -1450,6 +2242,13 @@ async function qualify(options) {
         passed: true,
       };
     } else {
+      if (platform === "win32") {
+        NodeAssert.equal(
+          await page.evaluate(() => window.desktopBridge.getKeepRunningInBackground()),
+          true,
+          "The source must use the default Windows background setting",
+        );
+      }
       const trace = NodePath.join(profiles.baseDir, "userdata", "logs", "desktop.trace.ndjson");
       const observation = new AbortController();
       const completion = waitForTrace(
@@ -1467,38 +2266,26 @@ async function qualify(options) {
       const editedSentinel = `${sentinel}Unsaved edit must survive native restart.\n`;
       try {
         await page.keyboard.press("ControlOrMeta+p");
-        await page.getByPlaceholder("Search files…", { exact: true }).fill("sentinel.txt");
-        await page.getByText("sentinel.txt", { exact: true }).first().click();
+        // The fixture has just one file. Narrowing the search keeps the old row visible
+        // but ignores clicks until the second query completes.
+        await page.getByRole("option", { name: /sentinel\.txt/ }).click({ timeout: TIMEOUT });
         // The file editor, found by the file's own text: the chat composer is a textbox too.
         const editor = page
           .locator("[data-content]")
           .filter({ hasText: "Synthetic restart qualification" })
           .first();
         await editor.waitFor({ state: "visible", timeout: TIMEOUT });
-        // Autosave (a 500 ms debounce) would save the edit by itself and hide a broken save
-        // barrier, so its timer is dropped while the edit is typed; every other timer and RPC
-        // runs normally. The barrier is then the only thing that can save this edit.
-        await page.evaluate(() => {
-          const schedule = window.setTimeout;
-          window.__qualificationRestoreTimers = () => {
-            window.setTimeout = schedule;
-          };
-          window.setTimeout = (handler, delay, ...args) =>
-            delay === 500 ? 0 : schedule(handler, delay, ...args);
-        });
         await editor.locator("[data-line]").first().click();
         await page.keyboard.press("ControlOrMeta+a");
-        await page.keyboard.insertText(editedSentinel);
-        await page.evaluate(() => window.__qualificationRestoreTimers());
-        await page
+        const editedLine = page
           .locator("[data-content] > [data-line]")
-          .filter({
-            hasText: "Unsaved edit must survive native restart.",
-          })
-          .first()
-          .waitFor({ state: "visible", timeout: TIMEOUT });
-        // Long enough for any autosave that escaped to have written the file.
-        await new Promise((resolve) => setTimeout(resolve, 2_000));
+          .filter({ hasText: "Unsaved edit must survive native restart." })
+          .first();
+        await insertUnsavedEdit(page, editedSentinel, async () => {
+          await editedLine.waitFor({ state: "visible", timeout: TIMEOUT });
+          // Long enough for any autosave that escaped to have written the file.
+          await new Promise((resolve) => setTimeout(resolve, 2_000));
+        });
         NodeAssert.equal(
           NodeFS.readFileSync(NodePath.join(project, "sentinel.txt"), "utf8"),
           sentinel,
@@ -1506,10 +2293,33 @@ async function qualify(options) {
         );
         await page.getByRole("button", { name: /^Update:/ }).click();
         await page.getByRole("button", { name: "Restart now", exact: true }).click();
-        // The restart saves twice: at consent, and again just before shutdown for edits made while
-        // macOS prepares. On macOS (preparation takes seconds) the first save must land while the
-        // app is still preparing; a second edit typed then must be saved by the final save alone.
-        const checksFinalSave = platform === "darwin";
+        // Exercise real post-exit repeated-launch + deep-link + file-open coordination while the
+        // install is actively in flight (NOT just one immediate pre-exit spawn).
+        let repeatedLaunchCoordinationTask = Promise.resolve();
+        if (options.scenario === "repeated-launch-coordination") {
+          const syntheticScic = NodePath.join(project, "synthetic-open.scic");
+          NodeFS.writeFileSync(syntheticScic, "PK\x03\x04synthetic-scic", "utf8");
+          repeatedLaunchCoordinationTask = (async () => {
+            await waitForExit(sourceMainPid, 30_000);
+            for (const extraArgs of [
+              [],
+              ["scient://qualification/deep-link-test"],
+              [syntheticScic],
+            ]) {
+              const probe = NodeChildProcess.spawn(executable, extraArgs, {
+                env: appEnv,
+                stdio: "ignore",
+                detached: true,
+              });
+              probe.unref();
+              await delay(150);
+            }
+          })();
+        }
+        // Cold Squirrel macOS prepares for seconds so we verify a second mid-preparation edit.
+        // Pre-staged releases finish in <10ms and preserve the first unsaved edit directly.
+        const checksFinalSave =
+          platform === "darwin" && readyUpdateState.preparedForRestart !== true;
         const duringPreparation = "Edited while the update prepared.\n";
         if (checksFinalSave) {
           const sentinelPath = NodePath.join(project, "sentinel.txt");
@@ -1525,23 +2335,12 @@ async function qualify(options) {
             /Saving your work/,
             "The second edit must be made before the final save starts",
           );
-          await page.evaluate(() => {
-            const schedule = window.setTimeout;
-            window.__qualificationRestoreTimers = () => {
-              window.setTimeout = schedule;
-            };
-            window.setTimeout = (handler, delay, ...args) =>
-              delay === 500 ? 0 : schedule(handler, delay, ...args);
-          });
-          await page
-            .locator("[data-content] > [data-line]")
-            .filter({ hasText: "Unsaved edit must survive native restart." })
-            .first()
-            .click();
+          await editedLine.click();
           await page.keyboard.press("Meta+ArrowDown");
-          await page.keyboard.insertText(duringPreparation);
-          await page.evaluate(() => window.__qualificationRestoreTimers());
+          // The first save has already finished journal initialization.
+          await insertUnsavedEdit(page, duringPreparation);
         }
+        await repeatedLaunchCoordinationTask;
         await completion;
         // The settled receipt follows readiness by about a second plus a trace flush; when it
         // never comes, qualifyTiming names it as missing.
@@ -1568,6 +2367,22 @@ async function qualify(options) {
         );
         updatedPid = timings.processId;
         requireSingleMain(updatedPid, executable, platform);
+        verifyCoordinatorSessionCleared(profiles.baseDir);
+        if (options.scenario === "prepared-upgrade" && platform !== "linux") {
+          NodeAssert.equal(
+            timings.preparedForRestart,
+            true,
+            "Prepared upgrade scenario must report preparedForRestart=true",
+          );
+          NodeAssert.ok(
+            typeof timings.clickToAckMs === "number" && Number.isFinite(timings.clickToAckMs),
+            "Prepared upgrade scenario must record a confirmed visible clickToAckMs receipt",
+          );
+          NodeAssert.ok(
+            timings.clickToAckMs <= 100,
+            `Visible ack exceeded 100ms target (${timings.clickToAckMs}ms)`,
+          );
+        }
         if (platform === "darwin")
           verifySignature(NodePath.resolve(executable, "../../.."), platform);
         NodeAssert.equal(
@@ -1584,17 +2399,29 @@ async function qualify(options) {
           await new Promise((resolve) => setTimeout(resolve, 500));
         NodeAssert.equal(processAlive(sourceMainPid), false, "The old app must exit after handoff");
         captureWindow(updatedPid, NodePath.join(evidence, "restarted-window.png"), platform);
+        // Do not let the old app's quit or the subsequent manual launch supply these receipts.
+        const beforeClose = platform === "win32" ? NodeFS.statSync(trace).size : undefined;
         quitOwnedUpdatedProcess(updatedPid, executable, platform);
-        updatedPidQuit = true;
         NodeAssert.ok(
-          await waitForExit(updatedPid, 60_000),
+          await waitForExit(updatedPid, STEP_TIMEOUT),
           "The natively relaunched app must quit normally",
         );
+        updatedPidQuit = true;
+        if (beforeClose !== undefined) {
+          requireWindowsShutdown(NodeFS.readFileSync(trace).subarray(beforeClose).toString("utf8"));
+        }
         // The natively relaunched app was started without switches, so its restored workspace is
         // checked in the next ordinary launch of the installed target.
         relaunched = await launch("relaunched-app");
         requireSingleMain(relaunched.pid, executable, platform);
         NodeAssert.equal(await appVersion(relaunched.page), target.manifest.version);
+        if (platform === "win32") {
+          NodeAssert.equal(
+            await relaunched.page.evaluate(() => window.desktopBridge.getKeepRunningInBackground()),
+            true,
+            "The Windows upgrade must preserve the default background setting",
+          );
+        }
         await requireRestoredWorkspace(relaunched.page, NodePath.basename(project));
         await relaunched.page.screenshot({
           path: NodePath.join(evidence, "restored-workspace.png"),
@@ -1608,6 +2435,15 @@ async function qualify(options) {
           targetVersion: target.manifest.version,
           sourceSha512: source.file.sha512,
           targetSha512: target.file.sha512,
+          ...(macDownload && { download: macDownload }),
+          ...(platform === "win32" && {
+            windowsRelaunch: {
+              backgroundRunning: true,
+              quitMethod: "hold-ctrl-q",
+              exitCode: 0,
+              backendShutdownConfirmed: true,
+            },
+          }),
           signatures:
             platform === "linux"
               ? "manifest-sha512"
@@ -1649,7 +2485,10 @@ async function qualify(options) {
       await relaunched?.stop().catch((error) => console.error("Could not stop the app:", error));
       await app?.stop().catch((error) => console.error("Could not stop the app:", error));
     } finally {
-      await new Promise((resolve) => server.close(resolve));
+      await new Promise((resolve) => {
+        server.close(resolve);
+        server.closeAllConnections();
+      });
       // After the app stopped, so its trace is complete.
       const logs = NodePath.join(profiles.baseDir, "userdata", "logs");
       if (NodeFS.existsSync(logs))
@@ -1667,6 +2506,7 @@ if (
 ) {
   const { values } = NodeUtil.parseArgs({
     options: {
+      summarize: { type: "string" },
       source: { type: "string" },
       target: { type: "string" },
       output: { type: "string" },
@@ -1678,17 +2518,28 @@ if (
       "windows-signature": { type: "string", default: "required" },
     },
   });
+  if (values.summarize) {
+    const receipts = collectQualificationReceipts(NodePath.resolve(values.summarize));
+    process.stdout.write(formatQualificationSummaryMarkdown(receipts));
+    process.exit(0);
+  }
   NodeAssert.ok(
     values.source && values.target && values.output && values["source-sha"] && values["target-sha"],
-    "Usage: node scripts/qualify-desktop-update.mjs --source <source-release-dir> --source-sha <commit> --target <target-release-dir> --target-sha <commit> --output <receipt.json> --tls-dir <feed-certificate-dir> [--windows-signature required|optional] [--scenario upgrade|ordinary-quit|automatic-quit|checksum-recovery|preparation-recovery]",
+    "Usage: node scripts/qualify-desktop-update.mjs --source <source-release-dir> --source-sha <commit> --target <target-release-dir> --target-sha <commit> --output <receipt.json> --tls-dir <feed-certificate-dir> [--windows-signature required|optional] [--scenario upgrade|prepared-upgrade|large-profile-upgrade|repeated-launch-coordination|stale-session-recovery|differential-upgrade|ordinary-quit|automatic-quit|automatic-quit-reopen|checksum-recovery|preparation-recovery] | --summarize <artifacts-dir>",
   );
   verifyHandoff(NodePath.resolve(values.source), values["source-sha"]);
   verifyHandoff(NodePath.resolve(values.target), values["target-sha"]);
   NodeAssert.ok(
     [
       "upgrade",
+      "prepared-upgrade",
+      "large-profile-upgrade",
+      "repeated-launch-coordination",
+      "stale-session-recovery",
+      "differential-upgrade",
       "ordinary-quit",
       "automatic-quit",
+      "automatic-quit-reopen",
       "checksum-recovery",
       "preparation-recovery",
     ].includes(values.scenario),

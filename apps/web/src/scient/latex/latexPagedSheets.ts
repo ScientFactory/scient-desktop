@@ -26,7 +26,7 @@ export function pagedPageNumbering(
   return { labels, numbers, styles };
 }
 
-/** Keep incremental flow checkpoints separate from the physical paper stack. */
+/** Apply sheet orientation without changing the underlying flow plan. */
 export function presentPagedSheets(
   plan: PagedPlan,
   width: number,

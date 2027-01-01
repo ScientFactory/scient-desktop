@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalFetch:off - Vite's build plugin runs before an Effect runtime exists.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-fetch -- Vite's build plugin runs before an Effect runtime exists.
 
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
@@ -7,7 +7,8 @@ import * as NodeModule from "node:module";
 
 import type { Plugin } from "vite-plus";
 
-const THIRD_PARTY_LICENSES_FILE_NAME = "third-party-licenses.json";
+// SCIENT-FORK: Windows packaging completes and checks this file.
+export const THIRD_PARTY_LICENSES_FILE_NAME = "third-party-licenses.json";
 const SPDX_LICENSE_LIST_VERSION = "v3.28.0";
 const SPDX_LICENSE_LIST_REVISION = "c4a7237ec8f4654e867546f9f409749300f1bf4c";
 const SPDX_TEMPLATE_DIRECTORY = "third-party-licenses/spdx";
@@ -133,7 +134,7 @@ const NOTICE_TEXT_EXTENSIONS = new Set([
 // SCIENT-FORK:START - both workspace namespaces belong to the product.
 const FIRST_PARTY_PACKAGE_PREFIXES = ["@t3tools/", "@scientfactory/"] as const;
 
-function isFirstPartyPackage(name: string): boolean {
+export function isFirstPartyPackage(name: string): boolean {
   return FIRST_PARTY_PACKAGE_PREFIXES.some((prefix) => name.startsWith(prefix));
 }
 // SCIENT-FORK:END
@@ -595,11 +596,22 @@ async function collectProductionDependencyPackages(
     byIdentity: new Map(),
   };
   const visited = new Set<string>();
+  // Bundles share most of their tree, so the same edge would otherwise be resolved once per bundle.
+  const resolutions = new Map<string, ReturnType<typeof resolveDependencyPackage>>();
 
-  const visitManifest = async (packageJsonPath: string, bundle: string): Promise<void> => {
-    const packageJson = await readPackageJson(packageJsonPath);
+  const visitManifest = async (
+    packageJsonPath: string,
+    bundle: string,
+    packageJson: PackageJson,
+  ): Promise<void> => {
     for (const dependencyName of dependencyNames(packageJson)) {
-      const resolved = await resolveDependencyPackage(dependencyName, packageJsonPath);
+      const edge = `${packageJsonPath}\0${dependencyName}`;
+      let resolution = resolutions.get(edge);
+      if (!resolution) {
+        resolution = resolveDependencyPackage(dependencyName, packageJsonPath);
+        resolutions.set(edge, resolution);
+      }
+      const resolved = await resolution;
       if (!resolved) continue;
       const visitKey = `${bundle}:${resolved.packageRoot}`;
       if (visited.has(visitKey)) continue;
@@ -626,12 +638,13 @@ async function collectProductionDependencyPackages(
         }
       }
 
-      await visitManifest(dependencyPackageJsonPath, bundle);
+      await visitManifest(dependencyPackageJsonPath, bundle, resolved.packageJson);
     }
   };
 
   for (const manifest of packageManifests) {
-    await visitManifest(asPath(manifest.path), manifest.bundle);
+    const path = asPath(manifest.path);
+    await visitManifest(path, manifest.bundle, await readPackageJson(path));
   }
   return collection;
 }
@@ -1041,6 +1054,41 @@ export async function generateThirdPartyLicenseManifest(input: {
     entries,
   };
 }
+
+// SCIENT-FORK:START - packaging adds what it stages for a platform the web build did not run on.
+export async function addThirdPartyLicensePackages(
+  manifest: ThirdPartyLicenseManifest,
+  input: {
+    readonly configFile: string | URL;
+    readonly packageManifests: ReadonlyArray<ThirdPartyLicensePackageManifest>;
+    readonly exclude: (name: string) => boolean;
+  },
+): Promise<{
+  readonly manifest: ThirdPartyLicenseManifest;
+  readonly added: ReadonlyArray<string>;
+}> {
+  const [{ config, directory }, collection] = await Promise.all([
+    readConfig(input.configFile),
+    collectProductionDependencyPackages(input.packageManifests),
+  ]);
+  const packageNotices = new Map<string, Promise<string | null>>();
+  const repositoryNotices = await collectRepositoryNotices(collection, packageNotices);
+  const listed = new Set(manifest.entries.map((entry) => `${entry.name}@${entry.version}`));
+  const missing = [...collection.byIdentity].filter(
+    ([identity, { packageJson }]) =>
+      !listed.has(identity) && !input.exclude(String(packageJson.name)),
+  );
+  const entries = await Promise.all(
+    missing.map(([, collected]) =>
+      packageEntry(collected, config, directory, packageNotices, repositoryNotices),
+    ),
+  );
+  return {
+    manifest: { schemaVersion: 1, entries: [...manifest.entries, ...entries].sort(entrySort) },
+    added: missing.map(([identity]) => identity).sort(),
+  };
+}
+// SCIENT-FORK:END
 
 function moduleIdsFromBundle(bundle: unknown): ReadonlyArray<string> {
   const ids = new Set<string>();

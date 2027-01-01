@@ -61,3 +61,27 @@ export function settingsCategory(pathname: string): string | null {
   const page = pathname.split("/")[2] ?? "";
   return SETTINGS_PAGES.has(page) ? (CONTRACT_SECTION_BY_PAGE[page] ?? page) : "other";
 }
+
+/** The sidebar's destinations, by a stable key that never changes with their labels. */
+export type SidebarEntry =
+  | "home"
+  | "library"
+  | "podcasts"
+  | "sessions"
+  | "scheduled_tasks"
+  | "extensions"
+  | "accounts"
+  | "code_review"
+  | "cloud"
+  | "settings"
+  | "usage"
+  | "feedback"
+  | "import";
+
+/** One press on a sidebar destination, and whether the sidebar was collapsed to its rail. */
+export function sidebarEntryEvent(entry: SidebarEntry, collapsed: boolean) {
+  return {
+    name: "sidebar.entry.opened",
+    properties: { entry, sidebar: collapsed ? "collapsed" : "expanded" },
+  } as const;
+}

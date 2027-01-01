@@ -4,7 +4,7 @@
  * not an OS sandbox: soffice still runs as the user and could read what the user can read, which
  * is why inputs that reference anything outside the package are refused before staging.
  */
-// @effect-diagnostics nodeBuiltinImport:off -- The worker is a native child with owned streams.
+// oxlint-disable effecttsgo/node-builtin-import -- The worker is a native child with owned streams.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeURL from "node:url";

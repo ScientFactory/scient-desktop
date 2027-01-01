@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- synthetic filesystem authority for test fixtures.
+// oxlint-disable effecttsgo/node-builtin-import -- synthetic filesystem authority for test fixtures.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeCrypto from "node:crypto";
 import * as Effect from "effect/Effect";

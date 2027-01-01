@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- this Node adapter owns actual watch registration; FileSystem.watch exposes no acquisition signal; native callbacks are only best-effort hints.
+// oxlint-disable effecttsgo/node-builtin-import -- this Node adapter owns actual watch registration; FileSystem.watch exposes no acquisition signal; native callbacks are only best-effort hints.
 /** Scoped settings watch hints plus one-path metadata reads; no native OS-ready guarantee. */
 import * as NodeFS from "node:fs";
 import * as Cause from "effect/Cause";

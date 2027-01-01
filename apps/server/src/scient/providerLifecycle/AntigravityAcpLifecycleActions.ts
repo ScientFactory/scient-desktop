@@ -1,14 +1,15 @@
+import type { AntigravityAuthMethod, AntigravitySettings } from "@t3tools/contracts/settings";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
-  type AntigravityAuthMethod,
-  type AntigravitySettings,
-  ProviderInstanceId,
   type ProviderAuthState,
-  type ProviderConnectionFailureReason,
   type ProviderInstallState,
-  type ProviderManagedRuntimeAction,
-  type ProviderRuntimeSummary,
   ProviderSetupError,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerSetup";
+import type {
+  ProviderConnectionFailureReason,
+  ProviderManagedRuntimeAction,
+  ProviderRuntimeSummary,
+} from "@t3tools/contracts/providerLifecycle";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
@@ -39,6 +40,7 @@ import {
 import { ManagedRuntimeCatalog } from "./ManagedRuntimeCatalog.ts";
 import { antigravityAuthUsesBrowser } from "../../provider/antigravityAuthSupport.ts";
 import type { ProviderAuthController } from "../../provider/ProviderAuthService.ts";
+import { ReportSavedSignIn, SESSION_STARTING } from "./antigravitySignIn.ts";
 import { ANTIGRAVITY_SESSION_SETUP_FAILED_MESSAGE } from "./antigravityAuthDiagnostics.ts";
 
 function isTerminalAuthPhase(
@@ -74,7 +76,9 @@ function authFailure(state: {
     (state.phase === "cancelled"
       ? "Antigravity sign-in was cancelled."
       : "Antigravity sign-in did not finish.");
-  const afterSignIn = message === ANTIGRAVITY_SESSION_SETUP_FAILED_MESSAGE;
+  const afterSignIn =
+    state.failureReason === "post_signin_setup" ||
+    (state.failureReason === undefined && message === ANTIGRAVITY_SESSION_SETUP_FAILED_MESSAGE);
   const reason =
     (state.phase === "failed" ? state.failureReason : undefined) ??
     (afterSignIn ? "post_signin_setup" : state.phase === "cancelled" ? "flow_stopped" : undefined);
@@ -181,7 +185,13 @@ export function makeAntigravityConnectionActionsFromController(input: {
           : undefined;
       const respond = input.controller.respond;
       const waitForCompletion = input.controller.subscribe(owner).pipe(
-        Stream.filter((state) => state.flowId === flowId && isTerminalAuthPhase(state.phase)),
+        Stream.filter((state) => state.flowId === flowId),
+        Stream.tap((state) =>
+          state.phase === "verifying" && state.message === SESSION_STARTING
+            ? ReportSavedSignIn.pipe(Effect.flatten)
+            : Effect.void,
+        ),
+        Stream.filter((state) => isTerminalAuthPhase(state.phase)),
         Stream.runHead,
         Effect.flatMap(
           Option.match({
@@ -195,6 +205,9 @@ export function makeAntigravityConnectionActionsFromController(input: {
         ),
       );
       return {
+        ...(initial.phase === "waiting" && initial.expiresAt
+          ? { responseExpiresAt: initial.expiresAt }
+          : {}),
         ...(initial.authorizationUrl
           ? {
               authorizationUrl: initial.authorizationUrl,
@@ -203,7 +216,9 @@ export function makeAntigravityConnectionActionsFromController(input: {
           : {}),
         initialStatus:
           initial.phase === "waiting" ? ("waiting_for_browser" as const) : ("verifying" as const),
-        ...(initial.phase !== "waiting" || !antigravityAuthUsesBrowser(input.authMethod)
+        ...(!initial.authorizationUrl ||
+        initial.phase !== "waiting" ||
+        !antigravityAuthUsesBrowser(input.authMethod)
           ? {}
           : interaction?.type === "credentials" && codeField !== undefined && respond
             ? {

@@ -6,7 +6,7 @@ import {
   type ScientSourceCategorySummary,
   type ScientSourceStudyDesign,
 } from "@scientfactory/scient-sources";
-import type { ScientSourcesOverviewResult } from "@t3tools/contracts";
+import type { ScientSourcesOverviewResult } from "@t3tools/contracts/scientSources";
 import { Folder, Plus, Tag as TagIcon, X } from "lucide-react";
 import { useState, type ReactNode } from "react";
 

@@ -1,6 +1,7 @@
 import type { MarkdownDocumentMode } from "@scientfactory/scient-markdown";
 import { useEffect, useRef } from "react";
 
+import { ScientMarkdownWidgetOutlet } from "./editorWidgetRoots";
 import type { ScientMarkdownEditorView } from "./prosemirror/view";
 import "./scient-markdown-editor.css";
 
@@ -46,6 +47,9 @@ export function ScientMarkdownDocument(props: ScientMarkdownDocumentProps) {
       }}
     >
       <div ref={hostRef} className="scient-markdown-document-host" />
+      {/* After the host, so its ref is set when the outlet registers (a layout effect), and before
+          the controller mounts into it (an effect) and creates node views. */}
+      <ScientMarkdownWidgetOutlet scopeRef={hostRef} />
     </div>
   );
 }

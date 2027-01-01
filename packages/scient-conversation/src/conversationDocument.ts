@@ -17,10 +17,10 @@ import {
   type DocumentBundle,
   type DocumentCitation,
   type DocumentWarning,
-  type OrchestrationConversationImportOmission,
   type Sha256Digest,
-  type TurnId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientConversationExport";
+import type { OrchestrationConversationImportOmission } from "@t3tools/contracts/scientConversationOrigin";
+import type { TurnId } from "@t3tools/contracts/baseSchemas";
 import type { Link } from "mdast";
 
 import {

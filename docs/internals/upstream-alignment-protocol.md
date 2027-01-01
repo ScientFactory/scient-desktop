@@ -98,12 +98,18 @@ the helper.
 `start` requires full frozen SHAs, creates a new dedicated worktree, and runs Git's ordinary
 `--no-ff --no-commit --no-rerere-autoupdate` merge. A clean merge remains uncommitted, and it does
 not advance the cursor, commit, push, or accept a resolution. Conflicts remain unresolved, with
-two exceptions that `start` makes itself and prints:
+the following preparation that `start` performs and reports:
 
 - the merge runs with the [translation-catalog merge driver](#translation-catalogs), passed with
   `git -c` to that one command and never saved in Git config, so catalogs merge key by key;
 - [T3 files Scient replaced](#t3-areas-scient-replaced) are kept deleted, which resolves their
-  modify/delete conflicts, when they are exactly T3's version.
+  modify/delete conflicts, when they are exactly T3's version;
+- for Help and `.github/workflows/release.yml`, start and extend use Scient's side of
+  ordinary text conflict regions as a draft. Clean hunks stay in place. The index stays
+  unmerged. Edited, renamed, deleted and nonstandard conflicts need manual resolution.
+  Inspect each prepared file with `git diff AUTO_MERGE -- <path>` before staging.
+  Ordinary combined diffs can hide discarded text. After committing, use
+  `git show --remerge-diff <merge>`. Keep deleted Help pages deleted and check where their behavior belongs.
 
 Where the tooling cannot be sure, it stops or reports rather than rewriting, restoring or deleting.
 Before merging, it refuses when untracked or ignored files sit where T3's changes would be written,
@@ -310,6 +316,14 @@ receipt as either "Scient's reader already does this (test: <file> › <title>)"
 asserts it (add one when none does), or "port: <what Scient needs>", with the port done in the
 alignment or a linked follow-up. A performance fix to code Scient does not run is recorded with the
 reason it does not apply.
+
+### Release workflow
+
+For each release commit listed by the plan, compare the incoming change with the actual
+build, signing, update and publication steps. Check that `needs`, step IDs, outputs
+and artifact names still resolve across both prepared and clean hunks. Preserve Scient's
+release authority. Record the commit and decision with the evidence or reason in the
+receipt before staging a prepared resolution. General CI still needs manual review.
 
 ### Help pages (`docs/user/`)
 
@@ -704,7 +718,41 @@ Create a dated receipt under `docs/internals/` that records:
 - the publication boundary.
 
 Generate the boundary facts with `pnpm alignment:facts --merge <upstream-merge>` instead of
-copying them by hand.
+copying them by hand. After installing dependencies, run it again on the final committed
+candidate. The advisory retention report compares the previous and new official trees
+with the owned base and HEAD, including official extensions. Review shorter calls first,
+then new omissions and shared edits. Use `--full` to include inherited differences.
+Record a reason and evidence for significant signals in the receipt (equivalent,
+intentional Scient behavior, fixed or tracked with a link).
+
+The report checks differing JavaScript and TypeScript implementations in apps and
+packages touched by T3, plus orchestration, provider, project and MCP paths between
+touches. It compares tokens in named scopes and counts arguments to direct calls.
+It ignores imports, comments, common branding, tests and translation catalogs.
+Moved code or renamed locals can trigger it. Equal token counts can hide a change.
+Always check behavior, including unsupported languages and client boundaries.
+
+For an equivalent or intentional difference that would recur, add its printed ID to
+`scripts/scient-alignment-decisions.json` as an object key with a value such as
+`{"kind":"intentional","reason":"Scient owns this action in the reading controller. See its browser test."}`.
+Commit the file and rerun. The ID covers the path, scope and differing token spans with up to three context tokens on each side.
+A changed implementation returns for review. A changed enclosing function can also
+reopen an earlier decision, so check it before reusing that reason.
+
+Classify every new omission and shorter call before merging. Fix it, document the
+equivalence or intentional difference by ID, or carry it forward. To export the committed
+decisions plus outstanding scopes, run
+`node scripts/scient-alignment.mjs facts --merge <upstream-merge> --pending > /tmp/alignment-pending.json`
+using a fresh temporary path. Review that file before replacing the decisions file.
+Keep a pending entry's key, ID, path and scope. Change its kind from `open` to `tracked`
+and add a reason with an issue or receipt link when appropriate. Commit, rerun facts
+and check for zero unclassified differences. An open entry records work left to review.
+A changed difference needs a new review even in a tracked scope. Its previous reason
+is shown for context. Open and tracked scopes
+stay in the default report even on untouched paths, until the implementations agree or
+an exact decision resolves the difference. Export again to prune resolved work. Review
+renamed paths and scopes manually before removing their entries. Only committed
+decisions count. The advisory report cannot enforce that a reviewer saved the export.
 
 Tell reviewers about principle 9. A review finding that would narrow what agents can do must say so
 and compare it with T3. If T3 allows it, or it's a Scient-only action people can do, report it to the

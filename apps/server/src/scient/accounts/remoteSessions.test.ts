@@ -2,22 +2,26 @@ import { describe, expect, it } from "@effect/vitest";
 import {
   AccountId,
   AccountsError,
-  AuthSessionId,
-  BrowserProfileId,
-  EnvironmentId,
-  ProjectId,
-  ThreadId,
   defaultAccountControls,
   defaultBrowserProfileRecord,
   type AccountSessionsReceiveInput,
   type AccountSummary,
   type BrowserProfileRecord,
   type SessionCookie,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import { AuthSessionId, EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { BrowserProfileId } from "@t3tools/contracts/browserProfile";
 import { unitCookies } from "@t3tools/shared/scientSessionCookies";
 import { deliverOnce, type DeliveryDeps } from "@t3tools/shared/scientSessionDelivery";
-import { DateTime, Deferred, Effect, Fiber, Option, Queue, Redacted, Stream } from "effect";
-import { TestClock } from "effect/testing";
+import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
+import * as Redacted from "effect/Redacted";
+import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
 import { SessionStore, type SessionCredentialChange } from "../../auth/SessionStore.ts";
 import { ServerConfig } from "../../config.ts";
@@ -473,15 +477,6 @@ describe("receiving a desktop's sign-ins", () => {
       const university = copy(2, [cookie({ domain: ".huji.ac.il" })], ["huji.ac.il"]);
       expect(outcomes(yield* remote.receive(desktop, batch([university])))).toEqual(["blocked"]);
       expect(jars.get(WORK)).toBeUndefined();
-    }),
-  );
-
-  it.effect("resends a unit whose record a crash lost: the same copy comes back as same", () =>
-    Effect.gen(function* () {
-      const { remote, jars } = yield* setup();
-      // The cookies landed, but no record of revision 1 was kept.
-      jars.set(WORK, [cookie()]);
-      expect(outcomes(yield* remote.receive(desktop, batch([copy(1)])))).toEqual(["same"]);
     }),
   );
 

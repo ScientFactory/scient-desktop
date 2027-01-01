@@ -1,4 +1,6 @@
-import type { ContextMenuItem, KeybindingCommand, ThreadGroup } from "@t3tools/contracts";
+import type { ContextMenuItem } from "@t3tools/contracts/ipc";
+import type { KeybindingCommand } from "@t3tools/contracts/keybindings";
+import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 // SCIENT-FORK:START — keep the computer awake until a thread is done.
 import { keepAwakeMenu, type KeepAwakeMenuId } from "../scient/keepAwake/menu";
 // SCIENT-FORK:END
@@ -16,6 +18,8 @@ import {
 import type { OpenInNewWindowMenuId } from "../scient/multiWindow/openInNewWindow";
 import type { BrowserProfileMenuId } from "../scient/accounts/threadProfileMenu";
 import { shareMenuItems, type ShareLinkMenuId } from "../scient/cloud/menu";
+import type { FavoriteMenuId } from "../scient/sidebar/favoriteMenu";
+import type { WhatsAppMenuId } from "../scient/extensions/whatsAppMenu";
 // SCIENT-FORK:END
 
 export type ThreadActionMenuId =
@@ -25,6 +29,8 @@ export type ThreadActionMenuId =
   | ConversationExportMenuId
   | OpenInNewWindowMenuId
   | ShareLinkMenuId
+  | FavoriteMenuId
+  | WhatsAppMenuId
   // SCIENT-FORK:END
   | "find"
   | "popout"
@@ -162,6 +168,8 @@ export interface ThreadActionMenuState {
   readonly isRunning: boolean;
   /** The server marks unread against the latest run's completion, so in-flight runs cannot be. */
   readonly hasCompletedRun: boolean;
+  /** False when `thread.toggleRead` would mark read or refuse, so hide its hint on Mark unread. */
+  readonly canToggleUnread?: boolean;
   readonly supports: {
     readonly settlement: boolean;
     readonly autoSettleOptOut: boolean;
@@ -175,6 +183,10 @@ export interface ThreadActionMenuState {
   /** Present only where the app can open another window. */
   readonly openInNewWindow?: ContextMenuItem<OpenInNewWindowMenuId> | null;
   readonly browserProfileMenu?: ContextMenuItem<BrowserProfileMenuId> | null;
+  /** Present only while Talk to Scient is on. */
+  readonly whatsAppMenu?: ContextMenuItem<WhatsAppMenuId> | null;
+  /** Add to or Remove from favorites, a local star listed by the Favorites scope. */
+  readonly favoriteMenu?: ContextMenuItem<FavoriteMenuId> | null;
   // SCIENT-FORK:END
   /** Guest links need their own grant, so the caller checks it instead of `canOperate`. */
   readonly canShareWithGuest?: boolean;
@@ -209,6 +221,8 @@ export function threadActionRequiresOperate(action: ThreadActionMenuId): boolean
     "find",
     // SCIENT-FORK:START
     "open-in-new-window",
+    "favorite",
+    "unfavorite",
     // SCIENT-FORK:END
     "organize",
     "hand-off",
@@ -229,8 +243,8 @@ export function threadActionRequiresOperate(action: ThreadActionMenuId): boolean
 }
 
 /**
- * The server marks unread against the latest run's completion, but a stopped run and a scheduled
- * check that said nothing never read as unread, so neither can be marked unread.
+ * A stopped run and a scheduled check that said nothing have no result of their own to mark
+ * unread, so the menus leave the action out after one.
  */
 export function canMarkLatestRunUnread(
   run: { readonly status: string; readonly completedAt?: string | null } | null | undefined,
@@ -308,14 +322,17 @@ export const THREAD_ACTION_SHORTCUTS: Partial<Record<ThreadActionMenuId, Keybind
   pin: "thread.pin",
   unpin: "thread.pin",
   "regenerate-title": "thread.regenerateTitle",
+  "mark-unread": "thread.toggleRead",
 };
 
 function withShortcutDetails(
   items: ReadonlyArray<ContextMenuItem<ThreadActionMenuId>>,
   shortcutLabel: ThreadActionMenuState["shortcutLabel"],
+  canToggleUnread: boolean,
 ): ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> {
   if (!shortcutLabel) return items;
   return items.map((item) => {
+    if (item.id === "mark-unread" && !canToggleUnread) return item;
     const command = THREAD_ACTION_SHORTCUTS[item.id];
     const label = command ? shortcutLabel(command) : null;
     return label ? { ...item, detail: label } : item;
@@ -414,11 +431,14 @@ function lockForReadOnly(
   });
 }
 
-/**
- * The sidebar row menu: text only, in four groups (status, edit and organize, transfer and copy,
- * remove). Header-only actions such as New thread on branch and Auto-settle stay in the thread
- * header and command palette, and project settings and filters stay in the project controls.
- */
+function newThreadOnBranchItem(branch: string, resolve: MessageResolver) {
+  return {
+    id: "new-thread-on-branch" as const,
+    label: resolve(msg`New thread on ${{ branch }}`),
+  };
+}
+
+/** The sidebar row menu uses text only. Project settings and filters live in the project controls. */
 export function buildSidebarThreadMenuItems(
   state: SidebarThreadMenuState,
   resolve: MessageResolver = mSource,
@@ -434,6 +454,8 @@ export function buildSidebarThreadMenuItems(
             : { id: "pin" as const, label: resolve(msg({ context: "verb, pin the thread" })`Pin`) },
         ]
       : []),
+    // SCIENT-FORK: favorites are this client's own, so they need no server support.
+    ...(state.favoriteMenu ? [state.favoriteMenu] : []),
     ...(state.supports.snooze
       ? [
           state.isSnoozed
@@ -543,9 +565,13 @@ export function buildSidebarThreadMenuItems(
       ),
     ],
     [
+      // SCIENT-FORK:START
       ...(state.openInNewWindow ? [state.openInNewWindow] : []),
       ...(state.browserProfileMenu ? [state.browserProfileMenu] : []),
-      ...(state.canPopout && !state.isPoppedOut
+      ...(state.whatsAppMenu ? [state.whatsAppMenu] : []),
+      // SCIENT-FORK:END
+      ...(state.branch ? [newThreadOnBranchItem(state.branch, resolve)] : []),
+      ...(state.canPopout
         ? [
             {
               id: "popout" as const,
@@ -587,7 +613,7 @@ export function buildSidebarThreadMenuItems(
   // SCIENT-FORK:START — rows shared with the icon menu drop their icons here, so
   // every label starts at one edge.
   const iconFree = groupedItems.map(({ icon: _icon, ...item }) => item);
-  const items = withShortcutDetails(iconFree, state.shortcutLabel);
+  const items = withShortcutDetails(iconFree, state.shortcutLabel, state.canToggleUnread !== false);
   // SCIENT-FORK:END
   return state.canOperate ? items : lockForReadOnly(items, state.canTriage === true);
 }
@@ -623,13 +649,7 @@ export function buildThreadActionMenuItems(
         ]
       : []),
     ...(state.branch
-      ? [
-          {
-            id: "new-thread-on-branch" as const,
-            label: resolve(msg`New thread on ${{ branch: state.branch }}`),
-            icon: "message-square-plus",
-          },
-        ]
+      ? [{ ...newThreadOnBranchItem(state.branch, resolve), icon: "message-square-plus" }]
       : []),
     ...(state.supports.pinning
       ? [
@@ -753,6 +773,9 @@ export function buildThreadActionMenuItems(
     // SCIENT-FORK:START — the conversation's browser profile.
     ...(state.browserProfileMenu ? [state.browserProfileMenu] : []),
     // SCIENT-FORK:END
+    // SCIENT-FORK:START — the conversation's WhatsApp chats.
+    ...(state.whatsAppMenu ? [state.whatsAppMenu] : []),
+    // SCIENT-FORK:END
     {
       id: "copy-thread",
       label: resolve(msg("Copy link")),
@@ -783,6 +806,10 @@ export function buildThreadActionMenuItems(
       icon: "trash",
     },
   ];
-  const items = withShortcutDetails(menuItems, state.shortcutLabel);
+  const items = withShortcutDetails(
+    menuItems,
+    state.shortcutLabel,
+    state.canToggleUnread !== false,
+  );
   return state.canOperate ? items : lockForReadOnly(items, state.canTriage === true);
 }

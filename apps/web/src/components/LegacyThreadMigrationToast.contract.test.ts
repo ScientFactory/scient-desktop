@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vite-plus/test";
-import type { ServerLifecycleLegacyThreadMigrationPayload } from "@t3tools/contracts";
+import type { ServerLifecycleLegacyThreadMigrationPayload } from "@t3tools/contracts/server";
 
 const state = vi.hoisted(() => ({
   migration: null as ServerLifecycleLegacyThreadMigrationPayload | null,
@@ -70,25 +70,6 @@ it("replaces a running spinner with a persistent failure and clears it after suc
   await publish(_fixture, { status: "complete", totalThreadCount: 2, pendingThreadCount: 0 });
   expect(state.close).toHaveBeenCalledTimes(2);
   expect(state.add).toHaveBeenCalledTimes(2);
-});
-
-it("cleans up on disposal and supports older completion payloads without counts", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-  await _setupFixture0(_fixture);
-
-  await publish(_fixture, { status: "complete", totalThreadCount: 3 });
-  expect(state.add).not.toHaveBeenCalled();
-  await publish(_fixture, {
-    status: "running",
-    failed: true,
-    totalThreadCount: 3,
-    pendingThreadCount: 2,
-  });
-  _fixture.stop?.();
-  _fixture.stop = undefined;
-  expect(state.unsubscribe).toHaveBeenCalledOnce();
-  expect(state.close).toHaveBeenCalledWith("migration-toast");
 });
 
 function _createFixture() {

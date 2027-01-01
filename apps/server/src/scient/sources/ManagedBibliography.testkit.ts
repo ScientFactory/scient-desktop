@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Managed bibliography tests exercise real project files.
+// oxlint-disable effecttsgo/node-builtin-import -- Managed bibliography tests exercise real project files.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeModule from "node:module";

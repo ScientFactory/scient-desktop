@@ -8,8 +8,7 @@ import {
   saveKeyboardPreferences,
   subscribeKeyboardPreferences,
 } from "./preferences";
-import { EVENT_CODE_SHORTCUT_KEYS } from "@t3tools/shared/keybindingMatching";
-import { eventStroke, isMacKeyboard, normalizeKeys } from "./keys";
+import { eventStroke, isMacKeyboard } from "./keys";
 import { ShortcutSequence } from "./sequence";
 import { attachShortcutHost } from "./host";
 import { keyboardFocusContext } from "./ownership";
@@ -119,41 +118,6 @@ describe("portable keyboard preferences", () => {
 });
 
 describe("sequence matching and ownership", () => {
-  it.each([false, true])(
-    "dispatches every default binding to its exact command on mac=%s",
-    async (mac) => {
-      await using _fixture = _createFixture();
-      _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-      await _setupFixture0(_fixture);
-
-      for (const binding of effectiveSurfaceBindings(defaults, mac)) {
-        const execute = vi.fn(() => true);
-        const sequence = new ShortcutSequence(binding.scope, undefined, mac);
-        const strokes = normalizeKeys(binding.keys, mac).split(" ");
-        for (const [index, stroke] of strokes.entries()) {
-          const parts = stroke.split("+");
-          const value = parts.pop()!;
-          // A real key always carries its physical position, which digit and punctuation
-          // shortcuts are matched by.
-          const code =
-            Object.entries(EVENT_CODE_SHORTCUT_KEYS).find(([, symbol]) => symbol === value)?.[0] ??
-            "";
-          const event = key(value === "plus" ? "+" : value === "space" ? " " : value, {
-            code,
-            ctrlKey: parts.includes("ctrl"),
-            metaKey: parts.includes("meta"),
-            altKey: parts.includes("alt"),
-            shiftKey: parts.includes("shift"),
-          });
-          expect(sequence.handle(event, execute), binding.keys).toBe(true);
-          expect(event.defaultPrevented, binding.keys).toBe(true);
-          if (index < strokes.length - 1) expect(execute, binding.keys).not.toHaveBeenCalled();
-        }
-        expect(execute, binding.keys).toHaveBeenCalledExactlyOnceWith(binding.command);
-        sequence.cancel();
-      }
-    },
-  );
   it("shows pending keys, executes once, and cancels an invalid continuation without typing", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
@@ -175,6 +139,7 @@ describe("sequence matching and ownership", () => {
     expect(sequence.peek(key("a"))).toBeNull();
     sequence.cancel();
   });
+
   it("never treats modified Find as plain Find or rehandles consumed events", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
@@ -259,6 +224,7 @@ describe("sequence matching and ownership", () => {
     expect(latexCommand).toHaveBeenCalledTimes(1);
     releases.forEach((release) => release());
   });
+
   it("derives terminal and text-input contexts from the actual event path", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));

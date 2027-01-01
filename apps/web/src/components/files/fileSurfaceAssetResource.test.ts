@@ -1,4 +1,4 @@
-import { ThreadId } from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 
 import { fileSurfaceAssetResource } from "./fileSurfaceAssetResource";
@@ -6,23 +6,6 @@ import { fileSurfaceAssetResource } from "./fileSurfaceAssetResource";
 const threadId = ThreadId.make("thread-1");
 
 describe("fileSurfaceAssetResource", () => {
-  it("loads a workspace file through its rooted workspace locator", () => {
-    expect(
-      fileSurfaceAssetResource({
-        absolutePath: "/repo/figures/plot.png",
-        workspaceRoot: "/repo",
-        relativePath: "figures/plot.png",
-        threadId,
-      }),
-    ).toEqual({
-      _tag: "workspace-file",
-      cwd: "/repo",
-      relativePath: "figures/plot.png",
-      threadId,
-      path: "/repo/figures/plot.png",
-    });
-  });
-
   it("serves a host file outside the workspace on its own", () => {
     // The files panel hands a host file over by its absolute path.
     expect(

@@ -1,22 +1,13 @@
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { useNavigate } from "@tanstack/react-router";
-import type {
-  EnvironmentId,
-  ModelSelection,
-  ProviderConnectionAccount,
-  ProviderOptionSelection,
-  ProviderDriverKind,
-  ProviderInstanceId,
-} from "@t3tools/contracts";
-import {
-  createModelSelection,
-  getDefaultHiddenAgentModels,
-  resolveAutomaticModel,
-  resolveSelectableModel,
-  sortAgentModelsByAccount,
-} from "@t3tools/shared/model";
-import { ANTIGRAVITY_DEFAULT_MODEL } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ProviderConnectionAccount } from "@t3tools/contracts/providerLifecycle";
+import type { ProviderOptionSelection } from "@t3tools/contracts/model";
+import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { createModelSelection, resolveSelectableModel } from "@t3tools/shared/model";
+import { ANTIGRAVITY_DEFAULT_MODEL } from "@t3tools/contracts/model";
 import type { UnifiedSettings } from "@t3tools/contracts/settings";
 import { BlocksIcon, ChevronRightIcon, SearchIcon, SettingsIcon } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -31,7 +22,11 @@ import {
 import { Button } from "../../components/ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../../components/ui/popover";
 import { ScientTooltip } from "../presentation/ScientTooltip";
-import { isProviderInstancePickerReady, type ProviderInstanceEntry } from "../../providerInstances";
+import {
+  isProviderInstancePickerReady,
+  resolveVisibleAutomaticModel,
+  type ProviderInstanceEntry,
+} from "../../providerInstances";
 import { cn } from "~/lib/utils";
 import {
   AssistedProviderSetupHost,
@@ -74,46 +69,36 @@ export function providerOnboardingStatusLabel(
   }
 }
 
-/** Resolve the first model a newly connected provider can safely hand to T3's composer. */
-export function readyProviderDefaultModel(
-  entry: ProviderInstanceEntry | undefined,
-  hiddenModels: ReadonlyArray<string> | undefined = undefined,
-): string | null {
+/** The picker's automatic model for a newly connected provider that can take a chat. */
+export function readyProviderDefaultModel(entry: ProviderInstanceEntry | undefined): string | null {
   if (!entry || !isProviderInstancePickerReady(entry) || entry.models.length === 0) return null;
-  const hidden = hiddenModels ?? getDefaultHiddenAgentModels(entry.driverKind, entry.models);
-  const models = entry.models.filter((model) => model.isCustom || !hidden.includes(model.slug));
-  return (
-    resolveAutomaticModel(
-      entry.driverKind,
-      entry.driverKind === "scient" ? sortAgentModelsByAccount(entry.driverKind, models) : models,
-    ) ?? null
-  );
+  return resolveVisibleAutomaticModel(entry) ?? null;
 }
 
 export function readyProviderModelSelection(
   entry: ProviderInstanceEntry | undefined,
   saved?: ModelSelection | null,
-  hiddenModels?: ReadonlyArray<string>,
+  // The models the person hid; a saved model hidden only by a curated default stays.
+  savedHidden: ReadonlyArray<string> = [],
 ): ModelSelection | null {
-  const hidden =
-    hiddenModels ?? (entry ? getDefaultHiddenAgentModels(entry.driverKind, entry.models) : []);
-  const defaultModel = readyProviderDefaultModel(entry, hidden);
-  if (!entry || !defaultModel) return null;
+  // A valid saved choice needs no automatic one: the person may have hidden every other model.
+  if (!entry || !isProviderInstancePickerReady(entry) || entry.models.length === 0) return null;
   if (saved?.instanceId === entry.instanceId && entry.driverKind !== "antigravity") {
     const model = resolveSelectableModel(entry.driverKind, saved.model, entry.models);
-    if (model && !hidden.includes(model)) return saved;
+    if (model && !savedHidden.includes(model)) return saved;
   }
   if (entry.driverKind === "antigravity" && saved?.instanceId === entry.instanceId) {
-    const selection = resolveAntigravityDraftSelection(saved, entry.snapshot, hidden) ?? saved;
+    const selection = resolveAntigravityDraftSelection(saved, entry.snapshot, savedHidden) ?? saved;
     const model = resolveSelectableModel(entry.driverKind, selection.model, entry.models);
     // Missing/ambiguous variants require a choice, not a silent reasoning change.
     if (saved.model !== ANTIGRAVITY_DEFAULT_MODEL) {
-      return model && !hidden.includes(model)
+      return model && !savedHidden.includes(model)
         ? createModelSelection(entry.instanceId, model, selection.options)
         : null;
     }
   }
-  return createModelSelection(entry.instanceId, defaultModel);
+  const defaultModel = readyProviderDefaultModel(entry);
+  return defaultModel ? createModelSelection(entry.instanceId, defaultModel) : null;
 }
 
 export function ProviderOnboardingPicker(props: {
@@ -213,7 +198,7 @@ export function ProviderOnboardingPicker(props: {
     selectedEntry,
     (selectedEntry ? props.preferredSelections?.[selectedEntry.instanceId] : undefined) ??
       props.fallbackSelection,
-    selectedEntry ? props.modelPreferences?.[selectedEntry.instanceId]?.hiddenModels : undefined,
+    selectedEntry ? (props.modelPreferences?.[selectedEntry.instanceId]?.hiddenModels ?? []) : [],
   );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hands the ready provider selection to the host selection path and closes the picker
   useEffect(() => {

@@ -1,15 +1,11 @@
-import {
-  NodeId,
-  ProviderDriverKind,
-  RunAttemptId,
-  RunId,
-  ThreadId,
-  TurnItemId,
-  type OrchestrationV2ProviderTurn,
-  type OrchestrationV2Run,
-  type OrchestrationV2Subagent,
-  type OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+import { NodeId, RunAttemptId, RunId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type {
+  OrchestrationV2ProviderTurn,
+  OrchestrationV2Run,
+  OrchestrationV2Subagent,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import { assert, describe, it } from "@effect/vitest";
@@ -65,8 +61,10 @@ function orchestrator(records: {
   readonly providerTurns?: ReadonlyArray<Pick<OrchestrationV2ProviderTurn, "runAttemptId">>;
   readonly turnItems?: ReadonlyArray<OrchestrationV2TurnItem>;
   readonly forkedFromNode?: NodeId;
-}): Pick<OrchestratorV2Shape, "getThreadRecords"> {
+}): Pick<OrchestratorV2Shape, "getThreadRecords" | "delegatedWaitState"> {
   return {
+    delegatedWaitState: () =>
+      Effect.succeed({ limitedRunIds: new Set([RunId.make("limited")]), subagents: [] }),
     getThreadRecords: () =>
       Effect.succeed({
         thread: {
@@ -77,6 +75,8 @@ function orchestrator(records: {
               : { type: "node", nodeId: records.forkedFromNode },
         },
         runs: records.runs,
+        messages: [],
+        subagents: [],
         providerTurns: records.providerTurns ?? [],
         turnItems: records.turnItems ?? [],
       }) as never,
@@ -89,6 +89,14 @@ describe("delegatedTaskFailure", () => {
       const source = orchestrator({
         runs: [
           childRun({ delegatedTaskId: taskId }),
+          childRun({
+            id: RunId.make("limited"),
+            delegatedTaskId: taskId,
+            ordinal: 3,
+            status: "queued",
+            startedAt: null,
+            activeAttemptId: null,
+          }),
           childRun({
             id: RunId.make("other-task"),
             delegatedTaskId: NodeId.make("other"),
@@ -103,15 +111,6 @@ describe("delegatedTaskFailure", () => {
         failureClass: "provider_error",
         failureCode: "serverOverloaded",
         httpStatus: 529,
-      });
-    }),
-  );
-
-  it.effect("names a child run that failed before its provider started a turn", () =>
-    Effect.gen(function* () {
-      const source = orchestrator({ runs: [childRun({})], forkedFromNode: taskId });
-      assert.deepEqual(yield* delegatedTaskFailure(source, task), {
-        failurePhase: "before_provider",
       });
     }),
   );

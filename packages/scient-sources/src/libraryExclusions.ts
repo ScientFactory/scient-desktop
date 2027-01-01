@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Merge receipts and distinct pairs are library files.
+// oxlint-disable effecttsgo/node-builtin-import -- Merge receipts and distinct pairs are library files.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 

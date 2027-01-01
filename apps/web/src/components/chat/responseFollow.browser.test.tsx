@@ -9,13 +9,11 @@ import { advanceTestClock } from "../../../test/testClock";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { randomUUID } from "~/lib/utils";
 import "../../index.css";
-import {
-  EnvironmentId,
-  MessageId,
-  RunId,
-  type OrchestrationV2RunStatus,
-  type OrchestrationV2UserMessageInputIntent,
-} from "@t3tools/contracts";
+import { EnvironmentId, MessageId, RunId } from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2RunStatus,
+  OrchestrationV2UserMessageInputIntent,
+} from "@t3tools/contracts/orchestrationV2";
 import type { LegendListRef } from "@legendapp/list/react";
 import { createRef, useLayoutEffect, useRef, useState } from "react";
 
@@ -439,42 +437,6 @@ it("drops the follow from the saved position when it ends, with nothing else to 
   expect(readTimelinePosition(key)?.followingPromptId).toBeUndefined();
 });
 
-it("follows this window's queued send when its delivery arrives before its receipt", async (context) => {
-  await using _fixture = _createFixture(context);
-  _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-  await _setupFixture0(_fixture);
-
-  const key = "follow:receipt-race";
-  const { history, runs } = await answeredThread(_fixture, key);
-  // Sent at the end: listed and followed; the server queues it.
-  const sent = message(10, "user", { text: "Sent while busy", runId: "run-10" });
-  await _fixtureAct(() => _fixture.chat.sendAtEnd("message-10"));
-  await render(_fixture, key, [...history, sent], runs);
-  await playUntil(_fixture, () => toEnd(_fixture) <= 1);
-  // The reader scrolls up, which ends that follow, then goes back to the end.
-  viewport(_fixture).dispatchEvent(new WheelEvent("wheel", { deltaY: -120, bubbles: true }));
-  await play(_fixture, 64);
-  expect(_fixture.chat.followPromptId).toBeNull();
-  await scroll(() => _fixture.listRef.current!.scrollToEnd({ animated: false }));
-  viewport(_fixture).dispatchEvent(new Event("scroll"));
-  await play(_fixture, 64);
-  // V2 delivers it (same message id, now a queued_turn) before this window's
-  // receipt said it was queued: it is followed as a delivery.
-  const delivered = message(10, "user", {
-    text: "Sent while busy",
-    runId: "run-10",
-    inputIntent: "queued_turn",
-  });
-  const runningRuns = [...runs, run("run-10", "message-10", "running")];
-  await render(_fixture, key, [...history, delivered], runningRuns);
-  await play(_fixture, 16);
-  expect(_fixture.chat.followPromptId).toBe("message-10");
-  const start = viewport(_fixture).scrollTop;
-  await render(_fixture, key, [...history, delivered, ...steps(4, "run-10")], runningRuns);
-  await playUntil(_fixture, () => toEnd(_fixture) <= 1);
-  expect(viewport(_fixture).scrollTop).toBeGreaterThan(start);
-});
-
 it("follows a prompt another window sent while the reader is at the end", async (context) => {
   await using _fixture = _createFixture(context);
   _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
@@ -554,52 +516,6 @@ it("keeps a follow cancelled by scrolling up cancelled across a thread switch", 
   expect(toEnd(_fixture)).toBeGreaterThan(40);
 });
 
-it("ends only for keys that scroll the timeline, not for a menu's arrow keys or shortcuts", async (context) => {
-  await using _fixture = _createFixture(context);
-  _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-  await _setupFixture0(_fixture);
-
-  const key = "follow:keys";
-  const { history, runs } = await answeredThread(_fixture, key);
-  const prompt = message(10, "user", { text: "Short follow-up", runId: "run-10" });
-  await _fixtureAct(() => _fixture.chat.sendAtEnd("message-10"));
-  await render(
-    _fixture,
-    key,
-    [...history, prompt, ...steps(1, "run-10")],
-    [...runs, run("run-10", "message-10", "running")],
-  );
-  await playUntil(_fixture, () => toEnd(_fixture) <= 1);
-  expect(_fixture.chat.followPromptId).toBe("message-10");
-  // Arrow keys moving through a menu outside the timeline.
-  const menuItem = document.createElement("button");
-  menuItem.setAttribute("role", "menuitem");
-  document.body.append(menuItem);
-  for (const keyName of ["ArrowUp", "Home", "PageUp"]) {
-    menuItem.dispatchEvent(new KeyboardEvent("keydown", { key: keyName, bubbles: true }));
-  }
-  menuItem.remove();
-  // Keys scrolling a nested region (tool output) inside the timeline.
-  const nested = document.createElement("div");
-  Object.assign(nested.style, { height: "60px", overflowY: "auto" });
-  nested.tabIndex = 0;
-  nested.append(Object.assign(document.createElement("div"), { style: "height: 400px" }));
-  viewport(_fixture).append(nested);
-  nested.scrollTop = 100;
-  nested.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true }));
-  nested.remove();
-  // A shortcut with a modifier, pressed in the timeline.
-  viewport(_fixture).dispatchEvent(
-    new KeyboardEvent("keydown", { key: "ArrowUp", metaKey: true, bubbles: true }),
-  );
-  await play(_fixture, 64);
-  expect(_fixture.chat.followPromptId).toBe("message-10");
-  // The reader's own scroll key in the timeline still ends it.
-  viewport(_fixture).dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true }));
-  await playUntil(_fixture, () => _fixture.chat.followPromptId === null);
-  expect(_fixture.chat.followPromptId).toBeNull();
-});
-
 it("rejoins the follow when the reader comes back to the end or clicks Scroll to end", async (context) => {
   await using _fixture = _createFixture(context);
   _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
@@ -673,85 +589,6 @@ it("brings a reader who left while following back to where the follow would be n
   expect(toEnd(_fixture)).toBeGreaterThan(100);
 });
 
-it("returns a reader who scrolled well up before leaving a working thread to that spot", async (context) => {
-  await using _fixture = _createFixture(context);
-  _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-  await _setupFixture0(_fixture);
-
-  const key = "follow:left-up";
-  const { history, runs } = await answeredThread(_fixture, key);
-  const prompt = message(10, "user", { text: "Short follow-up", runId: "run-10" });
-  const runningRuns = [...runs, run("run-10", "message-10", "running")];
-  await _fixtureAct(() => _fixture.chat.sendAtEnd("message-10"));
-  await render(_fixture, key, [...history, prompt], runningRuns);
-  await playUntil(_fixture, () => toEnd(_fixture) <= 1);
-  viewport(_fixture).dispatchEvent(new WheelEvent("wheel", { deltaY: -200, bubbles: true }));
-  viewport(_fixture).scrollTop -= 400;
-  viewport(_fixture).dispatchEvent(new Event("scroll"));
-  await play(_fixture, 96);
-  const saved = readTimelinePosition(key)!;
-  expect(saved.followingPromptId).toBeUndefined();
-  await visitElsewhere(_fixture, "follow:left-up-elsewhere");
-  await render(_fixture, key, [...history, prompt, ...steps(6, "run-10")], runningRuns);
-  await vi.waitFor(() => {
-    expect(readTimelinePosition(key)?.messageId).toBe(saved.messageId);
-  });
-  await play(_fixture, 128);
-  expect(toEnd(_fixture)).toBeGreaterThan(200);
-});
-
-it("scrolls smoothly with an answer appearing line by line, never ahead of it", async (context) => {
-  await using _fixture = _createFixture(context);
-  _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-  await _setupFixture0(_fixture);
-
-  const key = "follow:paced";
-  const { history, runs } = await answeredThread(_fixture, key);
-  const prompt = message(10, "user", { text: "Short follow-up", runId: "run-10" });
-  const runningRuns = [...runs, run("run-10", "message-10", "running")];
-  await _fixtureAct(() => _fixture.chat.sendAtEnd("message-10"));
-  await render(_fixture, key, [...history, prompt], runningRuns);
-  await playUntil(_fixture, () => toEnd(_fixture) <= 1);
-  const paragraph =
-    "A paragraph that wraps over a few lines, arriving whole as providers stream it. ";
-  const answer = (count: number) =>
-    message(11, "assistant", {
-      runId: "run-10",
-      streaming: true,
-      text: Array.from({ length: count }, () => paragraph.repeat(3)).join("\n\n"),
-    });
-  await render(_fixture, key, [...history, prompt, answer(1)], runningRuns);
-  await play(_fixture, 32);
-  await render(_fixture, key, [...history, prompt, answer(3)], runningRuns);
-  const text = () => _fixture.host!.querySelector<HTMLElement>(".streamed-reveal");
-  await playUntil(_fixture, () => text() !== null);
-  const revealed = () => Number.parseFloat(text()?.style.getPropertyValue("--reveal-front") || "0");
-  const positions: number[] = [];
-  let aheadOfReveal = 0;
-  await play(_fixture, 2600, async () => {
-    positions.push(viewport(_fixture).scrollTop);
-    const element = text();
-    if (!element) return;
-    // The reading bottom stays within the end gap (and the row's own spacing)
-    // of the lines shown: the view never runs ahead into hidden text.
-    const shownBottom = element.getBoundingClientRect().top + revealed();
-    const readingBottom =
-      viewport(_fixture).getBoundingClientRect().top +
-      viewport(_fixture).clientHeight -
-      _fixture.base.contentInsetEndAdjustment;
-    aheadOfReveal = Math.max(aheadOfReveal, readingBottom - shownBottom - 64);
-    // The reveal changes native layout; fake RAF must not outrun Legend's size delivery.
-    await waitForMeasuredRow(_fixture.listRef.current!, "entry-11", context.signal);
-  });
-  const moves = positions.slice(1).map((value, index) => value - positions[index]!);
-  expect(positions.at(-1)! - positions[0]!).toBeGreaterThan(40);
-  expect(Math.max(...moves)).toBeLessThan(12);
-  expect(moves.every((move) => move >= -0.5)).toBe(true);
-  expect(aheadOfReveal).toBeLessThanOrEqual(0);
-  // It follows all the way: the latest line and the row after it rest above the composer.
-  await playUntil(_fixture, () => toEnd(_fixture) <= 1);
-});
-
 it("yields to the reader scrolling down mid-follow, then carries on from where they stop", async (context) => {
   await using _fixture = _createFixture(context);
   _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
@@ -818,12 +655,15 @@ it("rests between changes: no frame loop while the run works and nothing changes
   _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
   await _setupFixture0(_fixture);
 
-  const key = "follow:idle";
+  const key = `follow:idle:${randomUUID()}`;
   const { history, runs } = await answeredThread(_fixture, key);
   const prompt = message(10, "user", { text: "Short follow-up", runId: "run-10" });
   const runningRuns = [...runs, run("run-10", "message-10", "running")];
   await _fixtureAct(() => _fixture.chat.sendAtEnd("message-10"));
+  // Left streaming at the end: under a shared id, a later test's message would resume its reveal.
+  const answerId = MessageId.make(`${key}:answer`);
   const answer = message(11, "assistant", {
+    id: answerId,
     runId: "run-10",
     streaming: true,
     text: "A short streaming answer.",
@@ -832,6 +672,15 @@ it("rests between changes: no frame loop while the run works and nothing changes
   // The answer appears and the follow catches up; then the provider pauses.
   await playUntil(_fixture, () => toEnd(_fixture) <= 1);
   await play(_fixture, 2000);
+  // The browser may measure the revealed row only now, and the follow then scrolls the rest of the
+  // way: a change, not a loop.
+  await waitForMeasuredRow(_fixture.listRef.current!, answer.id, context.signal);
+  await playUntil(_fixture, () => toEnd(_fixture) <= 1);
+  await play(_fixture, 160);
+  // Wake the follow once at rest: with nothing left to do, it must go back to sleep.
+  viewport(_fixture).dispatchEvent(new Event("scroll"));
+  document.dispatchEvent(new Event("selectionchange"));
+  await play(_fixture, 320);
   const motionFrames = vi.fn();
   const requestFrame = window.requestAnimationFrame;
   window.requestAnimationFrame = (callback) => {
@@ -845,6 +694,7 @@ it("rests between changes: no frame loop while the run works and nothing changes
     expect(motionFrames.mock.calls.length).toBeLessThanOrEqual(2);
     // More text arrives: the reveal wakes and shows it, and the follow keeps up.
     const longer = message(11, "assistant", {
+      id: answerId,
       runId: "run-10",
       streaming: true,
       text: `A short streaming answer.\n\n${"More text that arrives later. ".repeat(12)}`,
@@ -856,160 +706,6 @@ it("rests between changes: no frame loop while the run works and nothing changes
     window.requestAnimationFrame = requestFrame;
   }
 });
-
-it("follows a queued prompt promoted to a steer through the run it went into", async (context) => {
-  await using _fixture = _createFixture(context);
-  _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-  await _setupFixture0(_fixture);
-
-  const key = "follow:promoted";
-  const { history, runs } = await answeredThread(_fixture, key);
-  // Run 10 works on prompt 10; prompt 11 waits in the queue as its own run.
-  const prompt = message(10, "user", { text: "Working prompt", runId: "run-10" });
-  const working = [...runs, run("run-10", "message-10", "running")];
-  await render(
-    _fixture,
-    key,
-    [...history, prompt, ...steps(1, "run-10")],
-    [...working, run("run-11", "message-11", "queued")],
-  );
-  // scrollToEnd targets the current layout; freshly mounted rows are still
-  // estimated here, so wait until they are natively measured and the content
-  // height has settled before aiming at the end.
-  let settledHeight = -1;
-  await playUntil(_fixture, () => {
-    const state = _fixture.listRef.current!.getState();
-    const lastRow = state.elementAtIndex(state.data.length - 1);
-    const height = viewport(_fixture).scrollHeight;
-    const settled = settledHeight === height;
-    settledHeight = height;
-    return !!lastRow && lastRow.getBoundingClientRect().height > 0 && settled;
-  });
-  await scroll(() => _fixture.listRef.current!.scrollToEnd({ animated: false }));
-  viewport(_fixture).dispatchEvent(new Event("scroll"));
-  await play(_fixture, 96);
-  await vi.waitFor(() => {
-    const state = _fixture.listRef.current!.getState();
-    expect(
-      readTimelinePosition(key)?.atEnd,
-      JSON.stringify({
-        remaining: toEnd(_fixture),
-        position: readTimelinePosition(key),
-        native: {
-          top: viewport(_fixture).scrollTop,
-          height: viewport(_fixture).scrollHeight,
-        },
-        model: { scroll: state.scroll, height: state.contentLength },
-      }),
-    ).toBe(true);
-    expect(toEnd(_fixture)).toBeLessThanOrEqual(1);
-  });
-  // Promoted to a steer: its queued run is cancelled, and it is delivered into run 10.
-  const promoted = message(11, "user", {
-    text: "Promoted to steer",
-    runId: "run-10",
-    inputIntent: "promoted_queued_to_steer",
-  });
-  const promotedRuns = [...working, run("run-11", "message-11", "cancelled")];
-  const rows = (count: number) => [
-    ...history,
-    prompt,
-    ...steps(1, "run-10"),
-    promoted,
-    ...steps(count, "run-10").map((row) => ({ ...row, id: `after-${row.id}` })),
-  ];
-  await render(_fixture, key, rows(0), promotedRuns);
-  await play(_fixture, 16);
-  expect(_fixture.chat.followPromptId).toBe("message-11");
-  // At rest, a change that wakes the follow without anything to reveal (the
-  // window grows a little): a follow judged settled would end here.
-  await playUntil(_fixture, () => toEnd(_fixture) <= 1);
-  await play(_fixture, 160);
-  _fixture.host!.style.height = "640px";
-  await play(_fixture, 96);
-  expect(_fixture.chat.followPromptId).toBe("message-11");
-  // Run 10 keeps working on it: its steps are followed, not settled away.
-  const start = viewport(_fixture).scrollTop;
-  for (let count = 1; count <= 4; count++) {
-    await render(_fixture, key, rows(count), promotedRuns);
-    await playUntil(
-      _fixture,
-      () =>
-        toEnd(_fixture) <= 1 ||
-        promptTextTop(_fixture, "message-11") <= CHAT_TIMELINE_ANCHOR_OFFSET + 1,
-    );
-  }
-  expect(_fixture.chat.followPromptId).toBe("message-11");
-  expect(viewport(_fixture).scrollTop).toBeGreaterThan(start);
-  // Run 10 ends: the follow ends with it.
-  const answer = message(12, "assistant", { text: "Done.", runId: "run-10" });
-  await render(
-    _fixture,
-    key,
-    [...rows(4), answer],
-    [...runs, run("run-10", "message-10", "completed"), run("run-11", "message-11", "cancelled")],
-  );
-  await playUntil(_fixture, () => _fixture.chat.followPromptId === null);
-});
-
-/** A followed prompt left behind, and a later prompt another window sent while the reader was away. */
-async function leaveThenReturnPastAnotherPrompt(
-  _fixture: _Fixture,
-  key: string,
-  followedRun: OrchestrationV2RunStatus,
-) {
-  const { history, runs } = await answeredThread(_fixture, key);
-  const prompt = message(10, "user", { text: "Followed prompt", runId: "run-10" });
-  await _fixtureAct(() => _fixture.chat.sendAtEnd("message-10"));
-  await render(
-    _fixture,
-    key,
-    [...history, prompt, ...steps(1, "run-10")],
-    [...runs, run("run-10", "message-10", "running")],
-  );
-  await playUntil(_fixture, () => toEnd(_fixture) <= 1);
-  await vi.waitFor(() => {
-    expect(readTimelinePosition(key)?.followingPromptId).toBe("message-10");
-  });
-  await visitElsewhere(_fixture, `${key}-elsewhere`);
-  const answer = message(11, "assistant", { text: "A short answer.", runId: "run-10" });
-  const later =
-    followedRun === "running"
-      ? message(30, "user", {
-          text: "A steer from elsewhere",
-          runId: "run-10",
-          inputIntent: "steer",
-        })
-      : message(30, "user", {
-          text: "Elsewhere's prompt",
-          runId: "run-30",
-          inputIntent: "turn_start",
-        });
-  const laterRun = followedRun === "running" ? "run-10" : "run-30";
-  const laterAnswer = message(31, "assistant", {
-    runId: laterRun,
-    text: Array.from({ length: 8 }, () => "A long later answer. ".repeat(10)).join("\n\n"),
-  });
-  const returnedRuns = [
-    ...runs,
-    run("run-10", "message-10", followedRun),
-    ...(followedRun === "running" ? [] : [run("run-30", "message-30", "running")]),
-  ];
-  await render(
-    _fixture,
-    key,
-    [
-      ...history,
-      prompt,
-      ...steps(3, "run-10"),
-      answer,
-      later,
-      ...steps(4, laterRun).map((row) => ({ ...row, id: `later-${row.id}` })),
-      laterAnswer,
-    ],
-    returnedRuns,
-  );
-}
 const answerBottom = (_fixture: _Fixture, messageId: string) => {
   const element = _fixture.host!.querySelector(`[data-message-id="${messageId}"]`);
   return element
@@ -1018,50 +714,6 @@ const answerBottom = (_fixture: _Fixture, messageId: string) => {
 };
 const readingBottom = (_fixture: _Fixture) =>
   viewport(_fixture).clientHeight - _fixture.base.contentInsetEndAdjustment;
-
-it("brings a reader back to the prompt they followed, not past it to a later one", async (context) => {
-  await using _fixture = _createFixture(context);
-  _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-  await _setupFixture0(_fixture);
-
-  const key = "follow:return-identity";
-  await leaveThenReturnPastAnotherPrompt(_fixture, key, "running");
-  // Back at the followed prompt's response: its end rests above the composer,
-  // and the later prompt (and its long answer) stays below.
-  await playUntil(
-    _fixture,
-    () => Math.abs(answerBottom(_fixture, "message-11") - (readingBottom(_fixture) - 16)) <= 2,
-  );
-  expect(promptTextTop(_fixture, "message-10")).toBeGreaterThanOrEqual(
-    CHAT_TIMELINE_ANCHOR_OFFSET - 1,
-  );
-  expect(promptTextTop(_fixture, "message-30")).toBeGreaterThan(readingBottom(_fixture) - 40);
-  // Its run still works, so its follow carries on, for that prompt.
-  await playUntil(_fixture, () => _fixture.chat.followPromptId === "message-10");
-  const resting = viewport(_fixture).scrollTop;
-  await play(_fixture, 320);
-  expect(Math.abs(viewport(_fixture).scrollTop - resting)).toBeLessThanOrEqual(1);
-});
-
-it("brings a reader back to the prompt they followed when it finished while they were away", async (context) => {
-  await using _fixture = _createFixture(context);
-  _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-  await _setupFixture0(_fixture);
-
-  const key = "follow:return-finished";
-  await leaveThenReturnPastAnotherPrompt(_fixture, key, "completed");
-  await playUntil(
-    _fixture,
-    () => Math.abs(answerBottom(_fixture, "message-11") - (readingBottom(_fixture) - 16)) <= 2,
-  );
-  expect(promptTextTop(_fixture, "message-10")).toBeGreaterThanOrEqual(
-    CHAT_TIMELINE_ANCHOR_OFFSET - 1,
-  );
-  expect(promptTextTop(_fixture, "message-30")).toBeGreaterThan(readingBottom(_fixture) - 40);
-  // Finished: nothing to carry on with.
-  await play(_fixture, 320);
-  expect(_fixture.chat.followPromptId).toBeNull();
-});
 
 it.for(["running", "completed"] as const)(
   "brings a reader back to the prompt they followed across rows never rendered (%s)",

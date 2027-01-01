@@ -4,7 +4,10 @@ import * as DocumentText from "../provider/DocumentText.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
-import { ChatAttachmentId, PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t3tools/contracts";
+import {
+  ChatAttachmentId,
+  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+} from "@t3tools/contracts/chatAttachment";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -14,6 +17,7 @@ import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Stream from "effect/Stream";
 
+import { docxFixture, docxParagraph } from "../../testkit/docxFixture.ts";
 import { extractedTextPath } from "../attachmentPaths.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
@@ -67,21 +71,19 @@ describe("AttachmentUpload", () => {
                           _tag: "Unknown",
                           module: "FileSystem",
                           method: "link",
+                          // SCIENT-FORK: the code Node gives, since a link error without one fails.
+                          cause: Object.assign(new Error("ENOTSUP"), { code: "ENOTSUP" }),
                         }),
                       ),
                   }
                 : fileSystem,
             ),
           );
-        const bytes = new TextEncoder().encode(
-          JSON.stringify({
-            cells: [{ cell_type: "markdown", source: ["# Cargo\n", "Violet crates: 19"] }],
-          }),
-        );
+        const bytes = docxFixture(docxParagraph("Violet crates: 19"));
         const issued = yield* issueAttachmentUploadUrl({
           type: "file",
-          name: "cargo.ipynb",
-          mimeType: "application/x-ipynb+json",
+          name: "cargo.docx",
+          mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
           sizeBytes: bytes.length,
         });
         const claims = yield* validateAttachmentUploadToken(
@@ -90,12 +92,10 @@ describe("AttachmentUpload", () => {
         if (!claims) throw new Error("Expected upload claims");
         expect(yield* store(claims, bytes)).toEqual({ ok: true });
         expect(yield* store(claims, bytes)).toEqual({ ok: true });
-        const filePath = path.join(config.attachmentsDir, `${issued.attachmentId}.ipynb`);
+        const filePath = path.join(config.attachmentsDir, `${issued.attachmentId}.docx`);
         const sidecar = extractedTextPath(filePath);
         expect(yield* fileSystem.readFileString(sidecar)).toContain("Violet crates: 19");
-        const replacement = new TextEncoder().encode(
-          new TextDecoder().decode(bytes).replace("Violet crates: 19", "Violet crates: 28"),
-        );
+        const replacement = docxFixture(docxParagraph("Violet crates: 28"));
         expect(yield* store(claims, replacement)).toMatchObject({
           ok: false,
           status: 409,
@@ -286,6 +286,41 @@ describe("AttachmentUpload", () => {
         ok: false,
         status: 400,
       });
+
+      // An upload finishing while free disk space is sampled still counts against the sample.
+      // SCIENT-FORK:START — Scient samples again after a claim given back during the sample, so the
+      // finished upload counts through the fresh sample instead of its released claim.
+      const sampling = yield* Deferred.make<void>();
+      const resume = yield* Deferred.make<void>();
+      let samples = 0;
+      const paused = yield* storeAttachmentUpload(
+        yield* largeClaims("paused.mp4"),
+        Stream.die("A refused upload must not be read."),
+      ).pipe(
+        Effect.provideService(FreeDiskBytes, () =>
+          Effect.suspend(() =>
+            ++samples === 1
+              ? Deferred.succeed(sampling, undefined).pipe(
+                  Effect.andThen(Deferred.await(resume)),
+                  Effect.as(freeDiskBytes),
+                )
+              : // The racing upload's file now shows in the sample.
+                Effect.succeed(freeDiskBytes - sizeBytes * 2),
+          ),
+        ),
+        Effect.forkChild,
+      );
+      yield* Deferred.await(sampling);
+      expect(
+        yield* storeAttachmentUpload(
+          yield* largeClaims("racing.mp4"),
+          Stream.make(new Uint8Array(1)),
+        ),
+      ).toMatchObject({ ok: false, status: 400 });
+      yield* Deferred.succeed(resume, undefined);
+      expect(yield* Fiber.join(paused)).toMatchObject({ ok: false, status: 507 });
+      expect(samples).toBe(2);
+      // SCIENT-FORK:END
       expect(yield* fileSystem.readDirectory(config.attachmentsDir)).toEqual([]);
     }).pipe(
       Effect.provideService(FreeDiskBytes, () => Effect.succeed(freeDiskBytes)),

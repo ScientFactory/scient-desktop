@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Scratch folders stand in for what npm and uv write.
+// oxlint-disable effecttsgo/node-builtin-import -- Scratch folders stand in for what npm and uv write.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

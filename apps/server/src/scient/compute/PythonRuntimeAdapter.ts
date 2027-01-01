@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- fingerprints hash and configured paths are host paths.
+// oxlint-disable effecttsgo/node-builtin-import -- fingerprints hash and configured paths are host paths.
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as NodeCrypto from "node:crypto";
@@ -25,6 +25,12 @@ import {
 import { sanitizeComputeEnvironment, validateProjectRoot } from "./ComputeEnvironmentPolicy.ts";
 import { normalizePythonDiagnostic } from "./PythonDiagnostic.ts";
 import {
+  computeRuntimeProblem,
+  markComputeFailure,
+  type ComputeRuntimeProblem,
+} from "../../telemetry/ComputeFailures.ts";
+import {
+  WINDOWS_STORE_ALIAS,
   discoveryContext,
   enumeratePythonRuntimes,
   pathMatches,
@@ -157,7 +163,8 @@ export function meetsPythonMinimumVersion(actual: string, minimum: string): bool
 /**
  * A standard-library-only Python script that prints one JSON object describing
  * the interpreter.  Run with `<python> -I -c PROBE_SCRIPT` to avoid project
- * site-packages altering the result.
+ * site-packages altering the result. On Windows it must not call `platform.machine()` or
+ * `platform.uname()`: since Python 3.12 they query WMI, which can stall on a busy computer.
  */
 export const PROBE_SCRIPT = [
   "import importlib.metadata as metadata, json, os, sys, platform",
@@ -167,7 +174,10 @@ export const PROBE_SCRIPT = [
   '  "executableMtimeNs": str(os.stat(sys.executable).st_mtime_ns),',
   '  "implementation": platform.python_implementation(),',
   '  "version": platform.python_version(),',
-  '  "architecture": platform.machine() or None,',
+  '  "architecture": (',
+  '    os.environ.get("PROCESSOR_ARCHITEW6432") or os.environ.get("PROCESSOR_ARCHITECTURE")',
+  '    if sys.platform == "win32" else platform.machine()',
+  "  ) or None,",
   '  "prefix": sys.prefix,',
   '  "base_prefix": sys.base_prefix,',
   '  "platform": sys.platform,',
@@ -468,10 +478,13 @@ export function makePythonRuntimeAdapter(
           Effect.try({
             try: () => parseProbeOutput(stdout),
             catch: (cause) =>
-              computeRuntimeError(
-                "verify",
-                `Probe output from ${executable} was malformed.`,
-                cause,
+              markComputeFailure(
+                computeRuntimeError(
+                  "verify",
+                  `Probe output from ${executable} was malformed.`,
+                  cause,
+                ),
+                { problem: "probe-output" },
               ),
           }),
         ),
@@ -572,11 +585,16 @@ export function makePythonRuntimeAdapter(
           : [];
       });
       const seen = new Set<string>();
-      return profiles.filter((profile) => {
+      const found = profiles.filter((profile) => {
         if (seen.has(profile.executable)) return false;
         seen.add(profile.executable);
         return true;
       });
+      // The Store's shortcuts are not listed as a Python, but a start that finds nothing else says so.
+      return found.length === 0 &&
+        candidates.some((candidate) => candidate.problem === WINDOWS_STORE_ALIAS)
+        ? markComputeFailure(found, { problem: "store-alias" })
+        : found;
     },
   );
 
@@ -615,6 +633,16 @@ export function makePythonRuntimeAdapter(
     } satisfies ComputeRuntimeVerification;
   });
 
+  const knownProblem = (
+    profile: ComputeRuntimeProfile,
+    problem: string | undefined,
+  ): ComputeRuntimeProblem =>
+    profile.source === "managed"
+      ? "managed-unavailable"
+      : problem === WINDOWS_STORE_ALIAS
+        ? "store-alias"
+        : "environment-broken";
+
   const unusableVerification = (
     profile: ComputeRuntimeProfile,
     problem: string | undefined,
@@ -639,24 +667,28 @@ export function makePythonRuntimeAdapter(
     function* (launchRequest) {
       // Discovery's unavailable placeholder must not be probed: a broken environment's problem is
       // known, and a managed path that failed its ownership check must not be started.
-      if (problems.has(launchRequest.profile.executable))
-        return unusableVerification(
-          launchRequest.profile,
-          problems.get(launchRequest.profile.executable),
-        );
+      if (problems.has(launchRequest.profile.executable)) {
+        const problem = problems.get(launchRequest.profile.executable);
+        return markComputeFailure(unusableVerification(launchRequest.profile, problem), {
+          problem: knownProblem(launchRequest.profile, problem),
+        });
+      }
       const parsed = yield* Effect.result(
         readProbe(launchRequest.profile.executable).pipe(
           Effect.mapError((cause) => computeRuntimeError("verify", cause.message, cause)),
         ),
       );
       if (parsed._tag === "Failure") {
-        return {
-          profile: launchRequest.profile,
-          readiness: "unusable" as const,
-          missingRequirements: [],
-          message: `Probe failed: ${parsed.failure.message}`,
-          packages: [],
-        } satisfies ComputeRuntimeVerification;
+        return markComputeFailure(
+          {
+            profile: launchRequest.profile,
+            readiness: "unusable" as const,
+            missingRequirements: [],
+            message: `Probe failed: ${parsed.failure.message}`,
+            packages: [],
+          } satisfies ComputeRuntimeVerification,
+          { problem: computeRuntimeProblem(parsed.failure) ?? "unusable" },
+        );
       }
       const probe = parsed.success;
 

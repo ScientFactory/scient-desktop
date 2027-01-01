@@ -1,15 +1,18 @@
+import { ComputeLanguageId } from "@t3tools/contracts/scient-compute";
 import {
-  ComputeLanguageId,
   DEFAULT_SERVER_SETTINGS,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ServerSettings,
   ServerSettingsPatch,
-  UsageAccountingSourceId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { UsageAccountingSourceId } from "@t3tools/contracts/usageAccountingSourceId";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
-import { createModelSelection, resolveProviderModelPreferences } from "./model.ts";
+import {
+  createModelSelection,
+  migrateLegacyModelPreferences,
+  resolveHiddenModels,
+} from "./model.ts";
 import { applyServerSettingsPatch, isModelSelectionProviderEnabled } from "./serverSettings.ts";
 
 const decodeServerSettings = Schema.decodeUnknownSync(ServerSettings);
@@ -95,128 +98,217 @@ describe("serverSettings helpers", () => {
   });
 });
 
-describe("atomic initialization of curated model preferences", () => {
-  const provider = ProviderInstanceId.make("scient-personal");
-  const unrelated = ProviderInstanceId.make("other-personal");
-  const snapshot = { hiddenModels: ["curated-hidden"], modelOrder: ["first", "second"] };
+describe("change-only model preferences for curated drivers", () => {
+  const provider = ProviderInstanceId.make("scient_personal");
+  const settings = {
+    ...DEFAULT_SERVER_SETTINGS,
+    providerInstances: { [provider]: { driver: ProviderDriverKind.make("scient") } },
+  };
+  const model = (slug: string, hiddenByDefault: boolean) => ({
+    slug,
+    isCustom: false,
+    hiddenByDefault,
+  });
 
-  // regression: de8482724f chore(upstream): align Scient with T3 f23d0084b6
-  it.each(["pi"])(
-    "preserves actual %s curation on the first visibility or order edit",
-    (driver) => {
-      const models = [
-        { slug: "anthropic/claude-haiku-4-5", isCustom: false },
-        { slug: "native/visible", isCustom: false },
-      ];
-      const initialPreferences = resolveProviderModelPreferences(driver, models, undefined);
-      expect(initialPreferences.hiddenModels).toContain(models[0]!.slug);
-      const hidden = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
-        setModelsHidden: [{ provider, model: models[1]!.slug, hidden: true, initialPreferences }],
-      });
-      expect(hidden.providerModelPreferences?.[provider]?.hiddenModels).toEqual([
-        ...initialPreferences.hiddenModels,
-        models[1]!.slug,
-      ]);
-      const ordered = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
-        setProviderModelOrder: { provider, modelOrder: [models[1]!.slug], initialPreferences },
-      });
-      expect(ordered.providerModelPreferences?.[provider]).toEqual({
-        hiddenModels: initialPreferences.hiddenModels,
-        modelOrder: [models[1]!.slug],
-      });
-    },
-  );
-
-  it.each([null, {}, { [unrelated]: { hiddenModels: ["other"], modelOrder: [] } }])(
-    "initializes only the absent instance in a null, empty or populated map",
-    (providerModelPreferences) => {
-      const initial = { ...DEFAULT_SERVER_SETTINGS, providerModelPreferences };
-      const changed = applyServerSettingsPatch(initial, {
-        setModelsHidden: [{ provider, model: "added", hidden: true, initialPreferences: snapshot }],
-      });
-      expect(changed.providerModelPreferences?.[provider]).toEqual({
-        ...snapshot,
-        hiddenModels: ["curated-hidden", "added"],
-      });
-      expect(changed.providerModelPreferences?.[unrelated]).toEqual(
-        providerModelPreferences?.[unrelated],
-      );
-    },
-  );
-
-  it("preserves both first edits and ignores the second client's stale initialization snapshot", () => {
-    const first = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
-      setModelsHidden: [
-        { provider, model: "first-added", hidden: true, initialPreferences: snapshot },
-      ],
+  it("stores only the person's switches, so a later curated default still reaches them", () => {
+    const hidden = applyServerSettingsPatch(settings, {
+      setModelsHidden: [{ provider, model: "anthropic/claude-sonnet-5-5", hidden: true }],
     });
-    const second = applyServerSettingsPatch(first, {
+    const shown = applyServerSettingsPatch(hidden, {
+      setModelsHidden: [{ provider, model: "openai-codex/gpt-6.2-astra", hidden: false }],
+    });
+    expect(shown.providerModelPreferences?.[provider]).toEqual({
+      hiddenModels: ["anthropic/claude-sonnet-5-5"],
+      modelOrder: [],
+      shownModels: ["openai-codex/gpt-6.2-astra"],
+    });
+    // The catalog later hides two more models by default; only the one not turned on hides.
+    const catalog = [
+      model("anthropic/claude-sonnet-5-5", false),
+      model("openai-codex/gpt-6.2-astra", true),
+      model("openai-codex/gpt-6-astra", true),
+      model("anthropic/claude-opus-5-5", false),
+    ];
+    expect(
+      resolveHiddenModels("scient", catalog, shown.providerModelPreferences?.[provider]),
+    ).toEqual(["anthropic/claude-sonnet-5-5", "openai-codex/gpt-6-astra"]);
+  });
+
+  it("turns a default-hidden model back on after the person hid it again", () => {
+    const slug = "openai-codex/gpt-6.2-astra";
+    const toggled = [false, true, false].reduce(
+      (current, hidden) =>
+        applyServerSettingsPatch(current, { setModelsHidden: [{ provider, model: slug, hidden }] }),
+      settings,
+    );
+    const record = toggled.providerModelPreferences?.[provider];
+    expect(record).toEqual({ hiddenModels: [], modelOrder: [], shownModels: [slug] });
+    expect(resolveHiddenModels("scient", [model(slug, true)], record)).toEqual([]);
+  });
+
+  it("ignores the complete list an older client sends for an absent record", () => {
+    const changed = applyServerSettingsPatch(settings, {
       setModelsHidden: [
         {
           provider,
-          model: "second-added",
+          model: "anthropic/claude-sonnet-5-5",
           hidden: true,
-          initialPreferences: { hiddenModels: ["stale-hidden"], modelOrder: ["stale-order"] },
+          initialPreferences: { hiddenModels: ["openai-codex/gpt-6-sol"], modelOrder: ["x"] },
         },
       ],
     });
-    expect(second.providerModelPreferences?.[provider]).toEqual({
-      ...snapshot,
-      hiddenModels: ["curated-hidden", "first-added", "second-added"],
-    });
-    expect(first.providerModelPreferences?.[provider]).toEqual({
-      ...snapshot,
-      hiddenModels: ["curated-hidden", "first-added"],
-    });
-    expect(snapshot).toEqual({ hiddenModels: ["curated-hidden"], modelOrder: ["first", "second"] });
-  });
-
-  it("retains an authoritative empty instance record across delayed initial snapshots", () => {
-    const cleared = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
-      providerModelPreferences: { [provider]: { hiddenModels: [], modelOrder: [] } },
-    });
-    const ordered = applyServerSettingsPatch(cleared, {
-      setProviderModelOrder: { provider, modelOrder: ["next"], initialPreferences: snapshot },
-    });
-    expect(ordered.providerModelPreferences?.[provider]).toEqual({
-      hiddenModels: [],
-      modelOrder: ["next"],
-    });
-    const hidden = applyServerSettingsPatch(cleared, {
-      setModelsHidden: [
-        { provider, model: "only-user-edit", hidden: true, initialPreferences: snapshot },
-      ],
-    });
-    expect(hidden.providerModelPreferences?.[provider]).toEqual({
-      hiddenModels: ["only-user-edit"],
+    expect(changed.providerModelPreferences?.[provider]).toEqual({
+      hiddenModels: ["anthropic/claude-sonnet-5-5"],
       modelOrder: [],
+      shownModels: [],
     });
   });
 
-  it("keeps a deliberate order clear while retaining initialized visibility and later mutations", () => {
-    const ordered = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
-      setProviderModelOrder: { provider, modelOrder: [], initialPreferences: snapshot },
-    });
-    expect(ordered.providerModelPreferences?.[provider]).toEqual({
-      hiddenModels: snapshot.hiddenModels,
+  it("stores switches change-only when the same write adds the provider", () => {
+    const team = ProviderInstanceId.make("scient_team");
+    const switches = [
+      { provider: team, model: "openai-codex/gpt-6.1-terra", hidden: true },
+      { provider: team, model: "openai-codex/gpt-6.2-astra", hidden: false },
+    ];
+    const expected = {
+      hiddenModels: ["openai-codex/gpt-6.1-terra"],
       modelOrder: [],
+      shownModels: ["openai-codex/gpt-6.2-astra"],
+    };
+    // One settings patch that adds the provider.
+    const patched = applyServerSettingsPatch(settings, {
+      providerInstances: {
+        ...settings.providerInstances,
+        [team]: { driver: ProviderDriverKind.make("scient") },
+      },
+      setModelsHidden: switches,
     });
-    const shown = applyServerSettingsPatch(ordered, {
-      setModelsHidden: [
-        { provider, model: "curated-hidden", hidden: false, initialPreferences: snapshot },
+    expect(patched.providerModelPreferences?.[team]).toEqual(expected);
+    // Survives the next load's migration.
+    expect(migrateLegacyModelPreferences(patched).providerModelPreferences?.[team]).toEqual(
+      expected,
+    );
+    // A provider change applied after the patch names the drivers the write leaves.
+    const afterWrite = {
+      ...settings.providerInstances,
+      [team]: { driver: ProviderDriverKind.make("scient") },
+    };
+    expect(
+      applyServerSettingsPatch(settings, { setModelsHidden: switches }, afterWrite)
+        .providerModelPreferences?.[team],
+    ).toEqual(expected);
+    // The id once belonged to a Codex instance whose record remains: it converts, then switches.
+    const reused = {
+      ...settings,
+      providerModelPreferences: {
+        [team]: { hiddenModels: ["gpt-6-luna"], modelOrder: ["gpt-6.1-sol"] },
+      },
+    };
+    const switched = applyServerSettingsPatch(reused, { setModelsHidden: switches }, afterWrite);
+    expect(switched.providerModelPreferences?.[team]).toEqual({
+      ...expected,
+      hiddenModels: ["gpt-6-luna", ...expected.hiddenModels],
+      modelOrder: ["gpt-6.1-sol"],
+    });
+    expect(migrateLegacyModelPreferences({ ...switched, providerInstances: afterWrite })).toEqual({
+      ...switched,
+      providerInstances: afterWrite,
+    });
+    // An imported complete list converts first, then the same write's switches apply.
+    const imported = applyServerSettingsPatch(
+      settings,
+      {
+        migrateModelPreferences: {
+          providerModelPreferences: {
+            [team]: { hiddenModels: ["openai-codex/gpt-6-sol", "x/y"], modelOrder: [] },
+          },
+        },
+        setModelsHidden: switches,
+      },
+      afterWrite,
+    );
+    expect(imported.providerModelPreferences?.[team]).toEqual({
+      ...expected,
+      hiddenModels: ["x/y", ...expected.hiddenModels],
+    });
+  });
+
+  it("converts an older client's imported complete list before applying a change", () => {
+    const imported = applyServerSettingsPatch(settings, {
+      migrateModelPreferences: {
+        providerModelPreferences: {
+          [provider]: {
+            hiddenModels: ["openai-codex/gpt-6-sol", "openrouter/x-ai/grok-4.7"],
+            modelOrder: ["openai-codex/gpt-6-sol", "openai-codex/gpt-5.6-sol"],
+          },
+        },
+      },
+      setModelsHidden: [{ provider, model: "anthropic/claude-haiku-5-5", hidden: true }],
+    });
+    expect(imported.providerModelPreferences?.[provider]).toEqual({
+      hiddenModels: ["openrouter/x-ai/grok-4.7", "anthropic/claude-haiku-5-5"],
+      modelOrder: ["openai-codex/gpt-6-sol", "openai-codex/gpt-5.6-sol"],
+      shownModels: [],
+    });
+  });
+});
+
+describe("one-time migration of complete hidden lists", () => {
+  const scient = ProviderInstanceId.make("scient");
+  const antigravity = ProviderInstanceId.make("antigravity");
+  const muse = ProviderInstanceId.make("muse");
+  const codex = ProviderInstanceId.make("codex");
+
+  it("keeps what the person chose and drops what may have been a default", () => {
+    const scientOrder = ["anthropic/claude-opus-5-5", "openai-codex/gpt-6-sol"];
+    const codexRecord = { hiddenModels: ["gpt-6-luna"], modelOrder: [] };
+    const legacy: ServerSettings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      providerModelPreferences: {
+        [scient]: {
+          hiddenModels: [
+            // Hidden by the 2026-11 default list.
+            "openai-codex/gpt-5.6-sol",
+            // Hidden by the October allowlist, never the person's own choice.
+            "anthropic/claude-haiku-5-5",
+            // Shown in every era, so hiding it was the person's choice.
+            "anthropic/claude-opus-5-5",
+            // Released after the allowlist: only the person could have hidden it.
+            "openai-codex/gpt-6.3-astra",
+            // Never curated: the person's choice.
+            "openrouter/qwen/qwen4-max",
+          ],
+          modelOrder: scientOrder,
+        },
+        [antigravity]: { hiddenModels: ["gemini-3.1-pro", "custom-hide"], modelOrder: [] },
+        [muse]: { hiddenModels: ["muse-spark-1.1"], modelOrder: [] },
+        [codex]: codexRecord,
+      },
+    };
+    const migrated = migrateLegacyModelPreferences(legacy);
+    expect(migrated.providerModelPreferences?.[scient]).toEqual({
+      hiddenModels: [
+        "anthropic/claude-opus-5-5",
+        "openai-codex/gpt-6.3-astra",
+        "openrouter/qwen/qwen4-max",
       ],
+      modelOrder: scientOrder,
+      // Visible defaults such as GPT-6 Sol can't be told apart from models that appeared after
+      // the list froze, so the new defaults apply.
+      shownModels: [],
     });
-    expect(shown.providerModelPreferences?.[provider]).toEqual({
-      hiddenModels: [],
+    // Antigravity's defaults changed too; Muse's did not, so it keeps what the person saw.
+    expect(migrated.providerModelPreferences?.[antigravity]).toEqual({
+      hiddenModels: ["custom-hide"],
       modelOrder: [],
+      shownModels: [],
     });
-    const anotherClient = applyServerSettingsPatch(shown, {
-      setProviderModelOrder: { provider, modelOrder: [], initialPreferences: snapshot },
-    });
-    expect(anotherClient.providerModelPreferences?.[provider]).toEqual({
-      hiddenModels: [],
-      modelOrder: [],
-    });
+    const museRecord = migrated.providerModelPreferences?.[muse];
+    expect(museRecord?.hiddenModels).toEqual([]);
+    expect(museRecord?.shownModels).not.toContain("muse-spark-1.1");
+    expect(museRecord?.shownModels).toContain("muse-spark-1.2");
+    expect(migrated.providerModelPreferences?.[codex]).toBe(codexRecord);
+    expect(migrateLegacyModelPreferences(migrated)).toBe(migrated);
   });
 });
 

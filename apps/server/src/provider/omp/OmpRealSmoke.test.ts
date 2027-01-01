@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- reason not recorded before the move to Oxlint
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -8,7 +8,8 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { createModelSelection } from "@t3tools/shared/model";
 
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
@@ -33,6 +34,8 @@ const gatedProcess = Effect.map(
 );
 
 const binary = ompQualifyBinary ?? "";
+// Set to an older executable to qualify forward resume across an upgrade.
+const previousBinary = process.env.OMP_QUALIFY_PREVIOUS_BINARY;
 
 /** Local model access only, without inheriting account credentials or user profiles. */
 const isolatedInstance = (root: string) =>
@@ -70,9 +73,14 @@ describe.runIf(ompQualifyBinary)("real OMP qualification", () => {
           homePath,
           makeProcess: yield* gatedProcess,
         };
-        const session = yield* nativeOmpSession(options);
+        const session = yield* nativeOmpSession({
+          ...options,
+          binaryPath: previousBinary || binary,
+        });
         const terminal = yield* watchNativeOmpTextTurn(session.events);
-        yield* session.start({ text: "Reply with exactly QUALIFIED_OMP." });
+        yield* session.start({
+          text: "Reply with only this literal text, no punctuation, formatting, or emoji: QUALIFIED_OMP",
+        });
         expect((yield* terminal.pipe(Effect.timeout("120 seconds"))).trim()).toBe("QUALIFIED_OMP");
         const prior = session.latestProviderThread();
         expect(prior.nativeMetadata?.resumeCursor).toBeDefined();
@@ -85,6 +93,11 @@ describe.runIf(ompQualifyBinary)("real OMP qualification", () => {
         expect(resumed.providerThread.nativeThreadRef?.nativeId).toBe(
           prior.nativeThreadRef?.nativeId,
         );
+        if (previousBinary) {
+          const reply = yield* watchNativeOmpTextTurn(resumed.events);
+          yield* resumed.start({ text: "Repeat your previous reply exactly. No other text." });
+          expect((yield* reply.pipe(Effect.timeout("120 seconds"))).trim()).toBe("QUALIFIED_OMP");
+        }
         yield* resumed.close;
         expect(resumed.runtime.providerSession.status).toBe("stopped");
       }).pipe(

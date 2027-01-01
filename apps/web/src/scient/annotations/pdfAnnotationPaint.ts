@@ -2,7 +2,7 @@ import {
   isScientRegionAnchor,
   type ScientPdfAnnotation,
   type ScientPdfRegionAnchor,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientAnnotations";
 
 import {
   pdfPageView,
@@ -10,6 +10,8 @@ import {
   textLayerText,
   textRangeDomRanges,
 } from "../pdf/anchors/pdfTextLayer";
+import { hasReorderedText } from "../pdf/pdfReadingOrder";
+import { pdfTextHash } from "../pdf/anchors/pdfTextTarget";
 import type { ScientPdfRuntime } from "../pdf/pdfRuntime";
 import { annotationRangeOnPage } from "./annotationPlacement";
 import { pdfRegionPageBox } from "./pdfRegionGeometry";
@@ -93,11 +95,28 @@ export function paintPdfAnnotations(
       painted.delete(page);
       return;
     }
+    const source = hasReorderedText(layer) ? textLayerText(layer, true) : null;
+    const sourceHash = source && pdfTextHash(source);
     const onPage = new Map<string, Range[]>();
     for (const annotation of annotations) {
-      const range = annotationRangeOnPage(annotation, page, text);
+      let sourceOrder =
+        !!source &&
+        !isScientRegionAnchor(annotation.anchor) &&
+        annotation.anchor.selector.pages.some(
+          (entry) => entry.page === page && entry.pageTextHash === sourceHash,
+        );
+      let range = annotationRangeOnPage(annotation, page, sourceOrder && source ? source : text);
+      // A different extractor can change the page hash while leaving the old
+      // quotation intact. Never use the other order to break a tie.
+      if (!range && source && !sourceOrder && !isScientRegionAnchor(annotation.anchor)) {
+        const stored = annotation.anchor.selector.pages.find((entry) => entry.page === page);
+        if (stored && !text.includes(stored.quote)) {
+          range = annotationRangeOnPage(annotation, page, source);
+          sourceOrder = true;
+        }
+      }
       if (!range) continue;
-      const dom = textRangeDomRanges(layer, range.start, range.end);
+      const dom = textRangeDomRanges(layer, range.start, range.end, sourceOrder);
       if (dom.length > 0) onPage.set(annotation.annotationId, dom);
     }
     painted.set(page, onPage);

@@ -1,6 +1,6 @@
 import { privateFoldersAndIdentityHost } from "../workspace/fileExchange.testkit.ts";
 const hasPrivateFoldersAndIdentity = await privateFoldersAndIdentityHost();
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- reason not recorded before the move to Oxlint
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import { expect, it } from "@effect/vitest";

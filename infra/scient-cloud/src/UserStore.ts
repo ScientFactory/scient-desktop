@@ -1,4 +1,5 @@
-// @effect-diagnostics globalJsonInEffect:off - stored JSON is this object's own, written from decoded input.
+import type * as SqlError from "effect/sql/SqlError";
+// oxlint-disable effecttsgo/global-json-in-effect -- stored JSON is this object's own, written from decoded input.
 import type {
   CloudLimits,
   ComputerRecord,
@@ -13,7 +14,6 @@ import * as Effect from "effect/Effect";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
-import type { SqlError } from "effect/sql/SqlError";
 
 import { CloudError, failWith } from "./CloudError.ts";
 
@@ -237,7 +237,7 @@ export type UserApi = ReturnType<typeof makeUserApi>;
 /** Provides the object's SQL client; SQL failures are defects. */
 export type RunSql = <A, E>(
   effect: Effect.Effect<A, E, SqlClient.SqlClient>,
-) => Effect.Effect<A, Exclude<E, SqlError>>;
+) => Effect.Effect<A, Exclude<E, SqlError.SqlError>>;
 
 /**
  * `run` provides the user's SQL client and serializes calls (one at a time per user).
