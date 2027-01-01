@@ -123,3 +123,24 @@ it("undoes a burst next to a formula as one edit", async () => {
   expect(f.view.history(false)).toBe(true);
   expect(f.doc.source()).toBe(original);
 });
+
+it("keeps Home and End inside a single field beside math", async () => {
+  using f = mounted("First $x$ last.");
+  await userEvent.keyboard("{End}");
+  expect(f.input.selectionStart).toBe("First ".length);
+  await userEvent.keyboard("{Shift>}{Home}{/Shift}");
+  expect(f.input.selectionDirection).toBe("backward");
+  expect(f.input.selectionStart).toBe(0);
+  expect(f.input.selectionEnd).toBe("First ".length);
+  await userEvent.keyboard("New ");
+  expect(f.doc.source()).toContain("New $x$ last.");
+});
+
+it("uses the visible line boundary in a wrapped native paragraph", async () => {
+  using f = mounted("Multiple lines of scientific prose. ".repeat(20));
+  await userEvent.keyboard("{End}");
+  expect(f.input.selectionStart).toBeGreaterThan(10);
+  expect(f.input.selectionStart).toBeLessThan(150);
+  await userEvent.keyboard("{Home}");
+  expect(f.input.selectionStart).toBe(0);
+});

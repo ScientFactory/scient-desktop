@@ -1,3 +1,4 @@
+import { moveToLineBoundary } from "./ink/lineBoundary";
 import { literalParagraph, nativeProse, survivingParagraph } from "./ink/nativeProse";
 import { observePortals } from "./ink/portals";
 import { caretBounds, editingBounds, guideMargin } from "./ink/mathGuides";
@@ -1999,6 +2000,7 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
       }
       return;
     }
+    if (moveToLineBoundary(e)) return;
     if (
       (key === "enter" || key === "escape") &&
       !e.ctrlKey &&

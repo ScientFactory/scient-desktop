@@ -199,6 +199,9 @@ it.each([
     expect(operators()).toHaveLength(2);
     const first = operators()[0]!;
     expect(first.textContent).toBe("ℙ");
+    // The table moves as the math font loads. Resolve the click offset
+    // against the final glyph, since the two halves select different fields.
+    await document.fonts.ready;
     const box = first.getBoundingClientRect();
     await userEvent.click(first, { position: { x: box.width * side, y: box.height / 2 } });
     await userEvent.keyboard(key);

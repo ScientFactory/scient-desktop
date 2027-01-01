@@ -294,7 +294,7 @@ it("connects Visual toolbar, shortcuts, outline, search, zoom and table tools to
     expect(root.querySelector('[role="toolbar"][aria-label="Writing tools"]')).toBeTruthy();
     expect(root.querySelector(".scient-latex-page-sheet")).toBeTruthy();
 
-    // Focus the paragraph ("Hello world") and format via Visual's keyboard shortcut (Ctrl+B).
+    // Focus the paragraph ("Hello world") and format via Visual's platform shortcut.
     const input = root.querySelector<HTMLTextAreaElement>("[data-scient-ink] textarea")!;
     input.focus();
     await userEvent.keyboard("{Tab}");
@@ -307,7 +307,9 @@ it("connects Visual toolbar, shortcuts, outline, search, zoom and table tools to
       root.querySelector('.scient-latex-reader-footer [aria-label="Edit LaTeX"] svg'),
     ).toBeTruthy();
     input.setSelectionRange(0, 5);
-    await userEvent.keyboard("{Control>}b{/Control}");
+    await userEvent.keyboard(
+      isMacPlatform(navigator.platform) ? "{Meta>}b{/Meta}" : "{Control>}b{/Control}",
+    );
     expect(f.read().document.source).toContain("\\textbf{Hello} world");
 
     await expect
@@ -986,7 +988,14 @@ it("renders unsupported blocks as in-place protected cards in Ink, handles read-
       Worker.prototype.postMessage = post;
     }
     retry()!.click();
-    await expect.poll(() => input.value, { timeout: 15000 }).toBe("Fresh paragraph");
+    // The original paragraph no longer exists. Verify the new view before
+    // explicitly focusing it, so typing cannot land in a replacement field.
+    await expect
+      .poll(() => root.querySelector('[data-block="0"]')?.textContent, { timeout: 15000 })
+      .toContain("Fresh paragraph");
+    expect(document.activeElement).not.toBe(input);
+    input.focus();
+    expect(input.value).toBe("Fresh paragraph");
     expect(input.readOnly).toBe(false);
     expect(retry()).toBeUndefined();
 
