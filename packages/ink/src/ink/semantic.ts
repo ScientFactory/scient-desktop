@@ -1,11 +1,12 @@
 import type { InkBlock, InkCodeTheme, InkEmbeddedBlock } from "@scientfactory/scientex/display";
-import { createNodeRenderer } from "./nodes";
+import { createNodeRenderer, type MathRenderer, formulaElement } from "./nodes";
 import { renderBody } from "./blocks";
 import { renderSlideOutline, renderSlideTitle } from "./slides";
 
 // Let the browser shape bidirectional runs and compute table spans. A field
 // index addresses a display run even inside a fraction in a merged cell.
-export function nativeLayout(b: InkBlock) {
+export function nativeLayout(b: InkBlock, browserProse = false) {
+  if (browserProse && b.paragraph) return true;
   return (
     !!b.statement ||
     !!b.spacing ||
@@ -267,6 +268,7 @@ export function semanticRow(
   protectedContent: string,
   size = 21,
   highlightListing?: (element: HTMLElement, theme: InkCodeTheme) => void,
+  renderMath?: MathRenderer,
 ) {
   const el = document.createElement("div");
   el.dir = "auto";
@@ -386,6 +388,14 @@ export function semanticRow(
     label.style.cssText =
       "font-family:system-ui,-apple-system,sans-serif;font-size:12px;color:#475569";
     label.textContent = b.protectedBlock.label;
+    const preview = b.protectedBlock.formula && renderMath?.(b.protectedBlock.formula);
+    if (preview) {
+      const math = formulaElement(true);
+      math.append(preview);
+      label.replaceChildren(math);
+      label.style.cssText = "min-width:0;overflow:auto";
+      label.setAttribute("aria-label", b.protectedBlock.formula!);
+    }
     const actions = document.createElement("span");
     actions.style.cssText = "display:inline-flex;align-items:center;gap:6px";
     const inspectBtn = document.createElement("button");
@@ -491,15 +501,21 @@ export function semanticRow(
     }
   }
 
-  const draw = createNodeRenderer(b, protectedContent, (target, block) => {
-    if (b.slide && block.slideTitleRoles) return renderSlideTitle(target, block, b.slide);
-    if (b.slide && block.contents?.items.length) return renderSlideOutline(target, block.contents);
-    if (b.slide && block.slideScale) target.style.fontSize = block.slideScale + "em";
-    // Column order follows the slide. An English algorithm in the second
-    // column of an RTL frame must not reverse the grid itself.
-    if (b.slide && block.columns) target.removeAttribute("dir");
-    if (prepareEmbedded(target, block, protectedContent)) appendBody(target, block, false);
-  });
+  const draw = createNodeRenderer(
+    b,
+    protectedContent,
+    (target, block) => {
+      if (b.slide && block.slideTitleRoles) return renderSlideTitle(target, block, b.slide);
+      if (b.slide && block.contents?.items.length)
+        return renderSlideOutline(target, block.contents);
+      if (b.slide && block.slideScale) target.style.fontSize = block.slideScale + "em";
+      // Column order follows the slide. An English algorithm in the second
+      // column of an RTL frame must not reverse the grid itself.
+      if (b.slide && block.columns) target.removeAttribute("dir");
+      if (prepareEmbedded(target, block, protectedContent)) appendBody(target, block, false);
+    },
+    renderMath,
+  );
   function appendBody(target: HTMLElement, block: InkEmbeddedBlock, root: boolean) {
     if (block.statement?.environment === "abstract" && block.tree) {
       // A block-level heading consumes CSS text-indent. Start the abstract

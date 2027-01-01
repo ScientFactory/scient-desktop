@@ -1,7 +1,8 @@
+import { literalParagraph, nativeProse, survivingParagraph } from "./ink/nativeProse";
 import { observePortals } from "./ink/portals";
 import { caretBounds, editingBounds, guideMargin } from "./ink/mathGuides";
 import { verticalMathField } from "./ink/mathNavigation";
-import { citationAt } from "./ink/nodes";
+import { citationAt, type MathRenderer } from "./ink/nodes";
 import { createHighlights, fieldRange } from "./ink/highlights";
 import { readViewState, type InkViewState } from "./ink/viewState";
 import { bindClipboard } from "./ink/clipboard";
@@ -39,6 +40,8 @@ export interface InkPageMetrics {
 }
 
 export interface InkControls {
+  readonly browserProse?: boolean;
+  readonly renderMath?: MathRenderer;
   /** Optional shared worker port for session-only clipboard transfers across windows. */
   readonly clipboardPort?: MessagePort | undefined;
   readonly figures?: (targets: Map<number, HTMLElement>) => void;
@@ -226,6 +229,7 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
   const caretStyle =
     "position:absolute;opacity:0;pointer-events:none;width:2px;resize:none;padding:0;border:0;z-index:1;overflow:hidden";
   input.style.cssText = caretStyle;
+  const prose = nativeProse(input, caretStyle);
   input.dir = "auto";
   if (showToolbar && controls.labels && paper.transform)
     input.setAttribute("aria-keyshortcuts", "Alt+F10");
@@ -397,6 +401,8 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
         size,
         layout,
         protectedContent: controls.protectedContent,
+        browserProse: controls.browserProse,
+        renderMath: controls.renderMath,
         tops,
         viewportTop: () => viewport.top,
         onResize(deltaAbove, first, last) {
@@ -499,7 +505,7 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
     refused = false;
   function planFor(i: number) {
     const b = paper.block(i);
-    return b.tree && !nativeLayout(b) && !measurement.runInWidth(i - 1)
+    return b.tree && !nativeLayout(b, controls.browserProse) && !measurement.runInWidth(i - 1)
       ? layout.layout(b.tree, width, size, b.display, measurement.paragraphLayout(i))
       : null;
   }
@@ -635,6 +641,24 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
     marks.append(box);
   }
   let currentEmpty: Element | null = null;
+  function syncProse() {
+    const row = active && painted.get(active.block);
+    if (
+      !controls.browserProse ||
+      !active ||
+      !row ||
+      row.plan ||
+      selection ||
+      refused ||
+      document.activeElement !== input ||
+      !literalParagraph(paper.block(active.block))
+    ) {
+      prose.reset();
+      return false;
+    }
+    prose.place(row.element);
+    return true;
+  }
   function position(reveal: boolean) {
     lastStart = input.selectionStart;
     lastEnd = input.selectionEnd;
@@ -645,6 +669,11 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
     if (marks.firstChild) marks.replaceChildren();
     currentEmpty?.removeAttribute("data-guide-current");
     currentEmpty = null;
+    if (syncProse()) {
+      if (reveal && (tops[i]! < viewport.top || tops[i]! + heights[i]! > viewport.bottom))
+        input.scrollIntoView({ block: "nearest", inline: "nearest" });
+      return;
+    }
     const row = painted.get(i);
     const plan = row ? row.plan : planFor(i);
     if (!plan) {
@@ -948,6 +977,7 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
         controls.protectedContent,
         size,
         controls.highlightListing,
+        controls.renderMath,
       );
       measurement.styleRow(i, element);
       element.onclick = (e) => {
@@ -1032,6 +1062,7 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
     let paintedChanged = false;
     for (const [i, row] of painted) {
       if (i < left || tops[i]! > high) {
+        if (prose.active && active?.block === i) continue;
         row.element.remove();
         painted.delete(i);
         paintedChanged = true;
@@ -1130,6 +1161,7 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
       }
     }
     if (paintedChanged) syncPortals();
+    if (prose.active) syncProse();
     updateVisiblePage();
   }
 
@@ -1451,6 +1483,7 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
       emitState();
       return true;
     }
+    prose.reset();
     const backward = pointBefore(end, start);
     const a = backward ? end : start,
       b = backward ? start : end;
@@ -1656,6 +1689,8 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
     emitState();
   };
   input.onblur = () => {
+    typing = undefined;
+    prose.reset();
     conversion = undefined;
     controls.editing(false);
     currentEmpty?.removeAttribute("data-guide-current");
@@ -1817,6 +1852,25 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
     }
     if (key.startsWith("arrow") || key === "home" || key === "end" || key === "tab")
       enteredContent = true;
+    if (prose.active && !e.metaKey && !e.altKey && !e.ctrlKey) {
+      if (
+        e.shiftKey &&
+        key.startsWith("arrow") &&
+        input.selectionStart > 0 &&
+        input.selectionEnd < input.value.length
+      )
+        return;
+      if (
+        !e.shiftKey &&
+        input.selectionStart === input.selectionEnd &&
+        ((key === "arrowup" && input.selectionStart === 0) ||
+          (key === "arrowdown" && input.selectionEnd === input.value.length)) &&
+        move(key === "arrowup" ? -1 : 1)
+      ) {
+        e.preventDefault();
+        return;
+      }
+    }
     const column = verticalColumn;
     verticalColumn = undefined;
     if (
@@ -2083,6 +2137,7 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
     notice.replaceChildren(dismiss, recovered ? controls.refused : controls.unstored);
   }
   function showRecovery() {
+    prose.reset();
     hold();
     notice.hidden = false;
     // Keep the original focused input so IME, selection and copying continue
@@ -2107,7 +2162,10 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
       overflow: "auto",
     });
   }
-  function commit() {
+  let typing:
+    | { group: object; until: number; revision: number; block: number; caret: number }
+    | undefined;
+  function commit(event?: Event) {
     if (isReadOnly || detached || !active || composing) {
       if (isReadOnly && active && !pending.isConnected) {
         const orig = paper.block(active.block).fields[active.field]?.text ?? "";
@@ -2173,7 +2231,31 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
         )
           return;
       }
-      if (paper.replace(version, { ...active, caret: input.selectionEnd }, input.value)) return;
+      const caret = input.selectionEnd;
+      if (
+        prose.active &&
+        event instanceof InputEvent &&
+        event.inputType === "insertText" &&
+        event.data &&
+        !event.isComposing &&
+        input.value ===
+          original.slice(0, caret - event.data.length) +
+            event.data +
+            original.slice(caret - event.data.length)
+      ) {
+        const now = performance.now();
+        const block = active.block;
+        const group =
+          typing &&
+          typing.block === block &&
+          typing.revision === version &&
+          typing.caret === caret - event.data.length &&
+          now < typing.until
+            ? typing.group
+            : {};
+        typing = { group, block, revision: version + 1, caret, until: now + 750 };
+        if (paper.replace(version, { ...active, caret }, input.value, group)) return;
+      } else if (paper.replace(version, { ...active, caret }, input.value)) return;
     }
     refused = true;
     tools();
@@ -2376,6 +2458,13 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
           measurement.splice(changedAt, oldCount, changedCount);
 
           stats.splice(changedAt, oldCount, changedCount);
+          for (const index of dirty ?? []) {
+            if (index >= changedAt && index < changedAt + changedCount) continue;
+            painted.get(index)?.element.remove();
+            painted.delete(index);
+            measurement.splice(index, 1, 1);
+            stats.update(index);
+          }
         } else {
           for (const row of painted.values()) row.element.remove();
           painted.clear();
@@ -2426,14 +2515,26 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
             render();
           }
         } else if (row) {
-          // Single-pass in-place DOM replacement: build once, swap, read offsetHeight once.
-          const nextEl = createBlockElement(i, null);
-          retainPortals(i, row.element, nextEl);
-          nextEl.dataset.page = String(pages[i]);
-          nextEl.style.top = tops[i] + "px";
-          row.element.replaceWith(nextEl);
-          row.element = nextEl;
-          row.plan = null;
+          // The native editor already owns the new text. Keep its mirror
+          // and selection geometry alive when the block is still literal.
+          const literal =
+            prose.active &&
+            !dirty &&
+            i === active?.block &&
+            literalParagraph(paper.block(i)) &&
+            row.element.getAttribute("aria-hidden") === "true" &&
+            row.element.querySelector('[data-ink-field="0"]');
+          const nextEl = literal ? row.element : createBlockElement(i, null);
+          if (literal) {
+            literal.textContent = paper.block(i).fields[0]!.text || "\u200b";
+          } else {
+            retainPortals(i, row.element, nextEl);
+            nextEl.dataset.page = String(pages[i]);
+            nextEl.style.top = tops[i] + "px";
+            row.element.replaceWith(nextEl);
+            row.element = nextEl;
+            row.plan = null;
+          }
           const height = nextEl.offsetHeight;
           measured[i] = 1;
           const resized =
@@ -2463,6 +2564,7 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
       if (search.query) recomputeSearch(true, structureChanged ? undefined : i);
       if (!structureChanged && i !== point.block) repaint(i);
       if (!active) {
+        prose.reset();
         version = paper.revision;
         input.value = "";
         marks.replaceChildren();
@@ -2696,6 +2798,17 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
       resetReturn();
       sheets.replaceChildren();
       paintedSheets.clear();
+      if (controls.browserProse && active) {
+        active =
+          selection || input.selectionStart !== input.selectionEnd
+            ? undefined
+            : survivingParagraph(paper, nextPaper, { ...active, caret: input.selectionEnd });
+        prose.reset();
+        if (!active) {
+          input.blur();
+          input.value = "";
+        }
+      }
       paper = nextPaper;
       version = paper.revision;
       selection = undefined;

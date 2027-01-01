@@ -42,6 +42,8 @@ function renderCitation(citation: InkCitation) {
   return group;
 }
 
+/** Optional renderer. Only exact text matches may become editable fields. */
+export type MathRenderer = (expression: string) => MathMLElement | null;
 export type DrawNode = (node: InkNode, inMath?: boolean) => Element;
 const math = (tag: string) => document.createElementNS("http://www.w3.org/1998/Math/MathML", tag);
 
@@ -466,6 +468,7 @@ export function createNodeRenderer(
   b: InkBlock,
   protectedContent: string,
   renderEmbedded: (target: HTMLElement, block: InkEmbeddedBlock) => void,
+  renderMath?: MathRenderer,
 ): DrawNode {
   const indices = new Map(b.fields.map((f, i) => [f.from, i]));
   function draw(n: InkNode, inMath = false, prior?: InkNode): Element {
@@ -497,6 +500,14 @@ export function createNodeRenderer(
       }
       gap.textContent = n.text;
       return gap;
+    }
+    if (n.kind === "symbol" && n.uprightOperator) {
+      const rendered = renderMath?.("\\mathrm{" + n.text + "}");
+      if (rendered && rendered.textContent === n.text) return rendered;
+      const upright = math("mi");
+      upright.setAttribute("mathvariant", "normal");
+      upright.textContent = n.text;
+      return upright;
     }
     if (n.kind === "symbol" && n.chip) {
       const chip = document.createElement("button");
@@ -597,10 +608,17 @@ export function createNodeRenderer(
         n.text.length > 1 &&
         /[a-zA-Zα-ω\s=+\-<>(),;:/|]/u.test(n.text)
       ) {
+        const index = indices.get(n.from);
+        if (index !== undefined && n.text.length <= 128 && /^[a-zA-Z0-9+=.(),]+$/u.test(n.text)) {
+          const rendered = renderMath?.(n.text);
+          if (rendered && rendered.textContent === n.text) {
+            rendered.setAttribute("data-ink-field", String(index));
+            return rendered;
+          }
+        }
         // One source field, several typographic atoms. Let MathML space
         // operators and punctuation, without adding characters to the field.
         const group = math("mrow");
-        const index = indices.get(n.from);
         if (index !== undefined) group.setAttribute("data-ink-field", String(index));
         let previous = "";
         for (const [token] of n.text.matchAll(/\d+(?:\.\d+)?|\s+|:=|=:|./gu)) {

@@ -1,3 +1,4 @@
+import type { MathRenderer } from "./nodes";
 import type { InkDocument } from "@scientfactory/scientex/display";
 import type { createLayout } from "./layout";
 import { nativeLayout, semanticRow } from "./semantic";
@@ -10,6 +11,8 @@ export const continuationEntries =
 interface MeasurementOptions {
   paper: InkDocument;
   embedded?: boolean;
+  browserProse?: boolean | undefined;
+  renderMath?: MathRenderer | undefined;
   layer: HTMLElement;
   width: number;
   size: number;
@@ -24,6 +27,8 @@ export function measureDocument(
   {
     paper,
     embedded,
+    browserProse,
+    renderMath,
     layer,
     width,
     size,
@@ -191,8 +196,11 @@ export function measureDocument(
     for (let slot = 0; slot < count; slot++) {
       const block = paper.block(start + slot);
       noteHeights[start + slot] = 0;
-      if (nativeLayout(block) || runInWidth(start + slot - 1)) {
-        const el = styleRow(start + slot, semanticRow(block, width, protectedContent, size));
+      if (nativeLayout(block, browserProse) || runInWidth(start + slot - 1)) {
+        const el = styleRow(
+          start + slot,
+          semanticRow(block, width, protectedContent, size, undefined, renderMath),
+        );
         el.style.position = "absolute";
         el.style.visibility = "hidden";
         pending.push({ slot, el });
@@ -231,7 +239,7 @@ export function measureDocument(
   function estimateBlockHeight(i: number, prevHeight?: number, prevWidth?: number): number {
     const block = paper.block(i);
     if (block.pageBreak) return 0;
-    if (!nativeLayout(block) && !runInWidth(i - 1)) {
+    if (!nativeLayout(block, browserProse) && !runInWidth(i - 1)) {
       return block.tree
         ? layout.measureHeight(block.tree, width, size, block.display, paragraphLayout(i))
         : 36;
@@ -272,8 +280,11 @@ export function measureDocument(
       if (pending.length >= batchSize || (pending.length && performance.now() - started >= 3))
         break;
       const block = paper.block(i);
-      if (nativeLayout(block) || runInWidth(i - 1)) {
-        const el = styleRow(i, semanticRow(block, width, protectedContent, size));
+      if (nativeLayout(block, browserProse) || runInWidth(i - 1)) {
+        const el = styleRow(
+          i,
+          semanticRow(block, width, protectedContent, size, undefined, renderMath),
+        );
         el.style.position = "absolute";
         el.style.visibility = "hidden";
         pending.push({ index: i, el });
@@ -324,7 +335,7 @@ export function measureDocument(
     const len = paper.length;
     let nativeCount = 0;
     for (let i = 0; i < len; i++) {
-      if (nativeLayout(paper.block(i)) || runInWidth(i - 1)) {
+      if (nativeLayout(paper.block(i), browserProse) || runInWidth(i - 1)) {
         nativeCount++;
         if (nativeCount > SYNC_NATIVE_BUDGET) break;
       }
@@ -340,7 +351,7 @@ export function measureDocument(
     const sameCount = prevHeights?.length === len;
     for (let i = 0; i < len; i++) {
       const block = paper.block(i);
-      if (nativeLayout(block) || runInWidth(i - 1)) {
+      if (nativeLayout(block, browserProse) || runInWidth(i - 1)) {
         heights[i] = estimateBlockHeight(i, sameCount ? prevHeights[i] : undefined, prevWidth);
         measured[i] = 0;
       } else {
