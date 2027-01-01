@@ -90,7 +90,9 @@ it("edits and scrolls a long Visual paper without changing adjacent source", asy
     expect(distance).toBeGreaterThan(0);
     let step = 0;
     const scrolling = await bench("Visual scroll through layout", { async: false }, () => {
-      view.setScrollTop((++step / options.iterations) * distance);
+      // Visible rows replace estimates during this pass. Track the current
+      // scroll range so the final sample still asks for the bottom.
+      view.setScrollTop((++step / options.iterations) * (host.scrollHeight - host.clientHeight));
       return host.scrollHeight;
     }).run(options);
     expect(scrolling.latency.samples).toHaveLength(options.iterations);
