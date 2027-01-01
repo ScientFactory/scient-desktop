@@ -121,7 +121,31 @@ it("keeps older edits in both saved histories when a typing burst is undone", ()
   expect(f.chapter.getSnapshot().draftSource).toBe("Old!Alpha.");
 });
 
-it("accepts nested styles only when they enclose the whole macro argument", () => {
+it("does not draw a superseded preamble meaning through an indirect macro", () => {
+  const source = String.raw`\documentclass{article}
+\newcommand{\av}{a}
+\newcommand{\w}{\av c}
+\begin{document}
+\renewcommand{\av}{b}
+
+Value $\w$.
+\end{document}`;
+  const session = createScientexSession(source);
+  const p = session.paper;
+  const protectedCall = { chip: true, text: "$\\w$" };
+  expect(p.block(1).tree).toMatchObject({
+    items: [{ text: "Value " }, protectedCall, { text: "." }],
+  });
+  expect(p.replace(p.revision, { block: 1, field: 0, caret: 6 }, "Value! ")).toBe(true);
+  expect(session.source()).toBe(source.replace("Value", "Value!"));
+  expect(p.block(1).tree).toMatchObject({
+    items: [{ text: "Value! " }, protectedCall, { text: "." }],
+  });
+  expect(p.history(false)).toBe(true);
+  expect(session.source()).toBe(source);
+});
+
+it("preserves generated content around nested styled arguments", () => {
   function project(definition: string) {
     const source = String.raw`\documentclass{article}
 \newcommand{\sample}[1]{${definition}}
@@ -132,8 +156,24 @@ Measure $\sample{x}$.
   }
   const styled = project(String.raw`\textsf{\textcolor{blue}{#1}}`);
   expect(styled.fields.some((field) => field.text === "x")).toBe(true);
-  for (const def of [String.raw`\textsf{\mathrm{d}#1}`, String.raw`\textbf{#1}_i`])
-    expect(project(def).protectedBlock).toBeDefined();
+  const unsupported = project(String.raw`\textsf{\mathrm{d}#1}`);
+  expect(unsupported.tree).toMatchObject({
+    items: [{ text: "Measure " }, { chip: true, text: "$\\sample{x}$" }, { text: "." }],
+  });
+  expect(unsupported.fields.map((field) => field.text)).toEqual(["Measure ", "."]);
+  const scripted = project(String.raw`\textbf{#1}_i`);
+  expect(scripted.tree).toMatchObject({
+    items: [
+      { text: "Measure " },
+      {
+        kind: "script",
+        base: { mathGroup: "bold", items: [{ kind: "run", text: "x" }] },
+        sub: { kind: "symbol", text: "i" },
+      },
+      { text: "." },
+    ],
+  });
+  expect(scripted.fields.map((field) => field.text)).toEqual(["Measure ", "x", "."]);
 });
 
 it("edits and restores a guided reviewer quotation without touching the environment", () => {

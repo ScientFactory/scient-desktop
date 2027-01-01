@@ -92,6 +92,12 @@ function optionalArgumentEnd(source: string, from: number): number | null {
   return null;
 }
 
+/** Definitions as written, where `def` is adapted for MathLive and hides how far a font reaches. */
+export const writtenMathDefinitions = new WeakMap<DocumentMathMacro, string>();
+
+/** Names beside a macro table that the document gives a meaning the table does not hold. */
+export const unreadMathNames = new WeakMap<object, ReadonlySet<string>>();
+
 /** Literal preamble definitions only; this adapter does not execute TeX or package code. */
 export function latexDocumentMathSetup(source: string) {
   const packages = latexPackageInventory(source);
@@ -126,7 +132,21 @@ export function latexDocumentMathSetup(source: string) {
       predefined.add(name);
     }
   }
+  // The lowercase commands of braket.sty. physics.sty gives the same names other meanings.
+  if (packages.loaded.has("braket") && !packages.loaded.has("physics")) {
+    for (const [name, def] of [
+      ["bra", "\\langle #1|"],
+      ["ket", "|#1\\rangle"],
+      ["braket", "\\langle #1\\rangle"],
+    ] as const) {
+      candidates.set(name, { def, args: 1, expand: false, captureSelection: true });
+      predefined.add(name);
+    }
+  }
   const relaxed = new Set<string>();
+  // `\let\x\phi` copies the symbol's meaning. Written as a call, the copy is only
+  // right while nothing redefines the symbol.
+  const copied = new Map<string, string>();
   let depth = 0;
   let conditional = 0;
   const tokens = /\\([A-Za-z]+|[^\r\n])|[{}]/gu;
@@ -184,6 +204,7 @@ export function latexDocumentMathSetup(source: string) {
     if (!named) continue;
     const { name } = named;
     const wasRelaxed = relaxed.delete(name);
+    copied.delete(name);
     if (command === "let") {
       // A literal \let copies the current meaning, even if the target is
       // redefined later. Never resolve a forward reference or run a primitive.
@@ -191,7 +212,12 @@ export function latexDocumentMathSetup(source: string) {
       const rhs = preamble[start] === "=" ? skipSpace(preamble, start + 1) : start;
       const token = /^\\([A-Za-z]+)(?![A-Za-z@])/u.exec(preamble.slice(rhs));
       const target = !starred && preamble[at] === "\\" && !conditional ? token?.[1] : undefined;
-      const known = target && candidates.get(target);
+      const symbol = target && !declared.has(target) && predefined.has(target);
+      const known = symbol
+        ? { def: "\\" + target, args: 0, expand: false as const, captureSelection: true as const }
+        : target && candidates.get(target);
+      const origin = symbol ? target : target && copied.get(target);
+      if (origin) copied.set(name, origin);
       declared.add(name);
       candidates.delete(name);
       if (known) {
@@ -304,17 +330,24 @@ export function latexDocumentMathSetup(source: string) {
       ![...parameters.matchAll(/#([1-9])/gu)].some((match) => Number(match[1]) > args);
     candidates.delete(name);
     unsupported.delete(name);
-    if (supported)
-      candidates.set(name, {
+    if (supported) {
+      const macro: DocumentMathMacro = {
         ...(symbol && { nativeSymbol: true }),
         ...(optional && { optional: optional.optional }),
         def: mathLiveFontDeclarations(definition),
         args,
         expand: false,
         captureSelection: true,
-      });
-    else unsupported.add(name);
+      };
+      if (macro.def !== definition) writtenMathDefinitions.set(macro, definition);
+      candidates.set(name, macro);
+    } else unsupported.add(name);
   }
+  for (const [name, target] of copied)
+    if (declared.has(target) && candidates.get(name)?.def === "\\" + target) {
+      candidates.delete(name);
+      unsupported.add(name);
+    }
   // Bound expansion and reject both recursive definitions and aliases to them.
   const costs = new Map<string, number>();
   const cost = (name: string, path: Set<string>): number => {
@@ -339,6 +372,10 @@ export function latexDocumentMathSetup(source: string) {
   }
   if (packages.loaded.has("siunitx") && !/\\(?:sisetup|DeclareSIUnit)\b/u.test(preamble))
     installQuantityMacros(macros, declared);
+  const unread = new Set(unsupported);
+  if (packages.loaded.has("physics"))
+    for (const name of ["div", "Re", "Im"]) if (!declared.has(name)) unread.add(name);
+  unreadMathNames.set(macros, unread);
   return { macros, unsupported: [...unsupported], declarations: [...declared], packages };
 }
 

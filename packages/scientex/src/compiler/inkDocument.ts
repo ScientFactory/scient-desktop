@@ -1,3 +1,4 @@
+import { withBodyMathNames } from "./inkMathExpansion";
 import { isBalancedLatexSlice } from "./syntax";
 import { escapeText } from "./tokens";
 import { sourceContext } from "./inkSourceContext";
@@ -186,7 +187,7 @@ export function createInkSession(
     preamble,
     fontScales,
     profile.fontSizePt,
-    doc.setup,
+    doc.setup && withBodyMathNames(doc.setup, initial.source, initial.setupSource),
     bibliography,
     profile.ruledTitle,
   );
@@ -492,7 +493,7 @@ export function createInkSession(
       preamble,
       fontScales,
       profile.fontSizePt,
-      doc.setup,
+      doc.setup && withBodyMathNames(doc.setup, next.source, next.setupSource),
       bibliography,
       profile.ruledTitle,
     );
@@ -664,7 +665,7 @@ export function createInkSession(
       preamble,
       fontScales,
       profile.fontSizePt,
-      doc.setup,
+      previous.setup,
       bibliography,
       profile.ruledTitle,
     );

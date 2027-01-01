@@ -1,12 +1,32 @@
-import type { DocumentMathMacro } from "../latexDocumentMacros";
+import {
+  unreadMathNames,
+  writtenMathDefinitions,
+  type DocumentMathMacro,
+} from "../latexDocumentMacros";
 import type { InkNode } from "../display";
 import mathSymbolCatalog from "../mathSymbolCatalog.json";
+import { unsupportedQuantity } from "../mathQuantities";
+import {
+  bareArguments,
+  expandMathMacro,
+  expansionRange,
+  limitPlacement,
+  operatorNames,
+  projectMathExpansion,
+  scoped,
+  scriptPlacement,
+  selectionScopes,
+  structuredCells,
+  type MacroArgument,
+} from "./inkMathExpansion";
+export { bareArguments, scoped, selectionScopes, structuredCells };
 // All positions are half-open UTF-16 offsets in the original paragraph.
 function run(source: string, from: number, to: number, math: boolean): InkNode {
   return { kind: "run", text: source.slice(from, to), from, to, math };
 }
 
 const maxDepth = 32;
+const maxExpansion = 65536;
 const special = /[\\{}^_$%&#~\r\n\t]/u;
 const environments = [
   "matrix",
@@ -26,6 +46,12 @@ const environments = [
   "multline",
   "multline*",
   "split",
+  "gathered",
+  "alignedat",
+  "alignat",
+  "alignat*",
+  "flalign",
+  "flalign*",
 ];
 
 // Populate all single-command symbols and functions from mathSymbolCatalog.json,
@@ -69,6 +95,16 @@ const ACCENT_MARKS: Readonly<Record<string, string>> = {
   underrightarrow: "\u2192",
   underleftarrow: "\u2190",
   underleftrightarrow: "\u2194",
+  Hat: "^",
+  Tilde: "~",
+  Bar: "\u00af",
+  Vec: "\u2192",
+  Dot: "\u02d9",
+  Ddot: "\u00a8",
+  Check: "\u02c7",
+  Breve: "\u02d8",
+  Acute: "\u00b4",
+  Grave: "`",
 };
 
 // Only control words with a single glyph or standard operator name.
@@ -76,6 +112,17 @@ const ACCENT_MARKS: Readonly<Record<string, string>> = {
 const symbols: Readonly<Record<string, string>> = {
   ...catalogSymbols,
   coth: "coth",
+  dag: "\u2020",
+  ddag: "\u2021",
+  backslash: "\\",
+  lbrack: "[",
+  rbrack: "]",
+  Box: "\u25a1",
+  dotsc: "\u2026",
+  dotso: "\u2026",
+  dotsb: "\u22ef",
+  dotsm: "\u22ef",
+  dotsi: "\u22ef",
   thinspace: "\u2009",
   medspace: "\u2005",
   thickspace: "\u2004",
@@ -433,9 +480,82 @@ const mathStyles = {
   scriptstyle: "script",
   scriptscriptstyle: "scriptscript",
 } as const;
+type MathFont = "rm" | "sf" | "tt" | "it" | "sl" | "bf" | "cal";
+/** A font declaration, which applies to the rest of its group. */
+const fontDeclaration = /^(?:rm|sf|tt|it|sl|bf|cal)$/u;
+function fontRow(face: MathFont, items: InkNode[]): Extract<InkNode, { kind: "row" }> {
+  if (face === "cal") return { kind: "row", presentation: "calligraphic", items };
+  if (face === "bf") return { kind: "row", presentation: "vector", mathGroup: "bold", items };
+  return {
+    kind: "row",
+    mathGroup:
+      face === "sf"
+        ? "sans"
+        : face === "tt"
+          ? "mono"
+          : face === "it" || face === "sl"
+            ? "italic"
+            : "roman",
+    items,
+  };
+}
+// Size changes and vertical spacing outside the formula's own structure.
+const layoutOnly = new Set(
+  (
+    "notag nonumber middle hline toprule midrule bottomrule xspace relax null strut mathstrut " +
+    "allowbreak nobreak smallskip medskip bigskip tiny scriptsize footnotesize small normalsize " +
+    "large Large LARGE huge Huge"
+  ).split(" "),
+);
+const textStyles: Readonly<Record<string, MathFont | undefined>> = {
+  textbf: "bf",
+  textit: "it",
+  textsl: "sl",
+  emph: "it",
+  textsf: "sf",
+  texttt: "tt",
+};
+const textFonts: Readonly<Record<string, MathFont | "boldmath" | undefined>> = {
+  rm: "rm",
+  normalfont: "rm",
+  rmfamily: "rm",
+  sf: "sf",
+  sffamily: "sf",
+  tt: "tt",
+  ttfamily: "tt",
+  it: "it",
+  itshape: "it",
+  em: "it",
+  sl: "sl",
+  slshape: "sl",
+  bf: "bf",
+  bfseries: "bf",
+  boldmath: "boldmath",
+};
+const textSizes =
+  /^(?:tiny|scriptsize|footnotesize|small|normalsize|large|Large|LARGE|huge|Huge)$/u;
+const displayAlignments =
+  /^(?:dcases|(?:align|alignat|flalign|gather|eqnarray|multline|split)(?:ed|at|edat)?\*?)$/u;
+const infixCommand = /^(?:over|atop|choose|brace|brack)$/u;
+/**
+ * Expansions that reach past their call: a top-level `\over` takes the caller's formula on
+ * both sides, and a font declaration sets what follows. Each can only end its group.
+ */
+const openExpansions = new WeakMap<InkNode, "infix" | "font">();
+/** Expansions of several atoms, of which a script takes only the first. */
+const severalAtoms = new WeakSet<InkNode>();
+
 const delimiterSizes = { big: 1.2, Big: 1.8, bigg: 2.4, Bigg: 3 } as const;
+const mathAlphabets: Readonly<Record<string, "roman" | "sans" | "mono" | undefined>> = {
+  mathrm: "roman",
+  operatorname: "roman",
+  mathsf: "sans",
+  mathtt: "mono",
+};
+const rowBreak = /^\\(?:\\|cr(?![a-zA-Z]))/u;
+const rowGap = /^\[\s*(-?(?:\d{1,3}(?:\.\d*)?|\.\d+))\s*(?:pt|mm|cm|in|ex|em|mu)\s*\]/u;
 const delimiterToken =
-  /^(?:[()[\]|./<>]|\\[{}|]|\\(?:[lr]?(?:vert|Vert)|lbrace|rbrace|lceil|rceil|lfloor|rfloor|langle|rangle|backslash|[dD]ownarrow|[uU]p(?:down)?arrow)\b)/u;
+  /^(?:[()[\]|./<>]|\\[{}|]|\\(?:[lr]?(?:vert|Vert)|lbrace|rbrace|lceil|rceil|lfloor|rfloor|langle|rangle|backslash|[lr]brack|[dD]ownarrow|[uU]p(?:down)?arrow)(?![a-zA-Z]))/u;
 
 const BLACKBOARD: Readonly<Record<string, string>> = {
   C: "ℂ",
@@ -445,35 +565,6 @@ const BLACKBOARD: Readonly<Record<string, string>> = {
   Q: "ℚ",
   R: "ℝ",
   Z: "ℤ",
-};
-
-const CALLIGRAPHIC: Readonly<Record<string, string>> = {
-  A: "𝒜",
-  B: "ℬ",
-  C: "𝒞",
-  D: "𝒟",
-  E: "ℰ",
-  F: "ℱ",
-  G: "𝒢",
-  H: "ℋ",
-  I: "ℐ",
-  J: "𝒥",
-  K: "𝒦",
-  L: "ℒ",
-  M: "ℳ",
-  N: "𝒩",
-  O: "𝒪",
-  P: "𝒫",
-  Q: "𝒬",
-  R: "ℛ",
-  S: "𝒮",
-  T: "𝒯",
-  U: "𝒰",
-  V: "𝒱",
-  W: "𝒲",
-  X: "𝒳",
-  Y: "𝒴",
-  Z: "𝒵",
 };
 
 type MathReveal = {
@@ -533,24 +624,55 @@ export interface ParseMathOptions {
   onOverlayBoundary?: (from: number, to: number) => void;
   readonly allowProtectedChips?: boolean;
   onProtectedChip?: (kind?: "reference") => void;
+  /** Set while reading the expansion of a project macro. The budget is shared by one formula. */
+  readonly expansion?: { readonly depth: number; readonly budget: { characters: number } };
+  /** Whether the formula is set as a display, where limits stack. */
+  readonly display?: boolean;
 }
 
-// A token consumed without braces must remain one argument after a visual edit.
-// Keep source ownership private to the compiler, outside the display tree.
-// Keep source boundaries private to the compiler. A single run can be
-// both a nested construct and the entire contents of an inline formula.
-type SelectionScope = { from: number; to: number; matrix?: "cell" | "grid"; operatorEnd?: number };
-export const selectionScopes = new WeakMap<InkNode, SelectionScope[]>();
-export function scoped(node: InkNode, from: number, to: number, matrix?: SelectionScope["matrix"]) {
-  const scopes = selectionScopes.get(node) ?? [];
-  scopes.push({ from, to, ...(matrix ? { matrix } : {}) });
-  selectionScopes.set(node, scopes);
-  return node;
+/** Roughly how wide a formula prints, for `\phantom`, whose contents must not show. */
+function inkWidth(node: InkNode): number {
+  if (node.kind === "symbol" && node.space?.unit === "em") return node.space.width;
+  if (node.kind === "symbol" || node.kind === "run")
+    return Array.from(node.text.replace(/\s/gu, "")).reduce(
+      (width, token) => width + (/[=+\-\u2192\u2264\u2265]/u.test(token) ? 0.78 : 0.5),
+      0,
+    );
+  if (node.kind === "row") return node.items.reduce((width, item) => width + inkWidth(item), 0);
+  if (node.kind === "frac") return Math.max(inkWidth(node.top), inkWidth(node.bottom)) * 0.7;
+  if (node.kind === "root") return inkWidth(node.body) + 0.8;
+  if (node.kind === "script")
+    return (
+      inkWidth(node.base) +
+      Math.max(node.sup ? inkWidth(node.sup) : 0, node.sub ? inkWidth(node.sub) : 0) * 0.7
+    );
+  return 1;
 }
 
-export const bareArguments = new WeakSet<InkNode>();
-// Keep layout stable when a cell's last empty gap becomes a literal.
-export const structuredCells = new WeakSet<InkNode>();
+/** Whether an expansion is more than one math atom. Spacing does not count. */
+function printsSeveralAtoms(node: InkNode): boolean {
+  if (node.kind === "run") return !node.upright && Array.from(node.text.trim()).length > 1;
+  if (node.kind === "script") return true;
+  if (node.kind !== "row" || node.presentation || node.mathGroup || node.stretchFences)
+    return false;
+  const items = node.items.filter(
+    (item) => !((item.kind === "run" || item.kind === "symbol") && !item.text.trim()),
+  );
+  return items.length > 1 || items.some(printsSeveralAtoms);
+}
+
+/** `\def\bs{\boldsymbol}` leaves the command to read its argument after the call. */
+function aliasedCommand(name: string, macros: Readonly<Record<string, DocumentMathMacro>>) {
+  let target = name;
+  for (let step = 0; step < maxDepth && Object.hasOwn(macros, target); step++) {
+    const macro = macros[target]!;
+    const definition = writtenMathDefinitions.get(macro) ?? macro.def;
+    const alias = macro.args === 0 && /^\s*\\([a-zA-Z]+)\s*$/u.exec(definition)?.[1];
+    if (!alias || mathSymbol(alias) !== undefined || Object.hasOwn(glue, alias)) break;
+    target = alias;
+  }
+  return target;
+}
 
 export function symbolChoices(prefix: string) {
   if (!prefix) return [];
@@ -582,6 +704,14 @@ export function parseMath(
   options?: ParseMathOptions,
 ): InkNode | undefined {
   let pos = start;
+  let budgets: { characters: number } | undefined;
+  const unread = macros && unreadMathNames.get(macros);
+  /** Whether the document gives this command a meaning of its own, read or not. */
+  const redefined = (name: string) =>
+    !!macros && (Object.hasOwn(macros, name) || !!unread?.has(name));
+  // What a row tells the atom it reads next. An argument never sees it.
+  let inDisplay = false;
+  let openEnd: "infix" | "font" | undefined;
 
   function skipSpace() {
     while (pos < end) {
@@ -617,8 +747,10 @@ export function parseMath(
   function grid(depth: number): InkNode | undefined {
     if (depth >= maxDepth) return;
     const env =
-      macros && source.startsWith("\\begin{cases}", pos)
-        ? "cases"
+      macros && /^\\begin\{d?cases\}/u.test(source.slice(pos, pos + 14))
+        ? source.startsWith("\\begin{d", pos)
+          ? "dcases"
+          : "cases"
         : macros && source.startsWith("\\begin{array}", pos)
           ? "array"
           : environments.find((name) => source.startsWith("\\begin{" + name + "}", pos));
@@ -632,7 +764,11 @@ export function parseMath(
     const gaps: number[] = [];
     let cells: InkNode[] = [];
     skipSpace();
-    if (env === "aligned" && source[pos] === "[") {
+    if (env.includes("alignat") || env === "alignedat") {
+      if (!skipBalanced("{", "}")) return;
+      skipSpace();
+    }
+    if ((env === "aligned" || env === "gathered") && source[pos] === "[") {
       // The explicit centered baseline is the default. Other alignments
       // still need a distinct baseline in the display model.
       if (!source.startsWith("[c]", pos)) return;
@@ -700,15 +836,17 @@ export function parseMath(
         continue;
       }
       rows.push(cells);
-      if (source.startsWith("\\\\", pos)) {
-        pos += 2;
+      const rowEnd = rowBreak.exec(source.slice(pos, pos + 4))?.[0];
+      if (rowEnd) {
+        pos += rowEnd.length;
+        if (macros && source[pos] === "*") pos++;
+        const adjacent = source[pos] === "[";
         skipSpace();
         finishStep();
-        if (source[pos] === "[") {
+        // After a space, a bracket that is not a length starts the next row.
+        if (source[pos] === "[" && (adjacent || rowGap.test(source.slice(pos, end)))) {
           if (!macros) return;
-          const gap = /^\[(-?\d{1,3}(?:\.\d+)?)(?:pt|mm|cm|ex|em|mu)\]/u.exec(
-            source.slice(pos, end),
-          );
+          const gap = rowGap.exec(source.slice(pos, end));
           if (!gap) return;
           const val = Number(gap[1]);
           if (val > 0) gaps[rows.length - 1] = val;
@@ -727,7 +865,7 @@ export function parseMath(
       return {
         kind: "grid",
         env:
-          env === "cases"
+          env === "cases" || env === "dcases"
             ? "cases"
             : env === "array"
               ? "array"
@@ -743,6 +881,7 @@ export function parseMath(
                         ? "doubleBar"
                         : env.startsWith("align") ||
                             env.startsWith("eqnarray") ||
+                            env.startsWith("flalign") ||
                             env.startsWith("gather") ||
                             env.startsWith("multline")
                           ? "aligned"
@@ -756,34 +895,27 @@ export function parseMath(
   function group(depth: number): InkNode | undefined {
     if (depth >= maxDepth || source[pos] !== "{") return;
     pos++;
-    // A declaration changes the alphabet for the rest of this group.
-    // Keep the group's contents in their original source coordinates.
-    const declaration =
-      macros && /^\s*\\(rm|sf|tt|it|bf|cal)(?![a-zA-Z])/u.exec(source.slice(pos, end));
-    if (declaration) {
-      pos += declaration[0].length;
-      skipSpace();
-    }
     const body = row(depth + 1);
     if (!body || source[pos] !== "}") return;
     pos++;
-    if (!declaration) return body;
-    const face = declaration[1];
-    if (face === "cal") return { kind: "row", presentation: "calligraphic", items: [body] };
-    if (face === "bf")
-      return { kind: "row", presentation: "vector", mathGroup: "bold", items: [body] };
-    return {
-      kind: "row",
-      mathGroup:
-        face === "sf" ? "sans" : face === "tt" ? "mono" : face === "it" ? "italic" : "roman",
-      items: [body],
-    };
+    return body;
   }
 
   function textArg(depth: number): InkNode | undefined {
     if (depth >= maxDepth || source[pos] !== "{") return;
     pos++;
     const items: InkNode[] = [];
+    let font: { first: number; face: MathFont | "boldmath" } | undefined;
+    const closeFont = () => {
+      if (!font) return;
+      const body = items.splice(font.first);
+      if (body.length)
+        items.push(
+          font.face === "boldmath"
+            ? { kind: "row", presentation: "vector", items: body }
+            : fontRow(font.face, body),
+        );
+    };
     while (pos < end && source[pos] !== "}") {
       if (source[pos] === "\r" || source[pos] === "\n" || source[pos] === "\t") {
         const from = pos;
@@ -802,6 +934,12 @@ export function parseMath(
         items.push(scoped({ kind: "row", mathGroup: "italic", items: [math] }, from, ++pos));
         continue;
       }
+      if (macros && source[pos] === "{") {
+        const inner = textArg(depth + 1);
+        if (!inner) return;
+        items.push(inner);
+        continue;
+      }
       if (source[pos] === "~") {
         const from = pos++;
         items.push({ kind: "symbol", text: "\u00a0", from, to: pos });
@@ -812,6 +950,7 @@ export function parseMath(
         let cmdEnd = cmdFrom;
         while (cmdEnd < end && /[A-Za-z]/u.test(source[cmdEnd]!)) cmdEnd++;
         const cmdName = source.slice(cmdFrom, cmdEnd);
+        if (unread?.has(cmdName)) return;
         if (cmdName === "ensuremath" && !Object.hasOwn(macros ?? {}, cmdName)) {
           const symbol = /^\{\\([a-zA-Z]+)\}/u.exec(source.slice(cmdEnd, end));
           const glyph =
@@ -822,9 +961,43 @@ export function parseMath(
           items.push({ kind: "symbol", text: glyph, from, to: pos });
           continue;
         }
+        const builtin = macros && !Object.hasOwn(macros, cmdName);
+        if (builtin && (Object.hasOwn(glue, cmdName) || textSizes.test(cmdName))) {
+          const from = pos;
+          pos = cmdEnd;
+          while (pos < end && source[pos] === " ") pos++;
+          const width = glue[cmdName];
+          items.push({
+            kind: "symbol",
+            text: "",
+            from,
+            to: pos,
+            ...(width ? { space: { width: width / 18, unit: "em" as const } } : {}),
+          });
+          continue;
+        }
+        const face = builtin ? textFonts[cmdName] : undefined;
+        if (face) {
+          closeFont();
+          font = { first: items.length, face };
+          pos = cmdEnd;
+          while (pos < end && source[pos] === " ") pos++;
+          continue;
+        }
+        if (builtin && cmdName === "textcolor") {
+          pos = cmdEnd;
+          skipSpace();
+          if (!skipBalanced("{", "}")) return;
+          skipSpace();
+          const inner = textArg(depth + 1);
+          if (!inner) return;
+          items.push(inner);
+          continue;
+        }
         if (
           cmdName === "texthebrew" ||
           cmdName === "textenglish" ||
+          cmdName === "hbox" ||
           cmdName === "textbf" ||
           cmdName === "textit" ||
           cmdName === "emph" ||
@@ -838,7 +1011,8 @@ export function parseMath(
           while (pos < end && source[pos] === " ") pos++;
           const inner = textArg(depth + 1);
           if (!inner) return;
-          items.push(inner);
+          const face = macros && textStyles[cmdName];
+          items.push(face ? fontRow(face, [inner]) : inner);
           continue;
         }
       }
@@ -851,7 +1025,17 @@ export function parseMath(
         const from = pos;
         const ch = source[pos + 1]!;
         pos += 2;
-        items.push({ kind: "symbol", text: ch === "!" ? "" : ch, from, to: pos });
+        items.push(
+          Object.hasOwn(glue, ch)
+            ? {
+                kind: "symbol",
+                text: "",
+                from,
+                to: pos,
+                space: { width: glue[ch]! / 18, unit: "em" },
+              }
+            : { kind: "symbol", text: ch === " " ? "\u00a0" : ch, from, to: pos },
+        );
         continue;
       }
       const first = pos;
@@ -868,39 +1052,209 @@ export function parseMath(
     }
     if (pos >= end || source[pos] !== "}") return;
     pos++;
+    closeFont();
     if (items.length === 1) return items[0]!;
     if (!items.length)
       return { kind: "run", math: true, upright: true, text: "", from: pos - 1, to: pos - 1 };
     return { kind: "row", items };
   }
 
-  function expandMacro0(
-    def: string,
-    glyph: (text: string, chip?: boolean) => InkNode,
+  // One TeX argument: a group, or a single token.
+  function macroArgument(): MacroArgument | undefined {
+    skipSpace();
+    if (source[pos] === "{") {
+      const part = skipBalanced("{", "}");
+      return part && { ...part, bare: false };
+    }
+    const from = pos;
+    const token = /^(?:\\(?:[a-zA-Z]+|[^\r\n])|[^\\{}^_$%&#~\s])/u.exec(source.slice(pos, end));
+    if (!token) return;
+    pos += token[0].length;
+    return { from, to: pos, bare: true };
+  }
+
+  /** Draw the call of a project macro from its literal definition. */
+  function expandMacro(
+    name: string,
+    macro: DocumentMathMacro,
+    from: number,
+    display: boolean,
   ): InkNode | undefined {
-    const trimmed = def
-      .trim()
-      .replace(/^\{([\s\S]*)\}$/u, "$1")
-      .trim();
-    const op = /^\\operatorname\*?\{([^{}\\%]+)\}$/u.exec(trimmed);
-    if (op) return glyph(op[1]!);
-    const styled = /^\\(mathrm|text|textsf|mathsf|mathbf|textbf|mathtt)\{([^{}\\%]+)\}$/u.exec(
-      trimmed,
+    const args: MacroArgument[] = [];
+    while (args.length < macro.args) {
+      // An optional argument changes which definition applies.
+      if (macro.optional && !args.length) {
+        skipSpace();
+        if (source[pos] === "[") return;
+      }
+      const argument = macroArgument();
+      if (!argument) return;
+      args.push(argument);
+    }
+    if (macro.quantity) {
+      const call = "\\" + name + source.slice(args[0]!.from - 1, pos);
+      // siunitx rewrites an exponent. The literal template would print it as typed.
+      if (
+        unsupportedQuantity(call, macros ?? {}) ||
+        /e/iu.test(source.slice(args[0]!.from, args[0]!.to))
+      )
+        return;
+    }
+    const depth = (options?.expansion?.depth ?? 0) + 1;
+    const budget = (budgets ??= options?.expansion?.budget ?? { characters: maxExpansion });
+    if (depth > maxDepth) return;
+    const definition = writtenMathDefinitions.get(macro) ?? macro.def;
+    const expansion = expandMathMacro(definition, source, args, budget.characters);
+    // A refused expansion is never retried larger, so one oversized call ends the formula's.
+    budget.characters -= expansion ? expansion.text.length + 1 : Infinity;
+    if (!expansion || budget.characters < 0) return;
+    const call = { from, to: pos };
+    const boundary = options?.onOverlayBoundary;
+    const tree = parseMath(expansion.text, 0, expansion.text.length, macros, {
+      expansion: { depth, budget },
+      display,
+      ...(options?.overlay ? { overlay: options.overlay } : {}),
+      ...(boundary
+        ? {
+            onOverlayBoundary(a: number, b: number) {
+              const range = expansionRange(expansion, a, b) ?? call;
+              boundary(range.from, range.to);
+            },
+          }
+        : {}),
+    });
+    if (!tree) return;
+    const node = projectMathExpansion(tree, expansion, call);
+    // Braces around the whole definition make its operator an ordinary atom.
+    const braced = /^\s*\{/u.test(definition);
+    if (braced) limitPlacement.delete(node);
+    else if (printsSeveralAtoms(tree)) severalAtoms.add(node);
+    const open = openExpansions.get(tree);
+    if (open) openExpansions.set(node, open);
+    return macro.args ? scoped(node, from, pos) : node;
+  }
+
+  const callGlyph = (from: number, text: string): Extract<InkNode, { kind: "symbol" }> => ({
+    kind: "symbol",
+    text,
+    from,
+    to: pos,
+  });
+
+  // Null when the shape is known but its argument cannot be read.
+  // Calls whose generated parts have editing behavior of their own keep a dedicated
+  // reader. Every other literal definition is expanded.
+  function dedicatedCall(def: string, from: number, depth: number): InkNode | null | undefined {
+    const glyph = (text: string) => callGlyph(from, text);
+    // A styling wrapper can be transparent only if its entire body
+    // is the argument. Generated operators and fences own no editable bytes.
+    const operator = /^\\mathrm\{([A-Za-z]+)\}\(#1\)$/u.exec(def);
+    if (operator) {
+      skipSpace();
+      const arg = group(depth + 1);
+      if (!arg) return null;
+      return scoped(
+        {
+          kind: "row",
+          items: [{ ...glyph(operator[1]!), uprightOperator: true }, glyph("("), arg, glyph(")")],
+        },
+        from,
+        pos,
+      );
+    }
+    if (def.includes("\\textsf") && stylesOnlyArgument(def)) {
+      skipSpace();
+      const item = textArg(depth + 1) ?? argument(depth + 1);
+      if (!item) return null;
+      return { kind: "row", presentation: "sans", items: [item] };
+    }
+    // The matrix cells belong to the invocation, even when its fences
+    // and environment are supplied by the definition.
+    const matrix =
+      /^(?:\\left\s*([[(])\s*)?\\begin\{([pbBvV]?matrix)\}\s*#1\s*\\end\{\2\}(?:\s*\\right\s*([\])]))?$/u.exec(
+        def,
+      );
+    if (matrix) {
+      let env = matrix[2]!;
+      if (matrix[1] || matrix[3]) {
+        if (env !== "matrix") return;
+        if (matrix[1] === "[" && matrix[3] === "]") env = "bmatrix";
+        else if (matrix[1] === "(" && matrix[3] === ")") env = "pmatrix";
+        else return;
+      }
+      skipSpace();
+      if (source[pos] !== "{") return;
+      pos++;
+      const result = gridBody(depth + 1, env, "}");
+      return result ? scoped(result, from, pos, "grid") : null;
+    }
+    const bbFence = /^\\mathbb\{([A-Z])\}(?:\\!)?\\left\s*([([])\s*#1\s*\\right\s*([\])])$/u.exec(
+      def,
     );
-    if (styled) return glyph(styled[2]!);
-    const bb = /^\\mathbb\{([A-Z])\}$/u.exec(trimmed);
-    if (bb) return glyph(BLACKBOARD[bb[1]!] ?? bb[1]!);
-    const cal = /^\\mathcal\{([A-Z])\}$/u.exec(trimmed);
-    if (cal) return glyph(CALLIGRAPHIC[cal[1]!] ?? cal[1]!);
-    const m = /^\\([A-Za-z]+)(?:([_^])(?:\{\\([A-Za-z]+)\}|([0-9=+-])))?$/u.exec(trimmed);
-    if (!m || !Object.hasOwn(symbols, m[1]!)) return;
-    const base = glyph(symbols[m[1]!]!);
-    if (!m[2]) return base;
-    const script = m[4] ?? (m[3] && Object.hasOwn(symbols, m[3]) ? symbols[m[3]] : undefined);
-    if (!script) return;
-    return m[2] === "_"
-      ? { kind: "script", base, sub: glyph(script) }
-      : { kind: "script", base, sup: glyph(script) };
+    if (bbFence) {
+      skipSpace();
+      const operatorEnd = pos;
+      const arg = group(depth + 1);
+      if (!arg) return null;
+      // The operator and fences are generated by this invocation.
+      // Only the braced argument owns literal editable characters.
+      const wrapper: InkNode = {
+        kind: "row",
+        items: [
+          { ...glyph(BLACKBOARD[bbFence[1]!] ?? bbFence[1]!), operatorPrefix: true },
+          {
+            kind: "row",
+            stretchFences: true,
+            items: [glyph(bbFence[2]!), arg, glyph(bbFence[3]!)],
+          },
+        ],
+      };
+      selectionScopes.set(wrapper, [{ from, to: pos, operatorEnd }]);
+      return wrapper;
+    }
+  }
+
+  function macroCall(
+    name: string,
+    macro: DocumentMathMacro,
+    from: number,
+    depth: number,
+    display: boolean,
+  ): InkNode | undefined {
+    if (depth >= maxDepth) return;
+    const saved = pos;
+    if (macro.args === 1 && !macro.optional) {
+      const result = dedicatedCall(macro.def.trim(), from, depth);
+      // Reading the argument again would double the work at every level of nesting.
+      if (result !== undefined) return result ?? undefined;
+      pos = saved;
+    }
+    const result = expandMacro(name, macro, from, display);
+    if (result || macro.args < 2 || macro.optional) return result;
+    // Keep the surrounding formula. Consume the same arguments and show one chip.
+    pos = saved;
+    for (let index = 0; index < macro.args; index++) if (!macroArgument()) return;
+    return { ...callGlyph(from, "\u2b1a"), chip: true };
+  }
+
+  // Unknown math command in a mixed document: consume optional/braced arguments
+  // and keep it protected inline so surrounding math and prose stay editable.
+  function protectedCall(from: number): InkNode {
+    for (;;) {
+      const saved = pos;
+      while (pos < end && /[ \t]/u.test(source[pos]!)) pos++;
+      const part =
+        source[pos] === "["
+          ? skipBalanced("[", "]")
+          : source[pos] === "{"
+            ? skipBalanced("{", "}")
+            : undefined;
+      if (part) continue;
+      pos = saved;
+      break;
+    }
+    options?.onProtectedChip?.();
+    return { ...callGlyph(from, "\u2b1a"), chip: true };
   }
 
   // Math whitespace before a script is not a separate base. Preserve
@@ -911,6 +1265,8 @@ export function parseMath(
   }
 
   function atom(depth: number): InkNode | undefined {
+    const display = inDisplay;
+    inDisplay = false;
     if (pos >= end) return;
     // In ordinary LaTeX a tie contributes nonbreaking interword
     // space. Keep its original source span outside editable math runs.
@@ -929,7 +1285,8 @@ export function parseMath(
       // spelling so the braced slots of \dfrac and \tfrac stay one unit later.
       const from = pos++;
       while (pos < end && /[a-zA-Z]/u.test(source[pos]!)) pos++;
-      const name = source.slice(from + 1, pos);
+      const written = source.slice(from + 1, pos);
+      const name = macros ? aliasedCommand(written, macros) : written;
       const overlay = options?.overlay?.(source, from, end);
       if (overlay === null) return;
       if (overlay) {
@@ -952,6 +1309,14 @@ export function parseMath(
         pos = overlay.end;
         return scoped(body, from, pos);
       }
+      // A project definition replaces a built-in command of the same name.
+      const macro = macros && name && Object.hasOwn(macros, name) ? macros[name] : undefined;
+      if (macro) {
+        return macroCall(name, macro, from, depth, display);
+      }
+      // A definition we cannot read also replaces it. Never draw the original meaning.
+      if (name && unread?.has(name))
+        return options?.allowProtectedChips ? protectedCall(from) : undefined;
       if (macros && name === "substack" && depth < maxDepth) {
         skipSpace();
         if (source[pos] !== "{") return;
@@ -975,7 +1340,8 @@ export function parseMath(
       if (explicitSize) {
         skipSpace();
         const token = delimiterToken.exec(source.slice(pos, end))?.[0];
-        if (!token) return glyph("");
+        // At the end of an expansion, the delimiter is the next character of the caller.
+        if (!token) return options?.expansion && pos >= end ? undefined : glyph("");
         const at = pos;
         const item = source[pos] === "\\" ? atom(depth) : run(source, at, ++pos, true);
         if (item?.kind !== "run" && item?.kind !== "symbol") return;
@@ -1006,9 +1372,10 @@ export function parseMath(
       if (
         !name &&
         pos < end &&
-        ("{},;: !|".includes(source[pos]!) || (macros && "&%$#_".includes(source[pos]!)))
+        ("{},;: !|".includes(source[pos]!) || (macros && "&%$#_>\r\n\t".includes(source[pos]!)))
       ) {
-        const ch = source[pos++]!;
+        const typed = source[pos++]!;
+        const ch = typed === ">" ? ":" : /\s/u.test(typed) ? " " : typed;
         const space = glyph(
           ch === "!"
             ? ""
@@ -1025,17 +1392,26 @@ export function parseMath(
         if (Object.hasOwn(glue, ch)) space.space = { width: glue[ch]! / 18, unit: "em" };
         return space;
       }
-      if (
-        macros &&
-        (name === "notag" ||
-          name === "nonumber" ||
-          name === "middle" ||
-          name === "hline" ||
-          name === "toprule" ||
-          name === "midrule" ||
-          name === "bottomrule")
-      ) {
+      if (macros && layoutOnly.has(name)) return glyph("");
+      if (macros && name === "hfill") return { ...glyph(""), space: { width: 1, unit: "em" } };
+      if (macros && name === "ensuremath") {
+        if (depth >= maxDepth) return;
+        skipSpace();
+        return argument(depth + 1);
+      }
+      if (macros && (name === "vspace" || name === "color")) {
+        if (source[pos] === "*") pos++;
+        skipSpace();
+        if (source[pos] === "[" && !skipBalanced("[", "]")) return;
+        if (!skipBalanced("{", "}")) return;
         return glyph("");
+      }
+      if (macros && (name === "matrix" || name === "pmatrix" || name === "cases")) {
+        skipSpace();
+        if (source[pos] !== "{") return;
+        pos++;
+        const result = gridBody(depth, name, "}");
+        return result && scoped(result, from, pos, "grid");
       }
       if (macros && (name === "label" || name === "tag" || name === "cline")) {
         if (name === "tag" && source[pos] === "*") pos++;
@@ -1057,6 +1433,7 @@ export function parseMath(
       if (
         name === "text" ||
         name === "mbox" ||
+        name === "hbox" ||
         name === "mathrm" ||
         name === "operatorname" ||
         name === "textsf" ||
@@ -1074,36 +1451,28 @@ export function parseMath(
         name === "mathtt" ||
         name === "texttt"
       ) {
-        if (name === "operatorname" && source[pos] === "*") pos++;
+        const alphabet = mathAlphabets[name];
+        const stacked = name === "operatorname" && source[pos] === "*";
+        if (stacked) pos++;
         skipSpace();
-        if (source[pos] === "{") {
-          const text = textArg(depth + 1);
-          if (!text) return;
-          if (
-            name === "mathsf" ||
-            name === "mathtt" ||
-            name === "mathrm" ||
-            name === "text" ||
-            name === "mbox" ||
-            name === "operatorname"
-          ) {
-            return {
-              kind: "row",
-              mathGroup: name === "mathsf" ? "sans" : name === "mathtt" ? "mono" : "roman",
-              items: [text],
-            };
-          }
-          return text;
+        const saved = pos;
+        const braced = source[pos] === "{";
+        let body = braced ? textArg(depth + 1) : undefined;
+        if (!body) {
+          // A math alphabet can also hold symbols, scripts and other math commands.
+          if (depth >= maxDepth || (braced && !alphabet)) return;
+          pos = saved;
+          body = argument(depth + 1);
+          if (!body) return;
+          if (!alphabet || (name === "operatorname" && !braced)) return body;
         }
-        if (depth >= maxDepth) return;
-        const item = argument(depth + 1);
-        if (item && (name === "mathsf" || name === "mathtt" || name === "mathrm"))
-          return {
-            kind: "row",
-            mathGroup: name === "mathsf" ? "sans" : name === "mathtt" ? "mono" : "roman",
-            items: [item],
-          };
-        return item;
+        const face = macros && textStyles[name];
+        if (face) return fontRow(face, [body]);
+        const group = alphabet ?? (name === "text" || name === "mbox" ? "roman" : undefined);
+        if (!group) return body;
+        const result: InkNode = { kind: "row", mathGroup: group, items: [body] };
+        if (name === "operatorname") operatorNames.set(result, { stacked });
+        return result;
       }
       if (
         name === "phantom" ||
@@ -1119,6 +1488,10 @@ export function parseMath(
         name === "mathbin" ||
         name === "mathop" ||
         name === "mathord" ||
+        name === "mathopen" ||
+        name === "mathclose" ||
+        name === "mathpunct" ||
+        name === "mathinner" ||
         name === "mathnormal" ||
         name === "mathit"
       ) {
@@ -1127,6 +1500,12 @@ export function parseMath(
         skipSpace();
         const item = argument(depth + 1);
         if (!item) return;
+        if (name === "vphantom") return glyph("");
+        if (name === "phantom" || name === "hphantom")
+          return { ...glyph(""), space: { width: inkWidth(item), unit: "em" } };
+        // `\mathopen{}` only changes spacing.
+        if (macros && name !== "mathit" && item.kind === "run" && !item.text) return glyph("");
+        if (name === "mathop" && item.kind === "row") operatorNames.set(item, { stacked: true });
         return name === "mathit" ? { kind: "row", mathGroup: "italic", items: [item] } : item;
       }
       if (
@@ -1150,6 +1529,8 @@ export function parseMath(
       if (
         name === "mathbb" ||
         name === "mathds" ||
+        name === "mathbbm" ||
+        name === "EuScript" ||
         name === "mathcal" ||
         name === "mathfrak" ||
         name === "mathscr"
@@ -1161,7 +1542,7 @@ export function parseMath(
         return {
           kind: "row",
           presentation:
-            name === "mathbb" || name === "mathds"
+            name === "mathbb" || name === "mathds" || name === "mathbbm"
               ? "blackboard"
               : name === "mathfrak"
                 ? "fraktur"
@@ -1171,7 +1552,13 @@ export function parseMath(
           items: [item],
         };
       }
-      if (name === "boxed" || name === "cancel" || name === "bcancel" || name === "xcancel") {
+      if (
+        name === "boxed" ||
+        name === "cancel" ||
+        name === "slashed" ||
+        name === "bcancel" ||
+        name === "xcancel"
+      ) {
         if (depth >= maxDepth) return;
         skipSpace();
         const item = argument(depth + 1);
@@ -1324,188 +1711,6 @@ export function parseMath(
           ...(annotation ? { annotation } : {}),
         };
       }
-      // Macro definitions are immutable. Accept declared operators, symbols,
-      // single-argument wrappers, and multi-argument drawing macros.
-      const macro = macros && Object.hasOwn(macros, name) ? macros[name] : undefined;
-      if (macro && !macro.optional) {
-        if (macro.args === 0) {
-          return expandMacro0(macro.def, glyph);
-        }
-        if (macro.args === 1) {
-          const def = macro.def.trim();
-          if (/^\\(?:bm|mathbf)\{#1\}$/u.test(def)) {
-            if (depth >= maxDepth) return;
-            skipSpace();
-            const item = argument(depth + 1);
-            if (!item) return;
-            return { kind: "row", presentation: "vector", items: [item] };
-          }
-          // A styling wrapper can be transparent only if its entire body
-          // is the argument. Generated operators and fences own no editable bytes.
-          const operator = /^\\mathrm\{([A-Za-z]+)\}\(#1\)$/u.exec(def);
-          if (operator) {
-            if (depth >= maxDepth) return;
-            skipSpace();
-            const arg = group(depth + 1);
-            if (!arg) return;
-            return scoped(
-              {
-                kind: "row",
-                items: [
-                  { ...glyph(operator[1]!), uprightOperator: true },
-                  glyph("("),
-                  arg,
-                  glyph(")"),
-                ],
-              },
-              from,
-              pos,
-            );
-          }
-          if (stylesOnlyArgument(def)) {
-            if (depth >= maxDepth) return;
-            skipSpace();
-            const item = textArg(depth + 1) ?? argument(depth + 1);
-            if (!item) return;
-            return { kind: "row", presentation: "sans", items: [item] };
-          }
-          // The matrix cells belong to the invocation, even when its fences
-          // and environment are supplied by the definition.
-          const matrix =
-            /^(?:\\left\s*([[(])\s*)?\\begin\{([pbBvV]?matrix)\}\s*#1\s*\\end\{\2\}(?:\s*\\right\s*([\])]))?$/u.exec(
-              def,
-            );
-          if (matrix) {
-            if (depth >= maxDepth) return;
-            let env = matrix[2]!;
-            if (matrix[1] || matrix[3]) {
-              if (env !== "matrix") return;
-              if (matrix[1] === "[" && matrix[3] === "]") env = "bmatrix";
-              else if (matrix[1] === "(" && matrix[3] === ")") env = "pmatrix";
-              else return;
-            }
-            skipSpace();
-            if (source[pos] !== "{") return;
-            pos++;
-            const result = gridBody(depth + 1, env, "}");
-            return result && scoped(result, from, pos, "grid");
-          }
-          const bbFence =
-            /^\\mathbb\{([A-Z])\}(?:\\!)?\\left\s*([([])\s*#1\s*\\right\s*([\])])$/u.exec(def);
-          if (bbFence) {
-            if (depth >= maxDepth) return;
-            skipSpace();
-            const operatorEnd = pos;
-            const arg = group(depth + 1);
-            if (!arg) return;
-            // The operator and fences are generated by this invocation.
-            // Only the braced argument owns literal editable characters.
-            const wrapper: InkNode = {
-              kind: "row",
-              items: [
-                { ...glyph(BLACKBOARD[bbFence[1]!] ?? bbFence[1]!), operatorPrefix: true },
-                {
-                  kind: "row",
-                  stretchFences: true,
-                  items: [glyph(bbFence[2]!), arg, glyph(bbFence[3]!)],
-                },
-              ],
-            };
-            selectionScopes.set(wrapper, [{ from, to: pos, operatorEnd }]);
-            return wrapper;
-          }
-          const symFence =
-            /^\{?(?:\\left)?\\(lceil|lfloor|llbracket|langle)\s*#1\s*(?:\\right)?\\(rceil|rfloor|rrbracket|rangle)\}?$/u.exec(
-              def,
-            );
-          if (symFence) {
-            if (depth >= maxDepth) return;
-            skipSpace();
-            const arg = group(depth + 1);
-            if (arg)
-              return {
-                kind: "row",
-                items: [glyph(symbols[symFence[1]!]!), arg, glyph(symbols[symFence[2]!]!)],
-              };
-          }
-        }
-        if (macro.args >= 2) {
-          const def = macro.def.trim();
-          const saved = pos;
-          const args: { from: number; to: number }[] = [];
-          let ok = true;
-          for (let a = 0; a < macro.args; a++) {
-            skipSpace();
-            const part = skipBalanced("{", "}");
-            if (!part) {
-              ok = false;
-              break;
-            }
-            args.push(part);
-          }
-          if (!ok) {
-            pos = saved;
-            return;
-          }
-          // Declared TikZ / drawing macros render as a protected inline symbol chip.
-          if (/tikzpicture|\\draw|\\fill/u.test(def)) {
-            return glyph("⬚", true);
-          }
-          // Repeated parameters are not independent fields. Render a
-          // bounded algebraic expansion with the invocation as its sole
-          // source owner. Never recurse into a project definition.
-          if (
-            def.length <= 512 &&
-            /^\\(?:binom|frac)\{[ #1-9a-zA-Z0+^_=-]+\}\{[ #1-9a-zA-Z0+^_=-]+\}$/u.test(def)
-          ) {
-            const values = args.map((a) => source.slice(a.from, a.to));
-            if (values.every((value) => /^[a-zA-Z0-9]$/u.test(value))) {
-              const expanded = def.replace(
-                /#(\d)/gu,
-                (_, digit) => values[Number(digit) - 1] ?? "#",
-              );
-              if (!expanded.includes("#")) {
-                const parsed = parseMath(expanded, 0, expanded.length, {});
-                const generated = (node: InkNode): InkNode => {
-                  switch (node.kind) {
-                    case "row":
-                      return { kind: "row", items: node.items.map(generated) };
-                    case "frac":
-                      return { ...node, top: generated(node.top), bottom: generated(node.bottom) };
-                    case "script":
-                      return {
-                        kind: "script",
-                        base: generated(node.base),
-                        ...(node.sub ? { sub: generated(node.sub) } : {}),
-                        ...(node.sup ? { sup: generated(node.sup) } : {}),
-                      };
-                    case "run":
-                      return { kind: "row", items: Array.from(node.text, (ch) => glyph(ch)) };
-                    case "symbol":
-                      return glyph(node.text);
-                    default:
-                      return glyph("⬚", true);
-                  }
-                };
-                if (parsed) return generated(parsed);
-              }
-            }
-          }
-          // Simple two-argument tuple macro e.g. ({#1, #2})
-          if (macro.args === 2 && /^\(\{#1,\s*#2\}\)$/u.test(def)) {
-            const first = parseMath(source, args[0]!.from, args[0]!.to, macros);
-            const second = parseMath(source, args[1]!.from, args[1]!.to, macros);
-            if (first && second) {
-              return {
-                kind: "row",
-                items: [glyph("("), first, glyph(", "), second, glyph(")")],
-              };
-            }
-          }
-          return glyph("⬚", true);
-        }
-        return;
-      }
       if (
         name === "frac" ||
         name === "dfrac" ||
@@ -1558,7 +1763,7 @@ export function parseMath(
           if (!index) return;
           skipSpace();
         }
-        const body = group(depth);
+        const body = source[pos] === "{" || !macros ? group(depth) : argument(depth + 1);
         if (body) return scoped({ kind: "root", body, ...(index ? { index } : {}) }, from, pos);
       } else if (name === "root") {
         skipSpace();
@@ -1607,35 +1812,7 @@ export function parseMath(
       } else if (Object.hasOwn(symbols, name)) {
         return { kind: "symbol", text: symbols[name]!, from, to: pos };
       } else if (options?.allowProtectedChips && name) {
-        // Unknown math command in a mixed document: consume optional/braced arguments
-        // and keep it protected inline so surrounding math and prose stay editable.
-        let cursor = pos;
-        while (cursor < end) {
-          let next = cursor;
-          while (next < end && /[ \t]/u.test(source[next]!)) next++;
-          if (source[next] === "[") {
-            const saved = pos;
-            pos = next;
-            if (!skipBalanced("[", "]")) {
-              pos = saved;
-              break;
-            }
-            cursor = pos;
-          } else if (source[next] === "{") {
-            const saved = pos;
-            pos = next;
-            if (!skipBalanced("{", "}")) {
-              pos = saved;
-              break;
-            }
-            cursor = pos;
-          } else {
-            break;
-          }
-        }
-        pos = cursor;
-        options.onProtectedChip?.();
-        return glyph("\u2b1a", true);
+        return protectedCall(from);
       }
       return;
     }
@@ -1654,7 +1831,11 @@ export function parseMath(
   }
 
   function argument(depth: number): InkNode | undefined {
-    if (source[pos] === "{" || source[pos] === "\\") return atom(depth);
+    if (source[pos] === "{" || source[pos] === "\\") {
+      inDisplay = false;
+      const item = atom(depth);
+      return item && openExpansions.has(item) ? undefined : item;
+    }
     if (pos >= end || special.test(source[pos]!) || /\s/u.test(source[pos]!)) return;
     const from = pos;
     pos += source.codePointAt(pos)! > 0xffff ? 2 : 1;
@@ -1663,30 +1844,108 @@ export function parseMath(
     return item;
   }
 
+  // TeX's own script takes one atom, so a call without braces gives it only the first.
+  function scriptArgument(depth: number): InkNode | undefined {
+    const bare = source[pos] === "\\";
+    const item = argument(depth);
+    return bare && item && severalAtoms.has(item) ? undefined : item;
+  }
+
   function row(depth: number, inCell?: string, inline = false): InkNode | undefined {
     const items: InkNode[] = [];
     // Keep the span consumed by the row parser. An atom's own selection
     // scope may be inside an extra pair of grouping braces.
     const spans =
       depth === 0 ||
-      (inCell && (inCell.endsWith("matrix") || inCell === "cases" || inCell === "array"))
+      (inCell && (inCell.endsWith("matrix") || inCell.endsWith("cases") || inCell === "array"))
         ? new Map<InkNode, { from: number; to: number }>()
         : undefined;
-    const fences: { index: number; from: number; styles: number }[] = [];
+    interface Level {
+      /** The first item between this level's delimiters. */
+      readonly first: number;
+      readonly from: number;
+      /** Where its contents start. */
+      readonly body: number;
+      readonly styles: number;
+      infix?: { name: string; top: InkNode };
+    }
+    const outer: Level = { first: 0, from: pos, body: pos, styles: 0 };
+    const fences: Level[] = [];
     // A style declaration applies until the next declaration or the end of
     // this group, alignment cell or automatic delimiter pair. Group only the
     // affected leaves so field coordinates and script ownership stay intact.
-    const styles: { index: number; value: (typeof mathStyles)[keyof typeof mathStyles] }[] = [];
+    const styles: {
+      index: number;
+      value?: (typeof mathStyles)[keyof typeof mathStyles];
+      font?: MathFont;
+    }[] = [];
     function closeStyles(first: number) {
       if (styles.length === first) return;
       const changes = styles.splice(first);
       const offset = changes[0]!.index;
       const affected = items.splice(offset);
+      let value: (typeof changes)[number]["value"];
+      let font: MathFont | undefined;
       for (const [i, change] of changes.entries()) {
+        value = change.value ?? value;
+        font = change.font ?? font;
         const until = changes[i + 1]?.index ?? offset + affected.length;
         const children = affected.slice(change.index - offset, until - offset);
-        if (children.length) items.push({ kind: "row", mathStyle: change.value, items: children });
+        if (!children.length) continue;
+        const inner = font ? [fontRow(font, children)] : children;
+        items.push(...(value ? [{ kind: "row", mathStyle: value, items: inner } as const] : inner));
       }
+    }
+    function collect(first: number): InkNode {
+      const part = items.splice(first);
+      return part.length === 1
+        ? part[0]!
+        : part.length
+          ? { kind: "row", items: part }
+          : run(source, pos, pos, true);
+    }
+    // Whether limits stack here: in the formula itself or in a cell of its alignment.
+    function displayed(): boolean {
+      const style = styles.findLast(({ value }) => value)?.value;
+      if (style) return style === "display";
+      return (
+        !!options?.display &&
+        (depth === 0 || (depth === 1 && !!inCell && displayAlignments.test(inCell)))
+      );
+    }
+    // `a \over b` takes everything on both sides, up to the enclosing group,
+    // cell or automatic delimiters.
+    function closeLevel(level: Level) {
+      closeStyles(level.styles);
+      if (!level.infix) return;
+      const { name, top } = level.infix;
+      const bottom = collect(level.first);
+      if (name === "over" || name === "choose") {
+        const node: Extract<InkNode, { kind: "frac" }> = {
+          kind: "frac",
+          top,
+          bottom,
+          ...(name === "choose" ? { binom: true } : {}),
+        };
+        items.push(scoped(node, level.body, pos));
+        return;
+      }
+      const stack: InkNode = { kind: "grid", env: "plain", rows: [[top], [bottom]] };
+      const fence = name === "brace" ? ["{", "}"] : name === "brack" ? ["[", "]"] : undefined;
+      const delimiter = (text: string): InkNode => ({
+        kind: "symbol",
+        text,
+        from: level.body,
+        to: pos,
+      });
+      const node: InkNode = fence
+        ? {
+            kind: "row",
+            stretchFences: true,
+            items: [delimiter(fence[0]!), stack, delimiter(fence[1]!)],
+          }
+        : stack;
+      items.push(scoped(node, level.body, pos));
     }
     while (pos < end && source[pos] !== "}") {
       if (source[pos] === "\r" || source[pos] === "\n" || source[pos] === "\t") {
@@ -1712,26 +1971,57 @@ export function parseMath(
       // groups and grids parse independently in the same source coordinates.
       if (
         inCell &&
-        (source[pos] === "&" || source.startsWith("\\\\", pos) || source.startsWith("\\end{", pos))
+        (source[pos] === "&" ||
+          rowBreak.test(source.slice(pos, pos + 4)) ||
+          source.startsWith("\\end{", pos))
       )
         break;
       const command = source[pos] === "\\" ? source.slice(pos, end) : "";
-      const style = /^\\(displaystyle|textstyle|scriptstyle|scriptscriptstyle)\b/u.exec(command);
-      if (style) {
+      const word = /^\\([a-zA-Z]+)/u.exec(command)?.[1] ?? "";
+      const declared = macros ? aliasedCommand(word, macros) : word;
+      if (Object.hasOwn(mathStyles, declared) && !redefined(declared)) {
         styles.push({
           index: items.length,
-          value: mathStyles[style[1] as keyof typeof mathStyles],
+          value: mathStyles[declared as keyof typeof mathStyles],
         });
-        pos += style[0].length;
+        pos += word.length + 1;
         skipSpace();
         continue;
       }
-      const fence = /^\\(left|right)(?![a-zA-Z])\s*/u.exec(command);
+      if (macros && fontDeclaration.test(declared) && !redefined(declared)) {
+        styles.push({ index: items.length, font: declared as MathFont });
+        pos += word.length + 1;
+        skipSpace();
+        continue;
+      }
+      // A line break outside an alignment prints nothing in a display. In an
+      // expansion it could end a row of the caller, which this reader cannot do.
+      if (macros && depth === 0 && !options?.expansion && command.startsWith("\\\\")) {
+        const from = pos;
+        pos += 2;
+        if (source[pos] === "*") pos++;
+        const gap = rowGap.exec(source.slice(pos, end));
+        if (gap) pos += gap[0].length;
+        items.push({ kind: "symbol", text: "", from, to: pos });
+        continue;
+      }
+      if (macros && infixCommand.test(declared) && !redefined(declared)) {
+        const level = fences.at(-1) ?? outer;
+        // TeX rejects a second one at the same level as ambiguous.
+        if (level.infix) return;
+        closeStyles(level.styles);
+        level.infix = { name: declared, top: collect(level.first) };
+        pos += word.length + 1;
+        skipSpace();
+        continue;
+      }
+      const fence = (declared === "left" || declared === "right") && !redefined(declared);
       let baseStart = pos;
       let delimiter: InkNode | undefined;
       if (fence) {
         const fenceStart = pos;
-        pos += fence[0].length;
+        pos += word.length + 1;
+        while (pos < end && /\s/u.test(source[pos]!)) pos++;
         if (!delimiterToken.test(source.slice(pos, end))) return;
         // Give the paired delimiters their own row. Other tall terms on the
         // same line (e.g. an annotated underbrace) must not stretch them.
@@ -1745,18 +2035,30 @@ export function parseMath(
           const start = pos++;
           delimiter = run(source, start, pos, true);
         }
-        if (fence[1] === "left") {
+        if (declared === "left") {
           if (fences.length >= maxDepth) return;
-          fences.push({ index: items.length, from: fenceStart, styles: styles.length });
           items.push(delimiter);
+          fences.push({
+            first: items.length,
+            from: fenceStart,
+            body: pos,
+            styles: styles.length,
+          });
           continue;
         }
         const start = fences.pop();
         if (start === undefined) return;
-        closeStyles(start.styles);
+        const after = pos;
+        pos = fenceStart;
+        closeLevel(start);
+        pos = after;
         baseStart = start.from;
         delimiter = scoped(
-          { kind: "row", stretchFences: true, items: [...items.splice(start.index), delimiter] },
+          {
+            kind: "row",
+            stretchFences: true,
+            items: [...items.splice(start.first - 1), delimiter],
+          },
           baseStart,
           pos,
         );
@@ -1777,15 +2079,33 @@ export function parseMath(
         while (source[pos] === "^" || source[pos] === "_") {
           const slot = source[pos++] === "^" ? "sup" : "sub";
           if (script[slot]) return;
-          const value = argument(depth);
+          const value = scriptArgument(depth);
           if (!value) return;
           script[slot] = value;
         }
         items.push(script);
         continue;
       }
+      if (!delimiter) inDisplay = displayed();
       const base = delimiter ?? atom(depth);
       if (!base) return;
+      const open = delimiter ? undefined : openExpansions.get(base);
+      if (open) {
+        openExpansions.delete(base);
+        const level = fences.at(-1) ?? outer;
+        const alone =
+          items.length === level.first && styles.length === level.styles && !level.infix;
+        if (open === "infix" && !alone) return;
+        // The call must be the last thing in its group, cell or delimiters.
+        skipSpace();
+        if (
+          pos < end &&
+          !/^(?:\}|&|\\\\|\\(?:cr|end|right)(?![a-zA-Z]))/u.test(source.slice(pos, pos + 7)) &&
+          !(inline && source[pos] === "$")
+        )
+          return;
+        if (depth === 0 && level === outer) openEnd = open;
+      }
       // Reuse a preceding literal as the outside stop. Otherwise the
       // generated prefix needs its own insertion point before the command.
       if (selectionScopes.get(base)?.some((scope) => scope.operatorEnd !== undefined)) {
@@ -1804,7 +2124,12 @@ export function parseMath(
       const modifier = /^\s*\\(limits|nolimits|displaylimits)(?![A-Za-z])\s*/u.exec(
         source.slice(pos, end),
       );
+      const modified =
+        modifier &&
+        (modifier[1] === "limits" ? "stacked" : modifier[1] === "nolimits" ? "side" : "auto");
       if (modifier) pos += modifier[0].length;
+      // A definition can end here, with the scripts after its call.
+      if (modified && pos >= end) limitPlacement.set(base, modified);
       const scriptAt = scriptPosition(pos);
       if (scriptAt >= 0) pos = scriptAt;
       const structure =
@@ -1829,7 +2154,10 @@ export function parseMath(
           source[baseStart] === "\\"
         ) {
           base.mathGroup ??= source.startsWith("\\mathbf{", baseStart) ? "bold" : "argument";
-          items.push(scoped(base, baseStart, pos));
+          const own = selectionScopes.get(base)?.at(-1);
+          items.push(
+            own?.from === baseStart && own.to === pos ? base : scoped(base, baseStart, pos),
+          );
           if (pos === end || special.test(source[pos]!))
             items.push({ kind: "run", math: true, from: pos, to: pos, text: "", exit: true });
         } else {
@@ -1839,14 +2167,19 @@ export function parseMath(
         continue;
       }
       const script: Extract<InkNode, { kind: "script" }> = { kind: "script", base };
-      if (modifier)
-        script.placement =
-          modifier[1] === "limits" ? "stacked" : modifier[1] === "nolimits" ? "side" : "auto";
+      if (modified) script.placement = modified;
+      else {
+        const placement = scriptPlacement(base);
+        // Only an operator drawn as one glyph can move its limits by itself.
+        if (placement === "auto" && base.kind !== "symbol") {
+          if (displayed()) script.placement = "stacked";
+        } else if (placement) script.placement = placement;
+      }
       while (source[pos] === "^" || source[pos] === "_") {
         const slot = source[pos++] === "^" ? "sup" : "sub";
         if (script[slot]) return;
         if (macros) skipSpace();
-        const value = argument(depth);
+        const value = scriptArgument(depth);
         if (!value) return;
         script[slot] = value;
         const nextScript = scriptPosition(pos);
@@ -1858,7 +2191,13 @@ export function parseMath(
       items.push(scoped(script, baseStart, pos));
     }
     if (fences.length) return;
-    closeStyles(0);
+    if (options?.expansion && depth === 0) {
+      // A declaration with nothing after it acts only on the caller's formula.
+      if (styles.at(-1)?.index === items.length) return;
+      if (outer.infix) openEnd = "infix";
+      else if (styles.some((style) => style.font)) openEnd ??= "font";
+    }
+    closeLevel(outer);
     if (spans?.size) {
       // In a row containing just a fraction, the existing fields belong
       // to its arguments. Give the parent row its own gaps. A literal run
@@ -1887,15 +2226,22 @@ export function parseMath(
   }
 
   const result = row(0);
-  return pos === end ? result : undefined;
+  if (pos !== end || !result) return;
+  if (openEnd) openExpansions.set(result, openEnd);
+  return result;
 }
+
+/** Plain TeX's number for a display: a group, a box or the bare characters before its end. */
+const equationTag =
+  /\\l?eqno\s*(?:\{\s*([A-Za-z0-9()*.+\- ]+)\}|\\(?:hbox|mbox|text|rm)\s*\{([A-Za-z0-9()*.+\- ]+)\}|([A-Za-z0-9()*.+-]+))\s*$/u;
 
 /** Unsupported formulas stay in the surrounding literal text, delimiters included. */
 export function parseLine(
   source: string,
   macros?: Readonly<Record<string, DocumentMathMacro>>,
-  options?: ParseMathOptions,
+  inline?: ParseMathOptions,
 ): InkNode {
+  const options = { ...inline, display: true };
   const first = source.length - source.trimStart().length;
   const end = source.trimEnd().length;
   if (
@@ -1949,7 +2295,7 @@ export function parseLine(
   }
   if (macros && source.startsWith("$$", first) && source.endsWith("$$", end) && end > first + 4) {
     const body = source.slice(first + 2, end - 2);
-    const tag = body.includes("%") ? null : /\\eqno\s*\{([A-Za-z0-9()*.+-]+)\}\s*$/u.exec(body);
+    const tag = body.includes("%") ? null : equationTag.exec(body);
     const math = parseMath(
       source,
       first + 2,
@@ -1957,21 +2303,19 @@ export function parseLine(
       macros,
       options,
     );
-    if (math) return { kind: "row", items: [math], ...(tag ? { equationNumber: tag[1]! } : {}) };
+    if (math)
+      return {
+        kind: "row",
+        items: [math],
+        ...(tag ? { equationNumber: (tag[1] ?? tag[2] ?? tag[3])!.trim() } : {}),
+      };
     return { kind: "row", items: [run(source, 0, source.length, false)] };
   }
   const brackets = source.startsWith("\\[", first);
-  if (
-    brackets ||
-    source.startsWith("\\begin{align}", first) ||
-    source.startsWith("\\begin{align*}", first) ||
-    source.startsWith("\\begin{eqnarray}", first) ||
-    source.startsWith("\\begin{eqnarray*}", first) ||
-    source.startsWith("\\begin{gather}", first) ||
-    source.startsWith("\\begin{gather*}", first) ||
-    source.startsWith("\\begin{multline}", first) ||
-    source.startsWith("\\begin{multline*}", first)
-  ) {
+  const aligned = /^\\begin\{(?:align|alignat|flalign|eqnarray|gather|multline)\*?\}/u.test(
+    source.slice(first, first + 24),
+  );
+  if (brackets || aligned) {
     if (brackets && source.endsWith("\\]", end)) {
       const math = parseMath(source, first + 2, end - 2, macros, options);
       if (math) return { kind: "row", items: [math] };
@@ -2008,7 +2352,7 @@ export function parseLine(
     if (token !== close) continue;
     const start = open + close.length;
     if (at > start && (close === "$" || !source.slice(start, at).includes("\n"))) {
-      const math = parseMath(source, start, at, macros, options);
+      const math = parseMath(source, start, at, macros, close === "$$" ? options : inline);
       if (math) {
         if (plain < open) items.push(run(source, plain, open, false));
         items.push(scoped(math, open, at + close.length));
