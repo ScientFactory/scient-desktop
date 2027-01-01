@@ -369,6 +369,10 @@ export interface InkSlide {
   readonly subtitle?: InkNode;
   readonly items: readonly InkNode[];
 }
+export type InkTitlePart =
+  | { kind: "text" | "literal"; text: string }
+  | { kind: "math"; text: string; expression: string };
+
 export interface InkBlock {
   /** Inspect this group through its originating invocation. */
   readonly generatedInvocation?: boolean;
@@ -388,8 +392,8 @@ export interface InkBlock {
   readonly slideTitleRoles?: readonly ("title" | "subtitle" | "author" | "institute" | "date")[];
   readonly slideTitleArtwork?: string;
   readonly slideScale?: number;
-  /** Unresolved title tokens remain visible as literal source, never inferred text. */
-  readonly titleParts?: readonly (readonly { text: string; source: boolean }[])[];
+  /** Unresolved title tokens stay visible alongside text and inline math. */
+  readonly titleParts?: readonly (readonly InkTitlePart[])[];
   readonly titleNoteCount?: number;
   readonly titleArtworks?: readonly {
     readonly id: string;

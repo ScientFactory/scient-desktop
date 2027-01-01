@@ -1,3 +1,4 @@
+import type { InkTitlePart } from "../display";
 import type { LatexFrontMatterEntry } from "./frontMatter";
 import {
   isLatexTitleBlockCommand,
@@ -220,12 +221,14 @@ export function plainTitle(
   if (titles.length !== 1 || !titles[0]!.pieces.some((p) => p.editable && p.text.trim())) return;
   const parts = [titles[0]!, ...entries.filter((e) => e.name !== "title")]
     .map((entry) => {
-      const line = entry.pieces.map((piece) => ({
-        text: piece.text,
-        source: !piece.editable && /[\\${}]/u.test(piece.text),
-      }));
+      const line = entry.pieces.map<InkTitlePart>(({ text, editable }) => {
+        if (editable || !/[\\${}]/u.test(text)) return { kind: "text", text };
+        // Only self-contained math can be interpreted without a macro scope.
+        const expression = /^\$([0-9A-Za-z +*=^_{}.,()-]+)\$$/u.exec(text)?.[1];
+        return expression ? { kind: "math", expression, text } : { kind: "literal", text };
+      });
       if (entry.mark) {
-        const mark = { text: "[" + entry.mark + "]", source: true };
+        const mark: InkTitlePart = { text: "[" + entry.mark + "]", kind: "text" };
         if (entry.markAfter) line.push(mark);
         else line.unshift(mark);
       }

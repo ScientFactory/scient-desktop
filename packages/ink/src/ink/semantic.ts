@@ -154,15 +154,13 @@ function renderTitle(
       part.style.whiteSpace = "pre-line";
       part.style.overflowWrap = "anywhere";
       for (const piece of pieces) {
-        if (!piece.source) {
+        if (piece.kind === "text") {
           part.append(piece.text);
           continue;
         }
-        // Only self-contained math can be interpreted without a macro scope.
-        const expression = /^\$([0-9A-Za-z +*=^_{}.,()-]+)\$$/u.exec(piece.text)?.[1];
-        const preview = expression && renderMath?.(expression);
+        const preview = piece.kind === "math" && renderMath?.(piece.expression);
         const token = preview ? formulaElement(false) : document.createElement("code");
-        token.dir = "ltr";
+        token.setAttribute("dir", "ltr");
         if (preview) token.append(preview);
         else token.textContent = piece.text;
         part.append(token);
