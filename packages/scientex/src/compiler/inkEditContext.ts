@@ -142,6 +142,7 @@ export function editTarget(blocks: readonly Entry[], p: InkPoint, end: number): 
     field = current?.view.fields[k];
   if (
     !current ||
+    current.title ||
     !field ||
     !Number.isInteger(p.caret) ||
     p.caret < 0 ||

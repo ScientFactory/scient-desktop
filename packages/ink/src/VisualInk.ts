@@ -1470,6 +1470,7 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
       return;
     }
     const directIndex = directEl ? Number(directEl.dataset.block) : -1;
+    const printedLine = titleLine(e.target);
     // A generated display may have no editable literal. Open the same
     // local source editor as artwork, without selecting an unrelated row.
     if (
@@ -1482,13 +1483,13 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
       !(e.target instanceof HTMLButtonElement)
     ) {
       const direct = paper.block(directIndex);
-      const line =
-        e.target instanceof Element ? e.target.closest<HTMLElement>("[data-ink-title-line]") : null;
-      if (line && direct.titleParts) {
+      if (
+        printedLine !== undefined &&
+        direct.titleParts &&
+        (printedLine || !direct.fields.length)
+      ) {
         e.preventDefault();
-        controls.onInspectBlock(
-          direct.titleTargets?.[Number(line.dataset.inkTitleLine)] ?? directIndex,
-        );
+        controls.onInspectBlock(direct.titleTargets?.[printedLine] ?? directIndex);
         return;
       }
       if (direct?.generatedInvocation && !direct.fields.length && !direct.protectedBlock) {
@@ -1539,6 +1540,12 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
           return;
         }
       }
+    }
+    // Only the title itself is typed here. Authors and dates keep their own dialog.
+    if (printedLine && paper.block(directIndex).fields.length) {
+      e.preventDefault();
+      paper.reveal(directIndex);
+      return;
     }
     const result = hitAt(e.clientX, e.clientY, directEl);
     if (!result || (result.native && e.target instanceof HTMLButtonElement)) return;
@@ -1742,12 +1749,18 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
         drag = undefined;
         finishDragSelection();
       };
+  function titleLine(target: EventTarget | null) {
+    const line =
+      target instanceof Element ? target.closest<HTMLElement>("[data-ink-title-line]") : null;
+    return line ? Number(line.dataset.inkTitleLine) : undefined;
+  }
   layer.ondblclick = (e) => {
     if (wordExtended) {
       e.preventDefault();
       return;
     }
-    if (composing || refused || e.target instanceof HTMLButtonElement) return;
+    if (composing || refused || e.target instanceof HTMLButtonElement || titleLine(e.target))
+      return;
     const directEl =
       e.target instanceof Element ? e.target.closest<HTMLElement>("[data-block]") : null;
 
@@ -1870,8 +1883,9 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
       block >= 0 && block < paper.length;
       block += end ? -1 : 1
     ) {
-      const fields = paper.block(block).fields;
-      if (!fields.length) continue;
+      const { fields, title } = paper.block(block);
+      // The title's text is stored apart from the body, so one selection cannot hold both.
+      if (!fields.length || title) continue;
       const field = end ? fields.length - 1 : 0;
       return { block, field, caret: end ? fields[field]!.text.length : 0 };
     }

@@ -17,13 +17,20 @@ import type { LatexVisualSourceBlock } from "../latexVisualDocument";
 
 // Keep the branch an explicitly declared flag selects. A condition Visual cannot decide may
 // stay when it has nothing to do with the title, and must never choose an author.
+// Each kept slice remembers its place in the source, so a declaration in it has an address.
 function titleSetup(source: string, fields: LatexFrontMatterFields) {
-  if (!source.includes("\\if")) return source;
+  if (!source.includes("\\if"))
+    return { text: source, slices: [{ at: 0, from: 0, length: source.length }] };
   const flags = new Map<string, boolean>();
   const stack: { known: boolean; active: boolean; otherwise: boolean }[] = [];
   let declaring = false;
   let start = 0;
   let result = "";
+  const slices: { at: number; from: number; length: number }[] = [];
+  const keep = (to: number) => {
+    slices.push({ at: result.length, from: start, length: to - start });
+    result += source.slice(start, to);
+  };
   for (const { name, depth, from, to } of latexSourceCommands(source)) {
     if (depth) continue;
     const active = stack.at(-1)?.active ?? true;
@@ -60,10 +67,24 @@ function titleSetup(source: string, fields: LatexFrontMatterFields) {
         return;
       continue;
     }
-    if (active) result += source.slice(start, from) + "\n";
+    if (active) {
+      keep(from);
+      result += "\n";
+    }
     start = to;
   }
-  if (!stack.length) return result + source.slice(start);
+  if (stack.length) return;
+  keep(source.length);
+  return { text: result, slices };
+}
+
+/** The bytes of the title's argument: in the preamble, or in the block that declares it. */
+export interface TitleSource {
+  readonly value: string;
+  readonly from: number;
+  readonly owner?: string;
+  /** Notes printed before this line. Without it, a note shows as its source. */
+  readonly notes?: number;
 }
 
 /** A line `\maketitle` prints that no field edits, and how many declarations come before it. */
@@ -85,14 +106,21 @@ function readTitle(preamble: string, blocks: readonly LatexVisualSourceBlock[]) 
       (b.node.attrs?.kind === "title" || b.node.attrs?.kind === "documentCommand") &&
       b.source.trim() === "\\maketitle",
   );
-  let input = setup + "\n\\begin{document}";
+  let input = setup.text + "\n\\begin{document}";
   const body = input.length;
   const starts = new Map<number, number>();
+  const slices: { at: number; from: number; length: number; owner?: string }[] = setup.slices;
   for (const [index, block] of blocks.entries()) {
     const text = block.source.trim();
     if (index === print || (print < 0 && text.startsWith("\\end{frontmatter}"))) break;
     if (!text) continue;
     starts.set(input.length + 1, index);
+    slices.push({
+      at: input.length + 1,
+      from: block.source.indexOf(text),
+      length: text.length,
+      owner: block.id,
+    });
     input += "\n" + text;
   }
   const own = frontMatterOwnNames(input);
@@ -136,7 +164,15 @@ function readTitle(preamble: string, blocks: readonly LatexVisualSourceBlock[]) 
     if (defined > to) definition = { from: to, end: defined };
   }
   if (next !== all.length) return;
-  return { fields, setup, print, all, targets, extra };
+  const title = all.find((item) => item.name === "title");
+  const place =
+    title && slices.find(({ at, length }) => at <= title.from && title.to <= at + length);
+  const edit: TitleSource | undefined = place && {
+    value: title.value,
+    from: place.from + title.from - place.at,
+    ...(place.owner === undefined ? {} : { owner: place.owner }),
+  };
+  return { fields, setup: setup.text, own, print, all, targets, extra, edit };
 }
 type TitleReading = NonNullable<ReturnType<typeof readTitle>>;
 
@@ -197,7 +233,7 @@ function titleText(source: string, notes: string[], images: TitleImage[]) {
 // Generated lines belong to the title declarations. They never point into
 // the body command that prints them.
 function simpleTitle(
-  { setup, print, all, targets, extra }: TitleReading,
+  { setup, print, all, targets, extra, edit: source }: TitleReading,
   blocks: readonly LatexVisualSourceBlock[],
   ruled: boolean,
 ) {
@@ -216,6 +252,7 @@ function simpleTitle(
   const notes: string[] = [];
   const images: TitleImage[] = [];
   const values = new Map<string, string>();
+  let edit: TitleSource | undefined;
   for (const entry of all) {
     if (
       entry.option !== null ||
@@ -223,18 +260,22 @@ function simpleTitle(
       values.has(entry.name)
     )
       return;
+    const before = { notes: notes.length, images: images.length };
     const value =
       entry.name === "date" && entry.value.trim() === "\\today"
         ? today
         : titleText(entry.value, notes, images);
     if (value === undefined) return;
+    // Artwork is placed by its offset in the printed line, which typing would move.
+    if (entry.name === "title" && source && images.length === before.images)
+      edit = { ...source, notes: before.notes };
     values.set(entry.name, value);
   }
   const title = values.get("title");
   const date = values.get("date") ?? today;
   if (title === undefined || date === undefined) return;
   const artwork: (TitleImage & { id: string; line: number; offset: number })[] = [];
-  const lines = [title, values.get("author") ?? "", date, ...notes]
+  const lines = [title || (edit ? "Untitled" : ""), values.get("author") ?? "", date, ...notes]
     .filter(Boolean)
     .map((text, line) => {
       let removed = 0;
@@ -267,6 +308,7 @@ function simpleTitle(
     declarations,
     printId: blocks[print]!.id,
     band,
+    edit,
   };
 }
 
@@ -278,7 +320,7 @@ const fixedKinds = new Set<unknown>(["title", "documentCommand", "switch"]);
 // Reuse the compiler's declaration order and locked pieces. Never feed these
 // generated lines back to a field writer or choose between ambiguous titles.
 function journalTitle(
-  { fields, print, all, targets, extra }: TitleReading,
+  { fields, own, print, all, targets, extra, edit }: TitleReading,
   blocks: readonly LatexVisualSourceBlock[],
 ) {
   const anchors = blocks.filter((b) => b.node.attrs?.kind === "title");
@@ -288,7 +330,7 @@ function journalTitle(
   if (!Array.isArray(attrs.frontMatter)) return;
   const entries = attrs.frontMatter as readonly LatexFrontMatterEntry[];
   const titles = entries.filter((e) => e.name === "title");
-  if (titles.length !== 1 || !titles[0]!.pieces.some((p) => p.editable && p.text.trim())) return;
+  if (titles.length !== 1) return;
   const repeats = (key: string) => entries.filter((e) => e.name === key).length > 1;
   if (repeats("date") || (repeats("author") && !fields.repeatsAuthors)) return;
   // The entries must be exactly the declarations read above: a class this compiler knows
@@ -299,12 +341,22 @@ function journalTitle(
     all.some((item, index) => isLatexTitleBlockCommand(item.name) && !drawn.has(index))
   )
     return;
+  // The declaration can be newer than the block that prints it.
+  const title = latexFieldPieces(
+    all[titles[0]!.index]?.value ?? "",
+    fieldReading(own, fields, "title"),
+  );
+  if (!edit && !title.some((p) => p.editable && p.text.trim())) return;
 
   const movable = blocks.findIndex((b) => !fixedKinds.has(b.node.attrs?.kind));
   const fixed = (target: number | undefined) =>
     target !== undefined && (movable < 0 || target < movable) ? target : undefined;
   const rows = [
-    ...entries.map((entry) => ({ ...entry, order: entry.name === "title" ? -1 : entry.index })),
+    ...entries.map((entry) =>
+      entry.name === "title"
+        ? { ...entry, pieces: title, order: -1 }
+        : { ...entry, order: entry.index },
+    ),
     ...extra.map((line) => ({ ...line, order: line.after - 0.5 })),
   ].sort((a, b) => a.order - b.order);
   const lines = rows
@@ -315,7 +367,7 @@ function journalTitle(
         const expression = /^\$([0-9A-Za-z +*=^_{}.,()-]+)\$$/u.exec(text)?.[1];
         return expression ? { kind: "math", expression, text } : { kind: "literal", text };
       });
-      if ("after" in row) return { line, target: row.target };
+      if ("after" in row) return { line, target: row.target, typed: false };
       const option = row.mark ?? all[row.index]?.option;
       // A title's option is its short form for the running head, never printed here.
       if (option != null && !["title", "subtitle", "date"].includes(row.name)) {
@@ -323,9 +375,9 @@ function journalTitle(
         if (row.markAfter || row.name === "author") line.push(mark);
         else line.unshift(mark);
       }
-      return { line, target: targets.get(row.index) };
+      return { line, target: targets.get(row.index), typed: row.name === "title" && !!edit };
     })
-    .filter(({ line }) => line.some((piece) => piece.text.trim()));
+    .filter(({ line, typed }) => typed || line.some((piece) => piece.text.trim()));
   const declarations: string[] = [];
   for (const { target } of lines) {
     if (target === undefined) continue;
@@ -335,7 +387,7 @@ function journalTitle(
   }
   if (print >= 0 && blocks[print] !== anchor) declarations.push(blocks[print]!.id);
   return {
-    lines: lines.map(({ line }) => line.map((piece) => piece.text).join("")),
+    lines: lines.map(({ line }) => line.map((piece) => piece.text).join("") || "Untitled"),
     parts: lines.map(({ line }) => line),
     targets: lines.map(({ target }) => fixed(target)),
     declarations,
@@ -343,6 +395,7 @@ function journalTitle(
     artwork: [],
     noteCount: 0,
     band: undefined,
+    edit,
   };
 }
 

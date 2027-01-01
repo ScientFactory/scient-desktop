@@ -11,15 +11,18 @@ import {
   parseLatexListOptions,
 } from "../latexListOptions";
 import { LATEX_COUNTER_STYLES } from "../latexListNumbering";
-import { latexSourceArgument } from "../latexSourceSyntax";
+import { latexSourceArgument, latexSourceCommands } from "../latexSourceSyntax";
 import { latexHeadingSource } from "../latexHeadingSource";
 import {
   counterCommands,
+  inkProse,
   placesProofEnd,
   statementBody,
   statementStyle,
   type InkContext,
 } from "./inkProse";
+import type { TitleSource } from "./inkTitle";
+import { latexFrontMatterText } from "../latexFrontMatter";
 import {
   type InkBlock,
   type InkCell,
@@ -38,6 +41,8 @@ import {
   cell,
   makeDisplaySymbol,
   unwrapEnvironment,
+  hasEditableRun,
+  registerCell,
   readListItems,
   withTypedSpaces,
 } from "./inkFields";
@@ -77,6 +82,8 @@ export interface Entry {
   hasOpaqueChip: boolean;
   protectedRanges?: BlockState["protectedRanges"];
   slideCells?: BlockState["slideCells"];
+  /** The fields belong to this declaration. Their ranges count from its start, not the block's. */
+  title: TitleSource | undefined;
 }
 
 export function protectedBlockLabel(block: LatexVisualSourceBlock): string {
@@ -1094,6 +1101,41 @@ function readTable(state: BlockState): InkNode | null {
   return rows.length ? { kind: "grid", env: "table", rows } : null;
 }
 
+// The title prints here but its bytes are in its declaration. A command prose cannot read
+// keeps its printed form, and nothing is editable if some text has no exact place.
+function readTitleLine(state: BlockState): InkNode | null {
+  const title = state.context.title?.edit;
+  if (!title || state.context.setup?.beamer.enabled || /\\footnote(?![A-Za-z@])/u.test(title.value))
+    return null;
+  const { value } = title;
+  // Prose shows only the arguments of the author's own commands, not the words they add.
+  const macros = state.context.setup?.math.macros ?? {};
+  for (const { name } of latexSourceCommands(value.replace(/\$[^$]*\$/gu, "")))
+    if (Object.hasOwn(macros, name) && (macros[name]!.args || macros[name]!.optional)) return null;
+  const tree = inkProse(value, state.context, 0, value.length, 0, false, {
+    allowProtectedChips: true,
+  });
+  if (!tree || (value.trim() && !hasEditableRun(tree))) return null;
+  let notes = title.notes;
+  const print = (node: InkNode): InkNode => {
+    if (node.kind === "row") return { ...node, items: node.items.map(print) };
+    if (node.kind !== "symbol" || !node.chip) return node;
+    const { from, to } = node;
+    const source = value.slice(from, to);
+    const fixed = (text: string): InkNode => ({ kind: "symbol", prose: true, text, from, to });
+    if (notes === undefined) return { kind: "row", presentation: "code", items: [fixed(source)] };
+    return /^\\thanks(?![A-Za-z@])/u.test(source)
+      ? { kind: "row", presentation: "superscript", items: [fixed("*".repeat(++notes))] }
+      : fixed(latexFrontMatterText(source));
+  };
+  const line = registerCell(state, print(tree), value, 0, true);
+  if (!state.invalid) return line;
+  state.fields.length = state.ranges.length = 0;
+  state.offset = 0;
+  state.invalid = false;
+  return null;
+}
+
 // Undefined means another reader may handle the block. Null protects the original source.
 function read(state: BlockState): InkNode | null {
   if (
@@ -1106,7 +1148,7 @@ function read(state: BlockState): InkNode | null {
   }
   if (state.context.title?.printId === state.block.id) {
     if (state.context.title.parts) state.hasProtectedChip = true;
-    return { kind: "row", items: [] };
+    return readTitleLine(state) ?? { kind: "row", items: [] };
   }
   const raw = readRaw(state);
   if (raw !== undefined) return raw;
@@ -1324,15 +1366,17 @@ export function describe(
           };
         })();
   const origin = macroOrigins.get(block);
+  const title =
+    context.title?.printId === block.id && view.fields.length ? context.title.edit : undefined;
   const generated = argumentFields(state, view);
   const output = generated?.view ?? view;
   for (const field of output.fields) Object.freeze(field);
   Object.freeze(output.fields);
   return {
     view: Object.freeze(output),
-    scopes: origin ? [] : state.scopes,
+    scopes: origin || title ? [] : state.scopes,
     ranges: generated?.ranges ?? state.ranges,
-    ...(state.references ? { references: state.references } : {}),
+    ...(state.references && !title ? { references: state.references } : {}),
     singleTokenRanges: state.singleTokenRanges,
     textArgumentRanges: state.textArgumentRanges,
     placeholderReplace: state.placeholderReplace,
@@ -1345,5 +1389,6 @@ export function describe(
     hasOpaqueChip: state.hasOpaqueChip,
     protectedRanges: origin ? undefined : state.protectedRanges,
     slideCells: origin || state.invalid ? undefined : state.slideCells,
+    title,
   };
 }

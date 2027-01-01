@@ -3,12 +3,24 @@ import { statementStyle } from "./inkProse";
 import { type Entry } from "./inkProjection";
 import { plain, editTarget, type EditContext, type EditTarget } from "./inkEditContext";
 
+// The title holds only its own text. A new block asked for there goes to the start of the body.
+const insertsBlock = (cmd: InkCommand) =>
+  /^insert(?:Table|Block|Statement|Bibliography|Figure)$/u.test(cmd.kind) ||
+  ("display" in cmd && !!cmd.display);
+
 export function createCommand(edit: EditContext, transform: NonNullable<InkDocument["transform"]>) {
   const { blocks, eol, compile, compileFresh, insertBlocksAt, commit } = edit;
   function command(version: number, p: InkPoint, end: number, cmd: InkCommand) {
     if (version !== edit.revision) return false;
 
-    const targetEdit = editTarget(blocks, p, end);
+    const body =
+      blocks[p.block]?.title && insertsBlock(cmd)
+        ? blocks.findIndex(({ title, view }, j) => j > p.block && !title && view.fields.length)
+        : -1;
+    const targetEdit =
+      body < 0
+        ? editTarget(blocks, p, end)
+        : editTarget(blocks, { block: body, field: 0, caret: 0 }, 0);
     if (!targetEdit) return false;
     // A matched handler may refuse an edit. Only undefined continues dispatch.
     return (

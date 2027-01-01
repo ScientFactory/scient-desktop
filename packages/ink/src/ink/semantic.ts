@@ -45,6 +45,7 @@ function renderTitle(
   artwork?: InkBlock["titleArtworks"],
   parts?: InkBlock["titleParts"],
   renderMath?: MathRenderer,
+  typed?: Node,
 ) {
   el.style.textAlign = "center";
   if (root) {
@@ -148,7 +149,22 @@ function renderTitle(
       part.style.marginBottom = ".55em";
     }
     const pieces = parts?.[i];
-    if (pieces) {
+    if (i === 0 && typed) {
+      const empty = !typed.textContent?.replace(/\u200b/gu, "").trim();
+      part.replaceChildren(typed);
+      if (empty) {
+        const hint = document.createElement("span");
+        hint.textContent = line;
+        hint.style.opacity = ".4";
+        hint.setAttribute("aria-hidden", "true");
+        part.append(hint);
+      }
+      part.dir = "auto";
+      part.style.cursor = "text";
+      part.style.minHeight = "1lh";
+      part.style.whiteSpace = "pre-wrap";
+      part.style.overflowWrap = "anywhere";
+    } else if (pieces) {
       part.replaceChildren();
       part.dir = "auto";
       part.style.whiteSpace = "pre-line";
@@ -446,6 +462,9 @@ export function semanticRow(
       b.titleArtworks,
       b.titleParts,
       renderMath,
+      b.fields.length && b.tree
+        ? createNodeRenderer(b, protectedContent, () => {}, renderMath)(b.tree)
+        : undefined,
     );
     if (b.titleNoteCount) {
       const aside = noteArea(el);

@@ -520,7 +520,7 @@ it("passes custom geometry and size through display values and declines multi-co
   expect(setup("12pt,twocolumn").eligible).toBe(false);
 });
 
-it("publishes literal title lines without granting write access to declarations outside the body", () => {
+it("makes only the title editable among the lines its declarations print", () => {
   function title(preamble: string) {
     const source =
       "\\documentclass{article}\n" +
@@ -537,18 +537,20 @@ it("publishes literal title lines without granting write access to declarations 
       },
     );
   }
+  const fields = ({ paper }: ReturnType<typeof title>) =>
+    paper.block(0).fields.map(({ text }) => text);
   const t = title("\\title{A result}\\author{One}\\date{}");
   expect(t.eligible).toBe(true);
   expect(t.paper.block(0).title).toEqual(["A result", "One"]);
-  expect(t.paper.block(0).fields).toHaveLength(0);
-  expect(t.paper.replace(0, { block: 0, field: 0, caret: 0 }, "bad")).toBe(false);
+  expect(fields(t)).toEqual(["A result"]);
+  expect(t.paper.replace(0, { block: 0, field: 1, caret: 0 }, "bad")).toBe(false);
   expect(t.paper.block(1).fields[0]?.text).toBe("Write here.");
   const generated = title("\\title{A}\\date{\\today}");
   expect(generated.paper.block(0).title).toEqual([
     "A",
     new Intl.DateTimeFormat("en-US", { dateStyle: "long" }).format(),
   ]);
-  expect(generated.paper.block(0).fields).toHaveLength(0);
+  expect(fields(generated)).toEqual(["A"]);
   expect(title("\\title{A}").paper.block(0).title).toEqual(generated.paper.block(0).title);
   for (const pre of [
     "\\title{A}\\date{\\unknown}",

@@ -6,7 +6,7 @@ import { macroOrigins, projectBlockMacros } from "./inkBlockMacros";
 import { loopOffsets, projectInkBlocks } from "./inkLoopProjection";
 import { latexRunningPageStyle, latexRunningPageFields } from "../latexPageLayouts";
 import { latexGraphicsPaths } from "../latexGraphics";
-import { latexPreambleEnd } from "../latexSourceSyntax";
+import { latexPreambleEnd, latexSourceArgument } from "../latexSourceSyntax";
 import { latexVisualFontMetrics, latexVisualLayoutProfile } from "../latexVisualLayout";
 import { citationTarget, inkContext, sameCitations, type InkBibliography } from "./inkProse";
 import { type InkDocument, type InkPoint } from "../display";
@@ -22,6 +22,7 @@ import {
   compileScientex,
   type LatexVisualDocument,
 } from "../latexVisualDocument";
+import { plainTitle } from "./inkTitle";
 import { mathSymbol, symbolChoices } from "./inkParse";
 import {
   hasTypedSpaces,
@@ -137,6 +138,21 @@ function sourcePoint(entry: Entry, block: number, at: number): InkPoint {
   return best;
 }
 
+// The words of a title are text, even when they name a layout option.
+function withoutTitles(source: string) {
+  let result = "";
+  let at = 0;
+  for (const { 0: command, index } of source.matchAll(
+    /\\title(?![A-Za-z@])\s*(?:\[[^\][]*\]\s*)?/gu,
+  )) {
+    const argument = index < at ? null : latexSourceArgument(source, index + command.length);
+    if (!argument) continue;
+    result += source.slice(at, index);
+    at = argument.end;
+  }
+  return result + source.slice(at);
+}
+
 function projectionLayout(initial: LatexEditorSourceSnapshot) {
   const preamble = initial.setupSource.slice(0, latexPreambleEnd(initial.setupSource));
   const profile = latexVisualLayoutProfile(initial.setupSource);
@@ -149,7 +165,7 @@ function projectionLayout(initial: LatexEditorSourceSnapshot) {
   const custom =
     profile.ruledTitle ||
     /\\geometry\b|\bgeometry\b|(?:a[345]|letter|legal|executive)paper|landscape|1[12]pt/u.test(
-      preamble,
+      withoutTitles(preamble),
     );
   const page = custom
     ? {
@@ -165,7 +181,7 @@ function projectionLayout(initial: LatexEditorSourceSnapshot) {
   const supportedLayout =
     (!page || (page.width >= 160 && page.height >= 100)) &&
     !/\btwocolumn\b|\\(?:setcounter|addtocounter)\s*\{(?:section|subsection|subsubsection|secnumdepth)\}|\\appendix\b/u.test(
-      initial.setupSource,
+      withoutTitles(initial.setupSource),
     );
   const running = latexRunningPageStyle(preamble);
   const graphicsPaths = latexGraphicsPaths(preamble);
@@ -188,14 +204,32 @@ export function createInkSession(
     projectionLayout(initial);
   let bibliography: InkBibliography | undefined;
   let projected = projectInkBlocks(doc, preamble);
-  let context = inkContext(
+  function readContext(
+    list: readonly LatexVisualDocument["blocks"][number][],
+    source: string,
+    setup: Parameters<typeof inkContext>[4],
+  ) {
+    const next = inkContext(
+      list,
+      preamble,
+      fontScales,
+      profile.fontSizePt,
+      setup,
+      bibliography,
+      profile.ruledTitle,
+    );
+    // A title from another file's preamble, or one a macro or loop produced, has no bytes here.
+    const owner = next.title?.edit?.owner;
+    const block = owner === undefined ? undefined : list.find(({ id }) => id === owner);
+    const local = block
+      ? !macroOrigins.has(block) && !loopOffsets.has(block)
+      : source.startsWith(preamble);
+    return !next.title || local ? next : { ...next, title: { ...next.title, edit: undefined } };
+  }
+  let context = readContext(
     projected,
-    preamble,
-    fontScales,
-    profile.fontSizePt,
+    initial.source,
     doc.setup && withBodyMathNames(doc.setup, initial.source, initial.setupSource),
-    bibliography,
-    profile.ruledTitle,
   );
   const prior = owner.history && retained.get(owner.history);
   const resume =
@@ -257,11 +291,20 @@ export function createInkSession(
   }
   // Group only contiguous literal insertions, after each individual write
   // has been accepted. Recovery still sees each change in lastDelta.
-  let burst: { group: object; step: Step } | undefined;
+  let burst: { group: object; step: HistoryStep } | undefined;
   // Persist the same grouping decision as the live stack. The per-write
   // delta stays independent for physical-file range binding.
   let merged: { delta: Delta; prefix: string } | undefined;
-  function record(step: Step, group?: object) {
+  function follows(previous: HistoryStep, step: HistoryStep) {
+    if ("replay" in previous || "replay" in step) return "replay" in previous && "replay" in step;
+    return (
+      previous.at === step.at &&
+      previous.after.items[0] === step.before.items[0] &&
+      previous.after.point.field === step.before.point.field &&
+      previous.after.point.caret === step.before.point.caret
+    );
+  }
+  function record(step: HistoryStep, group?: object) {
     merged = undefined;
     const previous = burst?.step;
     if (
@@ -269,10 +312,7 @@ export function createInkSession(
       burst?.group === group &&
       previous &&
       undo.at(-1) === previous &&
-      previous.at === step.at &&
-      previous.after.items[0] === step.before.items[0] &&
-      previous.after.point.field === step.before.point.field &&
-      previous.after.point.caret === step.before.point.caret &&
+      follows(previous, step) &&
       lastDelta &&
       !lastDelta.removed
     ) {
@@ -283,14 +323,19 @@ export function createInkSession(
         // in the inverse while subsequent insertions extend the new text.
         inverse.start + inverse.removed.length === lastDelta.start
       ) {
-        const combined: Step = { at: step.at, before: previous.before, after: step.after };
-        if (
-          previous.fieldRange &&
-          step.fieldRange &&
-          previous.fieldRange.from === step.fieldRange.from
-        )
-          combined.fieldRange = { ...previous.fieldRange, afterEnd: step.fieldRange.afterEnd };
-        inverseDeltas.set(combined, { ...inverse, removed: inverse.removed + lastDelta.inserted });
+        const delta = { ...inverse, removed: inverse.removed + lastDelta.inserted };
+        let combined: HistoryStep;
+        if ("replay" in previous || "replay" in step) combined = { ...previous, replay: delta };
+        else {
+          combined = { at: step.at, before: previous.before, after: step.after };
+          if (
+            previous.fieldRange &&
+            step.fieldRange &&
+            previous.fieldRange.from === step.fieldRange.from
+          )
+            combined.fieldRange = { ...previous.fieldRange, afterEnd: step.fieldRange.afterEnd };
+        }
+        inverseDeltas.set(combined, delta);
         merged = { delta: lastDelta, prefix: inverse.removed };
         undo[undo.length - 1] = combined;
         burst = { group, step: combined };
@@ -429,11 +474,144 @@ export function createInkSession(
       writing = false;
     }
   }
+  // Typing in the title changes its declaration, which can be in the preamble. Here the
+  // declared text stands for the block that prints it, so a field keeps its usual checks.
+  function typed(index: number): Entry | undefined {
+    const entry = blocks[index];
+    return entry?.title ? { ...entry, source: entry.title.value } : entry;
+  }
+  function titleStart({ owner, from }: NonNullable<Entry["title"]>) {
+    return owner === undefined
+      ? from
+      : start(blocks.findIndex(({ block }) => block.id === owner)) + from;
+  }
+  function fieldStart(index: number) {
+    const title = blocks[index]!.title;
+    return title ? titleStart(title) : sourceStart(index);
+  }
+  function commitTitle(
+    step: Step,
+    range: { from: number; to: number; text: string },
+    group?: object,
+  ): boolean {
+    const title = step.before.items[0]!.title!;
+    const at = titleStart(title);
+    if (stale || !snapshot.source.startsWith(title.value, at)) return false;
+    const splice = (source: string, from: number) =>
+      source.slice(0, from + range.from) + range.text + source.slice(from + range.to);
+    // The whole title must still be one this page can print and edit.
+    const readable = (setup: string, list: readonly Entry["block"][]) =>
+      plainTitle(setup, list, !!profile.ruledTitle)?.edit?.value === splice(title.value, 0);
+    if (title.owner === undefined) {
+      const patch = latexOwnedSourcePatch(
+        snapshot.source,
+        at + range.from,
+        at + range.to,
+        range.text,
+      );
+      return (
+        !!patch &&
+        readable(
+          splice(preamble, title.from),
+          blocks.map(({ block }) => block),
+        ) &&
+        writeSource({ source: snapshot.source, patches: [patch] }, "edit", undefined, {
+          point: step.after.point,
+          group,
+        })
+      );
+    }
+    const index = blocks.findIndex(({ block }) => block.id === title.owner);
+    const block = blocks[index]!;
+    const from = title.from + range.from;
+    const to = title.from + range.to;
+    const next = compile({ ...block, title: undefined }, splice(block.source, title.from));
+    // The declaration can also stand for the authors after it, which it cannot read alone.
+    const { kind, frontMatter } = block.block.node.attrs ?? {};
+    if (next && frontMatter) {
+      const { node } = next.block;
+      const attrs = { ...node.attrs, kind, frontMatter };
+      next.block = { ...next.block, node: { ...node, attrs } };
+    }
+    return (
+      !!next &&
+      readable(
+        preamble,
+        blocks.map((entry) => (entry === block ? next : entry).block),
+      ) &&
+      commit(
+        {
+          at: index,
+          ...(from < to && range.text
+            ? { fieldRange: { from, beforeEnd: to, afterEnd: from + range.text.length } }
+            : {}),
+          before: { items: [block], point: step.before.point },
+          after: { items: [next], point: step.after.point },
+        },
+        { from, to, text: range.text },
+        group,
+      )
+    );
+  }
+  // A selection inside the title can cross a line break or a style, never a note or a
+  // command that only shows its printed form.
+  function replaceInTitle(from: InkPoint, to: InkPoint, text: string) {
+    const current = typed(from.block);
+    const first = current?.view.fields[from.field];
+    const last = current?.view.fields[to.field];
+    if (
+      !current?.title ||
+      from.block !== to.block ||
+      !first ||
+      !last ||
+      first.math !== last.math ||
+      /[\r\n]/u.test(text) ||
+      ![from.caret, to.caret].every(Number.isInteger) ||
+      from.caret < 0 ||
+      from.caret > first.text.length ||
+      to.caret < 0 ||
+      to.caret > last.text.length
+    )
+      return false;
+    const a = current.ranges[from.field]! + from.caret;
+    const z = current.ranges[to.field]! + to.caret;
+    const removed = current.source.slice(a, z);
+    if (
+      a > z ||
+      !isBalancedLatexSlice(removed) ||
+      (from.field !== to.field && (first.math || /\\[A-Za-z]|[%$]/u.test(removed)))
+    )
+      return false;
+    const source = first.math ? text : escapeText(text);
+    if (first.math && unsafe.test(text)) return false;
+    const next = compile(current, current.source.slice(0, a) + source + current.source.slice(z));
+    const caret = a + source.length;
+    const field = next?.ranges.findLastIndex(
+      (offset, k) => offset <= caret && caret <= offset + next.view.fields[k]!.text.length,
+    );
+    if (!next || field === undefined || field < 0) return false;
+    return commit(
+      {
+        at: from.block,
+        before: { items: [current], point: from },
+        after: {
+          items: [next],
+          point: { block: from.block, field, caret: caret - next.ranges[field]! },
+        },
+      },
+      { from: a, to: z, text: source },
+    );
+  }
   function pointAtSource(offset: number): InkPoint {
     let best = { block: 0, field: 0, caret: 0 };
     let distance = Infinity;
     for (const [i, entry] of blocks.entries()) {
       if (!entry.view.fields.length) continue;
+      if (entry.title) {
+        const at = offset - titleStart(entry.title);
+        if (at >= 0 && at <= entry.title.value.length) return sourcePoint(entry, i, at);
+        continue;
+      }
       const local = offset - start(i);
       const delta = Math.max(-local, local - entry.source.length, 0);
       if (delta < distance) {
@@ -448,6 +626,87 @@ export function createInkSession(
   // A structural step can change the first body offset, all source ranges,
   // generated calls, setup, counters and paragraph separators at once.
   // Rebuild from the actual accepted snapshot, never from guessed offsets.
+  function replayStep(inverse: LatexSourceEdit, into: readonly HistoryStep[]) {
+    const adjacent = into.at(-1);
+    // Only the side bordering a local edit must retain the exact Entry
+    // references checked by write(). Consecutive whole-source edits only
+    // need the owner's inverse, even for thousands of blocks.
+    const reverse: StructuralStep = { replay: inverse };
+    if (adjacent && !("replay" in adjacent)) reverse.resume = { first, blocks: blocks.slice() };
+    if (owner.history) retained.delete(owner.history);
+    return reverse;
+  }
+  function recordReplay(inverse: LatexSourceEdit, action: "edit" | "undo" | "redo") {
+    if (action !== "edit") (action === "undo" ? undo : redo).pop();
+    const into = action === "undo" ? redo : undo;
+    const reverse = replayStep(inverse, into);
+    if (into.length >= 500) into.shift();
+    into.push(reverse);
+    return reverse;
+  }
+  // Words in the title's preamble declaration move the body without changing it. Anything
+  // else in the accepted source, or in the layout read from it, needs the full projection.
+  function installTitle(
+    next: LatexEditorSourceSnapshot,
+    { start, removed, inserted }: Delta,
+    inverse: LatexSourceEdit,
+    action: "edit" | "undo" | "redo",
+    step?: StructuralStep,
+    typing?: { point: InkPoint; group: object | undefined },
+  ) {
+    const title = context.title?.edit;
+    const print = blocks.findIndex((entry) => entry.title);
+    const end = start + removed.length;
+    if (
+      !title ||
+      title.owner !== undefined ||
+      print < 0 ||
+      start < title.from ||
+      end > title.from + title.value.length ||
+      // The step before this one may need the entries it was made with.
+      (step?.resume &&
+        (step.resume.blocks.length !== blocks.length ||
+          step.resume.blocks.some((entry, i) => entry !== blocks[i])))
+    )
+      return false;
+    const splice = (source: string, from = 0) =>
+      source.slice(0, start - from) + inserted + source.slice(end - from);
+    const layout = projectionLayout(next);
+    const settings = (value: Omit<typeof layout, "preamble">) =>
+      JSON.stringify([value.profile, value.page, value.supportedLayout, value.running]);
+    if (
+      next.source !== splice(snapshot.source) ||
+      layout.preamble !== splice(preamble) ||
+      settings(layout) !==
+        settings({ profile, fontScales, page, supportedLayout, running, graphicsPaths }) ||
+      plainTitle(
+        layout.preamble,
+        blocks.map(({ block }) => block),
+        !!profile.ruledTitle,
+      )?.edit?.value !== splice(title.value, title.from)
+    )
+      return false;
+    lastDelta = { start, removed, inserted };
+    lastChange = action;
+    if (action === "edit") record(replayStep(inverse, undo), typing?.group);
+    else rememberInverse(recordReplay(inverse, action));
+    const delta = inserted.length - removed.length;
+    preamble = layout.preamble;
+    bodyStart += delta;
+    first += delta;
+    snapshot = next;
+    revision++;
+    context = readContext(
+      blocks.map((b) => b.block),
+      next.source,
+      context.setup,
+    );
+    const { block, gap } = blocks[print]!;
+    Object.assign(blocks[print]!, describe(block, gap, context));
+    return publish(typing?.point ?? pointAtSource(start + inserted.length), 0, blocks.length, [
+      print,
+    ]);
+  }
   function installSource(
     next: LatexEditorSourceSnapshot,
     nextDoc: LatexVisualDocument,
@@ -455,18 +714,8 @@ export function createInkSession(
     action: "edit" | "undo" | "redo",
     step?: StructuralStep,
   ) {
-    const into = action === "undo" ? redo : undo;
     if (action === "edit") redo.length = 0;
-    else (action === "undo" ? undo : redo).pop();
-    const adjacent = into.at(-1);
-    // Only the side bordering a local edit must retain the exact Entry
-    // references checked by write(). Consecutive whole-source edits only
-    // need the owner's inverse, even for thousands of blocks.
-    const reverse: StructuralStep = { replay: inverse };
-    if (adjacent && !("replay" in adjacent)) reverse.resume = { first, blocks: blocks.slice() };
-    if (into.length >= 500) into.shift();
-    into.push(reverse);
-    if (owner.history) retained.delete(owner.history);
+    const reverse = recordReplay(inverse, action);
     const exact = step && ("start" in step.replay ? step.replay : inverseDeltas.get(step));
     if (
       exact &&
@@ -494,14 +743,10 @@ export function createInkSession(
     bodyStart = documentStart(doc.source);
     projected = projectInkBlocks(doc, preamble);
     const prior = step?.resume;
-    context = inkContext(
+    context = readContext(
       prior ? prior.blocks.map((b) => b.block) : projected,
-      preamble,
-      fontScales,
-      profile.fontSizePt,
+      next.source,
       doc.setup && withBodyMathNames(doc.setup, next.source, next.setupSource),
-      bibliography,
-      profile.ruledTitle,
     );
     first = prior?.first ?? projected[0]?.from ?? 0;
     blocks.length = 0;
@@ -516,7 +761,7 @@ export function createInkSession(
             item.block,
             item.gap,
             context,
-            i ? blocks[i - 1]!.gap : doc.source.slice(bodyStart, first),
+            i ? blocks[i - 1]!.gap : next.source.slice(bodyStart, first),
           ),
         );
     }
@@ -533,6 +778,7 @@ export function createInkSession(
     edit: LatexSourceEdit,
     action: "edit" | "undo" | "redo",
     step?: StructuralStep,
+    typing?: { point: InkPoint; group: object | undefined },
   ) {
     if (stale || writing || edit.source !== snapshot.source) return false;
     const project = owner.read?.();
@@ -546,6 +792,18 @@ export function createInkSession(
       // A normalized edit can resolve to an empty physical plan. It has no
       // inverse and must leave the current history cursor untouched.
       if (next === snapshot) return action === "edit";
+      const [patch] = edit.patches;
+      const exact = step
+        ? "start" in step.replay
+          ? step.replay
+          : inverseDeltas.get(step)
+        : typing &&
+          patch && {
+            start: patch.start,
+            removed: snapshot.source.slice(patch.start, patch.end),
+            inserted: patch.replacement,
+          };
+      if (exact && installTitle(next, exact, result.inverseEdit, action, step, typing)) return true;
       return installSource(
         next,
         compileScientex(next.source, 0, next.setupSource),
@@ -666,14 +924,10 @@ export function createInkSession(
       return false;
 
     const previous = context;
-    context = inkContext(
+    context = readContext(
       blocks.map((b) => b.block),
-      preamble,
-      fontScales,
-      profile.fontSizePt,
+      snapshot.source,
       previous.setup,
-      bibliography,
-      profile.ruledTitle,
     );
     const titleChanged = JSON.stringify(previous.title) !== JSON.stringify(context.title);
     const contentsChanged =
@@ -743,14 +997,21 @@ export function createInkSession(
           entry.block,
           entry.gap,
           context,
-          j ? blocks[j - 1]!.gap : doc.source.slice(bodyStart, first),
+          j ? blocks[j - 1]!.gap : snapshot.source.slice(bodyStart, first),
         ),
       );
       changed.push(j);
     }
     return changed.length ? changed : false;
   }
-  function commit(step: Step, range?: { from: number; to: number; text: string }, group?: object) {
+  function commit(
+    step: Step,
+    range?: { from: number; to: number; text: string },
+    group?: object,
+  ): boolean {
+    const [subject] = step.before.items;
+    if (subject?.title && subject !== blocks[step.at])
+      return !!range && commitTitle(step, range, group);
     if (step.selection && owner.projectSelection && owner.read) {
       const project = owner.read();
       if (project?.editorSnapshot !== snapshot) return false;
@@ -820,6 +1081,16 @@ export function createInkSession(
     allowTypeChange = false,
     typed?: readonly SourceRange[],
   ) {
+    if (current.title) {
+      if (
+        value.length > editableFragmentLimit ||
+        latexSourceArgument(`{${value}}`, 0)?.value !== value
+      )
+        return null;
+      const title = { ...context.title!, edit: { ...current.title, value } };
+      const next = describe(current.block, gap, { ...context, title });
+      return next.title ? { ...next, source: value } : null;
+    }
     if (
       value.length > editLimit(current) &&
       (!current.view.table || value.length > current.source.length + editableFragmentLimit)
@@ -1001,7 +1272,7 @@ export function createInkSession(
     replaceCells,
     replaceSelection,
     paste,
-    selectedRange,
+    selectedRange: selectedBlockRange,
   } = createClipboard(edit, (entry, point, text, deleting) => {
     const changed = prepareField(entry, point, text, deleting);
     if (!changed) return;
@@ -1012,6 +1283,11 @@ export function createInkSession(
     );
     return { next, point: { ...point, caret } };
   });
+  const touchesTitle = (from: InkPoint, to: InkPoint) =>
+    !!blocks[from.block]?.title || !!blocks[to.block]?.title;
+  function selectedRange(selected: Parameters<typeof selectedBlockRange>[0]) {
+    return touchesTitle(selected.from, selected.to) ? null : selectedBlockRange(selected);
+  }
   // Raw fallbacks and document-level columns can lose their enclosing
   // structure when compiled alone. Reproject literal edits in that context.
   function needsWrapper(current: Entry) {
@@ -1385,6 +1661,9 @@ export function createInkSession(
     selection,
     replaceSelection(version, from, to, text, unit, typingGroup) {
       const entry = blocks[from.block];
+      // The printed title and the text after it are far apart in the source.
+      if (touchesTitle(from, to))
+        return version === revision && typeof unit !== "number" && replaceInTitle(from, to, text);
       if (entry && macroOrigins.has(entry.block)) {
         if (
           version !== revision ||
@@ -1406,9 +1685,19 @@ export function createInkSession(
       }
       return replaceSelection(version, from, to, text, unit, typingGroup);
     },
-    clipboard,
+    clipboard(version, from, to, unit) {
+      if (!touchesTitle(from, to)) return clipboard(version, from, to, unit);
+      const plain = selection(version, from, to);
+      return plain === null ? null : { plain };
+    },
     localClipboardSource,
     paste(version, from, to, payload, unit) {
+      if (touchesTitle(from, to))
+        return (
+          version === revision &&
+          !payload.localOnly &&
+          replaceInTitle(from, to, payload.plain.trim().replace(/\s*[\r\n]\s*/gu, " "))
+        );
       // A single literal field does not need a block splice. Reuse the same
       // constraints as typing, especially inside cells, headings and scripts.
       if (
@@ -1473,7 +1762,9 @@ export function createInkSession(
       const last = updates[updates.length - 1]!.point;
       if (first.block < 0 || last.block >= blocks.length || first.block > last.block) return false;
       const items = blocks.slice(first.block, last.block + 1);
-      const staged = items.slice();
+      const inTitle = items.some((item) => item.title);
+      const staged = items.map((item, j) => (item.title ? typed(first.block + j)! : item));
+      const patches: LatexSourceEdit["patches"][number][] = [];
       let previous: InkPoint | undefined;
       // Validate everything before writing. The session writer also requires the
       // entire slice to map to one physical owner in one occurrence.
@@ -1491,7 +1782,20 @@ export function createInkSession(
         const changed = prepareField(current, point, text);
         if (!changed) return false;
         staged[index] = changed.next;
+        if (!inTitle) continue;
+        const entry = items[index]!;
+        const field = entry.view.fields[point.field]!.text;
+        if (macroOrigins.has(entry.block) || changed.to - changed.from !== field.length)
+          return false;
+        const start = fieldStart(point.block) + entry.ranges[point.field]!;
+        const end = start + field.length;
+        patches.push({ start, end, expected: field, replacement: changed.replacement });
       }
+      if (inTitle)
+        return writeSource(
+          { source: snapshot.source, patches: patches.sort((a, b) => a.start - b.start) },
+          "edit",
+        );
       return commit({
         at: first.block,
         before: { items, point: { ...first, caret: 0 } },
@@ -1512,7 +1816,7 @@ export function createInkSession(
       }
       if (selectionEnd !== point.caret || !/^[ %&_#${}^~]$/u.test(text)) return false;
       const { block: i, field: k, caret } = point;
-      const current = blocks[i];
+      const current = typed(i);
       const field = current?.view.fields[k];
       if (text === "$" && field?.cell && current) {
         if (!field.math) return transform(version, point, caret, "inlineMath") ? "inserted" : false;
@@ -1597,7 +1901,7 @@ export function createInkSession(
     },
     eraseSymbol(version, point, backward) {
       const i = point.block;
-      const current = blocks[i];
+      const current = typed(i);
       if (version !== revision || !current) return false;
       const field = current.view.fields[point.field];
       if (field?.math && (point.caret === 0 || point.caret === field.text.length || field.cell)) {
@@ -1647,7 +1951,7 @@ export function createInkSession(
     },
     typeMath(version, point, text) {
       const { block: i, field: k, caret } = point;
-      const current = blocks[i];
+      const current = typed(i);
       const field = current?.view.fields[k];
       if (
         version !== revision ||
@@ -1745,7 +2049,7 @@ export function createInkSession(
     },
     replace(version, point, text, group) {
       const i = point.block;
-      const current = blocks[i];
+      const current = typed(i);
       if (version !== revision || !current) return false;
       if (macroOrigins.has(current.block)) return replaceArgument(point, text);
       // A selected separator or a virtual keyboard deletion may reach
@@ -1780,7 +2084,10 @@ export function createInkSession(
           after: { point: { ...point }, items: [next] },
         },
         { from, to, text: changed.replacement },
-        current.block.node.type === "paragraph" && !field.math && !field.cell && !current.owners[k]
+        (current.block.node.type === "paragraph" || current.title) &&
+          !field.math &&
+          !field.cell &&
+          !current.owners[k]
           ? group
           : undefined,
       );
@@ -1963,7 +2270,13 @@ export function createInkSession(
     editBlockSource(index: number, value: string, expected: LatexEditorSourceSnapshot) {
       if (expected !== snapshot || stale || writing) return false;
       const entry = blocks[index];
-      if (!entry?.view.fields.length || macroOrigins.has(entry.block) || !value.trim()) return;
+      if (
+        !entry?.view.fields.length ||
+        entry.title ||
+        macroOrigins.has(entry.block) ||
+        !value.trim()
+      )
+        return;
       const patch = latexOwnedSourcePatch(entry.source, 0, entry.source.length, value);
       if (!patch) return false;
       const next = compile(entry, value);
@@ -2009,6 +2322,7 @@ export function createInkSession(
         at = start(i);
       const old = blocks[i]!,
         from = patch.start - at;
+      if (old.title) return false;
       const value =
         old.source.slice(0, from) + patch.replacement + old.source.slice(patch.end - at);
       if (
@@ -2137,7 +2451,7 @@ export function createInkSession(
     ): { readonly from: number; readonly to: number } | null {
       const entry = blocks[point.block];
       if (!entry || stale) return null;
-      const base = sourceStart(point.block);
+      const base = fieldStart(point.block);
       const origin = macroOrigins.get(entry.block);
       if (origin && !entry.view.fields.length)
         return { from: base, to: base + origin.invocation.length };
@@ -2155,7 +2469,7 @@ export function createInkSession(
     selectedRange,
     sourceContext(i: number, field: number | undefined, artwork?: string) {
       const entry = blocks[i];
-      if (!entry || stale || macroOrigins.has(entry.block)) return null;
+      if (!entry || stale || entry.title || macroOrigins.has(entry.block)) return null;
       return sourceContext(entry, field, artwork);
     },
     blockSource(i: number): {
