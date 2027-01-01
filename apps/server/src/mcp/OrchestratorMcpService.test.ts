@@ -2962,6 +2962,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
   const delegateWorktreeFromPlainFolder = (input: {
     readonly name: string;
     readonly contents: PlainFolderContents;
+    readonly elsewhere?: boolean;
   }) =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -3018,6 +3019,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
             task: "Review the folder.",
             isolation: "worktree",
             mode: "async",
+            ...(input.elsewhere ? { target: { projectId: plainProjectId } } : {}),
             clientRequestId: `worktree-plain-folder-${input.name}`,
           })
           .pipe(Effect.result);
@@ -3045,7 +3047,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                             ...parent,
                             thread: {
                               ...parent.thread,
-                              projectId: plainProjectId,
+                              projectId: input.elsewhere ? projectId : plainProjectId,
                               worktreePath: null,
                               branch: null,
                             },
@@ -3076,14 +3078,20 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
       ),
     );
 
-  it.effect.each(["nothing", "an unborn repository"] as const)(
-    "refuses a worktree child of a project folder holding %s",
-    (contents) =>
+  it.effect.each([
+    { contents: "nothing", elsewhere: false },
+    { contents: "an unborn repository", elsewhere: false },
+    { contents: "nothing", elsewhere: true },
+    { contents: "an unborn repository", elsewhere: true },
+  ] as const)(
+    "refuses a worktree child in a folder holding $contents (another project: $elsewhere)",
+    ({ contents, elsewhere }) =>
       Effect.scoped(
         Effect.gen(function* () {
           const { result, commands, workspaceRoot } = yield* delegateWorktreeFromPlainFolder({
             name: contents.replaceAll(" ", "-"),
             contents,
+            elsewhere,
           });
           assert.isTrue(Result.isFailure(result), "the child was launched into a failing worktree");
           if (Result.isFailure(result)) {
@@ -3361,6 +3369,16 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
 
       yield* Effect.gen(function* () {
         const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        // SCIENT-FORK:START — a refusal suggests only providers enabled at the destination.
+        const refused = yield* service
+          .delegateTask(scope, {
+            task: "Summarize the diff.",
+            target: { driverKind: ProviderDriverKind.make("missing"), projectId: destination },
+            clientRequestId: "delegate-unavailable-driver",
+          })
+          .pipe(Effect.flip);
+        assert.include(refused.message, `Usable here: ${altInstanceId}.`);
+        // SCIENT-FORK:END
         const result = yield* service.delegateTask(scope, {
           task: "Summarize the diff.",
           target: {
@@ -3616,6 +3634,8 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
               })
               .pipe(Effect.flip);
             assert.equal(refused.code, "invalid_request");
+            // SCIENT-FORK: point the caller to the launch tool registered by Scient.
+            assert.include(refused.message, "scient_thread_launch");
           }
           assert.equal((yield* service.listThreads(scope, {})).total, 1);
           const first = yield* service.createThreads(scope, request);

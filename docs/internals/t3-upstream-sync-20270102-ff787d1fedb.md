@@ -32,7 +32,9 @@ is `DISABLED`. No owned-main catch-up was needed at integration.
 - MCP keeps progress heartbeats and Scient discovery together. Project delegation
   follows the target project, while caller-owned recursive Stop keeps its server
   context. A parent can stop and archive while the child keeps a held message.
-  A child with live native work still waits for it.
+  A child with live native work still waits for it. Provider suggestions follow
+  the destination project. If it has no checkout source or layout command,
+  a worktree request fails before creating a child. Shared tasks still work.
 - The outbox lets Stop and question answers overtake steering. Missing delivery
   confirmation produces T3's notice. An explicit refusal leaves a message the
   user can send or resume. Worktree setup blocks dependent work. A provider error

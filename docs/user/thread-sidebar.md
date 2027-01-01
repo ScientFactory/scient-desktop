@@ -72,7 +72,7 @@ choose a project every time.
 ## Move a thread on the same machine
 
 Choose **Move to project…** from an idle thread's menu or the command palette. Choose the destination in the project picker. On web and desktop, dropping a thread on another
-project folder puts that project first in the picker. The conversation keeps its link. Its side chats, subagents and their scheduled tasks move with it unless you delegated work to another project.
+project folder puts that project first in the picker. The conversation keeps its link. Its side chats, subagents in the same project and their scheduled tasks move with it.
 
 You can ask an agent to delegate a task to another project on the same machine. The task runs in that project's folder or in a separate worktree based on its default branch. It stays in that project when you move the parent thread. Deleting the parent or removing its project also deletes the delegated task.
 

@@ -225,7 +225,7 @@
   },
   "71701bcac3b64f5ac771": {
     "kind": "equivalent",
-    "reason": "The send path closes notSentToastId for the actual backgroundThreadRef before finalizing the promoted draft."
+    "reason": "A successful first send clears notSentToastId for every local draft, as in T3. Scient tracks background draft promotion separately for other windows."
   },
   "861fc3a8b0a5a4c004f8": {
     "kind": "equivalent",

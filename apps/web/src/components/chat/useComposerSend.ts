@@ -2423,8 +2423,9 @@ export function useComposerSend(input: ComposerSendInput) {
                 releaseDraftAttachments(composerAttachmentsSnapshot);
               }
               // SCIENT-FORK:END
+              // An earlier send of this draft can report itself not sent while this one prepares.
+              if (isLocalDraftThread) toastManager.close(notSentToastId);
               if (backgroundThreadRef) {
-                toastManager.close(notSentToastId);
                 if (backgroundDraftOpened || currentRouteThreadKeyRef.current !== routeThreadKey) {
                   finalizePromotedDraftThreadByRef(backgroundThreadRef);
                 } else {

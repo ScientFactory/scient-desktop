@@ -2465,7 +2465,7 @@ const make = Effect.gen(function* () {
       Effect.catchIf(
         (error) => error.code === "provider_unavailable",
         (error) =>
-          usableInstanceIds(input.parent.thread.projectId, input.providers).pipe(
+          usableInstanceIds(input.projectId ?? input.parent.thread.projectId, input.providers).pipe(
             Effect.map((ids) => error.message + usableInstancesHint(ids)),
             Effect.catchCauseIf(
               (cause) => !Cause.hasInterruptsOnly(cause),
@@ -4180,6 +4180,25 @@ const make = Effect.gen(function* () {
           ? { repositories, discoveredOptional: true }
           : { repositories };
       });
+      // SCIENT-FORK:START — a project with no checkout source can still lay out its own folder.
+      const requireChildCheckout = Effect.fnUntraced(function* (
+        workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy,
+      ) {
+        if (
+          workspaceStrategy.type === "worktree" &&
+          (yield* threadLaunch.worktreeHasNothingToCheckOut({
+            projectId: home.projectId,
+            workspaceStrategy,
+          }))
+        ) {
+          const project = otherProject ?? (yield* requireProject(home.projectId));
+          return yield* failure(
+            "invalid_request",
+            `Project "${project.title}" (${project.workspaceRoot}) has no Git repository with a commit a worktree could start from, so isolation "worktree" cannot give this task its own checkout. Use isolation "shared" to work in the ${otherProject === undefined ? "parent's" : "project's"} folder.`,
+          );
+        }
+      });
+      // SCIENT-FORK:END
       const ownFolder =
         otherProject === undefined || isRetryOfAcceptedDelegation
           ? undefined
@@ -4199,6 +4218,8 @@ const make = Effect.gen(function* () {
           ...((yield* threadLaunch.isNonGitProject(otherProject.id)) ? { baseRef: "HEAD" } : {}),
           ...(yield* childRepositories()),
         };
+        // SCIENT-FORK: check the destination before committing the child.
+        yield* requireChildCheckout(workspaceStrategy);
       } else if (
         input.isolation === "worktree" &&
         !isRetryOfAcceptedDelegation &&
@@ -4212,21 +4233,8 @@ const make = Effect.gen(function* () {
           baseRef: parent.thread.branch ?? "HEAD",
           ...repositories,
         };
-        // SCIENT-FORK:START — a folder with no repository to check out (or a repository with
-        // nothing to branch from) cannot give the child a checkout, so its preparation would fail.
-        if (
-          yield* threadLaunch.worktreeHasNothingToCheckOut({
-            projectId: parent.thread.projectId,
-            workspaceStrategy,
-          })
-        ) {
-          const project = yield* requireProject(parent.thread.projectId);
-          return yield* failure(
-            "invalid_request",
-            `Project "${project.title}" (${project.workspaceRoot}) has no Git repository with a commit a worktree could start from, so isolation "worktree" cannot give this task its own checkout. Use isolation "shared" to work in the parent's folder.`,
-          );
-        }
-        // SCIENT-FORK:END
+        // SCIENT-FORK: check the destination before committing the child.
+        yield* requireChildCheckout(workspaceStrategy);
       } else if (input.isolation === "worktree" && !isRetryOfAcceptedDelegation) {
         const project = yield* requireProject(parent.thread.projectId);
         const base = yield* gitDriver
@@ -4618,7 +4626,7 @@ const make = Effect.gen(function* () {
         ) {
           return yield* failure(
             "invalid_request",
-            "create_threads makes threads in this thread's project. Omit target.projectId and target.environmentId, or use t3_thread_launch with projectId or environmentId for another one.",
+            "create_threads makes threads in this thread's project. Omit target.projectId and target.environmentId, or use scient_thread_launch with projectId or environmentId for another one.",
           );
         }
         const parentNodeId = parentRun.rootNodeId;
