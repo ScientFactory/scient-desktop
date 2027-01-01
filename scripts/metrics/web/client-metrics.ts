@@ -689,7 +689,9 @@ export const measureLoads = Effect.fn("clientMetrics.measureLoads")(function* (
     for (let round = 0; round < rounds; round++) {
       for (const cache of ["cold", "cached"] as const) {
         const reading = yield* sampleLoad(page, seeded.origin + path, selector, cache);
-        loads.push({ page: name, cache, ...reading });
+        // SCIENT-FORK: authenticated setup may redirect. Omit pairing data and synthetic thread IDs.
+        const landingPath = thread ? undefined : new URL(page.url()).pathname;
+        loads.push({ page: name, cache, ...reading, ...(landingPath ? { landingPath } : {}) });
       }
     }
   }

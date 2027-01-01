@@ -4,11 +4,29 @@ Compare matched workloads with `ab <checkoutA> <checkoutB>` on one machine.
 Use each runner's `--help` for cases.
 
 - [Server](../../scripts/metrics/server) — `vp run report:server run --only rest,quiet,working`
-  measures fixed cost, thread scaling and editing throughput. Requires the real Claude CLI.
+  measures fixed cost, thread scaling and editing throughput. Only startup and rest can run without the Claude CLI.
   Use `--no-agent-scope` **only on Linux** to match macOS and Windows.
 - [Web](../../scripts/metrics/web) — install with `node scripts/node_modules/playwright-core/cli.js install --only-shell chromium`.
   For `vp run report:client`, inspect later long tasks in `--trace` for shortcut latency.
   Compare `--renders` runs separately. Use at least two independent runs per side.
+
+## Scient comparisons on GitHub
+
+Use a branch starting with `perf/compare/` for a same-repository PR that needs a
+[performance comparison](../../.github/workflows/scient-performance.yml) against its base.
+For a manual run, choose the reference branch `main` or the T3 commit recorded in the
+candidate's `upstream-state.json`. Ordinary PRs and the merge queue run no extra benchmarks.
+
+One Linux runner measures both revisions in A, B, B, A order. A is the reference.
+The server uses synthetic state without provider turns. Chromium loads production builds,
+switches short and long threads, types, scrolls and opens the command palette.
+Check the setup landing paths before comparing page loads. An authenticated client
+can redirect from `/welcome` to `/getting-started`. Use the thread load for a shared task.
+
+The summary flags possible regressions. Download the `performance` artifact for the raw
+samples, revisions and machine load. Missing rounds and skipped cases fail the job.
+Repeat noisy results with more rounds before drawing conclusions. These runs do not
+measure packaged Electron memory, paid model latency or long-running leaks.
 
 ## Wire and payload budgets
 
