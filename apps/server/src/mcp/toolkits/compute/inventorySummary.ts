@@ -121,6 +121,8 @@ const guidance = {
 };
 
 function packageAdvice(environment: Shell["environment"], origin: string | undefined) {
+  if (environment === "none")
+    return "Stop and report shell.problem. Do not run the script with another Python. Restore the environment and recheck before retrying.";
   if (environment !== "project")
     return "Restore or create the checkout's environment from its dependency files before relying on project packages. Do not install into this default.";
   if (origin === ".conda" || origin?.startsWith("pixi:"))

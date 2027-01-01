@@ -677,6 +677,8 @@ export type ComputeManagedRuntimeStatus = typeof ComputeManagedRuntimeStatus.Typ
 export const ComputeRuntimeProfile = Schema.Struct({
   languageId: ComputeLanguageId,
   source: ComputeRuntimeSource,
+  /** A selected interpreter can also be a project or managed installation. */
+  configured: Schema.optional(Schema.Boolean),
   executable: Schema.NonEmptyString.check(Schema.isMaxLength(4096)),
   languageVersion: Label,
   architecture: Schema.NullOr(Label),

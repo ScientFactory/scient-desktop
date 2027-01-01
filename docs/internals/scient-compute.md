@@ -222,9 +222,9 @@ checks and Windows registry entries. A full refresh also rereads the registry.
 Use the returned executable only in `shell.cwd`. Check `shell.environment` before relying
 on packages. A machine fallback can run a plain script without having the project's dependencies.
 Selecting the checkout's own environment keeps its package advice. A broken project choice
-returns no default and explains the problem. Check the checkout before diagnosing a missing
-package from a PATH interpreter. Restore dependencies with
-the project's own tools and check the original import again. Packages added only to Compute
+returns no default and explains the problem. Stop and report it. Running the same script with
+a different Python can give misleading results. Restore dependencies with the project's own
+tools and check the original import again. Packages added only to Compute
 are unavailable to ordinary shell commands. This guidance changes neither PATH nor shell startup.
 
 Agents get one rule for Compute against their shell, in `ScientAwareness.ts` and repeated by the

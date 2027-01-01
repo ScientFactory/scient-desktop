@@ -230,7 +230,11 @@ it.effect("refreshes only the thread checkout's Python and keeps a broken choice
     selected = null;
     expect((yield* request).languages[0]).toMatchObject({
       default: null,
-      shell: { cwd, problem: "broken venv" },
+      shell: {
+        cwd,
+        problem: "broken venv",
+        packages: expect.stringContaining("Do not run the script with another Python"),
+      },
     });
     selected = cwd + "/.conda/bin/python";
     origin = ".conda";

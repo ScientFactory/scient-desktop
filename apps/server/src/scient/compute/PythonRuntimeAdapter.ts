@@ -526,12 +526,12 @@ export function makePythonRuntimeAdapter(
         : (pathMatches(
             context,
             context.platform === "win32" && !configured.toLowerCase().endsWith(".exe")
-              ? [configured, configured + ".exe"]
+              ? [configured + ".exe"]
               : [configured],
           )[0] ?? null);
-    // Compare interpreter paths, never symlink targets or directory prefixes. A nested
-    // worktree can have its own venv backed by the very same base interpreter.
-    const match =
+    // A nested worktree can have its own venv backed by the same base interpreter.
+    // Match paths before considering aliases.
+    const exact =
       resolved === null
         ? undefined
         : available.find(
@@ -539,6 +539,27 @@ export function makePythonRuntimeAdapter(
               executable === resolved ||
               (context.platform === "win32" && path.relative(executable, resolved) === ""),
           );
+    // A venv's python3 may also appear separately on PATH. Only treat it as
+    // an alias when it points to the same interpreter in the same bin folder.
+    let match = exact;
+    if (
+      resolved !== null &&
+      context.platform !== "win32" &&
+      exact?.source !== "managed" &&
+      exact?.source !== "project" &&
+      /^python3(?:\.\d+)?$/u.test(path.basename(resolved))
+    ) {
+      const target = context.host.realPath(resolved);
+      if (target !== null) {
+        match =
+          found.find(
+            ({ source, executable }) =>
+              source === "project" &&
+              path.dirname(executable) === path.dirname(resolved) &&
+              context.host.realPath(executable) === target,
+          ) ?? exact;
+      }
+    }
     const choice: DiscoveredRuntime | null = !configured
       ? null
       : {
@@ -559,7 +580,7 @@ export function makePythonRuntimeAdapter(
       choice,
       match,
       candidates: pythonCandidates(
-        found.filter((row) => row !== match),
+        found.filter((row) => row !== exact),
         choice,
         managed,
       ),
@@ -607,15 +628,17 @@ export function makePythonRuntimeAdapter(
     function* (request) {
       if (request.refresh === true) probes.clear();
       const context = yield* discoveryContext;
-      const { candidates, managed } = yield* candidatesFor(request);
+      const { candidates, managed, choice } = yield* candidatesFor(request);
       const profiles = candidates.flatMap((candidate) => {
-        if (candidate.problem === null) {
-          problems.delete(candidate.executable);
-          return [profileFromFiles(context, candidate, managed?.version ?? null)];
-        }
-        return keepsUnusableProfile(candidate)
-          ? [unusableProfile(candidate, candidate.problem)]
-          : [];
+        if (candidate.problem !== null && !keepsUnusableProfile(candidate)) return [];
+        if (candidate.problem === null) problems.delete(candidate.executable);
+        const profile =
+          candidate.problem === null
+            ? profileFromFiles(context, candidate, managed?.version ?? null)
+            : unusableProfile(candidate, candidate.problem);
+        return [
+          candidate.executable === choice?.executable ? { ...profile, configured: true } : profile,
+        ];
       });
       const seen = new Set<string>();
       const found = profiles.filter((profile) => {

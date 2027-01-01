@@ -476,9 +476,17 @@ it.layer(Layer.succeed(RuntimeDiscoveryHostReference, fakeDiscoveryHost({})))(
           selected: null,
           problem: expect.stringContaining("not found"),
         });
+        expect(yield* inspect("python")).toMatchObject({
+          mode: "explicit",
+          selected: { profile: { executable: "/p/.venv/bin/python", source: "project" } },
+        });
+        expect(yield* inspect("/p/.venv/bin/python3")).toMatchObject({
+          mode: "explicit",
+          selected: { profile: { source: "project", origin: ".venv" } },
+        });
         expect(yield* inspect("python3")).toMatchObject({
           mode: "explicit",
-          selected: { profile: { executable: "/system/python3" } },
+          selected: { profile: { executable: "/p/.venv/bin/python3" } },
         });
       }).pipe(
         onHost(
@@ -490,8 +498,10 @@ it.layer(Layer.succeed(RuntimeDiscoveryHostReference, fakeDiscoveryHost({})))(
               "/p/.conda/conda-meta/history",
               "/p/worktree/.venv/bin/python",
             ],
+            text: { "/p/.venv/pyvenv.cfg": "version = 3.12.1\n" },
+            links: { "/p/.venv/bin/python3": "/p/.venv/bin/python" },
           }),
-          { PATH: "/system" },
+          { PATH: "/p/.venv/bin:/system" },
         ),
       ),
     );
@@ -516,12 +526,21 @@ it.layer(Layer.succeed(RuntimeDiscoveryHostReference, fakeDiscoveryHost({})))(
           configured: true,
           problem: expect.stringContaining("base Python"),
         });
+        const windows = yield* adapter.discover({
+          projectRoot: null,
+          configuredExecutable: "python",
+        });
+        expect(windows[0]?.executable).toBe("C:\\Tools\\python.exe");
       }).pipe(
         Effect.provideService(
           RuntimeDiscoveryHostReference,
           fakeDiscoveryHost({
             separator: "\\",
-            files: ["C:\\Study\\.venv\\Scripts\\python.exe", "C:\\Tools\\python.exe"],
+            files: [
+              "C:\\Study\\.venv\\Scripts\\python.exe",
+              "C:\\Tools\\python.exe",
+              "C:\\Tools\\python",
+            ],
             text: { "C:\\Study\\.venv\\pyvenv.cfg": "home = C:\\gone\n" },
           }),
         ),
