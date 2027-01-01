@@ -5097,7 +5097,7 @@ const make = Effect.gen(function* () {
         const generation = tab.navigationGeneration;
         // SCIENT-FORK:END
         // SCIENT-FORK
-        const { downloadLink } = await recordAction(tab, "click", () =>
+        const { downloadLink, pending } = await recordAction(tab, "click", () =>
           // SCIENT-FORK
           ServerBrowserPage.click(tab.page, clickInput, pointerFor(tab), assertCurrent),
         );
@@ -5114,7 +5114,8 @@ const make = Effect.gen(function* () {
             (tab.navigationGeneration > generation &&
               tab.settledGeneration < tab.navigationGeneration),
         );
-        return download === undefined ? undefined : { download };
+        if (download !== undefined) return { download };
+        return pending ? { observationWarning: ServerBrowserPage.CLICK_PENDING } : undefined;
         // SCIENT-FORK:END
       }
       case "hover":

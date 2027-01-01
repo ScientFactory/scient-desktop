@@ -123,7 +123,14 @@ export const toOperationError = (
       message: `${ambiguous[1]} matches ${ambiguous[2]} elements. Use aria-ref=<ref> from a preview_snapshot, or a selector only one of them matches.`,
     });
   // SCIENT-FORK:END
-  if (/while parsing selector|Unknown engine|Unexpected token/i.test(message)) {
+  // SCIENT-FORK:START — Every way Playwright and the page refuse to read a target.
+  if (
+    /while parsing (?:css )?selector|Unknown engine|Unexpected token|is not a valid (?:selector|XPath expression)|Unknown attribute "|Invalid regular expression/i.test(
+      // A target can hold a line break; the page's own text only follows in the call log.
+      message.split("\nCall log:")[0]!,
+    )
+  ) {
+    // SCIENT-FORK:END
     return new ServerBrowserOperationError({
       tag: "PreviewAutomationInvalidSelectorError",
       message: firstLine,
@@ -228,11 +235,13 @@ const revokeRefs = (state: PageRefs) => {
   // SCIENT-FORK:END
 };
 
+// SCIENT-FORK: Page.frameNavigated distinguishes reloads from same-address history updates.
+const shownUrls = new WeakMap<Page, string>();
 const refsFor = (page: Page) => {
   let state = pageRefs.get(page);
   if (!state) {
-    // SCIENT-FORK:START — A frame's own change revokes refs without ending a read of the page
-    // around it: the read itself checks the frames it shows.
+    // SCIENT-FORK:START — Track changed frames during a read. An unrelated frame
+    // starting or leaving must not revoke the main document's controls.
     const created: PageRefs = {
       generation: nextRefGeneration(),
       refs: new Map<string, string>(),
@@ -243,21 +252,31 @@ const refsFor = (page: Page) => {
     };
     state = created;
     pageRefs.set(page, created);
+    if (shownUrls.has(page)) shownUrls.set(page, page.url());
     const frameChanged = (frame: Frame) => {
       created.changedFrames.set(frame, ++created.frameChanges);
-      revokeRefs(created);
+      created.generation = nextRefGeneration();
+      // Native refs distinguish framed controls but do not identify their owning Frame here.
+      for (const [ref, nativeRef] of created.refs)
+        if (nativeRef.startsWith("f")) created.refs.delete(ref);
     };
-    page.on("framenavigated", (frame) =>
-      frame === page.mainFrame() ? invalidateRefs(page) : frameChanged(frame),
-    );
+    page.on("framenavigated", (frame) => {
+      if (frame !== page.mainFrame()) return frameChanged(frame);
+      const shown = shownUrls.get(page);
+      const url = page.url();
+      if (shown !== undefined) shownUrls.set(page, url);
+      // A new address can select another record even when its controls look identical.
+      if (shown === url) created.revision += 1;
+      else invalidateRefs(page);
+    });
     page.on("framedetached", frameChanged);
     page.on("dialog", () => {
       for (const opened of created.onDialog) opened();
     });
-    // SCIENT-FORK:END
   }
   return state;
 };
+// SCIENT-FORK:END
 
 // SCIENT-FORK:START — Requests a page awaits the whole answer to, which may yet bring a target.
 const unanswered = new WeakMap<Page, Set<Request>>();
@@ -268,14 +287,38 @@ export const watchPage = (page: Page, cdp: CDPSession) => {
   page.on("request", (request) => requests.add(request));
   page.on("requestfinished", (request) => requests.delete(request));
   page.on("requestfailed", (request) => requests.delete(request));
-  // A new document abandons what the last one awaited, and nothing reports those requests.
+  shownUrls.set(page, page.url());
   cdp.on("Page.frameNavigated", ({ frame }) => {
-    if (!frame.parentId) requests.clear();
+    if (frame.parentId) return;
+    // A new document abandons what the last one awaited, and nothing reports those requests.
+    requests.clear();
+    // Reloaded, it has the same address and none of the same controls.
+    invalidateRefs(page);
   });
 };
 /** An event stream stays open for as long as the page does, so it is not waited for. */
 const isFetching = (page: Page) =>
   [...(unanswered.get(page) ?? [])].some((request) => request.resourceType() !== "eventsource");
+// SCIENT-FORK:END
+
+// SCIENT-FORK:START
+const staleRef = () =>
+  new ServerBrowserOperationError({
+    tag: "PreviewAutomationInvalidSelectorError",
+    message:
+      "This element ref is stale or belongs to another tab. Take a fresh snapshot and use its locator.",
+    detail: { staleRef: true },
+  });
+const isRef = (selector: string | undefined) => /^\s*aria-ref\s*=/.test(selector ?? "");
+/** How long the page may take to put back an element it took out. */
+const REF_RETURN_MS = 500;
+/** A ref names one element, so once the page has dropped it no longer wait finds it. */
+const requireRefShown = async (locator: Locator) => {
+  const gone = await locator
+    .waitFor({ state: "attached", timeout: REF_RETURN_MS })
+    .then(() => false, isTimeout);
+  if (gone) throw staleRef();
+};
 // SCIENT-FORK:END
 
 const targetLocator = (
@@ -291,14 +334,8 @@ const targetLocator = (
   if (/(?:^|>>)\s*\*?aria-ref\s*=/.test(engines)) {
     const ref = /^\s*aria-ref\s*=\s*(\S+)\s*$/.exec(selector)?.[1];
     const nativeRef = ref === undefined ? undefined : pageRefs.get(page)?.refs.get(ref);
-    if (nativeRef === undefined) {
-      throw new ServerBrowserOperationError({
-        tag: "PreviewAutomationInvalidSelectorError",
-        message:
-          "This element ref is stale or belongs to another tab. Take a fresh snapshot and use its locator.",
-        detail: { staleRef: true },
-      });
-    }
+    // SCIENT-FORK
+    if (nativeRef === undefined) throw staleRef();
     return page.locator(`aria-ref=${nativeRef}`);
   }
   // Playwright's strict locators reject ambiguous controls rather than acting on row one.
@@ -1715,13 +1752,18 @@ const CHANGED_INPUT = {
     `after part of the ${action} was sent, so the rest was stopped. Check the outcome before continuing.`,
 };
 /** Holds an action's target to what it stood for when the agent chose it. */
-const holdTarget = (
+const holdTarget = async (
   page: Page,
   locator: Locator,
   selector: string | undefined,
   at?: "press" | "hover" | "drop",
   time?: CheckTime,
-) => HeldTarget.hold(page, locator, /^\s*aria-ref\s*=/.test(selector ?? ""), at, time);
+) => {
+  const byRef = isRef(selector);
+  const held = await HeldTarget.hold(page, locator, byRef, at, time);
+  if (byRef && held.missing) await requireRefShown(locator);
+  return held;
+};
 /** Says how the target changed, when that is why `run` was stopped, and what was sent. */
 const refusingChanges = async <A>(page: Page, action: string, run: () => Promise<A>) => {
   try {
@@ -1793,8 +1835,9 @@ export const click = async (
   pointer?: PointerReporter,
   // SCIENT-FORK: Check ownership after locating the target and drawing the pointer.
   assertCurrent: () => void = Function.constVoid,
-  // SCIENT-FORK: Whether the click was on a link that saves a file.
-): Promise<{ readonly downloadLink: boolean }> => {
+  // SCIENT-FORK: Whether the click was on a link that saves a file, and whether the page it leads to
+  // had yet to answer when the time ran out.
+): Promise<{ readonly downloadLink: boolean; readonly pending: boolean }> => {
   // One deadline across steps keeps the reply inside the broker's grace; Playwright reads 0 as none.
   const deadline = Date.now() + (input.timeoutMs ?? DEFAULT_TIMEOUT_MS);
   const remaining = () => Math.max(1, deadline - Date.now());
@@ -1810,6 +1853,18 @@ export const click = async (
   }
 };
 
+// SCIENT-FORK:START — Playwright waits for the page a click leads to, which can outlast the action.
+// Its log then ends after the click went out, and a click reported as failed would be sent twice.
+/** Said beside the result of a click whose page has not answered yet. */
+export const CLICK_PENDING =
+  "The click was sent, and the page it leads to has not loaded yet. Do not click again. Wait for it with preview_wait_for or preview_snapshot.";
+const logLines = (cause: Error) =>
+  NodeUtil.stripVTControlCharacters(cause.message)
+    .split("\n")
+    // Repeated steps are folded into one, which starts with their count.
+    .map((line) => line.trim().replace(/^(?:- *)?(?:\d+ × *)?/, ""));
+// SCIENT-FORK:END
+
 // A count after the timeout cannot establish dispatch. A click can time out waiting for navigation.
 const namedTargetTimeout = async (action: "click" | "hover", locator: Locator, cause: unknown) => {
   if (!(cause instanceof Error && cause.name === "TimeoutError")) return cause;
@@ -1821,8 +1876,16 @@ const namedTargetTimeout = async (action: "click" | "hover", locator: Locator, c
       timer = setTimeout(() => resolve(undefined), TARGET_COUNT_MS);
     }),
   ]).finally(() => clearTimeout(timer));
+  // SCIENT-FORK:START
+  const log = logLines(cause);
+  const unsent = log.includes("Call log:") && !log.includes("performing click action");
   const warning =
-    action === "click" ? "Click dispatch is unknown. Check the page before retrying. " : "";
+    action !== "click"
+      ? ""
+      : unsent
+        ? "No click was sent. "
+        : "Click dispatch is unknown. Check the page before retrying. ";
+  // SCIENT-FORK:END
   const reason =
     matches === undefined
       ? "The number of matches after the timeout is unknown."
@@ -1862,6 +1925,8 @@ const clickTarget = async (
   const downloadLink = locator !== null && (await onDownloadLink(locator));
   // SCIENT-FORK: Stop before dispatch when control changed during the pointer move.
   assertCurrent();
+  // SCIENT-FORK
+  let pending = false;
   const options = { button: input.button ?? "left", clickCount: input.clickCount ?? 1 } as const;
   const clicked =
     held === null
@@ -1877,12 +1942,15 @@ const clickTarget = async (
             });
           await guard.check();
           assertCurrent();
-          return element.click({ ...options, timeout: timeout() });
+          return element.click({ ...options, timeout: timeout() }).catch((cause: unknown) => {
+            pending = isTimeout(cause) && logLines(cause as Error).includes("click action done");
+            if (!pending) throw cause;
+          });
         });
   // SCIENT-FORK:END
   await orDialog(page, clicked, Function.constVoid);
   // SCIENT-FORK
-  return { downloadLink };
+  return { downloadLink, pending };
 };
 
 type FocusCandidate = EventTarget & {
@@ -2627,6 +2695,7 @@ export const scroll = async (
   const remaining = () => Math.max(1, deadline - Date.now());
   await interruptedPressReleased(page, remaining);
   const locator = targetLocator(page, input);
+  if (locator !== null && isRef(input.locator ?? input.selector)) await requireRefShown(locator);
   const aimed =
     locator !== null || input.x !== undefined
       ? await targetPoint(page, locator, input, remaining)
@@ -2919,6 +2988,8 @@ export const waitFor = async (
   caller?.throwIfAborted();
   const timeoutMs = input.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const locator = targetLocator(page, input);
+  // SCIENT-FORK
+  if (locator !== null && isRef(input.locator ?? input.selector)) await requireRefShown(locator);
   const { text, urlIncludes } = input;
   const checks: Array<() => Promise<boolean>> = [];
   if (locator !== null) checks.push(async () => (await locator.count()) > 0);

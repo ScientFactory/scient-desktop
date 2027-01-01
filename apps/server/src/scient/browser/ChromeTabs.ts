@@ -228,8 +228,8 @@ async function act(loan: Loan, request: Request, deadline: number, check?: () =>
         timeout,
         check,
       );
-    case "click":
-      await Page.click(
+    case "click": {
+      const { pending } = await Page.click(
         page,
         {
           ...(await Page.fromScreenshotPixels(
@@ -241,7 +241,9 @@ async function act(loan: Loan, request: Request, deadline: number, check?: () =>
         undefined,
         check,
       );
+      if (pending) return { observationWarning: Page.CLICK_PENDING };
       break;
+    }
     case "type":
       await Page.type(
         page,
@@ -595,7 +597,6 @@ export class ChromeTabs {
       });
       loan.page.on("framenavigated", (frame) => {
         if (frame === loan.page.mainFrame()) {
-          Page.invalidateRefs(loan.page);
           delete loan.dialog;
           delete loan.chooser;
         }

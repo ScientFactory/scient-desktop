@@ -526,6 +526,133 @@ describe("server browser pages in Chromium", () => {
     expect(steps.every((step) => step.length <= 200 && !step.startsWith("-"))).toBe(true);
   });
 
+  // regression: a delivered click whose page was slow failed as "Click dispatch is unknown", so an
+  // agent could submit the form twice.
+  it("returns a click that was sent, though the page it leads to is still on its way", async () => {
+    const answer = Promise.withResolvers<void>();
+    const posts: string[] = [];
+    await page.route("https://app.example/**", async (route) => {
+      if (route.request().method() === "POST") {
+        posts.push(route.request().url());
+        await answer.promise;
+      }
+      await route.fulfill({
+        contentType: "text/html",
+        body: `<form method=post action=/order><button>Place order</button></form>`,
+      });
+    });
+    await page.goto("https://app.example/cart");
+    expect(
+      await ServerBrowserPage.click(page, { selector: "button", timeoutMs: 2_000 }),
+    ).toMatchObject({ pending: true });
+    answer.resolve();
+    await page.waitForURL("https://app.example/order");
+    expect(posts).toEqual(["https://app.example/order"]);
+    expect(await ServerBrowserPage.click(page, { selector: "form" })).toMatchObject({
+      pending: false,
+    });
+  });
+
+  it("says that no click was sent to a target something else covers", async () => {
+    await page.setContent(`<button onclick="document.title = 'clicked'">Save</button>
+      <p style="position: fixed; inset: 0; margin: 0">click action done</p>`);
+    const failure = await ServerBrowserPage.click(page, {
+      selector: "button",
+      timeoutMs: 1_500,
+    }).catch((error: unknown) => error);
+    expect(failure).toMatchObject({
+      tag: "PreviewAutomationTimeoutError",
+      message: expect.stringMatching(
+        /^No click was sent\. .*another element intercepts pointer events\.$/,
+      ),
+    });
+    expect(await page.title()).toBe("");
+  });
+
+  it.each([
+    "getByRole('button', { name: 'Save' })",
+    "button:contains('Save\\nas')",
+    "#1st",
+    "//button[",
+    "role=button[title='Save']",
+    "text=/Save(/",
+  ])("tells a target it cannot read from one that is missing: %s", async (locator) => {
+    await page.setContent("<button>Save</button>");
+    const failure = await ServerBrowserPage.click(page, { locator }).catch((error: unknown) =>
+      ServerBrowserPage.toOperationError(error),
+    );
+    expect(failure).toMatchObject({ tag: "PreviewAutomationInvalidSelectorError" });
+  });
+
+  // regression: an ad, chat or payment frame coming or going revoked every ref on the page.
+  it("keeps a ref while other frames change, and revokes it when its own page does", async () => {
+    await page.route("https://app.example/**", (route) =>
+      route.fulfill({
+        contentType: "text/html",
+        body: route.request().url().endsWith("/frame")
+          ? "<button>Pay</button>"
+          : `<h1>Board</h1><button onclick="document.title += 'x'">Save</button>`,
+      }),
+    );
+    await cdp.send("Page.enable");
+    ServerBrowserPage.watchPage(page, cdp);
+    await page.goto("https://app.example/board");
+    const refsOf = async (...names: ReadonlyArray<string>) => {
+      const { accessibilityTree } = await ServerBrowserPage.snapshotMetadata({
+        page,
+        cdp,
+        renderScale: 2,
+        ...timeline,
+      });
+      return names.map((name) => {
+        const shown = new RegExp(`"${name}".*?\\[ref=(\\S+?)\\]`).exec(String(accessibilityTree));
+        return `aria-ref=${shown![1]!}`;
+      });
+    };
+    const refOf = async (name: string) => (await refsOf(name))[0]!;
+    const click = (locator: string) =>
+      ServerBrowserPage.click(page, { locator }).then(
+        () => "sent",
+        (error: ServerBrowserPage.ServerBrowserOperationError) => error.detail,
+      );
+    const stale = { staleRef: true };
+    const addFrame = async () => {
+      await page.evaluate(`{
+        const frame = document.createElement("iframe");
+        frame.src = "/frame";
+        document.body.append(frame);
+      }`);
+      await page.frameLocator("iframe").last().getByRole("button").waitFor();
+    };
+
+    const save = await refOf("Save");
+    await addFrame();
+    expect(await click(save)).toBe("sent");
+    await page.evaluate("history.replaceState({ scroll: 1 }, '')");
+    expect(await click(save)).toBe("sent");
+
+    // A frame's own refs still end with any frame change, and the page's do not.
+    const [pay, saveAgain] = (await refsOf("Pay", "Save")) as [string, string];
+    expect(await click(pay)).toBe("sent");
+    await addFrame();
+    expect(await click(pay)).toEqual(stale);
+    await page.evaluate("document.querySelector('iframe').remove()");
+    expect(await click(saveAgain)).toBe("sent");
+    expect(await page.title()).toBe("xxx");
+
+    // The same controls at another address can stand for another record.
+    await page.evaluate("history.pushState({}, '', '/board?item=2')");
+    await page.waitForURL("**/board?item=2");
+    expect(await click(saveAgain)).toEqual(stale);
+    const reloaded = await refOf("Save");
+    await page.reload();
+    expect(await click(reloaded)).toEqual(stale);
+    // One the page took out is stale too: no wait brings it back.
+    const removed = await refOf("Save");
+    await page.evaluate("document.querySelector('button').remove()");
+    expect(await click(removed)).toEqual(stale);
+  });
+
   it("keeps a slow script running and gives its result to a later wait", async () => {
     await page.setContent("<title>Ready</title>");
     // The page's own clock runs the script, so its delay is real; the wait outlasts the limit.

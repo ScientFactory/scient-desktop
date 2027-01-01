@@ -676,6 +676,8 @@ export class HeldTarget {
   private expected: TargetIdentity | undefined;
   private readonly at: PageTask["at"];
   private readonly time: CheckTime;
+  /** The page showed no such element when it was first looked up. */
+  missing = false;
   private constructor(
     locator: Locator,
     at: PageTask["at"],
@@ -704,9 +706,11 @@ export class HeldTarget {
     time = new CheckTime(),
   ) {
     const known = records.get(page);
+    let missing = false;
     const expected = await time.take(
       (async () => {
         const elements = await locator.elementHandles();
+        missing = elements.length === 0;
         const [element] = elements;
         try {
           if (!element || elements.length !== 1) return undefined;
@@ -721,7 +725,9 @@ export class HeldTarget {
         }
       })(),
     );
-    return new HeldTarget(locator, at, byRef, known, expected, time);
+    const held = new HeldTarget(locator, at, byRef, known, expected, time);
+    held.missing = missing;
+    return held;
   }
 
   private static async guardOn(
