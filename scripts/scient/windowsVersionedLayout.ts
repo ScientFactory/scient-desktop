@@ -144,10 +144,11 @@ export function renderWindowsVersionedLayoutMacros(): string {
     "!macroend",
     "",
     // Before the old version's uninstaller, which moves every file here. 0.6.46's deletes its
-    // releases first, so one it cannot move would leave no app that starts. Same tries and
-    // question as the template's for an app that does not close.
+    // releases first, so one it cannot move would leave no app that starts, and after any failed
+    // uninstall the template waits for an answer even in a silent update. Same tries and question
+    // as the template's for an app that does not close.
     "!macro scientRequireFreeFiles",
-    '  ${If} ${FileExists} "$INSTDIR\\current.json"',
+    '  ${If} ${FileExists} "$INSTDIR\\${UNINSTALL_FILENAME}"',
     "    Push $0",
     "    Push $1",
     "    StrCpy $1 0",
