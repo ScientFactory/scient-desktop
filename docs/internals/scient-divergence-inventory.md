@@ -108,4 +108,10 @@ Missing/undecodable objects or paths, encoding errors, binary/nonregular content
 
 Reports distinguish `marked`, `new-debt`, `reviewed-historical-debt`, and `unresolved`; opt-in format reviews additionally expose `reviewed-format-exception`. Advisory mode exits 0 for a completed inventory even when it reports debt. `--ratchet` exits 1 for new debt or unresolved findings, and 2 for unavailable inputs or an invalid review input. Its only clean claim is `no-new-debt-within-declared-scope`; reviewed historical debt stays visible. This is not a universal ownership, preservation, or release gate. CI activation requires independent tool review and final composed debt triage.
 
+Focused regressions run independently of Vitest:
+
+```sh
+node --test scripts/scient-divergence-inventory.node-test.mjs
+```
+
 During concurrent alignment work, run installs, tests, formatting, lint, and hooks through the coordinator's shared check scheduler.

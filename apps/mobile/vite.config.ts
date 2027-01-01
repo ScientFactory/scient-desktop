@@ -95,7 +95,9 @@ const babel: {
 const babelConfig = require("./babel.config.js")({ cache: () => {} });
 const testPlatform = process.env.T3_MOBILE_TEST_PLATFORM === "android" ? "android" : "ios";
 
-// The CI package step always sets TEST_PACKAGES, including for a full run.
+// SCIENT-FORK:START — T3's CI sets TEST_PACKAGES to split `test`. Scient's runs the two tasks below
+// as steps of their own, so that a change that cannot affect compiling skips only that one.
+// SCIENT-FORK:END
 // Keep local file filters on the single Vitest command.
 const splitCompiler = process.env.TEST_PACKAGES !== undefined;
 const testCache = {

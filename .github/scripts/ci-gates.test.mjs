@@ -52,6 +52,59 @@ test("a gate whose tests or detection fail reports nothing, and the others still
   );
 });
 
+test("only a required gate's failure fails Changes, and each answer carries its gate's name", (t) => {
+  // The runner compares its own path with the one Node resolved, and a Mac's is behind a link.
+  const directory = NodeFS.realpathSync(
+    NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "ci-gates-cli-")),
+  );
+  t.after(() => NodeFS.rmSync(directory, { recursive: true, force: true }));
+  // Stand-ins beside a copy of the runner: each gate says no, unless it is the one that breaks.
+  NodeFS.copyFileSync(
+    NodePath.join(import.meta.dirname, "ci-gates.mjs"),
+    NodePath.join(directory, "ci-gates.mjs"),
+  );
+  const script = (gate) =>
+    `import { appendFileSync } from "node:fs";
+if (process.env.BREAKS === ${JSON.stringify(gate)}) process.exit(1);
+appendFileSync(process.env.GITHUB_OUTPUT, "changed=false\\n");`;
+  for (const { name, test: tests, detect } of GATES) {
+    if (tests) NodeFS.writeFileSync(NodePath.join(directory, tests), "");
+    NodeFS.writeFileSync(
+      NodePath.join(directory, detect[0]),
+      detect[0].endsWith(".cjs")
+        ? script(name).replace(/^import .*$/m, 'const { appendFileSync } = require("node:fs");')
+        : script(name),
+    );
+  }
+  const { NODE_TEST_CONTEXT: _, ...inherited } = process.env;
+  for (const [breaks, status] of [
+    ["macos_overleaf", 0],
+    ["compute", 1],
+  ]) {
+    const output = NodePath.join(directory, `output-${breaks}`);
+    NodeFS.writeFileSync(output, "");
+    const result = NodeChildProcess.spawnSync(
+      process.execPath,
+      [NodePath.join(directory, "ci-gates.mjs")],
+      {
+        encoding: "utf8",
+        env: {
+          ...inherited,
+          BREAKS: breaks,
+          GITHUB_EVENT_NAME: "pull_request",
+          GITHUB_OUTPUT: output,
+          RUNNER_TEMP: directory,
+        },
+      },
+    );
+    assert.equal(result.status, status, result.stdout + result.stderr);
+    assert.deepEqual(
+      NodeFS.readFileSync(output, "utf8").trim().split("\n"),
+      GATES.filter((gate) => gate.name !== breaks).map((gate) => `${gate.name}_changed=false`),
+    );
+  }
+});
+
 // A moved file keeps its old name in a gate, which then silently stops selecting its lanes. Git's
 // list is compared, not the disk: a Mac's ignores case.
 test("every repository path a gate names exists", () => {

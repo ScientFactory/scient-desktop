@@ -40,8 +40,8 @@ const AFTER_FAILURE = /^(Post |Save |Upload |Run actions\/(upload-artifact|cache
 // they run after an earlier failure, so when one is skipped its own condition (such as its matrix
 // part, or a run without the WSL installer) was false.
 const RUN_DESPITE_FAILURE = [
-  "Verify SVG and PNG exports in Chromium",
-  "Explain Google's sign-in refusal in Electron's browser",
+  "Check mobile React Compiler coverage",
+  "Publish client wire benchmark report",
   "Publish transfer budget report",
   "Wait for the Linux prerequisites",
   "Download the Linux prerequisites",
@@ -53,6 +53,16 @@ const RUN_DESPITE_FAILURE = [
   "Launch the installed full WSL app",
   "Require the full WSL app to accept its server bytecode",
 ];
+// Steps that only one of ci.yml's `Test` jobs runs, also after a failure. Skipped there, it is a
+// check that never ran; on the other parts it was not theirs.
+const ONLY_IN_JOB = {
+  "Test mobile": "Test 2",
+  "Measure client wire benchmark": "Test 2",
+  "Verify SVG and PNG exports in Chromium": "Test 3",
+  "Explain Google's sign-in refusal in Electron's browser": "Test 3",
+  "Show a password's eye in Electron's browser": "Test 3",
+  "Save a download in Electron's browser": "Test 3",
+};
 const GATE = "Check";
 // ci-check.cjs ADVISORY jobs: evidence and upkeep beside the gate, which never block.
 const ADVISORY_JOBS = [
@@ -262,6 +272,12 @@ function ending(text) {
   return exit < 0 ? null : lines.slice(Math.max(0, exit - ENDING_LINES), exit).join("\n");
 }
 
+function mayBeSkipped(name, job) {
+  if (Object.hasOwn(ONLY_IN_JOB, name) && /^Test(?: \d+)?$/.test(job.name))
+    return job.name !== ONLY_IN_JOB[name];
+  return AFTER_FAILURE.test(name) || RUN_DESPITE_FAILURE.includes(name);
+}
+
 /** A failed job's steps must have run up to the failure, and only housekeeping skipped after. */
 function unrunSteps(job) {
   const steps = job.steps ?? [];
@@ -269,10 +285,7 @@ function unrunSteps(job) {
   return steps.filter(
     (step, index) =>
       (index < first && step.conclusion !== "success" && step.conclusion !== "skipped") ||
-      (index > first &&
-        step.conclusion === "skipped" &&
-        !AFTER_FAILURE.test(step.name) &&
-        !RUN_DESPITE_FAILURE.includes(step.name)) ||
+      (index > first && step.conclusion === "skipped" && !mayBeSkipped(step.name, job)) ||
       (step.conclusion !== "success" &&
         step.conclusion !== "skipped" &&
         step.conclusion !== "failure"),
@@ -465,6 +478,7 @@ module.exports = {
   AFTER_FAILURE,
   CONSEQUENCES,
   WITNESSES,
+  ONLY_IN_JOB,
   RUN_DESPITE_FAILURE,
   QUARANTINE_DAYS,
   REGISTER,

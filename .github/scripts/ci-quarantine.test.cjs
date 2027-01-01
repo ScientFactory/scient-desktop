@@ -7,6 +7,7 @@ const {
   AFTER_FAILURE,
   CONSEQUENCES,
   WITNESSES,
+  ONLY_IN_JOB,
   RUN_DESPITE_FAILURE,
   evaluate,
   isOpen,
@@ -658,14 +659,15 @@ test("steps that run despite an earlier failure say so in their workflow, wherev
     for (const [, condition] of conditions)
       assert.match(condition, /^(\$\{\{ !cancelled\(\) && |always\(\) && )/, name);
   }
-  // In the parts where they do not apply they are skipped by their own condition, which does
-  // not block a quarantined failure of the package tests before them.
+});
+
+test("a package job's quarantined failure blocks only when one of its own checks did not run", () => {
   const row = {
     owner: "CI",
     quarantined: "2026-11-17",
     expires: "2026-11-24",
-    id: "part-1-test",
-    job: "Test",
+    id: "package-test",
+    job: "Test *",
     step: "Test",
     test: "src/a.test.ts > one",
     signature: "Error: Test timed out in 30000ms.",
@@ -677,16 +679,36 @@ test("steps that run despite an earlier failure say so in their workflow, wherev
     "⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯",
     "      Tests  1 failed | 3 passed (4)",
   );
-  const part1 = job(7, "Test", [
-    step("Test", "failure"),
-    ...RUN_DESPITE_FAILURE.map((name) => step(name, "skipped")),
-    step("Post Checkout"),
-  ]);
-  const result = evaluate({
-    jobs: [part1],
-    logs: { 7: failure },
-    register: register(row),
-    now: NOW,
-  });
-  assert.equal(result.ok, true, result.blocked.join("\n"));
+  // What ci.yml runs after the package tests, with the part each condition names.
+  const ci = fs.readFileSync(path.join(ROOT, ".github/workflows/ci.yml"), "utf8");
+  const later = stepsAfter(ci, "Test").find((steps) => steps.some((s) => s.name === "Test mobile"));
+  const partOf = (s) => /matrix\.part == (\d+)/.exec(s.if)?.[1];
+  const jobName = (part) => (part === "1" ? "Test" : `Test ${part}`);
+  const own = later.filter((s) => partOf(s) && !s.if.includes("needs.changes"));
+  assert.deepEqual(Object.fromEntries(own.map((s) => [s.name, jobName(partOf(s))])), ONLY_IN_JOB);
+  const decide = (part, skipped) =>
+    evaluate({
+      jobs: [
+        job(7, jobName(part), [
+          step("Test", "failure"),
+          ...later.map((s) => step(s.name, skipped(s) ? "skipped" : "success")),
+          step("Post Checkout"),
+        ]),
+      ],
+      logs: { 7: failure },
+      register: register({ ...row, job: jobName(part) }),
+      now: NOW,
+    });
+  // As GitHub skips them: those of another part, and those that also wait for something else.
+  const elsewhere = (part) => (s) =>
+    (partOf(s) ?? part) !== part || /needs\.changes|outputs\.present/.test(s.if);
+  for (const part of ["1", "2", "3"]) {
+    const result = decide(part, elsewhere(part));
+    assert.equal(result.ok, true, result.blocked.join("\n"));
+    for (const check of own.filter((s) => partOf(s) === part)) {
+      const missing = decide(part, (s) => s === check || elsewhere(part)(s));
+      assert.equal(missing.ok, false, check.name);
+      assert.ok(missing.blocked.join("\n").includes(`${check.name} (skipped) did not run`));
+    }
+  }
 });

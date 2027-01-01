@@ -228,8 +228,9 @@ jobs:
           # Never a whole key: the newest copy is taken.
           key: git-main-v1-${{ github.run_id }}
           restore-keys: git-main-v1-
-      # Reads every object of the copy offline. A missing, damaged or unexpected one is deleted,
-      # and the checkout starts from nothing.
+      # Offline: requires every object that HEAD needs, and writes its files out. Only the checkout
+      # and `Require the tested commit` below vouch for the contents. A copy with a missing object,
+      # a hook or an unknown setting is deleted, and the checkout starts from nothing.
       - &check_git
         name: Check main's files
         id: git_copy

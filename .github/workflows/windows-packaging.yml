@@ -170,11 +170,19 @@ jobs:
     permissions:
       contents: read
       actions: read
+    env:
+      # The PR tier checks the installed app in this job, the full tier in installed_windows.
+      INSTALLED_APP_ELSEWHERE: ${{ inputs.tier != 'pr' }}
+    # The installer and the WSL payload this execution uploaded, for the jobs below that `need` this
+    # one. GitHub reruns those whenever this job runs again, and rerunning only them keeps its
+    # artifacts, so what they pass is always the installer of this job's latest execution.
     # The exact WSL payload this execution uploaded, for qualify_wsl_runtime. The first step and
     # the step after a successful upload both record the attempt, so a payload that an earlier
     # attempt of this job reported, or an upload that failed, never matches. Empty without WSL.
     outputs:
       started_attempt: ${{ steps.execution.outputs.attempt }}
+      installer_attempt: ${{ steps.installer_upload.outputs.artifact-id != '' && github.run_attempt || '' }}
+      installer_artifact_id: ${{ steps.installer_upload.outputs.artifact-id }}
       wsl_attempt: ${{ steps.wsl_uploaded.outputs.attempt }}
       wsl_artifact_id: ${{ steps.wsl_uploaded.outputs.artifact_id }}
       wsl_sha256: ${{ steps.wsl_uploaded.outputs.sha256 }}
@@ -315,11 +323,12 @@ jobs:
           key: windows-electron-downloads-v1-${{ hashFiles('node_modules/.pnpm/electron@*/node_modules/electron/package.json', 'node_modules/.pnpm/app-builder-lib@*/node_modules/app-builder-lib/package.json') }}
       - name: Align qualification package versions
         run: node scripts/update-release-package-versions.ts 0.6.22
-      # Here rather than just before the install that reads it, so that the bundles below have
-      # more time to arrive. 700 MB: saved below only from main, like the others. A miss
+      # For the launches in this job. Here rather than just before them, so that the bundles below
+      # have more time to arrive. 700 MB: saved only from main, by installed_windows. A miss
       # downloads the model once.
       - &speech_probe_inputs
         name: Restore verified speech probe inputs
+        if: ${{ env.INSTALLED_APP_ELSEWHERE != 'true' || inputs.wsl }}
         id: speech_cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -372,9 +381,15 @@ jobs:
           fi
           # SCIENT-FORK:END
           vp run dist:desktop:artifact "${args[@]}"
-      # Here rather than last, because upgrade_windows waits for it. The installer and its
-      # blockmap are already compressed; deflating them again only costs time.
+      # The one check of the installed app that needs a package (Effect, for the app's own decoder),
+      # bundled here so that the jobs below install nothing.
+      - name: Bundle the check of the installer's times
+        shell: bash
+        working-directory: scripts
+        run: node -e "require('esbuild').buildSync({ entryPoints:['qualify-windows-install-timing.mjs'], bundle:true, platform:'node', format:'esm', outfile:'../release/qualify-windows-install-timing.mjs' })"
+      # The installer and its blockmap are already compressed; deflating them again only costs time.
       - name: Upload the installer
+        id: installer_upload
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
           name: windows-packaging-installer
@@ -382,6 +397,7 @@ jobs:
             release/*.exe
             release/*.blockmap
             release/latest*.yml
+            release/qualify-windows-install-timing.mjs
           if-no-files-found: error
           retention-days: 7
           compression-level: 0
@@ -392,10 +408,7 @@ jobs:
           $stage = Get-ChildItem $env:TEMP -Directory -Filter 't3code-desktop-win-stage-*' | Sort-Object LastWriteTime -Descending | Select-Object -First 1
           if ($null -eq $stage) { throw 'Missing retained package stage' }
           "SCIENT_PACKAGING_UNPACKED=$(Join-Path $stage.FullName 'app/dist/win-unpacked')" >> $env:GITHUB_ENV
-      # The PR tier leaves out the next checks marked "full tier": the build above has just run the
-      # verifier's own check on these files, and the installed app below repeats the other two.
       - name: Verify the packaged app with the release verifier
-        if: ${{ inputs.tier != 'pr' }} # full tier
         shell: pwsh
         run: node scripts/verify-windows-desktop-artifact.ts --app-dir "$env:SCIENT_PACKAGING_UNPACKED" --arch x64 --build-version 0.6.22 --omit-wsl-runtime
       - name: Smoke-test the packaged resource monitor
@@ -406,23 +419,21 @@ jobs:
           $env:MONITOR = Join-Path $env:SCIENT_PACKAGING_UNPACKED 'resources/resource-monitor/scient-resource-monitor.exe'
           node .github/scripts/resource-monitor-smoke.mjs
       - name: Exercise packaged terminal and Cursor helpers
-        if: ${{ inputs.tier != 'pr' }} # full tier
         shell: pwsh
         run: node scripts/qualify-windows-packaged-runtime.mjs "$env:SCIENT_PACKAGING_UNPACKED"
       # This native build generates its server bytecode while packaging; the release's
       # Linux-hosted package receives it from Windows. Either way the engine must accept it.
       - name: Require the packaged engine to accept its server bytecode
-        if: ${{ inputs.tier != 'pr' }} # full tier
         shell: pwsh
         run: node scripts/native-server-compile-cache.mjs check "$env:SCIENT_PACKAGING_UNPACKED" Scient.exe
-      # Launched like a new user's install; upgrade_windows covers the other ways to install. The
-      # PR tier launches twice, not three times, and does not look for updates: otherwise each run
-      # would download the published installer during the launch.
-      - name: Install into a fresh folder and launch it
+      # Launched like a new user's install; upgrade_windows covers the other ways to install.
+      - &install_fresh
+        name: Install into a fresh folder and launch it
+        if: ${{ env.INSTALLED_APP_ELSEWHERE != 'true' }}
         shell: pwsh
         timeout-minutes: 10
         env:
-          QUALIFICATION_TIER: ${{ inputs.tier }}
+          # Only the full tier looks for updates, which downloads the published installer.
           T3CODE_DISABLE_AUTO_UPDATE: ${{ inputs.tier == 'pr' }}
           SCIENT_SPEECH_PROBE_CACHE: ${{ runner.temp }}/scient-speech-probe
           SCIENT_NEXT_HOME: ${{ runner.temp }}/scient-fresh-profile
@@ -432,38 +443,21 @@ jobs:
           if (Test-Path $installDir) { Remove-Item -Recurse -Force $installDir }
           $process = Start-Process (Resolve-Path 'release/Scient-0.6.22-x64.exe').Path -ArgumentList '/S', "/D=$installDir" -Wait -PassThru
           if ($process.ExitCode -ne 0) { throw "Installer failed with exit $($process.ExitCode)" }
-          node scripts/qualify-windows-install-timing.mjs written 0.6.22
+          node release/qualify-windows-install-timing.mjs written 0.6.22
           if ($LASTEXITCODE -ne 0) { throw 'The installer left no times the app can read' }
-          $smoke = @('--launch-smoke')
-          if ($env:QUALIFICATION_TIER -eq 'pr') { $smoke += '--skip-forced-stop' }
-          node scripts/qualify-windows-packaged-runtime.mjs "$installDir" @smoke
+          node scripts/qualify-windows-packaged-runtime.mjs "$installDir" --launch-smoke
           if ($LASTEXITCODE -ne 0) { throw 'The installed app failed its launch smoke' }
           # The app deletes that file only once its workspace is usable, which the smoke, watching
           # the processes and their output, does not show.
-          node scripts/qualify-windows-install-timing.mjs consumed "$installDir"
-      - name: Require the fresh install to accept its server bytecode
+          node release/qualify-windows-install-timing.mjs consumed "$installDir"
+      - &fresh_bytecode
+        name: Require the fresh install to accept its server bytecode
+        if: ${{ env.INSTALLED_APP_ELSEWHERE != 'true' }}
         shell: pwsh
         run: node scripts/native-server-compile-cache.mjs check 'C:\scient-install-fresh' Scient.exe
-      # SCIENT-FORK:START — updates of that install: one that finds a file in use, and one of an
-      # app that has run, which must open again from shortcuts that still work.
-      - name: Update the fresh install
-        if: ${{ inputs.tier != 'pr' }}
-        shell: pwsh
-        timeout-minutes: 15
-        run: node scripts/qualify-windows-update.mjs (Resolve-Path 'release/Scient-0.6.22-x64.exe').Path 'C:\scient-install-fresh'
-      # SCIENT-FORK:END
-      # SCIENT-FORK:START — the installer's times, on installs of their own after the checks above,
-      # so none of those runs differently. It deletes the fresh install and replaces its registration.
-      - name: Time a first install and an update
-        if: ${{ inputs.tier != 'pr' }}
-        shell: pwsh
-        timeout-minutes: 15
-        run: node scripts/qualify-windows-install-timing.mjs (Resolve-Path 'release/Scient-0.6.22-x64.exe').Path 0.6.22 'C:\scient-install-fresh'
-      # SCIENT-FORK:END
       # SCIENT-FORK:START — the full installer with the WSL runtime, on nightly and manual runs
       # only. These steps run despite an earlier failure, so a waived failure never leaves the
-      # full package unqualified; each needs the step before it to have succeeded. Last: its
-      # install replaces the registered install above.
+      # full package unqualified; each needs the step before it to have succeeded.
       - name: Wait for the Linux prerequisites
         if: ${{ !cancelled() && inputs.wsl }}
         id: wsl_prerequisites
@@ -587,12 +581,6 @@ jobs:
         with:
           path: native-runtimes
           key: ${{ steps.native_cache.outputs.cache-primary-key }}
-      - name: Save verified speech probe inputs
-        if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && steps.speech_cache.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        with:
-          path: ${{ runner.temp }}/scient-speech-probe
-          key: ${{ steps.speech_cache.outputs.cache-primary-key }}
       - name: Save the resource monitor
         if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && steps.resource_monitor_cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
@@ -615,40 +603,97 @@ jobs:
             ~\AppData\Local\electron-builder\Cache
           key: ${{ steps.electron_cache.outputs.cache-primary-key }}
 
-  # SCIENT-FORK:START — the full tier's other installs of the exact installer package_windows
-  # built: over 0.6.21, and into fresh, shared and linked folders. It installs 0.6.21 while that
-  # job builds, then takes the installer as soon as it is uploaded. Both jobs are required, so
-  # one that passes here after package_windows failed still fails the run.
-  upgrade_windows:
-    name: Windows packaging / Upgrade and install folders
-    if: ${{ inputs.tier != 'pr' }}
+  # SCIENT-FORK:START — the full tier's installs of the exact installer package_windows built, side
+  # by side. This one is a new user's: install, launch, update. Both jobs also run after
+  # package_windows failed, so a waived failure there never leaves the installed app unqualified;
+  # without an installer from that job's latest execution they fail.
+  installed_windows:
+    name: Windows packaging / Installed app
+    needs: package_windows
+    if: ${{ !cancelled() && inputs.tier != 'pr' }}
     runs-on: windows-2025
     timeout-minutes: 45
     permissions:
       contents: read
-      actions: read
-    env:
-      # A folder other users may change (C:\ passes that on to new folders), under a root they
-      # cannot replace: the installer must protect it, or the helper refuses itself.
-      SCIENT_PACKAGING_INSTALL: C:\scient-install-upgrade
     steps:
+      - &require_installer
+        name: Require the installer job's own installer
+        shell: bash
+        env:
+          STARTED: ${{ needs.package_windows.outputs.started_attempt }}
+          UPLOADED: ${{ needs.package_windows.outputs.installer_attempt }}
+          ARTIFACT_ID: ${{ needs.package_windows.outputs.installer_artifact_id }}
+        run: |
+          if [[ ! "$ARTIFACT_ID" =~ ^[0-9]+$ || ! "$STARTED" =~ ^[0-9]+$ || "$UPLOADED" != "$STARTED" ]]; then
+            echo "The installer job's latest execution (attempt ${STARTED:-unknown}) uploaded no installer." >&2
+            exit 1
+          fi
       - *d_drive
       # The checks use only Node built-ins and these files, so nothing is installed.
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - &installer_checks
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         env: *checkout_env
         with:
           sparse-checkout: |
             /package.json
-            /.github/scripts/wait-for-job.sh
             /scripts/
             /apps/desktop/scripts/
             /apps/server/src/speech/catalog.json
             /apps/server/src/speech-packaging-probe.ts
             /packages/shared/src/
           sparse-checkout-cone-mode: false
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+      - &installer_checks_node
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version-file: package.json
+      - *speech_probe_inputs
+      # By ID, and the action fails when the download does not have the uploaded digest.
+      - &download_installer
+        name: Download the installer
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          artifact-ids: ${{ needs.package_windows.outputs.installer_artifact_id }}
+          path: release
+          digest-mismatch: error
+      - *install_fresh
+      - *fresh_bytecode
+      # Updates of that install: one that finds a file in use, and one of an app that has run,
+      # which must open again from shortcuts that still work.
+      - name: Update the fresh install
+        shell: pwsh
+        timeout-minutes: 15
+        run: node scripts/qualify-windows-update.mjs (Resolve-Path 'release/Scient-0.6.22-x64.exe').Path 'C:\scient-install-fresh'
+      # The installer's times, on installs of their own after the checks above, so none of those
+      # runs differently. It deletes the fresh install and replaces its registration.
+      - name: Time a first install and an update
+        shell: pwsh
+        timeout-minutes: 15
+        run: node release/qualify-windows-install-timing.mjs (Resolve-Path 'release/Scient-0.6.22-x64.exe').Path 0.6.22 'C:\scient-install-fresh'
+      - name: Save verified speech probe inputs
+        if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && steps.speech_cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ${{ runner.temp }}/scient-speech-probe
+          key: ${{ steps.speech_cache.outputs.cache-primary-key }}
+
+  # The full tier's other installs: over 0.6.21, and into fresh, shared and linked folders.
+  upgrade_windows:
+    name: Windows packaging / Upgrade and install folders
+    needs: package_windows
+    if: ${{ !cancelled() && inputs.tier != 'pr' }}
+    runs-on: windows-2025
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    env:
+      # A folder other users may change (C:\ passes that on to new folders), under a root they
+      # cannot replace: the installer must protect it, or the helper refuses itself.
+      SCIENT_PACKAGING_INSTALL: C:\scient-install-upgrade
+    steps:
+      - *require_installer
+      - *d_drive
+      - *installer_checks
+      - *installer_checks_node
       # Each stage is logged as it starts, so a stage that never ends names itself.
       - name: Install 0.6.21
         shell: pwsh
@@ -677,31 +722,7 @@ jobs:
           $installedVersion = (Get-Item $exe).VersionInfo.ProductVersion
           if ($installedVersion -ne '0.6.21.0') { throw "Installed version $installedVersion is not 0.6.21.0" }
       - *speech_probe_inputs
-      - name: Wait for the installer
-        id: installer
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: bash .github/scripts/wait-for-job.sh "Windows packaging / Installer and native runtime" windows-packaging-installer --uploaded
-      # By ID, and the action fails when the download does not have the uploaded digest.
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
-        with:
-          artifact-ids: ${{ steps.installer.outputs.artifact-id }}
-          path: release
-          github-token: ${{ github.token }}
-          digest-mismatch: error
-      # The packager wrote this digest into the update feed when it built the installer.
-      - name: Require the installer the other job built
-        shell: pwsh
-        run: |
-          $feed = Get-Content -Raw -LiteralPath release/latest.yml
-          if ($feed -notmatch '(?m)^version: 0\.6\.22\s*$') { throw "The update feed is not for 0.6.22: $feed" }
-          if ($feed -notmatch '(?m)^sha512: (\S+)\s*$') { throw "The update feed has no digest: $feed" }
-          $expected = $Matches[1]
-          $file = [IO.File]::OpenRead((Resolve-Path 'release/Scient-0.6.22-x64.exe').Path)
-          try { $actual = [Convert]::ToBase64String([Security.Cryptography.SHA512]::HashData($file)) } finally { $file.Dispose() }
-          if ($actual -cne $expected) { throw "Downloaded installer $actual is not the built $expected" }
-          Write-Host "Installer SHA-512: $actual"
+      - *download_installer
       - name: Upgrade 0.6.21 to the candidate
         shell: pwsh
         timeout-minutes: 10

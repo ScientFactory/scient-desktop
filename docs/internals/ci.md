@@ -42,11 +42,12 @@ gates (a queue candidate or main push may reuse an exact earlier qualification, 
   imports only modules that Electron's sandbox can load, and still exports callable expected APIs.
   The verifier first parses imports, then executes the trusted artifact with controlled bridge stubs.
 - **Test**: `vp run --parallel --concurrency-limit 2 --no-bail ... test` across workspace packages
-  except the server, web app, and monorepo root, dropping the dependency-ordering wait that only
+  except the server, web app, mobile, and monorepo root, dropping the dependency-ordering wait that only
   bought idle runner time. Two packages at once already fill a runner, as each starts a worker per
   core, and a failing package does not stop the others. Three runners share it: `Test` runs every
   package the others don't name, so a new package always runs; `Test 2` runs client-runtime, shared,
-  mobile and the client wire benchmark; and `Test 3` runs desktop, scripts,
+  then mobile's `test:runtime` and `test:compiler` tasks as steps of their own, and the client wire
+  benchmark; and `Test 3` runs desktop, scripts,
   provider-runtime, the relay, SSH, Library sources, sheets and the OpenCode, Pi and Cursor
   providers, with desktop's Electron runtime, browser secret helper libraries and export smokes.
   They are balanced for a run that includes mobile's React Compiler check, described next. Identical
@@ -167,14 +168,12 @@ gates (a queue candidate or main push may reuse an exact earlier qualification, 
   cannot read runs qualification. Lockfile changes are checked against each lane's install
   closure, and root manifest changes against the scripts that lane runs.
   Windows qualification has two tiers. Both build, verify and install the slim installer, launch
-  the app and require its workspace to become usable.
-  The full tier also upgrades 0.6.21 and installs into shared and linked folders, in a second job
-  that takes the first job's installer once it is built, by artifact ID, and checks it against
-  the SHA-512 in its update feed. Both jobs are required. The first job also checks the
-  installer's times, repeats on the unpacked app what the PR tier checks once, stops the app by
-  force while a window is open, and lets it look for updates. The PR tier stops the app by force
-  only after its windows are closed, and turns the update check off, because every run would
-  download the published installer.
+  the app and require its workspace to become usable. The PR tier does all of it in one job,
+  without looking for updates, because that downloads the published installer.
+  The full tier installs in two more jobs: one launches the fresh install, updates it while a
+  file is in use and checks the installer's times, the other upgrades 0.6.21 and installs into
+  shared and linked folders. Both `need` the build job and take its upload by artifact ID, so
+  rerunning a failed check keeps the build, and building again repeats every check.
   Nightly runs, and main pushes that cannot reuse a queue result, always take the full tier.
   Pull requests and queue runs take it when a changed path can reach the installer, its folder
   protection or its update (`windowsPackagingTier`). Web, contract, client runtime, orchestration

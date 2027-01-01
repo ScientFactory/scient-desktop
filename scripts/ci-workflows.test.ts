@@ -151,7 +151,155 @@ function simulate(
   };
 }
 
+// Expand reusable workflows as well as the web/server matrices. This checks runner
+// counts against the YAML instead of treating a reusable call as one machine.
+function runnerCount(needs: Record<string, JobResult>, eventName: string) {
+  const matrixSize = (job: Job, inputs: Record<string, unknown> = {}) => {
+    const matrix = job.strategy?.matrix;
+    if (!matrix) return 1;
+    const expand = (values: unknown[] | string) =>
+      typeof values === "string"
+        ? (NodeVM.runInNewContext(values.slice(3, -2), {
+            inputs,
+            fromJSON: JSON.parse,
+          }) as unknown[])
+        : values;
+    if (matrix.include) return expand(matrix.include).length;
+    return Object.values(matrix).reduce((count, values) => count * expand(values).length, 1);
+  };
+  return Object.entries(workflow.jobs).reduce((total, [id, job]) => {
+    if (needs[id]!.result !== "success") return total;
+    if (!job.uses) return total + matrixSize(job);
+    const inputs = Object.fromEntries(
+      Object.entries(job.with ?? {}).map(([key, expression]) => [
+        key,
+        NodeVM.runInNewContext(expression.slice(3, -2), {
+          needs,
+          github: { event_name: eventName },
+        }),
+      ]),
+    );
+    const called = YAML.parse(
+      NodeFS.readFileSync(new URL(`../${job.uses}`, import.meta.url), "utf8"),
+    ) as { jobs: Record<string, Job> };
+    return (
+      total +
+      Object.values(called.jobs).reduce((count, child) => {
+        const run =
+          !child.if ||
+          NodeVM.runInNewContext(child.if.slice(3, -2), {
+            inputs,
+            github: { event_name: eventName },
+            cancelled: () => false,
+          });
+        return count + (run ? matrixSize(child, inputs) : 0);
+      }, 0)
+    );
+  }, 0);
+}
+
 describe("CI workflow decisions", () => {
+  it("gives every lane its own gate's answer", () => {
+    type Outputs = Record<string, string>;
+    const changes = workflow.jobs.changes as Job & { outputs: Outputs };
+    const evaluate = (expression: string, context: object) =>
+      NodeVM.runInNewContext(expression.slice(3, -2), context) as unknown;
+    // T3's detector reaches the jobs through two files. Every name must stay itself in both.
+    const detector = (
+      YAML.parse(
+        NodeFS.readFileSync(
+          new URL("../.github/actions/ci-changes/action.yml", import.meta.url),
+          "utf8",
+        ),
+      ) as { outputs: Record<string, { value: string }> }
+    ).outputs;
+    expect(changes.steps).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: "detect", uses: "./.github/actions/ci-changes" }),
+        expect.objectContaining({ id: "gates", run: "node .github/scripts/ci-gates.mjs" }),
+      ]),
+    );
+    const own = "${{ steps.detect.outputs.";
+    for (const [name, { value }] of Object.entries(detector)) {
+      expect(value).toBe(`${own}${name} }}`);
+      expect(changes.outputs[name], name).toBe(value);
+    }
+    // What `ci-gates.mjs` calls each answer, and what every other event uses instead.
+    const gates: Record<string, [reported: string, always: string]> = {
+      compute_changed: ["compute_changed", "true"],
+      real_kernel: ["compute_real_kernel", "true"],
+      managed_python: ["compute_managed_python", "true"],
+      python_product: ["compute_python_product", "true"],
+      compute_platforms: ["compute_platforms", "all"],
+      windows_changed: ["packaging_changed", "true"],
+      remote_server_changed: ["packaging_remote_server_changed", "true"],
+      linux_changed: ["packaging_linux_changed", "true"],
+      windows_overleaf: ["windows_overleaf_changed", "true"],
+    };
+    // The next test covers the two advisory gates.
+    const others = ["notes_only", "windows_tier", "macos_overleaf", "mobile_compiler"];
+    expect(Object.keys(changes.outputs).toSorted()).toEqual(
+      [...Object.keys(detector), ...Object.keys(gates), ...others].toSorted(),
+    );
+    const answers = Object.fromEntries(
+      [...Object.values(gates).map(([reported]) => reported), "packaging_tier"].map((name) => [
+        name,
+        `the answer of ${name}`,
+      ]),
+    );
+    const output = (name: string, event_name: string, reported: Outputs) =>
+      evaluate(changes.outputs[name]!, {
+        github: { event_name },
+        steps: { gates: { outputs: reported } },
+      });
+    for (const [name, [reported, always]] of Object.entries(gates)) {
+      for (const event of ["pull_request", "merge_group"]) {
+        expect(output(name, event, answers), `${name} on ${event}`).toBe(answers[reported]);
+        expect(output(name, event, {}), `${name} missing on ${event}`).toBeUndefined();
+      }
+      for (const event of ["push", "schedule", "workflow_dispatch"])
+        expect(output(name, event, answers), `${name} on ${event}`).toBe(always);
+    }
+    expect(output("windows_tier", "pull_request", answers)).toBe(answers.packaging_tier);
+    for (const [said, only] of [
+      ["true", true],
+      ["false", false],
+      [undefined, false],
+    ] as const)
+      expect(output("notes_only", "pull_request", said ? { notes_notes_only: said } : {})).toBe(
+        only,
+      );
+    // Compute's inputs follow the outputs of the same names, and only an explicit `false` skips.
+    const inputs = (outputs: Outputs) =>
+      Object.fromEntries(
+        Object.entries(workflow.jobs.compute_native!.with!).map(([name, expression]) => [
+          name,
+          evaluate(expression, { needs: { changes: { outputs } } }),
+        ]),
+      );
+    expect(workflow.jobs.compute_native!.uses).toBe(
+      "./.github/workflows/scient-compute-python-kernel.yml",
+    );
+    const everything = {
+      real_kernel: true,
+      managed_python: true,
+      python_product: true,
+      platforms: "all",
+    };
+    expect(inputs({})).toEqual(everything);
+    for (const suite of ["real_kernel", "managed_python", "python_product"]) {
+      expect(inputs({ [suite]: "false" }), suite).toEqual({ ...everything, [suite]: false });
+      expect(inputs({ [suite]: "true" }), suite).toEqual(everything);
+    }
+    for (const [said, platforms] of [
+      ["linux", "linux"],
+      ["no-intel", "no-intel"],
+      ["all", "all"],
+      ["none", "all"],
+    ] as const)
+      expect(inputs({ compute_platforms: said }), said).toEqual({ ...everything, platforms });
+  });
+
   it("qualifies feature-base PRs without creating a main-only reuse receipt", () => {
     const f = simulate(
       ["apps/web/src/authBootstrap.test.ts"],
@@ -400,6 +548,79 @@ describe("CI workflow decisions", () => {
     );
   });
 
+  it.each(["pull_request", "merge_group"])(
+    "%s rebuilds every Ghostty target only when a binary, its source or its build changes",
+    (event) => {
+      const job = workflow.jobs.ghostty!;
+      expect(job.strategy!.matrix.target).toEqual([
+        "web-ios",
+        "arm64-v8a",
+        "armeabi-v7a",
+        "x86",
+        "x86_64",
+      ]);
+      expect(job.steps).toContainEqual(
+        expect.objectContaining({
+          run: 'bash .github/scripts/ghostty-binaries.sh "${{ matrix.target }}"',
+        }),
+      );
+      const changed = simulate(["native/libghostty-vt/VERSION"], event);
+      expect(changed.failures).toEqual([]);
+      expect(changed.gateNeeds.ghostty!.result).toBe("success");
+      for (const result of ["skipped", "failure", "cancelled"]) {
+        changed.gateNeeds.ghostty!.result = result;
+        expect(
+          jobFailures(changed.gateNeeds, { eventName: event, qualifyingPr: true }).join(),
+        ).toContain(`ghostty: ${result}`);
+      }
+      expect(simulate(["docs/guide.md"], event).gateNeeds.ghostty!.result).toBe("skipped");
+    },
+  );
+
+  it.each([
+    ["web test PR", "apps/web/src/authBootstrap.test.ts", "pull_request", false, 24],
+    ["server PR", "apps/server/src/git/GitManager.ts", "pull_request", false, 32],
+    ["desktop PR", "apps/desktop/src/main.ts", "pull_request", false, 31],
+    ["docs PR", "docs/operations/00_development.md", "pull_request", false, 24],
+    // CI wiring runs Compute on Linux only; a push to main still runs all four. Only nightly and
+    // manual runs add the full WSL installer's Linux prerequisites and payload check.
+    ["workflow PR", ".github/workflows/ci.yml", "pull_request", false, 46],
+    // Without the five Ghostty targets, which do not read the lockfile.
+    ["lockfile PR", "pnpm-lock.yaml", "pull_request", false, 41],
+    [
+      "Compute PR",
+      "apps/server/src/scient/compute/ComputeSessionService.ts",
+      "pull_request",
+      false,
+      41,
+    ],
+    // Only a change to how Compute is installed or set up adds the Intel Mac's two jobs.
+    [
+      "Compute setup PR",
+      "apps/server/src/scient/compute/ManagedPythonProvisioner.ts",
+      "pull_request",
+      false,
+      43,
+    ],
+    ["Rust PR", "native/resource-monitor/Cargo.toml", "pull_request", false, 32],
+    ["fresh merge group", "apps/web/src/authBootstrap.test.ts", "merge_group", false, 23],
+    ["packaging merge group", "apps/server/src/git/GitManager.ts", "merge_group", false, 31],
+    // Probe, archive check, two suite reporters, four stable contexts, receipt and Check.
+    ["reused merge group", "apps/web/src/authBootstrap.test.ts", "merge_group", true, 10],
+    ["main push", "docs/operations/00_development.md", "push", false, 51],
+    ["nightly", "docs/operations/00_development.md", "schedule", false, 52],
+    // Probe, archive check, two suite reporters, four stable contexts, main's three stores, Check.
+    ["reused main push", "docs/operations/00_development.md", "push", true, 12],
+  ] as const)(
+    "%s expands to the expected runners with a passing Check",
+    (_label, file, event, reused, count) => {
+      const f = simulate([file], event, reused);
+      expect(f.failures).toEqual([]);
+      expect(runnerCount(f.needs, event)).toBe(count);
+      expect(f.gateNeeds.fork_archives!.result).toBe("success");
+    },
+  );
+
   it("a main push reuses queue qualification but still checks archives and refreshes stores", () => {
     const reused = simulate(["apps/server/src/git/GitManager.ts"], "push", true);
     expect(reused.failures).toEqual([]);
@@ -534,6 +755,32 @@ describe("CI workflow decisions", () => {
     expect(run("apps/web/src/authBootstrap.test.ts", "push")).toBe("success");
     expect(run("apps/web/src/authBootstrap.test.ts", "schedule")).toBe("success");
     expect(run("apps/server/src/scient/overleaf/OverleafSync.ts", "merge_group")).toBe("skipped");
+  });
+
+  it("runs the performance checks first on the last shard, and its tests whatever they found", () => {
+    type Step = { name?: string; id?: string; if?: string; run?: string; env?: object };
+    for (const [id, checks] of [
+      ["test_web", ["Boot the built web client", "Test scientific editor performance"]],
+      ["test_server", ["Test compute session Python bridge", "Test scientific server performance"]],
+    ] as const) {
+      const steps = workflow.jobs[id]!.steps! as Array<Step>;
+      const at = (name: string) => steps.findIndex((step) => step.name === name);
+      const clear = at("Clear what the performance checks cached");
+      for (const name of checks) {
+        expect(steps[at(name)]!.if, name).toContain("matrix.shard == strategy.job-total");
+        expect(at(name), name).toBeGreaterThan(at("Install missing Chromium system dependencies"));
+        expect(at(name), name).toBeLessThan(clear);
+      }
+      expect(steps[clear]!.if).toBe("${{ !cancelled() && matrix.shard == strategy.job-total }}");
+      expect(clear).toBeLessThan(at("Test"));
+      expect(steps[at("Test")]!.if).toBe(
+        "${{ !cancelled() && steps.browser.outcome == 'success' }}",
+      );
+      expect(steps.find((step) => step.id === "browser")!.name).toBe(
+        "Install missing Chromium system dependencies",
+      );
+    }
+    expect(Object.keys(workflow.jobs).filter((id) => id.includes("performance"))).toEqual([]);
   });
 
   it("bundles main's browser dependencies as the web shards will look for them", () => {
@@ -776,6 +1023,7 @@ describe("CI workflow decisions", () => {
     const saves: string[] = [];
     for (const [file, id] of [
       ["windows-packaging.yml", "package_windows"],
+      ["windows-packaging.yml", "installed_windows"],
       ["linux-packaging.yml", "appimage"],
     ] as const) {
       const { jobs } = YAML.parse(
@@ -812,8 +1060,55 @@ describe("CI workflow decisions", () => {
     ]);
   });
 
+  it("installs the C toolchain only when the image's cannot build a pthread program", () => {
+    type Step = { name?: string; id?: string; if?: string; run?: string };
+    const steps = workflow.jobs.test!.steps! as Array<Step>;
+    const at = (name: string) => steps.findIndex((step) => step.name === name);
+    const check = at("Check C toolchain for process-tree fixtures");
+    const install = at("Install C toolchain for process-tree fixtures");
+    const require = at("Require C toolchain for process-tree fixtures");
+    expect(check).toBeLessThan(install);
+    expect(install).toBeLessThan(require);
+    expect(steps[install]!.if).toBe(
+      "${{ (matrix.part == 1 || matrix.part == 3) && steps.toolchain.outputs.ready != 'true' }}",
+    );
+    for (const index of [check, require]) {
+      expect(steps[index]!.run).toContain("bash .github/scripts/pthread-cc.sh");
+      expect(steps[index]!.if).toBe("${{ matrix.part == 1 || matrix.part == 3 }}");
+    }
+    // Before any workspace install, as the unconditional install was.
+    expect(require).toBeLessThan(at("Setup Vite+"));
+  });
+
+  it("tests the CI scripts after installing them, and measures the client's wire format anew", () => {
+    const steps = workflow.jobs.lint!.steps!;
+    const install = steps.findIndex((step) => step.uses === "./.github/actions/setup-ci-deps");
+    const nodeTests = steps.findIndex((step) => step.run?.includes("node --test"));
+    expect(install).toBeGreaterThan(-1);
+    expect(nodeTests).toBeGreaterThan(install);
+    expect(steps[nodeTests]!.run).toBe(
+      "node --test .github/scripts/*.test.cjs .github/scripts/*.test.mjs",
+    );
+    // The report must be produced even when the suite comes from the task cache.
+    expect(
+      workflow.jobs.test!.steps!.find((step) => step.name === "Measure client wire benchmark"),
+    ).toMatchObject({
+      if: "${{ !cancelled() && matrix.part == 2 }}",
+      "working-directory": "packages/client-runtime",
+      run: "vp test run benchmarks/wireEfficiency.test.ts",
+      env: {
+        T3CODE_CLIENT_WIRE_BENCHMARK_REPORT_PATH:
+          "${{ runner.temp }}/t3code-client-wire-benchmark.md",
+        T3CODE_CLIENT_WIRE_BENCHMARK_RESULT_PATH: "${{ runner.temp }}/client-wire-benchmark.json",
+      },
+    });
+  });
+
   it("runs every workspace's tests exactly once across the package runners", () => {
     const steps = workflow.jobs.test!.steps as Array<{ name?: string; if?: string; run?: string }>;
+    expect(steps.find((step) => step.name === "Test")!.run).toBe(
+      "bash .github/scripts/ascii-output.sh vp run --parallel --concurrency-limit 2 --no-bail ${{ matrix.packages }} test",
+    );
     const parts = (
       workflow.jobs.test!.strategy!.matrix as unknown as {
         include: Array<{ part: number; packages: string }>;
@@ -828,6 +1123,18 @@ describe("CI workflow decisions", () => {
       "test:runtime",
       "test:compiler",
     ]);
+    // Between them the tasks run every project: a file in one that neither names would never run.
+    const mobileConfig = NodeFS.readFileSync(
+      new URL("../apps/mobile/vite.config.ts", import.meta.url),
+      "utf8",
+    );
+    for (const [task, projects] of [
+      ["test:runtime", "'!compiler'"],
+      ["test:compiler", "compiler"],
+    ])
+      expect(new RegExp(`"${task}": \\{[^}]*?command: "(.+)",`).exec(mobileConfig)?.[1], task).toBe(
+        `vp test run --project ${projects}`,
+      );
     const runs = (step: { if?: string }, part: number, mobile_compiler: string) =>
       NodeVM.runInNewContext(step.if!.slice(3, -2), {
         cancelled: () => false,
@@ -846,6 +1153,8 @@ describe("CI workflow decisions", () => {
       .filter((pkg) => pkg.hasTest)
       .map((pkg) => pkg.name);
     for (const name of named) expect(testable).toContain(name);
+    // The wire benchmark runs beside the package it measures.
+    expect(parts[1]!.packages).toContain("--filter @t3tools/client-runtime");
     expect(filters(parts[0]!.packages).toSorted()).toEqual(
       ["!t3", "!@t3tools/monorepo", "!@t3tools/web", ...named.map((name) => `!${name}`)].toSorted(),
     );

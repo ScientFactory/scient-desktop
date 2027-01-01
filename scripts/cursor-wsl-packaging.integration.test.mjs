@@ -99,7 +99,7 @@ it.layer(NodeServices.layer)("Cursor WSL packaged fallback", (it) => {
         const resource = DESKTOP_EXTRA_RESOURCES.find((entry) =>
           entry.from.endsWith("/cursor-sdk"),
         );
-        if (!resource) return yield* Effect.die("Missing Cursor extraResources mapping.");
+        assert.equal(resource?.to, "node_modules/@cursor");
         yield* fs.copy(cursorSdkResourcesPath, path.join(resourcesPath, resource.to));
 
         // Plain Node lacks Electron's archive filesystem. Read real ASAR bytes through
