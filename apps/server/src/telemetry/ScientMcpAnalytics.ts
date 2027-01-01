@@ -238,6 +238,12 @@ export function withFailureClass<E extends object>(
 const REMOTE_EXECUTION_CLASSES: ReadonlySet<string> = new Set([
   "script_exception",
   "snapshot_page_changed",
+  "target_ambiguous",
+  "target_hidden",
+  "target_missing",
+  "target_covered",
+  "target_changed",
+  "focus_lost",
   "screenshot_no_frames",
   "upload_precondition",
   "navigation_network",

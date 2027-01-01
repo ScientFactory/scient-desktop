@@ -10,6 +10,7 @@ import {
   scientToolOutcome,
   ToolFailureNote,
   type ToolFailureFacts,
+  withRemoteFailureClass,
 } from "./ScientMcpAnalytics.ts";
 
 const context = { appVersion: "1.0.0", buildChannel: "stable" } as const;
@@ -19,6 +20,36 @@ const normalized = (properties: object) =>
     ?.properties;
 
 describe("browser evidence", () => {
+  it.effect("retains only known action failure classes without reading page messages", () =>
+    Effect.gen(function* () {
+      for (const code of [
+        "target_ambiguous",
+        "target_hidden",
+        "target_missing",
+        "target_covered",
+        "target_changed",
+        "focus_lost",
+        "private_label",
+      ]) {
+        const failure: ToolFailureFacts = {};
+        const error = {
+          _tag: "PreviewAutomationExecutionError",
+          operation: "click",
+          reason: "private",
+        };
+        yield* noteToolFailure(
+          withRemoteFailureClass(error, {
+            _tag: error._tag,
+            detail: { failureClass: code, selector: "#private" },
+          }),
+        ).pipe(Effect.provideService(ToolFailureNote, failure));
+        const row = normalized({ ...scientToolOutcome(failed, failure), tool: "preview_act" });
+        expect(row?.failureClass).toBe(code === "private_label" ? undefined : code);
+        expect(JSON.stringify(row)).not.toContain("private");
+      }
+    }),
+  );
+
   it.effect(
     "distinguishes an unanswered request from an answered timeout without guessing a cause",
     () =>

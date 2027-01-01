@@ -121,6 +121,7 @@ export const toOperationError = (
     return new ServerBrowserOperationError({
       tag: "PreviewAutomationExecutionError",
       message: `${ambiguous[1]} matches ${ambiguous[2]} elements. Use aria-ref=<ref> from a preview_snapshot, or a selector only one of them matches.`,
+      detail: { failureClass: "target_ambiguous" },
     });
   // SCIENT-FORK:END
   // SCIENT-FORK:START — Every way Playwright and the page refuse to read a target.
@@ -1620,7 +1621,7 @@ export const WORKING_TEXT = /\b(?:loading|searching|checking|saving)(?:…|\.{3}
 const targetRefusal = async (
   page: Page,
   input: { readonly locator?: string | undefined; readonly selector?: string | undefined },
-  reason: string,
+  problem: keyof typeof TARGET_PROBLEMS,
 ) => {
   const [nearby, working, dotted] = await Promise.all([
     answered(
@@ -1653,7 +1654,8 @@ const targetRefusal = async (
     : "";
   return new ServerBrowserOperationError({
     tag: "PreviewAutomationExecutionError",
-    message: `${reason}, so no input was sent.${found} Find the target with preview_snapshot and query, or pass timeoutMs to wait longer.`,
+    message: `${TARGET_PROBLEMS[problem]}, so no input was sent.${found} Find the target with preview_snapshot and query, or pass timeoutMs to wait longer.`,
+    detail: { failureClass: problem },
   });
 };
 
@@ -1688,6 +1690,12 @@ const coveredByDialog = async (node: unknown, waitMs: number) => {
   return covered();
 };
 
+const TARGET_PROBLEMS = {
+  target_covered: "An open dialog covers the target",
+  target_hidden: "The target is hidden, perhaps in a closed menu or section",
+  target_missing: "No element matches the target",
+};
+
 /** Why a person could not use the target within `waitMs`, if they could not. */
 const targetProblem = async (
   locator: Locator,
@@ -1699,13 +1707,11 @@ const targetProblem = async (
   try {
     await locator.waitFor({ state, timeout: waitMs });
     if (await answered(locator.evaluate(coveredByDialog, until - Date.now()), waitMs + 250))
-      return "An open dialog covers the target";
+      return "target_covered";
     return undefined;
   } catch (cause) {
     if (!isTimeout(cause)) throw cause;
-    return (await answered(locator.count()))
-      ? "The target is hidden, perhaps in a closed menu or section"
-      : "No element matches the target";
+    return (await answered(locator.count())) ? "target_hidden" : "target_missing";
   }
 };
 
@@ -1784,7 +1790,7 @@ const refusingChanges = async <A>(page: Page, action: string, run: () => Promise
     throw new ServerBrowserOperationError({
       tag: "PreviewAutomationExecutionError",
       message: `${reason}, ${CHANGED_INPUT[cause.input](action)}`,
-      detail: { targetChanged: true },
+      detail: { targetChanged: true, failureClass: "target_changed" },
     });
   }
 };
@@ -2324,6 +2330,8 @@ const typeInTarget = async (
     new ServerBrowserOperationError({
       tag: "PreviewAutomationExecutionError",
       message: `The target lost focus. ${progress()}`,
+      // SCIENT-FORK
+      detail: { failureClass: "focus_lost" },
     });
   const checkDeadline = () => {
     if (Date.now() >= deadline) {

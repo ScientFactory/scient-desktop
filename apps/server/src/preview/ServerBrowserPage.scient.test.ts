@@ -279,6 +279,18 @@ describe("server browser pages in Chromium", () => {
       ).toMatch(/^No element matches the target/);
     });
 
+    it("distinguishes a hidden control from an absent one without putting either in diagnostics", async () => {
+      await page.setContent("<button hidden>Private label</button>");
+      for (const [selector, failureClass] of [
+        ["button", "target_hidden"],
+        ["#absent", "target_missing"],
+      ] as const) {
+        await expect(
+          ServerBrowserPage.click(page, { selector, targetWaitMs: 100 }),
+        ).rejects.toMatchObject({ detail: { failureClass } });
+      }
+    });
+
     it("names a target that matches several elements, without saying what a drag did", async () => {
       await page.setContent(`<p id="card" onmousedown="document.title = 'pressed'">Card</p>
         <button class="slot">Morning</button><button class="slot">Evening</button>`);
@@ -287,6 +299,7 @@ describe("server browser pages in Chromium", () => {
         (cause: Error) => ServerBrowserPage.toOperationError(cause, 1_000),
       );
       expect(await page.title()).toBe("pressed");
+      expect(error?.detail).toEqual({ failureClass: "target_ambiguous" });
       expect(error?.message).toBe(
         "locator('.slot') matches 2 elements. Use aria-ref=<ref> from a preview_snapshot, or a selector only one of them matches.",
       );

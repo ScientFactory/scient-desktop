@@ -1034,7 +1034,10 @@ and operation outcomes. Only the desktop app's hosted tabs report it.
 Successful tool calls are still not recorded one by one; `mcp.turn.summary` counts other tools' calls. A failed `preview_*` call's
 `mcp.tool.invoked` also carries its `site`, its `preview_act` `action`, a snapshot timeout's
 first `pendingStage`, and failure classes for lost control (`control_<reason>`) and refused
-elements (`stale_ref`, `bad_locator`, `bad_selector`). A typed browser error can identify the
+elements (`stale_ref`, `bad_locator`, `bad_selector`). An action can report `target_ambiguous`,
+`target_hidden`, `target_missing`, `target_covered`, `target_changed` or `focus_lost`. These
+describe what the browser observed at the time. They carry no selector or page text and do
+not establish who caused the problem or whether any input reached the page. A typed browser error can identify the
 underlying `browserOperation`, `browserRoute` (server, client or Chrome), `browserStage` and
 `browserTimeoutMs`. This timeout is the effective operation budget from the error, possibly
 shorter than the full call including queueing, transport and other stages. A host that did
