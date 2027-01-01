@@ -5,6 +5,7 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
+import { retentionReport } from "./scient-alignment-retention.mjs";
 
 import {
   LOG_NAME as CATALOG_LOG,
@@ -375,10 +376,16 @@ function impactSignals(root, previous, target, paths) {
 function argumentsFor(argv) {
   const [command, ...rest] = argv;
   if (command === "facts") {
-    if (rest.length !== 2 || rest[0] !== "--merge" || !rest[1] || rest[1].startsWith("--")) {
-      throw new Error("facts requires exactly --merge <upstream-merge-commit>");
+    const full = rest.length === 3 && rest[2] === "--full";
+    if (
+      (!full && rest.length !== 2) ||
+      rest[0] !== "--merge" ||
+      !rest[1] ||
+      rest[1].startsWith("--")
+    ) {
+      throw new Error("facts requires --merge <upstream-merge-commit> [--full]");
     }
-    return { command, args: { "--merge": rest[1] } };
+    return { command, args: { "--merge": rest[1], full } };
   }
   if (command === "replaced") {
     if (rest.length > 0) throw new Error("replaced takes no arguments");
@@ -924,7 +931,24 @@ export function runAlignment(argv = process.argv.slice(2), options) {
   if (command === "facts") {
     const facts = alignmentFacts(args["--merge"], options);
     printFacts(facts);
-    return { facts };
+    const extension = facts.laterMerges.filter((m) => m.kind === "official-extension").at(-1);
+    const findings = retentionReport(options?.cwd ?? process.cwd(), {
+      ...facts,
+      target: extension?.merged ?? facts.target,
+    });
+    const selected = args.full
+      ? findings
+      : findings.filter((f) => f.shorterCall || f.kind !== "inherited");
+    process.stdout.write(
+      `\nUpstream retention (advisory, official lines). Showing ${selected.length} of ${findings.length}. Use --full for inherited differences.\n`,
+    );
+    for (const f of selected) {
+      const signal = f.shorterCall ? `fewer arguments to ${f.shorterCall}, ` : "";
+      process.stdout.write(
+        `- ${signal}${f.kind} ${f.path}:${f.line} ${f.scope} [${f.id}] ${f.sample}\n`,
+      );
+    }
+    return { facts, findings };
   }
   if (command === "replaced") return resolveReplaced(options);
   if (command === "extend") {

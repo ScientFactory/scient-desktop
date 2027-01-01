@@ -704,7 +704,25 @@ Create a dated receipt under `docs/internals/` that records:
 - the publication boundary.
 
 Generate the boundary facts with `pnpm alignment:facts --merge <upstream-merge>` instead of
-copying them by hand.
+copying them by hand. After installing dependencies, run it again on the final committed
+candidate. The advisory retention report compares the previous and new official trees
+with the owned base and HEAD, including official extensions. Review shorter calls first,
+then new omissions and shared edits. Use `--full` to include inherited differences.
+Record a reason and evidence for significant signals in the receipt (equivalent,
+intentional Scient behavior, fixed or tracked with a link).
+
+The report checks differing JavaScript and TypeScript implementations in apps and
+packages touched by T3, plus orchestration, provider, project and MCP paths between
+touches. It compares tokens in named scopes and counts arguments to direct calls.
+It ignores imports, comments, common branding, tests and translation catalogs.
+Moved code or renamed locals can trigger it. Equal token counts can hide a change.
+Always check behavior, including unsupported languages and client boundaries.
+
+For an equivalent or intentional difference that would recur, add its printed ID to
+`scripts/scient-alignment-decisions.json` as an object key with a value such as
+`{"kind":"intentional","reason":"Scient owns this action in the reading controller. See its browser test."}`.
+Commit the file and rerun. The ID covers the path, scope and both token streams.
+A changed implementation returns for review. Leave tracked issues visible.
 
 Tell reviewers about principle 9. A review finding that would narrow what agents can do must say so
 and compare it with T3. If T3 allows it, or it's a Scient-only action people can do, report it to the

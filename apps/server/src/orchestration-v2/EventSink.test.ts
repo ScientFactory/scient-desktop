@@ -785,6 +785,103 @@ describe("EventSinkV2 batching and isolation", () => {
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
+  // SCIENT-FORK:START — exercise the private provider batch harness at the project write boundary.
+  it.effect("commits a project command between two snapshots in an unrelated provider batch", () =>
+    Effect.gen(function* () {
+      const sink = yield* EventSink.EventSinkV2;
+      const now = yield* DateTime.now;
+      const busy = makeThread(ThreadId.make("busy"), now);
+      yield* sink.write({
+        events: [threadCreatedEvent(`created:${busy.id}`, busy)],
+      });
+      const highWater = yield* sink.latestSequence();
+      const busyNode = nodeUpdatedEvent(
+        `node-cache:${busy.id}`,
+        makeNode(busy.id, NodeId.make(`node:${busy.id}`), now),
+        now,
+      );
+      const snapshot = {
+        type: "node.updated" as const,
+        driver: TEST_PROVIDER_DRIVER,
+        node: busyNode.payload,
+      };
+      const started = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const pulled = yield* Deferred.make<void>();
+      const inBatch = yield* Deferred.make<void>();
+      const finishBatch = yield* Deferred.make<void>();
+      let writes = 0;
+      let pulls = 0;
+      const input = yield* Queue.unbounded<typeof snapshot>();
+
+      const provider = yield* sink
+        .consumeProviderEvents(
+          Stream.fromQueue(input).pipe(
+            Stream.take(3),
+            Stream.tap(() => (++pulls === 3 ? Deferred.succeed(pulled, undefined) : Effect.void)),
+          ),
+          () =>
+            Effect.gen(function* () {
+              const id = EventId.make(`busy-provider-${++writes}`);
+              yield* sink.write({ events: [{ ...busyNode, id }] });
+              if (writes === 2) {
+                yield* Deferred.succeed(inBatch, undefined);
+                return yield* Deferred.await(finishBatch);
+              }
+              if (writes > 1) return;
+              yield* Deferred.succeed(started, undefined);
+              yield* Deferred.await(release);
+            }),
+          Effect.succeed(false),
+          Effect.succeed(true),
+        )
+        .pipe(Effect.forkScoped({ startImmediately: true }));
+
+      yield* Queue.offer(input, snapshot);
+      yield* Deferred.await(started);
+      yield* Queue.offerAll(
+        input,
+        [2, 3].map((n) => ({
+          ...snapshot,
+          node: { ...busyNode.payload, id: NodeId.make(`node:busy:${n}`) },
+        })),
+      );
+      yield* Deferred.await(pulled);
+      yield* TestClock.adjust(0);
+
+      // The first snapshot held the writer until both remaining units were ready.
+      // Queue the command inside that second batch without advancing the clock.
+      yield* Deferred.succeed(release, undefined);
+      yield* Deferred.await(inBatch);
+      const commandId = CommandId.make("create");
+      const projectId = ProjectId.make("new");
+      const planned = planProjectCommand({
+        command: { type: "project.create", commandId, projectId, title: "P", workspaceRoot: "/p" },
+        state: { project: undefined, workspaceOwner: undefined },
+        eventId: EventId.make("project-created"),
+        now,
+      });
+      assert.isTrue(Result.isSuccess(planned));
+      if (!Result.isSuccess(planned)) return;
+      const command = yield* sink
+        .commitProjectCommand({
+          commandId,
+          projectId,
+          commandType: "project.create",
+          acceptedAt: now,
+          event: planned.success,
+        })
+        .pipe(Effect.forkScoped({ startImmediately: true }));
+      yield* TestClock.adjust(0);
+      yield* Deferred.succeed(finishBatch, undefined);
+      yield* Fiber.join(provider);
+      const result = yield* Fiber.join(command);
+      assert.strictEqual(result.receipt.resultSequence, highWater + 3);
+      assert.strictEqual(yield* sink.latestSequence(), highWater + 4);
+    }).pipe(Effect.scoped, Effect.provide(Layer.fresh(layerTest))),
+  );
+  // SCIENT-FORK:END
+
   it.effect("commits other threads' writes ahead of a thread's queued provider snapshots", () =>
     Effect.gen(function* () {
       const sink = yield* EventSink.EventSinkV2;
