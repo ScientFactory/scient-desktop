@@ -1378,7 +1378,7 @@ describe("CodexAdapter post-settle continuation (McpFork)", () => {
   );
 });
 
-describe("CodexAdapter post-settle continuation (Media)", () => {
+describe("CodexAdapter post-settle continuation (Persistence and media)", () => {
   const decodeCitationPresentation = Schema.decodeUnknownEffect(ProviderCitationPresentation);
 
   const imageStoresLayer = Layer.merge(EventStore.layer, ProjectionStore.layer).pipe(
@@ -1412,6 +1412,207 @@ describe("CodexAdapter post-settle continuation (Media)", () => {
     Layer.provideMerge(
       Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, ThreadCommandExecutor.layer),
     ),
+  );
+
+  it.effect.each([
+    "failed",
+    "timeout",
+    "completed",
+    "interrupted",
+    "longer",
+    "reported",
+    "commentary",
+  ] as const)("keeps one Codex answer through persistence and replay (%s)", (outcome) =>
+    Effect.gen(function* () {
+      const threadId = "stream-thread";
+      const turnId = "stream-turn";
+      const prompt = "Summarize the results.";
+      const first = "The first sample was positive. The second sample was";
+      const replacement = outcome === "longer" ? first + " negative." : "N";
+      const status = outcome === "completed" || outcome === "interrupted" ? outcome : "failed";
+      const success = "Neither was positive.";
+      const inbound = (
+        method: string,
+        params: Record<string, unknown>,
+      ): CodexReplay.CodexAppServerReplayEntry => ({
+        type: "emit_inbound",
+        frame: { method, params: { threadId, turnId, ...params } },
+      });
+      const message = (id: string, text: string) => ({
+        type: "agentMessage",
+        id,
+        text,
+        memoryCitation: null,
+        phase: outcome === "commentary" && id === "first" ? "commentary" : "final_answer",
+      });
+      const draft = (id: string, delta: string) => [
+        inbound("item/started", {
+          startedAtMs: 1782622440500,
+          item: message(id, ""),
+        }),
+        inbound("item/agentMessage/delta", { itemId: id, delta }),
+      ];
+      const error = {
+        message: "Host not found (os error 11001)",
+        additionalDetails: null,
+        codexErrorInfo: { responseStreamDisconnected: { httpStatusCode: null } },
+      };
+      const entries = codexReplayPreamble({
+        nativeThreadId: threadId,
+        nativeTurnId: turnId,
+        prompt,
+      });
+      entries.push(
+        inbound("item/completed", {
+          item: interruptCommandItem("completed"),
+          completedAtMs: 1782622440500,
+        }),
+        ...draft("first", first),
+        ...draft("replacement", replacement),
+      );
+      if (outcome === "timeout") {
+        entries.push(
+          inbound("error", {
+            willRetry: true,
+            error: {
+              ...error,
+              message: "Reconnecting... waiting for network",
+              additionalDetails: error.message,
+            },
+          }),
+          {
+            type: "expect_outbound",
+            frame: { id: 4, method: "turn/interrupt", params: { threadId, turnId } },
+          },
+          { type: "emit_inbound", frame: { id: 4, result: {} } },
+        );
+      }
+      if (outcome === "completed") {
+        entries.push(
+          inbound("item/completed", {
+            item: message("replacement", success),
+          }),
+        );
+      }
+      entries.push(
+        inbound("turn/completed", {
+          turn: {
+            ...makeCodexReplayTurn({
+              id: turnId,
+              status: outcome === "timeout" ? "interrupted" : status,
+            }),
+            ...(status === "failed" ? { error } : {}),
+            ...(outcome === "reported" ? { items: [message("replacement", replacement)] } : {}),
+          },
+        }),
+      );
+      const requests: string[] = [];
+      const harness = yield* makeCodexReplayHarness(
+        makeCodexReplayTranscript({ scenario: `stream-replacement-${outcome}`, entries }),
+        undefined,
+        (method) =>
+          Effect.sync(() => {
+            requests.push(method);
+          }),
+      );
+      const now = yield* DateTime.now;
+      const input = makeCodexTestTurnInput({
+        threadId: harness.threadId,
+        providerThread: harness.providerThread,
+        now,
+        attemptId: RunAttemptId.make("stream-attempt"),
+        text: prompt,
+      });
+      yield* harness.runtime.startTurn(input);
+      if (outcome === "timeout") {
+        yield* awaitUntil(
+          () =>
+            harness.events.some(
+              (e) => e.type === "turn_item.updated" && e.turnItem.type === "error",
+            ),
+          "retry notice",
+        );
+        yield* TestClock.adjust("10 minutes");
+      }
+      yield* harness.firstTerminal;
+      assert.deepEqual(
+        harness.terminalEvents().map((event) => event.status),
+        [status],
+      );
+      assert.lengthOf(
+        requests.filter((method) => method === "turn/start"),
+        1,
+      );
+      assert.lengthOf(
+        requests.filter((method) => method === "turn/interrupt"),
+        outcome === "timeout" ? 1 : 0,
+      );
+      const expected =
+        outcome === "completed"
+          ? success
+          : outcome === "failed" || outcome === "timeout"
+            ? first
+            : replacement;
+      const sink = yield* EventSink.EventSinkV2;
+      const ids = yield* IdAllocator.IdAllocatorV2;
+      yield* sink.write({
+        events: [
+          {
+            id: yield* ids.allocate.event({ threadId: harness.threadId }),
+            threadId: harness.threadId,
+            type: "thread.created",
+            occurredAt: now,
+            payload: input.appThread,
+          },
+        ],
+      });
+      const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
+      for (const event of harness.events) {
+        if (
+          event.type !== "message.updated" &&
+          event.type !== "turn_item.updated" &&
+          event.type !== "node.updated"
+        )
+          continue;
+        yield* ingestor.ingestNormalized({
+          providerSessionId: harness.runtime.providerSession.id,
+          providerInstanceId: CODEX_TEST_MODEL_SELECTION.instanceId,
+          threadId: harness.threadId,
+          event,
+        });
+      }
+      const live = yield* (yield* ProjectionStore.ProjectionStoreV2).getThreadProjection(
+        harness.threadId,
+      );
+      const stored = yield* (yield* EventStore.EventStoreV2)
+        .read({ threadId: harness.threadId })
+        .pipe(Stream.runCollect);
+      const rebuilt = yield* Effect.gen(function* () {
+        const replay = yield* ProjectionStore.ProjectionStoreV2;
+        for (const row of stored) yield* replay.apply(row.event);
+        return yield* replay.getThreadProjection(harness.threadId);
+      }).pipe(Effect.provide(ProjectionStore.layer.pipe(Layer.provide(SqlitePersistenceMemory))));
+      for (const projection of [live, rebuilt]) {
+        assert.deepEqual(
+          projection.messages.map((m) => m.text),
+          [expected],
+        );
+        assert.deepEqual(
+          projection.turnItems.flatMap((item) =>
+            item.type === "assistant_message" && item.text
+              ? [[item.text, item.status, item.streaming]]
+              : [],
+          ),
+          [[expected, outcome === "completed" ? "completed" : "interrupted", false]],
+        );
+        assert.lengthOf(
+          projection.turnItems.filter(
+            (item) => item.type === "command_execution" && item.status === "completed",
+          ),
+          1,
+        );
+      }
+    }).pipe(Effect.scoped, Effect.provide(imagePersistenceLayer)),
   );
 
   it.effect(

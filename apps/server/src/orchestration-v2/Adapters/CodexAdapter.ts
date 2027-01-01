@@ -51,7 +51,10 @@ import { codexComputerUsePathArgs } from "../../scient/providerLifecycle/CodexCo
 // SCIENT-FORK: native delivery uses the same complete input composition as preflight.
 import { formatScientCurrentInput } from "../ScientCurrentInput.ts";
 // SCIENT-FORK:END Scient complete native input composition
-import { makeProviderTextDeltaCoalescer } from "./ProviderTextDeltaCoalescer.ts";
+import {
+  makeProviderTextDeltaCoalescer,
+  type ProviderTextDeltaCoalescer,
+} from "./ProviderTextDeltaCoalescer.ts";
 import {
   canSuggestPrompt,
   offerablePromptSuggestion,
@@ -1754,7 +1757,7 @@ interface ActiveCodexTurnContext extends CodexSteerState {
   /** Auto-review rationale by the command it denied; the declined item arrives after it. */
   autoReviewDenials?: Map<string, string>;
   recoveredProviderRetries?: number;
-  /** The latest non-async reply to show text or complete; earlier unfinished ones are dropped. */
+  /** The latest non-async reply to show text or complete. */
   latestAgentMessageId?: string;
   latestProviderFailure?: {
     readonly needsQuotaCheck?: boolean;
@@ -1798,6 +1801,39 @@ interface ActiveCodexTurnContext extends CodexSteerState {
     { readonly ordinal: number; readonly startedAt: DateTime.Utc }
   >;
 }
+
+// SCIENT-FORK:START — keep a single interrupted answer after a failed stream retry.
+function failedCodexReply(
+  context: ActiveCodexTurnContext,
+  reported: ReadonlySet<string> | undefined,
+  deltas: Pick<ProviderTextDeltaCoalescer, "withSnapshot">,
+) {
+  const { latestAgentMessageId: latest, finalAnswerItemIds, messagePhases } = context;
+  // Only the first explicit final answer streams visibly. A retry can start silently.
+  // Leave completed, provider-reported, async and untagged replies to the normal rules.
+  const first = finalAnswerItemIds.values().next().value;
+  if (
+    first === undefined ||
+    latest === undefined ||
+    first === latest ||
+    context.completedFinalAnswerTexts.size > 0 ||
+    !finalAnswerItemIds.has(latest) ||
+    reported?.has(latest) ||
+    context.asyncMessageIds.has(first) ||
+    messagePhases.get(first) !== "final_answer" ||
+    messagePhases.get(latest) !== "final_answer"
+  )
+    return Effect.succeed(latest);
+
+  return deltas.withSnapshot(context.nativeTurnId, ({ items }) => {
+    const original = items.find((item) => item.itemId === first);
+    const retry = items.find((item) => item.itemId === latest);
+    // Don't join drafts that might disagree. Prefer the latest on ties.
+    const keepFirst = original && retry && original.text.trim().length > retry.text.trim().length;
+    return Effect.succeed(keepFirst ? first : latest);
+  });
+}
+// SCIENT-FORK:END
 
 function isDuplicateFinalAnswer(context: ActiveCodexTurnContext, itemId: string, text: string) {
   const completed = context.completedFinalAnswerTexts;
@@ -9406,9 +9442,16 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   return updated;
                 });
               }
-              // Replies still buffered at turn end never completed; one a later reply superseded
-              // (as after a silent stream retry) is dropped, while the latest and async ones stay.
-              const latestReply = input.context.latestAgentMessageId;
+              // SCIENT-FORK:START — only terminal failure can fall back to a longer draft.
+              const latestReply =
+                input.status === "failed" && !input.continueRun
+                  ? yield* failedCodexReply(
+                      input.context,
+                      input.reportedAgentItemIds,
+                      agentMessageDeltas,
+                    )
+                  : input.context.latestAgentMessageId;
+              // SCIENT-FORK:END
               yield* agentMessageDeltas.flushTurn(input.nativeTurnId, (id) =>
                 !input.reportedAgentItemIds?.has(id) &&
                 latestReply !== undefined &&
