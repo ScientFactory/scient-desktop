@@ -1836,7 +1836,10 @@ it.effect.each([
 );
 
 // A Scient fork's frozen history sits outside its runs and is read by reference.
-it.effect("a side chat of a busy Scient fork still gets the fork's frozen history", () =>
+it.effect.each([
+  { name: "a busy Scient fork still gets the fork's frozen history", busy: true },
+  { name: "an idle Scient fork is cloned onto the side chat's own conversation row", busy: false },
+])("a side chat of $name", ({ busy }) =>
   Effect.gen(function* () {
     const parentId = ThreadId.make("thread:parent");
     const parentRunId = RunId.make("run:parent");
@@ -1852,6 +1855,7 @@ it.effect("a side chat of a busy Scient fork still gets the fork's frozen histor
     };
     const reads: Array<unknown> = [];
     const handoffs: Array<{ purpose: unknown; items: unknown }> = [];
+    const clonedOnto: Array<unknown> = [];
     const fixture = yield* makePlainStart((rows) => {
       const parent = Ref.get(rows).pipe(
         Effect.map((current) => ({
@@ -1871,14 +1875,18 @@ it.effect("a side chat of a busy Scient fork still gets the fork's frozen histor
               status: "completed" as const,
               completedAt: current.updatedAt,
             },
-            {
-              ...current.runs[0]!,
-              id: RunId.make("run:parent-busy"),
-              threadId: parentId,
-              ordinal: 2,
-              providerThreadId: parentProviderThreadId,
-              status: "running" as const,
-            },
+            ...(busy
+              ? [
+                  {
+                    ...current.runs[0]!,
+                    id: RunId.make("run:parent-busy"),
+                    threadId: parentId,
+                    ordinal: 2,
+                    providerThreadId: parentProviderThreadId,
+                    status: "running" as const,
+                  },
+                ]
+              : []),
           ],
           attempts: [],
           providerThreads: [
@@ -1892,6 +1900,12 @@ it.effect("a side chat of a busy Scient fork still gets the fork's frozen histor
         })),
       );
       return {
+        session: {
+          forkThread: ({ targetProviderThreadId }) => {
+            clonedOnto.push(targetProviderThreadId);
+            return Ref.get(rows).pipe(Effect.map((current) => current.providerThreads[0]!));
+          },
+        },
         seed: (current) => ({
           ...current,
           thread: {
@@ -1966,6 +1980,12 @@ it.effect("a side chat of a busy Scient fork still gets the fork's frozen histor
       };
     });
     yield* fixture.start;
+    if (!busy) {
+      assert.deepEqual(clonedOnto, [fixture.initialRows.providerThreads[0]!.id]);
+      assert.deepEqual(handoffs, []);
+      return;
+    }
+    assert.deepEqual(clonedOnto, []);
     assert.deepEqual(reads, [[parentId, [parentRunId, null]]]);
     assert.deepEqual(handoffs, [{ purpose: "scient_fork", items: [frozen] }]);
     assert.include((yield* fixture.offeredText)!, "PARENT_HISTORY");
