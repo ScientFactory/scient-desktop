@@ -388,5 +388,8 @@ it("shows a server owned by the current thread as a project preview", async () =
   );
   await expect.element(page.getByRole("heading", { name: "Local previews" })).toBeVisible();
   await expect.element(page.getByText("node", { exact: true })).toBeVisible();
+  // Without a favicon the card draws a small browser window.
+  const card = page.getByRole("button", { name: "node localhost:5173" }).element();
+  expect(card.querySelector("[aria-hidden]")).not.toBeNull();
   await expect.element(page.getByText("Find another local server")).not.toBeInTheDocument();
 });

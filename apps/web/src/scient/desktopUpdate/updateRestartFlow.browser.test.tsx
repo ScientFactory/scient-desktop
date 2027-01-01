@@ -348,6 +348,30 @@ describe("update restart flow", () => {
     expect(bridge.installUpdate).not.toHaveBeenCalled();
   });
 
+  it("marks only a failed install with the restart icon", async () => {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+    await mount(_fixture);
+    const failed = { status: "error", message: "Failed" } as const;
+    for (const [state, label, icons] of [
+      [downloaded(), "Update", []],
+      [{ ...downloaded(), ...failed, errorContext: "install" }, "Retry", ["rotate-cw"]],
+      [failedDownload(failed), "Retry", ["download"]],
+      [{ ...downloaded(), ...failed }, "Update", []],
+    ] as const) {
+      updateStore.set(state);
+      await vi.waitFor(() => {
+        const button = footerButton(_fixture);
+        expect(button.textContent).toBe(label);
+        const shown = ["rotate-cw", "download"].filter((name) =>
+          button.querySelector(`svg.lucide-${name}`),
+        );
+        expect(shown).toEqual(icons);
+      });
+    }
+  });
+
   it("a failed install releases the footer so Update can be tried again", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));

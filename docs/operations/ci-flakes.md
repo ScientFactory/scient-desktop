@@ -124,6 +124,10 @@ once ([above](#when-the-queue-drops-a-pull-request)).
   The test moves its clock without knowing that the adapter has finished reading files. Slower file calls hang it
   at two different steps, and the log did not say which one was reached. A stopped test now prints how far it got.
   Owner: providers.
+- `WordCards.browser.test.tsx` › drags selected text without losing its anchor (copy comment).
+  Seen once on a Mac right after a restart, at a load near 60, never in CI: `expected undefined to be defined`. So a
+  paragraph lacked its expected text after the drop or after Undo; the log did not keep which. Unexplained. The next
+  35 runs of the case passed, 18 of them with the page's CPU slowed 6 to 20 times. Owner: Editors.
 
 ### December 28, 2026
 

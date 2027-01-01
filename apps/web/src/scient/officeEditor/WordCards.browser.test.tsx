@@ -768,14 +768,21 @@ function listening() {
   observer.observe(document.body, { childList: true, subtree: true });
   return Object.assign(() => all.size, { [Symbol.dispose]: () => observer.disconnect() });
 }
-it("a new look by key when nobody else writes asks nothing", async () => {
+it("a new look by key or button when nobody else writes asks nothing", async () => {
   const { screen, goTo, words, drafts, refused } = await opened({ turn: 1 });
   await using _ = screen;
   using said = listening();
   await goTo("Plain line");
   await userEvent.keyboard("{Shift>}{Home}{/Shift}");
   await userEvent.keyboard("{ControlOrMeta>}b{/ControlOrMeta}");
-  await vi.waitFor(() => expect(lookedLike(words("Plain line")!, "b")).toBe("Plain line"));
+  const isBold = (text: string) =>
+    vi.waitFor(() => expect(lookedLike(words("Plain line")!, "b")).toBe(text));
+  await isBold("Plain line");
+  // The button takes it off, and puts it on again.
+  for (const text of ["", "Plain line"]) {
+    await screen.getByRole("button", { name: /^Bold/u }).click();
+    await isBold(text);
+  }
   // Whatever it did after that is done once a letter is there.
   await goTo("Cell");
   await userEvent.keyboard("z");
@@ -898,28 +905,30 @@ async function composes(...all: ReadonlyArray<string>) {
 const BACK_TWO = "{Shift>}{ArrowLeft}{ArrowLeft}{/Shift}";
 /** Out of the next paragraph, up into this one. */
 const BOTH = "{ArrowDown}{Home}{ArrowRight}{ArrowRight}{Shift>}{ArrowUp}{/Shift}";
-// composing.test.ts has the busy replacement of a selection in one paragraph.
-it.for([
-  ["over what is selected", BACK_TWO, "Plain li日z", false],
-  ["over two paragraphs", BOTH, "Pla日zse 50", false],
-  ["over two paragraphs", BOTH, "Pla日zse 50", true],
-] as const)("a word from an input method $0 (busy: $3)", async ([, keys, says, isBusy]) => {
-  const { screen, word, placeCaret, words } = await opened(isBusy ? { busy: true } : { turn: 1 });
-  await using _screen = screen;
-  const cards = () => word.view().drafts.map(({ text }) => text);
-  placeCaret("Plain line");
-  await userEvent.keyboard(keys);
-  await composes("n", "ni", "日");
-  await userEvent.keyboard("z");
-  if (!isBusy) return void (await vi.waitFor(() => expect(words(says)).toBeDefined()));
-  await vi.waitFor(() => expect(cards()).toEqual([says]));
-  expect(words("Plain line")!.textContent).toBe("Plain line");
-  // One that is cancelled takes nothing off the card.
-  await composes("n", "");
-  await userEvent.keyboard("y");
-  await vi.waitFor(() => expect(cards()).toEqual([says.replace("z", "zy")]));
-  expect(words("Plain line")!.textContent).toBe("Plain line");
-});
+const COMPOSES = [
+  ["over what is selected", BACK_TWO, "Plain li日z"],
+  ["over two paragraphs", BOTH, "Pla日zse 50"],
+] as const;
+it.for(COMPOSES.flatMap((each) => [true, false].map((isBusy) => [...each, isBusy] as const)))(
+  "a word from an input method $0 (busy: $3)",
+  async ([, keys, says, isBusy]) => {
+    const { screen, word, placeCaret, words } = await opened(isBusy ? { busy: true } : { turn: 1 });
+    await using _screen = screen;
+    const cards = () => word.view().drafts.map(({ text }) => text);
+    placeCaret("Plain line");
+    await userEvent.keyboard(keys);
+    await composes("n", "ni", "日");
+    await userEvent.keyboard("z");
+    if (!isBusy) return void (await vi.waitFor(() => expect(words(says)).toBeDefined()));
+    await vi.waitFor(() => expect(cards()).toEqual([says]));
+    expect(words("Plain line")!.textContent).toBe("Plain line");
+    // One that is cancelled takes nothing off the card.
+    await composes("n", "");
+    await userEvent.keyboard("y");
+    await vi.waitFor(() => expect(cards()).toEqual([says.replace("z", "zy")]));
+    expect(words("Plain line")!.textContent).toBe("Plain line");
+  },
+);
 
 /** Where the last of these letters are in that line. */
 function middleOf(line: Element, letters: string) {
@@ -948,7 +957,7 @@ const citationField = (label: string) =>
   run(label) +
   '<w:r><w:fldChar w:fldCharType="end"/></w:r>';
 const cite = run("number ") + citationField("(1)") + run(" ");
-// session.test.ts has the other refusals: bookmarks, suggestions, tracked moves and drops in a link.
+// session.test.ts has the other refusals, for the same places in the text.
 it.each([
   ["first move", run("number "), ""],
   ["late turn", run("number "), "turn"],
@@ -963,6 +972,7 @@ it.each([
   ],
   ["whole bookmark", bookmark("number") + run(" "), ""],
   ["adjacent space", run("number") + bookmark(" "), "bookmark"],
+  ["copy point", run("number") + bookmark("") + run(" "), "bookmark"],
   ["suggested cut", run("numb") + proposed("er") + run(" "), "pending change"],
   [
     "suggested after insertion",
@@ -970,6 +980,12 @@ it.each([
     "pending change",
     run("Move here ") + proposed("now") + run(" or later"),
     "w",
+  ],
+  [
+    "bookmark into link",
+    bookmark("number") + run(" "),
+    "Drop outside",
+    run("Move ") + `<w:hyperlink w:anchor="Study">${run("here Z")}</w:hyperlink>`,
   ],
 ] as const)(
   "drags selected text without losing its anchor (%s)",
@@ -1828,21 +1844,27 @@ it("follows the first letter in a fresh paragraph and lets Enter start fresh aga
   expect(paragraphs()[first]!.getElementsByTagNameNS("*", "bidi")).toHaveLength(1);
 });
 
-it("respects an explicit Align Left on a fresh paragraph", async () => {
+it("respects an explicit alignment on a fresh paragraph", async () => {
   const { screen, placeCaret, give } = await opened({ turn: 1 });
   await using _ = screen;
   give();
-  placeCaret("Plain line");
-  await userEvent.keyboard("{Enter}");
-  await page.getByRole("menuitem", { name: "Align", exact: true }).click();
-  await page.getByRole("menuitemradio", { name: "Align Left", exact: true }).click();
-  await composes("שלום");
-  await vi.waitFor(() => {
-    const xml = strFromU8(unzipSync(reader.editor!.surface!.session.save())["word/document.xml"]!);
-    expect(xml).toContain("שלום");
-    expect(xml).not.toContain("<w:bidi");
-    expect(reader.editor!.snapshot().formatting?.alignment).toBe("left");
-  });
+  for (const [choice, alignment, text] of [
+    ["Align Left", "left", "שלום"],
+    ["Center", "center", "תודה"],
+  ] as const) {
+    placeCaret("Plain line");
+    await userEvent.keyboard("{Enter}");
+    await page.getByRole("menuitem", { name: "Align", exact: true }).click();
+    await page.getByRole("menuitemradio", { name: choice, exact: true }).click();
+    await composes(text);
+    await vi.waitFor(() => {
+      const saved = unzipSync(reader.editor!.surface!.session.save());
+      const xml = strFromU8(saved["word/document.xml"]!);
+      expect(xml).toContain(text);
+      expect(xml).not.toContain("<w:bidi");
+      expect(reader.editor!.snapshot().formatting?.alignment).toBe(alignment);
+    });
+  }
 });
 
 it.each(["menu", "dialog", "shortcut"])(
@@ -1927,21 +1949,24 @@ it("withdraws the document selection while the Word view is hidden", async () =>
   await vi.waitFor(() => expect(panels.at(-1)?.selection).toBeUndefined());
 });
 
-it("offers to comment on selected words in a document without comments after deferred opening", async () => {
-  // A document past the editor's size limit shows before its pages are in.
-  const padding = `<!--${"x".repeat(600 * 1024)}-->`;
-  const { screen, placeCaret } = await opened({ turn: 1 }, [
-    run("Plain line") + padding,
-    run("Dose 50"),
-  ]);
-  await using _ = screen;
-  expect(reader.opening).toBe(true);
-  placeCaret("Plain line");
-  await userEvent.keyboard("{Shift>}{Home}{/Shift}");
-  await expect
-    .element(screen.getByRole("button", { name: "Add comment", exact: true }))
-    .toBeVisible();
-});
+it.each(["immediate", "deferred"])(
+  "offers to comment on selected words in a document without comments after %s opening",
+  async (opening) => {
+    // A document past the editor's size limit shows before its pages are in.
+    const padding = opening === "deferred" ? `<!--${"x".repeat(600 * 1024)}-->` : "";
+    const { screen, placeCaret } = await opened({ turn: 1 }, [
+      run("Plain line") + padding,
+      run("Dose 50"),
+    ]);
+    await using _ = screen;
+    expect(reader.opening).toBe(opening === "deferred");
+    placeCaret("Plain line");
+    await userEvent.keyboard("{Shift>}{Home}{/Shift}");
+    await expect
+      .element(screen.getByRole("button", { name: "Add comment", exact: true }))
+      .toBeVisible();
+  },
+);
 
 const FILE_OF_ONE = new Uint8Array(1);
 /** A document of its size in the panel, kept as the Word editor keeps it. */
@@ -2109,6 +2134,7 @@ it("tells usage reports how each edit was started, once, and nothing that was wr
   await screen.getByRole("button", { name: /^Italic/u }).click();
   await page.getByRole("menuitem", { name: "Align", exact: true }).click();
   await page.getByText("Center", { exact: true }).click();
+  await vi.waitFor(() => expect(reader.editor!.snapshot().formatting?.alignment).toBe("center"));
   await userEvent.keyboard("{Control>}z{/Control}");
   await vi.waitFor(() =>
     expect(reader.editor!.snapshot().formatting?.alignment).not.toBe("center"),

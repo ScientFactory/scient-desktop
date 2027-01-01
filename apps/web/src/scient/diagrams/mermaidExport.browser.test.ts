@@ -37,11 +37,12 @@ describe("diagram PNG export", () => {
   // them for `click` directives and for links in labels. One row per allowance branch of
   // svgRasterizationRefusal: a link (`href` and `xlink:href` share a local name), an
   // in-document reference, and a fragment paint server.
-  it.each([
+  const allowed = [
     ["an anchor href", '<a href="https://example.com/docs"><text>Docs</text></a>'],
     ["an in-document reference", '<defs><path id="m" d="M0 0"/></defs><use href="#m"/>'],
     ["a fragment paint server", '<rect width="4" height="4" fill="url(#gradient)"/>'],
-  ])("draws a diagram with %s", async (_label, body) => {
+  ] as const;
+  it.each(allowed)("draws a diagram with %s", async (_label, body) => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
     await _setupFixture0(_fixture);
@@ -58,7 +59,7 @@ describe("diagram PNG export", () => {
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
     await _setupFixture0(_fixture);
 
-    const diagram = svg("<text>Docs</text>");
+    const diagram = svg(allowed.map(([, body]) => body).join(""));
     await copyMermaidPng(diagram, "light");
     expect(copyPngBlobToClipboard).toHaveBeenCalledOnce();
     await downloadMermaidPng(diagram, "Study flow", "dark");

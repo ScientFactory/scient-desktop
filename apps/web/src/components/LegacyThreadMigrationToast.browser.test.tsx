@@ -146,8 +146,35 @@ it("keeps the same notice across a root error and recovery without showing it ag
   expect(add).not.toHaveBeenCalled();
   await expect.element(page.getByText("Already completed")).not.toBeInTheDocument();
 
+  const failures = [
+    [{ pendingThreadCount: 1 }, /1 thread still needs restoration/],
+    [{}, /Restoration could not be verified/],
+  ] as const;
+  for (const [pending, text] of failures) {
+    const failed = { status: "running", failed: true, totalThreadCount: 2, ...pending } as const;
+    await publish(fixture, failed);
+    await expect.element(page.getByText(text)).toBeVisible();
+    const notice = page.getByText("Thread restoration needs attention", { exact: true });
+    // The notice before it is gone once its closing ends.
+    await vi.waitFor(() => expect(notice.elements()).toHaveLength(1));
+    const shown = notice.element();
+    add.mockClear();
+    await act(async () => {
+      failing = true;
+      await router.invalidate();
+    });
+    await expect.element(page.getByRole("button", { name: "Retry route" })).toBeVisible();
+    expect(notice.element()).toBe(shown);
+    await publish(fixture, { ...failed });
+    await page.getByRole("button", { name: "Retry route" }).click();
+    await expect.element(page.getByText("Normal route")).toBeVisible();
+    await expect.element(notice).toBeVisible();
+    expect(notice.element()).toBe(shown);
+    expect(add).not.toHaveBeenCalled();
+  }
+
   await publish(fixture, { status: "complete", totalThreadCount: 2, pendingThreadCount: 0 });
-  await expect.element(page.getByText(title, { exact: true })).not.toBeInTheDocument();
+  await expect.element(page.getByText(/Thread restoration|Restoring/)).not.toBeInTheDocument();
   await act(async () => {
     failing = true;
     await router.invalidate();
@@ -155,7 +182,7 @@ it("keeps the same notice across a root error and recovery without showing it ag
   await expect.element(page.getByRole("button", { name: "Retry route" })).toBeVisible();
   await page.getByRole("button", { name: "Retry route" }).click();
   await expect.element(page.getByText("Normal route")).toBeVisible();
-  await expect.element(page.getByText(title, { exact: true })).not.toBeInTheDocument();
+  await expect.element(page.getByText(/Thread restoration|Restoring/)).not.toBeInTheDocument();
   expect(add).not.toHaveBeenCalled();
   expect(state.subscriptions).toBe(subscriptionsBefore + 1);
 });
@@ -163,15 +190,20 @@ it("keeps the same notice across a root error and recovery without showing it ag
 it("replaces a running notice with each failure once, and clears it after a successful retry", async () => {
   await using fixture = _createFixture();
   fixture.cleanup.defer(() => _cleanupFixture0(fixture));
+  const failed = { status: "running", failed: true, totalThreadCount: 2 } as const;
+  // As when it failed before the app was drawn.
+  await publish(fixture, failed);
   fixture.root0 = fixture.stack.use(
     await _fixtureRender(<AppToastProviders>{null}</AppToastProviders>),
   );
   using add = vi.spyOn(toastManager, "add");
   const running = page.getByText("Restoring your threads…", { exact: true });
   const failure = page.getByText("Thread restoration needs attention", { exact: true });
-  const failed = { status: "running", failed: true, totalThreadCount: 2 } as const;
 
+  await expect.element(page.getByText(/Restoration could not be verified/)).toBeVisible();
+  await expect.element(failure).toBeVisible();
   await publish(fixture, { status: "running", totalThreadCount: 2 });
+  await expect.element(failure).not.toBeInTheDocument();
   await expect.element(running).toBeVisible();
   for (let i = 0; i < 2; i += 1) await publish(fixture, { ...failed, pendingThreadCount: 1 });
   await expect.element(failure).toBeVisible();
