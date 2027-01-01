@@ -130,12 +130,17 @@ automatic installation.
      `7z.exe` and `7z.dll` into `resources/windows-launcher/` (signed automatically by
      `scripts/lib/windows-jsign.ts` and enforced by
      `validateWindowsPackagedPayload`).
-   - `scripts/scient/windowsVersionedLayout.ts` uses Win32 `CopyFileW` and
-     `MoveFileExW(..., MOVEFILE_REPLACE_EXISTING)` (never `Delete` before
-     `Rename`) and verifies complete payload before switching, keeping flat
-     fallback intact on failure; `scientVersionedLayoutUninstall` is composed
-     inside `conversationAssociation.ts`'s `customUnInstall` macro (verified
-     with real `makensis` compilation).
+   - `scripts/scient/windowsVersionedLayout.ts` makes the installer unpack the app
+     straight into `releases\app-<version>\` and then place the launcher, so an
+     install holds one copy. The pointer is written last. Before it touches the
+     old version, the installer looks for a file another program holds and stops
+     if one stays held. The uninstaller leaves the releases to the template,
+     which moves every file aside on an update and puts them back if one is in
+     use. Electron points the Start Menu shortcut at the running release's own
+     executable, so each install points it, and a taskbar pin, back at the
+     launcher.
+   - `scripts/qualify-windows-update.mjs` checks on a Windows runner that a
+     blocked update changes nothing and that a finished one reopens the app.
    - `apps/desktop/src/scient/updatePreparation/WindowsUpdateStaging.ts`
      extracts and Authenticode-verifies downloaded installers against the
      pinned publisher CN from `app-update.yml`, checks complete payload and

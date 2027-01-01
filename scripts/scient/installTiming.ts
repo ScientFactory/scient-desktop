@@ -37,6 +37,13 @@ export function renderWindowsInstallTimingMacros() {
     "  !endif",
     "  StrCpy $scientPhaseStarted $0",
     "  Pop $0",
+    // The template has no hook of its own between extracting the archive and unpacking it, which
+    // is where the output folder has to change (windowsVersionedLayout.ts).
+    '  !if "${PHASE}" == "archiveCopy"',
+    "    !ifmacrodef scientReleaseOutDir",
+    "      !insertmacro scientReleaseOutDir",
+    "    !endif",
+    "  !endif",
     "!macroend",
     "",
     // Unix milliseconds in $0, from the FILETIME clock (100 ns steps since 1601).

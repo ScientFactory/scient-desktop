@@ -210,12 +210,13 @@ notarization. On Windows, `scripts/stage-windows-update-tools.ts` builds
 `native/windows-launcher` for the target architecture and stages the pinned
 SHA-256 arch-matched `7z.exe` and `7z.dll` into `resources/windows-launcher/` (signed
 automatically by `scripts/lib/windows-jsign.ts` and enforced by
-`validateWindowsPackagedPayload`). `scripts/scient/windowsVersionedLayout.ts`
-wires safe `CopyFileW`/`MoveFileExW` NSIS migration macros into
-`apps/desktop/resources/installer.nsh` and `conversationAssociation.ts` so NSIS
-installs migrate legacy flat layouts to `$INSTDIR\releases\app-<version>\`
-with atomic `current.json` pointers while preserving shortcuts, pins, file/URL
-associations, protected ACLs, flat fallback, and clean uninstall.
+`validateWindowsPackagedPayload`). The launcher gets the app's icon and name there,
+because shortcuts, the installed apps list and `.scic` files show the launcher's.
+The installer puts the app only into `$INSTDIR\releases\app-<version>\` and the
+launcher in front of it
+([how](../internals/scient-desktop-updates.md)). It removes an older flat or
+two-copy layout, and keeps shortcuts, pins, file and URL associations and the
+install folder's protection.
 
 ### Native update qualification & rollout gates
 

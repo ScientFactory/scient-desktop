@@ -5387,6 +5387,8 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
           path.join(repoRoot, "scripts/stage-windows-update-tools.ts"),
           `--arch=${options.arch === "arm64" ? "arm64" : "x64"}`,
           `--destination=${path.join(stageResourcesDir, "windows-launcher")}`,
+          `--icon=${path.join(repoRoot, iconAssets.windowsIconIco)}`,
+          `--product-name=${resolveDesktopProductName(appVersion)}`,
         ],
         { cwd: repoRoot },
       ),

@@ -105,6 +105,9 @@ it("checks the upgraded Electron version and release hash separately from the la
   )!.run!;
   expect(upgrade).toContain("$installDir/current.json");
   expect(upgrade).toContain('releases/app-$active/Scient.exe").VersionInfo.ProductVersion');
+  // The release folder holds the only copy, so both look there for what must not be left.
+  for (const check of [upgrade, JSON.stringify(release.verify_windows_desktop)])
+    expect(check).toMatch(/releases\/app-\$active\/resources\/\$name/);
   const releaseCommands = JSON.stringify(release);
   expect(releaseCommands).toContain("releases/app-$active/Scient.exe");
   expect(releaseCommands).toContain(

@@ -11,6 +11,7 @@ export const installFolderSddl = (userSid: string) =>
  * NSIS for the installer. `customHeader` defines the function after the template's headers;
  * `customCheckAppRunning` runs the template's own running-app check, then the function, before
  * the old version is uninstalled or files are copied; `customInstall` releases the handle.
+ * Between the two, windowsVersionedLayout.ts checks that the old version's files can be moved.
  */
 export function renderWindowsInstallFolderMacros() {
   // CreateFileW: READ_CONTROL | WRITE_DAC | DELETE | FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES,
@@ -36,6 +37,10 @@ export function renderWindowsInstallFolderMacros() {
     "!macro customHeader",
     '!include "getProcessInfo.nsh"',
     "Var pid",
+    "",
+    "!ifmacrodef scientHeldFileFunction",
+    "  !insertmacro scientHeldFileFunction",
+    "!endif",
     "",
     // With $0 a handle to the install folder and $5 the user's SID: pushes 1 when it is a
     // directory, not a link, owned by the user, Administrators (26) or SYSTEM (22), and
@@ -256,6 +261,9 @@ export function renderWindowsInstallFolderMacros() {
     "!macro customCheckAppRunning",
     "  !insertmacro customInstallPhase start",
     "  !insertmacro _CHECK_APP_RUNNING",
+    "  !ifmacrodef scientRequireFreeFiles",
+    "    !insertmacro scientRequireFreeFiles",
+    "  !endif",
     "  !insertmacro customInstallPhase processCheck",
     "  Call scientProtectInstallFolder",
     "!macroend",
