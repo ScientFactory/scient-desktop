@@ -179,7 +179,7 @@ describe("typeAccountValue", () => {
     try {
       const stalled = { send: () => new Promise(() => {}) } as unknown as CDPSession;
       let failed = false;
-      const typing = typeAccountValue(page, stalled, {
+      void typeAccountValue(page, stalled, {
         origin: "https://example.test",
         selector: "#field",
         text: "",
@@ -188,7 +188,6 @@ describe("typeAccountValue", () => {
       await vi.advanceTimersByTimeAsync(9_999);
       expect(failed).toBe(false);
       await vi.advanceTimersByTimeAsync(1);
-      await typing;
       expect(failed).toBe(true);
     } finally {
       vi.useRealTimers();

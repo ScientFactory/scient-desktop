@@ -121,7 +121,12 @@ describe("Compute CI suite selection", () => {
         ),
       );
       if (
-        runs("real_kernel", "Run the Compute product and agent cases on Python 3.12", inputs, leg)
+        runs(
+          "real_kernel",
+          "Run the Compute product, agent and results cases on Python 3.12",
+          inputs,
+          leg,
+        )
       )
         parts.push("product");
       expect(parts, `real_kernel ${String(leg.runner)} runs nothing`).not.toEqual([]);
@@ -416,6 +421,29 @@ describe("Compute CI suite selection", () => {
       ["people", "files", "kernels", "python"],
       ["python"],
     ]);
+  });
+
+  it("runs the product, agent and results cases where Compute's Linux Python 3.12 is", () => {
+    expect(workflow("scient-compute-python-kernel.yml")).toMatchObject({
+      jobs: {
+        real_kernel: {
+          steps: expect.arrayContaining([
+            expect.objectContaining({
+              name: "Run the real-kernel integration suite on Python 3.12",
+              if: "${{ inputs.real_kernel && (matrix.python == 'both' || matrix.python == '3.12') }}",
+            }),
+            expect.objectContaining({
+              name: "Run the Compute product, agent and results cases on Python 3.12",
+              if: "${{ runner.os == 'Linux' && (matrix.python == 'both' || matrix.python == '3.12') }}",
+              "working-directory": "apps/server",
+              run: expect.stringMatching(
+                /src\/scient\/compute\/ComputeProduct\.integration\.test\.ts[\s\S]*src\/mcp\/toolkits\/compute\/agentCompute\.integration\.test\.ts[\s\S]*src\/scient\/results\/resultFreshness\.integration\.test\.ts/,
+              ),
+            }),
+          ]),
+        },
+      },
+    });
   });
 
   it("runs the Intel Mac nightly and on fresh main pushes, and unless a change is known not to need it", () => {

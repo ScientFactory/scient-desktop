@@ -1,6 +1,7 @@
 [
   "src/mcp/toolkits/compute/agentCompute.integration.test.ts",
   "src/orchestration-v2/Adapters/PiNativeContextRecovery.live.test.ts",
+  "src/orchestration-v2/Adapters/PiNativeLaunchBinding.live.test.ts",
   "src/orchestration-v2/Adapters/PiNativeRuntime.live.test.ts",
   "src/orchestration-v2/Adapters/PiNativeStartupRollback.live.test.ts",
   "src/preview/PortScannerPythonCompute.integration.test.ts",
@@ -48,6 +49,7 @@
   "src/scient/pandoc/PandocWordConverter.integration.test.ts",
   "src/scient/results/computeCloseoutAcceptance.live.test.ts",
   "src/scient/results/handoff/resultHandoff.live.test.ts",
+  "src/scient/results/resultFreshness.integration.test.ts",
   "src/scient/workspace/WindowsRetainedFileMutation.test.ts",
   "src/scient/workspace/fileExchange.test.ts",
   "src/workspace/WorkspaceFileSystem.swap.test.ts"

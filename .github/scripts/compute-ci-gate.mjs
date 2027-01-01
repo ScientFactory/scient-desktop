@@ -29,12 +29,15 @@ export function computeQualificationSuites(paths, context = null) {
     // A unit test the kernel job also runs, for what Windows briefly locks.
     "apps/server/src/scient/compute/PythonPrivateKernel.test.ts",
   ]);
-  // The product and agent cases run in the Linux 3.12 leg of the kernel job, which every
-  // real-kernel run includes; changing only them, or the agent's tools, needs only that leg.
+  // The product, agent and results cases run in the Linux 3.12 leg of the kernel job, which every
+  // real-kernel run includes. Changing only them, the agent's tools or what a result records
+  // needs only that leg.
   const productOnly = new Set([
     "apps/server/src/scient/compute/ComputeProduct.integration.test.ts",
     "apps/server/src/mcp/toolkits/compute/agentCompute.integration.test.ts",
     "apps/server/src/mcp/toolkits/compute/handlers.ts",
+    "apps/server/src/scient/results/resultFreshness.integration.test.ts",
+    "apps/server/src/scient/results/resultRevisions.ts",
   ]);
   const managedLock = "apps/server/src/scient/compute/managed-python/uv.lock";
   const managedOnly = new Set([

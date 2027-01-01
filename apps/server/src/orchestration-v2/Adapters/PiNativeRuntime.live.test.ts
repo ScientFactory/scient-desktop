@@ -1,8 +1,13 @@
 import { assert, it } from "@effect/vitest";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ProviderSessionId } from "@t3tools/contracts/baseSchemas";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import type { ProviderContinuationRequest } from "@t3tools/provider-core/server/ProviderContinuationRequests";
+import { makePiRpcConnection, type PiRpcRecord } from "@t3tools/provider-pi/testing";
 import { buildPiRuntimeGuidance } from "../../provider/PiDriverComposition.ts";
 import { scientOrchestrationSections } from "../../provider/ScientProviderInstructions.ts";
 import {
@@ -15,6 +20,7 @@ import {
   serve,
   ensure,
 } from "./PiNativeTestHarness.ts";
+import { makeScientPiAdapterV2 } from "./ScientPiAdapter.testkit.ts";
 
 const decodeModelMessages = Schema.decodeUnknownSync(
   Schema.Array(Schema.Struct({ role: Schema.String, content: Schema.Unknown })),
@@ -533,4 +539,158 @@ it.layer(layer, { excludeTestServices: true })("real Pi native V2", (it) => {
       ),
     30000,
   );
+
+  for (const stopped of [false, true]) {
+    it.effect.skipIf(!binary)(
+      stopped
+        ? "drops work Pi starts after its turn when Stop comes first, and reuses its session"
+        : "takes over work Pi starts after its turn without another prompt",
+      () =>
+        Effect.scoped(
+          Effect.gen(function* () {
+            const h = yield* fixture(`wake-${stopped}`);
+            yield* h.fs.makeDirectory(h.path.join(h.profile, "extensions"));
+            yield* h.fs.writeFileString(
+              h.path.join(h.profile, "extensions", "wake.js"),
+              `import fs from "node:fs";
+export default function (pi) {
+  pi.registerCommand("synthetic-arm", { description: "Synthetic late work", handler: async () => {
+    const poll = setInterval(() => {
+      if (!fs.existsSync(${json(`${h.root}/wake`)})) return;
+      clearInterval(poll);
+      pi.sendMessage({ customType: "synthetic", content: "Finish the late work.", display: true }, { triggerTurn: true });
+    }, 10);
+  }});
+}`,
+            );
+            const modelAsked = Promise.withResolvers<void>();
+            const answer = Promise.withResolvers<void>();
+            yield* Effect.addFinalizer(() => Effect.sync(() => answer.resolve()));
+            const models: string[] = [];
+            const baseUrl = yield* serve(async (request, response) => {
+              let body = "";
+              for await (const chunk of request) body += String(chunk);
+              models.push(body);
+              modelAsked.resolve();
+              await answer.promise;
+              response.writeHead(200, { "content-type": "text/event-stream" });
+              response.end(
+                `data: ${json({ id: "wake", object: "chat.completion.chunk", model: "synthetic", choices: [{ index: 0, delta: { role: "assistant", content: "Late work done: שלום π." }, finish_reason: null }] })}\n\ndata: ${json({ id: "wake", object: "chat.completion.chunk", model: "synthetic", choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage: { prompt_tokens: 10, completion_tokens: 8, total_tokens: 18 } })}\n\ndata: [DONE]\n\n`,
+              );
+            });
+            yield* h.models(`${baseUrl}/v1`);
+            const offered = yield* Deferred.make<ProviderContinuationRequest>();
+            const sent: PiRpcRecord[] = [];
+            const adapter = yield* makeScientPiAdapterV2({
+              ...h.adapterOptions,
+              continuationRequests: {
+                offer: (packet) => Effect.asVoid(Deferred.succeed(offered, packet)),
+              },
+              makeConnection: (input) =>
+                makePiRpcConnection(input).pipe(
+                  Effect.map((connection) => ({
+                    ...connection,
+                    send: (record) =>
+                      Effect.sync(() => sent.push(record)).pipe(
+                        Effect.andThen(connection.send(record)),
+                      ),
+                  })),
+                ),
+            });
+            const runtime = yield* adapter.openSession({
+              threadId: h.threadId,
+              providerSessionId: ProviderSessionId.make(h.threadId),
+              modelSelection: h.modelSelection,
+              runtimePolicy: h.policy,
+            });
+            const thread = yield* ensure(h, runtime);
+            const c = yield* collect(runtime);
+            yield* h.send(runtime, thread, 1, "/synthetic-arm");
+            yield* c.take((e) => e.type === "turn.terminal").pipe(Effect.timeout("10 seconds"));
+            assert.lengthOf(models, 0);
+            yield* h.fs.writeFileString(`${h.root}/wake`, "start");
+            const packet = yield* Deferred.await(offered).pipe(Effect.timeout("10 seconds"));
+            yield* Effect.promise(() => modelAsked.promise).pipe(Effect.timeout("10 seconds"));
+            const work = packet.initiated!;
+            assert.equal(work.modelSelection.model, h.modelSelection.model);
+            assert.equal(work.runtimePolicy.cwd, h.root);
+            const taken = yield* h
+              .send(
+                {
+                  ...runtime,
+                  startTurn: (input) =>
+                    runtime.startTurn({
+                      ...input,
+                      modelSelection: work.modelSelection,
+                      runtimePolicy: work.runtimePolicy,
+                      shouldStartProviderTurn: () => Effect.succeed(!stopped),
+                      message: {
+                        ...input.message,
+                        createdBy: "agent",
+                        creationSource: "provider",
+                        notification: {
+                          source: {
+                            kind: "provider_work",
+                            workId: work.workId,
+                            providerSessionId: work.providerSessionId,
+                            providerThreadId: packet.providerThreadId,
+                            modelSelection: work.modelSelection,
+                            runtimePolicy: work.runtimePolicy,
+                          },
+                          outcome: "updated",
+                          summary: "Late work",
+                        },
+                      },
+                    }),
+                },
+                thread,
+                2,
+              )
+              .pipe(Effect.exit);
+            assert.equal(Exit.isFailure(taken), stopped);
+            answer.resolve();
+            if (!stopped) {
+              const terminal = yield* c
+                .take((e) => e.type === "turn.terminal")
+                .pipe(Effect.timeout("10 seconds"));
+              assert.isTrue(
+                terminal.type === "turn.terminal" &&
+                  terminal.status === "completed" &&
+                  terminal.runOrdinal === 2,
+              );
+              const reply = c.events.findLast((e) => e.type === "message.updated");
+              assert.isTrue(
+                reply?.type === "message.updated" &&
+                  reply.message.text === "Late work done: שלום π." &&
+                  !reply.message.streaming &&
+                  reply.message.runId === `pi-real-run-wake-${stopped}-2`,
+              );
+            }
+            assert.isFalse(yield* runtime.hasPendingBackgroundWork!);
+            assert.isTrue(Option.isNone(yield* packet.dispatchIfCurrent!(Effect.succeed("stale"))));
+            assert.lengthOf(models, 1);
+            assert.lengthOf(
+              sent.filter((record) => record.type === "prompt"),
+              1,
+            );
+            assert.lengthOf(
+              c.events.filter((e) => e.type === "turn.terminal"),
+              stopped ? 1 : 2,
+            );
+            if (stopped) {
+              const replacement = yield* h.open(thread.nativeThreadRef?.nativeId ?? undefined);
+              const reused = yield* ensure(h, replacement);
+              const next = yield* collect(replacement);
+              yield* h.send(replacement, reused, 3, "Fresh owned reuse");
+              const terminal = yield* next
+                .take((e) => e.type === "turn.terminal")
+                .pipe(Effect.timeout("10 seconds"));
+              assert.isTrue(terminal.type === "turn.terminal" && terminal.status === "completed");
+              assert.lengthOf(models, 2);
+            }
+          }),
+        ),
+      30000,
+    );
+  }
 });

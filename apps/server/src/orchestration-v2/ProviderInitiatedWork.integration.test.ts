@@ -6,11 +6,14 @@ import {
   CommandId,
   EventId,
   MessageId,
+  NodeId,
   ProjectId,
   ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
+  RuntimeRequestId,
   ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
@@ -26,6 +29,11 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { layerMemory as SqlitePersistenceMemory } from "../persistence/Sqlite.ts";
 import * as ProviderInstances from "../provider/ProviderInstanceRegistry.ts";
 import { CheckpointStore } from "../checkpointing/CheckpointStore.ts";
+import {
+  CommandReceiptStoreV2,
+  type CommandReceiptStoreV2Error,
+  CommandReceiptV2,
+} from "./CommandReceiptStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
@@ -34,6 +42,7 @@ import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import {
@@ -60,6 +69,14 @@ import * as AgentSourceControlEnvironment from "../sourceControl/AgentSourceCont
 const driver = ProviderDriverKind.make("pi");
 const instanceId = ProviderInstanceId.make("pi-initiated-fixture");
 const selection = { instanceId, model: "fixture-model" };
+// Like Pi, a session of this provider serves one thread.
+const capabilities = {
+  ...CodexProviderCapabilities,
+  sessions: {
+    ...CodexProviderCapabilities.sessions,
+    supportsMultipleProviderThreadsPerSession: false,
+  },
+};
 const threadId = ThreadId.make("thread:provider-initiated");
 const projectId = ProjectId.make("project:provider-initiated");
 // A run completes when its turn ends; its checkpoint capture commits afterwards.
@@ -80,7 +97,22 @@ type WorkOverrides = Omit<
   >;
 };
 
-type Offer = { input: ProviderAdapterTurnInput; finish: Effect.Effect<void> };
+const isCommittedWork = Schema.is(
+  Schema.Struct({
+    committed: Schema.Literal(true),
+    receipt: Schema.Struct({
+      ...CommandReceiptV2.fields,
+      commandType: Schema.Literal("provider-work.admit"),
+    }),
+  }),
+);
+
+type Offer = {
+  input: ProviderAdapterTurnInput;
+  /** The provider asks the user to approve a command, and waits. */
+  ask: Effect.Effect<void>;
+  finish: Effect.Effect<void>;
+};
 const withInitiatedWork = <A, E, R>(
   run: (h: {
     orchestrator: OrchestratorV2["Service"];
@@ -94,6 +126,7 @@ const withInitiatedWork = <A, E, R>(
     adopted: ReadonlyArray<string>;
     dropped: () => number;
     closes: () => number;
+    opens: () => number;
     loads: () => number;
     markNativeRunning: Effect.Effect<void>;
     /** The manager has asked the native session to stop admitting work. */
@@ -112,6 +145,8 @@ const withInitiatedWork = <A, E, R>(
     restricted?: boolean;
     unknownNativeCwd?: boolean;
     withoutAdmission?: boolean;
+    /** Runs inside the transaction that accepts native work, once it has written its rows. */
+    beforeCommit?: (commandId: CommandId) => Effect.Effect<void, never, SqlClient.SqlClient>;
   } = {},
 ) =>
   Effect.scoped(
@@ -122,7 +157,31 @@ const withInitiatedWork = <A, E, R>(
       const otherWorkspace = checkpointWorkspace("provider-initiated-other", {
         "native-answer.txt": "Initial B\n",
       });
-      const database = SqlitePersistenceMemory;
+      const { beforeCommit } = options;
+      const database =
+        beforeCommit === undefined
+          ? SqlitePersistenceMemory
+          : Layer.effect(
+              SqlClient.SqlClient,
+              Effect.map(SqlClient.SqlClient, (client) => {
+                const withTransaction: typeof client.withTransaction = (body) =>
+                  client.withTransaction(
+                    Effect.tap(body, (result) =>
+                      isCommittedWork(result)
+                        ? beforeCommit(result.receipt.commandId).pipe(
+                            Effect.provideService(SqlClient.SqlClient, client),
+                          )
+                        : Effect.void,
+                    ),
+                  );
+                return new Proxy(client, {
+                  get: (target, property, receiver) =>
+                    property === "withTransaction"
+                      ? withTransaction
+                      : Reflect.get(target, property, receiver),
+                });
+              }),
+            ).pipe(Layer.provide(SqlitePersistenceMemory));
       const projectsLayer = ProjectStore.layer.pipe(Layer.provide(database));
       const policyLayer = RuntimePolicy.layerFromProjectStore.pipe(
         // SCIENT-FORK: these threads track no other folders.
@@ -148,6 +207,7 @@ const withInitiatedWork = <A, E, R>(
       const prompts: string[] = [];
       const adopted: string[] = [];
       let closed = 0;
+      let opened = 0;
       let dropped = 0;
       const dropReceipts = yield* Queue.unbounded<string>();
       const clearBufferedWork = Effect.fn("ProviderInitiatedWorkTest.clearBufferedWork")(function* (
@@ -199,13 +259,14 @@ const withInitiatedWork = <A, E, R>(
             instanceId,
             driver,
             mcpSessionInjection: true,
-            getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
+            getCapabilities: () => Effect.succeed(capabilities),
             planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
             openSession: (input) =>
               Effect.gen(function* () {
                 const now = yield* DateTime.now;
                 const generationFence = yield* Semaphore.make(1);
                 let live = true;
+                opened++;
                 let nativeThread = {
                   id: ProviderThreadId.make("native-provider-thread:initiated"),
                   driver,
@@ -234,7 +295,7 @@ const withInitiatedWork = <A, E, R>(
                   status: "ready" as const,
                   cwd,
                   model: selection.model,
-                  capabilities: CodexProviderCapabilities,
+                  capabilities,
                   createdAt: now,
                   updatedAt: now,
                   lastError: null,
@@ -250,6 +311,7 @@ const withInitiatedWork = <A, E, R>(
                     },
                   });
                 });
+                let lastRunOrdinal = 0;
                 let applied = {
                   modelSelection: input.modelSelection,
                   runtimePolicy: input.runtimePolicy,
@@ -338,6 +400,7 @@ const withInitiatedWork = <A, E, R>(
                     }),
                   startTurn: (turn) =>
                     Effect.gen(function* () {
+                      lastRunOrdinal = turn.runOrdinal;
                       const source = turn.message.notification?.source;
                       let answer = "User answer";
                       if (source?.kind === "provider_work") {
@@ -374,7 +437,76 @@ const withInitiatedWork = <A, E, R>(
                           status: "running",
                           startedAt: stamp,
                           completedAt: null,
+                          nativeAcceptance: "accepted",
+                          acceptedAt: stamp,
                         },
+                      });
+                      const ask = Effect.gen(function* () {
+                        const requestId = RuntimeRequestId.make(`approval:${turn.runId}`);
+                        const nodeId = NodeId.make(`approval:${turn.runId}`);
+                        const createdAt = yield* DateTime.now;
+                        const owner = { threadId, runId: turn.runId, nodeId };
+                        const native = { providerThreadId: nativeThread.id, providerTurnId };
+                        yield* Queue.offer(events, {
+                          type: "node.updated",
+                          driver,
+                          node: {
+                            id: nodeId,
+                            threadId,
+                            runId: turn.runId,
+                            parentNodeId: turn.rootNodeId,
+                            rootNodeId: turn.rootNodeId,
+                            kind: "approval_request",
+                            status: "waiting",
+                            countsForRun: false,
+                            ...native,
+                            nativeItemRef: null,
+                            runtimeRequestId: requestId,
+                            checkpointScopeId: null,
+                            startedAt: createdAt,
+                            completedAt: null,
+                          },
+                        });
+                        yield* Queue.offer(events, {
+                          type: "turn_item.updated",
+                          driver,
+                          turnItem: {
+                            id: TurnItemId.make(`approval:${turn.runId}`),
+                            ...owner,
+                            ...native,
+                            nativeItemRef: null,
+                            parentItemId: null,
+                            ordinal: 1,
+                            status: "waiting",
+                            title: "Allow bash?",
+                            startedAt: createdAt,
+                            completedAt: null,
+                            updatedAt: createdAt,
+                            type: "approval_request",
+                            requestId,
+                            requestKind: "command",
+                            prompt: "Allow bash?",
+                          },
+                        });
+                        yield* Queue.offer(events, {
+                          type: "runtime_request.updated",
+                          driver,
+                          threadId,
+                          runtimeRequest: {
+                            id: requestId,
+                            nodeId,
+                            providerTurnId,
+                            nativeRequestRef: null,
+                            kind: "command",
+                            status: "pending",
+                            responseCapability: {
+                              type: "live",
+                              providerSessionId: input.providerSessionId,
+                            },
+                            createdAt,
+                            resolvedAt: null,
+                          },
+                        });
                       });
                       const finish = Effect.gen(function* () {
                         const completedAt = yield* DateTime.now;
@@ -407,10 +539,20 @@ const withInitiatedWork = <A, E, R>(
                           threadDisposition: "reusable",
                         });
                       });
-                      yield* Queue.offer(offers, { input: turn, finish });
+                      yield* Queue.offer(offers, { input: turn, ask, finish });
                     }),
                   steerTurn: unused,
-                  interruptTurn: unused,
+                  interruptTurn: (turn) =>
+                    Queue.offer(events, {
+                      type: "turn.terminal",
+                      driver,
+                      providerThreadId: nativeThread.id,
+                      providerTurnId: turn.providerTurnId,
+                      runOrdinal: lastRunOrdinal,
+                      status: "interrupted",
+                      failure: null,
+                      threadDisposition: "reusable",
+                    }).pipe(Effect.asVoid),
                   respondToRuntimeRequest: unused,
                   readThreadSnapshot: unused,
                   rollbackThread: unused,
@@ -522,6 +664,7 @@ const withInitiatedWork = <A, E, R>(
           prompts,
           adopted,
           closes: () => closed,
+          opens: () => opened,
           loads: () => loads,
           markNativeRunning: Effect.suspend(() => markNativeRunning),
           dropped: () => dropped,
@@ -597,6 +740,13 @@ it.live(
           expectedNativePrompt("Next user message"),
         ]);
         assert.equal(closes(), 0);
+        // Later work of the same session is a turn of its own.
+        yield* emitWork("extension-work-2");
+        const second = yield* takeOffer;
+        assert.notEqual(second.input.message.messageId, background.input.message.messageId);
+        yield* second.finish;
+        yield* waitFor((p) => p.runs[3]?.status === "completed");
+        assert.deepEqual(adopted, ["extension-work-1", "extension-work-2"]);
       }),
     ),
 );
@@ -854,6 +1004,12 @@ const withWorkHeldForCheckpoint = <A, E, R>(
   run: (
     h: Parameters<Parameters<typeof withInitiatedWork>[0]>[0] & {
       readonly saveCheckpoint: Effect.Effect<void>;
+      readonly held: OrchestratorProviderWorkDeferredError;
+      readonly receipt: Effect.Effect<
+        Option.Option<CommandReceiptV2>,
+        CommandReceiptStoreV2Error,
+        CommandReceiptStoreV2
+      >;
     },
   ) => Effect.Effect<A, E, R>,
 ) =>
@@ -873,31 +1029,50 @@ const withWorkHeldForCheckpoint = <A, E, R>(
       });
       yield* (yield* h.takeOffer).finish;
       yield* capture.entered;
-      const waiting = yield* Queue.unbounded<void>();
+      const waiting = yield* Queue.unbounded<OrchestratorProviderWorkDeferredError>();
       yield* h.emitWork("held-work", {
         dispatchIfCurrent: (dispatch) =>
           dispatch.pipe(
             Effect.tapError((error) =>
-              isDeferred(error) ? Queue.offer(waiting, undefined) : Effect.void,
+              isDeferred(error) ? Queue.offer(waiting, error) : Effect.void,
             ),
             Effect.asSome,
           ),
       });
-      yield* Queue.take(waiting).pipe(Effect.timeout("10 seconds"));
-      yield* Queue.take(waiting).pipe(Effect.timeout("10 seconds"));
+      const deferred = yield* Queue.take(waiting).pipe(Effect.timeout("10 seconds"));
+      assert.equal(deferred.workId, "held-work");
+      // Every new look offers the same command.
+      assert.deepEqual(yield* Queue.take(waiting).pipe(Effect.timeout("10 seconds")), deferred);
       const held = yield* h.orchestrator.getThreadProjection(threadId);
       assert.lengthOf(held.runs, 2);
       assert.equal(held.runs[1]?.status, "completed");
       assert.isNull(held.runs[1]?.checkpointId);
       assert.deepEqual(h.adopted, []);
       assert.equal(h.dropped(), 0);
-      return yield* run({ ...h, saveCheckpoint: capture.release });
+      // Held, not refused: its command has no receipt, so the same command can still be accepted.
+      const receipt = Effect.flatMap(CommandReceiptStoreV2, (receipts) =>
+        receipts.getByCommandId(deferred.commandId),
+      );
+      assert.isTrue(Option.isNone(yield* receipt));
+      return yield* run({ ...h, saveCheckpoint: capture.release, held: deferred, receipt });
     }),
   );
 
 it.live("holds native work until the turn before it has its checkpoint, then runs it once", () =>
   withWorkHeldForCheckpoint(
-    ({ saveCheckpoint, takeOffer, waitFor, workspaceA, adopted, dropped, prompts, closes }) =>
+    ({
+      saveCheckpoint,
+      held,
+      receipt,
+      orchestrator,
+      takeOffer,
+      waitFor,
+      workspaceA,
+      adopted,
+      dropped,
+      prompts,
+      closes,
+    }) =>
       Effect.gen(function* () {
         yield* saveCheckpoint;
         const work = yield* takeOffer;
@@ -913,6 +1088,25 @@ it.live("holds native work until the turn before it has its checkpoint, then run
           }),
         );
         assert.equal(started.runs[2]?.id, work.input.runId);
+        const accepted = Option.getOrThrow(yield* receipt);
+        assert.equal(accepted.status, "accepted");
+        // A replay of the accepted command answers with its first result and starts nothing.
+        const origin = source?.kind === "provider_work" ? source : undefined;
+        const replay = yield* orchestrator.dispatch({
+          type: "provider-work.admit",
+          commandId: held.commandId,
+          messageId: work.input.message.messageId,
+          threadId,
+          driver,
+          providerInstanceId: instanceId,
+          providerThreadId: origin!.providerThreadId,
+          providerSessionId: origin!.providerSessionId,
+          workId: held.workId,
+          modelSelection: origin!.modelSelection,
+          runtimePolicy: origin!.runtimePolicy,
+          detail: "Extension work held-work",
+        });
+        assert.equal(replay.sequence, accepted.resultSequence);
         yield* work.finish;
         const settled = yield* waitFor((p) => captured(p.runs[2]));
         assert.lengthOf(settled.runs, 3);
@@ -935,7 +1129,7 @@ it.live.each(["its session closes", "another native thread takes over"] as const
   "drops held native work once when %s",
   (loss) =>
     withWorkHeldForCheckpoint(
-      ({ orchestrator, saveCheckpoint, takeDropped, waitFor, adopted, dropped }) =>
+      ({ orchestrator, saveCheckpoint, receipt, takeDropped, waitFor, adopted, dropped }) =>
         Effect.gen(function* () {
           const { thread, providerThreads } = yield* orchestrator.getThreadProjection(threadId);
           if (loss === "its session closes")
@@ -957,6 +1151,7 @@ it.live.each(["its session closes", "another native thread takes over"] as const
               ],
             });
           assert.equal(yield* takeDropped.pipe(Effect.timeout("10 seconds")), "held-work");
+          assert.equal(Option.getOrThrow(yield* receipt).status, "rejected");
           yield* saveCheckpoint;
           const settled = yield* waitFor((p) => captured(p.runs[1]));
           assert.lengthOf(settled.runs, 2);
@@ -983,7 +1178,7 @@ it.live("refuses native work from a session that cannot guard its admission", ()
 );
 
 it.live("admits native work only for its live session, which closes after the commit", () =>
-  withInitiatedWork(({ orchestrator, emitWork, closes, closeRequested }) =>
+  withInitiatedWork(({ orchestrator, emitWork, closes, opens, closeRequested }) =>
     Effect.gen(function* () {
       const manager = yield* ProviderSessionManagerV2;
       const offered = yield* Deferred.make<void>();
@@ -1026,6 +1221,29 @@ it.live("admits native work only for its live session, which closes after the co
         Option.isNone(yield* manager.withProviderWorkAdmission(identity, { ...session }, refused)),
       );
 
+      // Nor can another thread or instance open the session that holds the work.
+      const open = {
+        threadId,
+        providerSessionId: identity.providerSessionId,
+        modelSelection: selection,
+        runtimePolicy: identity.runtimePolicy,
+      };
+      for (const [other, reason] of [
+        [{ threadId: ThreadId.make("thread:other") }, "does not support attaching"],
+        [
+          { modelSelection: { ...selection, instanceId: ProviderInstanceId.make("other") } },
+          "another configured instance",
+        ],
+      ] as const) {
+        const refusal = yield* manager.open({ ...open, ...other }).pipe(Effect.flip);
+        assert.include(Cause.pretty(Cause.fail(refusal)), reason);
+      }
+      assert.strictEqual(
+        Option.getOrThrow(yield* manager.get(identity.providerSessionId)),
+        session,
+      );
+      assert.equal(opens(), 1);
+
       const committing = yield* Deferred.make<void>();
       const commit = yield* Deferred.make<void>();
       const admitting = yield* manager
@@ -1053,6 +1271,151 @@ it.live("admits native work only for its live session, which closes after the co
       assert.isTrue(
         Option.isNone(yield* manager.withProviderWorkAdmission(identity, session, refused)),
       );
+      // A replacement session inherits none of the old one's work.
+      const replacement = yield* manager.open(open);
+      assert.equal(opens(), 2);
+      for (const owner of [session, replacement])
+        assert.isTrue(
+          Option.isNone(yield* manager.withProviderWorkAdmission(identity, owner, refused)),
+        );
+      assert.strictEqual(
+        Option.getOrThrow(yield* manager.get(identity.providerSessionId)),
+        replacement,
+      );
     }),
   ),
+);
+
+it.live.each([
+  { end: "Stop", status: "interrupted" },
+  { end: "the end of its session", status: "failed" },
+] as const)(
+  "ends adopted native work waiting for approval on $end, and the next message runs",
+  ({ end, status }) =>
+    withInitiatedWork(({ orchestrator, emitWork, takeOffer, waitFor, adopted, dropped, prompts }) =>
+      Effect.gen(function* () {
+        yield* emitWork("ended-work");
+        const { input, ask } = yield* takeOffer;
+        yield* ask;
+        const running = yield* waitFor((p) => p.runtimeRequests[0]?.status === "pending");
+        const turnId = running.runtimeRequests[0]!.providerTurnId;
+        const turnOf = (p: OrchestrationV2ThreadProjection) =>
+          p.providerTurns.find((turn) => turn.id === turnId);
+        const acceptedAt = turnOf(running)?.acceptedAt;
+        assert.isDefined(acceptedAt);
+        if (end === "Stop")
+          yield* orchestrator.dispatch({
+            type: "run.interrupt",
+            commandId: CommandId.make("stop:initiated"),
+            threadId,
+            runId: input.runId,
+            holdQueue: true,
+          });
+        else
+          yield* (yield* ProviderSessionManagerV2).close(
+            running.providerThreads[0]!.providerSessionId!,
+          );
+        const ended = yield* waitFor(
+          (p) => p.runs[1]?.status === status && turnOf(p)?.status === status,
+        );
+        assert.equal(ended.runs[1]?.id, input.runId);
+        // Nobody can answer the approval any more; that Pi had accepted the work stays true.
+        assert.equal(ended.runtimeRequests[0]?.status, "cancelled");
+        assert.equal(
+          ended.turnItems.find((item) => item.type === "approval_request")?.status,
+          "cancelled",
+        );
+        assert.equal(turnOf(ended)?.nativeAcceptance, "accepted");
+        assert.deepEqual(turnOf(ended)?.acceptedAt, acceptedAt);
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("after:initiated"),
+          threadId,
+          messageId: MessageId.make("after-message:initiated"),
+          text: "Message after the work",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "user",
+          creationSource: "web",
+        });
+        yield* (yield* takeOffer).finish;
+        const settled = yield* waitFor((p) => p.runs[2]?.status === "completed");
+        assert.equal(settled.runs[1]?.status, status);
+        assert.equal(turnOf(settled)?.status, status);
+        assert.equal(turnOf(settled)?.nativeAcceptance, "accepted");
+        assert.deepEqual(turnOf(settled)?.acceptedAt, acceptedAt);
+        assert.lengthOf(settled.runs, 3);
+        assert.deepEqual(adopted, ["ended-work"]);
+        assert.equal(dropped(), 0);
+        assert.deepEqual(prompts, [
+          expectedNativePrompt("First user message"),
+          expectedNativePrompt("Message after the work"),
+        ]);
+      }),
+    ),
+);
+
+it.live("leaves nothing of native work whose commit is interrupted, and drops it once", () =>
+  Effect.gen(function* () {
+    const rows = (commandId: CommandId) =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        return {
+          receipts:
+            yield* sql`SELECT status FROM orchestration_command_receipts WHERE command_id = ${commandId}`,
+          events:
+            yield* sql`SELECT sequence FROM orchestration_events WHERE command_id = ${commandId}`,
+          effects:
+            yield* sql`SELECT effect_id FROM orchestration_v2_effect_outbox WHERE command_id = ${commandId}`,
+          runs: yield* sql`SELECT run_id FROM orchestration_v2_projection_runs WHERE thread_id = ${threadId} AND ordinal > 1`,
+        };
+      }).pipe(Effect.orDie);
+    const interrupted = yield* Deferred.make<{
+      readonly commandId: CommandId;
+      readonly sql: SqlClient.SqlClient;
+    }>();
+    yield* withInitiatedWork(
+      ({ orchestrator, emitWork, takeDropped, adopted, dropped, prompts }) =>
+        Effect.gen(function* () {
+          yield* emitWork("interrupted-work");
+          const { commandId, sql } = yield* Deferred.await(interrupted).pipe(
+            Effect.timeout("10 seconds"),
+          );
+          assert.equal(yield* takeDropped.pipe(Effect.timeout("10 seconds")), "interrupted-work");
+          assert.deepEqual(
+            yield* rows(commandId).pipe(Effect.provideService(SqlClient.SqlClient, sql)),
+            {
+              receipts: [],
+              events: [],
+              effects: [],
+              runs: [],
+            },
+          );
+          const after = yield* orchestrator.getThreadProjection(threadId);
+          assert.lengthOf(after.runs, 1);
+          assert.lengthOf(after.providerTurns, 1);
+          assert.isFalse(
+            after.messages.some((m) => m.notification?.source.kind === "provider_work"),
+          );
+          assert.deepEqual(adopted, []);
+          assert.equal(dropped(), 1);
+          assert.deepEqual(prompts, [expectedNativePrompt("First user message")]);
+        }),
+      {
+        beforeCommit: (commandId) =>
+          Effect.gen(function* () {
+            const written = yield* rows(commandId);
+            assert.deepEqual(written.receipts, [{ status: "accepted" }]);
+            assert.isNotEmpty(written.events);
+            assert.isNotEmpty(written.effects);
+            assert.lengthOf(written.runs, 1);
+            yield* Deferred.succeed(interrupted, {
+              commandId,
+              sql: yield* SqlClient.SqlClient,
+            });
+            return yield* Effect.interrupt;
+          }),
+      },
+    );
+  }),
 );

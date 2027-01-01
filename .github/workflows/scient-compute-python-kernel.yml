@@ -22,7 +22,7 @@ on:
       managed_python:
         type: boolean
         default: true
-      # Only the Compute product or agent case changed: run them alone, on Linux with Python 3.12.
+      # Only the Compute product, agent or results case changed: run them alone, on Linux with Python 3.12.
       # Every real-kernel run includes it.
       python_product:
         type: boolean
@@ -336,9 +336,9 @@ jobs:
 
       # The gateway, durable service and a real kernel together: saved, dirty and restored
       # source, retained figure bytes, and a relocated workspace refused. Then the same through
-      # the agent's Compute tools. Linux only; the
-      # kernel suites above cover each platform and interpreter.
-      - name: Run the Compute product and agent cases on Python 3.12
+      # the agent's Compute tools, and the inputs a published script and notebook record. Linux
+      # only; the kernel suites above cover each platform and interpreter.
+      - name: Run the Compute product, agent and results cases on Python 3.12
         if: ${{ runner.os == 'Linux' && (matrix.python == 'both' || matrix.python == '3.12') }}
         working-directory: apps/server
         env:
@@ -350,9 +350,10 @@ jobs:
           report="$RUNNER_TEMP/compute-product.json"
           vp test run src/scient/compute/ComputeProduct.integration.test.ts \
             src/mcp/toolkits/compute/agentCompute.integration.test.ts \
+            src/scient/results/resultFreshness.integration.test.ts \
             --project server-isolated --reporter=default --reporter=json --outputFile.json="$report"
           # The suite skips without SCIENT_TEST_PYTHON; a skip must not pass as a run.
-          node -e 'const r = require(process.argv[1]); if (r.numPassedTests !== 2 || r.numTotalTests !== 2) { console.error("Expected the Compute product case and the agent case to run", r.numPassedTests, r.numTotalTests); process.exit(1); }' "$report"
+          node -e 'const r = require(process.argv[1]); if (r.numPassedTests !== 3 || r.numTotalTests !== 3) { console.error("Expected the Compute product, agent and results cases to run", r.numPassedTests, r.numTotalTests); process.exit(1); }' "$report"
 
       - name: Check saved data views with DuckDB on Python 3.12
         if: ${{ runner.os == 'Linux' && (matrix.python == 'both' || matrix.python == '3.12') }}

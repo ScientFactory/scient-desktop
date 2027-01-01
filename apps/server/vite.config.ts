@@ -347,6 +347,8 @@ export default mergeConfig(
       globalSetup: "./src/testUtils/databaseImage.globalSetup.ts",
       // SCIENT-FORK:END
       setupFiles: [
+        // SCIENT-FORK: databases start from one migrated once for the run.
+        "./src/testUtils/databaseImage.setup.ts",
         "./src/testUtils/gitConfig.setup.ts",
         // SCIENT-FORK:START — deduplicate repeated gitConfig.setup.ts env appends in isolate:false workers.
         "./src/testUtils/gitConfig.scient.setup.ts",

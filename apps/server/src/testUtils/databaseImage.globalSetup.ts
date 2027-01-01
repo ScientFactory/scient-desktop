@@ -6,7 +6,8 @@ import * as NodePath from "node:path";
 
 import type { TestProject } from "vite-plus/test/node";
 
-const IMAGE = "SCIENT_TEST_DATABASE_IMAGE";
+import { IMAGE_PATH } from "./databaseImage.ts";
+
 const SERVER = NodePath.join(import.meta.dirname, "..");
 // The migrations and everything of the server's they import, and the client that opens the database.
 const SOURCES = [
@@ -16,9 +17,11 @@ const SOURCES = [
   NodePath.join(SERVER, "../../../packages/shared/src/scientSqliteHistory.ts"),
 ];
 
-function migrationSourcesKey() {
+let ownsImage = false;
+
+export function migrationSourcesKey(sources = SOURCES) {
   const hash = NodeCrypto.createHash("sha256");
-  for (const source of SOURCES) {
+  for (const source of sources) {
     const files = NodeFS.statSync(source).isDirectory()
       ? NodeFS.readdirSync(source, { recursive: true, encoding: "utf8" })
           .filter((file) => file.endsWith(".ts") && !file.includes(".test."))
@@ -38,16 +41,20 @@ function migrationSourcesKey() {
  * of which opens its own copy. It is deleted with the run, and a rerun after an edit gets a new name.
  */
 export default function setup(project: TestProject) {
-  // Each project of a run calls this.
-  if (process.env[IMAGE] !== undefined) return;
+  // Each project of a run calls this. A path this process inherited belongs to another run.
+  if (ownsImage) return;
+  ownsImage = true;
+  const inherited = process.env[IMAGE_PATH];
   const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "scient-test-database-"));
   const name = () => {
-    process.env[IMAGE] = NodePath.join(directory, `${migrationSourcesKey()}.sqlite`);
+    process.env[IMAGE_PATH] = NodePath.join(directory, `${migrationSourcesKey()}.sqlite`);
   };
   name();
   project.onTestsRerun(name);
   return () => {
-    delete process.env[IMAGE];
+    ownsImage = false;
+    if (inherited === undefined) delete process.env[IMAGE_PATH];
+    else process.env[IMAGE_PATH] = inherited;
     NodeFS.rmSync(directory, { recursive: true, force: true });
   };
 }

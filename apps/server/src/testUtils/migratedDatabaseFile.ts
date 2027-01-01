@@ -4,19 +4,20 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import { databaseImage } from "./databaseImage.ts";
 
 /** Puts a copy of the run's migrated database at `path`, unless a file is there. */
 export const seedMigratedDatabase = Effect.fnUntraced(function* (path: string) {
-  // oxlint-disable-next-line effecttsgo/process-env-in-effect -- Test setup names the file for every process.
-  const image = process.env.SCIENT_TEST_DATABASE_IMAGE;
   const fs = yield* FileSystem.FileSystem;
   const nodePath = yield* Path.Path;
-  if (!image || (yield* fs.exists(path))) return;
+  if (yield* fs.exists(path)) return;
   // The run's first database saves the image.
-  if (!(yield* fs.exists(image))) yield* Effect.scoped(Layer.build(SqlitePersistence.layerMemory));
-  if (!(yield* fs.exists(image))) return;
+  if (databaseImage.read() === undefined)
+    yield* Effect.scoped(Layer.build(SqlitePersistence.layerMemory));
+  const image = databaseImage.read();
+  if (image === undefined) return;
   yield* fs.makeDirectory(nodePath.dirname(path), { recursive: true });
-  yield* fs.copyFile(image, path);
+  yield* fs.writeFile(path, image);
 });
 
 /**

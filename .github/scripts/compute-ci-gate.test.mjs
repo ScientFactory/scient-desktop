@@ -110,6 +110,8 @@ NodeTest.test(
       "apps/server/src/scient/data/DataViews.live.test.ts",
       "apps/server/src/mcp/toolkits/compute/agentCompute.integration.test.ts",
       "apps/server/src/mcp/toolkits/compute/handlers.ts",
+      "apps/server/src/scient/results/resultFreshness.integration.test.ts",
+      "apps/server/src/scient/results/resultRevisions.ts",
       "packages/shared/src/savedDataView.ts",
     ]) {
       NodeAssert.deepEqual(computeQualificationSuites([path]), suites(false, false, true, "linux"));

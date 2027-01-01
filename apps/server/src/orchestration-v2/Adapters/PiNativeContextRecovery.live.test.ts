@@ -105,8 +105,11 @@ it.layer(layer, { excludeTestServices: true })("real Pi native V2 context recove
               "c".repeat(outcome === "still-full" ? 50000 : 32000) +
                 (outcome === "success" ? " Unique recovered pending task pi-native-success." : ""),
             ];
+            // The recovery leaves nothing to compact; two more turns do.
+            if (outcome === "success") inputs.push("d".repeat(8000), "e".repeat(8000), "/compact");
             for (const [index, input] of inputs.entries()) {
               const offset = c.events.length;
+              const asked = requests.length;
               yield* h.send(runtime, thread, index + 1, input);
               if (outcome === "stop" && index === 2) {
                 yield* Effect.promise(() => compactionStarted.promise);
@@ -133,6 +136,11 @@ it.layer(layer, { excludeTestServices: true })("real Pi native V2 context recove
                     ? "interrupted"
                     : "failed",
               );
+              // Pi really compacts: it asks the model for a summary, which has no tools.
+              if (input === "/compact") {
+                assert.isAbove(requests.length, asked);
+                for (const body of requests.slice(asked)) assert.isEmpty(body.tools ?? []);
+              }
               const events = c.events.slice(offset);
               assert.lengthOf(
                 events.filter((event) => event.type === "turn.terminal"),
