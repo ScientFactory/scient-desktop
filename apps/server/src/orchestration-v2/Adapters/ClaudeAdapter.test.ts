@@ -13533,6 +13533,49 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  // SCIENT-FORK:START — the private harness controls the child frames before the wake attaches.
+  it.effect("a stopped agent cannot pin an idle session but its resumed work still completes", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      const agent = { taskId: "stopped-agent", toolUseId: "agent-launch" };
+      yield* h.startTurn("Start an agent.");
+      yield* h.claude.emitAll([
+        subagentStarted({ ...agent, runId: "run-1" }),
+        F.taskNotification({ ...agent, status: "stopped", runId: "run-1" }),
+      ]);
+      yield* h.finishTurn();
+      // A stop notice in the latest turn would itself block compaction.
+      yield* h.startTurn("Ping");
+      yield* h.claude.emitAndWait(F.init());
+      yield* h.finishTurn("Pong");
+      yield* h.claude.emitAndWait(subagentToolResult(agent.toolUseId, "late"));
+      assert.isFalse(yield* h.hasPendingBackgroundWork);
+      assert.isFalse(yield* h.runtime.preparedCompactionBlocked!(h.lastProviderThread()));
+      assert.lengthOf(h.continuationRequests, 0);
+
+      const bashToolUseId = "resumed-bash";
+      yield* h.claude.emitAll([
+        subagentStarted({ ...agent, runId: "run-2" }),
+        ...subagentAssistant({ parentToolUseId: agent.toolUseId, bashToolUseId }),
+        subagentToolResult(agent.toolUseId, bashToolUseId),
+        F.taskNotification({ ...agent, runId: "run-2" }),
+      ]);
+      yield* h.claude.emitAndWait(wakeTurnInit);
+      assert.lengthOf(h.continuationRequests, 1);
+      yield* h.startWakeTurn();
+      yield* h.finishTurn();
+      const command = h.harness
+        .eventsOf("turn_item.updated")
+        .findLast((event) => event.turnItem.nativeItemRef?.nativeId === bashToolUseId)?.turnItem;
+      assert.equal(command?.status, "completed");
+      assert.equal(
+        command?.threadId,
+        h.harness.eventsOf("subagent.updated").at(-1)?.subagent.childThreadId,
+      );
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+  // SCIENT-FORK:END
+
   it.effect(
     "reopens a completed background subagent that resumes under a new run_id while root is idle",
     () =>

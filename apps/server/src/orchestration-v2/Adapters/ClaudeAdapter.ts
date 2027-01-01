@@ -15085,6 +15085,20 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             if (isClaudeLocalCommandEcho(message) || isClaudeConversationNotFoundResult(message)) {
               return;
             }
+            // SCIENT-FORK:START — a stopped agent's late result cannot wake the root.
+            // An idle process may never send another init to clear the wake buffer.
+            if (message.type === "user" && message.parent_tool_use_id !== null) {
+              const parentTaskId = (yield* Ref.get(sessionSubagentTaskIdsByToolUseId)).get(
+                message.parent_tool_use_id,
+              );
+              if (
+                parentTaskId !== undefined &&
+                (yield* Ref.get(sessionSubagentsByTaskId)).get(parentTaskId)?.task.status ===
+                  "cancelled"
+              )
+                return;
+            }
+            // SCIENT-FORK:END
             const taskId =
               message.type === "system" &&
               (message.subtype === "task_progress" || message.subtype === "task_notification")
