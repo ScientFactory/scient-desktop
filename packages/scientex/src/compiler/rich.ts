@@ -270,7 +270,7 @@ export function parseBibliographyPreview(source: string): JSONContent | null {
   const matches = [...masked.matchAll(/\\bibitem\s*(?:\[([^[\]]*)\]\s*)?\{([^{}\\\s]+)\}/gu)];
   if (matches.length > 100) return null;
   const firstEntry = matches[0]?.index ?? body.length;
-  // Only an unlabelled \bibitem advances the list counter. An unreadable
+  // In standard LaTeX only an unlabelled \bibitem advances the list counter. An unreadable
   // optional label must never turn into a plausible but incorrect number.
   let number = 0;
   const entries: BibliographyEntry[] = matches.map((match, index) => {

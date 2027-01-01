@@ -42,6 +42,9 @@ export interface SourceRange {
 // padding out. A space just typed there is the start of the next word. Remember
 // the edited field's own bytes, so the reader can tell it from the padding.
 const typedRanges = new WeakMap<LatexVisualSourceBlock, readonly SourceRange[]>();
+export function hasTypedSpaces(block: LatexVisualSourceBlock) {
+  return typedRanges.has(block);
+}
 export function rememberTyped(block: LatexVisualSourceBlock, ranges: readonly SourceRange[]) {
   if (ranges.length) typedRanges.set(block, ranges);
 }
@@ -208,7 +211,8 @@ export function cell(
   base: number,
   flow = false,
   proof = false,
-  allowChips = false,
+  // `atoms` also takes a field that holds only references or chips, with no text to edit.
+  allowChips: boolean | "atoms" = false,
   tableCell = false,
 ): InkNode {
   const semanticMath =
@@ -245,7 +249,7 @@ export function cell(
           if (kind !== "reference") opaque = true;
         },
       });
-      if (fallback && hasEditableRun(fallback)) {
+      if (fallback && (allowChips === "atoms" || hasEditableRun(fallback))) {
         tree = fallback;
         if (usedChip) state.hasProtectedChip = true;
         if (opaque) state.protect(base, base + value.length);
@@ -282,7 +286,7 @@ export function registerCell(
         if (n.delimiterSize || (n.kind === "symbol" && (n.space || /^[â€–âˆ£âˆ¥]$/u.test(n.text))))
           state.requiresMathLayout = true;
         const from = n.from;
-        if (n.kind === "symbol" && n.chip && state.node.type === "paragraph")
+        if (n.kind === "symbol" && n.chip && (state.node.type === "paragraph" || state.proseFlow))
           (state.protectedRanges ??= []).push({ from: base + from, to: base + n.to });
         if (n.kind === "symbol" && n.reference)
           (state.references ??= []).push({ from: base + from, to: base + n.to });

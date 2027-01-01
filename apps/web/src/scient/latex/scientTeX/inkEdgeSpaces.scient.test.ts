@@ -42,6 +42,18 @@ function open(body: string, eol = "\n", type = "article") {
 }
 
 it.each([
+  [
+    "bibliography entry",
+    "\\begin{thebibliography}{9}\n\\bibitem{k} Target\n\\end{thebibliography}",
+  ],
+  [
+    "minipage table",
+    "\\begin{minipage}{5cm}\n\\begin{tabular}{ll}\nTarget & b\n\\end{tabular}\n\\end{minipage}",
+  ],
+  [
+    "boxed table",
+    "\\begin{tcolorbox}\n\\begin{tabular}{ll}\nTarget & b\n\\end{tabular}\n\\end{tcolorbox}",
+  ],
   ["padded cell", table("Target & 1 & y")],
   ["cell without padding", table("Target&1&y")],
   ["last cell", table("A & 1 & Target")],

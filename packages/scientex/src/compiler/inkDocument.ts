@@ -23,7 +23,13 @@ import {
   type LatexVisualDocument,
 } from "../latexVisualDocument";
 import { mathSymbol, symbolChoices } from "./inkParse";
-import { rememberTyped, typedRangesAfter, unsafe, type SourceRange } from "./inkFields";
+import {
+  hasTypedSpaces,
+  rememberTyped,
+  typedRangesAfter,
+  unsafe,
+  type SourceRange,
+} from "./inkFields";
 import { type Entry, protectedBlockLabel, describe } from "./inkProjection";
 import {
   restoredSteps,
@@ -676,12 +682,16 @@ export function createInkSession(
       bibliographyChanged ||
       previous.bibliography?.block !== context.bibliography?.block ||
       previous.headings.size !== context.headings.size ||
+      previous.labelTypes.size !== context.labelTypes.size ||
+      Array.from(previous.labelTypes).some(([key, type]) => context.labelTypes.get(key) !== type) ||
       Array.from(previous.destinations).some(
         ([key, index]) => context.destinations.get(key) !== index,
       ) ||
       JSON.stringify(previous.labelsList) !== JSON.stringify(context.labelsList) ||
       previous.citations.size !== context.citations.size ||
-      Array.from(previous.citations).some(([key, value]) => context.citations.get(key) !== value);
+      Array.from(previous.citations).some(
+        ([key, value]) => context.citations.get(key)?.label !== value.label,
+      );
     const changed: number[] = [];
     for (let j = 0; j < blocks.length; j++) {
       const entry = blocks[j]!;
@@ -708,7 +718,7 @@ export function createInkSession(
         !(
           countersChanged &&
           (view.referenceList ||
-            /\\(?:ref|eqref|pageref|subref|cite[pt]?|parencite|textcite|autocite|footcite)\b/u.test(
+            /\\(?:ref|[cC]ref|autoref|eqref|pageref|subref|cite[pt]?|parencite|textcite|autocite|footcite)\b/u.test(
               entry.source,
             ))
         ) &&
@@ -815,7 +825,7 @@ export function createInkSession(
       (!current.view.table || value.length > current.source.length + editableFragmentLimit)
     )
       return null;
-    if ((current.view.table || current.view.slide) && !typed) {
+    if (!typed && hasTypedSpaces(current.block)) {
       const patch = latexOwnedSourcePatch(current.source, 0, current.source.length, value);
       typed = typedRangesAfter(current.block, {
         from: patch?.start ?? 0,
@@ -1071,13 +1081,13 @@ export function createInkSession(
       )
     )
       return null;
+    const keepSpace = mode === "typing" && text !== text.trim();
     const typed =
-      current.view.table || current.view.slide
+      keepSpace || hasTypedSpaces(current.block)
         ? typedRangesAfter(current.block, { from, to, length: replacement.length })
         : undefined;
     // Cutting the first or last word of a cell leaves padding, handled below.
-    if (typed && mode === "typing" && text !== text.trim())
-      typed.push({ from, to: from + replacement.length });
+    if (typed && keepSpace) typed.push({ from, to: from + replacement.length });
     const next = compile(
       current,
       value,

@@ -1,0 +1,462 @@
+import { createScientexSession, type InkNode } from "@scientfactory/scientex";
+import { latexEnvironmentDeclarations } from "@scientfactory/scientex/latexEnvironmentDeclarations";
+import { describe, expect, it } from "vite-plus/test";
+
+// Each source is reduced from a construction that kept statements closed in arXiv papers.
+const paper = (preamble: string, body: string, documentClass = "article") =>
+  `\\documentclass{${documentClass}}\n\\usepackage{amsthm,amsmath}\n${preamble}\n\\begin{document}\n${body}\n\\end{document}`;
+
+function open(source: string) {
+  const session = createScientexSession(source);
+  expect(session.source()).toBe(source);
+  const blocks = Array.from({ length: session.paper.length }, (_, i) => session.paper.block(i));
+  return { session, blocks, statements: blocks.filter((block) => block.statement) };
+}
+
+/** The symbols and runs of a page, in reading order. */
+function leaves(node: InkNode | null): Extract<InkNode, { kind: "run" | "symbol" }>[] {
+  if (!node) return [];
+  switch (node.kind) {
+    case "run":
+    case "symbol":
+      return [node];
+    case "row":
+      return node.items.flatMap(leaves);
+    case "grid":
+      return node.rows.flat().flatMap(leaves);
+    case "frac":
+      return [...leaves(node.top), ...leaves(node.bottom)];
+    case "root":
+      return leaves(node.body);
+    case "script":
+      return [node.base, node.sub, node.sup].flatMap((part) => leaves(part ?? null));
+    case "block":
+      return leaves(node.block.tree);
+  }
+}
+const printed = (node: InkNode | null) =>
+  leaves(node)
+    .map((leaf) => leaf.text)
+    .join("")
+    .replace(/\s+/gu, " ")
+    .trim();
+function rows(node: InkNode | null): Extract<InkNode, { kind: "row" }>[] {
+  return node?.kind === "row" ? [node, ...node.items.flatMap(rows)] : [];
+}
+
+/** Types inside the field that holds `text`, and returns the new source. */
+function type(source: string, text: string, added: string) {
+  const { session, blocks } = open(source);
+  for (const [block, view] of blocks.entries())
+    for (const [field, { text: own }] of view.fields.entries()) {
+      const at = own.indexOf(text);
+      if (at < 0) continue;
+      const caret = at + text.length;
+      const next = own.slice(0, caret) + added + own.slice(caret);
+      expect(
+        session.paper.replace(
+          session.paper.revision,
+          { block, field, caret: caret + added.length },
+          next,
+        ),
+      ).toBe(true);
+      const result = session.source();
+      expect(session.paper.history(false)).toBe(true);
+      expect(session.source()).toBe(source);
+      return result;
+    }
+  throw new Error(`No editable field holds ${text}`);
+}
+
+describe("statement numbers", () => {
+  const theorems =
+    "\\newtheorem{theorem}{Theorem}[chapter]\n\\newtheorem{exercise}[theorem]{Exercise}";
+  const chapters =
+    "\\chapter{Groups}\n\n\\begin{theorem}\\label{a}\nFirst.\n\\end{theorem}\n\n\\begin{exercise}\nSecond.\n\\end{exercise}\n\n\\chapter{Rings}\n\n\\begin{theorem}\\label{b}\nThird, after \\ref{a}.\n\\end{theorem}\n\n\\appendix\n\n\\chapter{Tables}\n\n\\begin{theorem}\nFourth.\n\\end{theorem}";
+
+  it("numbers statements by chapter, with shared counters and appendix letters", () => {
+    const source = paper(theorems, chapters, "amsbook");
+    const { statements } = open(source);
+    expect(statements.map((block) => block.statement!.label)).toEqual([
+      "Theorem 1.1",
+      "Exercise 1.2",
+      "Theorem 2.1",
+      "Theorem A.1",
+    ]);
+    expect(printed(statements[2]!.tree)).toBe("Third, after 1.1.");
+    expect(type(source, "Second", "ly")).toBe(source.replace("Second.", "Secondly."));
+  });
+
+  it("puts the chapter in a section's number only where the class prints it", () => {
+    const body =
+      "\\chapter{One}\n\n\\section{A}\n\n\\chapter{Two}\n\n\\section{B}\n\n\\begin{theorem}\nText.\n\\end{theorem}";
+    const scoped = "\\newtheorem{theorem}{Theorem}[section]";
+    const read = (documentClass: string) => {
+      const { blocks, statements } = open(paper(scoped, body, documentClass));
+      return [
+        ...blocks.flatMap((block) => (block.heading?.number ? [block.heading.number] : [])),
+        statements[0]!.statement!.label,
+      ];
+    };
+    expect(read("book")).toEqual(["1.1", "2.1", "Theorem 2.1.1"]);
+    expect(read("amsbook")).toEqual(["1", "1", "Theorem 1.1"]);
+  });
+
+  it("follows appendix letters and \\numberwithin in an article", () => {
+    const { statements } = open(
+      paper(
+        "\\newtheorem{lemma}{Lemma}\n\\numberwithin{lemma}{section}",
+        "\\section{A}\n\n\\begin{lemma}\nOne.\n\\end{lemma}\n\n\\appendix\n\n\\section{B}\n\n\\begin{lemma}\nTwo.\n\\end{lemma}",
+      ),
+    );
+    expect(statements.map((block) => block.statement!.label)).toEqual(["Lemma 1.1", "Lemma A.1"]);
+  });
+
+  it("prints a number in the format the document gives it", () => {
+    const body = "\\begin{theorem}\\label{t}\nText.\n\\end{theorem}\n\nSee \\ref{t}.";
+    const label = (format: string) =>
+      open(paper(`\\newtheorem{theorem}{Theorem}\n${format}`, body)).statements[0]!.statement!
+        .label;
+    expect(label("\\renewcommand{\\thetheorem}{\\Alph{theorem}}")).toBe("Theorem A");
+    expect(label("\\renewcommand{\\thetheorem}{\\fnsymbol{theorem}}")).toBe("Theorem");
+    expect(label("\\renewcommand{\\thetheorem}{\\arabic{theorem}}")).toBe("Theorem 1");
+    expect(label("% \\renewcommand{\\thetheorem}{\\Alph{theorem}}")).toBe("Theorem 1");
+  });
+});
+
+describe("numbers LaTeX prints", () => {
+  // Every expected number here was read from a PDF or its log, built with Tectonic.
+  const text = (source: string) => {
+    const { blocks } = open(source);
+    return {
+      last: printed(blocks.at(-1)!.tree),
+      headings: blocks.flatMap((block) => (block.heading ? [block.heading.number ?? ""] : [])),
+      labels: blocks.flatMap((block) => (block.statement ? [block.statement.label] : [])),
+    };
+  };
+  const chapterTheorem = "\\newtheorem{theorem}{Theorem}[chapter]";
+  const statement = "\\begin{theorem}\\label{t}X\\end{theorem}";
+
+  it("leaves front matter chapters out of the count", () => {
+    const body = `\\frontmatter\n\n\\chapter{Preface}\\label{p}\n\n\\mainmatter\n\n\\chapter{One}\\label{o}\n\n${statement}\n\nSee \\ref{p}, \\ref{o}, \\ref{t}.`;
+    expect(text(paper(chapterTheorem, body, "book"))).toMatchObject({
+      last: "See ?, 1, 1.1.",
+      labels: ["Theorem 1.1"],
+    });
+    expect(text(paper(chapterTheorem, body, "amsbook")).last).toBe("See 1, 2, 2.1.");
+  });
+
+  it("follows a chapter counter set or formatted by the document", () => {
+    const body = `\\chapter{One}\\label{c}\n\n\\section{S}\\label{s}\n\n${statement}\n\nSee \\ref{c}, \\ref{s}, \\ref{t}.`;
+    expect(text(paper(chapterTheorem, `\\setcounter{chapter}{2}\n\n${body}`, "book"))).toEqual({
+      last: "See 3, 3.1, 3.1.",
+      headings: ["3.1"],
+      labels: ["Theorem 3.1"],
+    });
+    expect(
+      text(
+        paper(`${chapterTheorem}\n\\renewcommand{\\thechapter}{\\Roman{chapter}}`, body, "book"),
+      ),
+    ).toEqual({ last: "See I, I.1, I.1.", headings: ["I.1"], labels: ["Theorem I.1"] });
+  });
+
+  it("shows no number when the count cannot be read", () => {
+    const body = `\\setcounter{chapter}{\\value{page}}\n\n\\chapter{One}\\label{c}\n\n\\section{S}\\label{s}\n\n${statement}\n\nSee \\ref{c}, \\ref{s}, \\ref{t}.`;
+    expect(text(paper(chapterTheorem, body, "book"))).toMatchObject({
+      last: "See ?, ?, ?.",
+      labels: ["Theorem"],
+    });
+  });
+
+  it("restarts section statements in each amsbook chapter", () => {
+    const chapter = "\\section{S}\n\n\\begin{theorem}X\\end{theorem}\n\n";
+    const equation = (label: string) => `\\begin{equation}\\label{${label}}x\\end{equation}\n\n`;
+    const result = text(
+      paper(
+        "\\newtheorem{theorem}{Theorem}[section]",
+        `\\chapter{One}\n\n${chapter}${equation("a")}\\chapter{Two}\n\n${chapter}${equation("b")}See \\ref{a}, \\ref{b}.`,
+        "amsbook",
+      ),
+    );
+    expect(result).toEqual({
+      last: "See 1, 2.",
+      headings: ["1", "1"],
+      labels: ["Theorem 1.1", "Theorem 1.1"],
+    });
+  });
+
+  it("prefixes equations as the class or document does", () => {
+    const body =
+      "\\chapter{One}\n\n\\begin{equation}\\label{a}x\\end{equation}\n\n\\chapter{Two}\n\n\\begin{equation}\\label{b}x\\end{equation}\n\nSee \\eqref{a}, \\eqref{b}.";
+    expect(text(paper("", body, "book")).last).toBe("See (1.1), (2.1).");
+    const plain = "\\renewcommand{\\theequation}{\\arabic{equation}}";
+    expect(text(paper(plain, body, "book")).last).toBe("See (1), (1).");
+    const sections =
+      "\\section{A}\n\n\\section{B}\n\n\\begin{equation}\\label{a}x\\end{equation}\n\nSee \\eqref{a}.";
+    expect(text(paper("\\numberwithin{equation}{section}", sections)).last).toBe("See (2.1).");
+    expect(text(paper("\\AtBeginDocument{\\numberwithin{equation}{section}}", sections)).last).toBe(
+      "See (2.1).",
+    );
+  });
+
+  it("does not spread a format written inside a group", () => {
+    const body =
+      "{\\renewcommand{\\theequation}{X}\\begin{equation}\\label{a}x\\end{equation}}\n\n\\begin{equation}\\label{b}x\\end{equation}\n\nSee \\eqref{b}.";
+    expect(text(paper("", body)).last).toBe("See (2).");
+    // Visual leaves the first one open rather than printing (1) for LaTeX's (X).
+    expect(text(paper("", body.replace("\\eqref{b}", "\\eqref{a}"))).last).not.toContain("(1)");
+  });
+
+  it("names every level as cleveref does", () => {
+    const names =
+      "\\usepackage{cleveref}\n\\crefname{section}{Sec.}{Secs.}\n\\Crefname{equation}{Formula}{Formulas}";
+    const body =
+      "\\section{A}\\label{a}\n\n\\subsection{B}\\label{b}\n\n\\subsubsection{C}\\label{c}\n\n\\begin{equation}\\label{e}x\\end{equation}\n\n\\appendix\n\n\\section{Z}\\label{z}\n\n\\subsection{Y}\\label{y}\n\n\\cref{a}; \\cref{b}; \\cref{c}; \\cref{e}; \\Cref{e}; \\cref{z}; \\cref{y}; \\autoref{y}";
+    expect(text(paper(names, body)).last).toBe(
+      "Sec. 1; Sec. 1.1; Sec. 1.1.1; formula (1); Formula (1); appendix A; appendix A.1; subsection A.1",
+    );
+  });
+
+  const shorthand = "\\newcommand{\\be}{\\begin{equation}}\n\\newcommand{\\ee}{\\end{equation}}";
+
+  it("counts a display written with the author's own delimiters", () => {
+    const { blocks } = open(
+      paper(
+        shorthand,
+        "Text \\be\\label{a} x=1 \\ee more.\n\n\\begin{equation}\\label{b}y\\end{equation}\n\nSee \\eqref{a}, \\eqref{b}.",
+      ),
+    );
+    expect(rows(blocks[0]!.tree).flatMap((row) => row.equationNumber ?? [])).toEqual(["(1)"]);
+    expect(blocks[1]!.equationNumber).toBe("(2)");
+    expect(printed(blocks[2]!.tree)).toBe("See (1), (2).");
+  });
+
+  it("counts each row of the wider displays inside a statement", () => {
+    const body =
+      "\\begin{theorem}\nHi \\begin{alignat}{2}a&=b\\label{a}\\\\c&=d\\end{alignat} and \\begin{flalign}a&=b\\nonumber\\\\c&=d\\label{c}\\end{flalign}\n\\end{theorem}\n\n\\begin{equation}\\label{b}y\\end{equation}\n\nSee \\eqref{a}, \\eqref{c}, \\eqref{b}.";
+    expect(text(paper("\\newtheorem{theorem}{Theorem}", body)).last).toBe("See (1), (3), (4).");
+  });
+
+  it("stops numbering after a display it cannot count", () => {
+    const hidden = "\\newcommand{\\law}[1]{\\begin{equation}#1\\end{equation}}";
+    const { blocks } = open(
+      paper(
+        hidden,
+        "\\begin{equation}\\label{a}x\\end{equation}\n\nText \\law{x} more.\n\n\\begin{equation}\\label{b}y\\end{equation}\n\nSee \\eqref{a}, \\eqref{b}.",
+      ),
+    );
+    expect(blocks.flatMap((block) => block.equationNumber ?? [])).toEqual(["(1)"]);
+    expect(printed(blocks.at(-1)!.tree)).toBe("See (1), (?).");
+  });
+});
+
+describe("statement titles", () => {
+  const titles = (preamble: string) =>
+    Object.fromEntries(
+      [...latexEnvironmentDeclarations(paper(preamble, "")).environments].map(
+        ([name, { title }]) => [name, title],
+      ),
+    );
+
+  it("reads the words of a title that is only styled", () => {
+    expect(
+      titles(
+        "\\newtheorem{theorem}{\\bf \\large Theorem}[section]\n\\newtheorem{lemma}{\\hskip\\parindent\\bf Lemma}\n\\newtheorem{prop}{{\\sc Proposition}}\n\\newtheorem{defi}{ \\noindent D{\\footnotesize EFINITION}}\n\\newtheorem{rem}{\\textit{Remark}}",
+      ),
+    ).toEqual({
+      theorem: "Theorem",
+      lemma: "Lemma",
+      prop: "Proposition",
+      defi: "DEFINITION",
+      rem: "Remark",
+    });
+    // Anything that prints more than words still needs TeX.
+    expect(
+      titles("\\newtheorem*{warning}{\\lightning\\ Warning}\n\\newtheorem*{a}{\\Cref{x}}"),
+    ).toEqual({});
+  });
+
+  it("finds a name LyX defines after the theorem that uses it", () => {
+    expect(
+      titles(
+        "\\newtheorem{thm}{\\protect\\theoremname}\n\\providecommand{\\theoremname}{Theorem}\n\\newtheorem{lem}{\\protect\\lemmaname}",
+      ),
+    ).toEqual({ thm: "Theorem" });
+  });
+
+  it.each([
+    "\\cite{Wong2008}",
+    "{\\cite[Theorem 6]{Abramsky2017}}",
+    "\\protect{\\cite[Lemma 5.2.5]{Morel}}",
+    "{\\protect\\cite[Theorem 7.4]{Jordi}}",
+    "\\texorpdfstring{\\cite{Bratteli}}{l}",
+  ])("opens a statement titled only by %s", (title) => {
+    const source = paper(
+      "\\newtheorem{theorem}{Theorem}",
+      `\\begin{theorem}[${title}]\\label{t}\nEvery state is balanced.\n\\end{theorem}`,
+    );
+    const { statements } = open(source);
+    expect(statements[0]!.statement!.label).toBe("Theorem 1");
+    expect(statements[0]!.fields.map((field) => field.text)).toContain("Every state is balanced.");
+    expect(type(source, "balanced", "d")).toBe(source.replace("balanced.", "balancedd."));
+  });
+});
+
+describe("formulas Visual cannot read", () => {
+  const theorem = "\\newtheorem{theorem}{Theorem}";
+
+  it.each([
+    ["\\[", "\\]"],
+    ["$$", "$$"],
+    ["\\begin{equation*}", "\\end{equation*}"],
+    ["\\begin{flalign*}", "\\end{flalign*}"],
+    ["\\begin{displaymath}", "\\end{displaymath}"],
+  ])("protects only the formula between %s and %s", (from, to) => {
+    const formula = `${from}\n\\begin{tikzcd} A \\arrow[r, "f"] & B \\end{tikzcd}\n${to}`;
+    const source = paper(
+      theorem,
+      `\\begin{theorem}\nThere is a diagram\n${formula}\nthat commutes.\n\\end{theorem}`,
+    );
+    const { statements } = open(source);
+    const chips = leaves(statements[0]!.tree).filter((leaf) => leaf.kind === "symbol" && leaf.chip);
+    expect(chips.map((chip) => chip.text)).toEqual(["\u2b1a Equation"]);
+    // No part of the formula may pass for prose.
+    expect(statements[0]!.fields.map((field) => field.text.trim()).filter(Boolean)).toEqual([
+      "There is a diagram",
+      "that commutes.",
+    ]);
+    expect(type(source, "commutes", "q")).toBe(source.replace("commutes.", "commutesq."));
+  });
+
+  it("keeps the numbers of the equations after it", () => {
+    const { statements } = open(
+      paper(
+        theorem,
+        "\\begin{proof}\nFirst\n\\begin{equation}\\label{x}\n\\begin{tikzcd} A \\end{tikzcd}\n\\end{equation}\nthen\n\\begin{equation}\na=b\n\\end{equation}\nas in \\eqref{x}.\n\\end{proof}",
+      ),
+    );
+    expect(rows(statements[0]!.tree).flatMap((row) => row.equationNumber ?? [])).toEqual([
+      "(1)",
+      "(2)",
+    ]);
+    expect(printed(statements[0]!.tree)).toMatch(/as in \(1\)\.$/u);
+  });
+
+  it("does not end a formula at a delimiter in a comment", () => {
+    const source = paper(
+      theorem,
+      "\\begin{theorem}\nBefore\n\\[\n\\begin{tikzcd} A % old \\]\n\\end{tikzcd}\n\\]\nafter.\n\\end{theorem}",
+    );
+    const { blocks } = open(source);
+    const text = blocks.flatMap((block) => block.fields.map((field) => field.text)).join(" ");
+    expect(text).not.toContain("tikzcd");
+    expect(text).not.toContain("old");
+  });
+
+  it("reads an author's own \\be … \\ee and never shows its math as prose", () => {
+    const shorthand =
+      "\\newcommand{\\be}{\\begin{equation}}\n\\newcommand{\\ee}{\\end{equation}}\n\\def\\bea{\\begin{eqnarray}}\n\\def\\eea{\\end{eqnarray}}";
+    const source = paper(
+      `${theorem}\n${shorthand}`,
+      "\\begin{theorem}\nLet\n\\be\na=b\n\\ee\nand\n\\bea\nc&=&d\n\\eea\nhold.\n\\end{theorem}",
+    );
+    const { statements } = open(source);
+    const fields = statements[0]!.fields.filter((field) => field.text.trim());
+    expect(fields.map((field) => [field.text.trim(), field.math])).toEqual([
+      ["Let", false],
+      ["a=b", true],
+      ["and", false],
+      ["hold.", false],
+    ]);
+    expect(type(source, "a=b", "7")).toBe(source.replace("a=b", "a=b7"));
+  });
+
+  it("reads the sentences between grouped equations", () => {
+    const source = paper(
+      theorem,
+      "\\begin{theorem}\n\\begin{subequations}\nThe weight satisfies\n\\begin{equation}\na=b\n\\end{equation}\nand also\n\\begin{equation}\nc=d\n\\end{equation}\n\\end{subequations}\nfor all\n\\begin{equation}\ne=f.\n\\end{equation}\n\\end{theorem}",
+    );
+    const { statements } = open(source);
+    expect(rows(statements[0]!.tree).flatMap((row) => row.equationNumber ?? [])).toEqual([
+      "(1a)",
+      "(1b)",
+      "(2)",
+    ]);
+    expect(type(source, "satisfies", "q")).toBe(source.replace("satisfies", "satisfiesq"));
+  });
+});
+
+describe("references in statements", () => {
+  const preamble =
+    "\\usepackage{hyperref}\n\\usepackage{cleveref}\n\\newtheorem{theorem}{Theorem}\n\\newtheorem{lem}[theorem]{Lemma}";
+  const body = (reference: string) =>
+    `\\section{Results}\\label{s}\n\n\\begin{theorem}\\label{t}\nOne.\n\\end{theorem}\n\n\\begin{lem}\\label{l}\nTwo.\n\\end{lem}\n\n\\begin{equation}\\label{e}\na=b\n\\end{equation}\n\n\\begin{proof}\nBy ${reference} we conclude.\n\\end{proof}`;
+  const read = (reference: string, setup = preamble) =>
+    printed(open(paper(setup, body(reference))).statements.at(-1)!.tree)
+      .replace(/^By /u, "")
+      .replace(/ we conclude\.$/u, "");
+
+  it("names what cleveref names", () => {
+    expect(read("\\cref{t}")).toBe("theorem 1");
+    expect(read("\\Cref{l}")).toBe("Lemma 2");
+    expect(read("\\cref{e}")).toBe("eq. (1)");
+    expect(read("\\Cref{e}")).toBe("Equation (1)");
+    expect(read("\\Cref{s,t}")).toBe("Section 1, Theorem 1");
+    expect(read("\\cref*{t}")).toBe("theorem 1");
+    const capital = preamble.replace("{cleveref}", "[capitalise]{cleveref}");
+    expect(read("\\cref{t}", capital)).toBe("Theorem 1");
+    expect(read("\\cref{l}", `${preamble}\n\\crefname{lem}{lem.}{lems.}`)).toBe("lem. 2");
+  });
+
+  it("names an \\autoref by its counter, as hyperref does", () => {
+    expect(read("\\autoref{s}")).toBe("section 1");
+    // The lemma shares the theorem's counter.
+    expect(read("\\autoref{l}")).toBe("Theorem 2");
+    const own = preamble.replace("[theorem]{Lemma}", "{Lemma}");
+    expect(read("\\autoref{l}", own)).toBe("1");
+    expect(read("\\autoref{l}", `${own}\n\\newcommand{\\lemautorefname}{Lemma}`)).toBe("Lemma 1");
+  });
+
+  it("marks an unknown target instead of naming it", () => {
+    expect(read("\\Cref{missing}")).toBe("?");
+    expect(read("$x \\text{ by \\eqref{missing}}$")).toContain("(?)");
+  });
+
+  it("prints a reference inside a formula", () => {
+    expect(read("$A \\text{ and \\eqref{e}}$")).toContain("(1)");
+    const source = paper(preamble, body("\\[ x \\quad \\eqref{e} \\]"));
+    expect(printed(open(source).statements.at(-1)!.tree)).toContain("(1)");
+  });
+
+  it("uses the document's own \\cref", () => {
+    expect(
+      read(
+        "\\cref{t}",
+        "\\newtheorem{theorem}{Theorem}\n\\newtheorem{lem}{Lemma}\n\\newcommand{\\cref}[1]{[#1]}",
+      ),
+    ).not.toContain("theorem 1");
+  });
+});
+
+it("prints one end mark, where \\qedhere puts it", () => {
+  const body = (end: string) =>
+    `\\begin{proof}\nThen\n\\begin{align*}\na&=b${end}\n\\end{align*}\n\\end{proof}`;
+  const marked = open(paper("", body(" \\qedhere"))).statements[0]!;
+  expect(marked.statement!.end).toBe(false);
+  expect(printed(marked.tree).match(/\u25a1/gu)).toHaveLength(1);
+  const plain = open(paper("", body(""))).statements[0]!;
+  expect(plain.statement!.end).toBe(true);
+  expect(printed(plain.tree)).not.toContain("\u25a1");
+  expect(open(paper("", body(" % \\qedhere"))).statements[0]!.statement!.end).toBe(true);
+});
+
+it("keeps small spacing and font commands out of the editable text", () => {
+  const source = paper(
+    "\\newtheorem{theorem}{Theorem}",
+    "\\begin{theorem} \\hfill\n\\rm Condition {\\bf strong} holds \\vskip 10pt\nfor quasi\\-tilings.\n\\end{theorem}",
+  );
+  const { statements } = open(source);
+  expect(printed(statements[0]!.tree)).toBe("Condition strong holds for quasitilings.");
+  expect(rows(statements[0]!.tree).some((row) => row.presentation === "bold")).toBe(true);
+  expect(type(source, "holds", "q")).toBe(source.replace("holds", "holdsq"));
+});

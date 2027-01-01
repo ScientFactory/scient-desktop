@@ -13,7 +13,13 @@ import {
 import { LATEX_COUNTER_STYLES } from "../latexListNumbering";
 import { latexSourceArgument } from "../latexSourceSyntax";
 import { latexHeadingSource } from "../latexHeadingSource";
-import { counterCommands, statementBody, statementStyle, type InkContext } from "./inkProse";
+import {
+  counterCommands,
+  placesProofEnd,
+  statementBody,
+  statementStyle,
+  type InkContext,
+} from "./inkProse";
 import {
   type InkBlock,
   type InkCell,
@@ -239,7 +245,7 @@ function readRaw(state: BlockState): InkNode | null | undefined {
             items.push({
               kind: "row",
               presentation: envName === "proof" ? "proofTitle" : "note",
-              items: [cell(state, arg.value, lead + arg.from, true, false, true)],
+              items: [cell(state, arg.value, lead + arg.from, true, false, "atoms")],
             });
           }
           items.push(guidedRun(state, envGuide, { from: lead + body.from, to: lead + body.to }));
@@ -247,7 +253,7 @@ function readRaw(state: BlockState): InkNode | null | undefined {
           return { kind: "row", items };
         }
         if (desc && desc.environment) {
-          const qed = desc.end && /\\qedhere\s*\\\]\s*$/u.test(bodySlice);
+          const qed = desc.end && placesProofEnd(bodySlice);
           state.statement = qed ? { ...desc, end: false } : desc;
           const items: InkNode[] = [];
           if (body.title) {
@@ -256,7 +262,7 @@ function readRaw(state: BlockState): InkNode | null | undefined {
             items.push({
               kind: "row",
               presentation: desc.environment === "proof" ? "proofTitle" : "note",
-              items: [cell(state, arg.value, lead + arg.from, true, false, true)],
+              items: [cell(state, arg.value, lead + arg.from, true, false, "atoms")],
             });
           }
           items.push(cell(state, bodySlice, lead + body.from, true, qed, true));
@@ -515,6 +521,9 @@ function readScientific(state: BlockState): InkNode | null | undefined {
       return { kind: "row", items: innerItems };
     }
     if (layoutKind === "contentGroup") {
+      // A leading \noindent affects one paragraph. Unlike a braced wrapper,
+      // it can split into two independently owned blocks.
+      state.proseFlow = /^\\noindent\b/u.test(state.source);
       state.rich = true;
       return cell(state, state.source, 0, true);
     }
@@ -606,14 +615,14 @@ function readScientific(state: BlockState): InkNode | null | undefined {
         items.push({
           kind: "row",
           presentation: environment === "proof" ? "proofTitle" : "note",
-          items: [cell(state, arg.value, arg.from, true)],
+          items: [cell(state, arg.value, arg.from, true, false, "atoms")],
         });
       }
       items.push(guidedRun(state, envGuide, { from: body.from, to: body.to }));
       state.rich = true;
       return { kind: "row", items };
     }
-    const qed = description.end && /\\qedhere\s*\\\]\s*$/u.test(bodySlice);
+    const qed = description.end && placesProofEnd(bodySlice);
     state.statement = qed ? { ...description, end: false } : description;
     const items: InkNode[] = [];
     if (body.title) {
@@ -622,7 +631,7 @@ function readScientific(state: BlockState): InkNode | null | undefined {
       items.push({
         kind: "row",
         presentation: environment === "proof" ? "proofTitle" : "note",
-        items: [cell(state, arg.value, arg.from, true)],
+        items: [cell(state, arg.value, arg.from, true, false, "atoms")],
       });
     }
     items.push(cell(state, bodySlice, body.from, true, qed, true));
@@ -773,7 +782,7 @@ function readText(state: BlockState): InkNode | null | undefined {
     let pos = meta.header.length;
     const items: InkNode[] = [];
     const labels: string[] = [];
-    for (const entry of meta.entries) {
+    for (const [index, entry] of meta.entries.entries()) {
       if (
         !entry.displayLabel ||
         !state.source.startsWith(entry.source, pos) ||
@@ -782,8 +791,13 @@ function readText(state: BlockState): InkNode | null | undefined {
         return null;
       // The metadata dialog rewrites a whole entry. Ink instead edits
       // literal runs in place, keeping comments and formatting in source.
-      items.push(cell(state, entry.body, pos + entry.bodyFrom, true));
-      labels.push("[" + entry.displayLabel + "]");
+      const marker = state.context.resolveLabel(entry.displayLabel, index).label;
+      const { from, to } = withTypedSpaces(state, {
+        from: pos + entry.bodyFrom,
+        to: pos + entry.bodyTo,
+      });
+      items.push(cell(state, state.source.slice(from, to), from, true));
+      labels.push("[" + marker + "]");
       pos += entry.source.length;
     }
     if (state.source.slice(pos).trim() !== "\\end{thebibliography}") return null;

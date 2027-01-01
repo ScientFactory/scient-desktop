@@ -624,6 +624,8 @@ export interface ParseMathOptions {
   onOverlayBoundary?: (from: number, to: number) => void;
   readonly allowProtectedChips?: boolean;
   onProtectedChip?: (kind?: "reference") => void;
+  /** The printed number of a label. Undefined when the formula has no document around it. */
+  readonly referenceNumber?: (key: string) => string | undefined;
   /** Set while reading the expansion of a project macro. The budget is shared by one formula. */
   readonly expansion?: { readonly depth: number; readonly budget: { characters: number } };
   /** Whether the formula is set as a display, where limits stack. */
@@ -961,6 +963,14 @@ export function parseMath(
           items.push({ kind: "symbol", text: glyph, from, to: pos });
           continue;
         }
+        if (readsReference(cmdName)) {
+          const from = pos;
+          pos = cmdEnd;
+          const reference = referenceCall(cmdName, from);
+          if (!reference) return;
+          items.push(reference);
+          continue;
+        }
         const builtin = macros && !Object.hasOwn(macros, cmdName);
         if (builtin && (Object.hasOwn(glue, cmdName) || textSizes.test(cmdName))) {
           const from = pos;
@@ -1236,6 +1246,25 @@ export function parseMath(
     for (let index = 0; index < macro.args; index++) if (!macroArgument()) return;
     return { ...callGlyph(from, "\u2b1a"), chip: true };
   }
+
+  // `\ref` and `\eqref` inside a formula print a number, which is never editable text.
+  function referenceCall(name: string, from: number): InkNode | undefined {
+    const saved = pos;
+    if (source[pos] === "*") pos++;
+    while (pos < end && source[pos] === " ") pos++;
+    const argument = /^\{([^{}\\%]+)\}/u.exec(source.slice(pos, end));
+    const number = argument && options?.referenceNumber?.(argument[1]!.trim());
+    if (!argument || (!number && !options?.allowProtectedChips)) {
+      pos = saved;
+      return;
+    }
+    if (!number) options?.onProtectedChip?.("reference");
+    pos += argument[0].length;
+    const text = number || "?";
+    return callGlyph(from, name === "eqref" ? "(" + text + ")" : text);
+  }
+  const readsReference = (name: string) =>
+    !!options?.referenceNumber && (name === "ref" || name === "eqref") && !redefined(name);
 
   // Unknown math command in a mixed document: consume optional/braced arguments
   // and keep it protected inline so surrounding math and prose stay editable.
@@ -1811,6 +1840,10 @@ export function parseMath(
         );
       } else if (Object.hasOwn(symbols, name)) {
         return { kind: "symbol", text: symbols[name]!, from, to: pos };
+      } else if (readsReference(name)) {
+        return referenceCall(name, from);
+      } else if (macros && name === "qedhere") {
+        return { kind: "symbol", text: "\u25a1", from, to: pos };
       } else if (options?.allowProtectedChips && name) {
         return protectedCall(from);
       }

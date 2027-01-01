@@ -80,7 +80,8 @@ export function plain(item: Entry) {
 export function canSplitRawProse(item: Entry, p: InkPoint) {
   const field = item.view.fields[p.field];
   return (
-    item.block.node.type === "latexRawBlock" &&
+    (item.block.node.type === "latexRawBlock" ||
+      item.block.node.attrs?.layout?.kind === "contentGroup") &&
     !!item.view.richParagraph &&
     !item.view.generatedInvocation &&
     !!field &&

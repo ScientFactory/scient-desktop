@@ -1,4 +1,4 @@
-import { TEXT_SYMBOLS, textAccent } from "./tokens";
+import { textSymbol, textAccent } from "./tokens";
 import { isBalancedLatexSlice } from "./syntax";
 import { latexDocumentCommand } from "../latexDocumentStructure";
 import {
@@ -9,6 +9,13 @@ import {
 } from "../latexBeamer";
 import { latexFrontMatterText } from "../latexFrontMatter";
 import { slideMathOptions } from "./inkSlideMath";
+import { crossReferenceText } from "./inkCrossReference";
+import {
+  DocumentCounters,
+  numberedDisplaysOf,
+  numberedRows,
+  type DisplayShorthands,
+} from "./inkCounters";
 import { sampleParagraphs } from "./inkSampleText";
 import { macroOrigins } from "./inkBlockMacros";
 import { SCIENTIFIC_ENVIRONMENTS } from "./rich";
@@ -76,7 +83,7 @@ export function sameCitations(before: string, after: string) {
 function bibliographyFor(
   blocks: readonly LatexVisualSourceBlock[],
   data: InkBibliography,
-  preamble: string,
+  resolveLabel: ReturnType<typeof citationLabels>,
 ) {
   const wanted = new Set<string>();
   let all = false;
@@ -99,6 +106,16 @@ function bibliographyFor(
     compiled.every(({ key }) => all || wanted.has(key))
       ? compiled
       : Array.from(wanted).flatMap((key) => byKey.get(key) ?? []);
+  return entries.map((entry, index) => ({
+    ...entry,
+    ...resolveLabel(entry.label || String(index + 1), index),
+  }));
+}
+
+type CitationLabel = Pick<InkReferenceEntry, "label" | "authorYear">;
+
+// Parse the package options once for both inline and generated bibliographies.
+function citationLabels(preamble: string) {
   // natbib records the short author, date and optional full author list in
   // the label. Numeric modes ignore that metadata for the printed number.
   const setup = latexWithoutComments(preamble);
@@ -106,15 +123,15 @@ function bibliographyFor(
   const numeric =
     /\b(?:numbers|super)\b/u.test(natbib?.[1] ?? "") ||
     /\\setcitestyle\{[^{}]*\b(?:numbers|super)\b/u.test(setup);
-  return entries.map((entry, index) => {
-    const match = natbib && entry.label && /^(.+?)\((\d{4}[a-z]?)\)/u.exec(entry.label);
-    if (match && !numeric) {
-      const author = match[1]!.trim(),
-        year = match[2]!;
-      return { ...entry, authorYear: { author, year }, label: author + ", " + year };
-    }
-    return { ...entry, label: (!match && entry.label) || String(index + 1) };
-  });
+  return (label: string, index: number): CitationLabel => {
+    if (!natbib || !label) return { label };
+    if (numeric) return { label: String(index + 1) };
+    const match = /^(.+?)\((\d{4}[a-z]?)\)/u.exec(label);
+    if (!match) return { label };
+    const author = match[1]!.trim(),
+      year = match[2]!;
+    return { authorYear: { author, year }, label: author + ", " + year };
+  };
 }
 
 export type InkContext = {
@@ -132,8 +149,13 @@ export type InkContext = {
   slideNumbers: Map<string, number>;
   slideTitles: Map<string, ReadonlyMap<string, string>>;
   customEnvs: Map<string, CustomEnvironmentStyle>;
-  citations: Map<string, string>;
+  resolveLabel: ReturnType<typeof citationLabels>;
+  citations: Map<string, CitationLabel>;
   numbers: Map<string, string>;
+  /** Whether a label names a section, float, equation or statement environment. */
+  labelTypes: Map<string, string>;
+  /** Commands that stand for `\\begin` or `\\end` of a display, with its environment. */
+  displayShorthands: DisplayShorthands;
   subfigures: Map<string, string>;
   tableNumbers: Map<string, string>;
   noteStarts: Map<string, number>;
@@ -200,7 +222,7 @@ export function counterCommands(value: string) {
   const changes = [];
   let at = 0;
   const command =
-    /\s*\\(setcounter|addtocounter)\s*\{(section|subsection|subsubsection|equation|figure|table)\}\s*\{\s*([+-]?\d{1,9})\s*\}/uy;
+    /\s*\\(setcounter|addtocounter)\s*\{(chapter|section|subsection|subsubsection|equation|figure|table)\}\s*\{\s*([+-]?\d{1,9})\s*\}/uy;
   while (at < value.length) {
     command.lastIndex = at;
     const match = command.exec(value);
@@ -225,6 +247,7 @@ export function inkContext(
   const colors = latexDocumentColors(preamble);
   const customEnvs = parseCustomEnvironments(preamble, colors, fontScales);
   const numbers = new Map<string, string>(),
+    labelTypes = new Map<string, string>(),
     subfigures = new Map<string, string>(),
     tableNumbers = new Map<string, string>(),
     figureNumbers = new Map<string, string>(),
@@ -234,10 +257,13 @@ export function inkContext(
   const headingsList: { level: number; number: string; label: string }[] = [];
   const labelsList: { key: string; number: string; kind: string }[] = [];
   const citationsList: { key: string; number: string }[] = [];
-  const counters = [0, 0, 0];
-  let appendix = false;
-  let eqCounter = 0;
-  let eqPrefix = "";
+  const counters = new DocumentCounters(
+    preamble,
+    setup,
+    blocks.some((block) => block.source.trimStart().startsWith("\\chapter")),
+  );
+  const shorthands = displayShorthands(preamble);
+  let eqPrefix: string | undefined;
   let tableCounter = 0;
   const noteStarts = new Map<string, number>();
   const pageLeads = new Set<string>();
@@ -252,103 +278,104 @@ export function inkContext(
   const slideNumbers = new Map<string, number>();
   const slideTitles = new Map<string, ReadonlyMap<string, string>>();
   let titleFields = new Map<string, string>();
-  const counts = new Map<string, number>();
-  const citations = new Map<string, string>();
+  const citations = new Map<string, CitationLabel>();
+  const resolveLabel = citationLabels(preamble);
   const destinations = new Map<string, number>();
   const equationTargets = new Map<string, string>();
   let bibliography: InkContext["bibliography"];
   let destination = -1;
-  const record = (key: string, value: string, kind: string) => {
+  const record = (key: string, value: string, kind: string, type = kind) => {
+    labelTypes.set(key, type);
     if (numbers.has(key)) destinations.delete(key);
     else destinations.set(key, destination);
     numbers.set(key, numbers.has(key) ? "" : value);
-    if (kind === "equation") equationTargets.set(key, "(" + value + ")");
+    if (kind === "equation" && value) equationTargets.set(key, "(" + value + ")");
     labelsList.push({ key, number: value, kind });
   };
 
-  function scanEquationLabels(source: string, blockId?: string) {
-    const trimmed = source.trim();
-    if (trimmed.startsWith("\\begin{subequations}")) {
-      eqCounter++;
-      const base = eqPrefix + eqCounter;
-      if (blockId) equationNumbers.set(blockId, "(" + base + ")");
-      const outer = /^\\begin\{subequations\}\s*\\label\{([^{}\\%\s]+)\}/u.exec(trimmed);
+  const nextEquation = () => {
+    const printed = counters.step("equation");
+    // A project macro can install its own prefix before its section.
+    const value = counters.value("equation");
+    return (eqPrefix === undefined || value === undefined ? printed : eqPrefix + value) ?? "";
+  };
+  /** Numbers the displays of one block in order, and the labels in their rows. */
+  function scanEquations(source: string, blockId: string, whole: boolean) {
+    const displays = numberedDisplaysOf(source, shorthands);
+    if (!displays) {
+      counters.forget("equation");
+      return;
+    }
+    const nested: string[] = [];
+    const scanRows = (display: (typeof displays)[number], next: () => string) => {
+      let first = "";
+      for (const row of numberedRows(display)) {
+        const label = /\\label\{([^{}\\%\s]+)\}/u.exec(row)?.[1];
+        const tag = /\\tag(\*?)\s*\{([^{}\\$]*)\}/u.exec(row);
+        const number = /\\tag(?![A-Za-z])/u.test(row)
+          ? (tag?.[2] ?? "")
+          : /\\(?:notag|nonumber)(?![A-Za-z])/u.test(row)
+            ? ""
+            : next();
+        if (label) record(label, number, "equation");
+        first ||= tag ? "" : number;
+      }
+      return first;
+    };
+    for (const display of displays) {
+      if (display.env !== "subequations") {
+        const number = scanRows(display, nextEquation);
+        if (whole && number) equationNumbers.set(blockId, "(" + number + ")");
+        if (display.env === "equation") nested.push(number && "(" + number + ")");
+        continue;
+      }
+      const base = nextEquation();
+      if (whole && base) equationNumbers.set(blockId, "(" + base + ")");
+      const outer = /^\s*\\label\{([^{}\\%\s]+)\}/u.exec(display.body);
       if (outer) record(outer[1]!, base, "equation");
-      let sub = 0;
-      for (const m of trimmed.matchAll(/\\label\{([^{}\\%\s]+)\}/gu)) {
-        if (outer && m[1] === outer[1] && m.index < outer[0].length) continue;
-        sub++;
-        record(m[1]!, base + String.fromCharCode(96 + sub), "equation");
+      let letter = 0;
+      const next = () => {
+        const sub = letter++;
+        return base && sub < 26 ? base + String.fromCharCode(97 + sub) : "";
+      };
+      const inners = numberedDisplaysOf(display.body, shorthands);
+      // The group itself took one number, whatever it holds.
+      if (!inners) return;
+      for (const inner of inners) {
+        const number = scanRows(inner, next);
+        if (inner.env === "equation") nested.push(number && "(" + number + ")");
       }
-      return;
     }
-    if (trimmed.startsWith("\\begin{equation}")) {
-      eqCounter++;
-      const num = eqPrefix + eqCounter;
-      if (blockId) equationNumbers.set(blockId, "(" + num + ")");
-      const label = /\\label\{([^{}\\%\s]+)\}/u.exec(trimmed);
-      if (label) record(label[1]!, num, "equation");
-      return;
-    }
-    if (
-      trimmed.startsWith("\\begin{align}") ||
-      trimmed.startsWith("\\begin{eqnarray}") ||
-      trimmed.startsWith("\\begin{gather}") ||
-      trimmed.startsWith("\\begin{multline}")
-    ) {
-      const lines = trimmed.split(/\\\\/u);
-      const firstEq = eqCounter + 1;
-      for (const line of lines) {
-        if (/\\(?:notag|nonumber)\b/u.test(line)) continue;
-        eqCounter++;
-        const num = eqPrefix + eqCounter;
-        const label = /\\label\{([^{}\\%\s]+)\}/u.exec(line);
-        if (label) record(label[1]!, num, "equation");
-      }
-      if (blockId && eqCounter >= firstEq)
-        equationNumbers.set(blockId, "(" + eqPrefix + firstEq + ")");
-    }
+    if (!whole && nested.length) nestedNumbers.set(blockId, nested);
   }
-
-  function scanNested(id: string, value: string) {
-    scanEquationLabels(value);
-    if (!value.startsWith("\\begin{equation}")) return;
-    const list = nestedNumbers.get(id) ?? [];
-    list.push("(" + eqPrefix + eqCounter + ")");
-    nestedNumbers.set(id, list);
+  /** The style of an existing statement, counted and labelled in document order. */
+  function numberStatement(source: string, env: string) {
+    const number = counters.stepStatement(env, setup) ?? "";
+    const target = statementBody(source, env)?.label;
+    if (target && number) record(target, number, "theorem", env);
+    return existingStatementStyle(env, setup, number);
   }
   for (const b of blocks) {
     destination++;
     const prologue = macroOrigins.get(b)?.prologue;
     if (prologue) {
       eqPrefix = prologue.prefix ?? eqPrefix;
-      for (const [name, value] of prologue.counters) {
-        const level = ["section", "subsection", "subsubsection"].indexOf(name);
-        if (level >= 0) counters[level] = value;
-        else if (name === "equation") eqCounter = value;
-        else counts.set(name, value);
-      }
+      for (const [name, value] of prologue.counters) counters.set(name, value);
     }
     if (b.node.attrs?.kind === "documentCommand") {
       const commands = counterCommands(b.source);
       if (commands) {
         for (const { name, add, value } of commands) {
           const next = (current: number) => (add ? current + value : value);
-          if (name === "equation") eqCounter = next(eqCounter);
-          else if (name === "figure") figureCounter = next(figureCounter);
+          if (name === "figure") figureCounter = next(figureCounter);
           else if (name === "table") tableCounter = next(tableCounter);
-          else {
-            const level = ["section", "subsection", "subsubsection"].indexOf(name);
-            counters[level] = next(counters[level]!);
-          }
         }
+        counters.read(b.source, false);
         continue;
       }
     }
-    if (b.source.trim() === "\\appendix") {
-      appendix = true;
-      counters.fill(0);
-    }
+    if (b.source.trim() === "\\appendix") counters.startAppendix();
+    else counters.read(b.source, numbersDisplays(b.source, shorthands));
     if (startsPage) pageLeads.add(b.id);
     startsPage = /^\s*\\(?:newpage|clearpage)\s*$/u.test(b.source);
     if (b.source.includes("\\footnote") && b.node.attrs?.environment !== "lstlisting") {
@@ -390,26 +417,10 @@ export function inkContext(
           const fl = /\\label\{([^{}\\%\s]+)\}/u.exec(figMatch[0]);
           if (fl) record(fl[1]!, String(figureCounter), "figure");
         }
-        const envMatch = /^\\begin\{([A-Za-z]+)\}/u.exec(trimmedRaw);
-        const declaration = envMatch
-          ? setup?.declarations.environments.get(envMatch[1]!)
-          : undefined;
-        if (declaration?.kind === "theorem" && declaration.counter) {
-          const prefix = declaration.within === "section" ? counters[0] + "." : "";
-          const key = prefix + declaration.counter;
-          const count = (counts.get(key) ?? 0) + 1;
-          counts.set(key, count);
-          const num = prefix + count;
-          const label = statementBody(b.source, envMatch![1]!)?.label;
-          if (label) record(label, num, "theorem");
-          statements.set(b.id, {
-            label: declaration.title + (num ? " " + num : ""),
-            italic: declaration.style === "plain",
-            end: false,
-            environment: envMatch![1]!,
-          });
-        } else if (envMatch && (envMatch[1] === "proof" || envMatch[1] === "abstract")) {
-          const env = envMatch[1];
+        const env = /^\\begin\{([A-Za-z]+\*?)\}/u.exec(trimmedRaw)?.[1];
+        const statement = env && numberStatement(trimmedRaw, env);
+        if (statement) statements.set(b.id, statement);
+        else if (env === "proof" || env === "abstract") {
           statements.set(b.id, {
             label: env === "abstract" ? "Abstract" : "Proof",
             italic: false,
@@ -417,18 +428,15 @@ export function inkContext(
             environment: env,
           });
         }
-        for (const eqMatch of b.source.matchAll(
-          /\\begin\{(equation|align|eqnarray|gather|subequations)\}[\s\S]*?\\end\{\1\}/gu,
-        )) {
-          scanNested(b.id, eqMatch[0]);
-        }
+        scanEquations(b.source, b.id, false);
       }
       continue;
     }
     const attrs = b.node.attrs;
-    if (b.node.type === "latexDisplayMath") {
-      scanEquationLabels(b.source, b.id);
-    }
+    if (b.node.type === "latexDisplayMath") scanEquations(b.source, b.id, true);
+    // A paragraph can hold a display written with the author's own delimiters.
+    else if (b.node.type === "paragraph" && numbersDisplays(b.source, shorthands))
+      scanEquations(b.source, b.id, false);
     if (
       attrs?.kind === "table" ||
       ((b.node.type === "paragraph" || b.node.type === "latexScientific") &&
@@ -473,18 +481,18 @@ export function inkContext(
       external &&
       !bibliography
     ) {
-      const entries = bibliographyFor(blocks, external, preamble);
+      const entries = bibliographyFor(blocks, external, resolveLabel);
       bibliography = { block: destination, entries };
       for (const entry of entries) {
-        citations.set(entry.key, entry.label);
+        citations.set(entry.key, entry);
         citationsList.push({ key: entry.key, number: entry.label });
       }
     }
     if (attrs?.kind === "bibliography" && attrs.sourceMeta?.bibliographySource) {
-      for (const entry of attrs.sourceMeta.entries ?? []) {
-        const number = entry.displayLabel ?? "";
-        citations.set(entry.key, citations.has(entry.key) ? "" : number);
-        citationsList.push({ key: entry.key, number });
+      for (const [index, entry] of (attrs.sourceMeta.entries ?? []).entries()) {
+        const citation = resolveLabel(entry.displayLabel ?? "", index);
+        citations.set(entry.key, citations.has(entry.key) ? { label: "" } : citation);
+        citationsList.push({ key: entry.key, number: citation.label });
       }
     }
     // A graphic containing a figure can itself be classified as a protected float.
@@ -527,27 +535,10 @@ export function inkContext(
             : /\\label\{([^{}\\%\s]+)\}/u.exec(b.source)?.[1];
         if (figLabel) record(figLabel, String(figureCounter), "figure");
       }
-      const declaration = setup?.declarations.environments.get(env);
-      let number = "";
-      if (declaration?.kind === "theorem" && declaration.within !== "chapter") {
-        if (declaration.counter) {
-          const prefix = declaration.within === "section" ? counters[0] + "." : "";
-          const key = prefix + declaration.counter;
-          const count = (counts.get(key) ?? 0) + 1;
-          counts.set(key, count);
-          number = prefix + count;
-          const label = statementBody(b.source, env)?.label;
-          if (label) record(label, number, "theorem");
-        }
-      }
-      const statement = existingStatementStyle(env, setup, number);
+      const statement = numberStatement(b.source, env);
       if (statement) statements.set(b.id, statement);
       // Also scan equations/headings nested inside multicols or statement bodies.
-      for (const eqMatch of b.source.matchAll(
-        /\\begin\{(equation|align|eqnarray|gather|subequations)\}[\s\S]*?\\end\{\1\}/gu,
-      )) {
-        scanNested(b.id, eqMatch[0]);
-      }
+      scanEquations(b.source, b.id, false);
     }
     if (b.node.type !== "heading") continue;
     const next = blocks[destination + 1]?.node;
@@ -565,24 +556,28 @@ export function inkContext(
     const info = latexHeadingSource(b.source);
     if (!info || info.starred) continue;
     const level = ["section", "subsection", "subsubsection"].indexOf(info.command);
+    if (level < 0 && info.command !== "chapter") continue;
+    const number = counters.stepHeading(info.command) ?? "";
+    const key = info.label?.value;
+    // cleveref calls everything after `\appendix` an appendix. hyperref names only its first level so.
+    const type = !counters.appendix
+      ? info.command
+      : info.command === "chapter" || (!level && !counters.chapters)
+        ? "appendix"
+        : "appendix-" + info.command;
+    if (key) record(key, number, "heading", type);
     if (level < 0) continue;
-    counters[level] = counters[level]! + 1;
-    counters.fill(0, level + 1);
-    const parts = counters.slice(0, level + 1).map(String);
-    if (appendix && counters[0]! > 0 && counters[0]! <= 26)
-      parts[0] = String.fromCharCode(64 + counters[0]!);
-    const number = parts.join(".");
-    headings.set(b.id, number);
+    if (number) headings.set(b.id, number);
     headingsList.push({
       level: level + 1,
       number,
       label: b.source.slice(info.title.from, info.title.to).trim(),
     });
-    const key = info.label?.value;
-    if (key) record(key, number, "heading");
   }
   return {
     numbers,
+    labelTypes,
+    displayShorthands: shorthands,
     destinations,
     equationTargets,
     ...(bibliography ? { bibliography } : {}),
@@ -605,6 +600,7 @@ export function inkContext(
     slideNumbers,
     slideTitles,
     citations,
+    resolveLabel,
     headings,
     headingsList,
     labelsList,
@@ -624,13 +620,16 @@ export const proseMarks: ReadonlyMap<string, InkRowPresentation> = new Map([
   ["textrm", "serif"],
   ["textup", "serif"],
   ["textsc", "serif"],
+  ["textnormal", "serif"],
+  ["textmd", "serif"],
+  ["textsl", "italic"],
 ]);
 
 // A newly authored statement has no document counter until the edit commits.
 // Its editable body and styling still come from the document declaration.
 export function statementStyle(env: string, setup?: LatexVisualSetup, number = "") {
   const declaration = setup?.declarations.environments.get(env);
-  if (declaration?.kind === "theorem" && declaration.within !== "chapter") {
+  if (declaration?.kind === "theorem") {
     return {
       label: declaration.title + (number ? " " + number : ""),
       italic: declaration.style === "plain",
@@ -667,6 +666,46 @@ export function existingStatementStyle(env: string, setup?: LatexVisualSetup, nu
       environment: env,
     };
   }
+}
+
+const DISPLAY_SHORTHAND =
+  /\\(?:(?:re)?newcommand\*?|providecommand\*?|def)\s*\{?\s*\\([A-Za-z]+)\s*\}?\s*\{\s*\\(begin|end)\{((?:equation|align|eqnarray|gather|multline|displaymath)\*?)\}\s*\}/gu;
+
+const NUMBERED_DISPLAY =
+  /\\(?:begin\s*\{(?:equation|align|alignat|flalign|eqnarray|gather|multline|dmath|subequations)\}|equation(?![A-Za-z]))/u;
+
+/** Commands that only open or only close a display environment, and those that hide a whole one. */
+function displayShorthands(preamble: string): DisplayShorthands {
+  const source = latexWithoutComments(preamble);
+  const open = new Map<string, string>();
+  const close = new Map<string, string>();
+  const hidden = new Set<string>();
+  for (const match of source.matchAll(DISPLAY_SHORTHAND))
+    (match[2] === "begin" ? open : close).set(match[1]!, match[3]!);
+  if (NUMBERED_DISPLAY.test(source))
+    for (const match of source.matchAll(
+      /\\(?:((?:re)?newenvironment)|(?:re)?newcommand|providecommand|def)(?![A-Za-z])\s*\*?\s*\{?\s*\\?([A-Za-z]+)\s*\}?[^{}\\]*(?=\{)/gu,
+    )) {
+      const body = latexSourceArgument(source, match.index + match[0].length)?.value;
+      if (body && !open.has(match[2]!) && NUMBERED_DISPLAY.test(body))
+        hidden.add((match[1] ? "{" : "\\") + match[2]);
+    }
+  return { open, close, hidden };
+}
+
+/** Whether a source may hold a numbered display, in full or through the author's own commands. */
+function numbersDisplays(source: string, { open, hidden }: DisplayShorthands): boolean {
+  if (NUMBERED_DISPLAY.test(source)) return true;
+  if (!open.size && !hidden.size) return false;
+  return Array.from(source.matchAll(/\\(?:begin\s*\{([A-Za-z]+\*?)\}|([A-Za-z]+))/gu)).some(
+    (match) =>
+      match[1] ? hidden.has("{" + match[1]) : open.has(match[2]!) || hidden.has("\\" + match[2]),
+  );
+}
+
+/** `\\qedhere` prints the end mark where it stands, so the proof prints none after its last line. */
+export function placesProofEnd(body: string) {
+  return /\\qedhere(?![A-Za-z@])/u.test(latexWithoutComments(body));
 }
 
 export function statementBody(source: string, env: string) {
@@ -901,11 +940,12 @@ export function inkProse(
       context.setup?.math.macros ?? {},
       slideMathOptions(context, { ...options, display }),
     );
+    if (!math && display) return protectedDisplay(from, last, last + close.length);
     if (!math) {
       // Keep a complete but unsupported inline expression visible verbatim.
       // Ambiguous delimiters or comments could turn the following prose into
       // part of the expression, so leave the whole block protected then.
-      if (display || !options?.allowProtectedChips) return false;
+      if (!options?.allowProtectedChips) return false;
       const body = text.slice(from, last);
       if (
         /[%$]|\\(?:[()[\]]|begin\b|end\b|verb\b)|\\$/u.test(body) ||
@@ -924,6 +964,91 @@ export function inkProse(
     });
     if (to !== last) fixed("\u25a1", last + close.length);
     at = last + close.length;
+    return true;
+  }
+  // A display Visual cannot read is set off by its own delimiters. Protect the formula alone,
+  // and keep the prose around it editable. Its counter still advances.
+  function protectedDisplay(from: number, to: number, close: number, env?: string): boolean {
+    if (!options?.allowProtectedChips || !isBalancedLatexSlice(text.slice(from, to))) return false;
+    // A delimiter inside a comment closes nothing.
+    if (maskLatexSource(text).slice(to, close) !== text.slice(to, close)) return false;
+    options.onProtectedChip?.();
+    const label = env === "equation" && /\\label\{([^{}\\%\s]+)\}/u.exec(text.slice(from, to));
+    const number = label && context.numbers.get(label[1]!);
+    const display: InkNode = {
+      kind: "row",
+      presentation: "display",
+      ...(number ? { equationNumber: "(" + number + ")" } : {}),
+      items: [
+        { kind: "symbol", prose: true, chip: true, text: "\u2b1a Equation", from: at, to: close },
+      ],
+    };
+    if (env === "equation") numberedDisplays.add(display);
+    items.push(display);
+    at = close;
+    return true;
+  }
+  // `\\be … \\ee` for `\\begin{equation} … \\end{equation}`. What stands between them is math, so
+  // it must never read as prose, even when Visual cannot draw it.
+  function readShorthand(tail: string): boolean | undefined {
+    const name = /^\\([A-Za-z]+)/u.exec(tail)?.[1];
+    const env = name && context.displayShorthands.open.get(name);
+    if (!env) return;
+    const from = at + name.length + 1;
+    const masked = maskLatexSource(text);
+    const command = /(?<!\\)(?:\\\\)*\\([A-Za-z]+)/gu;
+    command.lastIndex = from;
+    for (let match; (match = command.exec(masked)) && command.lastIndex <= end;) {
+      if (context.displayShorthands.close.get(match[1]!) !== env) continue;
+      const close = command.lastIndex,
+        to = close - match[1]!.length - 1;
+      const math =
+        /^(?:equation\*?|displaymath)$/u.test(env) &&
+        parseMath(
+          text,
+          from,
+          to,
+          context.setup?.math.macros ?? {},
+          slideMathOptions(context, { ...options, display: true }),
+        );
+      if (!math) return protectedDisplay(from, to, close, env);
+      const label = /\\label\{([^{}\\%\s]+)\}/u.exec(masked.slice(from, to));
+      const number = label && context.numbers.get(label[1]!);
+      const display: InkNode = {
+        kind: "row",
+        presentation: "display",
+        ...(number ? { equationNumber: "(" + number + ")" } : {}),
+        items: [math],
+      };
+      if (env === "equation") numberedDisplays.add(display);
+      items.push(display);
+      at = close;
+      return true;
+    }
+    // The block reader may place the closing macro on a separate line
+    // in the next block. Keep this fragment opaque and unnumbered while
+    // leaving any preceding prose editable.
+    return protectedDisplay(from, end, end);
+  }
+  // A bare switch lasts until the group or argument around it closes.
+  function readSwitch(name: string, cursor: number): boolean | undefined {
+    const upright = /^(?:rm|rmfamily|normalfont|upshape|mdseries|sc|scshape)$/u.test(name);
+    const presentation: InkRowPresentation | undefined = /^(?:bf|bfseries)$/u.test(name)
+      ? "bold"
+      : /^(?:em|it|itshape|sl|slshape)$/u.test(name)
+        ? "italic"
+        : undefined;
+    // In running text a visible switch can reach past the block, so it stays a chip there.
+    if (!upright && !(presentation && depth)) return;
+    while (cursor < end && text[cursor] === " ") cursor++;
+    if (upright) {
+      at = cursor;
+      return true;
+    }
+    const body = inkProse(text, context, cursor, end, depth + 1, proof, options);
+    if (!body) return false;
+    items.push({ kind: "row", presentation: presentation!, items: [body] });
+    at = end;
     return true;
   }
   function readEscape(): boolean {
@@ -966,18 +1091,36 @@ export function inkProse(
       return true;
     }
     // Display math environments embedded inside statement/proof bodies.
-    const envMath = /^\\begin\{(equation\*?|align\*?|eqnarray\*?|gather\*?|multline\*?)\}/u.exec(
-      tail,
-    );
+    const envMath =
+      /^\\begin\{((?:equation|align|eqnarray|gather|multline|alignat|flalign|dmath)\*?|displaymath|subequations)\}/u.exec(
+        tail,
+      );
     if (envMath) {
       const closeTag = `\\end{${envMath[1]!}}`;
       const closeAt = text.indexOf(closeTag, at + envMath[0].length);
       if (closeAt < 0 || closeAt + closeTag.length > end) return false;
       let mathStart = at;
       let mathEnd = closeAt + closeTag.length;
-      if (envMath[1]!.startsWith("equation")) {
+      if (/^(?:equation|displaymath)/u.test(envMath[1]!)) {
         mathStart = at + envMath[0].length;
         mathEnd = closeAt;
+      }
+      // The group can hold sentences between its equations. Only its delimiters are fixed, and each
+      // equation inside takes its own number.
+      if (envMath[1] === "subequations") {
+        const body = inkProse(
+          text,
+          context,
+          at + envMath[0].length,
+          closeAt,
+          depth + 1,
+          proof,
+          options,
+        );
+        if (!body) return false;
+        items.push(body);
+        at = closeAt + closeTag.length;
+        return true;
       }
       const math = parseMath(
         text,
@@ -986,7 +1129,13 @@ export function inkProse(
         context.setup?.math.macros ?? {},
         slideMathOptions(context, { ...options, display: true }),
       );
-      if (!math) return false;
+      if (!math)
+        return protectedDisplay(
+          at + envMath[0].length,
+          closeAt,
+          closeAt + closeTag.length,
+          envMath[1],
+        );
       const label =
         envMath[1] === "equation" &&
         /\\label\{([^{}\\%\s]+)\}/u.exec(text.slice(mathStart, mathEnd));
@@ -1002,13 +1151,16 @@ export function inkProse(
       at = closeAt + closeTag.length;
       return true;
     }
+    const shorthand = readShorthand(tail);
+    if (shorthand !== undefined) return shorthand;
     // Nested itemize / enumerate lists inside statements or proofs stay natively editable.
     const envList = /^\\begin\{(itemize|enumerate)\}(?:\[[^\]]*\])?/u.exec(tail);
     if (envList) return readList(envList) ?? readWord(tail);
     // Inline TikZ / figure / center / tabular environments inside proofs stay protected as inline chips.
-    const envChip = /^\\begin\{(tikzpicture|figure\*?|center|tabular|array)\}(?:\[[^\]]*\])?/u.exec(
-      tail,
-    );
+    const envChip =
+      /^\\begin\{(tikzpicture|tikzcd|(?:figure|table|tabular|algorithm)\*?|center|array|tabularx|longtable|wrapfigure|algorithmic|lstlisting|minted|prooftree)\}(?:\[[^\]]*\])?/u.exec(
+        tail,
+      );
     if (envChip) {
       const closeTag = `\\end{${envChip[1]!}}`;
       const closeAt = text.indexOf(closeTag, at + envChip[0].length);
@@ -1198,9 +1350,8 @@ export function inkProse(
       if (items.at(-1)?.kind !== "run")
         items.push({ kind: "run", math: false, text: "", from: at, to: at });
       fixed(literal[1] ?? (literal[2] === "circum" ? "^" : "~"), at + literal[0].length);
-      // Line breaks and ties are fixed symbols too. Keep a caret before
-      // them so the next character stays on the same side of the separator.
-      if (at === end || /[~\r\n\t]/u.test(text[at]!))
+      // Keep the caret on this side of the next command or separator.
+      if (at === end || /[\\$%~\r\n\t{}]/u.test(text[at]!))
         items.push({ kind: "run", math: false, text: "", from: at, to: at });
       return true;
     }
@@ -1227,15 +1378,31 @@ export function inkProse(
       }
       return true;
     }
+    // Discretionary hyphens, italic corrections and `\\@` print nothing here.
+    if (/^\\[-/@]/u.test(tail)) {
+      fixed("", at + 2);
+      return true;
+    }
+    const skip =
+      /^\\[hv]skip\s*-?(?:\d+\.?\d*|\.\d+)\s*(?:pt|em|ex|cm|mm|in|pc|bp)(?![A-Za-z])(?:\s*(?:plus|minus)\s*(?:\d+\.?\d*|\.\d+)\s*(?:pt|em|ex|cm|mm|in|pc|bp|fil+)(?![A-Za-z]))*/u.exec(
+        tail,
+      );
+    if (skip) {
+      fixed(tail[1] === "h" ? " " : "", at + skip[0].length);
+      return true;
+    }
     // Word-level spacing / control commands without braces
     const simpleWord =
-      /^\\(noindent|par|quad|qquad|smallskip|medskip|bigskip|centering|raggedright|raggedleft|newline|linebreak|pagebreak|qedhere|qed|dots|ldots|hline|toprule|midrule|bottomrule|addlinespace)(?![A-Za-z])/u.exec(
+      /^\\(noindent|indent|leavevmode|protect|par|quad|qquad|smallskip|medskip|bigskip|centering|raggedright|raggedleft|newline|linebreak|pagebreak|qedhere|qed|dots|ldots|hline|toprule|midrule|bottomrule|addlinespace)(?![A-Za-z])/u.exec(
         tail,
       );
     if (simpleWord) {
       const cmd = simpleWord[1]!;
       if (
         cmd === "noindent" ||
+        cmd === "indent" ||
+        cmd === "leavevmode" ||
+        cmd === "protect" ||
         cmd === "par" ||
         cmd === "centering" ||
         cmd === "raggedright" ||
@@ -1293,10 +1460,19 @@ export function inkProse(
       }
     }
 
-    if (!declared && Object.hasOwn(TEXT_SYMBOLS, name)) {
-      const delimiter = /^(?:\{\}|[ \t]*)/u.exec(text.slice(cursor, end))!;
-      fixed(TEXT_SYMBOLS[name]!, cursor + delimiter[0].length);
+    const own = !!declared || !!context.setup?.math.unsupported.includes(name);
+    const symbol = !own && textSymbol(text.slice(at, end));
+    if (symbol) {
+      fixed(symbol.text, at + symbol.source.length);
       return true;
+    }
+    if (!own && name === "hfill") {
+      fixed(" ", cursor);
+      return true;
+    }
+    if (!own) {
+      const switched = readSwitch(name, cursor);
+      if (switched !== undefined) return switched;
     }
     if (!declared && (name === "TeX" || name === "LaTeX")) {
       fixed(name, cursor);
@@ -1417,6 +1593,8 @@ export function inkProse(
       optArg = post;
       cursor = post.end;
     }
+    // hyperref and cleveref star a reference to print it without a link.
+    if (/^(?:eq|c|C|auto)?ref$/u.test(name) && text[cursor] === "*") cursor++;
     // Handle \hspace*{...} and \vspace*{...}
     if ((name === "hspace" || name === "vspace") && text[cursor] === "*") cursor++;
 
@@ -1562,6 +1740,39 @@ export function inkProse(
       });
       return true;
     }
+    if (!own && (name === "cref" || name === "Cref" || name === "autoref")) {
+      const reference = crossReferenceText(name, arg.value, context);
+      if (!reference.resolved) {
+        if (!options?.allowProtectedChips) return false;
+        options.onProtectedChip?.("reference");
+      }
+      const target = reference.keys.length === 1 ? reference.keys[0]! : "";
+      fixed(reference.text, arg.end, {
+        reference: true,
+        destination: context.destinations.get(target),
+        equationTarget: context.equationTargets.get(target),
+      });
+      return true;
+    }
+    if (!own && name === "texorpdfstring") {
+      // The second argument is only for PDF bookmarks.
+      const bookmark = latexSourceArgument(text, arg.end);
+      const body =
+        bookmark && bookmark.end <= end
+          ? inkProse(text, context, arg.from, arg.to, depth + 1, proof, options)
+          : null;
+      if (!body) return false;
+      items.push(body);
+      at = bookmark!.end;
+      return true;
+    }
+    if (!own && (name === "paragraph" || name === "subparagraph")) {
+      const body = inkProse(text, context, arg.from, arg.to, depth + 1, proof, options);
+      if (!body) return false;
+      items.push({ kind: "row", presentation: "bold", items: [body] });
+      at = arg.end;
+      return true;
+    }
     if (name === "subref") {
       const letter = context.subfigures.get(arg.value);
       if (!letter) {
@@ -1590,7 +1801,7 @@ export function inkProse(
     }
     if (citationCommand) {
       const keys = arg.value.split(",").map((k) => k.trim());
-      const labels = keys.map((key) => context.citations.get(key));
+      const labels = keys.map((key) => context.citations.get(key)?.label);
       if (!labels.every(Boolean)) {
         if (!options?.allowProtectedChips) return false;
         options.onProtectedChip?.("reference");
@@ -1599,7 +1810,7 @@ export function inkProse(
       const bibliography = context.bibliography;
       const textual =
         keys.length === 1 && (name === "citet" || name === "cite")
-          ? bibliography?.entries.find((entry) => entry.key === keys[0])?.authorYear
+          ? context.citations.get(keys[0]!)?.authorYear
           : undefined;
       const prefix = (textual ? textual.author + " " : "") + (prenote ? "[" + prenote + " " : "[");
       const suffix = (optArg?.value.trim() ? ", " + optArg.value.trim() : "") + "]";

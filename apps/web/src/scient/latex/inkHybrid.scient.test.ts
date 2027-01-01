@@ -521,3 +521,60 @@ it("splits literal prose while preserving opaque commands and references on both
   expect(p.history(false)).toBe(true);
   expect(doc.source()).toBe(before);
 });
+
+it.each(["\\cite{k}", "\\footnote{A note.}", "$x$", "\\textit{term}"])(
+  "leaves a caret between escaped punctuation and %s",
+  (suffix) => {
+    const doc = open("50" + suffix + ".");
+    const before = doc.source();
+    const p = doc.paper;
+    let point = { block: 0, field: 0, caret: 2 };
+    p.subscribe((next) => {
+      if (next) point = next;
+    });
+    expect(p.typeText!(p.revision, point, "%")).toBe("inserted");
+    const field = p.block(0).fields[point.field]!;
+    expect(field.text).toBe("");
+    expect(p.replace(p.revision, { ...point, caret: 5 }, " more")).toBe(true);
+    expect(doc.source()).toBe(before.replace("50", "50\\% more"));
+    while (p.canUndo) expect(p.history(false)).toBe(true);
+    expect(doc.source()).toBe(before);
+  },
+);
+
+it("splits unindented prose after formatted text without breaking the group", () => {
+  const doc = open("\\noindent {\\bf Heading} ordinary words.");
+  const p = doc.paper;
+  const before = doc.source();
+  const field = p.block(0).fields.findIndex((f) => f.text.includes("ordinary words"));
+  const point = { block: 0, field, caret: p.block(0).fields[field]!.text.indexOf("words") };
+  expect(p.replaceSelection!(p.revision, point, point, "\n\n")).toBe(true);
+  expect(doc.source()).toBe(before.replace("words", "\n\nwords"));
+  expect(p.history(false)).toBe(true);
+  expect(doc.source()).toBe(before);
+});
+
+it("edits prose before a display whose closing command lies outside the block", () => {
+  const source = [
+    "\\documentclass{article}",
+    "\\newcommand{\\be}{\\begin{equation}}",
+    "\\newcommand{\\ee}{\\end{equation}}",
+    "\\begin{document}",
+    "The result follows from",
+    "\\be\\label{eq:open}",
+    "x=y",
+    "\\ee",
+    "and the definition.",
+    "\\end{document}",
+  ].join("\n");
+  const doc = createScientexSession(source);
+  const p = doc.paper;
+  const first = p.block(0);
+  expect(first.fields.map((f) => f.text)).toContain("The result follows from");
+  expect(first.fields.some((f) => f.text.includes("x=y"))).toBe(false);
+  const field = first.fields.findIndex((f) => f.text.includes("result"));
+  expect(p.replace(p.revision, { block: 0, field, caret: 9 }, "The proof follows from")).toBe(true);
+  expect(doc.source()).toBe(source.replace("result", "proof"));
+  expect(p.history(false)).toBe(true);
+  expect(doc.source()).toBe(source);
+});

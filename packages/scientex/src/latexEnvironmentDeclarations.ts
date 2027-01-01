@@ -44,6 +44,16 @@ function literalText(value: string): boolean {
   return !/[\\{}%#$&_^~]/u.test(value);
 }
 
+// Declarations that change only how a statement's title looks, or the space before it.
+const TITLE_STYLE =
+  /\\(?:protect|noindent|indent|hskip\s*\\parindent|(?:bf|md|rm|sf|tt|it|sl|sc|up)(?:series|family|shape)?|em|normalfont|tiny|scriptsize|footnotesize|small|normalsize|large|Large|LARGE|huge|Huge|text(?:bf|md|rm|sf|tt|it|sl|sc|up|normal)(?=\s*\{))(?![A-Za-z@])\s*/gu;
+
+/** `{\bf \large Theorem}` and `T{\footnotesize HEOREM}` both print plain words. */
+function unstyledTitle(value: string): string {
+  const bare = value.replace(TITLE_STYLE, "");
+  return bare === value ? value : bare.replace(/[{}]/gu, "").trim();
+}
+
 /** amsthm and thmtools styles by their fonts: an italic body is plain, an italic head a remark. */
 function styleFromFonts(body: string | undefined, head: string | undefined): StatementStyle {
   if (body !== undefined && /\\(?:itshape|slshape|em|it|sl)\b/u.test(body)) return "plain";
@@ -93,7 +103,9 @@ export function latexEnvironmentDeclarations(source: string) {
   // statement is used, so its title is the macro's value after the preamble.
   const titleMacros = new Map<string, string | null>();
   const titleMacro = (value: string | undefined) =>
-    value === undefined ? null : (/^\\([A-Za-z]+)\s*$/u.exec(value.trim())?.[1] ?? null);
+    value === undefined
+      ? null
+      : (/^\\([A-Za-z]+)\s*$/u.exec(unstyledTitle(value.trim()))?.[1] ?? null);
   // Declared theorem styles; null when the declaration was not readable.
   const styles = new Map<string, StatementStyle | null>();
   const tokens = /\\([A-Za-z]+|[^\r\n])|[{}]/gu;
@@ -102,7 +114,7 @@ export function latexEnvironmentDeclarations(source: string) {
   let style: string = "plain";
   let token: RegExpExecArray | null;
   const resolveTitle = (value: string): string | null => {
-    const trimmed = value.trim();
+    const trimmed = unstyledTitle(value.trim());
     const macro = /^\\([A-Za-z]+)\s*$/u.exec(trimmed);
     const title = macro ? literals.get(macro[1]!) : trimmed;
     return title !== undefined && literalText(title) && title.trim() ? title.trim() : null;
@@ -269,7 +281,7 @@ export function latexEnvironmentDeclarations(source: string) {
         const title =
           titleSource === undefined
             ? environment[0]!.toUpperCase() + environment.slice(1).replace(/\*$/u, "")
-            : resolveTitle(titleSource);
+            : (resolveTitle(titleSource) ?? (titleMacro(titleSource) ? "" : null));
         const shared = keys.get("sibling") ?? keys.get("numberlike") ?? keys.get("sharenumber");
         const within = keys.get("numberwithin") ?? keys.get("parent") ?? keys.get("within");
         const numbered =
@@ -317,7 +329,8 @@ export function latexEnvironmentDeclarations(source: string) {
       if (star && (shared || within)) continue;
       declareTheorem(
         name.value,
-        resolveTitle(title.value),
+        // LyX defines `\\theoremname` after the theorem that uses it. The last pass reads it.
+        resolveTitle(title.value) ?? (titleMacro(title.value) ? "" : null),
         fontStyle ?? style,
         !star,
         shared?.value.trim() ?? null,

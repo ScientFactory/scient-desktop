@@ -1,7 +1,7 @@
 import { latexSourceArgument, maskLatexSource } from "../latexSourceSyntax";
 import { latexFrontMatterText } from "../latexFrontMatter";
 import { latexHeadingSource } from "../latexHeadingSource";
-import { existingStatementStyle, statementBody, statementStyle } from "./inkProse";
+import { existingStatementStyle, placesProofEnd, statementBody, statementStyle } from "./inkProse";
 import { algorithmKeywords, algorithmLineLayout, parseLatexAlgorithm } from "../latexAlgorithm";
 import { latexColorBoxOpening, latexColorBoxSplit, latexColorCss } from "../latexColorBoxes";
 import { latexBasicBoxOpening } from "../latexBasicBoxes";
@@ -1193,13 +1193,13 @@ function readSubBlock(
     const body = statementBody(s, env);
     const style = existingStatementStyle(env, state.context.setup);
     if (body && body.from < body.to && style) {
-      const qed = env === "proof" && /\\qedhere\s*\\\]\s*$/u.test(s.slice(body.from, body.to));
+      const qed = env === "proof" && placesProofEnd(s.slice(body.from, body.to));
       const items: InkNode[] = [];
       if (body.title) {
         items.push({
           kind: "row",
           presentation: env === "proof" ? "proofTitle" : "note",
-          items: [cell(state, body.title.value, absBase + body.title.from, true, false, true)],
+          items: [cell(state, body.title.value, absBase + body.title.from, true, false, "atoms")],
         });
       }
       items.push(cell(state, s.slice(body.from, body.to), absBase + body.from, true, qed, true));

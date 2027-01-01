@@ -51,3 +51,18 @@ it("reads accented author names with the same text tokens as the source reader",
   for (const letter of ["Å", "Ø", "ą"]) expect(tree).toContain(letter);
   expect(session.source()).toBe(source);
 });
+
+it.each([
+  ["", ["[Smith et\u00a0al., 2025]", "[Doe, 2020]"]],
+  ["[numbers]", ["[1]", "[2]"]],
+])("interprets pasted natbib metadata in %s mode", (options, markers) => {
+  const source = article(
+    "\\bibitem[Smith et~al.(2025)Smith, Jones, and Li]{one} First.\n\\bibitem[Doe(2020)]{two} Second.",
+  ).replace("\\begin{document}", "\\usepackage" + options + "{natbib}\n\\begin{document}");
+  const session = createScientexSession(source);
+  expect(session.paper.block(1).listMarkers?.labels).toEqual(markers);
+  expect(JSON.stringify(session.paper.block(0).tree)).toContain(
+    markers.join(", ").replace("], [", ", "),
+  );
+  expect(session.source()).toBe(source);
+});
