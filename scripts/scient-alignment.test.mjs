@@ -3,12 +3,13 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import { afterEach, describe, expect, it } from "vite-plus/test";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import {
   alignmentFacts,
   extendAlignment,
   inspectAlignment,
   prepareOwnedConflicts,
+  runAlignment,
   resolveReplaced,
   startAlignment,
 } from "./scient-alignment.mjs";
@@ -214,7 +215,25 @@ describe("alignment workflow", () => {
       { cwd: f.root },
     );
     expect(plan.releaseChanges).toEqual([expect.stringContaining("improve help and builds")]);
-    const result = startAlignment(plan);
+    const output = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+    const { result } = runAlignment(
+      [
+        "start",
+        "--base",
+        base,
+        "--target",
+        target,
+        "--worktree",
+        worktree,
+        "--branch",
+        "codex/prepare",
+      ],
+      { cwd: f.root },
+    );
+    const printed = output.mock.calls.flat().join("");
+    output.mockRestore();
+    expect(printed).toContain(`git diff AUTO_MERGE -- '${release}'`);
+    expect(f.git("-C", worktree, "diff", "AUTO_MERGE", "--", release)).toContain("-incoming");
     const read = (path) => NodeFS.readFileSync(NodePath.join(worktree, path), "utf8");
     expect(result.ownedConflicts).toEqual({ prepared: [release, help], manual: [removed] });
     expect(result.unmergedPaths).toEqual([other, release, removed, help]);
@@ -225,9 +244,11 @@ describe("alignment workflow", () => {
     expect(read(other)).toContain("<<<<<<<");
     expect(read(clean)).toContain("incoming");
     expect(read(removed)).toContain("incoming");
-    NodeFS.writeFileSync(NodePath.join(worktree, help), "edited");
+    const edited = f.git("-C", worktree, "show", `AUTO_MERGE:${help}`) + "\nedited\n";
+    expect(edited).toContain("<<<<<<< HEAD");
+    NodeFS.writeFileSync(NodePath.join(worktree, help), edited);
     expect(prepareOwnedConflicts(worktree).prepared).toEqual([]);
-    expect(read(help)).toBe("edited");
+    expect(read(help)).toBe(edited);
   });
 
   it("starts a history-preserving merge in a new worktree and leaves conflicts for review", () => {

@@ -898,6 +898,10 @@ function printPlan(plan, result) {
       process.stdout.write(`  - ${change.commit}: ${pages} — \n`);
     }
   }
+  if (plan.releaseChanges.length)
+    process.stdout.write(
+      "Incoming release workflow changes (review each, including clean edits):\n",
+    );
   for (const commit of plan.releaseChanges) {
     process.stdout.write(
       `  - ${commit}: ${releaseWorkflow} — review build and publication safeguards, record decision\n`,
@@ -906,10 +910,10 @@ function printPlan(plan, result) {
   if (result) {
     for (const path of result.ownedConflicts.prepared)
       process.stdout.write(
-        `Prepared Scient conflict hunks, still unmerged. Review and stage: ${path}\n`,
+        `Prepared Scient conflict hunks, still unmerged. Review discarded text before staging:\n  git diff AUTO_MERGE -- '${path.replaceAll("'", "'\\''")}'\n`,
       );
     for (const path of result.ownedConflicts.manual)
-      process.stdout.write(`Manual conflict, check deletions and renames: ${path}\n`);
+      process.stdout.write(`Manual review required, left untouched: ${path}\n`);
   }
   const review = catalogReview(plan.catalogMergeLog);
   process.stdout.write(

@@ -107,7 +107,9 @@ the following preparation that `start` performs and reports:
 - for Help and `.github/workflows/release.yml`, start and extend use Scient's side of
   ordinary text conflict regions as a draft. Clean hunks stay in place. The index stays
   unmerged. Edited, renamed, deleted and nonstandard conflicts need manual resolution.
-  Keep deleted Help pages deleted and check where their behavior belongs.
+  Inspect each prepared file with `git diff AUTO_MERGE -- <path>` before staging.
+  Ordinary combined diffs can hide discarded text. After committing, use
+  `git show --remerge-diff <merge>`. Keep deleted Help pages deleted and check where their behavior belongs.
 
 Where the tooling cannot be sure, it stops or reports rather than rewriting, restoring or deleting.
 Before merging, it refuses when untracked or ignored files sit where T3's changes would be written,
@@ -318,7 +320,8 @@ reason it does not apply.
 ### Release workflow
 
 For each release commit listed by the plan, compare the incoming change with the actual
-build, signing, update and publication steps. Check clean hunks too. Preserve Scient's
+build, signing, update and publication steps. Check that `needs`, step IDs, outputs
+and artifact names still resolve across both prepared and clean hunks. Preserve Scient's
 release authority. Record the commit and decision with the evidence or reason in the
 receipt before staging a prepared resolution. General CI still needs manual review.
 
