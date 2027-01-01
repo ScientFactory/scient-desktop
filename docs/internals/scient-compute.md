@@ -207,13 +207,25 @@ The `compute` grant gives every provider session these MCP tools
 | `scient_compute_variables` | Lists a session's variables without running code.                                                                                                                                                                                            |
 | `scient_compute_control`   | Interrupts, restarts or stops a session.                                                                                                                                                                                                     |
 | `scient_compute_setup`     | Installs Scient-managed Python or adds Toolkits.                                                                                                                                                                                             |
-| `scient_compute_inventory` | Lists languages, runtimes and Toolkits.                                                                                                                                                                                                      |
+| `scient_compute_inventory` | Lists languages, runtimes and Toolkits. Set `pythonOnly` for shell Python guidance.                                                                                                                                                          |
 | `scient_notebook_read`     | Reads headings, parameter defaults, cells, and saved alternatives.                                                                                                                                                                           |
 | `scient_notebook_edit`     | Edits and folds cells, tags a parameters cell, or clears outputs.                                                                                                                                                                            |
 | `scient_notebook_run`      | Runs cells in the live session, or the whole notebook in a fresh kernel; that run publishes a linked revision when it writes to `SCIENT_RESULTS_DIR`.                                                                                        |
 | `scient_notebook_stop`     | Stops a fresh notebook run or sweep by path and run ID; completed sweep settings stay saved.                                                                                                                                                 |
 
 Both execution tools are exposed before discovery on providers that defer tools.
+
+For shell Python, follow the user's choice or a documented project command such as `uv run`.
+Otherwise `scient_compute_inventory` with `pythonOnly: true` reads Python discovery files again
+for the thread's verified checkout. It starts no interpreter and preserves cached interpreter
+checks and Windows registry entries. A full refresh also rereads the registry.
+Use the returned executable only in `shell.cwd`. Check `shell.environment` before relying
+on packages. A machine fallback can run a plain script without having the project's dependencies.
+Selecting the checkout's own environment keeps its package advice. A broken project choice
+returns no default and explains the problem. Stop and report it. Running the same script with
+a different Python can give misleading results. Restore dependencies with the project's own
+tools and check the original import again. Packages added only to Compute
+are unavailable to ordinary shell commands. This guidance changes neither PATH nor shell startup.
 
 Agents get one rule for Compute against their shell, in `ScientAwareness.ts` and repeated by the
 tool descriptions and the user guide: analysis whose results the user relies on runs in Compute;

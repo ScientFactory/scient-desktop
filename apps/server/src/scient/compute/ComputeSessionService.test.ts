@@ -786,7 +786,7 @@ describe("compute runtime inspection", () => {
         source: "managed",
         executable: "/scient/managed/python",
       };
-      let discoveries = 0;
+      const discoveries: Array<boolean | undefined> = [];
       const check = (profile: ComputeRuntimeProfile) =>
         Effect.succeed({
           profile,
@@ -801,7 +801,10 @@ describe("compute runtime inspection", () => {
       const test = yield* harness({
         runtimeProfiles: [unready, managed],
         adapter: {
-          discover: () => Effect.sync(() => (discoveries += 1)).pipe(Effect.as([unready, managed])),
+          discover: (request) =>
+            Effect.sync(() => discoveries.push(request.refresh)).pipe(
+              Effect.as([unready, managed]),
+            ),
           assess: check,
           verify: (request) => check(request.profile),
         },
@@ -809,7 +812,7 @@ describe("compute runtime inspection", () => {
       yield* test.use(
         Effect.gen(function* () {
           const service = yield* ComputeSessionService;
-          const inspect = (refresh: boolean) =>
+          const inspect = (refresh: boolean | "snapshot") =>
             service.inspectRuntimes({
               projectRoot: null,
               workingDirectory: process.cwd(),
@@ -829,7 +832,10 @@ describe("compute runtime inspection", () => {
           ]);
           // Reopening is served from the last inspection without discovering again.
           yield* inspect(false);
-          expect(discoveries).toBe(1);
+          expect(discoveries).toEqual([true]);
+          // Agent lookups need fresh files without clearing the host-wide verification cache.
+          yield* inspect("snapshot");
+          expect(discoveries).toEqual([true, false]);
           const session = yield* service.startSession(startInput());
           expect(session.runtime?.executable).toBe(managed.executable);
         }),

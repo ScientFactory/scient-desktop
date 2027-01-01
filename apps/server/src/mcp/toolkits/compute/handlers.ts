@@ -55,11 +55,14 @@ import {
   projectFilePath,
   similarProjectFiles,
 } from "./agentProjectPath.ts";
-import { inventorySummary } from "./inventorySummary.ts";
+import { inventorySummary, pythonInventory } from "./inventorySummary.ts";
 import { missingModuleInText, missingPackage } from "./missingPackage.ts";
 import { pythonSetupAdvice, withPythonSetupAdvice } from "./pythonSetup.ts";
 import { type CallWait, callWait, isFull, startWhenRoom } from "./sessionRoom.ts";
-import { consumeAgentWorkspace } from "../../../scient/operations/AgentWorkspaceScope.ts";
+import {
+  AgentWorkspaceError,
+  consumeAgentWorkspace,
+} from "../../../scient/operations/AgentWorkspaceScope.ts";
 import {
   materializeScientDataView,
   saveScientDataView,
@@ -1575,25 +1578,44 @@ const setupScientCompute = Effect.fn("ScientComputeToolkit.setup")(function* (in
   return setupSummary(status);
 }, Effect.mapError(computeFailed));
 
-export const listScientComputeInventory = Effect.fn("ScientComputeToolkit.inventory")(
-  function* () {
+const isWorkspaceError = Schema.is(AgentWorkspaceError);
+
+const readInventory = Effect.fn("ScientComputeToolkit.inventory")(
+  function* (request: { readonly pythonOnly?: boolean | undefined }) {
     yield* atComputeStep("operation");
     const gateway = yield* ComputeMcpGateway;
     const cwd = yield* consumeAgentWorkspace().pipe(
       Effect.map((workspace) => workspace.binding.canonicalRoot),
-      Effect.orElseSucceed(() => null),
+      Effect.catchIf(
+        (error) => !request.pythonOnly || error.code === "project-required",
+        () => Effect.succeed(null),
+      ),
     );
+    if (request.pythonOnly) {
+      const inspection = yield* gateway.inspectRuntimes({
+        cwd,
+        refresh: "snapshot",
+        languageIds: [PYTHON],
+      });
+      return pythonInventory(inspection, cwd);
+    }
     const inventory = yield* gateway.runtimeInventory();
     const inspection = yield* gateway.inspectRuntimes({ cwd, refresh: false });
     return inventorySummary(inventory, inspection);
   },
   Effect.mapError((error) =>
-    computeFailed({
-      message: "The Scient Compute runtime inventory could not be read.",
-      cause: error,
-    }),
+    isWorkspaceError(error)
+      ? toolError(error.code, error.message)
+      : computeFailed({
+          message: "The Scient Compute runtime inventory could not be read.",
+          cause: error,
+        }),
   ),
 );
+
+export const listScientComputeInventory = (
+  request: { readonly pythonOnly?: boolean | undefined } = {},
+) => readInventory(request);
 
 const handlers = {
   scient_notebook_read: readScientNotebook,
@@ -1608,7 +1630,7 @@ const handlers = {
   scient_compute_variables: listScientComputeVariables,
   scient_compute_control: controlScientCompute,
   scient_compute_setup: setupScientCompute,
-  scient_compute_inventory: () => listScientComputeInventory(),
+  scient_compute_inventory: readInventory,
   scient_results_run: runScientResults,
   scient_data_profile: profileScientData,
   scient_data_preview_view: previewScientDataView,

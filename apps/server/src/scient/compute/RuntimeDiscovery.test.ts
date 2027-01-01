@@ -132,6 +132,30 @@ describe("Python discovery on macOS and Linux", () => {
     ]);
   });
 
+  it("keeps a fresh worktree independent of the main checkout and finds its new environment", () => {
+    const discover = (extra: string[]) => {
+      const host = fakeDiscoveryHost({
+        files: ["/main/.venv/bin/python", "/usr/bin/python3", ...extra],
+      });
+      return summary(
+        enumeratePythonRuntimes(fakeDiscoveryContext("linux", host, { PATH: "/usr/bin" }), {
+          projectRoot: "/main/trees/new",
+          windowsRegistrations: [],
+        }),
+      );
+    };
+    expect(discover([])).toEqual([["/usr/bin/python3", "path", "System", null]]);
+    const local = "/main/trees/new/.venv/bin/python";
+    expect(discover([local])[0]).toEqual([local, "project", ".venv", null]);
+    const conda = "/main/trees/new/.conda/bin/python";
+    expect(discover([conda, "/main/trees/new/.conda/conda-meta/history"])[0]).toEqual([
+      conda,
+      "project",
+      ".conda",
+      null,
+    ]);
+  });
+
   it("puts project environments first and keeps a broken one visible with its cause", () => {
     const host = fakeDiscoveryHost({
       files: [

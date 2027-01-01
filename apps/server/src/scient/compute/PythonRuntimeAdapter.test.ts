@@ -21,6 +21,7 @@ import {
 } from "./PythonRuntimeAdapter.ts";
 import { computeRuntimeProblem, markComputeFailure } from "../../telemetry/ComputeFailures.ts";
 import { RuntimeDiscoveryHostReference } from "./RuntimeDiscovery.ts";
+import { chooseRuntime } from "./RuntimeSelection.ts";
 import { fakeDiscoveryHost } from "./RuntimeDiscoveryTestHost.ts";
 
 const validProbeOutput = JSON.stringify({
@@ -294,23 +295,24 @@ describe("python readiness check", () => {
 });
 
 describe("python launch plan", () => {
+  const cwd = process.cwd();
   it("builds a launch plan with -I -u and the bridge path", () => {
     const request: ComputeLaunchRequest = {
       profile,
-      cwd: "/project",
+      cwd,
       environment: { HOME: "/home/user" },
     };
     const plan = buildLaunchPlan(request, "/app/bridge.py");
     expect(plan.executable).toBe("/usr/bin/python3");
     expect(plan.args).toEqual(["-I", "-u", "/app/bridge.py"]);
-    expect(plan.cwd).toBe("/project");
+    expect(plan.cwd).toBe(cwd);
     expect(plan.environment.HOME).toBe("/home/user");
   });
 
   it("applies the environment policy so no caller can skip it", () => {
     const request: ComputeLaunchRequest = {
       profile,
-      cwd: "/project",
+      cwd,
       environment: {
         HOME: "/home/user",
         PYTHONPATH: "/attacker/lib",
@@ -359,10 +361,14 @@ describe("python candidate order", () => {
 
   it("places a selected managed Python, then the configured one, before discovered runtimes", () => {
     expect(
-      pythonCandidates(found, "/custom/python", {
-        executable: "/managed/python",
-        selected: true,
-      }).map((candidate) => [candidate.executable, candidate.source]),
+      pythonCandidates(
+        found,
+        { executable: "/custom/python", source: "configured", origin: null, problem: null },
+        {
+          executable: "/managed/python",
+          selected: true,
+        },
+      ).map((candidate) => [candidate.executable, candidate.source]),
     ).toEqual([
       ["/managed/python", "managed"],
       ["/custom/python", "configured"],
@@ -373,10 +379,14 @@ describe("python candidate order", () => {
 
   it("keeps an unselected managed Python last and a configured duplicate under its choice", () => {
     expect(
-      pythonCandidates(found, "/usr/bin/python3", {
-        executable: "/managed/python",
-        selected: false,
-      }).map((candidate) => [candidate.executable, candidate.source]),
+      pythonCandidates(
+        found,
+        { executable: "/usr/bin/python3", source: "configured", origin: null, problem: null },
+        {
+          executable: "/managed/python",
+          selected: false,
+        },
+      ).map((candidate) => [candidate.executable, candidate.source]),
     ).toEqual([
       ["/usr/bin/python3", "configured"],
       ["/p/.venv/bin/python", "project"],
@@ -428,6 +438,117 @@ it.layer(Layer.succeed(RuntimeDiscoveryHostReference, fakeDiscoveryHost({})))(
       ),
     );
 
+    it.effect("keeps checkout provenance and blockers when the user picks a Python", () =>
+      Effect.gen(function* () {
+        const adapter = makePythonRuntimeAdapter(
+          () => Effect.die("unexpected probe"),
+          "/bridge.py",
+        );
+        const inspect = (configuredExecutable: string) =>
+          Effect.gen(function* () {
+            const profiles = yield* adapter.discover({ projectRoot: "/p", configuredExecutable });
+            return yield* chooseRuntime(
+              profiles,
+              configuredExecutable,
+              (profile) =>
+                adapter.assess!(profile).pipe(
+                  Effect.orDie,
+                  Effect.map((verification) => ({ profile, verification })),
+                ),
+              { chosenForProject: true },
+            );
+          });
+        expect(yield* inspect("/p/.venv/bin/python")).toMatchObject({
+          mode: "explicit",
+          selected: { profile: { source: "project", origin: ".venv" } },
+          problem: null,
+        });
+        expect(yield* inspect("/p/.conda/bin/python")).toMatchObject({
+          mode: "explicit",
+          selected: { profile: { source: "project", origin: ".conda" } },
+        });
+        expect(yield* inspect("/p/worktree/.venv/bin/python")).toMatchObject({
+          mode: "explicit",
+          selected: { profile: { source: "configured" } },
+        });
+        expect(yield* inspect("/p/deleted/bin/python")).toMatchObject({
+          mode: "explicit",
+          selected: null,
+          problem: expect.stringContaining("not found"),
+        });
+        expect(yield* inspect("python")).toMatchObject({
+          mode: "explicit",
+          selected: { profile: { executable: "/p/.venv/bin/python", source: "project" } },
+        });
+        expect(yield* inspect("/p/.venv/bin/python3")).toMatchObject({
+          mode: "explicit",
+          selected: { profile: { source: "project", origin: ".venv" } },
+        });
+        expect(yield* inspect("python3")).toMatchObject({
+          mode: "explicit",
+          selected: { profile: { executable: "/p/.venv/bin/python3" } },
+        });
+      }).pipe(
+        onHost(
+          fakeDiscoveryHost({
+            files: [
+              "/system/python3",
+              "/p/.venv/bin/python",
+              "/p/.conda/bin/python",
+              "/p/.conda/conda-meta/history",
+              "/p/worktree/.venv/bin/python",
+            ],
+            text: { "/p/.venv/pyvenv.cfg": "version = 3.12.1\n" },
+            links: { "/p/.venv/bin/python3": "/p/.venv/bin/python" },
+          }),
+          { PATH: "/p/.venv/bin:/system" },
+        ),
+      ),
+    );
+
+    it.effect("retains a selected Windows environment's missing base even with a PATH Python", () =>
+      Effect.gen(function* () {
+        const adapter = makePythonRuntimeAdapter(
+          () => Effect.die("unexpected probe"),
+          "/bridge.py",
+        );
+        const request = {
+          projectRoot: "C:\\Study",
+          configuredExecutable: "c:\\study\\.venv\\Scripts\\python.exe",
+        };
+        const profiles = yield* adapter.discover(request);
+        expect(profiles[0]).toMatchObject({ source: "project", origin: ".venv" });
+        expect(yield* adapter.assess!(profiles[0]!)).toMatchObject({
+          readiness: "unusable",
+          message: expect.stringContaining("base Python"),
+        });
+        expect((yield* adapter.listInstallations!(request))[0]).toMatchObject({
+          configured: true,
+          problem: expect.stringContaining("base Python"),
+        });
+        const windows = yield* adapter.discover({
+          projectRoot: null,
+          configuredExecutable: "python",
+        });
+        expect(windows[0]?.executable).toBe("C:\\Tools\\python.exe");
+      }).pipe(
+        Effect.provideService(
+          RuntimeDiscoveryHostReference,
+          fakeDiscoveryHost({
+            separator: "\\",
+            files: [
+              "C:\\Study\\.venv\\Scripts\\python.exe",
+              "C:\\Tools\\python.exe",
+              "C:\\Tools\\python",
+            ],
+            text: { "C:\\Study\\.venv\\pyvenv.cfg": "home = C:\\gone\n" },
+          }),
+        ),
+        Effect.provideService(HostProcess.Platform, "win32"),
+        Effect.provideService(HostProcess.Environment, { Path: "C:\\Tools" }),
+      ),
+    );
+
     it.effect("starts nothing in discovery, and shares one probe for a Run's checks", () =>
       Effect.gen(function* () {
         let calls = 0;
@@ -448,7 +569,7 @@ it.layer(Layer.succeed(RuntimeDiscoveryHostReference, fakeDiscoveryHost({})))(
         yield* adapter.verify({ profile: selected, cwd: "/project", environment: {} });
         yield* adapter.fingerprintEnvironment(selected);
         expect(calls).toBe(1);
-      }),
+      }).pipe(onHost(fakeDiscoveryHost({ files: ["/usr/bin/python3"] }))),
     );
 
     it.effect("returns a configured-but-invalid profile without replacing it", () =>
@@ -465,7 +586,7 @@ it.layer(Layer.succeed(RuntimeDiscoveryHostReference, fakeDiscoveryHost({})))(
           (yield* adapter.verify({ profile: profiles[0]!, cwd: "/project", environment: {} }))
             .message,
         ).toContain("Probe failed.");
-      }),
+      }).pipe(onHost(fakeDiscoveryHost({ files: ["/bad/python"] }))),
     );
 
     it.effect(
