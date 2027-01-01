@@ -350,9 +350,10 @@ const fetchFiles = Effect.fn(function* (
   // The browser says so when a file takes longer than an open waits.
   const slow = files.find(({ at }) => at > 10_000);
   const holds = (path: string) => files.find((file) => file.path === path)!.holds;
+  const openedAt = yield* Clock.currentTimeMillis;
   const landed = Effect.gen(function* () {
-    const now = yield* Clock.currentTimeMillis;
-    return files.filter(({ at }) => at <= now).map(({ path }) => ({ path, url: urlOf(path) }));
+    const elapsed = (yield* Clock.currentTimeMillis) - openedAt;
+    return files.filter(({ at }) => at <= elapsed).map(({ path }) => ({ path, url: urlOf(path) }));
   });
   const broker = PreviewAutomationBroker.of({
     connect: () => Effect.succeed(Stream.empty),
@@ -470,6 +471,8 @@ it.effect("never guesses which of several files is the paper", () =>
     const article = { path: "/downloads/main.pdf", at: 0, holds: pdf("article") };
     const correction = { path: "/downloads/fix.pdf", at: 0, holds: pdf("correction") };
     expect((yield* fetchFiles([article, correction])).saved).toBeUndefined();
+    // A correction can also arrive while the requested article is still downloading.
+    expect((yield* fetchFiles([correction, article40])).saved).toBeUndefined();
     // The same file twice is one answer.
     expect((yield* fetchFiles([article, { ...article, path: "/downloads/2.pdf" }])).saved).toBe(
       article.holds,

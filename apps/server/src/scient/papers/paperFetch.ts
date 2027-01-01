@@ -340,6 +340,7 @@ export const fetchFromPage = Effect.fn("Papers.fetchFromPage")(function* (reques
   ) {
     const deadline = (yield* Clock.currentTimeMillis) + waitMs;
     let landed = 0;
+    let candidate: Uint8Array | undefined;
     let othersUntil = deadline;
     while ((yield* Clock.currentTimeMillis) < deadline) {
       const { downloads = [] } = yield* invoke<PreviewAutomationStatus>("status", {}, tab);
@@ -355,18 +356,19 @@ export const fetchFromPage = Effect.fn("Papers.fetchFromPage")(function* (reques
       const coming =
         copy === "working" ||
         (from.pending !== undefined && !downloads.some(({ url }) => url === from.pending));
-      const papers: Uint8Array[] = [];
       for (const { path } of fresh) {
         known.add(path);
         const bytes = yield* fs.readFile(path).pipe(Effect.orElseSucceed(() => undefined));
         if (!bytes || !isPdf(bytes)) continue;
         const verdict = yield* accept(bytes, landed > 1 || coming);
         if (verdict === "preview") preview = true;
-        if (verdict === "the-paper") papers.push(bytes);
+        if (verdict !== "the-paper") continue;
+        if (candidate && Buffer.compare(candidate, bytes) !== 0) return undefined;
+        candidate = bytes;
       }
-      const [paper, ...rest] = papers;
-      if (paper)
-        return rest.every((other) => Buffer.compare(other, paper) === 0) ? paper : undefined;
+      // A correction can name the same article and arrive before the requested PDF.
+      // Compare across polls while that download is outstanding, keeping just one copy.
+      if (candidate && !coming) return candidate;
       if (copy === "failed") return undefined;
       const now = yield* Clock.currentTimeMillis;
       if (fresh.length > 0) othersUntil = now + OTHER_FILES_WAIT_MS;
