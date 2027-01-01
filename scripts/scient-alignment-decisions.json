@@ -1,0 +1,78 @@
+{
+  "51c9641c8ca9298427ea": {
+    "kind": "equivalent",
+    "reason": "NotificationMailbox uses scientAgentCopy for the retry tool name. Both remote refusal cases in RemoteDelegation.test.ts deliver the notice."
+  },
+  "72c83eefd78d01369ef2": {
+    "kind": "equivalent",
+    "reason": "notifyUndeliveredMessageSenders keeps the steer warning and maps read and send through scientAgentCopy before quoting the original text."
+  },
+  "07e5ede87b6d2987d92c": {
+    "kind": "intentional",
+    "reason": "ConversationTimeline positions a stale opening separately from bounded answer follow. See MessagesTimeline reopened thread and responseFollow browser tests."
+  },
+  "18b22524ac868e77b8bc": {
+    "kind": "equivalent",
+    "reason": "Tool registrations differ in order. Both catalogs pass the status text and thread-update presentation to tool for delegation claims."
+  },
+  "a158c09668a4ead8c39c": {
+    "kind": "intentional",
+    "reason": "Scient starts folder browsing synchronously with an environment and optional drive root. T3's pending item identifies its own asynchronous picker."
+  },
+  "043795e90933744111b1": {
+    "kind": "intentional",
+    "reason": "The local folder action calls Scient's synchronous startAddProjectBrowse without a drive root. The pending item argument applies to T3's picker."
+  },
+  "392c3012d21673396caf": {
+    "kind": "equivalent",
+    "reason": "The two clone branches occur in opposite order. The repository input supplies the optional name and the URL branch derives it from the URL."
+  },
+  "f95bd48bbb82372e1fc5": {
+    "kind": "intentional",
+    "reason": "About uses downloadLocalUpdate's default toastUpdateError callback. SidebarUpdatePill has its own optional completion action."
+  },
+  "cdacdb614ac89ac09cac": {
+    "kind": "intentional",
+    "reason": "DesktopCliCommand looks for scient on PATH. The Windows shadowing tests exercise that name."
+  },
+  "7ff44a5a51f47939e85b": {
+    "kind": "intentional",
+    "reason": "Windows installation state requires Scient's recorded PATH entry plus its launcher. A foreign command still wins the shadowing check."
+  },
+  "f8b97942b283d0f34f08": {
+    "kind": "intentional",
+    "reason": "Install checks foreignFirstOnPath before updating the Scient-owned user PATH entry. DesktopCliCommand tests cover refusal and removal."
+  },
+  "89d4fd9e45e1836b6d57": {
+    "kind": "intentional",
+    "reason": "ThreadTimeline passes the sync flags through to Scient's ConversationTimeline. The reading controller owns reopening and live motion."
+  },
+  "4b4456977c71b332ad22": {
+    "kind": "intentional",
+    "reason": "The outer wrapper has no catch-up frame. The conversation and bounded answer controller use the viewport's own window."
+  },
+  "13ee4750c65d1229b1fc": {
+    "kind": "intentional",
+    "reason": "shortOpening records a provisional position by thread identity. The offline browser test requires usable messages before sync finishes."
+  },
+  "164b8c7550bc89db827d": {
+    "kind": "intentional",
+    "reason": "Scient reapplies the saved reading target only while the reader has not taken over. The reopened thread tests cover both sync flags."
+  },
+  "13da795efd03045d7889": {
+    "kind": "intentional",
+    "reason": "The restore positions the thread directly. Bounded follow handles subsequent motion. The growth test checks intermediate scroll positions."
+  },
+  "85456859269078454ef6": {
+    "kind": "intentional",
+    "reason": "handleScroll checks followingPromptId and the short-list end band. Scient's reader owns follow and position saving."
+  },
+  "4571788bb88f29cc389f": {
+    "kind": "intentional",
+    "reason": "MermaidViewer keeps Scient's diagram card, recovery and exports. The focusable wrapper calls selectRenderedContentOnSelectAll."
+  },
+  "b6e1b2147d8fc495e64a": {
+    "kind": "equivalent",
+    "reason": "PreviewWidthHandle uses useResizeDrag. It rejects nonprimary buttons, checks isPressMove and releases pointer capture, retaining RTL direction."
+  }
+}
