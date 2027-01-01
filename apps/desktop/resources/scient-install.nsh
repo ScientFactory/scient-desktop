@@ -118,6 +118,48 @@ Var /GLOBAL scientLegacy
 ; menu. A pin is a copy and may be renamed or already dangling. Read
 ; the raw target without asking Windows to search for the missing file.
 !include "Win\COM.nsh"
+!include "LogicLib.nsh"
+!include "FileFunc.nsh"
+; $2 is the path, $3 the IShellLink and $4 its IPersistFile.
+Function scientRepairLink
+  ${IShellLink::GetPath} $3 '(.r6,${NSIS_MAX_STRLEN},0,4).r5'
+  StrCmp $5 0 +2
+    Return
+  ; Electron records the release as the working directory even when the
+  ; target is the launcher. A pin copies both fields.
+  ${If} $6 == "$INSTDIR\${PRODUCT_FILENAME}.exe"
+    ${IShellLink::GetWorkingDirectory} $3 '(.r7,${NSIS_MAX_STRLEN}).r5'
+    StrCmp $5 0 +2
+      Return
+  ${Else}
+    ${GetParent} "$6" $7
+    StrCmp $6 "$7\${PRODUCT_FILENAME}.exe" +2
+      Return
+  ${EndIf}
+  ${GetFileName} "$7" $8
+  StrCpy $8 $8 4
+  StrCmp $8 "app-" +2
+    Return
+  ${GetParent} "$7" $8
+  ${If} $8 != "$INSTDIR\releases"
+    StrCmp $8 "$INSTDIR" +2
+      Return
+    IfFileExists "$7\.scient-activated" +2
+      Return
+  ${EndIf}
+  ${If} $6 != "$INSTDIR\${PRODUCT_FILENAME}.exe"
+    ${IShellLink::SetPath} $3 '("$INSTDIR\${PRODUCT_FILENAME}.exe")'
+    ${IShellLink::SetIconLocation} $3 '("$INSTDIR\${PRODUCT_FILENAME}.exe",0)'
+  ${EndIf}
+  ${IShellLink::SetWorkingDirectory} $3 '("$INSTDIR")'
+  ${IPersistFile::Save} $4 '(r2,1).r5'
+  ; Do not retire the target under a shortcut Windows would not let us save.
+  ${If} $5 <> 0
+    SetErrorLevel 2
+    Quit
+  ${EndIf}
+FunctionEnd
+
 !macro scientRepairLinks FOLDER
   FindFirst $0 $1 "${FOLDER}\*.lnk"
   ${DoWhile} $1 != ""
@@ -128,21 +170,7 @@ Var /GLOBAL scientLegacy
       ${If} $4 P<> 0
         ${IPersistFile::Load} $4 '(r2,0).r5'
         ${If} $5 = 0
-          ${IShellLink::GetPath} $3 '(.r6,${NSIS_MAX_STRLEN},0,4).r5'
-          ${If} $5 = 0
-            ${GetParent} "$6" $7
-            ${GetParent} "$7" $8
-            ${GetFileName} "$7" $9
-            StrCpy $9 $9 4
-            ${If} $8 == "$INSTDIR\releases"
-            ${AndIf} $9 == "app-"
-            ${AndIf} $6 == "$7\${APP_EXECUTABLE_FILENAME}"
-              ${IShellLink::SetPath} $3 '("$appExe")'
-              ${IShellLink::SetWorkingDirectory} $3 '("$INSTDIR")'
-              ${IShellLink::SetIconLocation} $3 '("$appExe",0)'
-              ${IPersistFile::Save} $4 '(r2,1)'
-            ${EndIf}
-          ${EndIf}
+          Call scientRepairLink
         ${EndIf}
         ${IUnknown::Release} $4 ""
       ${EndIf}
