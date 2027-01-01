@@ -2468,6 +2468,9 @@ const MAX_EVALUATION_JOBS = 16;
 // Before the limit, how long a busy page has to answer; one that doesn't is running a script that
 // blocks it, which is stopped as before.
 const JOB_PROBE_MS = 500;
+// A page that is only waiting answers in milliseconds, but not in the one or two a nearly spent
+// limit leaves. Less than this would call it busy, and its script stopped and lost.
+const JOB_PROBE_MIN_MS = 200;
 
 /** The server browser's broker shows a timeout's `reason`; Chrome's shows its message. */
 const evaluationTimeout = (timeoutMs: number, reason: string) =>
@@ -2543,7 +2546,7 @@ export const evaluate = async (
     () => "settled" as const,
     () => "settled" as const,
   );
-  const probeMs = Math.min(JOB_PROBE_MS, Math.floor(timeoutMs / 2));
+  const probeMs = Math.min(JOB_PROBE_MS, Math.max(JOB_PROBE_MIN_MS, Math.floor(timeoutMs / 2)));
   const limit = Promise.withResolvers<"limit">();
   const timer = setTimeout(() => limit.resolve("limit"), timeoutMs - probeMs);
   const dialogPending = (): never => {

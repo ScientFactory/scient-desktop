@@ -487,6 +487,22 @@ describe("server browser pages in Chromium", () => {
     });
   });
 
+  it("keeps a waiting script running when almost no time was left for it", async () => {
+    // What a call queued behind another is left with.
+    const pending = await ServerBrowserPage.evaluate(
+      page,
+      cdp,
+      { expression: "new Promise((resolve) => setTimeout(() => resolve('done'), 300))" },
+      1,
+    ).catch((error: unknown) => error);
+    const { reason } = (pending as ServerBrowserPage.ServerBrowserOperationError).detail as {
+      readonly reason: string;
+    };
+    const jobId = /jobId: "([^"]+)"/.exec(reason)?.[1];
+    expect(jobId, reason).toBeDefined();
+    expect(await ServerBrowserPage.evaluate(page, cdp, { jobId: jobId! }, 5_000)).toBe("done");
+  });
+
   it("stops a script that keeps the page busy, and the page answers again", async () => {
     await expect(
       ServerBrowserPage.evaluate(page, cdp, { expression: "for (;;) {}" }, 1_000),
