@@ -179,13 +179,17 @@ if (process.argv.includes("--launch-smoke")) {
     return { result, remaining };
   };
 
-  // A forced stop, as from a crash or Task Manager: Node's SIGTERM is TerminateProcess here.
-  const forced = await launch("forced-stop", {});
-  NodeAssert.ok(
-    forced.result.passed,
-    `Installed desktop must survive the smoke interval and stop without fatal output: ${describe(forced.result)}`,
-  );
-  NodeAssert.deepEqual(forced.remaining, [], "The app's processes must end after a forced stop");
+  // A forced stop, as from a crash or Task Manager: Node's SIGTERM is TerminateProcess here. The
+  // next launch starts, survives and is stopped the same way, but with its windows closed first;
+  // only the full qualification tier stops the app with a window open.
+  if (!process.argv.includes("--skip-forced-stop")) {
+    const forced = await launch("forced-stop", {});
+    NodeAssert.ok(
+      forced.result.passed,
+      `Installed desktop must survive the smoke interval and stop without fatal output: ${describe(forced.result)}`,
+    );
+    NodeAssert.deepEqual(forced.remaining, [], "The app's processes must end after a forced stop");
+  }
 
   // Close its windows the way a person does (taskkill without /F sends WM_CLOSE).
   const closeWindows = (child) =>
