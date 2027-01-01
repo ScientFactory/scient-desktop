@@ -27,6 +27,7 @@ export interface ContextHistoryCandidate {
   readonly type: OrchestrationV2TurnItem["type"];
   readonly messageId?: MessageId;
   readonly inputIntent?: string;
+  readonly hasAttachments?: true;
   readonly partialSnapshot: boolean;
   readonly forkPosition?: number;
 }
@@ -98,6 +99,7 @@ export const readContextHistoryCandidates = Effect.fn("ContextHistory.readCandid
     readonly type: OrchestrationV2TurnItem["type"];
     readonly message_id: string | null;
     readonly input_intent: string | null;
+    readonly has_attachments: number | null;
     readonly status: string;
     readonly inherited_status: string | null;
     readonly portable: number;
@@ -124,6 +126,7 @@ export const readContextHistoryCandidates = Effect.fn("ContextHistory.readCandid
       CASE WHEN inherited THEN NULL ELSE json_extract(body, '$.runId') END AS run_id,
       CASE WHEN inherited THEN NULL ELSE json_extract(body, '$.nodeId') END AS node_id,
       json_extract(body, '$.messageId') AS message_id, json_extract(body, '$.inputIntent') AS input_intent,
+      json_array_length(body, '$.attachments') > 0 AS has_attachments,
       CASE WHEN inherited AND json_extract(body, '$.status') IN ('idle','pending','running','waiting')
         THEN 'interrupted' ELSE json_extract(body, '$.status') END AS status,
       CASE WHEN inherited THEN json_extract(body, '$.status') ELSE json_extract(body, '$.inheritedFrom.status') END AS inherited_status,
@@ -173,6 +176,7 @@ export const readContextHistoryCandidates = Effect.fn("ContextHistory.readCandid
       type: row.type,
       ...(row.message_id === null ? {} : { messageId: MessageId.make(row.message_id) }),
       ...(row.input_intent === null ? {} : { inputIntent: row.input_intent }),
+      ...(row.has_attachments === 1 ? { hasAttachments: true } : {}),
       partialSnapshot: row.status === "interrupted" || row.inherited_status === "running",
       ...(row.fork_position === null ? {} : { forkPosition: row.fork_position }),
     }));

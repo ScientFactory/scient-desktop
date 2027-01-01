@@ -3141,25 +3141,21 @@ export const layer: Layer.Layer<
                 !missedRunIds.has(source.id) &&
                 !deferringMessageIds.has(source.userMessageId),
             );
-          const ordinals = new Map(missedRuns.map((source) => [source.id, source.ordinal]));
-          // SCIENT-FORK:START — reference-only history carries no images.
-          const promptHistory = missedHistory.some(
-            (item) => "sourceOnly" in item && item.type === "user_message",
-          )
-            ? yield* prepareFullHistoryBeforeStart([...missedRunIds])
-            : missedHistory;
-          if (promptHistory === undefined) return undefined;
-          const files = promptHistory.flatMap((item) => {
-            if ("sourceOnly" in item) return [];
-            // SCIENT-FORK:END
-            if (!("type" in item) || item.type !== "user_message" || item.runId === null) return [];
-            const ordinal = ordinals.get(item.runId);
-            return ordinal === undefined || item.attachments.length === 0
-              ? []
-              : [{ ordinal, attachments: item.attachments }];
-          });
-          if (files.length === 0) return { handoffs, attachments: [] };
-          const firstFile = Math.min(...files.map((file) => file.ordinal));
+          // SCIENT-FORK:START — a reference tells us whether a prompt had files. Defer
+          // loading its body until we know which files a later prompt already carried.
+          const fileRunIds = new Set(
+            missedHistory.flatMap((item) => {
+              if (!("type" in item) || item.type !== "user_message" || item.runId === null)
+                return [];
+              const hasFiles =
+                "sourceOnly" in item ? item.hasAttachments : item.attachments.length > 0;
+              return hasFiles ? [item.runId] : [];
+            }),
+          );
+          const runsWithFiles = missedRuns.filter((source) => fileRunIds.has(source.id));
+          if (runsWithFiles.length === 0) return { handoffs, attachments: [] };
+          const firstFile = Math.min(...runsWithFiles.map((source) => source.ordinal));
+          // SCIENT-FORK:END
           let prompts = promptsAfter(
             firstFile,
             projection.runs,
@@ -3199,9 +3195,26 @@ export const layer: Layer.Layer<
             prompts = candidates.filter((source) => !wakeUps.has(source.userMessageId));
           }
           const lastPromptOrdinal = Math.max(0, ...prompts.map((source) => source.ordinal));
-          const attachments = files
-            .filter((file) => file.ordinal > lastPromptOrdinal)
-            .flatMap((file) => file.attachments);
+          // SCIENT-FORK:START — only read the missed prompts still owed to this provider.
+          const promptRunIds = new Set(
+            runsWithFiles
+              .filter((source) => source.ordinal > lastPromptOrdinal)
+              .map((source) => source.id),
+          );
+          if (promptRunIds.size === 0) return { handoffs, attachments: [] };
+          const promptHistory = referenceOnly
+            ? yield* prepareFullHistoryBeforeStart([...promptRunIds])
+            : missedHistory;
+          if (promptHistory === undefined) return undefined;
+          const attachments = promptHistory.flatMap((item) =>
+            !("sourceOnly" in item || "unread" in item) &&
+            item.type === "user_message" &&
+            item.runId !== null &&
+            promptRunIds.has(item.runId)
+              ? item.attachments
+              : [],
+          );
+          // SCIENT-FORK:END
           return { handoffs, attachments };
         },
       );
