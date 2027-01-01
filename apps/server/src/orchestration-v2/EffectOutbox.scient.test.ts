@@ -194,6 +194,7 @@ it.effect("a rewind that does not say it keeps the files waits for a running cap
       outbox.claimNext({ workerId }).pipe(Effect.map((row) => Option.getOrUndefined(row)?.id));
     assert.equal(yield* claim("capturing"), "capture");
     assert.isUndefined(yield* claim("other"));
+    assert.equal(Option.getOrThrow(yield* outbox.get("rewind")).status, "pending");
     yield* outbox.succeed({ effectId: "capture", workerId: "capturing" });
     assert.equal(yield* claim("other"), "rewind");
   }).pipe(Effect.provide(makePersistenceLayers().layerEffectOutbox)),

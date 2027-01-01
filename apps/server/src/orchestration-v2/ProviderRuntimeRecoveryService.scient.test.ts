@@ -153,7 +153,7 @@ const subagentRows = (task: OrchestrationV2Subagent): ReadonlyArray<EventRow> =>
       type: "subagent",
       runId: task.runId,
       nodeId: task.id,
-      providerThreadId,
+      providerThreadId: task.providerThreadId ?? providerThreadId,
       subagentId: task.id,
       origin: task.origin,
       driver,
@@ -346,8 +346,13 @@ it.effect("a restart ends everything a cut run left open, and its session, once"
 
     assert.equal(summary.terminalizedRuns, 1);
     assert.equal(summary.stoppedSessions, 1);
-    assert.sameDeepMembers(
-      statuses(events).filter(([, id]) => !String(id).includes("server-recovery")),
+    // Children settle with their run before the provider lets go of the thread.
+    assert.deepEqual(
+      statuses(events).map(([type, id, status]) => [
+        type,
+        String(id).includes("server-recovery") ? "the notice" : id,
+        status,
+      ]),
       [
         ["run.updated", runId, "cancelled"],
         ["run-attempt.updated", attemptId, "cancelled"],
@@ -355,9 +360,10 @@ it.effect("a restart ends everything a cut run left open, and its session, once"
         ["provider-turn.updated", providerTurnId, "cancelled"],
         ["message.updated", "message:reply", null],
         ["turn-item.updated", "item:command", "cancelled"],
-        ["turn-item.updated", "item:reply", "cancelled"],
-        ["turn-item.updated", "item:reasoning", "cancelled"],
         ["turn-item.updated", "item:plan", "cancelled"],
+        ["turn-item.updated", "item:reasoning", "cancelled"],
+        ["turn-item.updated", "item:reply", "cancelled"],
+        ["turn-item.updated", "the notice", "completed"],
         ["provider-thread.updated", providerThreadId, "idle"],
         ["provider-session.updated", providerSessionId, "stopped"],
       ],
@@ -457,11 +463,15 @@ it.effect("a restart ends workflow members and child roots that belong to no run
       childThreadId,
     );
 
-    assert.sameDeepMembers(statuses((yield* restart).events), [
-      ["subagent.updated", "member", "cancelled"],
-      ["node.updated", "member", "cancelled"],
-      ["node.updated", "child-root", "cancelled"],
-    ]);
+    const { events } = yield* restart;
+    assert.deepEqual(
+      statuses(events).map((status, index) => [events[index]?.threadId, ...status]),
+      [
+        [childThreadId, "node.updated", "child-root", "cancelled"],
+        [threadId, "subagent.updated", "member", "cancelled"],
+        [threadId, "node.updated", "member", "cancelled"],
+      ],
+    );
   }).pipe(Effect.provide(layerRecovery)),
 );
 
@@ -471,6 +481,7 @@ it.effect("a restart ends stale background items under the instance that ran the
     const secondary = ProviderInstanceId.make("codex-secondary");
     const third = ProviderInstanceId.make("codex-subagent");
     const secondaryThreadId = ProviderThreadId.make("provider-thread:secondary");
+    const quietThreadId = ProviderThreadId.make("provider-thread:quiet");
     yield* seed([
       thread,
       ...acceptedRun,
@@ -486,6 +497,13 @@ it.effect("a restart ends stale background items under the instance that ran the
         payload: makeProviderThread(threadId, providerThreadId, at, {
           status: "active",
           pendingBackgroundTasks: [{ taskId: "other", kind: "command", description: "npm test" }],
+        }),
+      },
+      {
+        type: "provider-thread.updated",
+        payload: makeProviderThread(threadId, quietThreadId, at, {
+          providerInstanceId: third,
+          pendingBackgroundTasks: [],
         }),
       },
       {
@@ -520,11 +538,18 @@ it.effect("a restart ends stale background items under the instance that ran the
           providerThreadId: secondaryThreadId,
         }),
       },
-      ...subagentRows(subagent("runless-subagent", { runId: null, providerInstanceId: third })),
+      ...subagentRows(
+        subagent("runless-subagent", {
+          runId: null,
+          providerInstanceId: third,
+          providerThreadId: quietThreadId,
+        }),
+      ),
     ]);
 
-    const { events } = yield* restart;
+    const { summary, events } = yield* restart;
 
+    assert.equal(summary.terminalizedRuns, 1);
     assert.sameDeepMembers(
       events.flatMap((event) =>
         event.type === "turn-item.updated" && event.payload.status === "cancelled"
@@ -538,15 +563,16 @@ it.effect("a restart ends stale background items under the instance that ran the
         ["item:runless-subagent", third],
       ],
     );
-    const { providerThreads } = yield* (yield* ProjectionStore.ProjectionStoreV2).getThreadRecords(
-      threadId,
-      ["providerThreads"],
-    );
-    assert.deepEqual(
-      providerThreads.map((row) => [row.status, row.pendingBackgroundTasks]),
+    // Each is written once, and an idle one with nothing listed not at all.
+    assert.sameDeepMembers(
+      events.flatMap((event) =>
+        event.type === "provider-thread.updated"
+          ? [[event.payload.id, event.payload.status, event.payload.pendingBackgroundTasks]]
+          : [],
+      ),
       [
-        ["idle", []],
-        ["idle", []],
+        [providerThreadId, "idle", []],
+        [secondaryThreadId, "idle", []],
       ],
     );
   }).pipe(Effect.provide(layerRecovery)),
@@ -611,8 +637,16 @@ it.effect("a restart closes a secret card, and keeps what the user can still ans
       },
     ]);
 
-    yield* restart;
+    const { events } = yield* restart;
 
+    assert.deepEqual(
+      events.flatMap((event) =>
+        event.type === "turn-item.updated" && event.payload.type !== "system_notice"
+          ? [event.payload.id]
+          : [],
+      ),
+      ["item:secret"],
+    );
     const { turnItems } = yield* (yield* ProjectionStore.ProjectionStoreV2).getThreadRecords(
       threadId,
       ["turnItems"],
@@ -674,11 +708,19 @@ it.effect.each([
           },
         },
       ]);
+      // The dead worker had started it.
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`UPDATE orchestration_v2_effect_outbox SET status = 'running', attempt_count = 1`;
     }
 
     const { summary, events } = yield* restart;
 
     assert.equal(summary.terminalizedRuns, replayable ? 0 : 1);
+    assert.equal(summary.requeuedEffects, replayable ? 1 : 0);
+    assert.equal(
+      events.some((event) => event.type === "run.updated"),
+      !replayable,
+    );
     const projection = yield* (yield* ProjectionStore.ProjectionStoreV2).getThreadProjection(
       threadId,
     );
@@ -922,6 +964,8 @@ it.effect.each<UnstartedCase>([
     yield* sql`UPDATE orchestration_v2_effect_outbox SET status = 'cancelled', attempt_count = 1`;
 
     const { summary, events } = yield* restart;
+    const pending = yield* sql<{ id: string }>`
+      SELECT effect_id AS id FROM orchestration_v2_effect_outbox WHERE status = 'pending'`;
 
     assert.equal(summary.terminalizedRuns, ended ? 1 : 0);
     const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -933,14 +977,25 @@ it.effect.each<UnstartedCase>([
       startedAt: scenario.run?.startedAt ?? null,
       ...(ends === "held" ? { queuePosition: 1, queueHeld: true } : {}),
     });
+    const asked = scenario.rows?.some(
+      (row) => row.type === "runtime-request.updated" && row.payload.nodeId === rootNodeId,
+    );
+    // Only rows that change are written.
+    const end = ended ? ends : "pending";
+    assert.deepEqual(
+      statuses(events).filter(
+        ([type]) => type === "run-attempt.updated" || type === "node.updated",
+      ),
+      [
+        ...(ended || started ? [["run-attempt.updated", attemptId, end]] : []),
+        ...((ended && !asked) || started ? [["node.updated", rootNodeId, end]] : []),
+      ],
+    );
     const current = projection.attempts.find((row) => row.id === attemptId);
     const root = projection.nodes.find((row) => row.id === rootNodeId);
     if (ended) {
       assert.equal(current?.status, ends);
       // A question the user can still answer keeps its node open.
-      const asked = scenario.rows?.some(
-        (row) => row.type === "runtime-request.updated" && row.payload.nodeId === rootNodeId,
-      );
       assert.equal(root?.status, asked ? "pending" : ends);
     } else {
       assert.deepInclude(current, { status: "pending", startedAt: null });
@@ -952,12 +1007,20 @@ it.effect.each<UnstartedCase>([
       ),
       ends === "resent" ? [{ type: "provider-turn.start", runId }] : [],
     );
+    assert.lengthOf(pending, ends === "resent" ? 1 : 0, "the restart asks for nothing else");
     if (scenario.thread?.limitRecovery) {
       // A fresh request id lets the limit worker send the resume again.
       const rearmed = events.flatMap((event) =>
         event.type === "thread.metadata-updated" ? [event.payload.limitRecovery?.requestId] : [],
       );
-      assert.match(String(rearmed[0]), /^command:runtime-reconcile:/);
+      const receipts = yield* sql<{ command_id: CommandId }>`
+        SELECT command_id FROM orchestration_command_receipts
+        WHERE command_type = 'provider-runtime.reconcile'`;
+      assert.deepEqual(
+        rearmed,
+        receipts.map((receipt) => receipt.command_id),
+      );
+      assert.lengthOf(rearmed, 1);
       assert.equal(projection.thread.limitRecovery?.autoResume, true);
     }
   }).pipe(Effect.provide(layerRecovery)),

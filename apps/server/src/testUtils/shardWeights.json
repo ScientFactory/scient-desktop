@@ -1713,6 +1713,7 @@
   "stories/QueueAndHolds.scient.story.ts": 9.405,
   "stories/QueueAndHolds.story.ts": 12.191,
   "stories/RestartAndRecovery.story.ts": 21.42,
+  "stories/RunExecution.scient.story.ts": 1,
   "stories/RunExecution.story.ts": 30.731,
   "stories/SelectionRestart.scient.story.ts": 3,
   "stories/SelectionRestart.story.ts": 12.958,

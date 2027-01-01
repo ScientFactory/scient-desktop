@@ -5,13 +5,17 @@ import {
   type CheckpointId,
   CheckpointScopeId,
   NodeId,
+  PlanId,
   ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
   RunAttemptId,
   RunId,
   ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Context from "effect/Context";
@@ -31,6 +35,7 @@ import {
   makeProviderThread,
   makeRun,
   makeThread,
+  makeTurnItem,
   TEST_PROVIDER_DRIVER as driver,
   TEST_PROVIDER_INSTANCE_ID as codex,
 } from "../../testkit/PersistenceFixtures.ts";
@@ -71,6 +76,7 @@ const threadId = ThreadId.make("thread:rewind");
 const providerThreadId = ProviderThreadId.make("provider-thread:rewind");
 const scopeId = CheckpointScopeId.make("scope:rewind");
 const repositoryScopeId = CheckpointScopeId.make("scope:rewind:repository");
+const childScopeId = CheckpointScopeId.make("scope:rewind:child");
 const branch = "feature/rewind";
 const runId = (ordinal: number) => RunId.make(`run:${ordinal}`);
 const nodeId = (ordinal: number) => NodeId.make(`node:${ordinal}`);
@@ -81,9 +87,54 @@ const seed = Effect.fn("seed")(function* (rows: ReadonlyArray<EventRow>, id = th
   for (const event of eventsFor(rows, at, id)) yield* projections.apply(event);
 });
 
-const turnRows = (ordinal: number, status: "completed" | "interrupted" | "failed") => {
+type TurnEnd = "completed" | "interrupted" | "failed" | "cancelled" | "rolled_back";
+
+const providerTurnRow = (
+  place: number,
+  ordinal: number,
+  runAttemptId: RunAttemptId,
+  status: Exclude<TurnEnd, "rolled_back">,
+) =>
+  ({
+    type: "provider-turn.updated",
+    payload: {
+      id: ProviderTurnId.make(`turn:${place}`),
+      providerThreadId,
+      nodeId: nodeId(ordinal),
+      runAttemptId,
+      nativeTurnRef: { driver, nativeId: `native:${place}`, strength: "strong" },
+      ordinal: place * 2,
+      status,
+      startedAt: at,
+      completedAt: at,
+    },
+  }) satisfies EventRow;
+
+/** An attempt and its provider turn. A fraction puts it between two turns of the thread. */
+const attemptRows = (place: number, ordinal: number, status: TurnEnd) => {
+  const attemptId = RunAttemptId.make(`attempt:${place}`);
+  const ended = { status: "completed" as const, startedAt: at, completedAt: at };
+  return [
+    {
+      type: "run-attempt.created",
+      payload: {
+        ...ended,
+        id: attemptId,
+        runId: runId(ordinal),
+        attemptOrdinal: place === ordinal ? 2 : 1,
+        rootNodeId: nodeId(ordinal),
+        providerInstanceId: codex,
+        providerThreadId,
+        providerTurnId: ProviderTurnId.make(`turn:${place}`),
+        reason: "initial",
+      },
+    },
+    providerTurnRow(place, ordinal, attemptId, status === "rolled_back" ? "completed" : status),
+  ] satisfies ReadonlyArray<EventRow>;
+};
+
+const turnRows = (ordinal: number, status: TurnEnd) => {
   const attemptId = RunAttemptId.make(`attempt:${ordinal}`);
-  const providerTurnId = ProviderTurnId.make(`turn:${ordinal}`);
   return [
     {
       type: "run.created",
@@ -106,40 +157,15 @@ const turnRows = (ordinal: number, status: "completed" | "interrupted" | "failed
         checkpointScopeId: scopeId,
       }),
     },
-    {
-      type: "run-attempt.created",
-      payload: {
-        id: attemptId,
-        runId: runId(ordinal),
-        attemptOrdinal: 1,
-        rootNodeId: nodeId(ordinal),
-        providerInstanceId: codex,
-        providerThreadId,
-        providerTurnId,
-        reason: "initial",
-        status,
-        startedAt: at,
-        completedAt: at,
-      },
-    },
-    {
-      type: "provider-turn.updated",
-      payload: {
-        id: providerTurnId,
-        providerThreadId,
-        nodeId: nodeId(ordinal),
-        runAttemptId: attemptId,
-        nativeTurnRef: { driver, nativeId: `native:${ordinal}`, strength: "strong" },
-        ordinal,
-        status,
-        startedAt: at,
-        completedAt: at,
-      },
-    },
+    ...attemptRows(ordinal, ordinal, status),
   ] satisfies ReadonlyArray<EventRow>;
 };
 
-/** Four turns with a snapshot before the first and after each. Turns 2 and 4 changed a repository. */
+/**
+ * Six turns with a snapshot before the first and after each. Turn 2 was continued in a second
+ * provider turn. Turn 6 was rewound before, after a retry. Turns 2 and 4 changed a repository, and a
+ * subagent has a snapshot of its own.
+ */
 const seedThread = (worktreePath: string) =>
   seed([
     {
@@ -148,6 +174,9 @@ const seedThread = (worktreePath: string) =>
         worktreePath,
         branch,
         activeProviderThreadId: providerThreadId,
+        // Created with another instance. The selected one below is the one that counts.
+        providerInstanceId: ProviderInstanceId.make("claude"),
+        modelSelection: { instanceId: codex, model: "gpt-5.4" },
       }),
     },
     {
@@ -155,7 +184,7 @@ const seedThread = (worktreePath: string) =>
       payload: makeProviderThread(threadId, providerThreadId, at, {
         providerSessionId: ProviderSessionId.make("session:rewind"),
         nativeThreadRef: { driver, nativeId: "native", strength: "strong" },
-        lastRunOrdinal: 4,
+        lastRunOrdinal: 5,
       }),
     },
     {
@@ -173,18 +202,41 @@ const seedThread = (worktreePath: string) =>
         repositoryPath: worktreePath,
       }),
     },
+    {
+      type: "checkpoint-scope.created",
+      payload: makeCheckpointScope(threadId, childScopeId, at, {
+        parentScopeId: scopeId,
+        providerThreadId,
+        kind: "subagent",
+        advancesAppRunCount: false,
+        cwd: worktreePath,
+      }),
+    },
     ...turnRows(1, "completed"),
     ...turnRows(2, "completed"),
+    providerTurnRow(2.5, 2, RunAttemptId.make("attempt:2"), "completed"),
     ...turnRows(3, "interrupted"),
     ...turnRows(4, "failed"),
-    ...[0, 1, 2, 3, 4].map((ordinal) => ({
+    ...turnRows(5, "cancelled"),
+    ...turnRows(6, "rolled_back"),
+    ...attemptRows(5.5, 6, "rolled_back"),
+    ...[0, 1, 2, 3, 4, 5, 6].map((ordinal) => ({
       type: "checkpoint.captured" as const,
       payload: makeCheckpoint(threadId, scopeId, ordinal, at, {
         runId: ordinal === 0 ? null : runId(ordinal),
         nodeId: nodeId(Math.max(1, ordinal)),
         appRunOrdinal: ordinal === 0 ? null : ordinal,
+        status: ordinal === 6 ? "stale" : "ready",
       }),
     })),
+    {
+      type: "checkpoint.captured",
+      payload: makeCheckpoint(threadId, childScopeId, 7, at, {
+        runId: runId(6),
+        nodeId: nodeId(6),
+        appRunOrdinal: 7,
+      }),
+    },
     ...[2, 4].map((ordinal) => ({
       type: "checkpoint.captured" as const,
       payload: makeCheckpoint(threadId, repositoryScopeId, ordinal, at, {
@@ -199,8 +251,8 @@ interface RewindWorld {
   readonly onOpen?: Effect.Effect<void, ProviderSessionManager.ProviderSessionOpenError>;
   /** Runs while the files are being restored. */
   readonly onRestore?: Effect.Effect<void>;
-  /** Whether the provider can still open this thread, asked before a folder is replaced. */
-  readonly canOpen?: boolean;
+  /** The driver now behind the thread's provider instance, or none once that one is retired. */
+  readonly registeredDriver?: string | null;
   readonly createFails?: boolean;
 }
 
@@ -216,7 +268,10 @@ const makeRewind = Effect.fnUntraced(function* (
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
+  const sink = yield* EventSink.EventSinkV2;
   const { worktreesDir, worktreePath } = folders;
+  const registeredDriver = world.registeredDriver === undefined ? driver : world.registeredDriver;
+  const checkout = { cwd: path.dirname(worktreesDir), path: worktreePath };
   yield* seedThread(worktreePath);
   const calls: string[] = [];
   const restored: CheckpointId[] = [];
@@ -224,6 +279,8 @@ const makeRewind = Effect.fnUntraced(function* (
   const discardedOrdinals: number[] = [];
   /** How many native turns each rewind dropped. */
   const droppedTurns: number[] = [];
+  const committed: OrchestrationV2DomainEvent[] = [];
+  let threadReads = 0;
   /** Settles once the rewind read its thread, which is before it has the checkout. */
   const reached = yield* Deferred.make<void>();
 
@@ -248,27 +305,40 @@ const makeRewind = Effect.fnUntraced(function* (
         IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
         Layer.succeed(ProjectionStore.ProjectionStoreV2, {
           ...projections,
-          getThread: (id) =>
-            projections.getThread(id).pipe(Effect.tap(Deferred.succeed(reached, undefined))),
+          getThread: (id) => {
+            threadReads++;
+            return projections.getThread(id).pipe(Effect.tap(Deferred.succeed(reached, undefined)));
+          },
           getCheckpointRollbackContext: (...args) => {
             calls.push("read");
             return projections.getCheckpointRollbackContext(...args);
           },
         }),
         Layer.mock(ServerConfig.ServerConfig)({ worktreesDir } as never),
+        Layer.succeed(EventSink.EventSinkV2, {
+          ...sink,
+          writeWithEffects: (input) => {
+            calls.push("commit");
+            committed.push(...input.events);
+            return sink.writeWithEffects(input);
+          },
+        }),
         Layer.mock(ProjectStore.ProjectStoreV2)({
-          get: () => Effect.succeedSome({ workspaceRoot: path.dirname(worktreesDir) } as never),
+          get: (id) => {
+            assert.equal(id, makeThread(threadId, at).projectId);
+            return Effect.succeedSome({ workspaceRoot: checkout.cwd } as never);
+          },
         }),
         Layer.mock(GitWorkflow.GitWorkflowService)({
           findSavedWorktreeHead: () => Effect.succeed(null),
-          pruneWorktrees: () => Effect.void,
+          pruneWorktrees: (input) =>
+            Effect.sync(() => {
+              assert.deepEqual(input, { ...checkout, branch });
+              calls.push("prune");
+            }),
           createWorktree: (input) =>
             Effect.gen(function* () {
-              assert.deepEqual(input, {
-                cwd: path.dirname(worktreesDir),
-                refName: branch,
-                path: worktreePath,
-              });
+              assert.deepEqual(input, { ...checkout, refName: branch });
               calls.push("checkout");
               if (world.createFails) return yield* Effect.die("the branch is gone");
               yield* fileSystem.makeDirectory(path.join(worktreePath, ".git"), { recursive: true });
@@ -279,12 +349,13 @@ const makeRewind = Effect.fnUntraced(function* (
           repositoryScopesIfReadable: () => Effect.succeed([]),
           validateRestore: () => Effect.void,
           restore: ({ targets }) =>
-            Effect.sync(() => {
+            Effect.gen(function* () {
+              assert.isTrue(yield* fileSystem.exists(path.join(worktreePath, ".git")));
               calls.push("files");
               restored.push(
                 ...targets.map(({ checkpoint }) => checkpointId(checkpoint.ordinalWithinScope)),
               );
-            }).pipe(Effect.andThen(world.onRestore ?? Effect.void)),
+            }).pipe(Effect.orDie, Effect.andThen(world.onRestore ?? Effect.void)),
           deleteStaleRefs: ({ checkpoints }) =>
             Effect.sync(() => void deletedRefs.push(...checkpoints.map(({ id }) => id))),
           discardRepositorySnapshots: ({ ordinals }) =>
@@ -292,10 +363,16 @@ const makeRewind = Effect.fnUntraced(function* (
         }),
         Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
           getClosingSessionFolders: () => Effect.succeed([]),
-          checkCompatible: () => (world.canOpen === false ? Effect.fail(openError) : Effect.void),
-          open: () =>
+          checkCompatible: (input) =>
+            input.instanceId === codex && input.expectedDriver === registeredDriver
+              ? Effect.void
+              : Effect.fail(openError),
+          open: (input) =>
             Effect.gen(function* () {
               calls.push("session");
+              assert.equal(input.runtimePolicy.cwd, worktreePath);
+              assert.equal(input.modelSelection.instanceId, codex);
+              assert.equal(input.expectedDriver, driver);
               // The provider cannot start without the folder it works in.
               if (!(yield* fileSystem.exists(worktreePath).pipe(Effect.orDie)))
                 return yield* openError;
@@ -304,7 +381,10 @@ const makeRewind = Effect.fnUntraced(function* (
             }),
         }),
         Layer.mock(RuntimePolicy.RuntimePolicyV2)({
-          resolve: () => Effect.succeed({ cwd: worktreePath } as never),
+          resolve: ({ thread }) => {
+            calls.push("policy");
+            return Effect.succeed({ cwd: thread.worktreePath } as never);
+          },
         }),
       ),
     ),
@@ -320,17 +400,20 @@ const makeRewind = Effect.fnUntraced(function* (
     deletedRefs,
     discardedOrdinals,
     droppedTurns,
+    committed,
+    threadReads: () => threadReads,
     reached: Deferred.await(reached),
     runs: projections
       .getThreadRecords(threadId, ["runs"])
       .pipe(Effect.map(({ runs }) => runs.map((run) => run.status))),
-    rewind: (ordinal: number, restoreFiles = true) =>
+    /** Without `restoreFiles` the request says nothing about files, as older ones do. */
+    rewind: (ordinal: number, restoreFiles?: boolean) =>
       service.execute({
         threadId,
         providerThreadId,
         scopeId,
         checkpointId: checkpointId(ordinal),
-        restoreFiles,
+        ...(restoreFiles === undefined ? {} : { restoreFiles }),
       }),
   };
 });
@@ -347,8 +430,8 @@ const makeFolders = Effect.fnUntraced(function* (managed = true) {
   return { worktreesDir, worktreePath };
 });
 
-const kept = ["completed", "completed", "interrupted", "failed"];
-const rewound = ["completed", "rolled_back", "rolled_back", "rolled_back"];
+const kept = ["completed", "completed", "interrupted", "failed", "cancelled", "rolled_back"];
+const rewound = kept.map((status, index) => (index === 0 ? status : "rolled_back"));
 
 it.effect("rejects a snapshot that went stale while the rewind waited for the checkout", () =>
   Effect.gen(function* () {
@@ -380,8 +463,13 @@ it.effect("rejects a snapshot that went stale while the rewind waited for the ch
 
     assert.equal(error._tag, "CheckpointRollbackExecutionError");
     assert.equal("reason" in error ? error.reason : undefined, "rollback-target-invalid");
+    assert.equal(
+      error.message,
+      `Rollback target ${checkpointId(1)} for provider thread ${providerThreadId} on thread ${threadId} is incomplete or invalid.`,
+    );
     assert.isUndefined(error.cause);
     assert.deepEqual(world.calls, ["free", "read"]);
+    assert.equal(world.threadReads(), 1);
     assert.deepEqual(yield* world.runs, kept);
   }).pipe(Effect.scoped, Effect.provide(layerStores)),
 );
@@ -391,25 +479,25 @@ it.effect("rejects a snapshot that went stale while the rewind waited for the ch
 it.effect.each([
   {
     name: "checks a removed worktree out again",
-    calls: ["read", "checkout", "session", "files", "read"],
+    calls: ["read", "prune", "checkout", "policy", "session", "files", "read", "commit"],
   },
   {
     name: "never recreates a folder outside Scient's worktrees",
     unmanaged: true,
     restoreFiles: false,
-    calls: ["read", "session"],
+    calls: ["read", "policy", "session"],
     refused: "unexpected-failure",
   },
   {
     name: "replaces a leftover folder and keeps its file",
     leftover: true,
-    calls: ["read", "checkout", "session", "files", "read"],
+    calls: ["read", "prune", "checkout", "policy", "session", "files", "read", "commit"],
   },
   {
     name: "leaves a leftover folder alone when only the conversation rewinds",
     leftover: true,
     restoreFiles: false,
-    calls: ["read", "session", "read"],
+    calls: ["read", "policy", "session", "read", "commit"],
   },
   {
     name: "leaves a leftover folder another thread works in",
@@ -422,13 +510,20 @@ it.effect.each([
     name: "puts a leftover folder back when its branch is gone",
     leftover: true,
     world: { createFails: true },
-    calls: ["read", "checkout"],
+    calls: ["read", "prune", "checkout"],
     refused: "crash",
   },
   {
-    name: "leaves a leftover folder of a provider that cannot open the thread any more",
+    name: "leaves a leftover folder of a provider that was retired",
     leftover: true,
-    world: { canOpen: false },
+    world: { registeredDriver: null },
+    calls: ["read"],
+    refused: "unexpected-failure",
+  },
+  {
+    name: "leaves a leftover folder when another provider took over its instance",
+    leftover: true,
+    world: { registeredDriver: "cursor" },
     calls: ["read"],
     refused: "unexpected-failure",
   },
@@ -436,14 +531,14 @@ it.effect.each([
     name: "puts a leftover folder back when the provider went away meanwhile",
     leftover: true,
     world: { onOpen: Effect.fail(openError) },
-    calls: ["read", "checkout", "session"],
+    calls: ["read", "prune", "checkout", "policy", "session"],
     refused: "unexpected-failure",
   },
   {
     name: "puts a leftover folder back when the session crashes while opening",
     leftover: true,
     world: { onOpen: Effect.die("the session cannot open") },
-    calls: ["read", "checkout", "session"],
+    calls: ["read", "prune", "checkout", "policy", "session"],
     refused: "crash",
   },
 ] as ReadonlyArray<{
@@ -483,6 +578,8 @@ it.effect.each([
     const rewind = yield* world
       .rewind(1, row.restoreFiles)
       .pipe(Effect.exit, Effect.forkChild({ startImmediately: true }));
+    yield* world.reached;
+    assert.deepEqual(world.calls, []);
     yield* Deferred.succeed(release, undefined);
     yield* Fiber.join(cleanup);
     const exit = yield* Fiber.join(rewind);
@@ -496,15 +593,17 @@ it.effect.each([
             cause._tag === "Fail" && "reason" in cause.error ? cause.error.reason : "crash",
           )[0];
     assert.equal(reason, row.refused);
+    if (row.unmanaged) return;
+    // None leaves the folder it set aside.
+    assert.deepEqual(yield* fileSystem.readDirectory(path.dirname(worktreePath)), ["feature"]);
     if (!row.leftover) return;
     assert.equal(yield* fileSystem.readFileString(path.join(worktreePath, "unsaved.txt")), "keep");
-    // A refused rewind leaves no new checkout behind, and none leaves the folder it set aside.
+    // A refused rewind leaves no new checkout behind.
     const replaced = row.refused === undefined && row.restoreFiles !== false;
     assert.sameMembers(
       yield* fileSystem.readDirectory(worktreePath),
       replaced ? [".git", "unsaved.txt"] : ["unsaved.txt"],
     );
-    assert.deepEqual(yield* fileSystem.readDirectory(path.dirname(worktreePath)), ["feature"]);
   }).pipe(Effect.scoped, Effect.provide(layerStores)),
 );
 
@@ -599,8 +698,8 @@ it.effect("refuses to rewind a thread with a run still going", () =>
     yield* seed([
       {
         type: "run.created",
-        payload: makeRun(threadId, runId(5), at, {
-          ordinal: 5,
+        payload: makeRun(threadId, runId(7), at, {
+          ordinal: 7,
           status: "running",
           providerThreadId,
         }),
@@ -618,78 +717,174 @@ it.effect("rewinds past stored rows this version cannot read, when they are not 
     const sql = yield* SqlClient.SqlClient;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const world = yield* makeRewind(yield* makeFolders());
+    yield* seed([
+      {
+        type: "turn-item.updated",
+        payload: makeTurnItem(threadId, TurnItemId.make("item:obsolete"), at, {
+          type: "command_execution",
+          runId: runId(1),
+          input: "ls",
+        }),
+      },
+    ]);
+    yield* sql`UPDATE orchestration_v2_projection_turn_items SET payload_json = '{"obsolete":"item"}'`;
     yield* sql`UPDATE orchestration_v2_projection_runs
       SET payload_json = '{"obsolete":"run"}' WHERE run_id = ${runId(1)}`;
     yield* sql`UPDATE orchestration_v2_projection_nodes
       SET payload_json = '{"obsolete":"node"}' WHERE node_id = ${nodeId(1)}`;
     yield* sql`UPDATE orchestration_v2_projection_checkpoints
       SET payload_json = json_set(payload_json, '$.files', 'obsolete file summary')
-      WHERE checkpoint_id IN (${checkpointId(0)}, ${checkpointId(1)})`;
+      WHERE ordinal_within_scope IN (0, 1, 6, 7)`;
     assert.equal((yield* Effect.exit(projections.getThreadProjection(threadId)))._tag, "Failure");
 
     yield* world.rewind(2);
 
-    assert.deepEqual(world.droppedTurns, [2]);
+    assert.deepEqual(world.droppedTurns, [3]);
     assert.deepEqual(world.restored, [checkpointId(2)]);
-    assert.sameMembers(world.deletedRefs, [3, 4].map(checkpointId));
+    assert.sameMembers(world.deletedRefs, [3, 4, 5].map(checkpointId));
     // A repository keeps its state at the target and loses what the discarded turns recorded,
     // including snapshots that have no record.
-    assert.deepEqual(world.discardedOrdinals, [3, 4]);
+    assert.deepEqual(world.discardedOrdinals, [3, 4, 5]);
     const statuses = (rows: ReadonlyArray<{ readonly status: string }>) =>
       rows.map((row) => row.status);
-    assert.deepEqual(
-      statuses(
+    const rows = {
+      runs: statuses(
         yield* sql<{ status: string }>`SELECT status FROM orchestration_v2_projection_runs
           WHERE thread_id = ${threadId} ORDER BY ordinal`,
       ),
-      ["completed", "completed", "rolled_back", "rolled_back"],
-    );
+      nodes: statuses(
+        yield* sql<{ status: string }>`SELECT status FROM orchestration_v2_projection_nodes
+          WHERE thread_id = ${threadId} ORDER BY node_id`,
+      ),
+    };
+    const discarded = ["rolled_back", "rolled_back", "rolled_back", "rolled_back"];
+    assert.deepEqual(rows.runs, ["completed", "completed", ...discarded]);
+    assert.deepEqual(rows.nodes, rows.runs);
     assert.deepEqual(
       statuses(
         yield* sql<{ status: string }>`SELECT status FROM orchestration_v2_projection_checkpoints
           WHERE thread_id = ${threadId} ORDER BY scope_id, ordinal_within_scope`,
       ),
-      ["ready", "ready", "ready", "stale", "stale", "ready", "stale"],
+      ["ready", "ready", "ready", "stale", "stale", "stale", "stale", "ready", "ready", "stale"],
     );
   }).pipe(Effect.scoped, Effect.provide(layerStores)),
 );
 
+it.effect("rewinds stopped turns again and again, counting each discarded turn once", () =>
+  Effect.gen(function* () {
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const world = yield* makeRewind(yield* makeFolders());
+    for (const ordinal of [4, 2, 0, 0]) yield* world.rewind(ordinal);
+
+    // The last rewind finds nothing left to drop, so it never asks the provider.
+    assert.deepEqual(world.droppedTurns, [1, 2, 3]);
+    const discarded = [1, 2, 3, 4, 5];
+    assert.sameMembers(world.deletedRefs, discarded.map(checkpointId));
+    assert.sameMembers(
+      world.committed.flatMap((event) => (event.type === "run.updated" ? [event.payload.id] : [])),
+      discarded.map(runId),
+    );
+    const { runs, nodes, checkpoints } = yield* projections.getThreadRecords(threadId, [
+      "runs",
+      "nodes",
+      "checkpoints",
+    ]);
+    assert.deepEqual(
+      [...runs, ...nodes].map((row) => row.status),
+      Array.from({ length: 12 }, () => "rolled_back" as const),
+    );
+    assert.sameMembers(
+      checkpoints.flatMap((row) => (row.status === "ready" ? [row.id] : [])),
+      [checkpointId(0), makeCheckpoint(threadId, childScopeId, 7, at).id],
+    );
+  }).pipe(Effect.scoped, Effect.provide(layerStores)),
+);
+
+it.effect("stops offering the plans of a discarded turn, in the thread and in the sidebar", () =>
+  Effect.gen(function* () {
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const world = yield* makeRewind(yield* makeFolders());
+    const plan = (id: string, ordinal: number) => ({
+      id: PlanId.make(id),
+      threadId,
+      runId: runId(ordinal),
+      nodeId: nodeId(ordinal),
+      status: "active" as const,
+    });
+    const tasks = {
+      kind: "todo_list" as const,
+      steps: [{ id: "step", text: "Step", status: "running" as const }],
+    };
+    yield* seed([
+      { type: "plan.updated", payload: { ...plan("kept-tasks", 1), ...tasks } },
+      { type: "plan.updated", payload: { ...plan("discarded-tasks", 3), ...tasks } },
+      {
+        type: "plan.updated",
+        payload: { ...plan("discarded-plan", 3), kind: "proposed_plan", markdown: "# Plan" },
+      },
+    ]);
+    const offersPlan = projections
+      .getThreadShell(threadId)
+      .pipe(Effect.map((shell) => shell?.hasActionableProposedPlan));
+    assert.isTrue(yield* offersPlan);
+
+    yield* world.rewind(2, false);
+
+    const { plans } = yield* projections.getThreadRecords(threadId, ["plans"]);
+    assert.sameDeepMembers(
+      plans.map(({ id, status }) => [id, status]),
+      [
+        ["kept-tasks", "active"],
+        ["discarded-tasks", "superseded"],
+        ["discarded-plan", "superseded"],
+      ],
+    );
+    assert.isFalse(yield* offersPlan);
+  }).pipe(Effect.scoped, Effect.provide(layerStores)),
+);
+
 it.effect.each([
-  { snapshot: "error" as const, cleared: [2, 3, 4] },
+  { snapshot: "error" as const, cleared: [3, 4, 5, 6] },
   // A snapshot that was never taken has no ref.
-  { snapshot: "missing" as const, cleared: [2] },
+  { snapshot: "missing" as const, cleared: [3, 5] },
 ])("rewinds the conversation, never the files, to a turn whose snapshot is $snapshot", (row) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const world = yield* makeRewind(yield* makeFolders());
+    // Turn 6 was rewound before such boundaries were marked stale, so it can still be offered.
     yield* sql`UPDATE orchestration_v2_projection_checkpoints
       SET status = ${row.snapshot}, payload_json = json_set(payload_json, '$.status', ${row.snapshot})
-      WHERE checkpoint_id IN (${checkpointId(1)}, ${checkpointId(3)}, ${checkpointId(4)})`;
-    const refusal = (ordinal: number, restoreFiles: boolean) =>
+      WHERE checkpoint_id IN (${checkpointId(2)}, ${checkpointId(4)}, ${checkpointId(6)})`;
+    const refusal = (ordinal: number, restoreFiles?: boolean) =>
       Effect.flip(world.rewind(ordinal, restoreFiles)).pipe(
-        Effect.map((error) => ("reason" in error ? error.reason : error)),
+        Effect.map((error): ReadonlyArray<unknown> => [
+          error._tag,
+          "reason" in error && error.reason,
+        ]),
       );
 
-    assert.equal(yield* refusal(1, true), "rollback-target-invalid");
-    yield* world.rewind(3, false);
-    // Records written before such boundaries were marked stale can still offer a discarded turn.
-    yield* sql`UPDATE orchestration_v2_projection_checkpoints
-      SET status = ${row.snapshot}, payload_json = json_set(payload_json, '$.status', ${row.snapshot})
-      WHERE checkpoint_id = ${checkpointId(4)}`;
-    assert.equal(yield* refusal(4, false), "provider-turn-unavailable");
-    assert.deepEqual(world.droppedTurns, [1]);
+    const invalid = ["CheckpointRollbackExecutionError", "rollback-target-invalid"];
+    assert.deepEqual(yield* refusal(2), invalid);
+    assert.deepEqual(yield* refusal(6, false), [
+      "CheckpointRollbackExecutionError",
+      "provider-turn-unavailable",
+    ]);
+    assert.deepEqual(world.droppedTurns, []);
 
-    yield* world.rewind(1, false);
-    assert.deepEqual(world.droppedTurns, [1, 2]);
+    yield* world.rewind(2, false);
+    assert.deepEqual(world.droppedTurns, [3]);
     assert.deepEqual(world.restored, []);
-    assert.deepEqual(yield* world.runs, rewound);
+    assert.deepEqual(
+      (yield* world.runs).map((status) => status === "rolled_back"),
+      [false, false, true, true, true, true],
+    );
     // A failed snapshot can still have left a ref to clear.
-    assert.sameMembers([...new Set(world.deletedRefs)], row.cleared.map(checkpointId));
+    assert.sameMembers(world.deletedRefs, row.cleared.map(checkpointId));
     const { checkpoints } = yield* projections.getThreadRecords(threadId, ["checkpoints"]);
-    assert.equal(checkpoints.find(({ id }) => id === checkpointId(3))?.status, "stale");
+    assert.equal(checkpoints.find(({ id }) => id === checkpointId(4))?.status, "stale");
 
-    assert.equal(yield* refusal(3, false), "rollback-target-invalid");
-    assert.deepEqual(world.droppedTurns, [1, 2]);
+    assert.deepEqual(yield* refusal(4, false), invalid);
+    assert.deepEqual(world.droppedTurns, [3]);
   }).pipe(Effect.scoped, Effect.provide(layerStores)),
 );
