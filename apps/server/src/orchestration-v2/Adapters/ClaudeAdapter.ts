@@ -6476,34 +6476,19 @@ const CLAUDE_ASSISTANT_AUTH_FAILURES: Partial<
  * the latest assistant message, which says how it failed (sign-in, plan, model). An API
  * failure keeps its status code, and the error still says what it meant for the account.
  */
-function classifyClaudeResultFailure(
+function withClaudeAssistantErrorCode(
   failure: OrchestrationV2ProviderFailure | null,
   message: SDKResultMessage,
   assistantError: SDKAssistantMessageError | undefined,
-  hostPlatform: NodeJS.Platform,
 ): OrchestrationV2ProviderFailure | null {
-  if (failure === null || failure.class !== "provider_error") return failure;
-  // A statusless API failure can carry only a catch-all assistant error. Never
-  // override a response, a model refusal, or a more specific SDK diagnosis.
   if (
-    message.subtype === "success" &&
-    message.api_error_status == null &&
-    failure.code === "api_error" &&
-    (assistantError === undefined ||
-      assistantError === "unknown" ||
-      assistantError === "server_error")
+    failure === null ||
+    failure.class !== "provider_error" ||
+    assistantError === undefined ||
+    assistantError === "unknown"
   ) {
-    const guidance = claudeConnectionRefusalMessage(failure.message, hostPlatform);
-    if (guidance !== undefined) {
-      return {
-        ...failure,
-        class: "transport_error",
-        code: "connection_refused",
-        message: guidance,
-      };
-    }
+    return failure;
   }
-  if (assistantError === undefined || assistantError === "unknown") return failure;
   const apiStatus = message.subtype === "success" ? message.api_error_status : null;
   const generic = GENERIC_CLAUDE_RESULT_CODES.has(failure.code);
   if (!generic && apiStatus == null) return failure;
@@ -17154,15 +17139,27 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               claudeResultAttemptedApi(message, context.latestAssistantError)
                 ? liveQuery.apiEndpoint
                 : undefined;
+            const classified = withClaudeAssistantErrorCode(
+              resultFailure?.class === "usage_limit"
+                ? { ...resultFailure, resetAt }
+                : resultFailure,
+              message,
+              context.latestAssistantError,
+            );
+            // Preserve the SDK code for existing consumers. A specific assistant
+            // diagnosis, safeguard refusal or HTTP response takes precedence.
+            const refusal =
+              classified?.class === "provider_error" &&
+              (classified.code === "api_error" || classified.code === "assistant_server_error") &&
+              message.subtype === "success" &&
+              message.terminal_reason === "api_error" &&
+              message.api_error_status == null
+                ? claudeConnectionRefusalMessage(classified.message, hostPlatform)
+                : undefined;
             const terminalFailure = withClaudeApiEndpoint(
-              classifyClaudeResultFailure(
-                resultFailure?.class === "usage_limit"
-                  ? { ...resultFailure, resetAt }
-                  : resultFailure,
-                message,
-                context.latestAssistantError,
-                hostPlatform,
-              ),
+              classified !== null && refusal !== undefined
+                ? { ...classified, class: "transport_error", message: refusal }
+                : classified,
               failedEndpoint,
             );
             // SCIENT-FORK:END

@@ -42,14 +42,21 @@ export const EXTERNAL_PROVIDER_AUTH_TYPES: ReadonlySet<string> = new Set([
 
 // Match only the leading connection diagnostic. A gateway can quote a refused
 // upstream connection in an HTTP error. Never echo the socket address or URL.
-const CONNECTION_REFUSED =
-  /^(?:Claude Code: )?(?:API Error: )?(?:(?:connect )?ECONNREFUSED\b|Connection refused\b|Unable to connect to (?:the )?API \((?:ConnectionRefused|ECONNREFUSED)\))/iu;
+const SOCKET_REFUSAL = /^(?:connect )?ECONNREFUSED\b/iu;
+const CLI_REFUSAL =
+  /^(?:Connection refused(?: — a firewall or proxy may be blocking it)?|Unable to connect to (?:the )?API) \((?:ConnectionRefused|ECONNREFUSED)\)\.?$/iu;
 
 export function claudeConnectionRefusalMessage(
   message: string,
   platform: NodeJS.Platform,
 ): string | undefined {
-  if (!CONNECTION_REFUSED.test(message)) return undefined;
+  const detail = message.replace(/^(?:Claude Code: )?(?:API Error: )?/iu, "");
+  if (
+    !/^Connection refused\.?$/iu.test(detail) &&
+    !SOCKET_REFUSAL.test(detail) &&
+    !CLI_REFUSAL.test(detail)
+  )
+    return undefined;
   const host =
     platform === "win32"
       ? "Windows PC"

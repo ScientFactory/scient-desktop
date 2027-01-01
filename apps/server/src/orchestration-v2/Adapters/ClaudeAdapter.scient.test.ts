@@ -5004,16 +5004,32 @@ it.effect.each(
 
 describe("ClaudeAdapter custom API endpoint failures", () => {
   it.effect.each([
-    { result: "API Error: Connection refused (ECONNREFUSED)", expected: "connection_refused" },
+    { result: "API Error: Connection refused.", expected: "transport_error" },
+    { result: "API Error: Connection refused (ECONNREFUSED)", expected: "transport_error" },
     {
       result: "API Error: Unable to connect to API (ConnectionRefused)",
-      expected: "connection_refused",
+      expected: "transport_error",
     },
-    { result: "API Error: connect ECONNREFUSED 127.0.0.1:1234", expected: "connection_refused" },
+    { result: "API Error: connect ECONNREFUSED 127.0.0.1:1234", expected: "transport_error" },
     {
       result: "API Error: Unable to connect to API (ECONNREFUSED)",
       noAssistant: true,
-      expected: "connection_refused",
+      expected: "transport_error",
+    },
+    {
+      result:
+        "API Error: Connection refused — a firewall or proxy may be blocking it (ECONNREFUSED)",
+      expected: "transport_error",
+    },
+    {
+      result: "API Error: Connection refused by upstream model server",
+      expected: "assistant_server_error",
+    },
+    { result: "API Error: Connection refused (502)", expected: "assistant_server_error" },
+    {
+      result: "API Error: Connection refused",
+      auth: true,
+      expected: "assistant_authentication_failed",
     },
     { result: "API Error: Connection refused", status: 502, expected: "api_error_502" },
     { result: "API Error: 502 upstream connection refused", expected: "assistant_server_error" },
@@ -5021,7 +5037,7 @@ describe("ClaudeAdapter custom API endpoint failures", () => {
     { result: "Connection refused is a network error.", expected: "completed" },
   ])(
     "distinguishes terminal Claude refusals after a retry: $result",
-    ({ result, status, expected, noAssistant }) =>
+    ({ result, status, expected, noAssistant, auth }) =>
       Effect.gen(function* () {
         const harness = yield* makeWakeHarnessWithOptions({
           environment: {
@@ -5059,7 +5075,7 @@ describe("ClaudeAdapter custom API endpoint failures", () => {
             harness.sdkMessages,
             makeAssistantErrorFrame({
               uuid: "00000000-0000-4000-8000-000000000791",
-              error: "server_error",
+              error: auth ? "authentication_failed" : "server_error",
             }),
           );
         }
@@ -5076,13 +5092,17 @@ describe("ClaudeAdapter custom API endpoint failures", () => {
         const terminal = yield* Queue.take(harness.terminalReceipts);
         assert.equal(terminal.status, recovered ? "completed" : "failed");
         if (terminal.status !== "failed") return;
-        assert.equal(terminal.failure.code, expected);
+        const refused = expected === "transport_error";
+        assert.equal(
+          terminal.failure.code,
+          refused ? (noAssistant ? "api_error" : "assistant_server_error") : expected,
+        );
         assert.equal(terminal.failure.retryable, null);
         assert.deepEqual(terminal.failure.customEndpoint, {
           origin: "https://gateway.example.test",
           source: "environment",
         });
-        if (expected === "connection_refused") {
+        if (refused) {
           assert.equal(terminal.failure.class, "transport_error");
           assert.equal(
             terminal.failure.message,
@@ -5090,7 +5110,8 @@ describe("ClaudeAdapter custom API endpoint failures", () => {
           );
         } else {
           assert.equal(terminal.failure.class, "provider_error");
-          assert.include(terminal.failure.message, result);
+          if (auth) assert.equal(terminal.failure.authFailure, "invalid");
+          else assert.include(terminal.failure.message, result);
         }
       }).pipe(Effect.provide(adapterServices)),
   );

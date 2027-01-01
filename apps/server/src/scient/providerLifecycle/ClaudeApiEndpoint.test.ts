@@ -12,7 +12,11 @@ import * as Stream from "effect/Stream";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { checkClaudeProviderStatus } from "../../provider/ClaudeProvider.ts";
-import { resolveClaudeApiEndpoint, withClaudeApiEndpoint } from "./ClaudeApiEndpoint.ts";
+import {
+  claudeConnectionRefusalMessage,
+  resolveClaudeApiEndpoint,
+  withClaudeApiEndpoint,
+} from "./ClaudeApiEndpoint.ts";
 
 const encoder = new TextEncoder();
 const settings = Schema.decodeSync(ClaudeSettings)({});
@@ -64,6 +68,21 @@ const failure = (message: string): OrchestrationV2ProviderFailure => ({
   message,
   code: "api_error_404",
   retryable: null,
+});
+
+it.each([
+  ["darwin", "Mac"],
+  ["linux", "Linux computer"],
+  ["freebsd", "computer"],
+] as const)("names the execution host on %s without echoing the target", (platform, host) => {
+  const message = claudeConnectionRefusalMessage(
+    "API Error: connect ECONNREFUSED https://gateway.example.test/tenant/private?key=abc",
+    platform,
+  );
+  assert.isDefined(message);
+  assert.include(message, `on the ${host} running Claude Code`);
+  assert.notInclude(message, "gateway.example.test");
+  assert.notInclude(message, "private");
 });
 
 describe("resolveClaudeApiEndpoint", () => {
