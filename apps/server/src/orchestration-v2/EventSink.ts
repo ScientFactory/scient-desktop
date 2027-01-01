@@ -2016,10 +2016,9 @@ const layerBase: Layer.Layer<
           yield* commandReceipts.upsert(receipt);
           return { receipt, event };
         }),
-        (committed) =>
-          committed.event === undefined
-            ? Effect.void
-            : eventStore.publishCommitted([committed.event]),
+        (result) =>
+          result.event === undefined ? Effect.void : eventStore.publishCommitted([result.event]),
+        "command",
       );
       return { receipt: result.receipt, committed: result.event !== undefined };
     });
