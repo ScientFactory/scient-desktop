@@ -246,7 +246,11 @@ export function flatten(metrics: ClientMetrics): Map<string, number[]> {
       inRun.set(key, [...(inRun.get(key) ?? []), value]);
     };
     for (const entry of run.loads ?? []) {
-      const key = `load.${entry.page}.${entry.cache}`;
+      // SCIENT-FORK: an authenticated /welcome redirect measures a different page.
+      // Give it its own series so comparisons and A/A noise floors stay route-specific.
+      const page =
+        entry.page === "welcome" ? `setup${entry.landingPath ?? "-unrecorded"}` : entry.page;
+      const key = `load.${page}.${entry.cache}`;
       add(`${key}.readyMs`, entry.readyMs);
       add(`${key}.blockedMs`, entry.blockedMs);
       add(`${key}.requests`, entry.requests);
