@@ -1129,10 +1129,9 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
             outcome: "needs-user" as const,
             message: action.message,
             tabId: target,
-            // Once something was sent, the site may have it, whatever the browser shows.
-            ...(page.unreached && submissions.every(({ fields }) => fields.length === 0)
-              ? { unreached: true as const }
-              : {}),
+            // Once anything was pressed the site may have it, whatever the browser shows: a press
+            // with nothing typed can choose an account, answer a prompt or ask for an approval.
+            ...(page.unreached && submissions.length === 0 ? { unreached: true as const } : {}),
             ...pendingAt(action.kind, page.via),
           };
         if (!privatePage && options.stopAtCode && action.kind === "code" && !lookOnly)

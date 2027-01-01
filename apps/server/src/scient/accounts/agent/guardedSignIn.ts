@@ -1782,12 +1782,6 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
       if (changed?.length) pinnedSession = changed;
     }
     const typed = typedIn.get(attemptId);
-    // A dropped connection says nothing about the sign-in. Recorded, it would hold every automatic
-    // one until the person signed in.
-    if ("unreached" in ran && ran.unreached && byItself(caller) && !typed?.submitted) {
-      unrecorded = true;
-      return { ...ran, outcome: "failed" as const };
-    }
     if (typed && ran.outcome === "signed-in") typed.signedIn = true;
     if (ran.outcome === "signed-in") yield* codes.codes.worked;
     // The person's university handed back to the publisher that asked: nothing is left for them
@@ -1875,7 +1869,15 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
         ...seen,
         outcome: "failed" as const,
         message: `You signed out of ${account.name}, so Scient won't sign back in by itself.`,
+        // Their sign-out decides, not the connection: nothing waits for it to come back.
+        unreached: undefined,
       };
+    }
+    // A dropped connection says nothing about the sign-in. Recorded, it would hold every automatic
+    // one until the person signed in.
+    if ("unreached" in seen && seen.unreached && byItself(caller) && !typed?.submitted) {
+      unrecorded = true;
+      return { ...seen, outcome: "failed" as const };
     }
     return seen;
   }).pipe(
@@ -2161,7 +2163,9 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
     tabId: result.tabId,
     accountId: account.accountId,
     ...("message" in result && result.message !== undefined ? { message: result.message } : {}),
-    ...(result.outcome === "failed" && "unreached" in result ? { unreached: true as const } : {}),
+    ...(result.outcome === "failed" && "unreached" in result && result.unreached
+      ? { unreached: true as const }
+      : {}),
     ...(kept ? { pending: true as const, ...(kept.factor ? { factor: kept.factor } : {}) } : {}),
     ...(ended ? { ended } : {}),
     ...(kept?.code ? { codeSince: kept.submittedAt ?? (yield* Clock.currentTimeMillis) } : {}),
