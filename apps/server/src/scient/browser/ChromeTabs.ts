@@ -160,7 +160,13 @@ function writeGuard(loan: Loan, request: Request, stop: AbortSignal) {
   };
 }
 
-async function act(loan: Loan, request: Request, deadline: number, check?: () => void) {
+async function act(
+  loan: Loan,
+  request: Request,
+  deadline: number,
+  check?: () => void,
+  caller?: AbortSignal,
+) {
   const { page, cdp } = loan;
   const input = request.input;
   check?.();
@@ -240,6 +246,7 @@ async function act(loan: Loan, request: Request, deadline: number, check?: () =>
         },
         undefined,
         check,
+        caller,
       );
       if (pending) return { observationWarning: Page.CLICK_PENDING };
       break;
@@ -317,10 +324,14 @@ async function act(loan: Loan, request: Request, deadline: number, check?: () =>
     case "cut":
       return PageClipboard.copy(page, request.operation, timeout, check);
     case "waitFor":
-      await Page.waitFor(page, {
-        ...(input as Preview.PreviewAutomationWaitForInput),
-        timeoutMs: timeout,
-      });
+      await Page.waitFor(
+        page,
+        {
+          ...(input as Preview.PreviewAutomationWaitForInput),
+          timeoutMs: timeout,
+        },
+        caller,
+      );
       break;
     case "upload": {
       const upload = input as Preview.PreviewAutomationUploadInput;
@@ -353,9 +364,15 @@ async function act(loan: Loan, request: Request, deadline: number, check?: () =>
   return {};
 }
 
-async function runWithPicker(loan: Loan, request: Request, deadline: number, check?: () => void) {
+async function runWithPicker(
+  loan: Loan,
+  request: Request,
+  deadline: number,
+  check?: () => void,
+  caller?: AbortSignal,
+) {
   if (!["click", "press", "type"].includes(request.operation))
-    return act(loan, request, deadline, check);
+    return act(loan, request, deadline, check, caller);
   // Chrome announces the picker before Playwright has resolved its file input.
   // Wait for that lookup only when a picker actually opened.
   let opening = false;
@@ -371,7 +388,7 @@ async function runWithPicker(loan: Loan, request: Request, deadline: number, che
   loan.page.on("filechooser", capture);
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    const result = await act(loan, request, deadline, check);
+    const result = await act(loan, request, deadline, check, caller);
     if (opening) {
       timer = setTimeout(ready.resolve, Math.max(0, deadline - performance.now()));
       await ready.promise;
@@ -798,7 +815,7 @@ export class ChromeTabs {
         try {
           const input = check && keepInterruption(check);
           if (input) loan.input.check = input.check;
-          const act = () => runWithPicker(loan, request, deadline, check);
+          const act = () => runWithPicker(loan, request, deadline, check, signal);
           const run = () => (input ? input.run(act) : act());
           if (operation === "snapshot")
             return await ((request.input as { resumeAfterGesture?: boolean })?.resumeAfterGesture

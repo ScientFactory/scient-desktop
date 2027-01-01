@@ -895,6 +895,7 @@ const make = Effect.gen(function* () {
       promise?: Promise<ServerTab>;
       // SCIENT-FORK:START — Scient Browser: the server loads an agent's first page itself.
       readonly firstUrl?: string;
+      readonly checkOpen?: () => void;
       // SCIENT-FORK:END
       /** Rejects once a desktop page has kept the setup waiting too long. */
       stalled?: Promise<never>;
@@ -2347,6 +2348,8 @@ const make = Effect.gen(function* () {
     // meanwhile is never published there (rounds 6n, 6o).
     try {
       refuseHeldContext(page.context());
+      // Stop during setup leaves no tab and sends no initial navigation.
+      pendingTabs.get(key)?.checkOpen?.();
     } catch (cause) {
       await control.close().catch(Function.constVoid);
       throw cause;
@@ -2904,6 +2907,8 @@ const make = Effect.gen(function* () {
       promise: opening,
       // SCIENT-FORK: The server loads an agent's first page itself.
       ...(pending?.firstUrl === undefined ? {} : { firstUrl: pending.firstUrl }),
+      // SCIENT-FORK
+      ...(pending?.checkOpen ? { checkOpen: pending.checkOpen } : {}),
       stalled: stalled.promise,
     });
     return opening;
@@ -3007,13 +3012,15 @@ const make = Effect.gen(function* () {
       readonly firstUrl?: string;
     },
     // SCIENT-FORK:END
-    options: { readonly reclaimIdleSlot?: boolean } = {},
+    options: { readonly reclaimIdleSlot?: boolean; readonly checkOpen?: () => void } = {},
   ) {
     let key: string = NodeCrypto.randomUUID();
     // SCIENT-FORK
     const reservation = {
       agentId: input.automationOwner ?? null,
       ...(firstUrl === undefined ? {} : { firstUrl }),
+      // SCIENT-FORK
+      ...(options.checkOpen ? { checkOpen: options.checkOpen } : {}),
     };
     return yield* Effect.acquireUseRelease(
       Effect.tryPromise({
@@ -3575,8 +3582,16 @@ const make = Effect.gen(function* () {
   };
 
   /** A pending dialog also leaves the probe unanswered, but its script is waiting, not stuck. */
-  const leaveBusyPage = (tab: ServerTab, cdp: CDPSession, budgetMs?: number) =>
-    tab.dialog ? Promise.resolve() : ServerBrowserPage.stopUnresponsiveScript(cdp, budgetMs);
+  // SCIENT-FORK: Recheck the caller before terminating a busy page.
+  const leaveBusyPage = (
+    tab: ServerTab,
+    cdp: CDPSession,
+    budgetMs?: number,
+    assertCurrent?: () => void,
+  ) =>
+    tab.dialog
+      ? Promise.resolve()
+      : ServerBrowserPage.stopUnresponsiveScript(cdp, budgetMs, assertCurrent);
 
   const navigate = async (
     tab: ServerTab,
@@ -3592,7 +3607,9 @@ const make = Effect.gen(function* () {
     // SCIENT-FORK: A download is this navigation's only if it ended one begun from here.
     const startGeneration = tab.navigationGeneration;
     const remaining = () => Math.max(1, timeout - (performance.now() - startedAt));
-    await leaveBusyPage(tab, tab.cdp, remaining() / 2);
+    // SCIENT-FORK
+    assertCurrent();
+    await leaveBusyPage(tab, tab.cdp, remaining() / 2, assertCurrent);
     // SCIENT-FORK: The busy-page check can outlive an ownership change.
     assertCurrent();
     // Chromium would still open the page, although the agent hears that it did not.
@@ -4503,6 +4520,8 @@ const make = Effect.gen(function* () {
           ? undefined
           : (binding?.binding.profileId ?? resolveOpenProfile(open.profileId));
         // SCIENT-FORK:END
+        // SCIENT-FORK
+        refuseAfterStop(request);
         if (!existing) closeIdleAgentTabs();
         const tab =
           existing ??
@@ -4527,7 +4546,8 @@ const make = Effect.gen(function* () {
                 ...(binding === undefined ? {} : { binding }),
                 // SCIENT-FORK:END
               },
-              { reclaimIdleSlot: true },
+              // SCIENT-FORK
+              { reclaimIdleSlot: true, checkOpen: () => refuseAfterStop(request) },
             ),
           ));
         if (existing?.dialog)
@@ -4635,7 +4655,12 @@ const make = Effect.gen(function* () {
                     // SCIENT-FORK:END
                     throw cause;
                   }
-                  // SCIENT-FORK: A person may have started using the tab during its first load.
+                  // SCIENT-FORK: Even a short gesture makes this the person's tab to keep.
+                  if (tab.human.usedByPerson)
+                    throw new BrowserControlInterrupted({
+                      reason: "humanControl",
+                      message: tab.human.guidance,
+                    });
                   assertCurrent();
                   await runPromise(manager.close({ threadId: tab.threadId, tabId: tab.tabId }));
                   dropTab(tab, false);
@@ -4644,6 +4669,7 @@ const make = Effect.gen(function* () {
             }
             const reveal = open.open ?? open.show;
             // SCIENT-FORK:START — explicit hidden opens also publish a fresh presentation intent.
+            refuseAfterStop(request);
             assertCurrent();
             const { offscreen } = await runPromise(
               manager.requestReveal({
@@ -5167,7 +5193,13 @@ const make = Effect.gen(function* () {
         // SCIENT-FORK
         const { downloadLink, pending } = await recordAction(tab, "click", () =>
           // SCIENT-FORK
-          ServerBrowserPage.click(tab.page, clickInput, pointerFor(tab), assertCurrent),
+          ServerBrowserPage.click(
+            tab.page,
+            clickInput,
+            pointerFor(tab),
+            assertCurrent,
+            request[PreviewAutomationBroker.callerSignal],
+          ),
         );
         // SCIENT-FORK:START — Scient Browser: a click that downloads returns the file.
         // A dialog the click opened stops the page until it is answered.

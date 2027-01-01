@@ -103,6 +103,27 @@ describe("a snapshot keeps the page's text whatever happens to its picture", () 
     }
   });
 
+  it("a navigation stopped during a busy-page probe leaves the script running", async () => {
+    vi.useFakeTimers();
+    try {
+      const send = vi.fn(never);
+      const stopped = new AbortController();
+      const probe = ServerBrowserPage.stopUnresponsiveScript(
+        { send } as unknown as CDPSession,
+        100,
+        () => stopped.signal.throwIfAborted(),
+      );
+      const refused = expect(probe).rejects.toMatchObject({ name: "AbortError" });
+      stopped.abort();
+      await vi.advanceTimersByTimeAsync(101);
+      await refused;
+      expect(send).toHaveBeenCalledOnce();
+      expect(send).toHaveBeenCalledWith("Runtime.evaluate", { expression: "0" });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("answers with text, tree and the reason when the browser draws no frame", async () => {
     vi.useFakeTimers();
     try {
@@ -208,6 +229,103 @@ describe("server browser pages in Chromium", () => {
   });
   afterEach(async () => {
     await context.close();
+  });
+
+  it.each(["stop", "record", "same address"] as const)(
+    "does not click after a change during Playwright's actionability wait (%s)",
+    async (change) => {
+      await page.route("https://records.example/**", (route) =>
+        route.fulfill({
+          contentType: "text/html",
+          body: `<button onclick="document.title='sent'">Save</button>
+          <div style="position:fixed;inset:0"></div>`,
+        }),
+      );
+      await page.goto("https://records.example/item?id=1");
+      await cdp.send("Page.enable");
+      ServerBrowserPage.watchPage(page, cdp);
+      const { accessibilityTree } = await ServerBrowserPage.snapshotMetadata({
+        page,
+        cdp,
+        renderScale: 2,
+        ...timeline,
+      });
+      const locator = "aria-ref=" + /"Save".*?\[ref=(\S+?)\]/.exec(String(accessibilityTree))![1];
+      const controller = new AbortController();
+      const pointed = Promise.withResolvers<void>();
+      const click = ServerBrowserPage.click(
+        page,
+        { locator, timeoutMs: 3000 },
+        async () => pointed.resolve(),
+        undefined,
+        controller.signal,
+      ).then(
+        () => "sent",
+        () => "refused",
+      );
+      await pointed.promise;
+      // Hold the overlay beyond the enabled-state check.
+      await page.evaluate("new Promise(resolve => setTimeout(resolve, 200))");
+      if (change === "stop") controller.abort();
+      else
+        await page.evaluate(
+          change === "record"
+            ? "history.pushState({}, '', '?id=2')"
+            : "history.pushState({ record: 2 }, '')",
+        );
+      await page.evaluate("document.querySelector('div').remove()");
+      expect(await click).toBe("refused");
+      expect(await page.title()).toBe("");
+      await ServerBrowserPage.click(page, { selector: "button" });
+      expect(await page.title()).toBe("sent");
+    },
+  );
+
+  it("a ref click may itself navigate once", async () => {
+    await page.route("https://records.example/**", (route) =>
+      route.fulfill({
+        contentType: "text/html",
+        body: '<a href="/next">Next</a>',
+      }),
+    );
+    await page.goto("https://records.example/start");
+    const { accessibilityTree } = await ServerBrowserPage.snapshotMetadata({
+      page,
+      cdp,
+      renderScale: 2,
+      ...timeline,
+    });
+    const locator = "aria-ref=" + /"Next".*?\[ref=(\S+?)\]/.exec(String(accessibilityTree))![1];
+    expect(await ServerBrowserPage.click(page, { locator })).toMatchObject({ pending: false });
+    await page.waitForURL("https://records.example/next");
+    await expect(ServerBrowserPage.click(page, { locator })).rejects.toMatchObject({
+      detail: { staleRef: true },
+    });
+  });
+
+  it("stops a missing-ref probe at cancellation or the wait's own deadline", async () => {
+    await page.setContent("<button>Save</button>");
+    const { accessibilityTree } = await ServerBrowserPage.snapshotMetadata({
+      page,
+      cdp,
+      renderScale: 2,
+      ...timeline,
+    });
+    const locator = "aria-ref=" + /"Save".*?\[ref=(\S+?)\]/.exec(String(accessibilityTree))![1];
+    await page.evaluate("document.querySelector('button').remove()");
+    const controller = new AbortController();
+    const waiting = ServerBrowserPage.waitFor(
+      page,
+      { locator, timeoutMs: 1000 },
+      controller.signal,
+    );
+    controller.abort();
+    await expect(waiting).rejects.toMatchObject({ name: "AbortError" });
+    await expect(ServerBrowserPage.waitFor(page, { locator, timeoutMs: 20 })).rejects.toMatchObject(
+      {
+        tag: "PreviewAutomationTimeoutError",
+      },
+    );
   });
 
   it("clicks where the agent looked in the picture", async () => {
@@ -641,8 +759,8 @@ describe("server browser pages in Chromium", () => {
     const save = await refOf("Save");
     await addFrame();
     expect(await click(save)).toBe("sent");
-    await page.evaluate("history.replaceState({ scroll: 1 }, '')");
-    expect(await click(save)).toBe("sent");
+    await page.evaluate("history.pushState({ item: 2 }, '')");
+    expect(await click(save)).toEqual(stale);
 
     // A frame's own refs still end with any frame change, and the page's do not.
     const [pay, saveAgain] = (await refsOf("Pay", "Save")) as [string, string];
@@ -651,7 +769,7 @@ describe("server browser pages in Chromium", () => {
     expect(await click(pay)).toEqual(stale);
     await page.evaluate("document.querySelector('iframe').remove()");
     expect(await click(saveAgain)).toBe("sent");
-    expect(await page.title()).toBe("xxx");
+    expect(await page.title()).toBe("xx");
 
     // The same controls at another address can stand for another record.
     await page.evaluate("history.pushState({}, '', '/board?item=2')");

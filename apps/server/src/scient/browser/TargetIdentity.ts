@@ -30,7 +30,7 @@ export interface TargetIdentity {
 }
 
 const TargetChange = Schema.Struct({
-  what: Schema.Literals(["label", "item", "within", "selected", "heading"]),
+  what: Schema.Literals(["label", "item", "within", "selected", "heading", "history"]),
   // Not what it was: a value the page hid then may no longer be known as hidden.
   now: Schema.String,
 });
@@ -417,8 +417,23 @@ const pageTargets = (
       (element.isContentEditable === true && path[0]?.contains(element) === true)
     );
   };
-  const changed = (of = control) =>
-    differs(identity, read(of), task.recorded?.ticking.get(control));
+  // Playwright may still wait for an overlay after the last host-side check.
+  // A history entry can switch the record behind the very same control.
+  let moved = false;
+  if (task.byRef) {
+    const view = document.defaultView as (EventTarget & { navigation?: EventTarget }) | null;
+    view?.navigation?.addEventListener(
+      "currententrychange",
+      () => {
+        moved = true;
+      },
+      { signal },
+    );
+  }
+  const changed = (of = control): TargetChange | null =>
+    moved
+      ? { what: "history", now: "" }
+      : differs(identity, read(of), task.recorded?.ticking.get(control));
   /** One refusal shows the agent that a number changes by itself: another would never end. */
   const refuse = () => {
     const now = read();

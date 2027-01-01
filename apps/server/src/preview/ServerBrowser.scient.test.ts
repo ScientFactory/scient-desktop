@@ -4458,6 +4458,58 @@ it.live("preview_open never leaves a page the person is still typing in", () =>
   ).pipe(Effect.provide(layer)),
 );
 
+it.live("Stop during setup prevents a new tab's first navigation", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker } = yield* ready;
+      contextGate = Promise.withResolvers<void>();
+      contextEntered = Promise.withResolvers<void>();
+      const opening = yield* broker
+        .invoke({
+          scope,
+          operation: "open",
+          input: { url: "https://example.test/stopped", reuseExistingTab: false },
+        })
+        .pipe(Effect.forkChild);
+      yield* Effect.promise(() => contextEntered!.promise);
+      yield* Fiber.interrupt(opening);
+      contextGate.resolve();
+      yield* Effect.promise(() =>
+        vi.waitFor(() => {
+          expect(contexts[1]).toBeDefined();
+          expect(
+            contexts[1]!.page.goto.mock.calls.length || contexts[1]!.page.close.mock.calls.length,
+          ).toBeGreaterThan(0);
+        }),
+      );
+      expect(contexts[1]!.page.goto).not.toHaveBeenCalled();
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.live("a failed first load keeps a tab a person just touched", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker } = yield* ready;
+      desktopRendersNext = true;
+      initialNavigation = async () => {
+        desktopConnections[0]!.context.sessions[0]!.emit("Runtime.bindingCalled", {
+          name: "__scientBrowserActivity",
+          payload: JSON.stringify(["keydown", 1, true, false]),
+        });
+        throw new Error("net::ERR_NAME_NOT_RESOLVED");
+      };
+      const opened = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        operation: "open",
+        input: { url: "https://example.test/unavailable", reuseExistingTab: false },
+      });
+      expect(opened.tabId).toBeTruthy();
+      expect(desktopConnections[0]!.context.page.close).not.toHaveBeenCalled();
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
 it.live("a tab the person starts using as it first loads is still returned, not lost", () =>
   Effect.scoped(
     Effect.gen(function* () {

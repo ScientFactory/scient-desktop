@@ -1399,6 +1399,7 @@ it.effect("an action without a target refuses one before anything reaches the pa
       { action: "press", key: "Enter", locator: "#search" },
       { action: "paste", selector: "#note" },
       { action: "cut", x: 10, y: 10 },
+      { action: "scroll", x: 10, y: 10, coordinateSpace: "screenshot", deltaY: 20 },
       { action: "type", text: "Ada", x: 10, y: 10 },
       { action: "click", locator: "#save", target: "#bin" },
     ])

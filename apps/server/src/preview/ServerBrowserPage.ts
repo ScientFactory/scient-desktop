@@ -236,8 +236,6 @@ const revokeRefs = (state: PageRefs) => {
   // SCIENT-FORK:END
 };
 
-// SCIENT-FORK: Page.frameNavigated distinguishes reloads from same-address history updates.
-const shownUrls = new WeakMap<Page, string>();
 const refsFor = (page: Page) => {
   let state = pageRefs.get(page);
   if (!state) {
@@ -253,7 +251,6 @@ const refsFor = (page: Page) => {
     };
     state = created;
     pageRefs.set(page, created);
-    if (shownUrls.has(page)) shownUrls.set(page, page.url());
     const frameChanged = (frame: Frame) => {
       created.changedFrames.set(frame, ++created.frameChanges);
       created.generation = nextRefGeneration();
@@ -263,12 +260,8 @@ const refsFor = (page: Page) => {
     };
     page.on("framenavigated", (frame) => {
       if (frame !== page.mainFrame()) return frameChanged(frame);
-      const shown = shownUrls.get(page);
-      const url = page.url();
-      if (shown !== undefined) shownUrls.set(page, url);
-      // A new address can select another record even when its controls look identical.
-      if (shown === url) created.revision += 1;
-      else invalidateRefs(page);
+      // Even a same-address history entry can select another record.
+      invalidateRefs(page);
     });
     page.on("framedetached", frameChanged);
     page.on("dialog", () => {
@@ -288,7 +281,6 @@ export const watchPage = (page: Page, cdp: CDPSession) => {
   page.on("request", (request) => requests.add(request));
   page.on("requestfinished", (request) => requests.delete(request));
   page.on("requestfailed", (request) => requests.delete(request));
-  shownUrls.set(page, page.url());
   cdp.on("Page.frameNavigated", ({ frame }) => {
     if (frame.parentId) return;
     // A new document abandons what the last one awaited, and nothing reports those requests.
@@ -1748,6 +1740,7 @@ const CHANGES = {
   within: (now: string) => `The target now belongs to ${now}`,
   selected: (now: string) => `${now} is now selected`,
   heading: (now: string) => `The page now shows ${now}`,
+  history: () => "The page changed while the action was waiting",
 };
 const CHANGED_INPUT = {
   none: (action: string) =>
@@ -1841,6 +1834,8 @@ export const click = async (
   pointer?: PointerReporter,
   // SCIENT-FORK: Check ownership after locating the target and drawing the pointer.
   assertCurrent: () => void = Function.constVoid,
+  // SCIENT-FORK: A click may still be waiting for an overlay to move when the caller stops.
+  caller?: AbortSignal,
   // SCIENT-FORK: Whether the click was on a link that saves a file, and whether the page it leads to
   // had yet to answer when the time ran out.
 ): Promise<{ readonly downloadLink: boolean; readonly pending: boolean }> => {
@@ -1852,7 +1847,7 @@ export const click = async (
   try {
     // SCIENT-FORK: Pass through the action's original generation.
     return await refusingChanges(page, "click", () =>
-      clickTarget(page, locator, input, remaining, pointer, assertCurrent),
+      clickTarget(page, locator, input, remaining, pointer, assertCurrent, caller),
     );
   } catch (cause) {
     throw locator === null ? cause : await namedTargetTimeout("click", locator, cause);
@@ -1919,6 +1914,7 @@ const clickTarget = async (
   pointer: PointerReporter | undefined,
   // SCIENT-FORK:START
   assertCurrent: () => void,
+  caller?: AbortSignal,
   // SCIENT-FORK:END
 ) => {
   // SCIENT-FORK:START
@@ -1948,10 +1944,15 @@ const clickTarget = async (
             });
           await guard.check();
           assertCurrent();
-          return element.click({ ...options, timeout: timeout() }).catch((cause: unknown) => {
-            pending = isTimeout(cause) && logLines(cause as Error).includes("click action done");
-            if (!pending) throw cause;
-          });
+          // Revalidate after the enabled-state wait. The page guard checks again at input.
+          if (isRef(input.locator ?? input.selector)) targetLocator(page, input);
+          caller?.throwIfAborted();
+          return element
+            .click({ ...options, timeout: timeout(), ...(caller ? { signal: caller } : {}) })
+            .catch((cause: unknown) => {
+              pending = isTimeout(cause) && logLines(cause as Error).includes("click action done");
+              if (!pending) throw cause;
+            });
         });
   // SCIENT-FORK:END
   await orDialog(page, clicked, Function.constVoid);
@@ -2755,7 +2756,12 @@ const UNRESPONSIVE_SCRIPT_PROBE_MS = 1_000;
  * A same-site navigation reuses the renderer, so it never commits while a page script holds it.
  * Call before starting the navigation: Chrome does not deliver a terminate once one is pending.
  */
-export const stopUnresponsiveScript = async (cdp: CDPSession, budgetMs = Infinity) => {
+export const stopUnresponsiveScript = async (
+  cdp: CDPSession,
+  budgetMs = Infinity,
+  // SCIENT-FORK
+  assertCurrent: () => void = Function.constVoid,
+) => {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const answered = cdp.send("Runtime.evaluate", { expression: "0" }).then(
     () => true,
@@ -2766,7 +2772,11 @@ export const stopUnresponsiveScript = async (cdp: CDPSession, budgetMs = Infinit
   });
   const responsive = await Promise.race([answered, expired]).finally(() => clearTimeout(timer));
   // Not awaited: a renderer blocked on something other than script may never acknowledge it.
-  if (!responsive) void cdp.send("Runtime.terminateExecution").catch(Function.constVoid);
+  // SCIENT-FORK: Stop or a takeover may have arrived while the probe waited.
+  if (!responsive) {
+    assertCurrent();
+    void cdp.send("Runtime.terminateExecution").catch(Function.constVoid);
+  }
 };
 
 // SCIENT-FORK:START — A script still running at the limit keeps running, and its result is kept.
@@ -2996,8 +3006,6 @@ export const waitFor = async (
   caller?.throwIfAborted();
   const timeoutMs = input.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const locator = targetLocator(page, input);
-  // SCIENT-FORK
-  if (locator !== null && isRef(input.locator ?? input.selector)) await requireRefShown(locator);
   const { text, urlIncludes } = input;
   const checks: Array<() => Promise<boolean>> = [];
   if (locator !== null) checks.push(async () => (await locator.count()) > 0);
@@ -3026,6 +3034,10 @@ export const waitFor = async (
     // SCIENT-FORK:END
   });
   try {
+    // SCIENT-FORK: A short wait can use its ordinary condition checks. A longer
+    // wait can diagnose a missing ref early, within the same cancellation and time limit.
+    if (locator && isRef(input.locator ?? input.selector) && timeoutMs > REF_RETURN_MS)
+      await Promise.race([requireRefShown(locator), expired]);
     for (;;) {
       const results = await Promise.race([Promise.all(checks.map((check) => check())), expired]);
       if (results.every(Boolean)) return;

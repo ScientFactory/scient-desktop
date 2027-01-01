@@ -443,7 +443,15 @@ const decodeActInput = Record.map(PreviewAutomationActInputs, (schema) =>
 
 // SCIENT-FORK:START — The flat schema offers every field to every action, and decoding silently
 // drops those the action lacks. Dropping one of these would act somewhere else, or with another key.
-const ACT_TARGETS = ["locator", "selector", "x", "y", "source", "target"] as const;
+const ACT_TARGETS = [
+  "locator",
+  "selector",
+  "x",
+  "y",
+  "coordinateSpace",
+  "source",
+  "target",
+] as const;
 const unusedActInput = (
   action: PreviewAutomationAction,
   input: Omit<PreviewAutomationActInput, "action" | "observe">,
