@@ -1259,6 +1259,49 @@ describe("the LaTeX surface on a document session", () => {
     },
   );
 
+  // regression: in Split a press redrew the rows under it, and the next keys were lost
+  it.each(["remount", "chapter"] as const)(
+    "keeps a key typed before the editable Source draws its next frame in %s",
+    async (mode) => {
+      sourcePane.real = true;
+      await using stack = new AsyncDisposableStack();
+      stack.defer(() => {
+        sourcePane.real = false;
+      });
+      const screen = stack.use(await setup(undefined, mode));
+      vi.useRealTimers();
+      await mount(screen, "visual");
+      // A slow page: no frame runs once the text is editable, so the editor is not attached either.
+      const held: FrameRequestCallback[] = [];
+      let holding = true;
+      const editable = () =>
+        [...screen.container.querySelectorAll("diffs-container")].some((pane) =>
+          pane.shadowRoot?.querySelector('[role="textbox"][contenteditable="true"]'),
+        );
+      const frame = window.requestAnimationFrame.bind(window);
+      const frames = vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) =>
+        frame((time) => {
+          if (holding && editable()) held.push(callback);
+          else callback(time);
+        }),
+      );
+      stack.defer(() => frames.mockRestore());
+      await mount(screen, mode === "chapter" ? "split" : "source");
+      const textbox = page.getByRole("textbox").last();
+      await expect.element(textbox).toHaveAttribute("contenteditable", "true");
+      await userEvent.click(textbox, { position: { x: 72, y: 5 } });
+      await userEvent.keyboard("{End}");
+      await userEvent.keyboard("q");
+      expect(sourcePane.editor).toBeNull();
+      holding = false;
+      for (const callback of held) frame(callback);
+      const typed = BASE.replace("{article}", "{article}q");
+      await expect.poll(() => sourcePane.editor?.getFile()?.contents).toBe(typed);
+      expect(lease.getSnapshot().draftSource).toBe(typed);
+      await save();
+    },
+  );
+
   it.each(["remount", "chapter"] as const)(
     "keeps native Undo for Source input before Visual takes over in %s",
     async (mode) => {

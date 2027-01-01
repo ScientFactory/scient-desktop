@@ -180,12 +180,14 @@ export function LatexVisualSourcePane(
   return (
     <div
       className="relative flex min-h-0 flex-1 flex-col"
-      onPointerDownCapture={(event) => {
-        dismissNavigation();
-        sourceCitation.onPointerDown(event);
-      }}
+      onPointerDownCapture={sourceCitation.onPointerDown}
       onMouseDownCapture={sourceCitation.onMouseDown}
-      onClickCapture={sourceCitation.onClick}
+      onClickCapture={(event) => {
+        sourceCitation.onClick(event);
+        // After the press: redrawn during it, the rows lose the text the browser puts its caret
+        // in, and keys typed before the next frame go nowhere.
+        dismissNavigation();
+      }}
       onKeyDownCapture={dismissNavigation}
       onDoubleClickCapture={(event) => {
         const position = sourcePositionFromPointerEvent(event);
