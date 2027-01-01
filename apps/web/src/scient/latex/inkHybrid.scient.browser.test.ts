@@ -561,3 +561,23 @@ it("splits literal prose next to an opaque command and reopens at the same text"
   expect(f.view.history(false)).toBe(true);
   expect(f.doc.source()).toBe(before);
 });
+
+it("preserves journal affiliations, title math and unknown commands without guessing their meaning", () => {
+  const source = [
+    "\\documentclass{revtex4-2}",
+    "\\begin{document}",
+    "\\title{Energy $x^2$ and \\unknown{wave}}",
+    "\\author{Ada}",
+    "\\affiliation{Lab}",
+    "\\author{Bob}",
+    "\\maketitle",
+    "Text.",
+    "\\end{document}",
+  ].join("\n");
+  using f = mounted("", createScientexSession(source));
+  const lines = Array.from(f.host.querySelectorAll("[data-ink-title-line]"));
+  expect(lines[0]?.querySelector("math")).toBeTruthy();
+  expect(lines[0]?.textContent).toContain("\\unknown");
+  expect(lines.slice(1).map((line) => line.textContent)).toEqual(["Ada", "Lab", "Bob"]);
+  expect(f.doc.source()).toBe(source);
+});

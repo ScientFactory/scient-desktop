@@ -43,6 +43,8 @@ function renderTitle(
   noteCount = 0,
   band?: InkBlock["titleBand"],
   artwork?: InkBlock["titleArtworks"],
+  parts?: InkBlock["titleParts"],
+  renderMath?: MathRenderer,
 ) {
   el.style.textAlign = "center";
   if (root) {
@@ -144,6 +146,27 @@ function renderTitle(
       part.style.paddingBlock = ".75em";
       part.style.fontVariantCaps = "small-caps";
       part.style.marginBottom = ".55em";
+    }
+    const pieces = parts?.[i];
+    if (pieces) {
+      part.replaceChildren();
+      part.dir = "auto";
+      part.style.whiteSpace = "pre-line";
+      part.style.overflowWrap = "anywhere";
+      for (const piece of pieces) {
+        if (!piece.source) {
+          part.append(piece.text);
+          continue;
+        }
+        // Only self-contained math can be interpreted without a macro scope.
+        const expression = /^\$([0-9A-Za-z +*=^_{}.,()-]+)\$$/u.exec(piece.text)?.[1];
+        const preview = expression && renderMath?.(expression);
+        const token = preview ? formulaElement(false) : document.createElement("code");
+        token.dir = "ltr";
+        if (preview) token.append(preview);
+        else token.textContent = piece.text;
+        part.append(token);
+      }
     }
     el.append(part);
     if (i === 0 && band?.label) {
@@ -416,7 +439,16 @@ export function semanticRow(
 
   decorateBlock(el, b, size);
   if (b.title) {
-    renderTitle(el, b.title, true, b.titleNoteCount, b.titleBand, b.titleArtworks);
+    renderTitle(
+      el,
+      b.title,
+      true,
+      b.titleNoteCount,
+      b.titleBand,
+      b.titleArtworks,
+      b.titleParts,
+      renderMath,
+    );
     if (b.titleNoteCount) {
       const aside = noteArea(el);
       for (const line of b.title.slice(-b.titleNoteCount)) {

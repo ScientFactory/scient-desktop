@@ -1066,7 +1066,10 @@ function read(state: BlockState): InkNode | null {
     state.spacing = 0.05;
     return { kind: "row", items: [] };
   }
-  if (state.context.title?.printId === state.block.id) return { kind: "row", items: [] };
+  if (state.context.title?.printId === state.block.id) {
+    if (state.context.title.parts) state.hasProtectedChip = true;
+    return { kind: "row", items: [] };
+  }
   const raw = readRaw(state);
   if (raw !== undefined) return raw;
   const display = readDisplay(state);
@@ -1166,6 +1169,7 @@ export function describe(
           ...(state.context.title?.printId === state.block.id
             ? {
                 title: state.context.title.lines,
+                ...(state.context.title.parts ? { titleParts: state.context.title.parts } : {}),
                 ...(titleImages?.length
                   ? {
                       titleArtworks: titleImages.map(({ id, line, offset, gapInches }) => ({

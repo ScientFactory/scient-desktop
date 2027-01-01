@@ -388,6 +388,8 @@ export interface InkBlock {
   readonly slideTitleRoles?: readonly ("title" | "subtitle" | "author" | "institute" | "date")[];
   readonly slideTitleArtwork?: string;
   readonly slideScale?: number;
+  /** Unresolved title tokens remain visible as literal source, never inferred text. */
+  readonly titleParts?: readonly (readonly { text: string; source: boolean }[])[];
   readonly titleNoteCount?: number;
   readonly titleArtworks?: readonly {
     readonly id: string;

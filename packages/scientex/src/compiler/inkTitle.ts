@@ -1,4 +1,9 @@
-import { latexDocumentCommand, latexTitleDeclarationList } from "../latexDocumentStructure";
+import type { LatexFrontMatterEntry } from "./frontMatter";
+import {
+  isLatexTitleBlockCommand,
+  latexDocumentCommand,
+  latexTitleDeclarationList,
+} from "../latexDocumentStructure";
 import { latexDisplayWithoutComments, latexFrontMatterText } from "../latexFrontMatter";
 import { latexGraphicsOptions } from "../latexGraphics";
 import { latexLengthInches } from "../latexVisualLayout";
@@ -106,11 +111,7 @@ function titleText(source: string, notes: string[], images: TitleImage[]) {
 
 // Generated lines belong to the title declarations. They never point into
 // the body command that prints them.
-export function plainTitle(
-  preamble: string,
-  blocks: readonly LatexVisualSourceBlock[],
-  ruled: boolean,
-) {
+function simpleTitle(preamble: string, blocks: readonly LatexVisualSourceBlock[], ruled: boolean) {
   const print = blocks.findIndex(
     (b) =>
       (b.node.attrs?.kind === "title" || b.node.attrs?.kind === "documentCommand") &&
@@ -186,10 +187,70 @@ export function plainTitle(
     : undefined;
   return {
     lines: lines.length ? lines : ["Untitled"],
+    parts: undefined,
     noteCount: notes.length,
     artwork,
     declarations,
     printId: blocks[print]!.id,
     band,
+  };
+}
+
+// A journal can have many authors, affiliations and class-specific marks.
+// Reuse the compiler's declaration order and locked pieces. Never feed these
+// generated lines back to a field writer or choose between ambiguous titles.
+export function plainTitle(
+  preamble: string,
+  blocks: readonly LatexVisualSourceBlock[],
+  ruled: boolean,
+) {
+  const simple = simpleTitle(preamble, blocks, ruled);
+  if (simple) return simple;
+  const anchors = blocks.filter((b) => b.node.attrs?.kind === "title");
+  const anchor = anchors[0];
+  if (!anchor || anchors.length !== 1) return;
+  const attrs = anchor.node.attrs!;
+  if (
+    !Array.isArray(attrs.frontMatter) ||
+    /\\if[A-Za-z@]*\b/u.test(latexDisplayWithoutComments(preamble))
+  )
+    return;
+  const entries = attrs.frontMatter as readonly LatexFrontMatterEntry[];
+  const titles = entries.filter((e) => e.name === "title");
+  if (titles.length !== 1 || !titles[0]!.pieces.some((p) => p.editable && p.text.trim())) return;
+  const parts = [titles[0]!, ...entries.filter((e) => e.name !== "title")]
+    .map((entry) => {
+      const line = entry.pieces.map((piece) => ({
+        text: piece.text,
+        source: !piece.editable && /[\\${}]/u.test(piece.text),
+      }));
+      if (entry.mark) {
+        const mark = { text: "[" + entry.mark + "]", source: true };
+        if (entry.markAfter) line.push(mark);
+        else line.unshift(mark);
+      }
+      return line;
+    })
+    .filter((line) => line.some((piece) => piece.text.trim()));
+  const declarations: string[] = [];
+  const end = blocks.findIndex((b) => b.source.trim() === "\\maketitle");
+  for (const block of blocks.slice(0, end < 0 ? blocks.indexOf(anchor) : end + 1)) {
+    if (block === anchor || block.node.attrs?.kind !== "documentCommand") continue;
+    const name = String(block.node.attrs.environment);
+    if (
+      name === "maketitle" ||
+      name === "titleBlockEntry" ||
+      (isLatexTitleBlockCommand(name) && entries.some((e) => e.name === name))
+    )
+      declarations.push(block.id);
+  }
+  return {
+    lines: parts.map((line) => line.map((piece) => piece.text).join("")),
+    parts,
+    declarations,
+    printId: anchor.id,
+    artwork: [],
+    noteCount: 0,
+    band: undefined,
   };
 }
