@@ -599,9 +599,11 @@ export function isOwnedWindowsExecutablePath(candidatePath, topLevelExecutable) 
   if (resolvedCandidate === resolvedTop) return true;
   const installDir = NodePath.resolve(NodePath.dirname(topLevelExecutable)).toLowerCase();
   const exeName = NodePath.basename(topLevelExecutable).toLowerCase();
-  const releasesPrefix = `${installDir}${NodePath.sep}releases${NodePath.sep}app-`.toLowerCase();
+  const folder = NodePath.dirname(resolvedCandidate);
+  const parent = NodePath.dirname(folder);
   return (
-    resolvedCandidate.startsWith(releasesPrefix) &&
+    (parent === installDir || parent === NodePath.join(installDir, "releases")) &&
+    NodePath.basename(folder).startsWith("app-") &&
     NodePath.basename(resolvedCandidate).toLowerCase() === exeName
   );
 }
@@ -1249,7 +1251,7 @@ export async function launchInstalled({ executable, env, userData, platform, log
   const activePort = NodePath.join(userData, "DevToolsActivePort");
   NodeFS.rmSync(activePort, { force: true });
   // On Windows versioned layouts, the top-level Scient.exe is a launcher that exits immediately
-  // after spawning releases/app-<ver>/Scient.exe; launch the active release directly with
+  // after spawning app-<ver>/Scient.exe; launch the active release directly with
   // SCIENT_INSTALL_DIR set so DevTools stdout/stderr and exit code belong to the Electron main.
   const winResolved =
     platform === "win32"

@@ -116,7 +116,7 @@ function install(installer, directory) {
 
 // Use the same helper name inside and outside the install. A name-only fallback misses the
 // helper, and a raw prefix match also closes the sibling. Neither may silently pass.
-async function checkUninstall(fresh) {
+async function checkUninstall(fresh, shared = false) {
   const children = [];
   async function helper(folder) {
     const path = NodePath.join(folder, "fixture-helper.exe");
@@ -136,7 +136,8 @@ async function checkUninstall(fresh) {
   NodeFS.mkdirSync(sibling);
   const failures = [];
   try {
-    const inside = await helper(fresh);
+    const pointer = JSON.parse(NodeFS.readFileSync(NodePath.join(fresh, "current.json"), "utf8"));
+    const inside = await helper(NodePath.join(fresh, `app-${pointer.activeVersion}`));
     const outside = await helper(sibling);
     const uninstall = NodeChildProcess.spawnSync(
       NodePath.join(fresh, "Uninstall Scient.exe"),
@@ -148,9 +149,16 @@ async function checkUninstall(fresh) {
     );
     NodeAssert.equal(uninstall.status, 0, `Uninstalling exited ${uninstall.status}`);
     // The uninstaller copies itself out before removing the folder.
-    for (let wait = 0; NodeFS.existsSync(fresh) && wait < 240; wait++)
+    const removed = () =>
+      shared
+        ? NodeFS.existsSync(fresh) && NodeFS.readdirSync(fresh).length === 1
+        : !NodeFS.existsSync(fresh);
+    for (let wait = 0; !removed() && wait < 240; wait++)
       await new Promise((resolve) => setTimeout(resolve, 500));
-    NodeAssert.equal(NodeFS.existsSync(fresh), false, "Uninstall left the protected folder");
+    if (!removed()) {
+      const residue = NodeFS.existsSync(fresh) ? NodeFS.readdirSync(fresh) : "folder deleted";
+      NodeAssert.fail(`Unexpected uninstall result in ${fresh}: ${JSON.stringify(residue)}`);
+    }
     if (inside.exitCode === null && inside.signalCode === null) {
       await NodeEvents.once(inside, "exit", { signal: AbortSignal.timeout(10_000) });
     }
@@ -211,6 +219,9 @@ if (command === "writable") {
     sharedBefore,
     "The installer changed a shared folder's permissions",
   );
+  NodeAssert.equal(NodeFS.readFileSync(NodePath.join(shared, "notes.txt"), "utf8"), "not Scient's");
+  await checkUninstall(shared, true);
+  NodeAssert.equal(sddl(shared), sharedBefore);
   NodeAssert.equal(NodeFS.readFileSync(NodePath.join(shared, "notes.txt"), "utf8"), "not Scient's");
   // A link at the install path is not followed for permissions: its target stays as it was.
   const linkTarget = NodePath.join(root, "link-target");

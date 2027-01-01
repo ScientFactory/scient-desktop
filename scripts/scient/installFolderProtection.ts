@@ -10,7 +10,7 @@ export const installFolderSddl = (userSid: string) =>
 /**
  * NSIS for the installer. `customHeader` defines the function after the template's headers;
  * `customCheckAppRunning` runs the template's own running-app check, then the function, before
- * the old version is uninstalled or files are copied; `customInstall` releases the handle.
+ * the release is staged. `customInstall` releases the handle.
  */
 export function renderWindowsInstallFolderMacros() {
   // CreateFileW: READ_CONTROL | WRITE_DAC | DELETE | FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES,
@@ -144,8 +144,7 @@ export function renderWindowsInstallFolderMacros() {
     "      Goto scientInstallFolderDone",
     "    ${EndIf}",
     "  ${Loop}",
-    // This app's previous install: registered here, with its uninstaller, which moves the old
-    // files out. $4 = 1 when the folder is instead to be created already protected.
+    // This app's previous install: registered here, with its uninstaller. $4 = 1 when the folder is instead to be created already protected.
     "  StrCpy $R0 0",
     '  ReadRegStr $3 SHELL_CONTEXT "${INSTALL_REGISTRY_KEY}" InstallLocation',
     "  ${If} $3 == $INSTDIR",
@@ -239,7 +238,7 @@ export function renderWindowsInstallFolderMacros() {
     "    ${EndIf}",
     "  ${EndIf}",
     // Held without delete sharing until the files are copied: the folder cannot be removed or
-    // renamed meanwhile, so the old uninstaller empties it instead of recreating it.
+    // renamed during installation.
     "  StrCpy $scientInstallFolderHandle $0",
     "  Goto scientInstallFolderDone",
     "  scientInstallFolderRelease:",

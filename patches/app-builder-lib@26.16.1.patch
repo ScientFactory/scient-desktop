@@ -321,7 +321,7 @@ diff --git a/templates/nsis/include/extractAppPackage.nsh b/templates/nsis/inclu
 index f5470bf52e923dc47266cea4684c76ef78ced451..49a678dcac25c16084dc5bba42ec7faefbd9fc91 100644
 --- a/templates/nsis/include/extractAppPackage.nsh
 +++ b/templates/nsis/include/extractAppPackage.nsh
-@@ -6,7 +6,13 @@
+@@ -6,11 +6,21 @@
    Var /GLOBAL packageArch
    
    !insertmacro identify_package
@@ -335,7 +335,15 @@ index f5470bf52e923dc47266cea4684c76ef78ced451..49a678dcac25c16084dc5bba42ec7fae
  
    !ifdef COMPRESS
      SetCompress "${COMPRESS}"
-@@ -84,6 +90,9 @@
+   !endif
+ 
++  !ifmacrodef customExtractPackage
++    !insertmacro customExtractPackage "$PLUGINSDIR\app-$packageArch.7z"
++  !else
+   !insertmacro decompress
++  !endif
+   !insertmacro custom_files_post_decompression
+@@ -84,6 +94,9 @@
      StrCmp $R0 "success" +3
        MessageBox MB_OK|MB_ICONEXCLAMATION "$(decompressionFailed)$\n$R0"
        Quit
@@ -345,7 +353,7 @@ index f5470bf52e923dc47266cea4684c76ef78ced451..49a678dcac25c16084dc5bba42ec7fae
    !else
      !insertmacro extractUsing7za "$PLUGINSDIR\app-$packageArch.7z"
    !endif
-@@ -97,6 +106,9 @@
+@@ -97,6 +110,9 @@
    Nsis7z::Extract "${FILE}"
    Pop $R0
    SetOutPath $R0
@@ -355,7 +363,7 @@ index f5470bf52e923dc47266cea4684c76ef78ced451..49a678dcac25c16084dc5bba42ec7fae
  
    # Retry counter
    StrCpy $R1 0
-@@ -135,4 +147,7 @@
+@@ -135,4 +151,7 @@
      Goto LoopExtract7za
  
    DoneExtract7za:
@@ -413,7 +421,7 @@ diff --git a/templates/nsis/installSection.nsh b/templates/nsis/installSection.n
 index 053772f55ca6ece52f0a34c4fa0f05c9a5f07bd2..64e6923b11e48a42a4f11c6e19470cab1d3f3838 100644
 --- a/templates/nsis/installSection.nsh
 +++ b/templates/nsis/installSection.nsh
-@@ -49,6 +49,15 @@ ${if} $isTryToKeepShortcuts == "true"
+@@ -49,6 +49,18 @@ ${if} $isTryToKeepShortcuts == "true"
    ${endIf}
  ${endif}
  
@@ -426,13 +434,19 @@ index 053772f55ca6ece52f0a34c4fa0f05c9a5f07bd2..64e6923b11e48a42a4f11c6e19470cab
 +!ifmacrodef customInstallPhase
 +  !insertmacro customInstallPhase start
 +!endif
++!ifmacrodef customExtractPackage
++  Goto customPackageInstall
++!endif
  !insertmacro uninstallOldVersion SHELL_CONTEXT
  !insertmacro handleUninstallResult SHELL_CONTEXT
  
-@@ -56,5 +65,12 @@ ${if} $installMode == "all"
+@@ -56,5 +68,15 @@ ${if} $installMode == "all"
    !insertmacro uninstallOldVersion HKEY_CURRENT_USER
    !insertmacro handleUninstallResult HKEY_CURRENT_USER
  ${endIf}
++!ifmacrodef customExtractPackage
++  customPackageInstall:
++!endif
 +!ifmacrodef customInstallPhase
 +  !insertmacro customInstallPhase uninstall
 +!endif

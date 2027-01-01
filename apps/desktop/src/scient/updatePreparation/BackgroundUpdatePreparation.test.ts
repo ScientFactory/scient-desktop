@@ -148,11 +148,13 @@ describe("BackgroundUpdatePreparation & fast-activation lifecycle", () => {
   it("confirms Windows release health and prunes obsolete versions while retaining running and previous", async () => {
     const installDir = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "scient-win-prune-"));
     dirs.push(installDir);
-    const releasesDir = NodePath.join(installDir, "releases");
-    await NodeFSP.mkdir(NodePath.join(releasesDir, "app-1.0.0"), { recursive: true });
-    await NodeFSP.mkdir(NodePath.join(releasesDir, "app-1.1.0"), { recursive: true });
-    await NodeFSP.mkdir(NodePath.join(releasesDir, "app-1.2.0"), { recursive: true });
-    await NodeFSP.mkdir(NodePath.join(releasesDir, "staging", "stale-1.1.5"), { recursive: true });
+    await NodeFSP.mkdir(NodePath.join(installDir, "app-1.0.0"), { recursive: true });
+    await NodeFSP.mkdir(NodePath.join(installDir, "app-1.1.0"), { recursive: true });
+    await NodeFSP.mkdir(NodePath.join(installDir, "app-1.2.0"), { recursive: true });
+    await NodeFSP.writeFile(NodePath.join(installDir, "app-1.0.0", "stage-receipt.json"), "{}");
+    await NodeFSP.mkdir(NodePath.join(installDir, "app-notes"));
+    const staging = NodePath.join(installDir, "releases", "staging");
+    await NodeFSP.mkdir(NodePath.join(staging, "stale-1.1.5"), { recursive: true });
 
     await writeWindowsReleasePointerAtomic(installDir, {
       schemaVersion: 1,
@@ -172,7 +174,10 @@ describe("BackgroundUpdatePreparation & fast-activation lifecycle", () => {
     expect(pointer?.pendingHealthVersion).toBeUndefined();
     expect(pointer?.activeVersion).toBe("1.2.0");
 
-    const remaining = (await NodeFSP.readdir(releasesDir)).sort();
-    expect(remaining).toEqual(["app-1.1.0", "app-1.2.0"]);
+    const remaining = (await NodeFSP.readdir(installDir))
+      .filter((name) => name.startsWith("app-"))
+      .sort();
+    expect(remaining).toEqual(["app-1.1.0", "app-1.2.0", "app-notes"]);
+    expect(await NodeFSP.readdir(staging)).toEqual(["stale-1.1.5"]);
   });
 });

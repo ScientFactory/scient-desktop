@@ -50,8 +50,8 @@ function writtenTimes(appVersion, expectedProbe) {
     NodeAssert.match(localMs[name], /^\d+$/u, `Missing or invalid time for ${name}`);
     total += Number(localMs[name]);
   }
-  // Registration can point to a deleted app; an empty uninstall can take less than one tick.
-  NodeAssert.ok(Number(localMs.decompress) > 0 && Number(localMs.payloadCopy) > 0);
+  // Switching a staged payload by rename can take less than one clock tick.
+  NodeAssert.ok(Number(localMs.decompress) > 0);
   NodeAssert.ok(
     total <= Number(times.endedAt) - Number(times.startedAt) + 100,
     "Overlapping phases",

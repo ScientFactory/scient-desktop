@@ -14,9 +14,8 @@ import { textDirection } from "~/textDirection";
 
 // SCIENT-FORK:START
 import { ScientVoiceCommentControl } from "~/scient/voice/ScientVoiceCommentControl";
-import { FieldDictationMeter } from "~/scient/voice/useFieldDictation";
 import { buildVoiceDraftReplacement } from "~/scient/voice/voiceComposerInsert";
-import { useVoiceRecording, isRecordingFor } from "~/scient/voice/voiceRecording";
+import { isRecordingFor } from "~/scient/voice/voiceRecording";
 // SCIENT-FORK:END
 
 import { Button } from "../ui/button";
@@ -59,9 +58,6 @@ export function AssistantCitationCommentEditor({
   // SCIENT-FORK:START
   const [voiceOwnerKey, setVoiceOwnerKey] = useState<string | null>(null);
   const voiceBusy = voiceOwnerKey !== null;
-  const recording = useVoiceRecording();
-  const recordingId =
-    recording?.phase === "recording" && recording.ownerKey === voiceOwnerKey ? recording.id : null;
   const finishDictationRef = useRef<() => void>(null);
   // Save or Send pressed before the words arrived; it goes on once they do.
   const submitDictatedRef = useRef<((comment: string) => void) | null>(null);
@@ -129,8 +125,6 @@ export function AssistantCitationCommentEditor({
   return (
     <div
       data-citation-comment-editor="true"
-      // SCIENT-FORK: the levels take the place of the ghost text.
-      className={recordingId ? "relative [&_textarea]:placeholder:text-transparent" : undefined}
       aria-busy={voiceBusy || undefined}
       onKeyDown={(event) => {
         event.stopPropagation();
@@ -184,8 +178,6 @@ export function AssistantCitationCommentEditor({
           }
         }}
       />
-      {/* SCIENT-FORK: the microphone's levels show in the empty comment. */}
-      {comment === "" ? <FieldDictationMeter recordingId={recordingId} inset="flush" /> : null}
       {commentTooLong ? (
         <p role="status" className="pt-1 text-xs text-destructive">
           <T>
@@ -207,7 +199,6 @@ export function AssistantCitationCommentEditor({
         <ScientVoiceCommentControl
           // While it records, on its own line above Cancel and Save.
           className={voiceBusy ? "min-w-0 basis-full" : ""}
-          levels={comment.length > 0}
           finishRef={finishDictationRef}
           disabled={commentTooLong}
           environmentId={citation.environmentId}
