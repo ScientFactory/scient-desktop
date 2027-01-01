@@ -2367,7 +2367,7 @@ const make = Effect.gen(function* () {
       tab.initialNavigation = settleOnAuth(tab, () =>
         ((desktop || adopted) && page.url() === url
           ? page.reload(options)
-          : page.goto(url, options)
+          : ServerBrowserPage.goTo(page, url, NAVIGATION_TIMEOUT_MS)
         ).catch((cause: unknown) => {
           throw ServerBrowserPage.toOperationError(cause, NAVIGATION_TIMEOUT_MS);
         }),
@@ -3554,7 +3554,8 @@ const make = Effect.gen(function* () {
         reason: "dialogPending",
       });
     const navigation = settleOnAuth(tab, () =>
-      tab.page.goto(url, { timeout: remaining(), waitUntil: "commit" }),
+      // SCIENT-FORK
+      ServerBrowserPage.goTo(tab.page, url, remaining()),
     );
     if (readiness === "none") {
       tab.control.track(navigation);
@@ -4089,8 +4090,15 @@ const make = Effect.gen(function* () {
     const tab =
       request.tabId === undefined
         ? latestThreadTab(request.threadId, request.agentSessionId)
-        : await runPromise(
-            findTab(request.threadId, request.tabId).pipe(Effect.orElseSucceed(Function.constVoid)),
+        : // SCIENT-FORK: A tab whose page can't start is not missing: say why, and keep it.
+          await runPromise(
+            findTab(request.threadId, request.tabId).pipe(
+              Effect.catchTags({
+                ServerBrowserTabNotFoundError: () => Effect.void,
+                ServerBrowserLaunchError: (error) =>
+                  Effect.fail(ServerBrowserPage.toOperationError(error.cause)),
+              }),
+            ),
           );
     if (!tab) {
       throw new ServerBrowserPage.ServerBrowserOperationError({

@@ -588,13 +588,17 @@ interface PageRecords {
 }
 const records = new WeakMap<Page, PageRecords>();
 
-/** Reads what the page's controls stand for, just before the snapshot that shows them. */
-export const recordTargets = async (page: Page) => {
+/**
+ * Reads what the page's controls stand for, just before the snapshot that shows them. Returns the
+ * frames that did not answer.
+ */
+export const recordTargets = async (page: Page): Promise<ReadonlyArray<Frame>> => {
   const taken: PageRecords = { frames: new Map(), acted: false };
   const last = records.get(page)?.frames;
   records.set(page, taken);
+  const frames = page.frames();
   await Promise.all(
-    page.frames().map((frame) =>
+    frames.map((frame) =>
       answered(
         (async () => {
           const previous = last?.get(frame);
@@ -610,6 +614,7 @@ export const recordTargets = async (page: Page) => {
     ),
   );
   for (const handle of last?.values() ?? []) dispose(handle);
+  return frames.filter((frame) => !taken.frames.has(frame));
 };
 
 /** An agent's own action may select another row or open another record. */

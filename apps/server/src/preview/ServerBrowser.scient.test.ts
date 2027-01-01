@@ -4112,3 +4112,169 @@ it.live(
       }),
     ).pipe(Effect.provide(layer)),
 );
+
+it.live.each(["open", "navigate"] as const)(
+  "%s reaches its page when the page it leaves was already moving on",
+  (operation) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const launched = yield* Effect.acquireRelease(
+          Effect.promise(() => chromium.launch({ headless: true })),
+          (browser) => Effect.promise(() => browser.close()),
+        );
+        const context = yield* Effect.promise(() => launched.newContext());
+        const wanted = "https://article.example/wanted";
+        yield* Effect.promise(() =>
+          context.route("https://article.example/**", (route) =>
+            route.fulfill({ contentType: "text/html", body: `<h1>${route.request().url()}</h1>` }),
+          ),
+        );
+        realContextOverride = context;
+        const { broker, tabId } = yield* ready;
+        const page = context.pages()[0]!;
+        yield* Effect.promise(() => page.goto("https://article.example/start"));
+        // What Playwright answers when a redirect of the old page commits first; the navigation
+        // it was asked for goes on.
+        const goto = page.goto.bind(page);
+        page.goto = async (url, options) => {
+          const requested = page.waitForRequest(url);
+          void goto(url, options).catch(() => {});
+          await requested;
+          throw new Error(
+            `page.goto: Navigation to "${url}" is interrupted by another navigation to "https://article.example/start?redirected"`,
+          );
+        };
+        const status = yield* broker.invoke<PreviewAutomationStatus>({
+          scope,
+          tabId,
+          operation,
+          input: operation === "open" ? { url: wanted, show: false } : { url: wanted },
+        });
+        expect(status).toMatchObject({ tabId, url: wanted, loading: false });
+      }),
+    ).pipe(Effect.provide(layer)),
+);
+
+it.live("a navigation the page really replaced, or whose site fails, is still a failure", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const launched = yield* Effect.acquireRelease(
+        Effect.promise(() => chromium.launch({ headless: true })),
+        (browser) => Effect.promise(() => browser.close()),
+      );
+      const context = yield* Effect.promise(() => launched.newContext());
+      yield* Effect.promise(() =>
+        context.route("https://article.example/**", (route) => {
+          const { pathname } = new URL(route.request().url());
+          if (pathname === "/refused") return route.abort("connectionrefused");
+          // Never answered, so the next navigation replaces it.
+          if (pathname === "/replaced") return undefined;
+          return route.fulfill({ contentType: "text/html", body: "<h1>Here</h1>" });
+        }),
+      );
+      realContextOverride = context;
+      const { broker, tabId } = yield* ready;
+      const page = context.pages()[0]!;
+      const goto = page.goto.bind(page);
+      for (const [path, message] of [
+        ["refused", /ERR_CONNECTION_REFUSED/],
+        ["replaced", /interrupted by another navigation/],
+      ] as const) {
+        page.goto = async (url, options) => {
+          const requested = page.waitForRequest(url);
+          void goto(url, options).catch(() => {});
+          await requested;
+          if (path === "replaced") void goto("https://article.example/other").catch(() => {});
+          throw new Error(
+            `page.goto: Navigation to "${url}" is interrupted by another navigation to "https://article.example/start"`,
+          );
+        };
+        const error = yield* broker
+          .invoke<PreviewAutomationStatus>({
+            scope,
+            tabId,
+            operation: "navigate",
+            input: { url: `https://article.example/${path}` },
+          })
+          .pipe(Effect.flip);
+        expect(error._tag).toBe("PreviewAutomationExecutionError");
+        expect(error.message).toMatch(message);
+      }
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.effect("says why a tab could not start, instead of calling it missing, and keeps it", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker } = yield* ready;
+      const manager = yield* Manager.PreviewManager;
+      contextFailure = new Error("Chromium did not start");
+      const { tabId } = yield* manager.open({ threadId: scope.threadId, runtime: "server" });
+      const error = yield* broker
+        .invoke<PreviewAutomationSnapshot>({
+          scope,
+          tabId,
+          operation: "snapshot",
+          input: { pixelsRequired: false },
+        })
+        .pipe(Effect.flip);
+      expect(error._tag).toBe("PreviewAutomationExecutionError");
+      expect(error.message).toContain("Chromium did not start");
+
+      // A tab that is really gone is still called missing.
+      const missing = yield* broker
+        .invoke<PreviewAutomationSnapshot>({
+          scope,
+          tabId: PreviewTabId.make("no-such-tab"),
+          operation: "snapshot",
+          input: { pixelsRequired: false },
+        })
+        .pipe(Effect.flip);
+      expect(missing._tag).toBe("PreviewAutomationTabNotFoundError");
+
+      contextFailure = null;
+      const status = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        tabId,
+        operation: "status",
+        input: {},
+      });
+      expect(status.tabId).toBe(tabId);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.live("opens a signed link longer than a tab's record keeps", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const launched = yield* Effect.acquireRelease(
+        Effect.promise(() => chromium.launch({ headless: true })),
+        (browser) => Effect.promise(() => browser.close()),
+      );
+      const context = yield* Effect.promise(() => launched.newContext());
+      yield* Effect.promise(() =>
+        context.route("https://pdf.publisher.example/**", (route) =>
+          route.fulfill({ contentType: "text/html", body: "<h1>Article</h1>" }),
+        ),
+      );
+      realContextOverride = context;
+      yield* browserHostReady;
+      const broker = yield* Broker.PreviewAutomationBroker;
+      const url = `https://pdf.publisher.example/main?X-Amz-Security-Token=${"a".repeat(3_000)}`;
+      const opened = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        operation: "open",
+        input: { url, reuseExistingTab: false, show: false },
+      });
+      expect(opened).toMatchObject({ url, title: null, loading: false });
+      const snapshot = yield* broker.invoke<PreviewAutomationSnapshot>({
+        scope,
+        tabId: PreviewTabId.make(opened.tabId!),
+        operation: "snapshot",
+        input: { pixelsRequired: false },
+      });
+      expect(snapshot.visibleText).toBe("Article");
+    }),
+  ).pipe(Effect.provide(layer)),
+);
