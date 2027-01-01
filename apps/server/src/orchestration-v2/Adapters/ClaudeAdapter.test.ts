@@ -8122,14 +8122,24 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
-  it.effect.each([false, true])("explains Claude auth failures (OAuth token: %s)", (usesToken) =>
+  // SCIENT-FORK:START — use the private turn harness to check the failed-turn guidance.
+  it.effect.each([
+    undefined,
+    "CLAUDE_CODE_OAUTH_TOKEN",
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "apiKeyHelper",
+    "apiKeyWithAuthToken",
+    "helperWithAuthToken",
+    "apiKeyWithHelper",
+  ] as const)("explains Claude auth failures (override: %s)", (override) =>
     Effect.gen(function* () {
       const configDir = "/synthetic/Claude config";
       const cwd = NodePath.resolve("/synthetic/project");
       const h = yield* makeClaudeHarness({
         environment: { CLAUDE_CONFIG_DIR: configDir },
         runtimePolicy: { cwd },
-        query: { usesOAuthToken: Effect.succeed(usesToken) },
+        query: { authenticationOverride: Effect.succeed(override) },
       });
       yield* h.startTurn("Continue.");
       yield* h.claude.emitAll([
@@ -8139,20 +8149,52 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
       const terminal = yield* h.awaitTerminal(1);
       assert.equal(terminal.status, "failed");
       if (terminal.status !== "failed") return;
-      if (usesToken) {
-        assert.include(terminal.failure.message, "CLAUDE_CODE_OAUTH_TOKEN");
+      assert.equal(terminal.failure.code, "assistant_authentication_failed");
+      assert.equal(terminal.failure.authFailure, "invalid");
+      if (override) {
+        const pairs: Partial<Record<typeof override, string[]>> = {
+          apiKeyWithAuthToken: ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"],
+          helperWithAuthToken: ["apiKeyHelper", "ANTHROPIC_AUTH_TOKEN"],
+          apiKeyWithHelper: ["ANTHROPIC_API_KEY", "apiKeyHelper"],
+        };
+        for (const source of pairs[override] ?? [override]) {
+          assert.include(terminal.failure.message, source);
+        }
         assert.notInclude(terminal.failure.message, "claude auth login");
+        assert.notInclude(terminal.failure.message, "Sign in to Claude Code");
+        assert.notInclude(terminal.failure.message, configDir);
         return;
       }
       assert.include(terminal.failure.message, "run `claude auth login`");
       assert.include(terminal.failure.message, configDir);
       assert.include(terminal.failure.message, encodeJsonString(cwd));
       assert.notInclude(terminal.failure.message, "repeated API errors");
-      // SCIENT-FORK:START — analytics names the failure by the SDK's closed assistant error.
-      assert.equal(terminal.failure.code, "assistant_authentication_failed");
-      // SCIENT-FORK:END
     }).pipe(Effect.provide(layerAdapterTest)),
   );
+
+  it.effect("keeps a Claude access denial over configured key guidance", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness({
+        query: { authenticationOverride: Effect.succeed("ANTHROPIC_API_KEY" as const) },
+      });
+      yield* h.startTurn("Continue.");
+      yield* h.claude.emitAll([
+        F.assistantError("authentication_failed"),
+        F.result({
+          result: "Access denied by policy.",
+          terminalReason: "api_error",
+          apiErrorStatus: 403,
+          isError: true,
+        }),
+      ]);
+      const terminal = yield* h.awaitTerminal(1);
+      assert.equal(terminal.status, "failed");
+      if (terminal.status !== "failed") return;
+      assert.equal(terminal.failure.message, "Claude Code: Access denied by policy.");
+      assert.equal(terminal.failure.authFailure, "policy");
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+  // SCIENT-FORK:END
 
   it.effect.each([
     {

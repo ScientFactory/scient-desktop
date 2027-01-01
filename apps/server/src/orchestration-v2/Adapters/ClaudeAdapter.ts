@@ -286,6 +286,12 @@ import {
   discoverClaudeSkills,
   readClaudeSettingsEnv,
 } from "../../provider/Drivers/ClaudeSkills.ts";
+// SCIENT-FORK:START — identify the configured credential for a failed turn.
+import {
+  claudeAuthenticationOverride,
+  claudeOverrideFailureMessage,
+} from "../../provider/Drivers/ClaudeAuthStatus.ts";
+// SCIENT-FORK:END
 // SCIENT-FORK:START — a failed turn names the custom endpoint it went to.
 import {
   type ClaudeApiEndpoint,
@@ -2238,6 +2244,9 @@ export const makeClaudeQueryRunner = (
       // stderr can hold private text, so it stays out of turn failures.
       let stderrTail = "";
       let stderrClosed: Promise<void> = Promise.resolve();
+      // SCIENT-FORK:START — system/init can identify a key helper after startup.
+      let initApiKeySource: string | undefined;
+      // SCIENT-FORK:END
       let answered = false;
       let conversationMissing = false;
       let startupFailure: string | undefined;
@@ -2632,8 +2641,12 @@ export const makeClaudeQueryRunner = (
             Effect.sync(() => {
               answered = true;
               // `/clear` starts a new session in the same CLI.
-              if (message.type === "system" && message.subtype === "init")
+              if (message.type === "system" && message.subtype === "init") {
                 sessionId = message.session_id || sessionId;
+                // SCIENT-FORK:START — replace the previous session's source even when absent.
+                initApiKeySource = message.apiKeySource;
+                // SCIENT-FORK:END
+              }
               if (isClaudeConversationNotFoundResult(message)) {
                 conversationMissing = true;
               }
@@ -2846,19 +2859,15 @@ export const makeClaudeQueryRunner = (
               }),
             catch: (cause) => queryRunnerError(cause, "callMcpTool"),
           }),
-        // Claude reports this once, at startup. A configured API key outranks the token, but the key
-        // saved by a Console login does not.
-        usesOAuthToken: Effect.tryPromise({
-          try: async () => {
-            const { tokenSource, apiKeySource } = (await queryRuntime.initializationResult())
-              .account;
-            return (
-              tokenSource === "CLAUDE_CODE_OAUTH_TOKEN" &&
-              (!apiKeySource || apiKeySource === "/login managed key")
-            );
-          },
+        // SCIENT-FORK:START — use the running query's source, including settings and launch overrides.
+        authenticationOverride: Effect.tryPromise({
+          try: async () => (await queryRuntime.initializationResult()).account,
           catch: (cause) => queryRunnerError(cause, "initializationResult"),
-        }).pipe(Effect.orElseSucceed(() => false)),
+        }).pipe(
+          Effect.orElseSucceed(() => undefined),
+          Effect.map((account) => claudeAuthenticationOverride(account, initApiKeySource)),
+        ),
+        // SCIENT-FORK:END
         // getSettings exists at runtime but is missing from the SDK's Query type. Only let
         // T3 prepare a paid summary after disabling Claude's own precompute for this query.
         claimBackgroundCompaction: yield* Effect.cached(
@@ -15840,15 +15849,15 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 }
               }
               if (message.error === "authentication_failed") {
-                const usesOAuthToken = yield* (
-                  liveQuery.query.usesOAuthToken ?? Effect.succeed(false)
-                );
-                context.authenticationFailureMessage = usesOAuthToken
-                  ? "Claude could not authenticate with `CLAUDE_CODE_OAUTH_TOKEN`, and signing in won't replace it. Update or remove it where you set it (provider environment, `settings.json` or `--settings`), then start a new thread. For managed settings, contact your administrator."
+                // SCIENT-FORK:START — signing in cannot replace a configured key or token.
+                const override = yield* liveQuery.query.authenticationOverride ?? Effect.undefined;
+                context.authenticationFailureMessage = override
+                  ? claudeOverrideFailureMessage(override)
                   : claudeSignedOutMessage({
                       configDir: adapterOptions.environment.CLAUDE_CONFIG_DIR,
                       cwd: path.resolve(context.input.runtimePolicy.cwd ?? "."),
                     });
+                // SCIENT-FORK:END
               }
             }
           }
