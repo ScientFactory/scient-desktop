@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import { errorLabel, navigationCategory, upgradeRole } from "./browserLifecycleDiagnostics";
+import { loadingStep } from "./browserStallReport";
 
 const secret = "token=s3cr3t-value";
 const opened = `http://localhost:63315/__vitest_test__/?sessionId=abc&${secret}`;
@@ -40,5 +41,11 @@ describe("browser lifecycle redaction", () => {
       sessionId: null,
     });
     expect(upgradeRole(`/?token=${secret}`)).toEqual({ role: "other", sessionId: null });
+  });
+
+  it("names the file a page loads, without the server's address or query", () => {
+    const loading = `http://127.0.0.1:20562/?${secret}&iframeId=%2Fsrc%2Fa.browser.test.tsx`;
+    expect(loadingStep(loading)).toBe("loading /src/a.browser.test.tsx");
+    expect(loadingStep(opened)).toBeNull();
   });
 });
