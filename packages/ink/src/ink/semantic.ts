@@ -588,6 +588,15 @@ export function semanticRow(
     }
   }
   appendBody(el, b, true);
+  // HTML dir=auto looks through MathML. Isolate inline formulas before
+  // measuring so a leading symbol cannot set the direction of the prose.
+  if (b.paragraph || b.richParagraph)
+    for (const formula of el.querySelectorAll("math[data-ink-inline]")) {
+      const wrapper = document.createElement("span");
+      wrapper.dir = "ltr";
+      formula.replaceWith(wrapper);
+      wrapper.append(formula);
+    }
   if (b.statement?.environment === "proof") el.dataset.inkProof = "";
   if (b.display && !b.equationNumber && el.firstElementChild?.localName === "math") {
     el.dataset.inkScrollable = "";

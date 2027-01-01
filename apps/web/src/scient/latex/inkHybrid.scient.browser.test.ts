@@ -714,3 +714,18 @@ it("traverses an inline formula in both visual directions inside Hebrew prose", 
   expect(at()).toEqual([0, "לפני ".length]);
   expect(f.doc.paper.canUndo).toBe(false);
 });
+
+it("takes paragraph direction from prose even when a formula comes first", async () => {
+  using f = mounted("$\\alpha$ פותחת את הפסקה.");
+  const row = activeParagraph(f.host);
+  expect(getComputedStyle(row).direction).toBe("rtl");
+  expect(getComputedStyle(row.querySelector("math")!).direction).toBe("ltr");
+  const after = Array.from(row.querySelectorAll("[data-ink-field]")).find((el) =>
+    el.textContent.includes("פותחת"),
+  )!;
+  document.getSelection()!.collapse(after.firstChild!, 0);
+  await userEvent.keyboard("{ArrowRight}Z");
+  expect(f.doc.source()).toContain("Z$\\alpha$ פותחת את הפסקה.");
+  expect(f.view.history(false)).toBe(true);
+  expect(f.doc.source()).toBe(documentFor("$\\alpha$ פותחת את הפסקה.").source());
+});
