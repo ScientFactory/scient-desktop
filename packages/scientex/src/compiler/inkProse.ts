@@ -1202,7 +1202,10 @@ export function inkProse(
       if (items.at(-1)?.kind !== "run")
         items.push({ kind: "run", math: false, text: "", from: at, to: at });
       fixed(literal[1] ?? (literal[2] === "circum" ? "^" : "~"), at + literal[0].length);
-      if (at === end) items.push({ kind: "run", math: false, text: "", from: at, to: at });
+      // Line breaks and ties are fixed symbols too. Keep a caret before
+      // them so the next character stays on the same side of the separator.
+      if (at === end || /[~\r\n\t]/u.test(text[at]!))
+        items.push({ kind: "run", math: false, text: "", from: at, to: at });
       return true;
     }
     if (/^\\(?:\r?\n|[ \t,;:!])/u.test(tail)) {

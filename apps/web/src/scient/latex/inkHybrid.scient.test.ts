@@ -311,3 +311,21 @@ it("keeps ambiguous front matter locked and preserves declared author labels", (
     "[a]Lab A",
   ]);
 });
+
+it("retains the typing position after punctuation before a line break or tie", () => {
+  for (const boundary of ["\n", "\r\n", "~"]) {
+    const doc = open("Cost 50" + boundary + "more $x$.");
+    const before = doc.source();
+    const p = doc.paper;
+    let point = { block: 0, field: 0, caret: 7 };
+    p.subscribe((next) => {
+      point = next;
+    });
+    expect(p.typeText!(p.revision, point, "%")).toBe("inserted");
+    expect(p.replace(p.revision, { ...point, caret: 1 }, "!")).toBe(true);
+    expect(doc.source()).toBe(before.replace("50", "50\\%!"));
+    expect(p.history(false)).toBe(true);
+    expect(p.history(false)).toBe(true);
+    expect(doc.source()).toBe(before);
+  }
+});
