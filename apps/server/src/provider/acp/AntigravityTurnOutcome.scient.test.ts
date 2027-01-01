@@ -146,8 +146,22 @@ describe("watchAntigravityPromptOutcome (Scient)", () => {
           retryable: null,
         },
       );
-      // Never display raw bytes, incomplete fields, invalid UTF-8 or a stack in place of the chain.
       const headline = field(0x0a, "Agent execution terminated due to error.");
+      // The step read can stop in a later line. Keep the complete first line and its diagnosis.
+      const firstLine = 'MCP load failed for scient: calling "initialize": server exited';
+      const invalidTail = field(0x12, firstLine + "\nX");
+      invalidTail[invalidTail.length - 1] = 0xff;
+      const expected = yield* turn(errorStep(firstLine));
+      assert.equal(expected?.toolServerOwner, "scient");
+      assert.equal(expected?.code, "mcp_load_failed");
+      assert.equal(expected?.retryable, false);
+      for (const chain of [
+        field(0x12, firstLine + "\r\n" + "private-tail".repeat(1800)),
+        invalidTail,
+      ]) {
+        assert.deepEqual(yield* turn(Buffer.concat([headline, chain])), expected);
+      }
+      // Never show an incomplete or invalid first line, or a stack in place of the chain.
       for (const bytes of [
         Buffer.from("private-unknown"),
         Buffer.concat([headline, field(0x1a, "private-stack")]),

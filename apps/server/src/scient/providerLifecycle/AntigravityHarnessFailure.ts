@@ -36,7 +36,7 @@ export function antigravityPromptRejection(cause: unknown) {
 
   const message =
     cause.code === -32602
-      ? "Antigravity rejected the prompt as invalid. Try a short message without attachments."
+      ? "Antigravity rejected the prompt as invalid. To narrow this down, try a short text-only message."
       : cause.code === -32603
         ? "Antigravity reported an internal error while handling the prompt. Check for partial results before retrying."
         : "Antigravity returned an error for this prompt. Check for partial results before retrying.";
@@ -58,18 +58,19 @@ function errorChain(payload: Uint8Array | null): "missing" | "unreadable" | { de
     length += (byte & 0x7f) * 2 ** shift;
     if (byte < 0x80) break;
   }
-  // The bounded step read can stop inside a field. Never show a fragment that could
-  // have cut through a sensitive value before redaction.
-  if (length > bytes.length - offset) return "unreadable";
+  // Only the first line is displayed. A bounded read can cut through a sensitive value
+  // on that line, or leave the line intact and truncate an irrelevant later line.
+  const field = bytes.subarray(offset, offset + length);
+  const newline = field.indexOf(0x0a);
+  if (newline < 0 && field.length < length) return "unreadable";
+  const firstLine = newline < 0 ? field : field.subarray(0, newline);
   let text: string;
   try {
-    text = new TextDecoder("utf-8", { fatal: true }).decode(
-      bytes.subarray(offset, offset + length),
-    );
+    text = new TextDecoder("utf-8", { fatal: true }).decode(firstLine);
   } catch {
     return "unreadable";
   }
-  const line = text.split(/\r?\n/u, 1)[0]?.replace(EXECUTOR_PREFIX, "").trim();
+  const line = text.replace(EXECUTOR_PREFIX, "").trim();
   return line ? { detail: redactFailureDetail(line) } : "missing";
 }
 
