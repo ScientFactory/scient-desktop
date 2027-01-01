@@ -26,7 +26,6 @@ import {
   type ThreadRoom,
 } from "@t3tools/contracts/scient/threadRoom";
 import type { RoomStreamEvent } from "@t3tools/contracts/scient/threadRoomStream";
-import { chatMarkdownImageSources } from "@t3tools/shared/markdownPipeline";
 import { htmlRenderFromToolItem } from "@t3tools/shared/toolOutput";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -859,11 +858,16 @@ const make = Effect.gen(function* () {
     const { participant } = yield* authorize(session);
     const mimeType = guestHostImageType(path);
     if (mimeType === null) return yield* unavailable;
-    const sent = sentImageReplies.get(participant.id)?.replies.values() ?? [];
+    if (!sentImageReplies.get(participant.id)?.replies.size) return yield* unavailable;
+    const { chatMarkdownImageSources } = yield* Effect.tryPromise({
+      try: () => import("@t3tools/shared/markdownPipeline"),
+      catch: () => unavailable,
+    });
+    const sent = [...(sentImageReplies.get(participant.id)?.replies.values() ?? [])];
     if (
       !repliesShowImage(
         path,
-        [...sent],
+        sent,
         (reply) => (reply.sources ??= chatMarkdownImageSources(reply.text)),
       )
     ) {

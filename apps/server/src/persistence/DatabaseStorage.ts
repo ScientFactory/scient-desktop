@@ -651,8 +651,18 @@ const make = Effect.gen(function* () {
       yield* Queue.take(wake).pipe(Effect.timeoutOption("30 seconds"));
       for (;;) {
         yield* optimize;
-        const delay = activity === "complete" || paused ? "5 minutes" : "5 seconds";
-        yield* Queue.take(wake).pipe(Effect.timeoutOption(delay));
+        // Keep checking host power promptly without querying SQLite on every blocked tick.
+        // Refresh storage totals at the usual idle interval, or immediately on an explicit wake.
+        if (activity === "unavailable" && pacing.blocked && !paused) {
+          for (let tick = 0; tick < 60; tick++) {
+            const requested = yield* Queue.take(wake).pipe(Effect.timeoutOption("5 seconds"));
+            if (Option.isSome(requested) || paused || (yield* hostAllowed)) break;
+          }
+          nextSample = 0;
+        } else {
+          const delay = activity === "complete" || paused ? "5 minutes" : "5 seconds";
+          yield* Queue.take(wake).pipe(Effect.timeoutOption(delay));
+        }
       }
     }),
   );

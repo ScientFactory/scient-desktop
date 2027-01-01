@@ -34,6 +34,7 @@ import {
 } from "@t3tools/contracts/scientOffice";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
@@ -193,6 +194,8 @@ export const makeOfficeStore = Effect.gen(function* () {
   const now = () => clock.currentTimeMillisUnsafe();
   const scope = yield* Effect.scope;
   const documents = new Map<string, OpenDocument>();
+  // The store retains opened documents. Until the first successful open neither timer has work.
+  const firstDocument = yield* Deferred.make<void>();
   const opening = yield* Semaphore.make(1);
   const processes = yield* ProcessRunner.ProcessRunner;
   /** The person as they sign their other work here: by their name in Git, else on this computer. */
@@ -435,6 +438,7 @@ export const makeOfficeStore = Effect.gen(function* () {
     follow(open);
     publish(open);
     documents.set(absolutePath, open);
+    Deferred.doneUnsafe(firstDocument, Effect.void);
     return open;
   });
 
@@ -633,19 +637,26 @@ export const makeOfficeStore = Effect.gen(function* () {
           ),
         { discard: true },
       ),
-    ).pipe(Effect.andThen(rest), Effect.forever, Effect.forkScoped);
+    ).pipe(
+      Effect.andThen(rest),
+      Effect.forever,
+      (loop) => Effect.andThen(Deferred.await(firstDocument), loop),
+      Effect.forkScoped,
+    );
   // A file that takes long to write must not keep anyone from their turn.
   yield* forEachDocument(
     (open) =>
       Effect.sync(() => {
         open.document.tick();
         publish(open);
-        for (const [clientId, { leftAt }] of lines)
-          if (leftAt !== null && leftAt + LAST_LETTERS_MS < now()) lines.delete(clientId);
       }),
     Effect.suspend(() => {
-      const next = Math.min(...[...documents.values()].map(({ document }) => document.until));
-      const left = Math.min(TICK_MS, Math.max(5, next - now()));
+      const at = now();
+      for (const [clientId, { leftAt }] of lines)
+        if (leftAt !== null && leftAt + LAST_LETTERS_MS < at) lines.delete(clientId);
+      let next = at + TICK_MS;
+      for (const { document } of documents.values()) next = Math.min(next, document.until);
+      const left = Math.max(5, next - at);
       return Queue.take(wake).pipe(Effect.timeoutOption(left));
     }),
   );
