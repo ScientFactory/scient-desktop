@@ -16,6 +16,7 @@ import {
 } from "../../../scient/accounts/agent/persistentOpen.ts";
 import {
   authorizePreviewTab,
+  hiddenSessionRefusal,
   profileUnavailable,
   visiblePreviewSessions,
   withPreviewAccounts,
@@ -82,7 +83,7 @@ export const layer = McpToolAccess.toLayer(PreviewControlsToolkit, {
         Effect.gen(function* () {
           if (!target) return {};
           if ((yield* visiblePreviewSessions(session, [target])).length === 0)
-            return yield* profileUnavailable();
+            return yield* yield* hiddenSessionRefusal(session, target);
           const binding = yield* persistentOpen(session, target.profileId);
           if (binding.scientPersistentKey && target.runtime !== "server")
             return yield* profileUnavailable();

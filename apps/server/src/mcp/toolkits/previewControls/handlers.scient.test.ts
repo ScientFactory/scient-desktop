@@ -129,7 +129,7 @@ it.effect("lists no tab a user signs in on, nor a university's own sign-in page"
         accountId: AccountId.make("acc_site_fixture"),
         state: "person",
       });
-      const { list } = yield* previewTools(
+      const { list, close } = yield* previewTools(
         manager,
         fake.service,
         previewInvocation(threadId, "preview-signing"),
@@ -138,6 +138,14 @@ it.effect("lists no tab a user signs in on, nor a university's own sign-in page"
       const listed = (yield* list).at(-1)?.result;
       expect(listed).toMatchObject({ sessions: [] });
       expect(JSON.stringify(listed)).not.toContain("AuthState");
+      // regression: closing one blamed the profile's access and sent the user to Settings.
+      for (const tabId of [site.tabId, idp.tabId])
+        expect((yield* close(tabId)).at(-1)?.result).toMatchObject({
+          _tag: "AccountsError",
+          reason: "denied",
+          message: "The user is signing in on this tab. Wait for scient_account_sign_in.",
+        });
+      expect((yield* manager.list({ threadId })).sessions).toHaveLength(2);
       // Once the sign-in ends, its tab is listed again; the sign-in page never is.
       yield* fake.service.removeAttempt("attempt-1");
       const afterSignIn = (yield* list).at(-1)?.result;
