@@ -561,6 +561,19 @@ export function symbolChoices(prefix: string) {
     .map((name) => ({ name, glyph: symbols[name]! }));
 }
 
+// Peel complete styling layers. Extra operators, scripts or sibling groups
+// change the expression and must never disappear from the projection.
+function stylesOnlyArgument(definition: string) {
+  let body = definition;
+  for (let layer = 0; layer < maxDepth; layer++) {
+    const start = /^\\(?:textsf|textbf|textit|mathrm|textcolor\{[a-zA-Z]+\})\{/u.exec(body);
+    if (!start || !body.endsWith("}")) return false;
+    body = body.slice(start[0].length, -1);
+    if (body === "#1") return true;
+  }
+  return false;
+}
+
 export function parseMath(
   source: string,
   start: number,
@@ -1343,7 +1356,7 @@ export function parseMath(
               pos,
             );
           }
-          if (/^\\(?:textsf|textbf|textit|mathrm|textcolor\{[a-zA-Z]+\})\{#1\}$/u.test(def)) {
+          if (stylesOnlyArgument(def)) {
             if (depth >= maxDepth) return;
             skipSpace();
             const item = textArg(depth + 1) ?? argument(depth + 1);

@@ -215,7 +215,9 @@ export function createActions(edit: EditContext) {
         snapshotId: edit.snapshot.id,
         assembled: { from: start, to: start + current.source.length },
       })?.physical;
-      const separator = owner?.normalizeInsertion?.("\n\n") ?? eol + eol;
+      // The host only converts CRLF to LF when the destination requires it.
+      const gap = eol + eol;
+      const separator = owner?.normalizeInsertion?.(gap) ?? gap;
       const left = compile(current, a, !a.trim() || plain(current), separator);
       const right = compile(current, b, !b.trim() || plain(current));
       if (!right?.view.fields.length) return false;

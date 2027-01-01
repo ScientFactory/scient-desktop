@@ -120,3 +120,18 @@ it("keeps older edits in both saved histories when a typing burst is undone", ()
   expect(p.history(true)).toBe(true);
   expect(f.chapter.getSnapshot().draftSource).toBe("Old!Alpha.");
 });
+
+it("accepts nested styles only when they enclose the whole macro argument", () => {
+  function project(definition: string) {
+    const source = String.raw`\documentclass{article}
+\newcommand{\sample}[1]{${definition}}
+\begin{document}
+Measure $\sample{x}$.
+\end{document}`;
+    return createScientexSession(source).paper.block(0);
+  }
+  const styled = project(String.raw`\textsf{\textcolor{blue}{#1}}`);
+  expect(styled.fields.some((field) => field.text === "x")).toBe(true);
+  for (const def of [String.raw`\textsf{\mathrm{d}#1}`, String.raw`\textbf{#1}_i`])
+    expect(project(def).protectedBlock).toBeDefined();
+});
