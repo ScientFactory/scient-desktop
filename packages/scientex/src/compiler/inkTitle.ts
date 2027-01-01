@@ -1,6 +1,9 @@
-import { latexFrontMatterFields } from "../latexFrontMatterFields";
+import { latexDefinitionEnd } from "@scientfactory/scient-document/latex";
+import { type LatexFrontMatterFields, latexFrontMatterFields } from "../latexFrontMatterFields";
 import type { InkTitlePart } from "../display";
-import type { LatexFrontMatterEntry } from "./frontMatter";
+import { type LatexFrontMatterEntry, fieldReading, frontMatterOwnNames } from "./frontMatter";
+import { type LatexFieldPiece, latexFieldPieces } from "../latexFieldPieces";
+import { latexOpensConditional } from "../latexDocumentOwnCommands";
 import {
   isLatexTitleBlockCommand,
   latexDocumentCommand,
@@ -12,22 +15,23 @@ import { latexLengthInches } from "../latexVisualLayout";
 import { latexSourceArgument, latexSourceCommands } from "../latexSourceSyntax";
 import type { LatexVisualSourceBlock } from "../latexVisualDocument";
 
-// Select simple, explicitly declared boolean branches for display only. Unknown
-// conditionals containing title fields must not silently choose an author.
-function titleSetup(source: string) {
-  if (!source.includes("\\newif")) return source;
+// Keep the branch an explicitly declared flag selects. A condition Visual cannot decide may
+// stay when it has nothing to do with the title, and must never choose an author.
+function titleSetup(source: string, fields: LatexFrontMatterFields) {
+  if (!source.includes("\\if")) return source;
   const flags = new Map<string, boolean>();
-  const stack: { active: boolean; otherwise: boolean }[] = [];
+  const stack: { known: boolean; active: boolean; otherwise: boolean }[] = [];
   let declaring = false;
   let start = 0;
   let result = "";
   for (const { name, depth, from, to } of latexSourceCommands(source)) {
     if (depth) continue;
     const active = stack.at(-1)?.active ?? true;
+    const undecided = stack.some((frame) => !frame.known);
     if (declaring) {
       declaring = false;
       if (!name.startsWith("if")) return;
-      if (active) flags.set(name.slice(2), false);
+      if (active && !undecided) flags.set(name.slice(2), false);
       continue;
     }
     if (name === "newif") {
@@ -36,26 +40,105 @@ function titleSetup(source: string) {
     }
     const toggle = /^(.+?)(true|false)$/u.exec(name);
     if (toggle && flags.has(toggle[1]!)) {
-      if (active) flags.set(toggle[1]!, toggle[2] === "true");
+      if (undecided) flags.delete(toggle[1]!);
+      else if (active) flags.set(toggle[1]!, toggle[2] === "true");
       continue;
     }
-    if (name.startsWith("if")) {
+    if (latexOpensConditional(name, source, to, () => source)) {
       const flag = flags.get(name.slice(2));
-      if (flag === undefined) return;
-      stack.push({ active: active && flag, otherwise: active && !flag });
-    } else if (name === "else") {
+      const known = flag !== undefined;
+      stack.push({ known, active: active && flag !== false, otherwise: active && flag !== true });
+      if (!known) continue;
+    } else if (name === "else" || name === "fi") {
       const frame = stack.at(-1);
       if (!frame) return;
-      frame.active = frame.otherwise;
-      frame.otherwise = false;
-    } else if (name === "fi") {
-      if (!stack.pop()) return;
-    } else continue;
+      if (name === "fi") stack.pop();
+      else frame.active = frame.otherwise;
+      if (!frame.known) continue;
+    } else {
+      if (active && undecided && (isLatexTitleBlockCommand(name) || fields.displayOnly.has(name)))
+        return;
+      continue;
+    }
     if (active) result += source.slice(start, from) + "\n";
     start = to;
   }
   if (!stack.length) return result + source.slice(start);
 }
+
+/** A line `\maketitle` prints that no field edits, and how many declarations come before it. */
+interface DisplayLine {
+  readonly after: number;
+  readonly pieces: readonly LatexFieldPiece[];
+  readonly target: number | undefined;
+}
+
+// The one reading both titles below draw from. It accounts for every command that can add a
+// line to the title, and gives up when one is not a declaration the compiler listed: in a macro
+// body, an argument or an undecided condition it may or may not print.
+function readTitle(preamble: string, blocks: readonly LatexVisualSourceBlock[]) {
+  const fields = latexFrontMatterFields(preamble);
+  const setup = titleSetup(preamble, fields);
+  if (setup === undefined) return;
+  const print = blocks.findIndex(
+    (b) =>
+      (b.node.attrs?.kind === "title" || b.node.attrs?.kind === "documentCommand") &&
+      b.source.trim() === "\\maketitle",
+  );
+  let input = setup + "\n\\begin{document}";
+  const body = input.length;
+  const starts = new Map<number, number>();
+  for (const [index, block] of blocks.entries()) {
+    const text = block.source.trim();
+    if (index === print || (print < 0 && text.startsWith("\\end{frontmatter}"))) break;
+    if (!text) continue;
+    starts.set(input.length + 1, index);
+    input += "\n" + text;
+  }
+  const own = frontMatterOwnNames(input);
+  const { all, unread } = latexTitleDeclarationList(input, own);
+  if (unread.size || all.some((item) => "locked" in item)) return;
+
+  /** The block each body declaration starts, by its place in `all`. */
+  const targets = new Map<number, number | undefined>();
+  const extra: DisplayLine[] = [];
+  let next = 0;
+  let end = 0;
+  let definition = { from: 0, end: 0 };
+  for (const { name, depth, from, to } of latexSourceCommands(input)) {
+    const inside = from < end;
+    if (name.startsWith("if") && name !== "iff" && (inside || from > body)) return;
+    // The pieces of a declaration draw all of it. A note in a macro stays with its call.
+    if (inside || (depth && name === "thanks")) continue;
+    const item = all[next];
+    if (item?.name === name && latexDocumentCommand(input, from)?.end === item.end) {
+      if (from > body) targets.set(next, starts.get(from));
+      end = item.end;
+      // Some classes read more arguments (`\author{Name}{Affiliation}`) than the compiler lists.
+      if (latexSourceArgument(input, end)) return;
+      next++;
+    } else if (!depth && fields.displayOnly.has(name)) {
+      const argument = latexSourceArgument(input, to);
+      if (!argument) return;
+      const pieces = latexFieldPieces(argument.value, fieldReading(own, fields, name));
+      extra.push({ after: next, pieces, target: starts.get(from) });
+      end = argument.end;
+    } else if (
+      isLatexTitleBlockCommand(name) ||
+      fields.displayOnly.has(name) ||
+      // Conference styles print `\name` as the author line.
+      (name === "name" && !depth && latexSourceArgument(input, to))
+    ) {
+      // `\newcommand{\email}` only names a macro. Its body and later calls still count.
+      if (from >= definition.end || /[^*{\s]/u.test(input.slice(definition.from, from))) return;
+    }
+    const defined = latexDefinitionEnd(input, to, name);
+    if (defined > to) definition = { from: to, end: defined };
+  }
+  if (next !== all.length) return;
+  return { fields, setup, print, all, targets, extra };
+}
+type TitleReading = NonNullable<ReturnType<typeof readTitle>>;
 
 // Use the shared front-matter text reader only for known formatting. It
 // discards unknown commands, which would hide content in the inline editor.
@@ -113,38 +196,20 @@ function titleText(source: string, notes: string[], images: TitleImage[]) {
 
 // Generated lines belong to the title declarations. They never point into
 // the body command that prints them.
-function simpleTitle(preamble: string, blocks: readonly LatexVisualSourceBlock[], ruled: boolean) {
-  const print = blocks.findIndex(
-    (b) =>
-      (b.node.attrs?.kind === "title" || b.node.attrs?.kind === "documentCommand") &&
-      b.source.trim() === "\\maketitle",
-  );
-  if (print < 0) return;
-  const setup = titleSetup(preamble);
-  if (setup === undefined) return;
+function simpleTitle(
+  { setup, print, all, targets, extra }: TitleReading,
+  blocks: readonly LatexVisualSourceBlock[],
+  ruled: boolean,
+) {
+  if (print < 0 || extra.length) return;
   const declarations: string[] = [];
-  const body: string[] = [];
-  for (let j = 0; j < print; j++) {
-    const block = blocks[j]!;
-    const source = block.source.trim();
-    const name = String(block.node.attrs?.environment);
-    if (
-      (isLatexTitleBlockCommand(name) && !["title", "author", "date"].includes(name)) ||
-      name === "titleBlockEntry" ||
-      /\\if[A-Za-z@]*\b/u.test(source)
-    )
-      return;
-    if (
-      block.node.attrs?.kind !== "title" &&
-      !(block.node.attrs?.kind === "documentCommand" && /^\\(?:title|author|date)\b/u.test(source))
-    )
-      continue;
-    if (latexDocumentCommand(source)?.end !== source.length) return;
+  for (const target of targets.values()) {
+    const block = target === undefined ? undefined : blocks[target]!;
+    const source = block?.source.trim();
+    // Only a block that is nothing but the declaration can give its place to the title.
+    if (!block || !source || latexDocumentCommand(source)?.end !== source.length) return;
     declarations.push(block.id);
-    body.push(source);
   }
-  const { all } = latexTitleDeclarationList([setup, ...body].join("\n"));
-  if (all.filter((entry) => entry.from >= setup.length).length !== body.length) return;
   const today = /\\(?:renewcommand|def|let)\s*\{?\\today\b/u.test(setup)
     ? undefined
     : new Intl.DateTimeFormat("en-US", { dateStyle: "long" }).format();
@@ -153,7 +218,6 @@ function simpleTitle(preamble: string, blocks: readonly LatexVisualSourceBlock[]
   const values = new Map<string, string>();
   for (const entry of all) {
     if (
-      "locked" in entry ||
       entry.option !== null ||
       !["title", "author", "date"].includes(entry.name) ||
       values.has(entry.name)
@@ -206,16 +270,17 @@ function simpleTitle(preamble: string, blocks: readonly LatexVisualSourceBlock[]
   };
 }
 
+// A target is a block number. Keep those no edit can move: a paragraph before the declaration
+// could split without the title being read again.
+const fixedKinds = new Set<unknown>(["title", "documentCommand", "switch"]);
+
 // A journal can have many authors, affiliations and class-specific marks.
 // Reuse the compiler's declaration order and locked pieces. Never feed these
 // generated lines back to a field writer or choose between ambiguous titles.
-export function plainTitle(
-  preamble: string,
+function journalTitle(
+  { fields, print, all, targets, extra }: TitleReading,
   blocks: readonly LatexVisualSourceBlock[],
-  ruled: boolean,
 ) {
-  const simple = simpleTitle(preamble, blocks, ruled);
-  if (simple) return simple;
   const anchors = blocks.filter((b) => b.node.attrs?.kind === "title");
   const anchor = anchors[0];
   if (!anchor || anchors.length !== 1) return;
@@ -224,74 +289,41 @@ export function plainTitle(
   const entries = attrs.frontMatter as readonly LatexFrontMatterEntry[];
   const titles = entries.filter((e) => e.name === "title");
   if (titles.length !== 1 || !titles[0]!.pieces.some((p) => p.editable && p.text.trim())) return;
-
-  // The class-specific metadata can omit declarations. Check the complete
-  // prefix and keep a locked block when a title could depend on expansion.
-  const end = blocks.findIndex((b) => b.source.trim() === "\\maketitle");
-  const prefix = [preamble];
-  const starts = new Map<number, number>();
-  let offset = preamble.length;
-  for (const [index, block] of blocks.entries()) {
-    if (index === end) break;
-    const text = block.source.trim();
-    if (end < 0 && text.startsWith("\\end{frontmatter}")) break;
-    if (text) {
-      starts.set(offset + 1, index);
-      prefix.push(text);
-      offset += text.length + 1;
-    }
-  }
-  const input = prefix.join("\n");
-  const { all, unread } = latexTitleDeclarationList(input);
-  if (unread.size || all.some((item) => "locked" in item)) return;
-  const fields = latexFrontMatterFields(preamble);
   const repeats = (key: string) => entries.filter((e) => e.name === key).length > 1;
+  if (repeats("date") || (repeats("author") && !fields.repeatsAuthors)) return;
+  // The entries must be exactly the declarations read above: a class this compiler knows
+  // less about can omit some, and a resolved condition can leave out others.
+  const drawn = new Set(entries.map((entry) => entry.index));
   if (
-    repeats("date") ||
-    (repeats("author") &&
-      !fields.literalLabels &&
-      !/^(?:revtex4(?:-[12])?|elsarticle|cas-sc|cas-dc|acmart|amsart|amsbook|amsproc|aastex6|sn-jnl)$/u.test(
-        fields.documentClass,
-      ))
+    entries.some((entry) => all[entry.index]?.name !== entry.name) ||
+    all.some((item, index) => isLatexTitleBlockCommand(item.name) && !drawn.has(index))
   )
     return;
-  const positions = new Map<number, number>();
-  let declaration = 0;
-  for (const cmd of latexSourceCommands(input)) {
-    if (cmd.name.startsWith("if")) return;
-    if (!isLatexTitleBlockCommand(cmd.name) && cmd.name !== "keywords" && cmd.name !== "ccsdesc")
-      continue;
-    if (cmd.depth && cmd.name === "thanks") continue;
-    const item = all[declaration];
-    if (cmd.depth || item?.name !== cmd.name || item.end < cmd.to) return;
-    const target = starts.get(cmd.from);
-    if (target !== undefined) positions.set(declaration, target);
-    declaration++;
-  }
-  if (
-    declaration !== all.length ||
-    all.some(
-      (item, index) =>
-        isLatexTitleBlockCommand(item.name) &&
-        !entries.some((entry) => entry.index === index && entry.name === item.name),
-    )
-  )
-    return;
-  const lines = [titles[0]!, ...entries.filter((e) => e.name !== "title")]
-    .map((entry) => {
-      const line = entry.pieces.map<InkTitlePart>(({ text, editable }) => {
+
+  const movable = blocks.findIndex((b) => !fixedKinds.has(b.node.attrs?.kind));
+  const fixed = (target: number | undefined) =>
+    target !== undefined && (movable < 0 || target < movable) ? target : undefined;
+  const rows = [
+    ...entries.map((entry) => ({ ...entry, order: entry.name === "title" ? -1 : entry.index })),
+    ...extra.map((line) => ({ ...line, order: line.after - 0.5 })),
+  ].sort((a, b) => a.order - b.order);
+  const lines = rows
+    .map((row) => {
+      const line = row.pieces.map<InkTitlePart>(({ text, editable }) => {
         if (editable || !/[\\${}]/u.test(text)) return { kind: "text", text };
         // Only self-contained math can be interpreted without a macro scope.
         const expression = /^\$([0-9A-Za-z +*=^_{}.,()-]+)\$$/u.exec(text)?.[1];
         return expression ? { kind: "math", expression, text } : { kind: "literal", text };
       });
-      const option = entry.mark ?? all[entry.index]?.option;
-      if (option != null) {
+      if ("after" in row) return { line, target: row.target };
+      const option = row.mark ?? all[row.index]?.option;
+      // A title's option is its short form for the running head, never printed here.
+      if (option != null && !["title", "subtitle", "date"].includes(row.name)) {
         const mark: InkTitlePart = { text: "[" + option + "]", kind: "literal" };
-        if (entry.markAfter || entry.name === "author") line.push(mark);
+        if (row.markAfter || row.name === "author") line.push(mark);
         else line.unshift(mark);
       }
-      return { line, target: positions.get(entry.index) };
+      return { line, target: targets.get(row.index) };
     })
     .filter(({ line }) => line.some((piece) => piece.text.trim()));
   const declarations: string[] = [];
@@ -301,15 +333,24 @@ export function plainTitle(
     if (block !== anchor && block.node.attrs?.kind === "documentCommand")
       declarations.push(block.id);
   }
-  if (end >= 0 && blocks[end] !== anchor) declarations.push(blocks[end]!.id);
+  if (print >= 0 && blocks[print] !== anchor) declarations.push(blocks[print]!.id);
   return {
     lines: lines.map(({ line }) => line.map((piece) => piece.text).join("")),
     parts: lines.map(({ line }) => line),
-    targets: lines.map(({ target }) => target),
+    targets: lines.map(({ target }) => fixed(target)),
     declarations,
     printId: anchor.id,
     artwork: [],
     noteCount: 0,
     band: undefined,
   };
+}
+
+export function plainTitle(
+  preamble: string,
+  blocks: readonly LatexVisualSourceBlock[],
+  ruled: boolean,
+) {
+  const reading = readTitle(preamble, blocks);
+  return reading && (simpleTitle(reading, blocks, ruled) ?? journalTitle(reading, blocks));
 }

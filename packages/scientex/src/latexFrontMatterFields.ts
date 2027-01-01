@@ -15,23 +15,36 @@ export interface LatexFrontMatterFields {
   readonly keywordEnvironments: ReadonlySet<string>;
   /** authblk: `\author[…]` and `\affil[…]` print their label as written, as a superscript. */
   readonly literalLabels: boolean;
+  /** Each `\author` prints. Elsewhere a second one replaces the first. */
+  readonly repeatsAuthors: boolean;
+  /** Lines `\maketitle` prints that no field edits: a title shown without them is incomplete. */
+  readonly displayOnly: ReadonlySet<string>;
 }
 
 interface ClassFields {
   readonly titleBlock: string;
   readonly ownPlace?: string;
   readonly keywordEnvironments?: string;
+  readonly repeatsAuthors?: true;
+  readonly displayOnly?: string;
+  /** The class loads authblk. */
+  readonly authblk?: true;
 }
 
 const AMS: ClassFields = {
+  repeatsAuthors: true,
   titleBlock: "address curraddr email urladdr dedicatory thanks subjclass",
   ownPlace: "keywords",
 };
 const REVTEX: ClassFields = {
-  titleBlock: "affiliation altaffiliation noaffiliation collaboration email homepage thanks",
+  repeatsAuthors: true,
+  // `\address` is REVTeX's older name for `\affiliation` (revtex4-1.cls 7498).
+  titleBlock:
+    "address affiliation altaffiliation noaffiliation collaboration email homepage thanks",
   ownPlace: "keywords",
 };
 const ELSEVIER: ClassFields = {
+  repeatsAuthors: true,
   titleBlock: "address affiliation ead tnotetext cortext fntext",
   keywordEnvironments: "keyword",
 };
@@ -39,7 +52,7 @@ const ELSEVIER: ClassFields = {
 /** Known journal classes; any other class has the standard `\title`, `\author` and `\date`. */
 const CLASSES: Readonly<Record<string, ClassFields>> = {
   aastex: { titleBlock: "affil", ownPlace: "keywords" },
-  aastex6: { titleBlock: "affil", ownPlace: "keywords" },
+  aastex6: { repeatsAuthors: true, titleBlock: "affil", ownPlace: "keywords" },
   amsart: AMS,
   amsproc: AMS,
   amsbook: AMS,
@@ -50,15 +63,47 @@ const CLASSES: Readonly<Record<string, ClassFields>> = {
   "cas-sc": ELSEVIER,
   "cas-dc": ELSEVIER,
   acmart: {
+    repeatsAuthors: true,
     titleBlock: "subtitle affiliation email orcid authornote thanks",
     ownPlace: "keywords ccsdesc",
   },
   llncs: { titleBlock: "subtitle institute email", ownPlace: "keywords" },
+  svjour: { titleBlock: "subtitle institute email", ownPlace: "keywords" },
   svjour3: { titleBlock: "subtitle institute email", ownPlace: "keywords" },
-  "sn-jnl": { titleBlock: "affil email", ownPlace: "keywords" },
+  // These class files append or print each author and address in turn.
+  iopart: { repeatsAuthors: true, titleBlock: "address ead" },
+  blois: { repeatsAuthors: true, titleBlock: "address" },
+  moriond: { repeatsAuthors: true, titleBlock: "address" },
+  "ws-ijmpc": { repeatsAuthors: true, titleBlock: "address" },
+  "ws-ijmpe": { repeatsAuthors: true, titleBlock: "address" },
+  spie: { titleBlock: "", displayOnly: "authorinfo", authblk: true },
+  wlscirep: { titleBlock: "", authblk: true },
+  "sn-jnl": { repeatsAuthors: true, titleBlock: "affil email", ownPlace: "keywords" },
   IEEEtran: { titleBlock: "", keywordEnvironments: "IEEEkeywords" },
   // beamer.cls's \maketitle prints its title page (beamerbasetitle.sty).
   beamer: { titleBlock: "subtitle institute titlegraphic" },
+};
+
+const JHEP: ClassFields = {
+  repeatsAuthors: true,
+  titleBlock: "affiliation collaboration",
+  ownPlace: "keywords",
+  displayOnly: "subheader proceeding emailAdd abstract arxivnumber dedicated",
+};
+
+/** Packages that replace the title block, each read from its own `\maketitle`. */
+const PACKAGES: Readonly<Record<string, ClassFields>> = {
+  authblk: { titleBlock: "", authblk: true },
+  jheppub: JHEP,
+  jcappub: JHEP,
+  // Proceedings of Science.
+  pos: {
+    repeatsAuthors: true,
+    titleBlock: "affiliation",
+    displayOnly: "subheader emailAdd abstract notes dedicated onbehalf FullConference",
+  },
+  // ICASSP prints `\name`, never `\author`.
+  spconf: { titleBlock: "address", displayOnly: "name" },
 };
 
 const words = (text = "") => new Set(text.split(" ").filter(Boolean));
@@ -80,30 +125,39 @@ export function latexFrontMatterFields(source: string): LatexFrontMatterFields {
   const masked = maskLatexSource(source, { literals: true });
   const documentClass =
     /\\documentclass(?![A-Za-z@])\s*(?:\[[^\]]*\]\s*)?\{\s*([^{}\s]+)\s*\}/u.exec(masked)?.[1];
-  const row =
-    documentClass && Object.hasOwn(CLASSES, documentClass) ? CLASSES[documentClass] : null;
-  const authblk = usesAuthblk(masked);
+  const rows = [
+    ...(documentClass && Object.hasOwn(CLASSES, documentClass) ? [CLASSES[documentClass]!] : []),
+    ...loadedPackages(masked).flatMap((name) =>
+      Object.hasOwn(PACKAGES, name) ? [PACKAGES[name]!] : [],
+    ),
+  ];
+  const named = (key: "titleBlock" | "ownPlace" | "keywordEnvironments" | "displayOnly") =>
+    rows.map((row) => row[key] ?? "").join(" ");
+  const authblk = rows.some((row) => row.authblk);
   const fields: LatexFrontMatterFields = {
     documentClass: documentClass ?? "",
-    titleBlock: words(`title author date ${row?.titleBlock ?? ""} ${authblk ? "affil" : ""}`),
-    ownPlace: words(row?.ownPlace),
-    keywordEnvironments: words(row?.keywordEnvironments),
+    titleBlock: words(`title author date ${named("titleBlock")} ${authblk ? "affil" : ""}`),
+    ownPlace: words(named("ownPlace")),
+    keywordEnvironments: words(named("keywordEnvironments")),
     literalLabels: authblk,
+    repeatsAuthors: authblk || rows.some((row) => row.repeatsAuthors),
+    displayOnly: words(named("displayOnly")),
   };
   if (cache.size >= 8) cache.delete(cache.keys().next().value!);
   cache.set(source, fields);
   return fields;
 }
 
-/** Whether masked source loads the authblk package. */
-function usesAuthblk(masked: string): boolean {
+/** The packages masked source loads, by name. */
+function loadedPackages(masked: string): string[] {
+  const names: string[] = [];
   for (const match of masked.matchAll(/\\(?:usepackage|RequirePackage)(?![A-Za-z@])\s*/gu)) {
     let at = match.index + match[0].length;
     if (masked[at] === "[") at = latexSourceArgument(masked, at, "[", "]")?.end ?? at;
-    const names = latexSourceArgument(masked, at)?.value ?? "";
-    if (names.split(",").some((name) => name.trim() === "authblk")) return true;
+    const list = latexSourceArgument(masked, at)?.value ?? "";
+    names.push(...list.split(",").map((name) => name.trim()));
   }
-  return false;
+  return names;
 }
 
 /**
