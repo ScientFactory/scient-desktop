@@ -49,7 +49,7 @@ const setSharing = (sharing: boolean) => {
   for (const listener of settings.listeners) listener();
 };
 
-vi.stubGlobal("window", {});
+vi.stubGlobal("window", new EventTarget());
 
 const { startAccountWatchers } = await import("./accountWatchers");
 
@@ -133,5 +133,5 @@ it("runs the background work in the one window the desktop names, and moves it w
   second.stop();
   expect([...state.stopped].sort()).toEqual([...state.started].sort());
   setSharing(false);
-  vi.stubGlobal("window", {});
+  vi.stubGlobal("window", new EventTarget());
 });

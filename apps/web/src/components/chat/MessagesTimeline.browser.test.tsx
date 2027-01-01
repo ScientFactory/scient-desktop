@@ -3062,6 +3062,28 @@ describe("MessagesTimeline reopened thread", () => {
     },
   );
 
+  // SCIENT-FORK:START — offline copies may never receive a sync response.
+  it("reveals and finishes positioning a short cached thread even without a sync response", async () => {
+    setup();
+    using _timers = fakeTimers();
+    const positioned = vi.fn();
+    const key = "environment-local:thread-offline-copy";
+    await using screen = await renderElement(
+      <ReopenTimeline
+        entries={[message("Offline prompt")]}
+        routeThreadKey={key}
+        isWorking={false}
+        syncing
+        onPositioned={positioned}
+      />,
+    );
+    await act(() => vi.advanceTimersByTimeAsync(300));
+    expect(screen.container.querySelector("[data-timeline-opening-cover]")).toBeNull();
+    expect(positioned).toHaveBeenLastCalledWith(key);
+    expect(screen.container.textContent).toContain("Offline prompt");
+  });
+  // SCIENT-FORK:END
+
   it("follows live growth smoothly after a sync that brought nothing new", async () => {
     setup();
     const routeThreadKey = `environment-local:thread-resync-${Math.random().toString(36).slice(2)}`;

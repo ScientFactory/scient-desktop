@@ -1209,7 +1209,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   // SCIENT-FORK:START — the reader navigating while older history loads keeps their place: the
   // restore waiting for it is given up.
   const awaitingRestoreHistory =
-    restoringThreadPosition && (positionHistoryLoading || waitingForReadingHistory || syncing);
+    restoringThreadPosition && (positionHistoryLoading || waitingForReadingHistory);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens for reader navigation on the attached viewport while a restore waits for history
   useEffect(() => {
     if (!awaitingRestoreHistory || !attachedViewport) return;
@@ -1268,23 +1268,27 @@ const ConversationTimeline = memo(function ConversationTimeline({
   // A running restore, cleared the moment it reports the thread positioned: the reader's scroll
   // that ends it is the reading position to keep, before the positioned state commits.
   const restoreRunningRef = useRef(false);
+  // A short cached timeline can be read immediately, even offline. If its sync
+  // expands it, apply the original opening target once more unless the reader
+  // already navigated. Never keep the opening cover or disable Find while waiting.
+  const [shortOpening, setShortOpening] = useState<string | null>(null);
+  if (shortOpening !== null && (shortOpening !== listIdentityKey || !syncing)) {
+    setShortOpening(null);
+    if (shortOpening === listIdentityKey && !findActive && !citationRequest && !anchorMessageId) {
+      setPositionedThreadKey(null);
+    }
+  }
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancel a pending sync restore on reader navigation
+  useLayoutEffect(() => {
+    if (shortOpening !== listIdentityKey || !attachedViewport) return;
+    return attachedViewport.subscribe(() => setShortOpening(null));
+  }, [shortOpening, listIdentityKey, attachedViewport]);
   // SCIENT-FORK:END
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- restores LegendList's scroll position for the shown thread before paint, after the list's own layout
   useLayoutEffect(() => {
     const list = listRef.current;
     const viewport = attachedViewport;
     if (!restoreReady || !list || !viewport) return;
-    // SCIENT-FORK: A short, unconfirmed copy has no meaningful scroll range. Keep the
-    // opening target until sync answers, unless the reader navigates first.
-    const openingState = list.getState();
-    if (
-      syncing &&
-      timelineEndBandCoversScrollRange(openingState) &&
-      !citationRequest &&
-      !findOpenAtOpening &&
-      !restoreInputsRef.current.anchorMessageId
-    )
-      return;
     const {
       restoreRowIndex,
       restoreOffset,
@@ -1305,6 +1309,15 @@ const ConversationTimeline = memo(function ConversationTimeline({
     restoreRunningRef.current = true;
     const onPositioned = (threadKey: string) => {
       restoreRunningRef.current = false;
+      if (
+        syncing &&
+        !findOpenAtOpening &&
+        !citationRequest &&
+        !anchorMessageId &&
+        timelineEndBandCoversScrollRange(list.getState())
+      ) {
+        setShortOpening(threadKey);
+      }
       setPositionedThreadKey(threadKey);
     };
     const followingPromptId = rememberedPosition?.followingPromptId;
@@ -1527,7 +1540,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     listRef,
     restoringThreadPosition,
     readingListLoaded,
-    positionHistoryLoading,
+    positionHistoryLoading: positionHistoryLoading || shortOpening === listIdentityKey,
     citationPositioning,
     timelinePositioningPending,
     runningRunId,
