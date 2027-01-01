@@ -21,11 +21,15 @@ const windows = jobsOf("windows-packaging");
 const release = jobsOf("release").jobs;
 const installer: Step[] = windows.jobs.package_windows.steps;
 
-it("builds the updater launcher even on a resource monitor cache hit", () => {
+// On a cache hit the installer job builds the launcher with the runner image's own Rust. Releases
+// build Windows on Linux, whose image has no Windows target, so they always set Rust up.
+it("sets Rust up for a resource monitor build, nightly runs and Windows releases", () => {
   const rust = (steps: Step[]) =>
     steps.find((step) => step.uses?.startsWith("dtolnay/rust-toolchain@"));
   expect(rust(installer)?.with?.targets).toBe("x86_64-pc-windows-msvc");
-  expect(rust(installer)?.if).toBeUndefined();
+  expect(rust(installer)?.if).toBe(
+    "${{ inputs.wsl || steps.resource_monitor_cache.outputs.cache-hit != 'true' }}",
+  );
   expect(rust(release.build_desktop.steps)?.if).toContain("matrix.platform == 'win' ||");
 });
 
