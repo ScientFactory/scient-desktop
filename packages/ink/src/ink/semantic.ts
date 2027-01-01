@@ -657,6 +657,17 @@ function cellTarget(cell: Element, x: number): Element {
   return cell;
 }
 
+// caretRangeFromPoint truncates its coordinates to whole pixels, so just past
+// the middle of a space or period it still returns the position before it.
+function caretAt(x: number, y: number) {
+  if ("caretPositionFromPoint" in document) {
+    const position = document.caretPositionFromPoint(x, y);
+    return position && { node: position.offsetNode, offset: position.offset };
+  }
+  const range = (document as Document).caretRangeFromPoint(x, y);
+  return range && { node: range.startContainer, offset: range.startOffset };
+}
+
 export function nativeHit(el: HTMLElement, x: number, y: number, requireCaret = false) {
   // Captured drags can leave the viewport. Resolve the innermost cell
   // in the same client coordinates even when hit testing returns null.
@@ -702,6 +713,14 @@ export function nativeHit(el: HTMLElement, x: number, y: number, requireCaret = 
     : target.querySelectorAll("[data-ink-field]");
   // In a paragraph indent the next line can be closer in Euclidean
   // distance than the first letter. Prefer a run on the clicked line.
+  // So does an inline object such as a citation. A field under the pointer
+  // can overlap a nearby fraction, so distance still decides there.
+  const inLine =
+    hit === el ||
+    (!!hit &&
+      el.contains(hit) &&
+      !hit.closest("[data-ink-field]") &&
+      getComputedStyle(hit).display === "inline");
   let onLine = false;
   let best: Element | undefined,
     distance = Infinity;
@@ -710,7 +729,7 @@ export function nativeHit(el: HTMLElement, x: number, y: number, requireCaret = 
       const dx = Math.max(0, rect.left - x, x - rect.right),
         dy = Math.max(0, rect.top - y, y - rect.bottom);
       const d = dx * dx + dy * dy;
-      const sameLine = hit === el && dy === 0 && f instanceof HTMLSpanElement;
+      const sameLine = inLine && dy === 0 && f instanceof HTMLSpanElement;
       if (sameLine === onLine ? d < distance : sameLine) {
         onLine = sameLine;
         best = f;
@@ -718,15 +737,22 @@ export function nativeHit(el: HTMLElement, x: number, y: number, requireCaret = 
       }
     }
   if (!best) return null;
-  const range = document.caretRangeFromPoint(x, y);
-  const exact = range && best.contains(range.startContainer);
+  const position = caretAt(x, y);
+  const exact = position && best.contains(position.node);
   if (requireCaret && !exact) return null;
   let caret = x > best.getBoundingClientRect().left ? best.textContent!.length : 0;
   if (exact) {
     const prefix = document.createRange();
     prefix.selectNodeContents(best);
-    prefix.setEnd(range.startContainer, range.startOffset);
+    prefix.setEnd(position.node, position.offset);
     caret = prefix.toString().length;
+  } else if (position && best instanceof HTMLSpanElement && el.contains(position.node)) {
+    // Beside a formula, citation or adjacent run, use the end of this run
+    // that meets it in the text. Left and right depend on the script, and
+    // the run's bounding box can cover several lines.
+    const run = document.createRange();
+    run.selectNodeContents(best);
+    caret = run.comparePoint(position.node, position.offset) < 0 ? 0 : best.textContent.length;
   }
   return { field: Number(best.getAttribute("data-ink-field")), caret };
 }

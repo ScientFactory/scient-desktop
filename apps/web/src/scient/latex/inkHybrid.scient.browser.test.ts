@@ -600,3 +600,94 @@ it("moves vertically between rich paragraphs and preserves the selection anchor"
   expect(range?.from.block).toBe(0);
   expect(range?.to).toMatchObject({ block: 1, field: 0, caret: end });
 });
+
+it.each([
+  ["en", "The energy $\\alpha$ holds as \\cite{einstein05}."],
+  ["he", "האנרגיה $\\alpha$ נשמרת \\emph{English} כאן \\cite{einstein05}."],
+])(
+  "puts the caret on the clicked side of a narrow character or an object (%s)",
+  async (language, body) => {
+    using f = mounted(body);
+    const rtl = language === "he";
+    // A right-to-left line starts beyond the test viewport.
+    const left = rtl ? -340 : 0;
+    f.host.style.marginLeft = left + "px";
+    await document.fonts.ready;
+    const row = activeParagraph(f.host);
+    const runs = Array.from(row.querySelectorAll<HTMLElement>("span[data-ink-field]"));
+    const [first, second] = runs;
+    function click(x: number, y: number) {
+      const target = document.elementFromPoint(x, y)!;
+      target.dispatchEvent(
+        new PointerEvent("pointerdown", { bubbles: true, clientX: x, clientY: y }),
+      );
+      const { active, selectionStart } = f.view.readSelection();
+      return [active?.field, selectionStart];
+    }
+    const field = (run: HTMLElement) => Number(run.dataset.inkField);
+    const last = first!.textContent.length - 1;
+    function space() {
+      const range = document.createRange();
+      range.setStart(first!.firstChild!, last);
+      range.setEnd(first!.firstChild!, last + 1);
+      return range.getBoundingClientRect();
+    }
+    // Put the middle of the narrow space at .3 of a pixel, so that both
+    // clicks fall in the same whole pixel but on different halves of it.
+    const before = space();
+    f.host.style.marginLeft =
+      left + 1.3 - ((((before.left + before.width / 2) % 1) + 1) % 1) + "px";
+    const box = space();
+    const middle = box.left + box.width / 2;
+    const y = box.top + box.height / 2;
+    expect(click(middle - 0.2, y)).toEqual([field(first!), rtl ? last + 1 : last]);
+    expect(click(middle + 0.4, y)).toEqual([field(first!), rtl ? last : last + 1]);
+
+    // Each half of an object leads to the text on that side of it.
+    const end = first!.textContent.length;
+    const math = row.querySelector("math")!.getBoundingClientRect();
+    const sides = [
+      [field(first!), end],
+      [field(second!), 0],
+    ];
+    if (rtl) sides.reverse();
+    expect(click(math.left + math.width * 0.2, y)).toEqual(sides[0]);
+    expect(click(math.left + math.width * 0.8, y)).toEqual(sides[1]);
+  },
+);
+
+it("keeps a citation click on its own line", async () => {
+  using f = mounted("Short text " + "and words ".repeat(12) + "$x+1$ \\cite{einstein05}.");
+  const row = activeParagraph(f.host);
+  const citation = row.querySelector<HTMLElement>("[data-ink-citation]")!;
+  // Keep the closest line above the citation nearer than its own neighbors.
+  citation.style.paddingInline = "8em";
+  const box = citation.getBoundingClientRect();
+  const fields = Array.from(row.querySelectorAll<HTMLElement>("span[data-ink-field]"));
+  citation.dispatchEvent(
+    new PointerEvent("pointerdown", {
+      bubbles: true,
+      clientX: box.left + box.width * 0.7,
+      clientY: box.top + box.height / 2,
+    }),
+  );
+  expect(f.view.readSelection().active).toMatchObject({
+    field: Number(fields.at(-1)!.dataset.inkField),
+    caret: 0,
+  });
+});
+
+it("keeps a selection that moved on before the hidden input reported its last change", () => {
+  using f = mounted("אב $x$ גד");
+  const row = activeParagraph(f.host);
+  const first = activeRun(f.host).firstChild!;
+  const after = row.querySelector('[data-ink-field="2"]')!.firstChild!;
+  const sel = document.getSelection()!;
+  sel.setBaseAndExtent(first, 1, first, 3);
+  row.dispatchEvent(new KeyboardEvent("keydown", { key: "Shift", shiftKey: true }));
+  expect(f.input.selectionEnd).toBe(3);
+  sel.extend(after, 1);
+  f.input.dispatchEvent(new Event("selectionchange", { bubbles: true }));
+  expect(sel.focusNode).toBe(after);
+  expect(f.view.readSelection().selectedText).toBe("ב x ");
+});

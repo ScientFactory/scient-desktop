@@ -233,12 +233,14 @@ export function richProse(
       },
       options,
     );
+    // The hidden input reports its own selection changes late. Capture them, so
+    // the live selection is read before its handler restores an older caret.
     doc.addEventListener(
       "selectionchange",
       () => {
         if (!composing && read()) events.change();
       },
-      options,
+      { ...options, capture: true },
     );
     row.addEventListener(
       "blur",
