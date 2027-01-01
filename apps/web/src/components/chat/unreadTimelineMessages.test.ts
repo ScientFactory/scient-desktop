@@ -89,11 +89,17 @@ const row = (id: string): MessagesTimelineRow => ({
 
 it("reads a thread's entries once while they stay the same, and again once they change", () => {
   const key = "records-once";
-  const first = [entry("old")];
-  const readFirst = vi.spyOn(first, "flatMap");
+  const old = entry("old");
+  let reads = 0;
+  const first = new Proxy([old], {
+    get(entries, key, receiver) {
+      if (key === "0") reads++;
+      return Reflect.get(entries, key, receiver);
+    },
+  });
   const countable = new Set(["old", "answer"]);
   for (let frame = 0; frame < 3; frame++) unreadMessagesForThread(key, first, countable);
-  expect(readFirst).toHaveBeenCalledTimes(1);
+  expect(reads).toBe(1);
 
   const second = [...first, entry("answer")];
   expect([...unreadMessagesForThread(key, second, countable).unread]).toEqual(["answer"]);

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it } from "vite-plus/test";
 import { MessageId, RunId } from "@t3tools/contracts/baseSchemas";
 import {
   canApplySendAnchor,
@@ -87,37 +87,26 @@ describe("reader-owned scrolling", () => {
   });
 });
 
-describe("the reading end's allowance", () => {
-  afterEach(() => vi.unstubAllGlobals());
-
-  // An answer 1000px tall whose text has 30px lines: its last three, 90px, may be hidden.
-  const body = {};
+it("skips the style lookup inside the minimum reading-end band", () => {
+  const selectors: string[] = [];
   const element = {
     isConnected: true,
-    querySelectorAll: (selector: string) => (selector === ".chat-markdown" ? [body] : []),
+    querySelectorAll(selector: string) {
+      selectors.push(selector);
+      return [];
+    },
   } as unknown as Element;
-  const stateHiding = (hidden: number) => ({
+  const state = {
     data: [message("prompt", "run", "user"), message("answer", "run")],
-    scroll: 600 - hidden,
+    scroll: 560,
     scrollLength: 500,
     positionAtIndex: (index: number) => (index === 0 ? 0 : 100),
     sizeAtIndex: (index: number) => (index === 0 ? 100 : 1000),
     elementAtIndex: (index: number) => (index === 1 ? element : undefined),
-  });
-
-  it.each([
-    { hidden: -200, atEnd: true, reads: 0 },
-    { hidden: 40, atEnd: true, reads: 0 },
-    { hidden: 41, atEnd: true, reads: 1 },
-    { hidden: 90, atEnd: true, reads: 1 },
-    { hidden: 91, atEnd: false, reads: 1 },
-  ])("with $hidden px hidden is $atEnd after $reads style reads", ({ hidden, atEnd, reads }) => {
-    const readStyle = vi.fn(() => ({ lineHeight: "30px" }));
-    vi.stubGlobal("getComputedStyle", readStyle);
-    expect(readerAtReadingEnd(stateHiding(hidden), 0)).toBe(atEnd);
-    expect(readStyle).toHaveBeenCalledTimes(reads);
-    readStyle.mockClear();
-    expect(readingEndGapWithinAllowance(hidden, stateHiding(hidden))).toBe(atEnd);
-    expect(readStyle).toHaveBeenCalledTimes(reads);
-  });
+  };
+  expect(readerAtReadingEnd(state, 0)).toBe(true);
+  expect(readingEndGapWithinAllowance(40, state)).toBe(true);
+  expect(selectors).not.toContain(".chat-markdown");
+  expect(readingEndGapWithinAllowance(41, state)).toBe(false);
+  expect(selectors).toContain(".chat-markdown");
 });

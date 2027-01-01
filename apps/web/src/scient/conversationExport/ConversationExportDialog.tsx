@@ -53,6 +53,9 @@ import {
 } from "./formatRegistry";
 import "./formats";
 
+// Keep the renderer out of the initial bundle and the dynamic import outside the React component.
+const loadWordDiagrams = () => import("../wordExport/captureDiagrams");
+
 interface OpenRequest {
   readonly threadRef: ScopedThreadRef;
   readonly format: ConversationExportFormat;
@@ -199,8 +202,7 @@ function ConversationExportDialog({ request }: { readonly request: OpenRequest }
               threadRef.environmentId,
               exportRequest,
             );
-            // The Mermaid renderer loads only for a Word export.
-            const { captureWordDiagrams } = await import("../wordExport/captureDiagrams");
+            const { captureWordDiagrams } = await loadWordDiagrams();
             preparedRequest = {
               ...exportRequest,
               diagramCapture: await captureWordDiagrams(diagrams),
