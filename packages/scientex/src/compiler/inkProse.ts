@@ -914,7 +914,7 @@ export function inkProse(
       from,
       to,
       context.setup?.math.macros ?? {},
-      slideMathOptions(context, options),
+      slideMathOptions(context, { ...options, display }),
     );
     if (!math) {
       // Keep a complete but unsupported inline expression visible verbatim.
@@ -999,7 +999,7 @@ export function inkProse(
         mathStart,
         mathEnd,
         context.setup?.math.macros ?? {},
-        slideMathOptions(context, options),
+        slideMathOptions(context, { ...options, display: true }),
       );
       if (!math) return false;
       const label =

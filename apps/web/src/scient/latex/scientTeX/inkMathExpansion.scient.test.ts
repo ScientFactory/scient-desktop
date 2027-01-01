@@ -230,3 +230,13 @@ it("gives generated and repeated characters no editable source", () => {
   expect(block.protectedBlock).toBeUndefined();
   expect(block.fields.map((field) => field.text).filter(Boolean)).toEqual(["Let ", "y", " hold."]);
 });
+
+it.each([
+  [raw`\[`, raw`\]`],
+  ["$$", "$$"],
+  [raw`\begin{equation}`, raw`\end{equation}`],
+])("stacks operator limits in %s displays between prose blocks", (start, end) => {
+  const expression = raw`\operatorname*{argmax}_x f`;
+  const { session } = open(`Let ${start}${expression}${end} finish.`, raw`\usepackage{amsmath}`);
+  expect(print(session.paper.block(1).tree!)).toContain('[roman("argmax")]_stacked("x")');
+});
