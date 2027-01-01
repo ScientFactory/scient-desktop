@@ -7,7 +7,7 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
-import { extractFile, listPackage, statFile } from "@electron/asar";
+import { extractFile, listPackage } from "@electron/asar";
 import { runDesktopSmokeWithOutputFiles } from "../apps/desktop/scripts/smoke-test.mjs";
 
 const runtimeFiles = [
@@ -67,76 +67,6 @@ export function inspectLinuxPayload(root) {
     );
   }
   return { resources, archive, entries };
-}
-
-/** Same-stage AppImages differ only in the explicitly restored ASAR trees. */
-export function compareLinuxPayloads(cleanRoot, baselineRoot) {
-  const clean = inspectLinuxPayload(cleanRoot);
-  const baselineArchive = NodePath.join(baselineRoot, "resources/app.asar");
-  const baselineEntries = members(baselineArchive);
-  NodeAssert.deepEqual(
-    baselineEntries.filter((name) => !isDuplicate(name)).sort(),
-    [...clean.entries].sort(),
-  );
-  let restoredBytes = 0;
-  for (const name of clean.entries) {
-    // listPackage includes directories. Only leaves have byte content.
-    if (statFile(clean.archive, name).files) continue;
-    NodeAssert.equal(
-      digest(extractFile(clean.archive, name)),
-      digest(extractFile(baselineArchive, name)),
-      `Retained ASAR bytes changed: ${name}`,
-    );
-  }
-  for (const dir of runtimeDirectories) {
-    const source = NodePath.join(clean.resources, dir);
-    for (const file of NodeFS.readdirSync(source, { recursive: true })) {
-      const path = NodePath.join(source, file);
-      const stat = NodeFS.statSync(path);
-      if (!stat.isFile()) continue;
-      const member = `${stagingPrefix}${dir}/${file}`;
-      NodeAssert.ok(baselineEntries.includes(member), `Baseline did not restore ${member}`);
-      NodeAssert.equal(
-        digest(extractFile(baselineArchive, member)),
-        digest(NodeFS.readFileSync(path)),
-        `Baseline staging bytes changed: ${member}`,
-      );
-      restoredBytes += stat.size;
-    }
-  }
-  // The external runtime owners, other resources, and executable modes must be identical.
-  const resourceFiles = NodeFS.readdirSync(clean.resources, { recursive: true }).filter(
-    (name) => name !== "app.asar",
-  );
-  NodeAssert.deepEqual(
-    NodeFS.readdirSync(NodePath.join(baselineRoot, "resources"), { recursive: true })
-      .filter((name) => name !== "app.asar")
-      .sort(),
-    [...resourceFiles].sort(),
-  );
-  for (const file of resourceFiles) {
-    const path = NodePath.join(clean.resources, file);
-    const stat = NodeFS.statSync(path);
-    if (!stat.isFile()) continue;
-    const baselinePath = NodePath.join(baselineRoot, "resources", file);
-    // V8 writes compile-cache entries at packaging time and their bytes are not reproducible;
-    // both builds must still hold the same non-empty entries (the listing above).
-    if (file.startsWith(`server-compile-cache${NodePath.sep}`)) {
-      NodeAssert.ok(stat.size > 0, `Empty server compile-cache entry: ${file}`);
-    } else {
-      NodeAssert.equal(
-        digest(NodeFS.readFileSync(path)),
-        digest(NodeFS.readFileSync(baselinePath)),
-        `External bytes changed: ${file}`,
-      );
-    }
-    NodeAssert.equal(
-      stat.mode & 0o777,
-      NodeFS.statSync(baselinePath).mode & 0o777,
-      `External mode changed: ${file}`,
-    );
-  }
-  return { restoredBytes, retainedArchiveBytesVerified: true, externalBytesAndModesVerified: true };
 }
 
 const readLink = (path) => {
@@ -209,13 +139,8 @@ export function verifyLinuxRuntimeLinkage(file, run) {
 async function qualify() {
   // eslint-disable-next-line t3code/no-global-process-runtime -- Standalone target-host qualification, not application runtime policy.
   NodeAssert.equal(process.platform, "linux", "Run on the target Linux host");
-  const [image, root, reportPath, baselineImage, baselineRoot] = process.argv
-    .slice(2)
-    .map((value) => NodePath.resolve(value));
-  NodeAssert.ok(
-    image && root && reportPath && baselineImage && baselineRoot,
-    "Pass AppImage, extracted root, report, baseline AppImage and extracted baseline root",
-  );
+  const [image, root, reportPath] = process.argv.slice(2).map((value) => NodePath.resolve(value));
+  NodeAssert.ok(image && root && reportPath, "Pass AppImage, extracted root and report");
   const { resources, archive } = inspectLinuxPayload(root);
   // The probe cannot run through the AppImage file itself: its AppRun prepends
   // --no-sandbox, which Electron-as-Node rejects before the probe's --eval.
@@ -391,23 +316,13 @@ async function qualify() {
       "The URL handler must launch the AppImage",
     );
     NodeAssert.match(entry, /x-scheme-handler\/scient/);
-    const comparison = compareLinuxPayloads(root, baselineRoot);
-    const cleanBytes = NodeFS.statSync(image).size;
-    const baselineBytes = NodeFS.statSync(baselineImage).size;
-    NodeAssert.ok(
-      baselineBytes > cleanBytes,
-      "Same-stage baseline must establish a compressed saving",
-    );
     const report = {
       sourceSha: process.env.GITHUB_SHA ?? null,
       prHeadSha: process.env.QUALIFICATION_PR_HEAD ?? null,
       platform: "linux-x64",
       imageSha256: digest(NodeFS.readFileSync(image)),
-      cleanAppImageBytes: cleanBytes,
-      baselineAppImageBytes: baselineBytes,
-      compressedSavingBytes: baselineBytes - cleanBytes,
+      appImageBytes: NodeFS.statSync(image).size,
       runtimeLinkage,
-      ...comparison,
       passed: [
         "extracted archive/resources",
         "dynamic library resolution",

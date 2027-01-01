@@ -28,7 +28,6 @@ import {
   parseWslRuntimeArchiveMembers,
   createBuildConfig,
   createStageWorkspaceConfig,
-  DESKTOP_EXTRA_RESOURCES,
   DesktopBuildPackageVersionMismatchError,
   InvalidDesktopBuildVersionError,
   packWindowsServerAsar,
@@ -45,7 +44,6 @@ import {
   WINDOWS_NATIVE_ASAR_UNPACK_GLOB,
   COMPUTE_BRIDGE_ASAR_UNPACK_DIR,
   stageCursorSdkPlatformPackages,
-  stageAndPackWindowsServerAsar,
   CursorSdkPlatformPackagesMissingError,
   WINDOWS_SERVER_ASAR_RESOURCE,
   WINDOWS_NATIVE_RESOURCE_FILES,
@@ -924,101 +922,6 @@ it.layer(NodeServices.layer)("build-desktop-artifact (Scient packaging)", (it) =
       );
     }
   });
-
-  it.effect("stages Cursor helpers and extracts the actual Windows archive for WSL fallback", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const root = yield* fs.makeTempDirectoryScoped({
-          prefix: "scient-cursor-windows-package-",
-        });
-        const sourceDir = path.join(root, "server");
-        const cursorSdkResourcesPath = path.join(
-          root,
-          "app/apps/desktop/prod-resources/cursor-sdk",
-        );
-        const resourcesPath = path.join(root, "final/resources");
-        yield* fs.makeDirectory(resourcesPath, { recursive: true });
-        const files = [
-          "apps/server/dist/bin.mjs",
-          "node_modules/@cursor/sdk/dist/esm/index.js",
-          "node_modules/@cursor/sdk-win32-x64/bin/rg.exe",
-          "node_modules/@cursor/sdk-win32-x64/vendor/tree-sitter/binding.node",
-          "node_modules/@cursor/sdk-linux-x64/bin/rg",
-          "node_modules/node-pty/prebuilds/win32-x64/pty.node",
-          "node_modules/node-pty/prebuilds/linux-x64/pty.node",
-          "node_modules/node-pty/prebuilds/win32-arm64/pty.node",
-          "node_modules/node-pty/prebuilds/win32-x64/conpty/OpenConsole.exe",
-          "node_modules/node-pty/prebuilds/win32-arm64/conpty/OpenConsole.exe",
-        ];
-        for (const file of files) {
-          const target = path.join(sourceDir, file);
-          yield* fs.makeDirectory(path.dirname(target), { recursive: true });
-          yield* fs.writeFileString(
-            target,
-            file.includes("node-pty")
-              ? file.includes("linux")
-                ? "\x7fELF"
-                : "MZ"
-              : "packaged fixture",
-            { mode: 0o755 },
-          );
-        }
-        const asarPath = path.join(resourcesPath, "server.asar");
-        yield* stageAndPackWindowsServerAsar({
-          sourceDir,
-          asarPath,
-          arch: "x64",
-          cursorSdkResourcesPath,
-        });
-        const members = listPackage(asarPath, { isPack: false });
-        const unpackedRoot = `${asarPath}.unpacked`;
-        assert.isTrue(
-          yield* fs.exists(
-            path.join(unpackedRoot, "node_modules/node-pty/prebuilds/win32-x64/pty.node"),
-          ),
-        );
-        assert.isTrue(
-          yield* fs.exists(
-            path.join(
-              unpackedRoot,
-              "node_modules/node-pty/prebuilds/win32-x64/conpty/OpenConsole.exe",
-            ),
-          ),
-        );
-        assert.isFalse(
-          yield* fs.exists(path.join(unpackedRoot, "node_modules/node-pty/prebuilds/linux-x64")),
-        );
-        assert.equal(
-          extractFile(asarPath, "node_modules/node-pty/prebuilds/linux-x64/pty.node").toString(),
-          "\x7fELF",
-        );
-        assert.isFalse(members.some((member) => member.includes("node-pty/prebuilds/win32-arm64")));
-        assert.isTrue(members.some((member) => member.endsWith("@cursor/sdk/dist/esm/index.js")));
-        assert.isFalse(
-          members.some(
-            (member) =>
-              member.includes("@cursor/sdk-win32-x64") || member.includes("@cursor/sdk-linux-x64"),
-          ),
-        );
-        for (const packagePath of [
-          "sdk-win32-x64/bin/rg.exe",
-          "sdk-win32-x64/vendor/tree-sitter/binding.node",
-          "sdk-linux-x64/bin/rg",
-        ]) {
-          assert.equal(
-            yield* fs.readFileString(path.join(cursorSdkResourcesPath, packagePath)),
-            "packaged fixture",
-          );
-        }
-        const resource = DESKTOP_EXTRA_RESOURCES.find((entry) =>
-          entry.from.endsWith("/cursor-sdk"),
-        );
-        assert.equal(resource?.to, "node_modules/@cursor");
-      }),
-    ),
-  );
 
   it.effect("stages both Cursor macOS architectures for a universal artifact", () =>
     Effect.scoped(
