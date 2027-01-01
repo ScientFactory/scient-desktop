@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 import {
+  type ContextHandoffId,
   EventId,
   MessageId,
   ProviderThreadId,
@@ -32,6 +33,7 @@ import {
   ClaudeAppendSystemPromptFileError,
   ClaudeBackgroundWorkBlocksQueryReplacementError,
 } from "../src/orchestration-v2/Adapters/ClaudeAdapter.ts";
+import { projectThreadProjectionForWire } from "../src/orchestration-v2/WireProjection.ts";
 import { AntigravityProviderCapabilities } from "../src/provider/acp/AntigravityConfig.ts";
 import { inputLimitAdvice } from "../src/provider/acp/AntigravityInputLimit.ts";
 import { makeProviderThread, makeTurnItem } from "../testkit/PersistenceFixtures.ts";
@@ -42,7 +44,10 @@ import {
   losesSession,
   makeLegacyRecords,
   offersBeforeAcceptance,
+  recordsTurns,
+  sentTo,
   type StorySession,
+  type StoryTurn,
   unloads,
 } from "../testkit/story/ScientStory.ts";
 import { Provider, Story, type StoryOptions, Thread } from "../testkit/story/Story.ts";
@@ -98,6 +103,14 @@ const handoffStory = (
   const { adapt, injects, losesSession: scriptResumeThread = false, window } = options;
   const injected: Array<ProviderAdapter.ProviderAdapterHistoricalContext> = [];
   const replacements = { count: 0 };
+  const turns: Array<StoryTurn> = [];
+  const counted = (session: StorySession): StorySession => ({
+    ...recordsTurns(turns, session),
+    ensureThread: (input) => {
+      if (input.forceNewNativeThread === true) replacements.count += 1;
+      return session.ensureThread(input);
+    },
+  });
   const story = Story.make({
     name,
     defaultModel: codexModel,
@@ -105,17 +118,16 @@ const handoffStory = (
       ? {}
       : { wrapProjectionStore: options.wrapProjectionStore }),
     providers: {
-      codex: { driver: "codex" },
+      codex: {
+        driver: "codex",
+        adapt: adaptSession(counted),
+      },
       claude: {
         driver: "claudeAgent",
         scriptResumeThread,
         adapt: adaptSession((session) => {
           const reported: StorySession = {
-            ...session,
-            ensureThread: (input) => {
-              if (input.forceNewNativeThread === true) replacements.count += 1;
-              return session.ensureThread(input);
-            },
+            ...counted(session),
             ...(window === undefined
               ? {}
               : {
@@ -137,7 +149,7 @@ const handoffStory = (
       },
     },
   });
-  return { story, injected, replacements, ...story.providers };
+  return { story, injected, replacements, turns, ...story.providers };
 };
 
 describe("Spec: rewinding to a switched prompt", () => {
@@ -145,6 +157,10 @@ describe("Spec: rewinding to a switched prompt", () => {
   /** A provider that cannot open never leaves a file checkpoint before the switched prompt. */
   const rewinds = (name: string, rollback: Rollback, scriptResume = false) => {
     const t = Thread.ref(`edit-first-handoff-${name}`);
+    const turns: Array<StoryTurn> = [];
+    const targets: Array<unknown> = [];
+    /** What the first switch stored: its handoff, and where a rewind to before it goes. */
+    const first: { handoff?: ContextHandoffId; target?: unknown } = {};
     const model = { instanceId: ProviderInstanceId.make("target"), model: "target-model" };
     const story = Story.make({
       name: `edit-first-handoff-${name}`,
@@ -156,9 +172,10 @@ describe("Spec: rewinding to a switched prompt", () => {
           scriptResumeThread: scriptResume,
           ...(rollback === "replaces native" ? { capabilities: AcpProviderCapabilities } : {}),
           adapt: adaptSession((session) => ({
-            ...offersBeforeAcceptance(session),
+            ...recordsTurns(turns, offersBeforeAcceptance(session)),
             rollbackThread: (input) =>
-              session.rollbackThread(input).pipe(
+              Effect.sync(() => targets.push(input.target)).pipe(
+                Effect.andThen(session.rollbackThread(input)),
                 Effect.map((snapshot) => {
                   const { providerThread } = snapshot;
                   if (rollback === "truncates" || providerThread.nativeThreadRef === null)
@@ -205,6 +222,24 @@ describe("Spec: rewinding to a switched prompt", () => {
       ...answers(t, target, /ORIGINAL_REQUEST[\s\S]*FIRST_EDIT$/),
       Story.when(Thread.send(t, "LATER_PROMPT")),
       ...answers(t, target, "LATER_PROMPT"),
+      Story.runs(t, ["failed", "completed", "completed"]),
+      Story.projection(t, (p) => {
+        assert.isNull(p.runs[0]?.checkpointId);
+        const handoff = handoffTo(p, 2);
+        assert.equal(handoff?.delivery?.status, "inline");
+        first.handoff = handoff!.id;
+        const start = p.checkpoints.find(
+          ({ appRunOrdinal, ordinalWithinScope }) =>
+            appRunOrdinal === null && ordinalWithinScope === 1,
+        );
+        assert.isDefined(start);
+        first.target = { type: "thread_start", checkpointId: start.id, appRunOrdinal: 0 };
+        // Clients offer only the conversation here, since there are no files to go back to.
+        assert.isTrue(
+          projectThreadProjectionForWire(p).checkpoints.find(({ id }) => id === start.id)
+            ?.conversationOnly,
+        );
+      }),
       // The failed run left no files to restore; the conversation can still rewind.
       Story.when(Thread.rollback(t, 1, { restoreFiles: true })),
       Story.rejected("OrchestratorDispatchError", /no file checkpoint/),
@@ -212,14 +247,21 @@ describe("Spec: rewinding to a switched prompt", () => {
       Story.call(target.rollbackThread, { threadId: t, target: { type: "thread_start" } }),
       Story.succeed(target.rollbackThread),
       Story.runs(t, ["failed", "rolled_back", "rolled_back"]),
+      Story.projection(t, ({ providerThreads, thread }) => {
+        assert.deepEqual(targets, [first.target]);
+        assert.equal(
+          providerThreads.find(({ id }) => id === thread.activeProviderThreadId)?.lastRunOrdinal,
+          1,
+        );
+      }),
     ];
-    return { t, story, target, rewound };
+    return { t, story, target, rewound, turns, first };
   };
 
   it.effect.each(["truncates", "replaces provider", "replaces native"] as const)(
     "an edited prompt carries the failed request once when a rollback %s",
     (rollback) => {
-      const { t, story, target, rewound } = rewinds(rollback, rollback);
+      const { t, story, target, rewound, first } = rewinds(rollback, rollback);
       return story(
         ...rewound,
         Story.when(Thread.send(t, "SECOND_EDIT")),
@@ -233,10 +275,15 @@ describe("Spec: rewinding to a switched prompt", () => {
         Story.projection(t, ({ contextHandoffs, runs, turnItems, visibleTurnItems }) => {
           const edit = runs[3]!;
           const shown = turnItems.filter((item) => item.type === "handoff");
-          assert.lengthOf(contextHandoffs, 1);
+          assert.equal(edit.status, "completed");
+          assert.equal(runs[4]?.status, "completed");
+          assert.deepEqual(
+            contextHandoffs.map(({ id }) => id),
+            [first.handoff!],
+          );
           assert.deepEqual(
             shown.map((item) => [item.contextHandoffId, item.runId]),
-            [[contextHandoffs[0]!.id, edit.id]],
+            [[first.handoff!, edit.id]],
           );
           const types = visibleTurnItems.flatMap(({ item }) =>
             item.runId === edit.id ? [item.type] : [],
@@ -255,7 +302,7 @@ describe("Spec: rewinding to a switched prompt", () => {
   it.effect(
     "a slash command before the edit leaves the failed request to the edit, each time",
     () => {
-      const { t, story, target, rewound } = rewinds("slash", "truncates");
+      const { t, story, target, rewound, turns, first } = rewinds("slash", "truncates");
       const edited = (edit: string) => [
         Story.when(Thread.send(t, edit)),
         ...answers(
@@ -268,10 +315,19 @@ describe("Spec: rewinding to a switched prompt", () => {
         Story.when(Thread.send(t, `AFTER_${edit}`)),
         ...answers(t, target, `AFTER_${edit}`),
       ];
-      const undelivered = Story.projection(t, ({ contextHandoffs }) => {
-        assert.lengthOf(contextHandoffs, 1);
-        assert.isUndefined(contextHandoffs[0]?.delivery);
+      const undelivered = Story.projection(t, ({ contextHandoffs, runs }) => {
+        assert.equal(runs[3]?.status, "completed");
+        assert.deepEqual(
+          contextHandoffs.map(({ delivery, id }) => [id, delivery === undefined]),
+          [[first.handoff!, true]],
+        );
       });
+      /** From the command on, every prompt goes to the session the command ran in. */
+      const sameSession = (count: number) => {
+        const sessions = turns.slice(2).map(sentTo);
+        assert.isString(sessions[0]);
+        assert.deepEqual(sessions, Array(count).fill(sessions[0]));
+      };
       return story(
         ...rewound,
         Story.when(Thread.send(t, "/goal")),
@@ -279,9 +335,18 @@ describe("Spec: rewinding to a switched prompt", () => {
         undelivered,
         ...edited("SECOND_EDIT"),
         Story.projection(t, ({ contextHandoffs, runs, turnItems }) => {
-          assert.equal(contextHandoffs[0]?.delivery?.status, "inline");
-          assert.equal(turnItems.find((item) => item.type === "handoff")?.runId, runs[3]!.id);
+          assert.deepEqual(
+            contextHandoffs.map(({ delivery, id }) => [id as string, delivery?.status]),
+            [[first.handoff!, "inline"]],
+          );
+          assert.deepEqual(
+            turnItems.flatMap((item) =>
+              item.type === "handoff" ? [[item.contextHandoffId, item.runId]] : [],
+            ),
+            [[first.handoff!, runs[3]!.id]],
+          );
           assert.equal(runs[4]?.providerThreadId, runs[3]?.providerThreadId);
+          sameSession(3);
         }),
         // Editing again rewinds to the command's own checkpoint and takes the delivery back.
         Story.when(Thread.rollback(t, 4, { restoreFiles: false })),
@@ -289,6 +354,11 @@ describe("Spec: rewinding to a switched prompt", () => {
         Story.succeed(target.rollbackThread),
         undelivered,
         ...edited("THIRD_EDIT"),
+        Story.runs(t, [
+          ...(["failed", "rolled_back", "rolled_back", "completed"] as const),
+          ...(["rolled_back", "rolled_back", "completed", "completed"] as const),
+        ]),
+        Story.projection(t, () => sameSession(5)),
       );
     },
   );
@@ -305,6 +375,7 @@ describe("Spec: rewinding to a switched prompt", () => {
         target.startTurn,
         Provider.startError("background work", { refusedBeforePrompt: true }),
       ),
+      Story.runs(t, ["failed", "rolled_back", "rolled_back", "failed"]),
       Story.emit(Provider.streamEnded(t)),
       Story.when(Thread.send(t, "CONTINUE")),
       ...losesSession(t, target),
@@ -313,11 +384,12 @@ describe("Spec: rewinding to a switched prompt", () => {
         target,
         /^(?![\s\S]*(FIRST_EDIT|LATER_PROMPT))[\s\S]*ORIGINAL_REQUEST[\s\S]*SECOND_EDIT[\s\S]*CONTINUE$/,
       ),
+      Story.runs(t, ["failed", "rolled_back", "rolled_back", "failed", "completed"]),
     );
   });
 
   it.effect("an edit whose delivery was never recorded moves to a fresh session, once", () => {
-    const { t, story, target, rewound } = rewinds("unrecorded", "truncates");
+    const { t, story, target, rewound, turns, first } = rewinds("unrecorded", "truncates");
     let unrecorded: string | undefined;
     return story(
       ...rewound,
@@ -347,6 +419,22 @@ describe("Spec: rewinding to a switched prompt", () => {
       }),
       Story.when(Thread.send(t, "CONTINUE")),
       ...answers(t, target, "CONTINUE"),
+      Story.projection(t, ({ runs, turnItems }) => {
+        assert.deepEqual(
+          runs.slice(3).map(({ status }) => status),
+          ["completed", "completed", "completed"],
+        );
+        assert.equal(
+          turnItems.find(
+            (item) => item.type === "handoff" && item.contextHandoffId === first.handoff,
+          )?.runId,
+          runs[3]!.id,
+        );
+        const [recovered, next] = turns.slice(-2).map(sentTo);
+        assert.isString(recovered);
+        assert.notEqual(recovered, unrecorded);
+        assert.equal(next, recovered);
+      }),
     );
   });
 });
@@ -383,7 +471,7 @@ describe("Spec: a handoff within the provider's context window", () => {
   it.effect("compacting before the history arrived fails and leaves it to the next prompt", () => {
     const t = Thread.ref("compact-too-early");
     const legacy = makeLegacyRecords();
-    const { story, codex, claude } = handoffStory("compact-too-early", legacy);
+    const { story, turns, codex, claude } = handoffStory("compact-too-early", legacy);
     return story(
       ...begins(t),
       Story.when(Thread.send(t, "/compact", { modelSelection: claudeModel })),
@@ -392,6 +480,7 @@ describe("Spec: a handoff within the provider's context window", () => {
         assert.equal(runs.at(-1)?.status, "failed");
         assert.isTrue(turnItems.some((item) => item.title === "Nothing to compact yet"));
         assert.isUndefined(contextHandoffs.at(-1)?.delivery);
+        assert.lengthOf(turns, 1);
       }),
       // Handoffs stored by older versions have no selected history of their own.
       Story.when(
@@ -417,7 +506,7 @@ describe("Spec: a handoff within the provider's context window", () => {
     () => {
       const t = Thread.ref("reported-capacity");
       const attachments = screenshots(8);
-      const { story, injected, codex, claude } = handoffStory("reported-capacity", {
+      const { story, injected, turns, codex, claude } = handoffStory("reported-capacity", {
         injects: true,
         // The new session repeats usage from the account's last one; only its window is real.
         adapt: (session) => ({
@@ -437,9 +526,11 @@ describe("Spec: a handoff within the provider's context window", () => {
         Story.when(Thread.send(t, current, { modelSelection: claudeModel, attachments })),
         ...unloads(t, codex),
         ...answers(t, claude, current, { attachments: attachments.map(({ name }) => name) }),
-        Story.projection(t, ({ contextHandoffs }) => {
+        Story.projection(t, ({ contextHandoffs, runs }) => {
+          assert.equal(runs.at(-1)?.status, "completed");
           assert.equal(contextHandoffs.at(-1)?.delivery?.status, "injected");
           assert.include(JSON.stringify(injected), "ORIGINAL_REQUEST");
+          assert.deepEqual(turns.at(-1)?.message.attachments, attachments);
         }),
       );
     },
@@ -451,7 +542,7 @@ describe("Spec: a handoff within the provider's context window", () => {
       const t = Thread.ref("larger-window-option");
       const attachments = screenshots(8);
       const larger = { ...claudeModel, options: [{ id: "contextWindow", value: "1m" }] };
-      const { story, injected, codex, claude } = handoffStory("larger-window-option", {
+      const { story, injected, turns, codex, claude } = handoffStory("larger-window-option", {
         injects: true,
         window: ({ options }) => (options === undefined ? 32_000 : 1_000_000),
       });
@@ -464,7 +555,20 @@ describe("Spec: a handoff within the provider's context window", () => {
         Story.when(Thread.send(t, "Establish target", { modelSelection: claudeModel })),
         ...unloads(t, codex),
         Story.turnStarts(t, "Establish target", { provider: claude }),
-        Story.emit(Provider.contextUsage(t, nearlyFull)),
+        // The threshold belongs to the smaller window, so it must not survive the larger one.
+        Story.emit(
+          altered(Provider.contextUsage(t, nearlyFull), (event) =>
+            event.type === "provider_thread.updated"
+              ? {
+                  ...event,
+                  providerThread: {
+                    ...event.providerThread,
+                    contextUsage: { ...nearlyFull, autoCompactThreshold: 31_000 },
+                  },
+                }
+              : event,
+          ),
+        ),
         Story.emit(Provider.turnCompleted(t)),
         Story.when(Thread.send(t, "NEW_CONSTRAINT", { modelSelection: codexModel })),
         ...unloads(t, claude),
@@ -479,7 +583,7 @@ describe("Spec: a handoff within the provider's context window", () => {
         Story.fail(claude.startTurn, Provider.startError("transient")),
         Story.projection(t, ({ providerThreads, runs }) => {
           assert.equal(runs.at(-1)?.status, "failed");
-          assert.include(claudeThread(providerThreads)?.contextUsage, {
+          assert.deepEqual(claudeThread(providerThreads)?.contextUsage, {
             usedTokens: 30_000,
             maxTokens: 1_000_000,
           });
@@ -487,9 +591,13 @@ describe("Spec: a handoff within the provider's context window", () => {
         Story.when(Thread.send(t, current, { modelSelection: larger, attachments })),
         ...answers(t, claude, current, { attachments: attachments.map(({ name }) => name) }),
         Story.projection(t, (p) => {
+          assert.equal(p.runs.at(-1)?.status, "completed");
           assert.equal(nativeIdOf(claudeThread(p.providerThreads)), nativeId);
+          assert.equal(sentTo(turns.at(-1)), nativeId);
           assert.equal(handoffTo(p, 4)?.delivery?.status, "injected");
           assert.include(JSON.stringify(injected), "NEW_CONSTRAINT");
+          assert.include(JSON.stringify(injected), "ORIGINAL_REQUEST");
+          assert.deepEqual(turns.at(-1)?.message.attachments, attachments);
         }),
       );
     },
@@ -539,8 +647,10 @@ describe("Spec: a handoff within the provider's context window", () => {
         window: 32_000,
         injects: kind !== "inline",
       });
-      const { story, injected, replacements, codex, claude } = handoff;
+      const { story, injected, replacements, turns, codex, claude } = handoff;
       const attachments = screenshots(1);
+      const toClaude = () =>
+        turns.filter((turn) => turn.modelSelection.instanceId === claudeModel.instanceId);
       let injections = 0;
       const everything = /ORIGINAL_REQUEST[\s\S]*ORIGINAL_WORK[\s\S]*NEW_CONSTRAINT/;
       return story(
@@ -559,14 +669,30 @@ describe("Spec: a handoff within the provider's context window", () => {
             : "CURRENT_REQUEST",
           { attachments: ["screenshot-0.png"] },
         ),
-        Story.projection(t, () => {
+        Story.projection(t, (p) => {
           assert.equal(replacements.count, 1);
           injections = injected.length;
           if (kind !== "inline") assert.match(JSON.stringify(injected.at(-1)), everything);
+          const run = p.runs.at(-1)!;
+          assert.equal(run.status, "completed");
+          assert.equal(handoffTo(p)?.delivery?.status, kind === "inline" ? "inline" : "injected");
+          const [full, fresh] = toClaude();
+          assert.isString(sentTo(full));
+          assert.notEqual(sentTo(fresh), sentTo(full));
+          assert.equal(
+            p.attempts.find(({ id }) => id === run.activeAttemptId)?.nativeThreadId,
+            sentTo(fresh),
+          );
+          assert.deepEqual(fresh?.message.attachments, attachments);
         }),
         Story.when(Thread.send(t, "FOLLOW_UP")),
         ...answers(t, claude, "FOLLOW_UP"),
-        Story.projection(t, () => assert.lengthOf(injected, injections)),
+        Story.projection(t, ({ runs }) => {
+          assert.equal(runs.at(-1)?.status, "completed");
+          assert.equal(replacements.count, 1);
+          assert.lengthOf(injected, injections);
+          assert.equal(sentTo(toClaude()[2]), sentTo(toClaude()[1]));
+        }),
         // What the abandoned session held no longer counts against its replacement.
         ...(kind === "estimated"
           ? [
@@ -576,7 +702,11 @@ describe("Spec: a handoff within the provider's context window", () => {
               Story.when(Thread.send(t, "RETURN", { modelSelection: claudeModel })),
               ...unloads(t, codex),
               ...answers(t, claude, /RETURN$/),
-              Story.projection(t, () => assert.equal(replacements.count, 1)),
+              Story.projection(t, ({ runs }) => {
+                assert.equal(runs.at(-1)?.status, "completed");
+                assert.equal(replacements.count, 1);
+                assert.equal(sentTo(toClaude()[3]), sentTo(toClaude()[1]));
+              }),
             ]
           : []),
       );
@@ -624,11 +754,16 @@ describe("Spec: a handoff within the provider's context window", () => {
           assert.deepEqual(messages.at(-1)?.attachments, attachments);
           const error = turnItems.findLast((item) => item.type === "error");
           assert(error?.type === "error");
-          assert.equal(
-            error.failure.message.startsWith(
-              "The target provider still has background work running.",
+          const working =
+            "The target provider still has background work running. Wait for it to finish or stop it before retrying the handoff.";
+          if (backgroundWork) assert.equal(error.failure.message, working);
+          else assert.notEqual(error.failure.message, working);
+          // Only the earlier turn reached this provider.
+          assert.lengthOf(
+            handoff.turns.filter(
+              (turn) => turn.modelSelection.instanceId === claudeModel.instanceId,
             ),
-            backgroundWork,
+            1,
           );
         }),
       );
@@ -646,7 +781,7 @@ describe("Spec: a handoff within the provider's context window", () => {
     const t = Thread.ref("prior-images");
     const legacy = makeLegacyRecords();
     const replaced = images === "a replaced session held";
-    const { story, injected, codex, claude } = handoffStory("prior-images", {
+    const { story, injected, replacements, codex, claude } = handoffStory("prior-images", {
       ...legacy,
       window: 32_000,
       injects: images !== "only the other provider saw",
@@ -695,6 +830,23 @@ describe("Spec: a handoff within the provider's context window", () => {
             ...unloads(t, codex),
             ...losesSession(t, claude),
             ...answers(t, claude, /REPLACE$/),
+            // An older version also stored no list of what the replacement session got.
+            Story.when(
+              legacy.before(Thread.send(t, "AFTER_REPLACE"), (p) => {
+                const { history: _history, ...handoff } = handoffTo(p)!;
+                const { nativeThreadId, status } = handoff.delivery!;
+                return [
+                  {
+                    id: EventId.make("legacy-replacement-handoff"),
+                    type: "context-handoff.updated",
+                    threadId: t,
+                    occurredAt: handoff.updatedAt,
+                    payload: { ...handoff, delivery: { nativeThreadId, status, itemIds: [] } },
+                  },
+                ];
+              }),
+            ),
+            ...answers(t, claude, "AFTER_REPLACE"),
           ]
         : []),
       ...switches(constraint),
@@ -708,15 +860,29 @@ describe("Spec: a handoff within the provider's context window", () => {
           ? /NEW_CONSTRAINT q{9000}[\s\S]*CURRENT_REQUEST$/
           : "CURRENT_REQUEST",
       ),
-      Story.projection(t, ({ contextHandoffs, runs, turnItems }) => {
+      Story.projection(t, (p) => {
+        const { attempts, contextHandoffs, providerThreads, runs, turnItems } = p;
         const item = turnItems.find(
           (candidate) => candidate.type === "user_message" && candidate.text === constraint,
         );
         assert.isDefined(item);
-        const delivered = contextHandoffs
+        const deliveries = contextHandoffs
           .filter(({ targetRunId }) => targetRunId === runs.at(-1)!.id)
-          .flatMap(({ delivery }) => delivery?.itemIds ?? []);
+          .map(({ delivery }) => delivery);
+        const delivered = deliveries.flatMap((delivery) => delivery?.itemIds ?? []);
         assert.equal(delivered.includes(item.id), fits);
+        assert.equal(
+          deliveries.some((delivery) => delivery?.omittedItemIds?.includes(item.id)),
+          !fits,
+        );
+        assert.equal(runs.at(-1)?.status, "completed");
+        const attempt = attempts.find(({ id }) => id === runs.at(-1)?.activeAttemptId);
+        assert.isString(attempt?.nativeThreadId);
+        assert.equal(
+          attempt?.nativeThreadId,
+          nativeIdOf(providerThreads.find(({ id }) => id === attempt?.providerThreadId)),
+        );
+        assert.equal(replacements.count, replaced ? 1 : 0);
         if (images !== "only the other provider saw")
           assert.equal(JSON.stringify(injected).includes(constraint), fits);
       }),
@@ -731,7 +897,7 @@ describe("Spec: a handoff within the provider's context window", () => {
       losesSession: true,
       adapt: (session) => ({ ...session, canReuseContextUsage: () => true }),
     });
-    const { story, codex, claude } = handoff;
+    const { story, replacements, turns, codex, claude } = handoff;
     return story(
       ...begins(t),
       Story.when(
@@ -760,6 +926,26 @@ describe("Spec: a handoff within the provider's context window", () => {
         );
         assert.match(nativeIdOf(target) ?? "", /:fresh-1$/);
         assert.isNull(target?.contextUsage);
+        assert.equal(replacements.count, 1);
+        assert.equal(turns.at(-1)?.modelSelection.instanceId, codexModel.instanceId);
+      }),
+    );
+  });
+
+  it.effect("a long prompt still gets what the other provider did injected beside it", () => {
+    const t = Thread.ref("long-return");
+    const handoff = handoffStory("long-return", { injects: true, window: 32_000 });
+    const { story, injected, turns, claude } = handoff;
+    const current = "x".repeat(9_000);
+    return story(
+      ...returns(t, handoff, current, {}),
+      ...answers(t, claude, current),
+      Story.projection(t, (p) => {
+        assert.equal(p.runs.at(-1)?.status, "completed");
+        assert.equal(handoffTo(p)?.delivery?.status, "injected");
+        assert.match(JSON.stringify(injected[0]), /ORIGINAL_REQUEST/);
+        assert.match(JSON.stringify(injected[1]), /NEW_CONSTRAINT/);
+        assert.equal(sentTo(turns.at(-1)), sentTo(turns[1]));
       }),
     );
   });
@@ -780,10 +966,13 @@ describe("Spec: retrying a switched prompt that failed", () => {
     { missed: "x".repeat(7_000), retry: "y".repeat(10_000) },
   ])("adds only the missed request to the history the session already has", ({ missed, retry }) => {
     const t = Thread.ref("retry-in-session");
-    const { story, injected, replacements, codex, claude } = handoffStory("retry-in-session", {
-      injects: true,
-      window: 32_000,
-    });
+    const { story, injected, replacements, turns, codex, claude } = handoffStory(
+      "retry-in-session",
+      {
+        injects: true,
+        window: 32_000,
+      },
+    );
     const fits = missed.length < 7_000;
     let handoffs = 0;
     const followUp = "z".repeat(6_000);
@@ -791,6 +980,7 @@ describe("Spec: retrying a switched prompt that failed", () => {
       ...switched(t, codex, missed),
       Story.call(claude.startTurn, { threadId: t, text: missed }),
       Story.fail(claude.startTurn, Provider.startError("failed after the injection")),
+      Story.runs(t, ["completed", "failed"]),
       Story.projection(t, ({ contextHandoffs }) => {
         assert.equal(contextHandoffs.at(-1)?.delivery?.status, "injected");
         assert.lengthOf(injected, 1);
@@ -810,10 +1000,12 @@ describe("Spec: retrying a switched prompt that failed", () => {
         assert.equal(delivery?.itemIds.includes(item.id), fits);
         assert.equal(delivery?.omittedItemIds?.includes(item.id) ?? false, !fits);
         assert.equal(replacements.count, 0);
+        assert.equal(sentTo(turns[2]), sentTo(turns[1]));
         handoffs = p.contextHandoffs.length;
       }),
       Story.when(Thread.send(t, followUp)),
       ...answers(t, claude, followUp),
+      Story.runs(t, ["completed", "failed", "completed", "completed"]),
       Story.projection(t, ({ contextHandoffs }) => {
         assert.lengthOf(injected, 2);
         assert.lengthOf(contextHandoffs, handoffs);
@@ -827,7 +1019,9 @@ describe("Spec: retrying a switched prompt that failed", () => {
       const t = Thread.ref("retry-in-fresh-session");
       const lost = reason === "whose injection went unanswered";
       let unanswered = lost;
-      const { story, injected, replacements, codex, claude } = handoffStory("retry-fresh", {
+      let left: string | undefined;
+      let handoffs = 0;
+      const { story, injected, replacements, turns, codex, claude } = handoffStory("retry-fresh", {
         injects: true,
         window: 32_000,
         adapt: (session) => ({
@@ -864,12 +1058,20 @@ describe("Spec: retrying a switched prompt that failed", () => {
             ]),
         Story.projection(t, ({ contextHandoffs, runs }) => {
           assert.equal(runs.at(-1)?.status, "failed");
-          assert.equal(contextHandoffs.at(-1)?.delivery?.status, lost ? "pending" : "injected");
+          const delivery = contextHandoffs.at(-1)?.delivery;
+          assert.equal(delivery?.status, lost ? "pending" : "injected");
+          left = delivery?.nativeThreadId;
+          assert.isString(left);
           assert.lengthOf(injected, 1);
         }),
         Story.when(Thread.send(t, "RETRY")),
         ...answers(t, claude, "RETRY"),
-        Story.projection(t, () => {
+        Story.projection(t, (p) => {
+          const fresh = handoffTo(p)?.delivery?.nativeThreadId;
+          assert.isString(fresh);
+          assert.notEqual(fresh, left);
+          assert.equal(sentTo(turns.at(-1)), fresh);
+          handoffs = p.contextHandoffs.length;
           assert.equal(replacements.count, 1);
           assert.lengthOf(injected, 2);
           const history = JSON.stringify(injected[1]);
@@ -878,7 +1080,12 @@ describe("Spec: retrying a switched prompt that failed", () => {
         }),
         Story.when(Thread.send(t, "FOLLOW_UP")),
         ...answers(t, claude, "FOLLOW_UP"),
-        Story.projection(t, () => assert.lengthOf(injected, 2)),
+        Story.runs(t, ["completed", "failed", "completed", "completed"]),
+        Story.projection(t, ({ contextHandoffs }) => {
+          assert.lengthOf(injected, 2);
+          assert.equal(replacements.count, 1);
+          assert.lengthOf(contextHandoffs, handoffs);
+        }),
       );
     },
   );
@@ -891,7 +1098,7 @@ describe("Spec: retrying a switched prompt that failed", () => {
 
   it.effect("starts refused before the prompt keep the session and resend what it missed", () => {
     const t = Thread.ref("refused-starts");
-    const { story, replacements, codex } = handoffStory("refused-starts");
+    const { story, replacements, turns, codex } = handoffStory("refused-starts");
     const causes: ReadonlyArray<readonly [prompt: string, cause: unknown]> = [
       ["MISSED_1", new ClaudeBackgroundWorkBlocksQueryReplacementError()],
       // From here on each prompt carries the ones before it, and must take them back.
@@ -952,7 +1159,13 @@ describe("Spec: retrying a switched prompt that failed", () => {
         new RegExp(`^(?![\\s\\S]*BASELINE)[\\s\\S]*${missed(causes.length)}[\\s\\S]*RETRY$`),
         { attachments: ["screenshot-0.png"] },
       ),
-      Story.projection(t, () => assert.equal(replacements.count, 0)),
+      Story.projection(t, ({ runs }) => {
+        assert.equal(runs.at(-1)?.status, "completed");
+        assert.equal(replacements.count, 0);
+        assert.isString(sentTo(turns[0]));
+        for (const turn of turns) assert.equal(sentTo(turn), sentTo(turns[0]));
+        assert.deepEqual(turns.at(-1)?.message.attachments, screenshots(1));
+      }),
       Story.when(Thread.send(t, "FOLLOW_UP")),
       ...answers(t, codex, "FOLLOW_UP", { attachments: [] }),
     );
@@ -963,10 +1176,13 @@ describe("Spec: retrying a switched prompt that failed", () => {
     (between) => {
       const t = Thread.ref("missed-images");
       const replaced = between === "a replaced session";
-      const { story, injected, replacements, codex, claude } = handoffStory("missed-images", {
-        injects: !replaced,
-        losesSession: replaced,
-      });
+      const { story, injected, replacements, turns, codex, claude } = handoffStory(
+        "missed-images",
+        {
+          injects: !replaced,
+          losesSession: replaced,
+        },
+      );
       return story(
         Story.runningTurn(t, "ORIGINAL_REQUEST"),
         Story.emit(Provider.turnCompleted(t)),
@@ -979,13 +1195,17 @@ describe("Spec: retrying a switched prompt that failed", () => {
           claude.startTurn,
           Provider.startError(new ClaudeBackgroundWorkBlocksQueryReplacementError()),
         ),
+        Story.runs(t, ["completed", "failed"]),
         Story.when(Thread.send(t, "RETRY")),
         ...(replaced ? losesSession(t, claude) : []),
         ...answers(t, claude, replaced ? /ORIGINAL_REQUEST[\s\S]*MISSED[\s\S]*RETRY$/ : "RETRY", {
           attachments: ["screenshot-0.png"],
         }),
+        Story.runs(t, ["completed", "failed", "completed"]),
         Story.projection(t, () => {
           assert.equal(replacements.count, replaced ? 1 : 0);
+          assert.equal(sentTo(turns[2]) === sentTo(turns[1]), !replaced);
+          assert.deepEqual(turns[2]?.message.attachments, screenshots(1));
           if (!replaced) assert.include(JSON.stringify(injected), "MISSED");
         }),
       );
@@ -994,7 +1214,7 @@ describe("Spec: retrying a switched prompt that failed", () => {
 
   it.effect("refuses a prompt that recovered attachments push over the input limit", () => {
     const t = Thread.ref("recovered-attachment-limit");
-    const { story, codex } = handoffStory("recovered-attachment-limit");
+    const { story, turns, codex } = handoffStory("recovered-attachment-limit");
     // Fits by itself, as does the later prompt; together they do not.
     const capture: ChatImageAttachment = {
       ...screenshot("window"),
@@ -1019,6 +1239,14 @@ describe("Spec: retrying a switched prompt that failed", () => {
       Story.runs(t, ["completed", "completed", "failed", "failed"]),
       Story.when(Thread.send(t, "RETRY")),
       ...answers(t, codex, /MISSED[\s\S]*RETRY$/, { attachments: ["window.png"] }),
+      Story.projection(t, () => {
+        // The refused prompt never reached the provider.
+        assert.deepEqual(
+          turns.map(({ message }) => message.attachments.length),
+          [0, 0, 1, 1],
+        );
+        assert.deepEqual(turns.at(-1)?.message.attachments, [capture]);
+      }),
     );
   });
 
@@ -1068,7 +1296,7 @@ describe("Spec: a native session that cannot continue", () => {
     "a start that finds the session gone continues in a fresh one within its run (%s)",
     (method) => {
       const t = Thread.ref("lost-on-start");
-      const { story, codex } = handoffStory("lost-on-start");
+      const { story, replacements, turns, codex } = handoffStory("lost-on-start");
       return story(
         Story.runningTurn(t, "ORIGINAL_REQUEST"),
         Story.emit(Provider.turnCompleted(t)),
@@ -1077,8 +1305,14 @@ describe("Spec: a native session that cannot continue", () => {
         Story.fail(codex.startTurn, Provider.startError(acpLost(method))),
         ...answers(t, codex, /ORIGINAL_REQUEST[\s\S]*CONTINUE$/),
         Story.runs(t, ["completed", "completed"]),
-        Story.projection(t, ({ contextTransfers, runs }) => {
-          assert.equal(contextTransfers.at(-1)?.targetRunId, runs[1]!.id);
+        Story.projection(t, (p) => {
+          assert.equal(p.contextTransfers.at(-1)?.targetRunId, p.runs[1]!.id);
+          assert.equal(handoffTo(p)?.strategy, "full_thread_summary");
+          assert.equal(replacements.count, 1);
+          assert.equal(sentTo(turns[1]), sentTo(turns[0]));
+          assert.isString(sentTo(turns[2]));
+          assert.notEqual(sentTo(turns[2]), sentTo(turns[0]));
+          assert.isFalse(p.turnItems.some((item) => item.type === "error"));
         }),
       );
     },
@@ -1089,17 +1323,9 @@ describe("Spec: a native session that cannot continue", () => {
     (named) => {
       const t = Thread.ref("replacement-turns");
       const legacy = makeLegacyRecords();
-      const hasTurns: Array<boolean | undefined> = [];
-      const { story, replacements, claude } = handoffStory("replacement-turns", {
+      const { story, replacements, turns, claude } = handoffStory("replacement-turns", {
         ...legacy,
         losesSession: true,
-        adapt: (session) => ({
-          ...session,
-          startTurn: (turn) => {
-            hasTurns.push(turn.nativeThreadHasTurns);
-            return session.startTurn(turn);
-          },
-        }),
       });
       const send = Thread.send(t, "SECOND");
       return story(
@@ -1112,8 +1338,18 @@ describe("Spec: a native session that cannot continue", () => {
         ...answers(t, claude, /FIRST[\s\S]*SECOND$/),
         Story.when(Thread.send(t, "THIRD")),
         ...answers(t, claude, "THIRD"),
-        Story.projection(t, ({ contextHandoffs, runs, turnItems }) => {
-          assert.deepEqual(hasTurns.slice(1), [false, true]);
+        Story.runs(t, ["completed", "completed", "completed"]),
+        Story.projection(t, (p) => {
+          const { runs, turnItems } = p;
+          assert.deepEqual(
+            turns.slice(1).map((turn) => turn.nativeThreadHasTurns),
+            [false, true],
+          );
+          // New to its session, not to the conversation.
+          assert.isAbove(turns[1]!.providerTurnOrdinal, 1);
+          assert.isString(sentTo(turns[1]));
+          assert.notEqual(sentTo(turns[1]), sentTo(turns[0]));
+          assert.equal(sentTo(turns[2]), sentTo(turns[1]));
           assert.equal(replacements.count, 1);
           const shown = turnItems
             .filter((item) => item.runId === runs[1]!.id)
@@ -1123,7 +1359,7 @@ describe("Spec: a native session that cannot continue", () => {
             ["handoff", "user_message"],
           );
           assert(shown[0]?.type === "handoff");
-          assert.equal(shown[0].contextHandoffId, contextHandoffs[0]?.id);
+          assert.equal(shown[0].contextHandoffId, handoffTo(p, 2)?.id);
         }),
       );
     },
@@ -1131,7 +1367,7 @@ describe("Spec: a native session that cannot continue", () => {
 
   it.effect("a provider that returns the lost session again fails the run without a retry", () => {
     const t = Thread.ref("reused-session");
-    const { story, claude } = handoffStory("reused-session", {
+    const { story, turns, claude } = handoffStory("reused-session", {
       losesSession: true,
       adapt: (session) => ({
         ...session,
@@ -1152,10 +1388,11 @@ describe("Spec: a native session that cannot continue", () => {
         assert.isEmpty(contextTransfers);
         const error = turnItems.findLast((item) => item.type === "error");
         assert(error?.type === "error");
-        assert.include(
+        assert.equal(
           error.failure.message,
-          "the provider returned its existing session when asked for a fresh one",
+          "claudeAgent provider protocol error: the provider returned its existing session when asked for a fresh one, so the conversation context could not be moved to a new session.",
         );
+        assert.lengthOf(turns, 1);
       }),
     );
   });
@@ -1186,7 +1423,7 @@ describe("Spec: a native session that cannot continue", () => {
           : "Encrypted content could not be verified";
       let nativeId: string | null | undefined;
       const next = Thread.send(t, "CONTINUE");
-      const { story, codex } = handoffStory("rejected-history", legacy);
+      const { story, replacements, turns, codex } = handoffStory("rejected-history", legacy);
       return story(
         Story.runningTurn(t, "REMEMBER_THIS"),
         Story.emit(Provider.assistantMessage(t, "BASELINE")),
@@ -1194,6 +1431,13 @@ describe("Spec: a native session that cannot continue", () => {
         Story.when(Thread.send(t, "REJECTED")),
         Story.turnStarts(t, "REJECTED"),
         Story.emit(Provider.turnFailed(t, { code, message })),
+        Story.projection(t, ({ runs, turnItems }) => {
+          assert.equal(runs.at(-1)?.status, "failed");
+          assert.deepEqual(
+            turnItems.flatMap((item) => (item.type === "error" ? [item.failure.code] : [])),
+            [code],
+          );
+        }),
         ...(failure === "a rejected history of an unnamed session"
           ? [Story.emit(Provider.streamEnded(t))]
           : []),
@@ -1224,15 +1468,27 @@ describe("Spec: a native session that cannot continue", () => {
           fresh
             ? /^(?![\s\S]*"encrypted_content")[\s\S]*REMEMBER_THIS[\s\S]*BASELINE[\s\S]*CONTINUE$/
             : "CONTINUE",
+          { reply: "RECOVERED" },
         ),
-        Story.projection(t, ({ contextHandoffs, providerThreads }) => {
+        Story.projection(t, ({ contextHandoffs, providerThreads, runs, turnItems }) => {
+          assert.equal(runs.at(-1)?.status, "completed");
+          assert.isTrue(
+            turnItems.some(
+              (item) => item.type === "assistant_message" && item.text === "RECOVERED",
+            ),
+          );
+          assert.equal(replacements.count, fresh ? 1 : 0);
+          assert.equal(turns[2]?.providerThread.id, turns[1]?.providerThread.id);
           nativeId = nativeIdOf(providerThreads[0]);
           assert.equal(/:fresh-\d+$/.test(nativeId ?? ""), fresh);
           assert.lengthOf(contextHandoffs, fresh ? 1 : 0);
         }),
         Story.when(Thread.send(t, "FOLLOW_UP")),
         ...answers(t, codex, "FOLLOW_UP"),
-        Story.projection(t, ({ contextHandoffs, providerThreads }) => {
+        Story.projection(t, ({ contextHandoffs, providerThreads, runs }) => {
+          assert.equal(runs.at(-1)?.status, "completed");
+          assert.equal(replacements.count, fresh ? 1 : 0);
+          assert.equal(sentTo(turns[3]), nativeId);
           assert.equal(nativeIdOf(providerThreads[0]), nativeId);
           assert.lengthOf(contextHandoffs, fresh ? 1 : 0);
         }),
@@ -1276,6 +1532,7 @@ describe("Spec: a native session that cannot continue", () => {
       Story.projection(t, ({ providerThreads }) => {
         assert.match(nativeIdOf(providerThreads[0]) ?? "", /:fresh-1$/);
       }),
+      Story.runs(t, ["completed", "failed", "failed", "completed"]),
     );
   });
 
@@ -1285,7 +1542,7 @@ describe("Spec: a native session that cannot continue", () => {
     (outcome) => {
       const t = Thread.ref("imported-session");
       const legacy = makeLegacyRecords();
-      const { story, claude } = handoffStory("imported-session", {
+      const { story, turns, claude } = handoffStory("imported-session", {
         ...legacy,
         losesSession: true,
       });
@@ -1355,12 +1612,15 @@ describe("Spec: a native session that cannot continue", () => {
               Story.succeed(claude.resumeThread),
               ...answers(t, claude, "What was the code word?"),
             ]),
-        Story.projection(t, ({ contextHandoffs, providerThreads }) => {
+        Story.projection(t, ({ contextHandoffs, providerThreads, runs }) => {
           assert.deepEqual(
             contextHandoffs.map(({ strategy }) => strategy),
             outcome === "is lost" ? ["full_thread_summary"] : [],
           );
           assert.equal(nativeIdOf(providerThreads[0]) === ref.nativeId, outcome === "resumes");
+          assert.isString(sentTo(turns[0]));
+          assert.equal(sentTo(turns[0]) === ref.nativeId, outcome === "resumes");
+          assert.equal(runs.at(-1)?.status, "completed");
         }),
       );
     },
@@ -1536,16 +1796,20 @@ describe("Spec: an Antigravity conversation that outgrew its input limit", () =>
       Story.turnStarts(
         t,
         moves
-          ? /BASELINE_REQUEST[\s\S]*BASELINE_ANSWER[\s\S]*REFUSED_REQUEST[\s\S]*PARTIAL_WORK[\s\S]*create-report[\s\S]*User message:\s*WHAT_REMAINS$/
+          ? /^(?=[\s\S]*Historical material is context)[\s\S]*BASELINE_REQUEST[\s\S]*BASELINE_ANSWER[\s\S]*REFUSED_REQUEST[\s\S]*PARTIAL_WORK[\s\S]*create-report[\s\S]*User message:\s*WHAT_REMAINS$/
           : "WHAT_REMAINS",
       ),
       // A fresh session that is as full, before it answered anything, has nothing to gain from a move.
       ...(refusedAgain
         ? [Story.emit(measured), Story.emit(refusal)]
         : [Story.emit(Provider.turnCompleted(t))]),
+      Story.projection(t, ({ runs }) =>
+        assert.equal(runs.at(-1)?.status, refusedAgain ? "failed" : "completed"),
+      ),
       Story.when(Thread.send(t, "THANKS")),
       ...answers(t, antigravity, "THANKS"),
-      Story.projection(t, ({ contextHandoffs, providerThreads, turnItems }) => {
+      Story.projection(t, ({ contextHandoffs, providerThreads, runs, turnItems }) => {
+        assert.equal(runs.at(-1)?.status, "completed");
         assert.equal(replacements, moves ? 1 : 0);
         assert.lengthOf(providerThreads, 1);
         assert.equal(providerThreads[0]?.id, first?.id);
@@ -1587,6 +1851,7 @@ describe("Spec: what the provider receives after a rewind", () => {
     const clears = after === "an empty provider thread, then /clear";
     const legacy = makeLegacyRecords();
     let replacements = 0;
+    let handoffs = 0;
     const story = Story.make({
       name: "rewound",
       wrapProjectionStore: legacy.wrapProjectionStore,
@@ -1670,14 +1935,28 @@ describe("Spec: what the provider receives after a rewind", () => {
       ),
       Story.call(codex.rollbackThread, { threadId: t }),
       Story.succeed(codex.rollbackThread),
+      Story.runs(t, [
+        ...(history === "cleared" ? (["completed"] as const) : []),
+        history === "fork" ? "rolled_back" : "completed",
+        "rolled_back",
+      ]),
       ...(lost ? [Story.emit(Provider.streamEnded(t))] : []),
       Story.when(Thread.send(t, "QUESTION", clears ? { freshContext: true } : {})),
       ...(lost ? losesSession(t, codex) : []),
       ...answers(t, codex, kept),
       // The rewind already opened an empty session, so the prompt fills that one.
-      Story.projection(t, () => assert.equal(replacements, lost ? 1 : 0)),
+      Story.projection(t, ({ contextHandoffs }) => {
+        assert.equal(replacements, lost ? 1 : 0);
+        handoffs = contextHandoffs.length;
+      }),
+      // The session now holds the kept turns, so nothing is replayed again.
       Story.when(Thread.send(t, "FOLLOW_UP")),
       ...answers(t, codex, "FOLLOW_UP"),
+      Story.projection(t, ({ contextHandoffs, runs }) => {
+        assert.equal(runs.at(-1)?.status, "completed");
+        assert.equal(replacements, lost ? 1 : 0);
+        assert.lengthOf(contextHandoffs, handoffs);
+      }),
     );
   });
 });
@@ -1772,7 +2051,10 @@ describe("Spec: what a switch carries from an unfinished turn", () => {
         ...(returning ? unloads(t, claude) : []),
         Story.turnStarts(t, /UNFINISHED_REQUEST$/, { provider: codex }),
         ...(queued
-          ? [Story.when(Thread.queue(t, "CONTINUE", { modelSelection: claudeModel }))]
+          ? [
+              Story.when(Thread.queue(t, "CONTINUE", { modelSelection: claudeModel })),
+              Story.projection(t, ({ runs }) => assert.equal(runs.at(-1)?.status, "queued")),
+            ]
           : []),
         Story.emit(Provider.assistantMessage(t, "PARTIAL_WORK")),
         ...ends(t, status, broken),
@@ -1824,6 +2106,12 @@ describe("Spec: what a switch carries from an unfinished turn", () => {
             ? /UNFINISHED_REQUEST[\s\S]*PARTIAL_WORK[\s\S]*BACK$/
             : /^(?![\s\S]*(UNFINISHED_REQUEST|PARTIAL_WORK))[\s\S]*BACK$/,
         ),
+        Story.runs(t, [
+          ...(returning ? (["completed"] as const) : []),
+          status,
+          "completed",
+          "completed",
+        ]),
         Story.projection(t, ({ providerThreads }) => {
           const back = providerThreads.find(
             (thread) => thread.providerInstanceId === codexModel.instanceId,
@@ -1854,6 +2142,15 @@ describe("Spec: what a switch carries from an unfinished turn", () => {
       },
     });
     const { codex, claude } = story.providers;
+    /** The runs whose prompt the provider did not keep. */
+    const droppedRuns = ({ providerTurns, runs }: OrchestrationV2ThreadProjection) =>
+      runs.flatMap(({ activeAttemptId, ordinal }) =>
+        providerTurns.some(
+          (turn) => turn.runAttemptId === activeAttemptId && turn.promptDropped === true,
+        )
+          ? [ordinal]
+          : [],
+      );
     return story(
       Story.runningTurn(t, "MORNING_TASK"),
       Story.emit(Provider.turnCompleted(t)),
@@ -1886,12 +2183,11 @@ describe("Spec: what a switch carries from an unfinished turn", () => {
           ]),
       Story.projection(t, (p) => {
         const handoff = handoffTo(p, 3);
+        assert.equal(p.runs[2]?.status, ended.startsWith("failed") ? "failed" : "cancelled");
         assert.deepEqual(handoff?.coveredRunOrdinals, { from: 2, to: 2 });
-        assert.equal(handoff?.delivery?.status, dropped ? undefined : "inline");
-        assert.equal(
-          p.providerTurns.some((turn) => turn.promptDropped === true),
-          dropped,
-        );
+        if (dropped) assert.isUndefined(handoff?.delivery);
+        else assert.equal(handoff?.delivery?.status, "inline");
+        assert.deepEqual(droppedRuns(p), dropped ? [3] : []);
       }),
       ...(next === "a retry"
         ? [
@@ -1909,10 +2205,8 @@ describe("Spec: what a switch carries from an unfinished turn", () => {
             ),
             Story.projection(t, (p) => {
               assert.equal(handoffTo(p, 3)?.delivery?.status, "inline");
-              assert.equal(
-                p.providerTurns.some((turn) => turn.promptDropped === true),
-                !kept,
-              );
+              assert.deepEqual(droppedRuns(p), kept ? [] : [3]);
+              assert.equal(p.runs[3]?.status, "completed");
             }),
           ]
         : [

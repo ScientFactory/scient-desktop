@@ -4,6 +4,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 
 import { ProjectionStoreReadError } from "../src/orchestration-v2/ProjectionStore.ts";
+import { adaptSession } from "../testkit/story/ScientStory.ts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 
 it.effect("a fork reads only missed prompts with files the provider still needs", () => {
@@ -96,36 +97,79 @@ it.effect(
 
 it.effect.each([
   // A provider that cannot fork a working parent can still fork one that is done.
-  { parentIs: "idle", canForkWhileSourceRunning: false },
+  { parentIs: "idle", canForkWhileSourceRunning: false, forks: true },
   // The parent takes its next message after the side chat's fork was planned.
-  { parentIs: "working again", canForkWhileSourceRunning: true },
-])("forks a parent that is $parentIs natively", ({ parentIs, canForkWhileSourceRunning }) => {
-  const parent = Thread.ref("side-chat-parent");
-  const side = Thread.ref("side-chat");
-  return Story.make({
-    name: "side-chat-native-fork",
-    providers: { codex: { capabilities: { threads: { canForkWhileSourceRunning } } } },
-  })(
-    Story.runningTurn(parent, "PARENT_PROMPT"),
-    Story.emit(Provider.turnCompleted(parent)),
-    Story.when(Thread.fork(parent, side, { sideChat: true })),
-    Story.when(
-      Thread.send(side, "What is the main thread doing?"),
-      ...(parentIs === "idle" ? [] : [Thread.send(parent, "More work")]),
-    ),
-    Story.call(Provider.forkThread, { threadId: side, sourceTurnOrdinals: [1] }),
-    Story.succeed(Provider.forkThread),
-    Story.call(Provider.startTurn, {
-      threadId: side,
-      text: /^(?![\s\S]*PARENT_PROMPT)[\s\S]*What is the main thread doing\?/,
-    }),
-    Story.succeed(Provider.startTurn),
-    ...(parentIs === "idle" ? [] : Story.turnStarts(parent, /More work/)),
-    Story.projection(side, ({ contextTransfers }) =>
-      assert.deepEqual(
-        contextTransfers.map(({ status }) => status),
-        ["consumed"],
+  { parentIs: "working again", canForkWhileSourceRunning: true, forks: true },
+  { parentIs: "working again", canForkWhileSourceRunning: false, forks: false },
+])(
+  "a parent that is $parentIs forks natively: $forks",
+  ({ parentIs, canForkWhileSourceRunning, forks }) => {
+    const parent = Thread.ref("side-chat-parent");
+    const side = Thread.ref("side-chat");
+    const question = "What is the main thread doing?";
+    const forkedFor: Array<readonly [string | undefined, boolean]> = [];
+    return Story.make({
+      name: "side-chat-native-fork",
+      providers: {
+        codex: {
+          capabilities: { threads: { canForkWhileSourceRunning } },
+          adapt: adaptSession((session) => ({
+            ...session,
+            forkThread: (fork) => {
+              forkedFor.push([
+                fork.message?.text,
+                fork.providerTurnId === fork.sourceProviderTurns?.at(-1)?.id,
+              ]);
+              return session.forkThread(fork);
+            },
+          })),
+        },
+      },
+    })(
+      Story.runningTurn(parent, "PARENT_PROMPT"),
+      Story.emit(Provider.turnCompleted(parent)),
+      // A rolled-back turn is gone from the parent's native conversation.
+      Story.when(Thread.send(parent, "ROLLED_BACK")),
+      Story.turnStarts(parent, /ROLLED_BACK/),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.when(Thread.rollback(parent, 1, { restoreFiles: false })),
+      Story.call(Provider.rollbackThread, { threadId: parent }),
+      Story.succeed(Provider.rollbackThread),
+      Story.when(Thread.fork(parent, side, { sideChat: true })),
+      Story.when(
+        Thread.send(side, question),
+        ...(parentIs === "idle" ? [] : [Thread.send(parent, "MORE_WORK")]),
       ),
-    ),
-  );
-});
+      ...(forks
+        ? [
+            Story.call(Provider.forkThread, { threadId: side, sourceTurnOrdinals: [1] }),
+            Story.succeed(Provider.forkThread),
+          ]
+        : []),
+      Story.call(Provider.startTurn, {
+        threadId: side,
+        text: forks
+          ? /^(?![\s\S]*PARENT_PROMPT)[\s\S]*What is the main thread doing\?/
+          : /^(?![\s\S]*(ROLLED_BACK|MORE_WORK))[\s\S]*PARENT_PROMPT[\s\S]*What is the main thread doing\?/,
+      }),
+      Story.succeed(Provider.startTurn),
+      ...(parentIs === "idle" ? [] : Story.turnStarts(parent, /MORE_WORK/)),
+      Story.projection(side, ({ contextHandoffs, contextTransfers, providerThreads }) => {
+        assert.deepEqual(forkedFor, forks ? [["PARENT_PROMPT", true]] : []);
+        assert.deepEqual(
+          contextTransfers.map(({ status }) => status),
+          [forks ? "consumed" : "resolved_portable"],
+        );
+        // The side chat's own note comes first; only an unforked one also carries the history.
+        assert.deepEqual(
+          contextHandoffs.map(({ strategy }) => strategy),
+          ["manual_context", ...(forks ? [] : ["full_thread_summary" as const])],
+        );
+        assert.deepEqual(
+          providerThreads[0]?.handoffIds,
+          contextHandoffs.map(({ id }) => id),
+        );
+      }),
+    );
+  },
+);

@@ -6,6 +6,11 @@ import {
   type ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2ProviderThread,
+  OrchestrationV2ThreadProjection,
+  OrchestrationV2ThreadShell,
+} from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { CodexProviderCapabilities } from "../src/orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as Effect from "effect/Effect";
@@ -50,20 +55,25 @@ describe("Spec: where a fork starts", () => {
     const fork = Thread.ref("boundary-fork");
     let sourceRunId: RunId | undefined;
     let visibleItems = 0;
+    let origin: OrchestrationV2ThreadProjection | undefined;
+    let native: OrchestrationV2ProviderThread["nativeThreadRef"] | undefined;
     return story(
       Story.runningTurn(source, "ALPHA"),
       Story.emit(Provider.assistantMessage(source, "ALPHA_ANSWER")),
+      Story.emit(Provider.usageTicks(source, 4_321, 1, 9_000)),
       Story.emit(Provider.turnCompleted(source)),
       Story.when(Thread.send(source, "BETA")),
       ...answers(source, codex, "BETA"),
       Story.when(atRun(Thread.fork(source, fork), 1)),
       Story.when(Thread.send(fork, "FORK_FIRST")),
       ...forksNatively(fork, 1),
-      ...answers(fork, codex, "FORK_FIRST"),
-      Story.projection(source, ({ runs }) => {
-        sourceRunId = runs[0]?.id;
+      ...answers(fork, codex, "FORK_FIRST", { reply: "FIRST_ANSWER" }),
+      Story.projection(source, (p) => {
+        origin = p;
+        sourceRunId = p.runs[0]?.id;
       }),
-      Story.projection(fork, ({ contextTransfers, providerThreads, thread, visibleTurnItems }) => {
+      Story.projection(fork, (p) => {
+        const { contextTransfers, providerThreads, thread, turnItems, visibleTurnItems } = p;
         visibleItems = visibleTurnItems.length;
         assert.deepEqual(
           visibleTurnItems.slice(0, 2).map(({ item, visibility }) => [item.type, visibility]),
@@ -95,12 +105,24 @@ describe("Spec: where a fork starts", () => {
           runId: sourceRunId!,
         });
         assert.equal(thread.forkLineage?.originThreadId, source);
+        assert.lengthOf(contextTransfers, 1);
         const [transfer] = contextTransfers;
+        const usage = origin?.providerTurns.find(({ ordinal }) => ordinal === 1)?.tokenUsage;
+        assert.equal(usage?.usedTokens, 4_321);
+        assert.deepEqual(transfer?.sourceTokenUsage, usage);
         assert.equal(transfer?.status, "consumed");
         assert.equal(transfer?.resolution?.strategy, "native_fork");
         assert.equal(transfer?.sourcePoint.threadId, source);
         assert.equal(transfer?.sourcePoint.runId, sourceRunId);
-        assert.isNotNull(providerThreads[0]?.forkedFrom);
+        const original = origin!.providerThreads[0]!;
+        assert.equal(providerThreads[0]?.forkedFrom?.providerThreadId, original.id);
+        native = providerThreads[0]?.nativeThreadRef;
+        assert.isString(native?.nativeId);
+        assert.notEqual(native?.nativeId, original.nativeThreadRef?.nativeId);
+        assert.deepEqual(
+          turnItems.flatMap((item) => (item.type === "assistant_message" ? [item.text] : [])),
+          ["FIRST_ANSWER"],
+        );
       }),
       Story.events(fork, (events) => {
         assert.lengthOf(
@@ -119,15 +141,19 @@ describe("Spec: where a fork starts", () => {
 
       // Rewinding inside the fork leaves what it inherited alone.
       Story.when(Thread.send(fork, "FORK_SECOND")),
-      ...answers(fork, codex, "FORK_SECOND"),
+      ...answers(fork, codex, "FORK_SECOND", { reply: "SECOND_ANSWER" }),
       ...rewinds(fork, 1),
       Story.when(Thread.send(fork, "FORK_THIRD")),
-      ...answers(fork, codex, "FORK_THIRD"),
-      Story.projection(fork, ({ visibleTurnItems }) => {
+      ...answers(fork, codex, "FORK_THIRD", { reply: "THIRD_ANSWER" }),
+      Story.runs(fork, ["completed", "rolled_back", "completed"]),
+      Story.projection(fork, ({ providerThreads, visibleTurnItems }) => {
         assert.deepEqual(
-          visibleTurnItems.flatMap(({ item }) => (item.type === "user_message" ? [item.text] : [])),
-          ["ALPHA", "FORK_FIRST", "FORK_THIRD"],
+          visibleTurnItems.flatMap(({ item }) =>
+            item.type === "user_message" || item.type === "assistant_message" ? [item.text] : [],
+          ),
+          ["ALPHA", "ALPHA_ANSWER", "FORK_FIRST", "FIRST_ANSWER", "FORK_THIRD", "THIRD_ANSWER"],
         );
+        assert.deepEqual(providerThreads[0]?.nativeThreadRef, native);
       }),
     );
   });
@@ -137,6 +163,11 @@ describe("Spec: where a fork starts", () => {
       const grandparent = Thread.ref("bounded-grandparent");
       const parent = Thread.ref("bounded-parent");
       const fork = Thread.ref("bounded-fork");
+      const story = Story.make({
+        name: "bounded-fork",
+        providers: { codex: { driver: status === "failed" ? "claudeAgent" : "codex" } },
+      });
+      const { codex } = story.providers;
       return story(
         Story.runningTurn(grandparent, "GRANDPARENT_REWOUND"),
         Story.emit(Provider.turnCompleted(grandparent)),
@@ -186,6 +217,7 @@ describe("Spec: where a fork starts", () => {
         Provider.forkError("Session not found: gone; authorization=BearerSyntheticSecret"),
       ),
       ...answers(fork, codex, /SOURCE_REQUEST[\s\S]*CONTINUE$/),
+      Story.runs(fork, ["completed"]),
       Story.projection(fork, ({ contextTransfers, providerThreads, turnItems }) => {
         // Consuming the transfer stops later sends from trying the native fork again.
         assert.equal(contextTransfers[0]?.status, "consumed");
@@ -205,6 +237,7 @@ describe("Spec: where a fork starts", () => {
   it.effect("a fork uses what the source session negotiated, not what the agent promises", () => {
     const source = Thread.ref("negotiated-source");
     const fork = Thread.ref("negotiated-fork");
+    let sourceProviderThreadId: string | undefined;
     return Story.make({
       name: "negotiated-fork",
       providers: {
@@ -228,11 +261,18 @@ describe("Spec: where a fork starts", () => {
     })(
       Story.runningTurn(source, "SOURCE_REQUEST"),
       Story.emit(Provider.turnCompleted(source)),
+      Story.projection(source, ({ providerThreads }) => {
+        sourceProviderThreadId = providerThreads[0]?.id;
+        assert.isString(sourceProviderThreadId);
+      }),
       Story.when(Thread.fork(source, fork)),
       Story.when(Thread.send(fork, "CONTINUE")),
       ...forksNatively(fork),
       ...answers(fork, codex, "CONTINUE"),
-      Story.projection(fork, ({ contextHandoffs }) => assert.isEmpty(contextHandoffs)),
+      Story.projection(fork, ({ contextHandoffs, providerThreads }) => {
+        assert.isEmpty(contextHandoffs);
+        assert.equal(providerThreads[0]?.forkedFrom?.providerThreadId, sourceProviderThreadId);
+      }),
     );
   });
 
@@ -242,6 +282,10 @@ describe("Spec: where a fork starts", () => {
     const first = Thread.ref("group-first");
     const second = Thread.ref("group-second");
     let group: unknown;
+    let sent: Parameters<Parameters<typeof altersCommand>[1]>[0] | undefined;
+    const firstFork = altersCommand(Thread.fork(source, first), (command) =>
+      Effect.succeed((sent ??= command)),
+    );
     const grouped = (t: ThreadId) =>
       Story.projection(t, ({ thread }) => assert.deepEqual(thread.group, group as never));
     const ungrouped = (t: ThreadId) =>
@@ -253,7 +297,7 @@ describe("Spec: where a fork starts", () => {
       Story.when(Thread.fork(source, side, { sideChat: true })),
       ungrouped(side),
       ungrouped(source),
-      Story.when(Thread.fork(source, first)),
+      Story.when(firstFork),
       Story.projection(source, ({ thread }) => {
         group = thread.group;
         assert.equal(thread.group?.name, "Experiments");
@@ -261,7 +305,10 @@ describe("Spec: where a fork starts", () => {
       grouped(first),
       Story.when(Thread.fork(source, second)),
       grouped(second),
+      // A client that repeats the first fork's command changes nothing.
+      Story.when(firstFork),
       grouped(source),
+      grouped(first),
       ungrouped(side),
     );
   });
@@ -269,10 +316,15 @@ describe("Spec: where a fork starts", () => {
   it.effect("a fork links its parent's pull request and watches it only when asked", () => {
     const parent = Thread.ref("watch-parent");
     const fork = Thread.ref("watch-fork");
-    let before: unknown;
-    const parentUnchanged = Story.shell(parent, (shell) =>
-      assert.deepEqual(shell, before as never),
-    );
+    let before: OrchestrationV2ThreadShell | undefined;
+    let forkLink: object | undefined;
+    let forkWatch: unknown;
+    const parentUnchanged = Story.shell(parent, (shell) => assert.deepEqual(shell, before));
+    const parentWatch = () => {
+      const watch = before?.pullRequests?.[0]?.watch;
+      assert.isDefined(watch);
+      return watch;
+    };
     const watching = (count: number) =>
       Story.shell(fork, (shell) => {
         assert.lengthOf(shell.pullRequests ?? [], 1);
@@ -287,12 +339,19 @@ describe("Spec: where a fork starts", () => {
       Story.when(Thread.send(parent, "Open a PR")),
       ...answers(parent, codex, "Open a PR"),
       Story.when(Thread.watchPr(parent, 99)),
-      Story.when(Thread.fork(parent, fork)),
       Story.shell(parent, (shell) => {
         before = shell;
         assert.lengthOf(shell.pendingBackgroundTasks ?? [], 1);
       }),
+      Story.when(Thread.fork(parent, fork)),
+      parentUnchanged,
       watching(0),
+      Story.shell(fork, (shell) => {
+        const { watch: _watch, ...link } = before!.pullRequests![0]!;
+        // The fork keeps the link, dated from the watch it does not take over.
+        forkLink = { ...link, linkedAt: parentWatch().startedAt, snapshot: null, stack: null };
+        assert.deepEqual(shell.pullRequests, [forkLink as never]);
+      }),
       // A check meant for the parent's watch must not wake the fork.
       Story.when(
         altersCommand(Thread.unwatchPr(fork, 99), (built, projectionOf) =>
@@ -326,9 +385,16 @@ describe("Spec: where a fork starts", () => {
       Story.advance("1 second"),
       Story.when(Thread.watchPr(fork, 99)),
       watching(1),
+      Story.shell(fork, (shell) => {
+        forkWatch = shell.pullRequests?.[0]?.watch;
+        assert.notEqual(shell.pullRequests?.[0]?.watch?.startedAt, parentWatch().startedAt);
+      }),
       parentUnchanged,
       Story.when(Thread.unwatchPr(fork, 99)),
       watching(0),
+      Story.shell(fork, (shell) =>
+        assert.deepEqual(shell.pullRequests, [{ ...forkLink, endedWatch: forkWatch } as never]),
+      ),
       parentUnchanged,
     );
   });
@@ -347,6 +413,7 @@ describe("Spec: side chats", () => {
         Story.runningTurn(parent, "PARENT_WORK"),
         Story.emit(Provider.turnCompleted(parent)),
         Story.when(Thread.fork(parent, side, { sideChat: true })),
+        Story.projection(side, ({ thread }) => assert.equal(thread.runtimeMode, "full-access")),
         Story.when(Thread.setRuntimeMode(parent, "approval-required")),
         Story.projection(side, ({ thread }) => assert.equal(thread.runtimeMode, "full-access")),
         Story.when(Thread.setRuntimeMode(side, "auto")),
@@ -364,9 +431,18 @@ describe("Spec: side chats", () => {
           codex,
           /^(?![\s\S]*(Main thread activity|PARENT_WORK))[\s\S]*You are in a side chat beside the main thread\.[\s\S]*QUESTION$/,
         ),
-        Story.projection(side, ({ contextHandoffs, thread, turnItems }) => {
+        Story.projection(parent, ({ thread }) =>
+          assert.equal(thread.runtimeMode, "approval-required"),
+        ),
+        Story.projection(side, ({ contextHandoffs, providerThreads, thread, turnItems }) => {
           assert.equal(thread.runtimeMode, "auto");
+          assert.isNotNull(providerThreads[0]?.forkedFrom ?? null);
           assert.lengthOf(contextHandoffs, 1);
+          assert.isTrue(
+            contextHandoffs[0]?.summaryText.startsWith(
+              "You are in a side chat beside the main thread.",
+            ),
+          );
           // The side chat does not show the parent's run, so its model is no baseline.
           assert.isFalse(
             turnItems.some(
@@ -419,6 +495,11 @@ describe("Spec: side chats", () => {
     const quiet = Thread.ref("archive-quiet");
     const delegating = Thread.ref("archive-delegating");
     const child = Thread.ref("archive-child");
+    let quietSince: unknown;
+    // Only the side chats archived with their parent come back with it.
+    const quietUnchanged = Story.projection(quiet, ({ thread }) =>
+      assert.deepEqual(thread.archivedAt, quietSince as never),
+    );
     const archived = (t: ThreadId, expected: boolean) =>
       Story.projection(t, ({ thread }) => assert.equal(thread.archivedAt !== null, expected));
     return story(
@@ -433,12 +514,21 @@ describe("Spec: side chats", () => {
       Story.turnStarts(child, /Review/),
       Story.emit(Provider.turnCompleted(delegating)),
       Story.when(Thread.archive(quiet)),
+      Story.projection(quiet, ({ thread }) => {
+        quietSince = thread.archivedAt;
+        assert.isNotNull(quietSince);
+      }),
       archived(parent, false),
+      Story.advance("1 second"),
       Story.when(Thread.archive(parent)),
       Story.call(Provider.unloadThread, { threadId: parent }),
       Story.succeed(Provider.unloadThread),
       archived(parent, true),
       archived(delegating, false),
+      quietUnchanged,
+      Story.when(Thread.unarchive(parent)),
+      archived(parent, false),
+      quietUnchanged,
     );
   });
 
@@ -491,6 +581,7 @@ describe("Spec: side chats", () => {
       Story.when(Thread.fork(parent, side, { sideChat: true })),
       Story.projection(side, ({ contextTransfers, thread }) => {
         assert.isTrue(thread.lineage.sideChat);
+        assert.equal(thread.runtimeMode, "full-access");
         assert.isNull(thread.forkedFrom);
         assert.deepEqual(contextTransfers[0]?.sourcePoint, { threadId: parent });
       }),
@@ -517,9 +608,14 @@ describe("Spec: side chats", () => {
         assert.lengthOf(contextHandoffs, 1);
         const summary = contextHandoffs[0]?.summaryText ?? "";
         assert.include(summary, "- User: PARENT_IMPORTED");
-        assert.isBelow(
-          summary.indexOf("- User: PARENT_IMPORTED"),
-          summary.indexOf("- User: PARENT_RUNNING"),
+        // Inherited rows come first, so the size limit cuts them first.
+        const positions = ["GRANDPARENT_REQUEST", "PARENT_IMPORTED", "PARENT_RUNNING"].map((text) =>
+          summary.indexOf(`- User: ${text}`),
+        );
+        assert.isAtLeast(positions[0]!, 0);
+        assert.deepEqual(
+          positions,
+          positions.toSorted((left, right) => left - right),
         );
         assert.deepEqual(contextTransfers[0]?.resolution, {
           strategy: "portable_context",
@@ -542,6 +638,7 @@ describe("Spec: merging back", () => {
       t: Thread.ref(`siblings-${name.toLowerCase()}`),
     }));
     const nativeIds: Array<string | undefined> = [];
+    const mergedRuns: Array<RunId> = [];
     return story(
       Story.runningTurn(parent, "PARENT_WORK"),
       Story.emit(Provider.turnCompleted(parent)),
@@ -550,8 +647,13 @@ describe("Spec: merging back", () => {
         Story.when(Thread.send(t, `${name}_REQUEST`)),
         ...forksNatively(t),
         ...answers(t, codex, `${name}_REQUEST`, { reply: `${name}_FINDING` }),
-        Story.projection(t, ({ providerThreads }) => {
+        Story.projection(t, ({ providerThreads, runs, visibleTurnItems }) => {
+          assert.isString(providerThreads[0]?.nativeThreadRef?.nativeId);
           nativeIds.push(providerThreads[0]?.nativeThreadRef?.nativeId ?? undefined);
+          mergedRuns.push(runs[0]!.id);
+          const shown = JSON.stringify(visibleTurnItems);
+          assert.include(shown, `${name}_FINDING`);
+          assert.notInclude(shown, name === "FIRST" ? "SECOND_" : "FIRST_");
         }),
       ]),
       ...forks.flatMap(({ name, t }) => [
@@ -566,18 +668,24 @@ describe("Spec: merging back", () => {
         ),
       ]),
       Story.when(Thread.send(parent, "RECALL")),
-      ...answers(parent, codex, "RECALL"),
+      ...answers(parent, codex, "RECALL", { reply: "RECALLED" }),
+      Story.runs(parent, ["completed", "completed", "completed", "completed"]),
       Story.projection(
         parent,
         ({ contextHandoffs, contextTransfers, providerThreads, visibleTurnItems }) => {
+          assert.isTrue(
+            visibleTurnItems.some(
+              ({ item }) => item.type === "assistant_message" && item.text === "RECALLED",
+            ),
+          );
           const merges = contextTransfers.filter(({ type }) => type === "merge_back");
           assert.deepEqual(
             merges.map(({ status }) => status),
             ["consumed", "consumed"],
           );
-          assert.sameMembers(
-            merges.map(({ sourceThreadId }) => sourceThreadId),
-            forks.map(({ t }) => t),
+          assert.sameDeepMembers(
+            merges.map(({ sourcePoint, sourceThreadId }) => [sourceThreadId, sourcePoint.runId]),
+            forks.map(({ t }, index) => [t, mergedRuns[index]]),
           );
           assert.lengthOf(contextHandoffs, 2);
           for (const handoff of contextHandoffs) {
@@ -598,6 +706,7 @@ describe("Spec: merging back", () => {
     const first = Thread.ref("guard-first");
     const second = Thread.ref("guard-second");
     const nested = Thread.ref("guard-nested");
+    let earlier: string | undefined;
     const works = (source: ThreadId, t: ThreadId, sideChat: boolean) => [
       Story.when(Thread.fork(source, t, sideChat ? { sideChat } : {})),
       Story.when(Thread.send(t, "FORK_WORK")),
@@ -617,14 +726,24 @@ describe("Spec: merging back", () => {
       ),
       Story.when(Thread.mergeBack(second, parent)),
       Story.rejected("OrchestratorDispatchError", /pending context from another side chat or fork/),
+      Story.projection(parent, ({ contextTransfers }) => {
+        const merges = contextTransfers.filter(({ type }) => type === "merge_back");
+        assert.deepEqual(
+          merges.map(({ status }) => status),
+          ["pending"],
+        );
+        earlier = merges[0]?.id;
+      }),
       Story.when(Thread.mergeBack(first, parent)),
       Story.projection(parent, ({ contextTransfers }) => {
         const merges = contextTransfers.filter(({ type }) => type === "merge_back");
-        assert.sameMembers(
-          merges.map(({ status }) => status),
-          ["superseded", "pending"],
+        assert.sameDeepMembers(
+          merges.map(({ id, sourceThreadId, status }) => [id === earlier, sourceThreadId, status]),
+          [
+            [true, first, "superseded"],
+            [false, first, "pending"],
+          ],
         );
-        assert.isTrue(merges.every(({ sourceThreadId }) => sourceThreadId === first));
       }),
       // That one targets the parent, so it does not block a merge into the fork itself.
       ...works(first, nested, false),

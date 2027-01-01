@@ -51,6 +51,21 @@ export const closesSessions =
     };
   };
 
+export type StoryTurn = Parameters<StorySession["startTurn"]>[0];
+
+/** Records every turn a provider receives, also one it then refuses. */
+export const recordsTurns = (turns: Array<StoryTurn>, session: StorySession): StorySession => ({
+  ...session,
+  startTurn: (turn) => {
+    turns.push(turn);
+    return session.startTurn(turn);
+  },
+});
+
+/** The native session a turn went to. */
+export const sentTo = (turn: StoryTurn | undefined) =>
+  turn?.providerThread.nativeThreadRef?.nativeId;
+
 /** Marks the prompt offered before the scripted call, so a story can fail only the delivery write. */
 export const offersBeforeAcceptance = (session: StorySession): StorySession => ({
   ...session,
@@ -140,6 +155,18 @@ export const altersCommand = (
             change(built, (id) => projectionOf(ctx.orchestrator, id), peer),
           ),
       };
+
+/** Reads the events a command itself stored, so a later commit cannot stand in for one of them. */
+export const readsCommit = (
+  command: CommandBuilder,
+  read: (events: ReadonlyArray<OrchestrationV2DomainEvent>) => void,
+): CommandBuilder => ({
+  ...command,
+  bindAlias: (stored) => {
+    read(stored.map(({ event }) => event));
+    return command.bindAlias?.(stored);
+  },
+});
 
 /** The waiting messages in delivery order, with whether each one is held. */
 export const waitingMessages = (

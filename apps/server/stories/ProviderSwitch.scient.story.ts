@@ -1,5 +1,11 @@
 import { assert, describe, it } from "@effect/vitest";
-import { ScheduledTaskId, type ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import {
+  EventId,
+  ProviderSessionId,
+  ScheduledTaskId,
+  type ThreadId,
+  TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
 import type {
   OrchestrationV2ProviderThread,
   OrchestrationV2ThreadProjection,
@@ -16,6 +22,10 @@ import {
   answers,
   closesSessions,
   losesSession,
+  makeLegacyRecords,
+  recordsTurns,
+  sentTo,
+  type StoryTurn,
   unloads,
 } from "../testkit/story/ScientStory.ts";
 import { Provider, Story, type StoryProviderConfig, Thread } from "../testkit/story/Story.ts";
@@ -182,8 +192,6 @@ const sessionOf = ({ messages, runs }: OrchestrationV2ThreadProjection, prompt: 
   assert.isDefined(run, prompt);
   return run.providerThreadId;
 };
-const nativeIdOf = (threads: ReadonlyArray<OrchestrationV2ProviderThread>, id: string | null) =>
-  threads.find((thread) => thread.id === id)?.nativeThreadRef?.nativeId;
 
 const asBroken = (
   event: ProviderAdapter.ProviderAdapterEvent,
@@ -200,18 +208,44 @@ const breaksThread = (t: ThreadId) =>
     (event) => event.type === "provider-thread.updated" && event.payload.status === "error",
   );
 
+/** Records a provider's turns, and gives each conversation it starts a native id of its own. */
+const recording = (turns: Array<StoryTurn>) => {
+  let started = 0;
+  return adaptSession((session) => ({
+    ...recordsTurns(turns, session),
+    ensureThread: (input) =>
+      session.ensureThread(input).pipe(
+        Effect.map((thread) => {
+          started += 1;
+          const ref = thread.nativeThreadRef!;
+          return {
+            ...thread,
+            nativeThreadRef: { ...ref, nativeId: `${ref.nativeId}:${started}` },
+          };
+        }),
+      ),
+  }));
+};
+
 /** A Claude-like provider: one conversation per session, which ends with its process. */
 const exclusive = (options: StoryProviderConfig & { readonly busy?: () => boolean } = {}) => {
   const { busy, ...config } = options;
   const closed: Array<string> = [];
+  const turns: Array<StoryTurn> = [];
   const provider = {
     driver: "claudeAgent",
     capabilities: ClaudeProviderCapabilities,
     hasPendingBackgroundWork: Effect.sync(() => busy?.() === true),
     ...config,
-    adapt: closesSessions(closed, config.adapt),
+    adapt: closesSessions(closed, (stub) => recording(turns)(config.adapt?.(stub) ?? stub)),
   } satisfies StoryProviderConfig;
-  return { provider, closed };
+  return { provider, closed, turns };
+};
+/** The turn a prompt started, whatever context came before it. */
+const turnFor = (turns: ReadonlyArray<StoryTurn>, prompt: string) => {
+  const turn = turns.find(({ message }) => message.text.endsWith(prompt));
+  assert.isString(sentTo(turn), prompt);
+  return turn!;
 };
 
 describe("Spec: queued and steered switches", () => {
@@ -238,8 +272,17 @@ describe("Spec: queued and steered switches", () => {
       Story.emit(Provider.assistantMessage(t, "CURRENT_WORK")),
       Story.emit(Provider.turnCompleted(t)),
       ...answers(t, codex, /CURRENT_TURN[\s\S]*CURRENT_WORK[\s\S]*CONTINUE$/),
-      Story.runs(t, ["completed", "completed"]),
-      Story.projection(t, ({ thread }) => assert.deepEqual(thread.modelSelection, codexModel)),
+      Story.projection(t, ({ contextHandoffs, runs, thread }) => {
+        assert.deepEqual(
+          runs.map(({ providerInstanceId, status }) => [status, providerInstanceId]),
+          [
+            ["completed", claudeModel.instanceId],
+            ["completed", codexModel.instanceId],
+          ],
+        );
+        assert.isDefined(contextHandoffs.find(({ id }) => id === runs[1]?.contextHandoffId));
+        assert.deepEqual(thread.modelSelection, codexModel);
+      }),
     );
   });
 
@@ -247,10 +290,13 @@ describe("Spec: queued and steered switches", () => {
     "a queued account switch resumes the same session only once the old account let go (%s)",
     (released) => {
       const t = Thread.ref("queued-account-switch");
+      const turns: Array<StoryTurn> = [];
+      let opened = 0;
       const account = {
         driver: "codex",
         scriptResumeThread: true,
         continuationKey: "codex:shared-history",
+        adapt: recording(turns),
         // Sharing the history needs no portable handoff.
         capabilities: {
           context: { ...CodexProviderCapabilities.context, canConsumeHandoffSummaries: false },
@@ -259,17 +305,48 @@ describe("Spec: queued and steered switches", () => {
       const story = Story.make({
         name: "queued-account-switch",
         defaultModel: codexModel,
-        providers: { codex: account, alternate: account },
+        providers: {
+          codex: account,
+          alternate: {
+            ...account,
+            adapt: (stub) => ({
+              ...recording(turns)(stub),
+              openSession: (input) => {
+                opened += 1;
+                return recording(turns)(stub).openSession(input);
+              },
+            }),
+          },
+        },
       });
       const { codex, alternate } = story.providers;
       const model = { ...codexModel, instanceId: ProviderInstanceId.make("alternate") };
-      let nativeId: string | null | undefined;
+      let native: OrchestrationV2ProviderThread["nativeThreadRef"] | undefined;
+      const ends = (p: OrchestrationV2ThreadProjection) => {
+        assert.deepEqual(
+          p.runs.map(({ providerInstanceId, status }) => [providerInstanceId, status]),
+          [
+            [codexModel.instanceId, "completed"],
+            [model.instanceId, released ? "completed" : "queued"],
+          ],
+        );
+        assert.isEmpty(p.contextHandoffs);
+        assert.equal(opened, released ? 1 : 0);
+        assert.deepEqual(
+          turns.map(({ message }) => message.text),
+          released ? ["FIRST", "SECOND"] : ["FIRST"],
+        );
+      };
       return story(
         Story.runningTurn(t, "FIRST"),
         Story.when(Thread.queue(t, "SECOND", { modelSelection: model })),
-        Story.projection(t, ({ providerThreads, runs }) => {
-          nativeId = nativeIdOf(providerThreads, runs[0]!.providerThreadId);
-          assert.isDefined(nativeId);
+        Story.runs(t, ["running", "queued"]),
+        Story.projection(t, ({ providerThreads, runs, thread }) => {
+          assert.equal(thread.providerInstanceId, codexModel.instanceId);
+          native = providerThreads.find(
+            ({ id }) => id === runs[0]?.providerThreadId,
+          )?.nativeThreadRef;
+          assert.isString(native?.nativeId);
         }),
         Story.emit(Provider.turnCompleted(t)),
         ...(released
@@ -278,10 +355,14 @@ describe("Spec: queued and steered switches", () => {
               Story.call(alternate.resumeThread, { threadId: t }),
               Story.succeed(alternate.resumeThread),
               ...answers(t, alternate, "SECOND"),
-              Story.runs(t, ["completed", "completed"]),
-              Story.projection(t, ({ contextHandoffs, providerThreads, runs }) => {
-                assert.isEmpty(contextHandoffs);
-                assert.equal(nativeIdOf(providerThreads, runs[1]!.providerThreadId), nativeId);
+              Story.projection(t, (p) => {
+                ends(p);
+                assert.deepEqual(
+                  p.providerThreads.find(({ id }) => id === p.runs[1]?.providerThreadId)
+                    ?.nativeThreadRef,
+                  native,
+                );
+                assert.equal(sentTo(turns[1]), native?.nativeId);
               }),
             ]
           : [
@@ -296,7 +377,9 @@ describe("Spec: queued and steered switches", () => {
               ),
               // The prompt never left, so it waits in the queue instead of failing.
               Story.runs(t, ["completed", "queued:held"]),
-              Story.projection(t, ({ messages, turnItems }) => {
+              Story.projection(t, (p) => {
+                const { messages, turnItems } = p;
+                ends(p);
                 assert.equal(messages.at(-1)?.text, "SECOND");
                 const errors = turnItems.flatMap((item) =>
                   item.type === "error" ? [item.failure.message] : [],
@@ -311,6 +394,97 @@ describe("Spec: queued and steered switches", () => {
     },
   );
 
+  it.effect("a queued switch hands over every turn that finished before it", () => {
+    const t = Thread.ref("queued-switch");
+    const turns: Array<StoryTurn> = [];
+    const legacy = makeLegacyRecords();
+    const story = Story.make({
+      name: "queued-switch",
+      defaultModel: codexModel,
+      wrapProjectionStore: legacy.wrapProjectionStore,
+      providers: {
+        codex: { driver: "codex", adapt: recording(turns) },
+        claude: { driver: "claudeAgent", adapt: recording(turns) },
+      },
+    });
+    const { codex, claude } = story.providers;
+    const ends = (reply: string) => [
+      Story.emit(Provider.assistantMessage(t, reply)),
+      Story.emit(Provider.turnCompleted(t)),
+    ];
+    return story(
+      Story.runningTurn(t, "PROMPT_1"),
+      Story.when(Thread.queue(t, "PROMPT_2")),
+      Story.when(Thread.queue(t, "PROMPT_3")),
+      Story.when(
+        // Sessions that ended earlier must not be taken for the one to release.
+        legacy.before(Thread.queue(t, "PROMPT_4", { modelSelection: claudeModel }), (p) =>
+          (["stopped", "error"] as const).map((status) => ({
+            id: EventId.make(`dead-session-${status}`),
+            type: "provider-session.updated",
+            threadId: p.thread.id,
+            occurredAt: p.updatedAt,
+            payload: {
+              ...p.providerSessions[0]!,
+              id: ProviderSessionId.make(`dead-session-${status}`),
+              status,
+            },
+          })),
+        ),
+      ),
+      Story.runs(t, ["running", "queued", "queued", "queued"]),
+      Story.projection(t, ({ contextHandoffs, runs, thread }) => {
+        assert.isString(thread.activeProviderThreadId);
+        assert.equal(thread.activeProviderThreadId, runs[0]?.providerThreadId);
+        assert.equal(thread.providerInstanceId, codexModel.instanceId);
+        assert.isEmpty(contextHandoffs);
+      }),
+      ...ends("REPLY_1"),
+      Story.turnStarts(t, "PROMPT_2", { provider: codex }),
+      ...ends("REPLY_2"),
+      Story.turnStarts(t, "PROMPT_3", { provider: codex }),
+      ...ends("REPLY_3"),
+      ...unloads(t, codex),
+      ...answers(
+        t,
+        claude,
+        /PROMPT_1[\s\S]*REPLY_1[\s\S]*PROMPT_2[\s\S]*REPLY_2[\s\S]*PROMPT_3[\s\S]*REPLY_3[\s\S]*PROMPT_4$/,
+      ),
+      Story.projection(t, ({ contextHandoffs, runs, turnItems }) => {
+        assert.deepEqual(
+          runs.map(({ providerInstanceId, status }) => [providerInstanceId, status]),
+          [
+            ...Array.from({ length: 3 }, () => [codexModel.instanceId, "completed"]),
+            [claudeModel.instanceId, "completed"],
+          ],
+        );
+        assert.deepEqual(
+          turns.map(({ modelSelection }) => modelSelection.instanceId),
+          runs.map(({ providerInstanceId }) => providerInstanceId),
+        );
+        const last = runs[3]!;
+        assert.lengthOf(contextHandoffs, 1);
+        assert.equal(contextHandoffs[0]?.targetRunId, last.id);
+        const handoff = turnItems.find((item) => item.type === "handoff" && item.runId === last.id);
+        assert(handoff?.type === "handoff");
+        assert.equal(handoff.contextHandoffId, contextHandoffs[0]?.id);
+        const prompt = turnItems.find(
+          (item) => item.type === "user_message" && item.runId === last.id,
+        );
+        assert.isDefined(prompt);
+        assert.isBelow(handoff.ordinal, prompt.ordinal);
+      }),
+      Story.events(t, (events) =>
+        assert.deepEqual(
+          events.flatMap((event) =>
+            event.type === "provider-session.detached" ? [event.payload.providerSessionId] : [],
+          ),
+          [turns[0]!.providerThread.providerSessionId],
+        ),
+      ),
+    );
+  });
+
   // regression: #21314 a queued PR update must follow the provider that took over the thread
   it.effect.each([
     "another provider",
@@ -320,9 +494,11 @@ describe("Spec: queued and steered switches", () => {
     const t = Thread.ref("pr-wake");
     const compatible = destination !== "another provider";
     const broken = destination === "an account after a broken turn";
+    const turns: Array<StoryTurn> = [];
     const account = {
       driver: "codex",
       scriptResumeThread: true,
+      adapt: recording(turns),
       ...(compatible ? { continuationKey: "codex:shared-history" } : {}),
     } as const;
     const story = Story.make({
@@ -330,7 +506,7 @@ describe("Spec: queued and steered switches", () => {
       defaultModel: codexModel,
       providers: {
         codex: account,
-        target: compatible ? account : { driver: "claudeAgent" },
+        target: compatible ? account : { driver: "claudeAgent", adapt: recording(turns) },
       },
     });
     const { codex, target } = story.providers;
@@ -357,6 +533,7 @@ describe("Spec: queued and steered switches", () => {
           },
         }),
       ),
+      Story.runs(t, ["running", "queued"]),
       Story.emit(broken ? breaksThread(t) : limited),
       ...(broken ? [Story.emit(altered(limited, asBroken))] : []),
       // The wake follows a turn on the new provider, or the selection the queue resumes with.
@@ -403,6 +580,18 @@ describe("Spec: queued and steered switches", () => {
           p.providerThreads.find(({ id }) => id === providerThreadId)?.providerInstanceId,
           selection.instanceId,
         );
+        assert.lengthOf(turns, compatible ? 2 : 3);
+        const sent = turns.at(-1)!;
+        assert.deepEqual(sent.modelSelection, selection);
+        assert.equal(sent.providerThread.id, providerThreadId);
+        assert.isString(sentTo(turns[0]));
+        if (compatible) assert.equal(sentTo(sent) === sentTo(turns[0]), !broken);
+        else {
+          // The update continues the conversation the takeover started there.
+          assert.equal(sent.providerThread.id, turns[1]?.providerThread.id);
+          assert.equal(sentTo(sent), sentTo(turns[1]));
+        }
+        if (broken) assert.isFalse(sent.nativeThreadHasTurns);
         if (compatible && !broken) assert.isEmpty(p.contextHandoffs);
       }),
     );
@@ -481,7 +670,18 @@ describe("Spec: sessions a switch leaves behind", () => {
         }),
         Story.when(Thread.send(t, "SECOND", { modelSelection: secondModel })),
         ...answers(t, second, /FIRST[\s\S]*SECOND$/),
-        Story.projection(t, ({ contextHandoffs, providerSessions }) => {
+        Story.projection(t, ({ contextHandoffs, providerSessions, runs }) => {
+          assert.deepEqual(
+            runs.map(({ providerInstanceId, status }) => [providerInstanceId, status]),
+            [
+              [claudeModel.instanceId, "completed"],
+              [secondModel.instanceId, "completed"],
+            ],
+          );
+          assert.sameMembers(
+            providerSessions.map(({ providerInstanceId }) => providerInstanceId),
+            [...(busy ? [claudeModel.instanceId] : []), secondModel.instanceId],
+          );
           assert.lengthOf(contextHandoffs, 1);
           assert.deepEqual(first.closed, busy ? [] : [session]);
           assert.equal(
@@ -496,6 +696,7 @@ describe("Spec: sessions a switch leaves behind", () => {
   // regression: #16000 thread setting changes must not end a session's background work
   it.effect("settings that need another session are refused while the idle one still works", () => {
     const t = Thread.ref("working-session");
+    let session: string | undefined;
     let busy = false;
     const first = exclusive({ busy: () => busy });
     const story = Story.make({
@@ -507,7 +708,9 @@ describe("Spec: sessions a switch leaves behind", () => {
       Story.when(Thread.create(t)),
       Story.when(Thread.send(t, "START_WORK")),
       ...answers(t, story.providers.claude, "START_WORK"),
-      Story.projection(t, () => {
+      Story.projection(t, ({ providerSessions }) => {
+        session = providerSessions[0]?.id;
+        assert.isString(session);
         busy = true;
       }),
       ...[
@@ -524,8 +727,8 @@ describe("Spec: sessions a switch leaves behind", () => {
       Story.projection(t, ({ providerSessions, thread }) => {
         assert.deepEqual(first.closed, []);
         assert.deepEqual(
-          providerSessions.map(({ status }) => status),
-          ["ready"],
+          providerSessions.map(({ id, status }) => [id, status]),
+          [[session, "ready"]],
         );
         assert.equal(thread.providerInstanceId, claudeModel.instanceId);
       }),
@@ -546,7 +749,7 @@ describe("Spec: fresh sessions inside a thread", () => {
       const broken = restarted || variant === "then breaks";
       // A queued start has nobody to refuse, and it still ends the busy session.
       const starts: Array<string> = [];
-      const { provider, closed } = exclusive({
+      const { provider, closed, turns } = exclusive({
         busy: () => queued && closed.length === 0,
         scriptResumeThread: broken,
         adapt: (adapter) => ({
@@ -623,6 +826,8 @@ describe("Spec: fresh sessions inside a thread", () => {
                 // A session opened without the broken one starts fresh only once.
                 assert.deepEqual(starts.slice(before), restarted ? ["new"] : ["replacement"]);
                 assert.equal(sessionOf(p, "EPSILON"), sessionOf(p, "BETA"));
+                assert.notEqual(sentTo(turnFor(turns, "EPSILON")), sentTo(turnFor(turns, "BETA")));
+                assert.equal(p.runs.at(-1)?.status, "completed");
                 const run = p.runs.at(-1)!;
                 const handoff = p.contextHandoffs.find(({ targetRunId }) => targetRunId === run.id);
                 assert.equal(handoff?.coveredRunOrdinals.from, 3);
@@ -646,8 +851,12 @@ describe("Spec: fresh sessions inside a thread", () => {
             ),
           );
           assert.notEqual(sessionOf(p, "BETA"), sessionOf(p, "ALPHA"));
+          assert.notEqual(sentTo(turnFor(turns, "BETA")), sentTo(turnFor(turns, "ALPHA")));
           assert.notEqual(sessionOf(p, "DELTA"), sessionOf(p, "ZERO"));
-          if (queued) assert.equal(sessionOf(p, "GAMMA"), sessionOf(p, "BETA"));
+          if (queued) {
+            assert.equal(sessionOf(p, "GAMMA"), sessionOf(p, "BETA"));
+            assert.equal(sentTo(turnFor(turns, "GAMMA")), sentTo(turnFor(turns, "BETA")));
+          }
           const run = p.runs.at(-1)!;
           assert.equal(
             p.contextHandoffs.find(({ targetRunId }) => targetRunId === run.id)?.coveredRunOrdinals
@@ -664,7 +873,7 @@ describe("Spec: fresh sessions inside a thread", () => {
     (last) => {
       const t = Thread.ref("schedule-beside-work");
       let busy = false;
-      const { provider, closed } = exclusive({ busy: () => busy });
+      const { provider, closed, turns } = exclusive({ busy: () => busy });
       const story = Story.make({
         name: "schedule-beside-work",
         defaultModel: claudeModel,
@@ -685,7 +894,15 @@ describe("Spec: fresh sessions inside a thread", () => {
         ...(last === "an ended" ? [next] : []),
         ...answers(t, claude, /SECOND_CHECK$/),
         Story.projection(t, ({ runs }) => {
+          assert.deepEqual(
+            runs.map(({ status }) => status),
+            ["completed", "completed"],
+          );
           assert.notEqual(runs[1]?.providerThreadId, runs[0]?.providerThreadId);
+          assert.notEqual(
+            sentTo(turnFor(turns, "SECOND_CHECK")),
+            sentTo(turnFor(turns, "FIRST_CHECK")),
+          );
           assert.deepEqual(closed, []);
         }),
       );
@@ -694,10 +911,13 @@ describe("Spec: fresh sessions inside a thread", () => {
 
   it.effect("a conversation that breaks recovers past the scheduled runs in between", () => {
     const t = Thread.ref("recovery-past-schedules");
+    const turns: Array<StoryTurn> = [];
     const story = Story.make({
       name: "recovery-past-schedules",
       defaultModel: claudeModel,
-      providers: { claude: { driver: "claudeAgent", scriptResumeThread: true } },
+      providers: {
+        claude: { driver: "claudeAgent", scriptResumeThread: true, adapt: recording(turns) },
+      },
     });
     const { claude } = story.providers;
     const resumes = [
@@ -739,6 +959,15 @@ describe("Spec: fresh sessions inside a thread", () => {
           assert.equal(sessionOf(p, prompt), conversation, prompt);
         for (const prompt of ["CHECK_ONE", "CHECK_TWO"])
           assert.notEqual(sessionOf(p, prompt), conversation, prompt);
+        // The scheduled runs used other sessions; only the broken one had to be replaced.
+        const first = sentTo(turnFor(turns, "USER_ONE"));
+        assert.deepEqual(
+          ["CHECK_ONE", "USER_TWO", "USER_THREE", "USER_FOUR"].map(
+            (prompt) => sentTo(turnFor(turns, prompt)) === first,
+          ),
+          [false, true, true, false],
+        );
+        assert.equal(p.runs.at(-1)?.status, "completed");
         const run = p.runs.at(-1)!;
         const handoff = p.contextHandoffs.find(({ targetRunId }) => targetRunId === run.id);
         assert.equal(handoff?.coveredRunOrdinals.from, 1);
@@ -752,7 +981,11 @@ describe("Spec: fresh sessions inside a thread", () => {
     { chatted: true, continues: "USER_CHAT" },
   ])("a reply in a thread its schedule launched continues $continues", ({ chatted, continues }) => {
     const t = Thread.ref("launched-by-schedule");
-    const story = Story.make({ name: "launched-by-schedule" });
+    const turns: Array<StoryTurn> = [];
+    const story = Story.make({
+      name: "launched-by-schedule",
+      providers: { codex: { adapt: recording(turns) } },
+    });
     const { codex } = story.providers;
     return story(
       Story.when(Thread.create(t)),
@@ -769,6 +1002,9 @@ describe("Spec: fresh sessions inside a thread", () => {
       Story.projection(t, (p) => {
         assert.notEqual(sessionOf(p, "LAST_CHECK"), sessionOf(p, "LAUNCH_CHECK"));
         assert.equal(sessionOf(p, "FOLLOW_UP"), sessionOf(p, continues));
+        const nativeFor = (prompt: string) => sentTo(turnFor(turns, prompt));
+        assert.notEqual(nativeFor("LAST_CHECK"), nativeFor("LAUNCH_CHECK"));
+        assert.equal(nativeFor("FOLLOW_UP"), nativeFor(continues));
       }),
     );
   });
@@ -777,7 +1013,11 @@ describe("Spec: fresh sessions inside a thread", () => {
   it.effect("a delegated result wakes the session that asked, not the scheduled one", () => {
     const t = Thread.ref("delegated-beside-schedule");
     const child = Thread.ref("delegated-child");
-    const story = Story.make({ name: "delegated-beside-schedule" });
+    const turns: Array<StoryTurn> = [];
+    const story = Story.make({
+      name: "delegated-beside-schedule",
+      providers: { codex: { adapt: recording(turns) } },
+    });
     const { codex } = story.providers;
     return story(
       Story.runningTurn(t, "USER_REQUEST"),
@@ -789,9 +1029,14 @@ describe("Spec: fresh sessions inside a thread", () => {
       Story.emit(Provider.assistantMessage(child, "CHILD_RESULT")),
       Story.emit(Provider.turnCompleted(child)),
       ...answers(t, codex, /^Delegated task [\s\S]*CHILD_RESULT/),
-      Story.projection(t, ({ runs }) => {
+      Story.projection(t, ({ runs, subagents }) => {
         assert.notEqual(runs[1]?.providerThreadId, runs[0]?.providerThreadId);
         assert.equal(runs[2]?.providerThreadId, runs[0]?.providerThreadId);
+        const wake = turns.at(-1)!;
+        assert.include(wake.message.text, `(…${subagents[0]!.id.slice(-4)})`);
+        const asked = sentTo(turnFor(turns, "USER_REQUEST"));
+        assert.equal(sentTo(wake), asked);
+        assert.notEqual(sentTo(turnFor(turns, "CHECK")), asked);
       }),
     );
   });

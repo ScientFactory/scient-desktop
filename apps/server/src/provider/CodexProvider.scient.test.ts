@@ -42,7 +42,9 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
     write({ id, result: { data: [] } });
   } else if (method === "config/read") {
     record("config-request.json", params);
-    write({ id, result: { config: { service_tier: process.env.FAKE_SERVICE_TIER }, origins: {}, layers: null } });
+    const tier = process.env.FAKE_SERVICE_TIER;
+    if (tier === undefined) write({ id, error: { code: -32601, message: "unsupported" } });
+    else write({ id, result: { config: { service_tier: tier }, origins: {}, layers: null } });
   } else if (method === "model/list") {
     write({ id, result: { data: [model("gpt-6.1-sol", true), model("gpt-6-luna", false)], nextCursor: null } });
     refreshed = true;
@@ -57,14 +59,19 @@ const decodeCodexSettings = Schema.decodeSync(CodexSettings);
 const Identity = Schema.fromJsonString(
   Schema.Struct({
     originator: Schema.String,
-    clientInfo: Schema.Struct({ name: Schema.String, title: Schema.String }),
+    clientInfo: Schema.Struct({
+      name: Schema.String,
+      title: Schema.String,
+      version: Schema.String,
+    }),
   }),
 );
 const decodeIdentity = Schema.decodeSync(Identity);
 
 it.layer(NodeServices.layer, { excludeTestServices: true })("Codex catalog discovery", (it) => {
   // Codex's global speed setting does not carry into Scient's picker.
-  it.effect.each(["fast", "priority"])(
+  // A Codex without config/read still lists its models.
+  it.effect.each(["fast", "priority", undefined])(
     "keeps the catalog's Standard tier when Codex's own config says %s",
     (tier) =>
       Effect.gen(function* () {
@@ -79,18 +86,16 @@ it.layer(NodeServices.layer, { excludeTestServices: true })("Codex catalog disco
         const provider = yield* checkCodexProviderStatus(
           decodeCodexSettings({ binaryPath, homePath: dir }),
           undefined,
-          { ...environment, FAKE_SERVICE_TIER: tier },
+          { ...environment, ...(tier === undefined ? {} : { FAKE_SERVICE_TIER: tier }) },
         );
 
         // Observe the real child spawn and initialize frame, not a stand-in identity. Without the
         // originator, Codex withholds the tiers an account has.
-        assert.deepEqual(
-          decodeIdentity(yield* fs.readFileString(path.join(dir, "identity.json"))),
-          {
-            originator: "T3 Code",
-            clientInfo: { name: "t3code_desktop", title: "Scient Desktop" },
-          },
+        const { clientInfo, originator } = decodeIdentity(
+          yield* fs.readFileString(path.join(dir, "identity.json")),
         );
+        assert.equal(originator, "T3 Code");
+        assert.include(clientInfo, { name: "t3code_desktop", title: "Scient Desktop" });
         assert.deepEqual(
           JSON.parse(yield* fs.readFileString(path.join(dir, "config-request.json"))),
           {

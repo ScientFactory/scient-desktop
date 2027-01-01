@@ -1,5 +1,9 @@
 import { assert, it } from "@effect/vitest";
 import { TurnItemId } from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2ProviderThread,
+  OrchestrationV2ThreadProjection,
+} from "@t3tools/contracts/orchestrationV2";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { AcpProviderCapabilities } from "@t3tools/provider-acp/server/adapter";
@@ -13,6 +17,11 @@ import {
   altersCommand,
   answers,
   closesSessions,
+  readsCommit,
+  recordsTurns,
+  sentTo,
+  type StoryTurn,
+  unloads,
 } from "../testkit/story/ScientStory.ts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 
@@ -67,17 +76,30 @@ it.effect("a send that changes the access mode of a fixed-mode agent reopens its
   });
   const { agent } = story.providers;
   // No thread.runtime-mode.set comes first: the message itself names the mode.
+  let detached: ReadonlyArray<string> = [];
   const send = (text: string, runtimeMode: RuntimeMode) =>
     Story.when(
-      altersCommand(Thread.send(t, text), (command) =>
-        Effect.succeed(
-          command.type === "message.dispatch"
-            ? { ...command, runtimeMode, interactionMode: "default" }
-            : command,
+      readsCommit(
+        altersCommand(Thread.send(t, text), (command) =>
+          Effect.succeed(
+            command.type === "message.dispatch"
+              ? { ...command, runtimeMode, interactionMode: "default" }
+              : command,
+          ),
         ),
+        (events) => {
+          detached = events.flatMap((event) =>
+            event.type === "provider-session.detached" ? [event.payload.providerSessionId] : [],
+          );
+        },
       ),
     );
-  let first: { readonly sessionId: string; readonly nativeId: string | undefined } | undefined;
+  let first:
+    | {
+        readonly sessionId: string;
+        readonly nativeRef: OrchestrationV2ProviderThread["nativeThreadRef"];
+      }
+    | undefined;
   return story(
     Story.when(Thread.create(t, { runtimeMode: "full-access" })),
     send("FIRST", "full-access"),
@@ -86,71 +108,171 @@ it.effect("a send that changes the access mode of a fixed-mode agent reopens its
       assert.isNotNull(thread?.providerSessionId ?? null);
       first = {
         sessionId: thread!.providerSessionId!,
-        nativeId: thread!.nativeThreadRef?.nativeId ?? undefined,
+        nativeRef: thread!.nativeThreadRef,
       };
+      assert.isString(first.nativeRef?.nativeId);
     }),
     send("SECOND", "approval-required"),
     ...answers(t, agent, "SECOND"),
     Story.projection(t, ({ providerSessions, providerThreads: [thread], runs, thread: app }) => {
       assert.notEqual(thread?.providerSessionId, first?.sessionId);
-      assert.equal(thread?.nativeThreadRef?.nativeId, first?.nativeId);
+      assert.deepEqual(thread?.nativeThreadRef, first?.nativeRef);
+      assert.equal(runs[1]?.status, "completed");
       assert.isFalse(providerSessions.some(({ id }) => id === first?.sessionId));
+      // The message's own commit lets the old session go.
+      assert.deepEqual(detached, [first!.sessionId]);
       assert.deepEqual(closed, [first?.sessionId]);
       assert.equal(app.runtimeMode, "approval-required");
       assert.equal(runs[1]?.runtimeMode, "approval-required");
       assert.deepEqual(opened, ["full-access", "approval-required"]);
       assert.deepEqual(offered, ["full-access", "approval-required"]);
     }),
-    Story.events(t, (events) => {
-      const detached = events.flatMap((event) =>
-        event.type === "provider-session.detached" ? [event.payload.providerSessionId] : [],
-      );
-      assert.deepEqual([...new Set<string>(detached)], [first?.sessionId]);
-    }),
   );
 });
 
-it.effect.each(["the next message", "a switch command"] as const)(
-  "an idle account switch through %s moves the same native session over",
-  (through) => {
-    const t = Thread.ref("idle-account-switch");
+it.effect.each([
+  { through: "the next message", pooled: false },
+  { through: "a switch command", pooled: false },
+  { through: "the next message", pooled: true },
+  { through: "a restart", pooled: false },
+] as const)(
+  "switching accounts through $through moves the same native session over and back (pooled=$pooled)",
+  ({ through, pooled }) => {
+    const t = Thread.ref("account-switch");
+    const restarts = through === "a restart";
     const closed: Array<string> = [];
-    const account = { ...exclusive, continuationKey: "codex:home:/shared" };
+    const resumed: Array<readonly [string, string | null | undefined]> = [];
+    const turns: Array<StoryTurn> = [];
+    const account = {
+      ...(pooled ? { driver: "codex", scriptResumeThread: true } : exclusive),
+      continuationKey: "codex:home:/shared",
+      adapt: closesSessions(
+        closed,
+        adaptSession((session) => ({
+          ...recordsTurns(turns, session),
+          resumeThread: (input) => {
+            resumed.push([session.instanceId, input.providerThread.nativeThreadRef?.nativeId]);
+            return session.resumeThread(input);
+          },
+        })),
+      ),
+    } as const;
     const story = Story.make({
-      name: "idle-account-switch",
+      name: "account-switch",
       defaultModel: primaryModel,
-      providers: {
-        primary: { ...account, adapt: closesSessions(closed) },
-        shadow: account,
-      },
+      providers: { primary: account, shadow: account },
     });
     const { primary, shadow } = story.providers;
-    let nativeId = "";
+    let original: OrchestrationV2ProviderThread | undefined;
+    const owner = ({ providerThreads, thread }: OrchestrationV2ThreadProjection) =>
+      providerThreads.find(({ id }) => id === thread.activeProviderThreadId);
+    /** The conversation now belongs to `account`, with its id and native history unchanged. */
+    const moved = (p: OrchestrationV2ThreadProjection, account: string) => {
+      assert.isString(original?.nativeThreadRef?.nativeId);
+      assert.lengthOf(p.providerThreads, 1);
+      assert.equal(owner(p)?.id, original?.id);
+      assert.deepEqual(owner(p)?.nativeThreadRef, original?.nativeThreadRef);
+      assert.equal(owner(p)?.providerInstanceId, account);
+      assert.isEmpty(p.contextHandoffs);
+      assert.isEmpty(p.contextTransfers);
+      assert.equal(p.runs.at(-1)?.status, "completed");
+      assert.equal(sentTo(turns.at(-1)), original?.nativeThreadRef?.nativeId);
+    };
+    const resumes = (provider: typeof primary) => [
+      Story.call(provider.resumeThread, { threadId: t }),
+      Story.succeed(provider.resumeThread),
+    ];
     return story(
       Story.when(Thread.create(t)),
       Story.when(Thread.send(t, "FIRST")),
-      ...answers(t, primary, "FIRST"),
-      Story.projection(t, ({ providerThreads: [thread] }) => {
-        nativeId = thread?.nativeThreadRef?.nativeId ?? "";
-        assert.isNotEmpty(nativeId);
+      Story.turnStarts(t, "FIRST", { provider: primary }),
+      ...(restarts ? [] : [Story.emit(Provider.turnCompleted(t))]),
+      Story.projection(t, (p) => {
+        original = owner(p);
+        assert.isString(original?.providerSessionId);
       }),
       ...(through === "a switch command"
         ? [Story.when(Thread.switchProvider(t, shadowModel))]
         : []),
-      Story.when(Thread.send(t, "SECOND", { modelSelection: shadowModel })),
-      Story.call(shadow.resumeThread, { threadId: t, nativeThreadId: /^native:/ }),
-      Story.succeed(shadow.resumeThread),
+      Story.when(
+        restarts
+          ? Thread.restart(t, "SECOND", { modelSelection: shadowModel })
+          : Thread.send(t, "SECOND", { modelSelection: shadowModel }),
+      ),
+      ...(restarts ? [Story.turnInterrupts(t, { provider: primary })] : []),
+      ...(pooled ? unloads(t, primary) : []),
+      ...resumes(shadow),
       ...answers(t, shadow, "SECOND"),
-      Story.projection(t, ({ contextHandoffs, contextTransfers, providerThreads }) => {
-        assert.lengthOf(closed, 1);
-        assert.lengthOf(providerThreads, 1);
-        assert.equal(providerThreads[0]?.nativeThreadRef?.nativeId, nativeId);
-        assert.equal(providerThreads[0]?.providerInstanceId, shadowModel.instanceId);
-        assert.isEmpty(contextHandoffs);
-        assert.isEmpty(contextTransfers);
+      Story.projection(t, (p) => {
+        moved(p, shadowModel.instanceId);
+        assert.notEqual(owner(p)?.providerSessionId, original?.providerSessionId);
+        assert.deepEqual(resumed, [[shadowModel.instanceId, original?.nativeThreadRef?.nativeId]]);
+        // A shared session stays open for its other threads, but no longer belongs to this one.
+        assert.deepEqual(closed, pooled ? [] : [original!.providerSessionId!]);
+        assert.isFalse(p.providerSessions.some(({ id }) => id === original?.providerSessionId));
+      }),
+      Story.when(Thread.send(t, "THIRD", { modelSelection: primaryModel })),
+      ...(pooled ? unloads(t, shadow) : []),
+      ...resumes(primary),
+      ...answers(t, primary, "THIRD"),
+      Story.projection(t, (p) => {
+        moved(p, primaryModel.instanceId);
+        assert.deepEqual(
+          turns.map(({ message }) => message.text),
+          ["FIRST", "SECOND", "THIRD"],
+        );
       }),
     );
   },
+);
+
+it.effect("a restart opens its replacement again in the same folder and closes nothing else", () =>
+  Effect.gen(function* () {
+    const cwd = yield* checkpointWorkspace("restart-reopen");
+    const t = Thread.ref("restart-reopen");
+    const closed: Array<string> = [];
+    const larger = { ...primaryModel, model: "larger-model" };
+    const story = Story.make({
+      name: "restart-reopen",
+      defaultModel: primaryModel,
+      providers: {
+        primary: {
+          driver: "codex",
+          scriptOpenSession: true,
+          planSelectionTransition: ({ current, target }) =>
+            Effect.succeed({
+              type: current.model === target.model ? "apply_on_next_turn" : "restart_session",
+            }),
+          adapt: closesSessions(closed),
+        },
+      },
+    });
+    const { primary } = story.providers;
+    const opens = (model: string) => Story.call(primary.openSession, { threadId: t, model, cwd });
+    yield* story(
+      Story.when(Thread.create(t, { worktreePath: cwd })),
+      Story.when(Thread.send(t, "FIRST")),
+      opens(primaryModel.model),
+      Story.succeed(primary.openSession),
+      Story.call(primary.startTurn, { threadId: t, model: primaryModel.model, cwd }),
+      Story.succeed(primary.startTurn),
+      Story.emit(Provider.turnRunning(t)),
+      Story.when(Thread.restart(t, "SECOND", { modelSelection: larger })),
+      Story.turnInterrupts(t),
+      ...unloads(t, primary),
+      opens(larger.model),
+      Story.fail(primary.openSession, Provider.openSessionError("replacement failed")),
+      Story.advance("10 seconds"),
+      opens(larger.model),
+      Story.succeed(primary.openSession),
+      Story.call(primary.startTurn, { threadId: t, text: "SECOND", model: larger.model, cwd }),
+      Story.succeed(primary.startTurn),
+      Story.emit(Provider.turnRunning(t)),
+      Story.emit(Provider.turnCompleted(t)),
+      Story.runs(t, ["completed"]),
+      Story.projection(t, () => assert.deepEqual(closed, [])),
+    );
+  }),
 );
 
 it.effect("restarting a turn on an account with its own home hands the conversation over", () => {
@@ -240,4 +362,70 @@ it.effect("a worktree handoff that closes its own session completes the tool cal
       }),
     );
   }),
+);
+
+// Closing the session can settle the run at once. Its follow-up must already be stored by then.
+it.effect.each([true, false])(
+  "a worktree handoff stores its continuation together with the move (pooled=%s)",
+  (pooled) =>
+    Effect.gen(function* () {
+      const cwd = yield* checkpointWorkspace(`handoff-commit-${pooled}`);
+      const worktreePath = yield* checkpointWorkspace(`handoff-commit-${pooled}-target`);
+      const t = Thread.ref("handoff-commit");
+      const turns: Array<StoryTurn> = [];
+      const story = Story.make({
+        name: "handoff-commit",
+        defaultModel: primaryModel,
+        providers: {
+          primary: {
+            ...(pooled ? { driver: "codex", scriptResumeThread: true } : exclusive),
+            adapt: adaptSession((session) => recordsTurns(turns, session)),
+          },
+        },
+      });
+      const { primary } = story.providers;
+      const committed: Array<string> = [];
+      yield* story(
+        Story.when(Thread.create(t, { worktreePath: cwd })),
+        Story.when(Thread.send(t, "MOVE")),
+        Story.turnStarts(t, "MOVE"),
+        Story.when(
+          readsCommit(
+            Thread.updateMetadata(t, { worktreePath, continuation: "resume" }),
+            (events) =>
+              committed.push(
+                ...events.flatMap((event) =>
+                  event.type === "run.created" ? [event.payload.status] : [],
+                ),
+              ),
+          ),
+        ),
+        Story.projection(t, () => assert.deepEqual(committed, ["queued"])),
+        ...(pooled
+          ? [
+              Story.call(primary.interruptTurn, { threadId: t }),
+              Story.succeed(primary.interruptTurn),
+              Story.emit(Provider.noWait(Provider.turnInterrupted(t))),
+              ...unloads(t, primary),
+            ]
+          : []),
+        Story.call(primary.resumeThread, { threadId: t }),
+        Story.succeed(primary.resumeThread),
+        ...answers(t, primary, /Handoff succeeded/),
+        Story.runs(t, ["completed", "completed"]),
+        Story.projection(t, (p) => {
+          assert.equal(p.thread.worktreePath, worktreePath);
+          assert.isString(p.runs[0]?.checkpointId);
+          assert.isFalse(
+            p.turnItems.some(
+              (item) => item.type === "run_interrupt_result" || item.type === "error",
+            ),
+          );
+          assert.deepEqual(
+            turns.map(({ runtimePolicy }) => runtimePolicy.cwd),
+            [cwd, worktreePath],
+          );
+        }),
+      );
+    }),
 );
