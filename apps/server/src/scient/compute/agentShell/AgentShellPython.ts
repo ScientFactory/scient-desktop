@@ -1,14 +1,18 @@
 import { ComputeLanguageId } from "@scientfactory/compute";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schedule from "effect/Schedule";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { ServerConfig } from "../../../config.ts";
 import { ProjectStoreV2 } from "../../../orchestration-v2/ProjectStore.ts";
@@ -27,8 +31,8 @@ import {
 
 const PYTHON = ComputeLanguageId.make("python");
 const REFRESH_EVERY = Duration.minutes(5);
-/** One folder that stopped answering must not hold up the others. */
 const INSPECT_WITHIN = Duration.seconds(20);
+const LOCATE_WITHIN = Duration.seconds(5);
 
 const selectedPython = (
   languages: ReadonlyArray<{
@@ -53,6 +57,38 @@ export const layerRoutes = Layer.effectDiscard(
     const projects = yield* ProjectStoreV2;
     const { computeGateway } = yield* ScientificRunServices;
     const layout = agentShellLayout((yield* ServerConfig).computeDir);
+
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    const locating = new Map<string, Deferred.Deferred<string | null>>();
+    /**
+     * Where a project folder really is, or null. Asked in a process of its own, before Scient reads
+     * the folder: on a network drive that went away, a lookup here would hold one of the server's
+     * few file workers for good. A folder still not answering is not asked about again.
+     */
+    const locate = Effect.fn("AgentShellPython.locate")(function* (root: string) {
+      let answer = locating.get(root);
+      if (answer === undefined) {
+        const asked = yield* Deferred.make<string | null>();
+        locating.set(root, asked);
+        yield* spawner
+          .string(
+            ChildProcess.make("/bin/sh", ["-c", 'cd -- "$1" && exec /bin/pwd -P', "sh", root]),
+          )
+          .pipe(
+            Effect.map((output) => output.replace(/\n$/u, "") || null),
+            Effect.orElseSucceed(() => null),
+            Effect.flatMap((found) => Deferred.succeed(asked, found)),
+            Effect.ensuring(Effect.sync(() => locating.delete(root))),
+            // Not tied to this layer, whose end would wait for a process that cannot be stopped.
+            Effect.forkDetach,
+          );
+        answer = asked;
+      }
+      return yield* Deferred.await(answer).pipe(
+        Effect.timeoutOption(LOCATE_WITHIN),
+        Effect.map(Option.getOrNull),
+      );
+    });
 
     const inspect = (cwd: string | null) =>
       // Without `refresh` Compute answers from its last look and looks again afterwards, so a new
@@ -102,12 +138,12 @@ export const layerRoutes = Layer.effectDiscard(
       const routes: ReadonlyArray<AgentShellProjectRoute> = yield* Effect.forEach(
         shells.filter((shell) => !shell.archivedAt),
         (shell) =>
-          fs.realPath(shell.workspaceRoot).pipe(
-            Effect.timeout(INSPECT_WITHIN),
+          locate(shell.workspaceRoot).pipe(
             Effect.flatMap((root) =>
-              inspect(shell.workspaceRoot).pipe(Effect.map((python) => ({ root, python }))),
+              root === null
+                ? Effect.succeed({ root: shell.workspaceRoot, python: null })
+                : inspect(shell.workspaceRoot).pipe(Effect.map((python) => ({ root, python }))),
             ),
-            Effect.orElseSucceed(() => ({ root: shell.workspaceRoot, python: null })),
             Effect.map((route) => ({ projectId: shell.id, ...route })),
           ),
         { concurrency: 2 },

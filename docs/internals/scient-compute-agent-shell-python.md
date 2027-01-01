@@ -59,6 +59,8 @@ keeps the newest 2,000 runs per project; nothing in the app reads it yet.
   snapshot does.
 - **A `.zshenv` that puts a Python folder first still wins.** So would an agent that uses
   an absolute path.
+- **A project on a network drive may stop answering.** The launcher never looks at registered
+  folders, and the refresh asks a separate process where each one is before the server reads it.
 - **Many Macs have `python3` and no `python`.** The `python` shim makes tools find one, so when it
   steps aside it falls back to `python3`.
 - **`pip` stays where it was**, by decision: `python3 -m pip` uses the PATH interpreter. When code

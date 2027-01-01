@@ -6,6 +6,10 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Sink from "effect/Sink";
+import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ServerConfig from "../../../config.ts";
 import { ProjectStoreV2 } from "../../../orchestration-v2/ProjectStore.ts";
@@ -16,8 +20,31 @@ import { agentShellLayout } from "./agentShellFiles.ts";
 
 type Inspect = (cwd: string | null, refresh: boolean) => Effect.Effect<string | null>;
 
+const answering = (locate: Effect.Effect<string>) =>
+  ChildProcessSpawner.make(() => {
+    const stdout = Stream.fromEffect(locate).pipe(Stream.encodeText);
+    return Effect.succeed(
+      ChildProcessSpawner.makeHandle({
+        pid: ChildProcessSpawner.ProcessId(1),
+        exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+        exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(0) }),
+        isRunning: Effect.succeed(false),
+        kill: () => Effect.void,
+        unref: Effect.succeed(Effect.void),
+        stdin: Sink.drain,
+        stdout,
+        stderr: Stream.empty,
+        all: stdout,
+        getInputFd: () => Sink.drain,
+        getOutputFd: () => Stream.empty,
+      }),
+    );
+  });
+
 const withRoutes = <A, E>(
   workspaceRoot: string,
+  /** Stands in for the process that says where the folder is; the real one when absent. */
+  locate: Effect.Effect<string> | undefined,
   inspect: Inspect,
   body: Effect.Effect<
     A,
@@ -44,6 +71,11 @@ const withRoutes = <A, E>(
         Layer.provide(Layer.succeed(ScientificRunServices, services)),
         Layer.provide(Layer.succeed(ProjectStoreV2, projects)),
         Layer.provide(Layer.succeed(HostProcess.Platform, "linux")),
+        Layer.provide(
+          locate === undefined
+            ? NodeServices.layer
+            : Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, answering(locate)),
+        ),
         Layer.provideMerge(
           ServerSettings.layerTest({
             scientificComputing: { schemaVersion: 1, languages: {}, agentShellPython: true },
@@ -87,18 +119,19 @@ const project = Effect.gen(function* () {
     Effect.as(true),
     Effect.orElseSucceed(() => false),
   );
-  if (!linked) return { real, registered: real };
+  if (!linked) return { real, registered: real, locate: Effect.succeed(`${real}\n`) };
   yield* Effect.addFinalizer(() => fs.remove(link).pipe(Effect.ignore));
-  return { real, registered: link };
+  return { real, registered: link, locate: undefined };
 }).pipe(Effect.provide(NodeServices.layer));
 
 describe("agent shell routes", () => {
   it.live("writes Compute's current choices, then steps aside when turned off", () =>
     Effect.gen(function* () {
       const refreshes: Array<boolean> = [];
-      const { real, registered } = yield* project;
+      const { real, registered, locate } = yield* project;
       yield* withRoutes(
         registered,
+        locate,
         (cwd, refresh) => {
           refreshes.push(refresh);
           return Effect.succeed(cwd === null ? "/usr/bin/python3" : "/chosen/python");
@@ -122,24 +155,41 @@ describe("agent shell routes", () => {
     }),
   );
 
-  it.live("steps aside in a project whose folder is gone", () =>
-    withRoutes(
-      "/nowhere/agent-shell",
-      () => Effect.succeed("/usr/bin/python3"),
-      Effect.gen(function* () {
-        const on = yield* until((now) => now.bootstrap !== undefined);
-        expect(on.routes.projects).toMatchObject([{ root: "/nowhere/agent-shell", python: null }]);
+  it.effect("neither reads nor keeps asking about a folder that stopped answering", () => {
+    let asked = 0;
+    const inspected: Array<string | null> = [];
+    return withRoutes(
+      "/gone/project",
+      Effect.suspend(() => {
+        asked += 1;
+        return Effect.never;
       }),
-    ),
-  );
+      (cwd) => {
+        inspected.push(cwd);
+        return Effect.succeed("/usr/bin/python3");
+      },
+      Effect.gen(function* () {
+        // Each look at the machine's own Python is one refresh.
+        yield* state.pipe(
+          Effect.tap(() => TestClock.adjust("1 minute")),
+          Effect.repeat({ until: () => inspected.length >= 4 }),
+        );
+        expect(asked).toBe(1);
+        expect(inspected).not.toContain("/gone/project");
+        expect((yield* state).routes.projects).toMatchObject([
+          { root: "/gone/project", python: null },
+        ]);
+      }),
+    );
+  });
 
   it.live("turns off while a project folder is not answering, and stays off", () =>
     Effect.gen(function* () {
       const asked = yield* Deferred.make<void>();
       const answer = yield* Deferred.make<void>();
-      const { registered } = yield* project;
       yield* withRoutes(
-        registered,
+        "/work/a",
+        Effect.succeed("/work/a\n"),
         (cwd) =>
           cwd === null
             ? Effect.succeed("/usr/bin/python3")
