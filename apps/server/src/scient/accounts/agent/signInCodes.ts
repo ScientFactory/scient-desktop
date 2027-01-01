@@ -13,15 +13,45 @@ import { SecretRequests } from "../../../secrets/SecretRequests.ts";
 import { AccountsService, type AccountSessionScope } from "../AccountsService.ts";
 import { chooseCodeFor, usedKeys } from "../signIn/codeChoice.ts";
 import { readCodesFresh } from "../signIn/codeSourcesHelper.ts";
+import type { ConnectedCodeLook, ConnectedCodeRead } from "../signIn/connectedCodeSources.ts";
 import { codeSenderSites } from "../signIn/mailCodes.ts";
 import { serviceIdentity, type CodeCandidate } from "../signIn/messageCodes.ts";
 
 /** A texted code is stamped by the phone, whose clock may run a little behind; only for offering. */
 const CLOCK_SLACK_MS = 10_000;
-/** A mailbox or WhatsApp is asked at most this often during one wait. */
+/** A person's tab can reach the code box before its watcher starts. Earlier matches need a click. */
+const EARLY_OFFER_MS = 60_000;
+/** Give a newly sent code one quicker second look after a clean empty read. */
+const FIRST_RETRY_MS = 3_000;
 const CONNECTED_LOOK_GAP_MS = 10_000;
 /** A message whose code went into a page is not used again for an hour. */
 const USED_FOR_MS = 60 * 60_000;
+
+export interface CodeReaderObservation {
+  readonly source: "messages" | "mail" | "whatsapp" | "outlook";
+  readonly outcome: "found" | "empty" | "timeout" | "unavailable";
+}
+
+interface ConnectedStep {
+  readonly since: number;
+  readonly requestedAt: number | undefined;
+  readonly version: number;
+  readonly answers: Map<string, ConnectedCodeRead>;
+  started: number;
+  reads: number;
+  fiber?: Fiber.Fiber<void>;
+}
+
+/** The highest-priority result per kind, never a mailbox id, sender, time or code. */
+function summarize(reads: ReadonlyArray<CodeReaderObservation>) {
+  const priority = { empty: 0, unavailable: 1, timeout: 2, found: 3 };
+  const result = new Map<CodeReaderObservation["source"], CodeReaderObservation>();
+  for (const read of reads) {
+    const old = result.get(read.source);
+    if (!old || priority[read.outcome] > priority[old.outcome]) result.set(read.source, read);
+  }
+  return [...result.values()];
+}
 
 /**
  * The engine's ways of getting a code, for every sign-in. The private card reaches every device the
@@ -74,19 +104,9 @@ export const signInCodes = Effect.fn("AccountsAgent.signInCodes")(function* (
         (sitesOf.get(kept.accountId) ?? own).some((site) => own.includes(site)),
     );
   let inserted: CodeCandidate | undefined;
-  /**
-   * The latest read of the mailboxes and WhatsApp: when it ended, under which switches, and for
-   * which code step (`sinceMs`); a later step never sees an earlier step's codes.
-   */
-  let connected: {
-    readonly at: number;
-    readonly version: number;
-    readonly sinceMs: number;
-    readonly found: ReadonlyArray<CodeCandidate>;
-    readonly issue?: "empty" | "timeout" | "unavailable";
-  } = { at: -Infinity, version: -1, sinceMs: Number.NaN, found: [] };
-  /** A read under way: the wait never waits on a connector, it uses the latest read's codes. */
-  let reading: { readonly sinceMs: number; fiber?: Fiber.Fiber<void> } | undefined;
+  let firstStep: Pick<ConnectedStep, "since" | "requestedAt"> | undefined;
+  let connected: ConnectedStep | undefined;
+  let observations: ReadonlyArray<CodeReaderObservation> = [];
   return {
     askCode: (asked: string): Effect.Effect<string> => {
       const { projectId } = scope;
@@ -117,6 +137,7 @@ export const signInCodes = Effect.fn("AccountsAgent.signInCodes")(function* (
     },
     codes: {
       enabled,
+      observations: () => observations,
       version: accounts.codeSourcesVersion,
       look: Effect.fn("AccountsAgent.lookForCodes")(function* (look: {
         readonly since: number;
@@ -127,96 +148,136 @@ export const signInCodes = Effect.fn("AccountsAgent.signInCodes")(function* (
         const now = yield* Clock.currentTimeMillis;
         for (const [used, until] of attempts.usedCodes)
           if (until <= now) attempts.usedCodes.delete(used);
-        const codeLook = {
-          sinceMs: look.since - CLOCK_SLACK_MS,
-          service,
-          ...(shared ? { shared } : {}),
-          sites,
-          username,
-        };
-        // Every code in Messages and Mail since then, read by a new process each look.
-        const onMac = (yield* accounts.macCodesOn) ? yield* readCodesFresh(codeLook) : [];
-        // Mailboxes and WhatsApp are services: asked in the background, less often, and again
-        // after any switch changes or a new code step. A source turned off offers nothing more.
+        firstStep ??= { since: look.since, requestedAt: look.requestedAt };
+        const early =
+          look.since === firstStep.since &&
+          look.requestedAt === firstStep.requestedAt &&
+          (tabId !== undefined || look.requestedAt === undefined);
+        const ordinarySince = look.since - CLOCK_SLACK_MS;
+        const sinceMs = early ? look.since - EARLY_OFFER_MS : ordinarySince;
+        const codeLook = { sinceMs, service, ...(shared ? { shared } : {}), sites, username };
         const version = yield* accounts.codeSourcesVersion;
-        const { sinceMs } = codeLook;
-        const sameStep = connected.sinceMs === sinceMs;
         if (
-          reading?.sinceMs !== sinceMs &&
-          (!sameStep ||
-            connected.version !== version ||
-            now - connected.at >= CONNECTED_LOOK_GAP_MS)
+          connected?.since !== look.since ||
+          connected.requestedAt !== look.requestedAt ||
+          connected.version !== version
         ) {
-          const earlier = reading?.fiber;
+          const previous = connected;
+          const earlier = previous?.fiber;
+          const answers = new Map<string, ConnectedCodeRead>();
+          // A switch change invalidates diagnostics, but another source's offer stays
+          // clickable during the new read. A new challenge always starts empty.
+          if (previous?.since === look.since && previous.requestedAt === look.requestedAt) {
+            for (const { sourceId, found } of previous.answers.values()) {
+              if (found.length && (yield* accounts.codeSourceOn(sourceId)))
+                answers.set(sourceId, { sourceId, found });
+            }
+          }
+          connected = {
+            since: look.since,
+            requestedAt: look.requestedAt,
+            version,
+            answers,
+            started: -Infinity,
+            reads: 0,
+          };
+          observations = [];
           if (earlier !== undefined) yield* Effect.forkDetach(Fiber.interrupt(earlier));
-          const run: { readonly sinceMs: number; fiber?: Fiber.Fiber<void> } = { sinceMs };
-          reading = run;
-          run.fiber = yield* accounts.readConnectedCodes(codeLook).pipe(
-            Effect.flatMap((answered) =>
-              Clock.currentTimeMillis.pipe(
-                Effect.map((at) => {
-                  // A read a later one replaced is stale: an earlier step's, or older switches'.
-                  if (reading !== run) return;
-                  const read = new Set(
-                    answered.filter((r) => !r.issue).map(({ sourceId }) => sourceId),
-                  );
-                  // A source that failed or didn't answer this time keeps what it found before.
-                  const kept =
-                    connected.sinceMs === sinceMs
-                      ? connected.found.filter((candidate) => !read.has(candidate.sourceId ?? ""))
-                      : [];
-                  connected = {
-                    at,
-                    version,
-                    sinceMs,
-                    ...(answered.length
-                      ? {
-                          issue: answered.some((r) => r.issue === "timeout")
-                            ? ("timeout" as const)
-                            : answered.some((r) => r.issue)
-                              ? ("unavailable" as const)
-                              : ("empty" as const),
-                        }
-                      : {}),
-                    found: [...kept, ...answered.flatMap(({ found }) => found)],
-                  };
-                }),
-              ),
-            ),
+        }
+        // Each read writes only to its own step. A late answer from a replaced step or an
+        // earlier set of switches cannot put a code back on the card.
+        const step = connected;
+        const retryEarly =
+          step.reads === 1 &&
+          step.answers.size > 0 &&
+          [...step.answers.values()].every((answer) => !answer.issue && !answer.found.length);
+        if (
+          !step.fiber &&
+          now - step.started >= (retryEarly ? FIRST_RETRY_MS : CONNECTED_LOOK_GAP_MS)
+        ) {
+          step.reads++;
+          const onRead = (answer: ConnectedCodeRead) => {
+            const previous = step.answers.get(answer.sourceId);
+            step.answers.set(
+              answer.sourceId,
+              answer.issue && previous ? { ...answer, found: previous.found } : answer,
+            );
+          };
+          const request: ConnectedCodeLook = { ...codeLook, onRead };
+          step.started = now;
+          step.fiber = yield* accounts.readConnectedCodes(request).pipe(
+            // Also accept a service that only returns its final batch.
+            Effect.map((answers) => answers.forEach(onRead)),
             Effect.ensuring(
               Effect.sync(() => {
-                if (reading === run) reading = undefined;
+                delete step.fiber;
               }),
             ),
             Effect.forkDetach,
           );
         }
-        const stillOn = sameStep
-          ? yield* Effect.filter(connected.found, (candidate) =>
-              candidate.at > sinceMs
-                ? accounts.codeSourceOn(candidate.sourceId)
-                : Effect.succeed(false),
-            )
-          : [];
-        const found = [...onMac, ...stillOn];
+        // Start the connected readers before the Mac worker. A slow listing doesn't delay
+        // another source's codes, and a local database failure doesn't hide the other one.
+        const mac = (yield* accounts.macCodesOn) ? yield* readCodesFresh(codeLook) : [];
+        const answers = yield* Effect.filter([...step.answers.values()], ({ sourceId }) =>
+          accounts.codeSourceOn(sourceId),
+        );
+        if ((yield* accounts.codeSourcesVersion) !== version)
+          return { automatic: undefined, offered: [] };
+        const reads = [
+          ...mac,
+          ...answers.map(({ sourceId, found, issue }) => ({
+            source: sourceId === "whatsapp" ? ("whatsapp" as const) : ("outlook" as const),
+            found: found.filter((candidate) => candidate.sourceId === sourceId),
+            issue,
+          })),
+        ];
+        // Only service-specific or bound codes get the extra look-back. The automatic
+        // threshold remains the actual request, including in a person's own tab.
+        const found = reads
+          .flatMap((read) => read.found)
+          .filter(
+            (candidate) =>
+              candidate.at > sinceMs &&
+              (candidate.at > ordinarySince ||
+                candidate.named === undefined ||
+                candidate.bound !== undefined),
+          );
         const choice = chooseCodeFor(found, {
           used: new Set(attempts.usedCodes.keys()),
           alone: alone(),
-          requestedAt: look.requestedAt,
+          requestedAt:
+            early && look.requestedAt !== undefined
+              ? Math.max(look.since, look.requestedAt)
+              : look.requestedAt,
           confirmed: yield* accounts.codeSenders(own),
           sites: new Set(own),
           host: look.host,
         });
-        const codeIssue =
-          choice.offered.length > 1
-            ? ("multiple" as const)
-            : !choice.automatic &&
-                !choice.offered.length &&
-                sameStep &&
-                connected.version === version
-              ? connected.issue
-              : undefined;
-        return codeIssue ? { ...choice, codeIssue } : choice;
+        observations = summarize([
+          ...observations,
+          ...reads.map(
+            (read) =>
+              ({
+                source: read.source,
+                outcome:
+                  read.issue ??
+                  (read.found.some((item) =>
+                    choice.offered.some((offer) => offer.code === item.code),
+                  )
+                    ? "found"
+                    : "empty"),
+              }) as const,
+          ),
+        ]);
+        if (choice.offered.length > 1) return { ...choice, codeIssue: "multiple" as const };
+        if (choice.offered.length || !reads.length) return choice;
+        if (reads.some((read) => read.issue === "timeout"))
+          return { ...choice, codeIssue: "timeout" as const };
+        if (reads.some((read) => read.issue))
+          return { ...choice, codeIssue: "unavailable" as const };
+        // Keep a completed empty result visible during a background refresh.
+        return step.fiber && !answers.length ? choice : { ...choice, codeIssue: "empty" as const };
       }),
       /** One the person sent themselves, or replaced, says nothing about its sender. */
       used: (candidate: CodeCandidate | undefined, sent: boolean) =>
@@ -233,7 +294,9 @@ export const signInCodes = Effect.fn("AccountsAgent.signInCodes")(function* (
       ),
       /** Ends once the mailbox and WhatsApp read under way has, at once when none is. */
       settled: Effect.suspend(() =>
-        reading?.fiber === undefined ? Effect.void : Fiber.await(reading.fiber).pipe(Effect.asVoid),
+        connected?.fiber === undefined
+          ? Effect.void
+          : Fiber.await(connected.fiber).pipe(Effect.asVoid),
       ),
       /** Whether the source a code came from is still on, read right before it would go in. */
       sourceOn: (candidate: CodeCandidate) => accounts.codeSourceOn(candidate.sourceId),
@@ -243,7 +306,7 @@ export const signInCodes = Effect.fn("AccountsAgent.signInCodes")(function* (
           waiting?.delete(waiter);
           if (waiting?.size === 0) attempts.codeWaits.delete(site);
         }
-        return reading?.fiber === undefined ? Effect.void : Fiber.interrupt(reading.fiber);
+        return connected?.fiber === undefined ? Effect.void : Fiber.interrupt(connected.fiber);
       }),
     },
   };

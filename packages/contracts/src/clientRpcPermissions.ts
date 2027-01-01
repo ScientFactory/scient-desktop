@@ -122,6 +122,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.accountsProfilesReport]: AuthSettingsWriteScope,
   [WS_METHODS.accountsHandoffCancel]: AuthSettingsWriteScope,
   [WS_METHODS.accountsHandoffInsertCode]: AuthSettingsWriteScope,
+  [WS_METHODS.accountsHandoffShowCodes]: AuthSettingsWriteScope,
   [WS_METHODS.accountsNeedsYouDismiss]: AuthSettingsWriteScope,
   [WS_METHODS.accountsHandoffUseSaved]: AuthSettingsWriteScope,
   [WS_METHODS.accountsHandoffShow]: AuthSettingsWriteScope,

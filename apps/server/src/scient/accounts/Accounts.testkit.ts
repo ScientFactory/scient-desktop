@@ -329,6 +329,7 @@ export function fakeAccounts(
     denied?: boolean;
     values?: Readonly<Record<string, string>>;
     filledTab?: { accountId: AccountId; url: string };
+    realCodeDelay?: boolean;
   } = {},
 ) {
   const claimed = new Set<string>();
@@ -353,9 +354,14 @@ export function fakeAccounts(
       message: "Not available in the synthetic account store.",
     }),
   );
+  // The simulated browser answers immediately unless a timing test asks for the real pause.
+  const signInAttempts = {
+    ...SignInAttemptsStore.makeSignInAttempts(),
+    ...(options.realCodeDelay ? {} : { codePollDelay: () => Effect.void }),
+  };
   const service = AccountsService.of({
     verifyVault: Effect.succeed(false),
-    signInAttempts: Effect.succeed(SignInAttemptsStore.makeSignInAttempts()),
+    signInAttempts: Effect.succeed(signInAttempts),
     setHandoff: (entry) =>
       Effect.sync(() => {
         handoffs.set(entry.handoffId, entry);
@@ -393,7 +399,12 @@ export function fakeAccounts(
       Effect.sync(() => {
         cancelled.add(id);
       }),
-    insertHandoffCode: (id, choice) => Effect.sync(() => void chosen.set(id, choice)),
+    insertHandoffCode: (id, choice) =>
+      Effect.gen(function* () {
+        chosen.set(id, choice);
+        yield* SignInAttemptsStore.wakeCodeWait(signInAttempts, id);
+      }),
+    showHandoffCodes: () => Effect.succeed([]),
     // As the service does: a click claims its hand-off when it's made, so Scient's own claim loses.
     claimHandoffCode: (id) =>
       Effect.sync(() => {

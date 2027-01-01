@@ -95,3 +95,23 @@ describe("a connected mailbox as a code source", () => {
     }),
   );
 });
+
+it.effect("distinguishes missing searches and invalid replies from an empty search", () =>
+  Effect.gen(function* () {
+    const { runtime } = runtimeWith({ search: false });
+    const id = "mailbox:con_outlook01";
+    expect(yield* mailboxCodeReader(runtime).read(id, look)).toBeUndefined();
+    for (const [text, expected] of [
+      ["bad reply", undefined],
+      ['{"error":"not signed in","messages":[]}', undefined],
+      ['{"messages":[{"subject":"unexpected shape"}]}', undefined],
+      ['{"messages":[]}', []],
+    ] as const) {
+      const reader = mailboxCodeReader({
+        ...runtime,
+        callForCodes: () => Effect.succeed({ text }),
+      });
+      expect(yield* reader.read(id, look)).toEqual(expected);
+    }
+  }),
+);

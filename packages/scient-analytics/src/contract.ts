@@ -3170,6 +3170,7 @@ function credentialProperties(
           ? { hujiAutomatic: true }
           : {}),
         ...bucket("codeWaitMs", "codeWaitBucket"),
+        ...optionalBucket(input, "codeWaitMs", "codeDelayBucket", durationBucket),
         ...whenPresent(input, "attemptsLastHour", (value) => ({
           attemptsBucket: countBucket(value),
         })),
@@ -3332,6 +3333,48 @@ function normalizeEvent(
   );
 
   const feature = input.feature;
+  if (name === "feature.used" && feature === "accounts.code_attempt") {
+    closedEvent(input);
+    const read = ["found", "timeout", "unavailable", "empty"];
+    return event(name, "product", "summary", {
+      feature,
+      trigger: closedCategory(input.trigger, [...CREDENTIAL_RENEWAL_TRIGGERS, "manual_tab"]),
+      outcome: closedCategory(input.outcome, [
+        "signed_in",
+        "passed_step",
+        "rejected",
+        "needs_user",
+        "unconfirmed",
+        "cancelled",
+        "error",
+      ]),
+      match: closedCategory(input.match, ["unchecked", "none", "multiple", "single", "automatic"]),
+      entry: closedCategory(input.entry, [
+        "none",
+        "automatic",
+        "selected",
+        "provided",
+        "authenticator",
+      ]),
+      source: closedCategory(input.source, [
+        "none",
+        "messages",
+        "whatsapp",
+        "mail",
+        "outlook",
+        "other",
+      ]),
+      retried: input.retried === true,
+      ...optionalClosed(input, "messagesRead", read),
+      ...optionalClosed(input, "mailRead", read),
+      ...optionalClosed(input, "outlookRead", read),
+      ...optionalClosed(input, "whatsappRead", read),
+      ...optionalBucket(input, "matchMs", "matchBucket", durationBucket),
+      ...optionalBucket(input, "offerMs", "offerBucket", durationBucket),
+      ...optionalBucket(input, "entryMs", "entryBucket", durationBucket),
+      ...optionalBucket(input, "durationMs", "durationBucket", durationBucket),
+    });
+  }
   // Older clients may still emit these events. A successful protected offer alone can
   // reveal that an owner keeps a sensitive item, even without its label or value.
   if (

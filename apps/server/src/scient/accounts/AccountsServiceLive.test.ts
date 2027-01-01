@@ -13,6 +13,7 @@ import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
+import * as Latch from "effect/Latch";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
@@ -7020,22 +7021,45 @@ it.effect("takes one code per hand-off: the first claim, Scient's or a device's,
     });
     const { accountId } = yield* service.save(website());
     const handoff = (handoffId: string) =>
-      service.setHandoff({
-        handoffId,
-        threadId: scope.threadId,
-        accountId,
-        accountName: "Synthetic",
-        site: "example.com",
-        kind: "code",
-        codes: [
-          { codeId: "first", source: "messages", at: "2026-10-27T00:00:10Z" },
-          { codeId: "second", source: "mail", at: "2026-10-27T00:00:20Z" },
-        ],
-        startedAt: "1970-01-01T00:00:00Z",
-        expiresAt: "1970-01-01T00:03:00Z",
-      });
+      service.setHandoff(
+        {
+          handoffId,
+          threadId: scope.threadId,
+          accountId,
+          accountName: "Synthetic",
+          site: "example.com",
+          kind: "code",
+          codes: [
+            { codeId: "first", source: "messages", at: "2026-10-27T00:00:10Z" },
+            { codeId: "second", source: "mail", at: "2026-10-27T00:00:20Z" },
+          ],
+          startedAt: "1970-01-01T00:00:00Z",
+          expiresAt: "1970-01-01T00:03:00Z",
+        },
+        undefined,
+        new Map([
+          ["first", Redacted.make("314159")],
+          ["second", Redacted.make("271828")],
+        ]),
+      );
     yield* handoff("clicked-first");
+    // The digits are given to whoever may insert them, and are no part of what every client gets.
+    expect(yield* service.showHandoffCodes("clicked-first")).toEqual([
+      { codeId: "first", code: "314159" },
+      { codeId: "second", code: "271828" },
+    ]);
+    expect(JSON.stringify(yield* service.snapshot)).not.toMatch(/314159|271828/);
+    const { tabWaits } = yield* service.signInAttempts;
+    const wait = {
+      tabId: "fixture",
+      handoffId: "clicked-first",
+      closed: yield* Deferred.make<void>(),
+      codeChosen: yield* Latch.make(),
+    };
+    tabWaits.add(wait);
     yield* service.insertHandoffCode("clicked-first", "first");
+    expect(wait.codeChosen.isOpen()).toBe(true);
+    tabWaits.delete(wait);
     // The phone's click after the desktop's is told so, not silently replacing it.
     expect(
       (yield* service.insertHandoffCode("clicked-first", "second").pipe(Effect.flip)).reason,
@@ -7053,11 +7077,22 @@ it.effect("takes one code per hand-off: the first claim, Scient's or a device's,
     yield* handoff("switched-off");
     const before = yield* service.codeSourcesVersion;
     yield* service.setCodeSources({ messages: false });
+    // Its codes leave every client's card at once, not at its sign-in's next look.
+    expect(
+      (yield* service.snapshot).handoffs?.find(({ handoffId }) => handoffId === "switched-off")
+        ?.codes,
+    ).toEqual([]);
     // A sign-in holding a code picked under the old switch sees it changed.
     expect(yield* service.codeSourcesVersion).toBeGreaterThan(before);
     expect(
       (yield* service.insertHandoffCode("switched-off", "first").pipe(Effect.flip)).reason,
     ).toBe("denied");
+    expect(yield* service.showHandoffCodes("switched-off")).toEqual([]);
+    yield* service.removeHandoff("switched-off");
+    expect((yield* service.showHandoffCodes("switched-off").pipe(Effect.flip)).reason).toBe(
+      "not-found",
+    );
+    yield* handoff("switched-off");
     // The saved key's code is the person's own: offered, the switch doesn't hold it back.
     yield* service.setHandoff({
       handoffId: "keyed",

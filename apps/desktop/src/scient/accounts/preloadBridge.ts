@@ -2,6 +2,7 @@ import type {
   DetailFocus,
   DesktopAccountsBridge,
   DesktopCapturedSignIn,
+  DesktopCodeOfferEvent,
   DesktopHujiIdTyped,
   DesktopLoginForm,
 } from "@t3tools/contracts/scient/desktopAccountsBridge";
@@ -18,6 +19,13 @@ export function makeDesktopAccountsBridge(
         listener(message);
       ipc.on(Channels.DETAIL_FOCUS, handler);
       return () => ipc.removeListener(Channels.DETAIL_FOCUS, handler);
+    },
+    offerCodes: (tabId, offer) => ipc.invoke(Channels.OFFER_CODES, { tabId, offer }),
+    onCodeOffer: (listener) => {
+      const handler = (_event: Electron.IpcRendererEvent, event: DesktopCodeOfferEvent) =>
+        listener(event);
+      ipc.on(Channels.CODE_OFFER, handler);
+      return () => ipc.removeListener(Channels.CODE_OFFER, handler);
     },
     insertDetail: (input) => ipc.invoke(Channels.INSERT_DETAIL, input),
     importBrowserPasswords: (input) => ipc.invoke(Channels.IMPORT_BROWSER_PASSWORDS, input),

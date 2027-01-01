@@ -1,4 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Reads the Messages database with Node's own SQLite.
+import { checkCodeIndex } from "./codeIndex.ts";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
@@ -98,23 +99,30 @@ export function namedCodeInText(
   /** Where the code is read, when the service is named only by `text` (a mail's subject). */
   codeText = text,
 ): { readonly code: string; readonly shared: boolean; readonly ambiguous?: true } | undefined {
+  const named = namesService(text, service, sender, shared);
+  const found = named ? codeInText(codeText) : undefined;
+  return found && { ...found, shared };
+}
+
+/** Also used to prioritize likely chats before looking for codes in them. */
+export function namesService(
+  text: string,
+  service: ReadonlyArray<string>,
+  sender?: string | null,
+  shared = false,
+) {
   const from = (sender ?? "").toLowerCase();
   if (shared) {
     const host = from.includes("@") ? from.split("@")[1]! : undefined;
     // A text's sender ID ("GOVIL"), or a mail from the domain or one of its hosts.
-    const bySender = service.some((word) =>
+    return service.some((word) =>
       host !== undefined
         ? word.includes(".") && (host === word || host.endsWith(`.${word}`))
         : !word.includes(".") && from === word,
     );
-    const found = bySender ? codeInText(codeText) : undefined;
-    return found && { ...found, shared: true };
   }
-  const lowered = `${from} ${text}`.toLowerCase();
-  const words = new Set(lowered.split(/[^\p{L}\p{N}]+/u));
-  const named = service.some((word) => words.has(word));
-  const found = named ? codeInText(codeText) : undefined;
-  return found && { ...found, shared: false };
+  const words = new Set(`${from} ${text}`.toLowerCase().split(/[^\p{L}\p{N}]+/u));
+  return service.some((word) => words.has(word));
 }
 
 /** Recent messages keep their text only inside an archived attributed string. */
@@ -128,30 +136,22 @@ export function attributedText(body: Uint8Array) {
   let length = bytes[at] ?? 0;
   at += 1;
   if (length === 0x81) {
+    if (at + 2 > bytes.length) return undefined;
     length = bytes.readUInt16LE(at);
     at += 2;
   } else if (length === 0x82) {
+    if (at + 4 > bytes.length) return undefined;
     length = bytes.readUInt32LE(at);
     at += 4;
   }
+  if (at + length > bytes.length) return undefined;
   return bytes.subarray(at, at + length).toString("utf8");
 }
 
 const messagesDatabase = () => NodePath.join(NodeOS.homedir(), "Library/Messages/chat.db");
 
-export function messagesReadable(database = messagesDatabase()) {
-  try {
-    const db = new NodeSqlite.DatabaseSync(database, { readOnly: true });
-    try {
-      db.prepare("SELECT 1 FROM message LIMIT 1").get();
-    } finally {
-      db.close();
-    }
-    return true;
-  } catch {
-    return false;
-  }
-}
+export const messagesStatus = (database = messagesDatabase()) =>
+  checkCodeIndex(() => database, "message");
 
 /** A code found in a message or mail, by the message it came in. Digits never leave the server. */
 export interface CodeCandidate {
@@ -202,8 +202,11 @@ export function readMessageCodes(
       readonly sender: string | null;
     }>;
     return rows.flatMap((row) => {
-      const text =
-        row.text ?? (row.attributedBody ? attributedText(row.attributedBody) : undefined);
+      const text = row.text?.trim()
+        ? row.text
+        : row.attributedBody
+          ? attributedText(row.attributedBody)
+          : undefined;
       const named =
         text === undefined ? undefined : namedCodeInText(text, service, row.sender, shared);
       const bound = text === undefined ? undefined : originBoundCode(text);

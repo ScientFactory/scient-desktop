@@ -151,6 +151,7 @@ import type {
   ApiKeyAuth,
   AccountSignIn,
   AccountCodeSources,
+  AccountCodeSourcesResult,
   AccountGoogleSessions,
   AccountSessionsSeenInput,
   AccountKeyLink,
@@ -314,6 +315,8 @@ export interface AccountsServiceShape {
   readonly setHandoff: (
     handoff: AccountHandoff,
     reveal?: Effect.Effect<void, AccountsError>,
+    /** The digits of `handoff.codes`, by code id: held apart from the snapshot. */
+    digits?: ReadonlyMap<string, Redacted.Redacted<string>>,
   ) => Effect.Effect<void, AccountsError>;
   readonly removeHandoff: (handoffId: string) => Effect.Effect<void>;
   /** Sign-ins under way, by tab, in memory: their tabs are closed to agents meanwhile. */
@@ -489,6 +492,13 @@ export interface AccountsServiceShape {
     handoffId: string,
     choice: HandoffCodeChoice,
   ) => Effect.Effect<void, AccountsError>;
+  /** The digits of the codes a hand-off offers, for the person's own window at the page. */
+  readonly showHandoffCodes: (
+    handoffId: string,
+  ) => Effect.Effect<
+    ReadonlyArray<{ readonly codeId: string; readonly code: string }>,
+    AccountsError
+  >;
   /**
    * Scient's own code claims a hand-off before it goes in: false when the person's Insert came
    * first. The first claim, Scient's or the person's, is the only one.
@@ -673,7 +683,7 @@ export interface AccountsServiceShape {
    * Asks a new reader whether Messages or Mail opens, and shows the answer on every client's row.
    * Writes nothing, so it never turns reading back on. Fails on a server that isn't a Mac.
    */
-  readonly checkCodeSources: Effect.Effect<boolean, AccountsError>;
+  readonly checkCodeSources: Effect.Effect<AccountCodeSourcesResult, AccountsError>;
   /**
    * Undoes a password update a working sign-in saved: each copy gets back its own earlier
    * password, and a copy changed since is left as it is.

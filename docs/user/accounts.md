@@ -460,15 +460,23 @@ For HUJI, only the rotating digits appear. Close the dialog when you're done.
 
 Codes come from, in order: the saved 2FA key; **Codes from this Mac**, Messages and Mail on the
 computer Scient's server runs on; a code an agent reads from your own mail; and you. **Codes from
-messages and mail** shows the status on that computer. On that Mac, select **Open Full Disk Access**.
+messages and mail** shows each app’s status on that computer. **Not set up** means Scient couldn’t find a local
+message database. Open Messages or Mail on that Mac and check that the messages are there.
+**Couldn't check** means Scient couldn’t determine the status. You can still enter the code
+yourself. If you see **Access denied**, select **Open Full Disk Access** on that Mac.
 Drag Scient from the helper into the list. If Scient is already listed, turn on its switch.
 When you return, Scient checks access again. Restart only if
 prompted. On another computer, the dialog names the Mac where you need to allow access. It's on unless you turn it off. Texts reach
 the Mac through Text Message Forwarding on your iPhone.
 
-While you wait, the sign-in prompt tells you if a connected source timed out, was unavailable,
+While you wait, the sign-in prompt tells you if a source timed out, was unavailable,
 or found no matching code. If several codes arrive, choose the one for this sign-in. You can
 always enter the code yourself.
+
+If a text or email arrived just before Scient noticed the code field, it can still offer a
+matching code from the last minute on the first step. Check the sender and choose the code
+you just requested. A new code step clears the old offers. If messages are missing, check
+that they reached this Mac or the connected service and that its switch is on.
 
 Scient can also take codes from a mailbox you connected in **Settings → Extensions** and from
 WhatsApp linked in Scient, on any computer. Each has its own switch in **Codes from messages and mail**, off until
@@ -498,9 +506,11 @@ before (remembered across restarts), mailed to your login's address when it is m
 code from a sender, and one
 from a sender many services share, is one click. A text bound to another site, or a card
 payment's code, is never offered for a sign-in.
-Otherwise
-**Insert code** appears on the chat card, in the browser toolbar for that tab, in **Needs you** and
-on the phone: one click, and the server types it, so the code never reaches that device. A code
+Scient shows a suggestion such as **From Messages 314159** inside the code box when it fits.
+For a tight box or several codes, look below or above the box. If the suggestion would cover
+a button or link in both places, use the browser toolbar. Click the suggestion to insert the code.
+It disappears when you type. The site sees the digits only after insertion. **Insert code** is also in **Needs you** and on the phone, and while the
+box is out of view, in the browser toolbar and on the chat card; there the digits aren't shown. A code
 mailed to another of your addresses is never offered. Scient types at most one found code by
 itself for each code the site asks for; if the site refuses it, the next one waits for your click.
 If a code Scient typed can't be cleared from the page, the tab stays with you, out of agents'
@@ -508,15 +518,17 @@ reach, until you clear it or the tab closes. Scient never types a code while the
 any of your devices, phone included; agents never see a code Scient found.
 
 The same holds when you sign in by hand in any Scient tab, or autofill signs you in, on a site with
-one saved login: when the site asks for a sign-in code, **Insert code** shows in that tab's toolbar,
-in **Needs you** and on the phone, and a code Scient is sure of goes in by itself, unless you've
+one saved login: when the site asks for a sign-in code, the code shows in the box,
+and **Insert code** in **Needs you** and on the phone, and a code Scient is sure of goes in by itself, unless you've
 started typing in the box, the login keeps one session, you signed out of it on purpose or
 **Renew sign-ins automatically** is off; then it waits for your click. Scient types nothing else
-there and leaves the page where it is. While
-it waits for the code, agents can't see that tab. A checkout's ZIP, card security code, promo or
+there and leaves the page where it is. If the site rejects a message code, you can pick a new
+one in the same tab when it arrives. After the first message code, Scient waits for your click
+on any further code during that sign-in, even when the site shows a new box.
+While it waits for the code, agents can't see that tab. A checkout's ZIP, card security code, promo or
 gift card box is not a sign-in code, and Scient leaves it alone.
 When the login has a saved two-factor key and the page asks for an authenticator's code,
-**Insert authenticator code** shows there too; it types the key's current code into that box, and
+**Authenticator code** shows there too; it types the key's current code into that box, and
 never into one that says the code was texted or mailed. In your own tab, after Scient types any
 code there, the tab goes back to agents only once nothing on the page shows that code, in any form
 or frame; if the page still shows it, or Scient can't tell, the tab stays with you, out of agents'

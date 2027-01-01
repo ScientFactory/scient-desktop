@@ -2,6 +2,7 @@ import * as Queue from "effect/Queue";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import type * as Latch from "effect/Latch";
 import * as Layer from "effect/Layer";
 import type * as Redacted from "effect/Redacted";
 import * as Semaphore from "effect/Semaphore";
@@ -161,10 +162,14 @@ export class SignInAttempts extends Context.Service<
     readonly browserSignIns?: Queue.Queue<AccountId>;
     /** By tab: the person's tabs whose history may still show a code Scient typed. */
     readonly privateHistory: Map<PreviewTabId, PrivateHistory>;
+    /** Idle time between checks of a code card, outside the browser command queue. */
+    readonly codePollDelay: (ms: number) => Effect.Effect<void>;
     /** The sign-ins waiting on a person, each told when the browser says its tab closed. */
     readonly tabWaits: Set<{
       readonly tabId: PreviewTabId;
       readonly closed: Deferred.Deferred<void>;
+      readonly handoffId: string;
+      readonly codeChosen: Latch.Latch;
     }>;
     /** Earliest retry after submitting a HUJI setup test, per login. */
     /** The browser host owns runtime selection. Accounts may execute in a different service layer. */
@@ -222,6 +227,7 @@ export function makeSignInAttempts(): SignInAttempts["Service"] {
     keptFailures,
     privateHistory: new Map(),
     tabWaits: new Set(),
+    codePollDelay: Effect.sleep,
     trialHost: {},
     hujiRetryAt: new Map(),
     personSignIns: new Map(),
@@ -266,6 +272,15 @@ export function makeSignInAttempts(): SignInAttempts["Service"] {
     taken: (key) => takenTimes.get(key) ?? 0,
   });
 }
+
+/** Wake just the card that won the claim. The choice itself stays in Accounts. */
+export const wakeCodeWait = Effect.fn("Accounts.wakeCodeWait")(function* (
+  attempts: SignInAttempts["Service"],
+  handoffId: string,
+) {
+  for (const wait of attempts.tabWaits)
+    if (wait.handoffId === handoffId) yield* wait.codeChosen.open;
+});
 
 const HOUR_MS = 3_600_000;
 

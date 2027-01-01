@@ -199,6 +199,7 @@ export const accountsState = {
   cancelHandoff: lanedCommand("cancelHandoff", WS_METHODS.accountsHandoffCancel),
   dismissNeedsYou: lanedCommand("dismissNeedsYou", WS_METHODS.accountsNeedsYouDismiss),
   insertHandoffCode: lanedCommand("insertHandoffCode", WS_METHODS.accountsHandoffInsertCode),
+  showHandoffCodes: command("showHandoffCodes", WS_METHODS.accountsHandoffShowCodes),
   typeSavedInHandoff: lanedCommand("useSavedInHandoff", WS_METHODS.accountsHandoffUseSaved),
   respondApproval: lanedCommand("respondApproval", WS_METHODS.accountsApprovalRespond),
   connectOnePassword: lanedCommand("connectOnePassword", WS_METHODS.accountsOnePasswordConnect),

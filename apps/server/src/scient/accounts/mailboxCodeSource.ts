@@ -47,6 +47,7 @@ export const mailboxCodeReader = (
     return false;
   };
   return {
+    kind: "mailbox",
     sources: Effect.gen(function* () {
       const found = yield* mailboxes;
       const now = yield* Clock.currentTimeMillis;
@@ -69,7 +70,13 @@ export const mailboxCodeReader = (
         ({ connector }) => sourceId(connector.connectorId) === id,
       );
       const search = outlookCodeSearch(look);
-      if (mailbox?.kind !== "outlook" || search === undefined || !runtime.callForCodes) return [];
+      if (
+        mailbox?.kind !== "outlook" ||
+        mailbox.connector.status !== "connected" ||
+        search === undefined ||
+        !runtime.callForCodes
+      )
+        return undefined;
       const { connectorId } = mailbox.connector;
       const answer = yield* runtime.callForCodes({ connectorId, ...search });
       if (answer === undefined) return undefined;
@@ -85,7 +92,7 @@ export const mailboxCodeReader = (
         updatedAt: (after ?? mailbox).connector.updatedAt,
         at: yield* Clock.currentTimeMillis,
       });
-      return [];
+      return undefined;
     }),
   };
 };

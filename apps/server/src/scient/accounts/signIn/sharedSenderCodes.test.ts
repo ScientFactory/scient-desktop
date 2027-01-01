@@ -69,18 +69,18 @@ function chosen(
   confirmed: ReadonlyArray<string>,
 ) {
   const readers: CodeReaders = {
-    messagesReadable: () => true,
-    mailReadable: () => true,
+    messagesStatus: () => "ready",
+    mailStatus: () => "ready",
     readMessageCodes: (sinceMs, service, _database, shared) =>
       args.messages ? readMessageCodes(sinceMs, service, args.messages, shared) : [],
     readMailCodes: (sinceMs, service, account, _database, shared) =>
       args.mail ? readMailCodes(sinceMs, service, account, args.mail, shared) : [],
   };
   // Across the process boundary, as JSON, as the engine receives it.
-  const found = JSON.parse(
+  const result = JSON.parse(
     JSON.stringify(runSignInCodesWorker(["codes", JSON.stringify(lookAt)], readers)),
-  ) as ReadonlyArray<CodeCandidate>;
-  return chooseCodeFor(found, {
+  ) as Record<"messages" | "mail", ReadonlyArray<CodeCandidate>>;
+  return chooseCodeFor([...result.messages, ...result.mail], {
     used: new Set(),
     alone: true,
     requestedAt: now - 30_000,

@@ -490,6 +490,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.accountsSignInLink]: "accounts",
   [WS_METHODS.accountsHandoffAccess]: "accounts",
   [WS_METHODS.accountsHandoffInsertCode]: "accounts",
+  [WS_METHODS.accountsHandoffShowCodes]: "accounts",
   [WS_METHODS.accountsNeedsYouDismiss]: "accounts",
   [WS_METHODS.accountsApprovalRespond]: "accounts",
   [WS_METHODS.accountsActivity]: "accounts",

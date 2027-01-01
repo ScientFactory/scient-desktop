@@ -179,6 +179,7 @@ export function decideSignInContinuation(
   submissions: ReadonlyArray<SignInSubmission>,
   step: number,
   otpPeriod: number | undefined,
+  ownCodeTab = false,
 ) {
   // A challenge is the user's to finish; it says nothing about the password.
   if (page.challenge) return { type: "continue" } as const;
@@ -200,7 +201,10 @@ export function decideSignInContinuation(
     return { type: "failed", message: SIGN_IN_LOOPED } as const;
   // A code the site never answered was neither taken nor refused.
   const codes = sameOrigin.filter(
-    (entry) => entry.fields.includes("otp") && !entry.found && !entry.unanswered,
+    (entry) =>
+      entry.fields.includes("otp") &&
+      (!entry.found || (ownCodeTab && entry.sourced)) &&
+      !entry.unanswered,
   );
   if (
     page.otp &&

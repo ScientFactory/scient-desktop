@@ -5,6 +5,7 @@ import {
   type AccountNotice,
   watchAccountNotifications,
 } from "../scient/accounts/accountNotifications";
+import { useCodesAtPage } from "../scient/accounts/codesBesideBox";
 // SCIENT-FORK:END
 // SCIENT-FORK:START — one desktop window plays sounds and shows system notifications.
 import { acquireNotificationPresenter } from "../scient/multiWindow/notificationPresenter";
@@ -624,6 +625,8 @@ export function startThreadNotifications(
       if (!button?.stay) openAccounts();
     };
     const focused = document.visibilityState === "visible" && document.hasFocus();
+    // Its code is already offered beside the page's code box.
+    if (focused && useCodesAtPage.getState().handoffs.has(notice.waitId)) return;
     if (inAppNotificationsEnabled && focused) {
       const toastId: ToastId = toastManager.add({
         type: "warning",

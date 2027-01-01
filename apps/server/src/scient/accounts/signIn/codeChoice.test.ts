@@ -185,3 +185,19 @@ describe("codes that name no service (Step 7)", () => {
     ).toEqual(["118822"]);
   });
 });
+
+it("requires a click on every connected code even with a known sender and matching recipient", () => {
+  for (const source of ["mail", "whatsapp"] as const) {
+    const connected = code("connected", "123456", {
+      source,
+      sourceId: source === "whatsapp" ? "whatsapp" : "mailbox:fixture",
+      toAccount: true,
+      sender: "no-reply@example.com",
+    });
+    expect(chooseCodeFor([connected], sure)).toEqual({
+      automatic: undefined,
+      offered: [connected],
+    });
+    expect(chooseCodeFor([{ ...connected, toAccount: false }], sure).offered).toEqual([]);
+  }
+});
