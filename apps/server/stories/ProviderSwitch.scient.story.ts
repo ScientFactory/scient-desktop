@@ -1,6 +1,24 @@
-import { assert, it } from "@effect/vitest";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { Provider, Story, Thread } from "../testkit/story/Story.ts";
+import { assert, describe, it } from "@effect/vitest";
+import { ScheduledTaskId, type ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2ProviderThread,
+  OrchestrationV2ThreadProjection,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as Effect from "effect/Effect";
+
+import { ClaudeProviderCapabilities } from "../src/orchestration-v2/Adapters/ClaudeAdapterSupport.ts";
+import { CodexProviderCapabilities } from "../src/orchestration-v2/Adapters/CodexAdapterSupport.ts";
+import {
+  adaptSession,
+  altered,
+  answers,
+  closesSessions,
+  losesSession,
+  unloads,
+} from "../testkit/story/ScientStory.ts";
+import { Provider, Story, type StoryProviderConfig, Thread } from "../testkit/story/Story.ts";
 
 const codexModel = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
 const claudeModel = { instanceId: ProviderInstanceId.make("claude"), model: "claude-sonnet-4-6" };
@@ -156,3 +174,625 @@ it.effect.each([true, false])(
     );
   },
 );
+
+/** Each run's provider thread, by the prompt that started it. */
+const sessionOf = ({ messages, runs }: OrchestrationV2ThreadProjection, prompt: string) => {
+  const message = messages.find(({ text }) => text === prompt);
+  const run = runs.find(({ userMessageId }) => userMessageId === message?.id);
+  assert.isDefined(run, prompt);
+  return run.providerThreadId;
+};
+const nativeIdOf = (threads: ReadonlyArray<OrchestrationV2ProviderThread>, id: string | null) =>
+  threads.find((thread) => thread.id === id)?.nativeThreadRef?.nativeId;
+
+const asBroken = (
+  event: ProviderAdapter.ProviderAdapterEvent,
+): ProviderAdapter.ProviderAdapterEvent =>
+  event.type === "turn.terminal" ? { ...event, threadDisposition: "broken" } : event;
+/** The provider reports that its conversation can no longer be used. */
+const breaksThread = (t: ThreadId) =>
+  altered(
+    Provider.contextUsage(t, { usedTokens: 1, maxTokens: 100_000 }),
+    (event) =>
+      event.type === "provider_thread.updated"
+        ? { ...event, providerThread: { ...event.providerThread, status: "error" } }
+        : event,
+    (event) => event.type === "provider-thread.updated" && event.payload.status === "error",
+  );
+
+/** A Claude-like provider: one conversation per session, which ends with its process. */
+const exclusive = (options: StoryProviderConfig & { readonly busy?: () => boolean } = {}) => {
+  const { busy, ...config } = options;
+  const closed: Array<string> = [];
+  const provider = {
+    driver: "claudeAgent",
+    capabilities: ClaudeProviderCapabilities,
+    hasPendingBackgroundWork: Effect.sync(() => busy?.() === true),
+    ...config,
+    adapt: closesSessions(closed, config.adapt),
+  } satisfies StoryProviderConfig;
+  return { provider, closed };
+};
+
+describe("Spec: queued and steered switches", () => {
+  it.effect("a switch steered into a turn that takes no new provider waits for that turn", () => {
+    const t = Thread.ref("steered-switch");
+    const story = Story.make({
+      name: "steered-switch",
+      defaultModel: claudeModel,
+      providers: { claude: exclusive().provider, codex: { driver: "codex" } },
+    });
+    const { codex, claude } = story.providers;
+    return story(
+      Story.when(Thread.create(t)),
+      Story.when(Thread.send(t, "CURRENT_TURN")),
+      Story.turnStarts(t, "CURRENT_TURN", { provider: claude }),
+      Story.when(
+        Thread.send(t, "CONTINUE", { modelSelection: codexModel, deliveryIntent: "steer" }),
+      ),
+      Story.projection(t, ({ runs }) => {
+        assert.equal(runs.at(-1)?.status, "queued");
+        assert.equal(runs.at(-1)?.providerInstanceId, codexModel.instanceId);
+        assert.isUndefined(runs.at(-1)?.steerWhenReadyRunId);
+      }),
+      Story.emit(Provider.assistantMessage(t, "CURRENT_WORK")),
+      Story.emit(Provider.turnCompleted(t)),
+      ...answers(t, codex, /CURRENT_TURN[\s\S]*CURRENT_WORK[\s\S]*CONTINUE$/),
+      Story.runs(t, ["completed", "completed"]),
+      Story.projection(t, ({ thread }) => assert.deepEqual(thread.modelSelection, codexModel)),
+    );
+  });
+
+  it.effect.each([true, false])(
+    "a queued account switch resumes the same session only once the old account let go (%s)",
+    (released) => {
+      const t = Thread.ref("queued-account-switch");
+      const account = {
+        driver: "codex",
+        scriptResumeThread: true,
+        continuationKey: "codex:shared-history",
+        // Sharing the history needs no portable handoff.
+        capabilities: {
+          context: { ...CodexProviderCapabilities.context, canConsumeHandoffSummaries: false },
+        },
+      } as const;
+      const story = Story.make({
+        name: "queued-account-switch",
+        defaultModel: codexModel,
+        providers: { codex: account, alternate: account },
+      });
+      const { codex, alternate } = story.providers;
+      const model = { ...codexModel, instanceId: ProviderInstanceId.make("alternate") };
+      let nativeId: string | null | undefined;
+      return story(
+        Story.runningTurn(t, "FIRST"),
+        Story.when(Thread.queue(t, "SECOND", { modelSelection: model })),
+        Story.projection(t, ({ providerThreads, runs }) => {
+          nativeId = nativeIdOf(providerThreads, runs[0]!.providerThreadId);
+          assert.isDefined(nativeId);
+        }),
+        Story.emit(Provider.turnCompleted(t)),
+        ...(released
+          ? [
+              ...unloads(t, codex),
+              Story.call(alternate.resumeThread, { threadId: t }),
+              Story.succeed(alternate.resumeThread),
+              ...answers(t, alternate, "SECOND"),
+              Story.runs(t, ["completed", "completed"]),
+              Story.projection(t, ({ contextHandoffs, providerThreads, runs }) => {
+                assert.isEmpty(contextHandoffs);
+                assert.equal(nativeIdOf(providerThreads, runs[1]!.providerThreadId), nativeId);
+              }),
+            ]
+          : [
+              Story.call(codex.unloadThread, { threadId: t }),
+              Story.fail(
+                codex.unloadThread,
+                ({ driver }) =>
+                  new ProviderAdapter.ProviderAdapterProtocolError({
+                    driver,
+                    detail: "never closed",
+                  }),
+              ),
+              // The prompt never left, so it waits in the queue instead of failing.
+              Story.runs(t, ["completed", "queued:held"]),
+              Story.projection(t, ({ messages, turnItems }) => {
+                assert.equal(messages.at(-1)?.text, "SECOND");
+                const errors = turnItems.flatMap((item) =>
+                  item.type === "error" ? [item.failure.message] : [],
+                );
+                assert.match(
+                  errors.join(),
+                  /The previous provider did not release this conversation/,
+                );
+              }),
+            ]),
+      );
+    },
+  );
+
+  // regression: #21314 a queued PR update must follow the provider that took over the thread
+  it.effect.each([
+    "another provider",
+    "another account",
+    "an account after a broken turn",
+  ] as const)("a queued PR update follows the thread to %s", (destination) => {
+    const t = Thread.ref("pr-wake");
+    const compatible = destination !== "another provider";
+    const broken = destination === "an account after a broken turn";
+    const account = {
+      driver: "codex",
+      scriptResumeThread: true,
+      ...(compatible ? { continuationKey: "codex:shared-history" } : {}),
+    } as const;
+    const story = Story.make({
+      name: "pr-wake",
+      defaultModel: codexModel,
+      providers: {
+        codex: account,
+        target: compatible ? account : { driver: "claudeAgent" },
+      },
+    });
+    const { codex, target } = story.providers;
+    const selection = {
+      instanceId: ProviderInstanceId.make("target"),
+      model: "target-model",
+      options: [{ id: "reasoningEffort", value: "low" }],
+    };
+    const limited = Provider.turnFailed(t, {
+      message: "Usage limit reached",
+      class: "usage_limit",
+      code: "usage_limit",
+    });
+    return story(
+      Story.runningTurn(t, "ORIGINAL_WORK"),
+      Story.when(
+        Thread.queue(t, "PR_COMMENTS", {
+          createdBy: "agent",
+          creationSource: "server",
+          notification: {
+            source: { kind: "monitor" },
+            outcome: "updated",
+            summary: "New PR comments",
+          },
+        }),
+      ),
+      Story.emit(broken ? breaksThread(t) : limited),
+      ...(broken ? [Story.emit(altered(limited, asBroken))] : []),
+      // The wake follows a turn on the new provider, or the selection the queue resumes with.
+      ...(compatible
+        ? [Story.when(Thread.setModel(t, selection)), Story.when(Thread.resumeQueue(t))]
+        : [Story.when(Thread.send(t, "TAKE_OVER", { modelSelection: selection }))]),
+      ...unloads(t, codex),
+      ...(compatible
+        ? broken
+          ? losesSession(t, target)
+          : [Story.call(target.resumeThread, { threadId: t }), Story.succeed(target.resumeThread)]
+        : answers(t, target, /ORIGINAL_WORK[\s\S]*TAKE_OVER$/)),
+      Story.call(target.startTurn, {
+        threadId: t,
+        text: broken ? /ORIGINAL_WORK[\s\S]*PR_COMMENTS$/ : "PR_COMMENTS",
+        model: "target-model",
+      }),
+      Story.succeed(target.startTurn),
+      Story.emit(Provider.turnRunning(t)),
+      Story.emit(Provider.turnCompleted(t)),
+      Story.projection(t, (p) => {
+        const wake = p.runs.find(({ userMessageId }) =>
+          p.messages.some(({ id, text }) => id === userMessageId && text === "PR_COMMENTS"),
+        )!;
+        const { providerThreadId } = wake;
+        assert.equal(wake.status, "completed");
+        assert.deepEqual(wake.modelSelection, selection);
+        assert.deepEqual(p.thread.modelSelection, selection);
+        assert.equal(p.thread.activeProviderThreadId, providerThreadId);
+        const attempt = p.attempts.find(({ id }) => id === wake.activeAttemptId);
+        const root = p.nodes.find(({ id }) => id === wake.rootNodeId);
+        assert.equal(attempt?.providerInstanceId, selection.instanceId);
+        const owners = [
+          attempt,
+          root,
+          p.turnItems.find((item) => item.type === "notification" && item.runId === wake.id),
+          p.checkpointScopes.find(({ id }) => id === root?.checkpointScopeId),
+        ].map((record) => record?.providerThreadId);
+        assert.deepEqual(
+          owners,
+          Array.from({ length: 4 }, () => providerThreadId),
+        );
+        assert.equal(
+          p.providerThreads.find(({ id }) => id === providerThreadId)?.providerInstanceId,
+          selection.instanceId,
+        );
+        if (compatible && !broken) assert.isEmpty(p.contextHandoffs);
+      }),
+    );
+  });
+
+  it.effect.each(["at once", "from the queue", "after a cancelled queued switch"] as const)(
+    "a fork without a native copy hands its inherited conversation over %s",
+    (timing) => {
+      const source = Thread.ref("portable-source");
+      const fork = Thread.ref("portable-fork");
+      const story = Story.make({
+        name: "portable-fork-switch",
+        defaultModel: codexModel,
+        providers: { codex: { driver: "codex" }, claude: { driver: "claudeAgent" } },
+      });
+      const { codex, claude } = story.providers;
+      const queued = timing !== "at once";
+      const cancelled = timing === "after a cancelled queued switch";
+      const inherited = /INHERITED_REQUEST[\s\S]*INHERITED_ANSWER[\s\S]*ON_CLAUDE[\s\S]*ON_CODEX$/;
+      return story(
+        Story.runningTurn(source, "INHERITED_REQUEST"),
+        Story.emit(Provider.assistantMessage(source, "INHERITED_ANSWER")),
+        Story.emit(Provider.turnCompleted(source)),
+        Story.when(Thread.fork(source, fork)),
+        // A first turn on another provider cannot copy Codex's session.
+        Story.when(Thread.send(fork, "ON_CLAUDE", { modelSelection: claudeModel })),
+        Story.turnStarts(fork, /INHERITED_REQUEST[\s\S]*ON_CLAUDE$/, { provider: claude }),
+        ...(queued
+          ? [
+              Story.when(
+                Thread.queue(fork, cancelled ? "NEVER_SENT" : "ON_CODEX", {
+                  modelSelection: codexModel,
+                }),
+              ),
+            ]
+          : []),
+        ...(cancelled ? [Story.when(Thread.cancelQueued(fork))] : []),
+        Story.emit(Provider.turnCompleted(fork)),
+        ...(timing === "from the queue"
+          ? []
+          : [Story.when(Thread.send(fork, "ON_CODEX", { modelSelection: codexModel }))]),
+        ...unloads(fork, claude),
+        ...answers(fork, codex, inherited),
+        // Claude already has the inherited rows, so its return only carries the Codex turn.
+        Story.when(Thread.send(fork, "BACK", { modelSelection: claudeModel })),
+        ...unloads(fork, codex),
+        ...answers(fork, claude, /^(?![\s\S]*INHERITED_REQUEST)[\s\S]*ON_CODEX[\s\S]*BACK$/),
+      );
+    },
+  );
+});
+
+describe("Spec: sessions a switch leaves behind", () => {
+  const secondModel = { ...claudeModel, instanceId: ProviderInstanceId.make("second") };
+
+  // regression: #20343 sending to an instance with separate history must release the old session
+  it.effect.each([false, true])(
+    "a switch closes the previous account's session unless it is working (busy=%s)",
+    (busy) => {
+      const t = Thread.ref("left-session");
+      const first = exclusive({ busy: () => busy });
+      const story = Story.make({
+        name: "left-session",
+        defaultModel: claudeModel,
+        providers: { claude: first.provider, second: exclusive().provider },
+      });
+      const { claude, second } = story.providers;
+      let session: string | undefined;
+      return story(
+        Story.when(Thread.create(t)),
+        Story.when(Thread.send(t, "FIRST")),
+        ...answers(t, claude, "FIRST"),
+        Story.projection(t, ({ providerSessions }) => {
+          session = providerSessions[0]?.id;
+          assert.equal(providerSessions[0]?.status, "ready");
+        }),
+        Story.when(Thread.send(t, "SECOND", { modelSelection: secondModel })),
+        ...answers(t, second, /FIRST[\s\S]*SECOND$/),
+        Story.projection(t, ({ contextHandoffs, providerSessions }) => {
+          assert.lengthOf(contextHandoffs, 1);
+          assert.deepEqual(first.closed, busy ? [] : [session]);
+          assert.equal(
+            providerSessions.find(({ id }) => id === session)?.status,
+            busy ? "ready" : undefined,
+          );
+        }),
+      );
+    },
+  );
+
+  // regression: #16000 thread setting changes must not end a session's background work
+  it.effect("settings that need another session are refused while the idle one still works", () => {
+    const t = Thread.ref("working-session");
+    let busy = false;
+    const first = exclusive({ busy: () => busy });
+    const story = Story.make({
+      name: "working-session",
+      defaultModel: claudeModel,
+      providers: { claude: first.provider, second: exclusive().provider },
+    });
+    return story(
+      Story.when(Thread.create(t)),
+      Story.when(Thread.send(t, "START_WORK")),
+      ...answers(t, story.providers.claude, "START_WORK"),
+      Story.projection(t, () => {
+        busy = true;
+      }),
+      ...[
+        Thread.setRuntimeMode(t, "auto-accept-edits"),
+        Thread.updateMetadata(t, { worktreePath: "/tmp/elsewhere" }),
+        Thread.setModel(t, secondModel),
+      ].flatMap((change) => [
+        Story.when(change),
+        Story.rejected(
+          "OrchestratorDispatchError",
+          /still running background agents or commands, and this change would end them/,
+        ),
+      ]),
+      Story.projection(t, ({ providerSessions, thread }) => {
+        assert.deepEqual(first.closed, []);
+        assert.deepEqual(
+          providerSessions.map(({ status }) => status),
+          ["ready"],
+        );
+        assert.equal(thread.providerInstanceId, claudeModel.instanceId);
+      }),
+    );
+  });
+});
+
+describe("Spec: fresh sessions inside a thread", () => {
+  const scheduled = { scheduledTaskId: ScheduledTaskId.make("task:daily") };
+  const daily = { ...scheduled, freshContext: true };
+
+  it.effect.each(["at once", "behind a turn", "then breaks", "then breaks and restarts"] as const)(
+    "/clear starts a session %s that no earlier run reaches",
+    (variant) => {
+      const t = Thread.ref("fresh-session");
+      const queued = variant === "behind a turn";
+      const restarted = variant === "then breaks and restarts";
+      const broken = restarted || variant === "then breaks";
+      // A queued start has nobody to refuse, and it still ends the busy session.
+      const starts: Array<string> = [];
+      const { provider, closed } = exclusive({
+        busy: () => queued && closed.length === 0,
+        scriptResumeThread: broken,
+        adapt: (adapter) => ({
+          ...adapter,
+          openSession: (input) => {
+            const opening = starts.push(input.initialNativeThreadId ?? "new");
+            return adaptSession((session) => ({
+              ...session,
+              ensureThread: (request) => {
+                if (request.forceNewNativeThread === true) starts.push("replacement");
+                return session.ensureThread(request).pipe(
+                  Effect.map((thread) => ({
+                    ...thread,
+                    nativeThreadRef: {
+                      ...thread.nativeThreadRef!,
+                      nativeId: `${thread.nativeThreadRef!.nativeId}:process-${opening}`,
+                    },
+                  })),
+                );
+              },
+            }))(adapter).openSession(input);
+          },
+        }),
+      });
+      const story = Story.make({
+        name: "fresh-session",
+        defaultModel: claudeModel,
+        providers: { claude: provider, codex: { driver: "codex" } },
+      });
+      const { codex, claude } = story.providers;
+      let first: string | undefined;
+      let before = 0;
+      return story(
+        Story.when(Thread.create(t)),
+        // Codex keeps a session from before the fresh run that must not resume.
+        Story.when(Thread.send(t, "ZERO", { modelSelection: codexModel })),
+        ...answers(t, codex, "ZERO"),
+        Story.when(Thread.send(t, "ALPHA", { modelSelection: claudeModel })),
+        ...unloads(t, codex),
+        Story.turnStarts(t, /ALPHA$/, { provider: claude }),
+        ...(queued ? [] : [Story.emit(Provider.turnCompleted(t))]),
+        Story.projection(t, ({ providerSessions }) => {
+          first = providerSessions.find(
+            ({ providerInstanceId }) => providerInstanceId === claudeModel.instanceId,
+          )?.id;
+          assert.isDefined(first);
+        }),
+        Story.when(Thread.send(t, "BETA", { freshContext: true, deliveryIntent: "auto" })),
+        ...(queued
+          ? [
+              Story.when(Thread.queue(t, "GAMMA")),
+              Story.runs(t, ["completed", "running", "queued", "queued"]),
+              // Steering would send it into the conversation it is meant to leave.
+              Story.when(Thread.promoteQueued(t)),
+              Story.rejected("OrchestratorDispatchError", /fresh session/),
+              Story.emit(Provider.turnCompleted(t)),
+            ]
+          : []),
+        Story.turnStarts(t, "BETA", { provider: claude }),
+        // One process holds one conversation, so the old one ends with its background work.
+        Story.projection(t, () => assert.deepEqual(closed, [first])),
+        ...(broken
+          ? [
+              Story.emit(breaksThread(t)),
+              Story.emit(altered(Provider.turnFailed(t, { message: "Broken" }), asBroken)),
+              ...(restarted ? [Story.emit(Provider.streamEnded(t))] : []),
+              Story.projection(t, () => {
+                before = starts.length;
+              }),
+              Story.when(Thread.send(t, "EPSILON")),
+              ...losesSession(t, claude),
+              ...answers(t, claude, /^(?![\s\S]*(ZERO|ALPHA))[\s\S]*BETA[\s\S]*EPSILON$/),
+              Story.projection(t, (p) => {
+                // A session opened without the broken one starts fresh only once.
+                assert.deepEqual(starts.slice(before), restarted ? ["new"] : ["replacement"]);
+                assert.equal(sessionOf(p, "EPSILON"), sessionOf(p, "BETA"));
+                const run = p.runs.at(-1)!;
+                const handoff = p.contextHandoffs.find(({ targetRunId }) => targetRunId === run.id);
+                assert.equal(handoff?.coveredRunOrdinals.from, 3);
+              }),
+            ]
+          : [Story.emit(Provider.turnCompleted(t))]),
+        // Queued before the fresh run started, it still follows that run.
+        ...(queued ? answers(t, claude, "GAMMA") : []),
+        Story.when(Thread.send(t, "DELTA", { modelSelection: codexModel })),
+        ...answers(t, codex, /^(?![\s\S]*(ZERO|ALPHA))[\s\S]*BETA[\s\S]*DELTA$/),
+        Story.projection(t, (p) => {
+          const fresh = p.runs[2]!;
+          assert.isTrue(fresh.freshContext);
+          assert.isNull(fresh.contextHandoffId);
+          assert.isTrue(
+            p.turnItems.some(
+              (item) =>
+                item.type === "user_message" &&
+                item.runId === fresh.id &&
+                item.freshContext === true,
+            ),
+          );
+          assert.notEqual(sessionOf(p, "BETA"), sessionOf(p, "ALPHA"));
+          assert.notEqual(sessionOf(p, "DELTA"), sessionOf(p, "ZERO"));
+          if (queued) assert.equal(sessionOf(p, "GAMMA"), sessionOf(p, "BETA"));
+          const run = p.runs.at(-1)!;
+          assert.equal(
+            p.contextHandoffs.find(({ targetRunId }) => targetRunId === run.id)?.coveredRunOrdinals
+              .from,
+            3,
+          );
+        }),
+      );
+    },
+  );
+
+  it.effect.each(["an ended", "a running"] as const)(
+    "a schedule's fresh run after %s one leaves its session working",
+    (last) => {
+      const t = Thread.ref("schedule-beside-work");
+      let busy = false;
+      const { provider, closed } = exclusive({ busy: () => busy });
+      const story = Story.make({
+        name: "schedule-beside-work",
+        defaultModel: claudeModel,
+        providers: { claude: provider },
+      });
+      const { claude } = story.providers;
+      const next = Story.when(Thread.queue(t, "SECOND_CHECK", daily));
+      return story(
+        Story.when(Thread.create(t)),
+        Story.when(Thread.queue(t, "FIRST_CHECK", daily)),
+        Story.turnStarts(t, /FIRST_CHECK$/, { provider: claude }),
+        // The first run starts a command that outlives its turn.
+        Story.projection(t, () => {
+          busy = true;
+        }),
+        ...(last === "a running" ? [next] : []),
+        Story.emit(Provider.turnCompleted(t)),
+        ...(last === "an ended" ? [next] : []),
+        ...answers(t, claude, /SECOND_CHECK$/),
+        Story.projection(t, ({ runs }) => {
+          assert.notEqual(runs[1]?.providerThreadId, runs[0]?.providerThreadId);
+          assert.deepEqual(closed, []);
+        }),
+      );
+    },
+  );
+
+  it.effect("a conversation that breaks recovers past the scheduled runs in between", () => {
+    const t = Thread.ref("recovery-past-schedules");
+    const story = Story.make({
+      name: "recovery-past-schedules",
+      defaultModel: claudeModel,
+      providers: { claude: { driver: "claudeAgent", scriptResumeThread: true } },
+    });
+    const { claude } = story.providers;
+    const resumes = [
+      Story.call(claude.resumeThread, { threadId: t }),
+      Story.succeed(claude.resumeThread),
+    ];
+    return story(
+      Story.when(Thread.create(t)),
+      Story.when(Thread.send(t, "USER_ONE")),
+      ...answers(t, claude, "USER_ONE"),
+      Story.when(Thread.queue(t, "CHECK_ONE", daily)),
+      ...answers(t, claude, /CHECK_ONE$/),
+      Story.when(Thread.send(t, "USER_TWO")),
+      ...resumes,
+      Story.turnStarts(t, /USER_TWO$/, { provider: claude }),
+      // Once compacted, later sends no longer read the first scheduled run's message.
+      Story.emit(
+        Provider.turnItem(t, {
+          id: TurnItemId.make("compaction"),
+          type: "compaction",
+          driver: ProviderDriverKind.make("claudeAgent"),
+          status: "completed",
+        }),
+      ),
+      Story.emit(Provider.turnCompleted(t)),
+      Story.when(Thread.queue(t, "CHECK_TWO", daily)),
+      ...answers(t, claude, /CHECK_TWO$/),
+      Story.when(Thread.send(t, "USER_THREE")),
+      ...resumes,
+      Story.turnStarts(t, /USER_THREE$/, { provider: claude }),
+      Story.emit(breaksThread(t)),
+      Story.emit(altered(Provider.turnFailed(t, { message: "Broken" }), asBroken)),
+      Story.when(Thread.send(t, "USER_FOUR")),
+      ...losesSession(t, claude),
+      ...answers(t, claude, /USER_ONE[\s\S]*USER_THREE[\s\S]*USER_FOUR$/),
+      Story.projection(t, (p) => {
+        const conversation = sessionOf(p, "USER_ONE");
+        for (const prompt of ["USER_TWO", "USER_THREE", "USER_FOUR"])
+          assert.equal(sessionOf(p, prompt), conversation, prompt);
+        for (const prompt of ["CHECK_ONE", "CHECK_TWO"])
+          assert.notEqual(sessionOf(p, prompt), conversation, prompt);
+        const run = p.runs.at(-1)!;
+        const handoff = p.contextHandoffs.find(({ targetRunId }) => targetRunId === run.id);
+        assert.equal(handoff?.coveredRunOrdinals.from, 1);
+      }),
+    );
+  });
+
+  // regression: #50736 a follow-up in a thread a fresh-session schedule launched went to its first run's session
+  it.effect.each([
+    { chatted: false, continues: "LAST_CHECK" },
+    { chatted: true, continues: "USER_CHAT" },
+  ])("a reply in a thread its schedule launched continues $continues", ({ chatted, continues }) => {
+    const t = Thread.ref("launched-by-schedule");
+    const story = Story.make({ name: "launched-by-schedule" });
+    const { codex } = story.providers;
+    return story(
+      Story.when(Thread.create(t)),
+      // The launch itself carries no freshContext, as ThreadLaunchService sends it.
+      Story.when(Thread.queue(t, "LAUNCH_CHECK", scheduled)),
+      ...answers(t, codex, /LAUNCH_CHECK$/),
+      ...(chatted
+        ? [Story.when(Thread.send(t, "USER_CHAT")), ...answers(t, codex, /USER_CHAT$/)]
+        : []),
+      Story.when(Thread.queue(t, "LAST_CHECK", daily)),
+      ...answers(t, codex, /LAST_CHECK$/),
+      Story.when(Thread.send(t, "FOLLOW_UP")),
+      ...answers(t, codex, /FOLLOW_UP$/),
+      Story.projection(t, (p) => {
+        assert.notEqual(sessionOf(p, "LAST_CHECK"), sessionOf(p, "LAUNCH_CHECK"));
+        assert.equal(sessionOf(p, "FOLLOW_UP"), sessionOf(p, continues));
+      }),
+    );
+  });
+
+  // regression: #44614 a delegated task's completion woke the scheduled fresh run's session
+  it.effect("a delegated result wakes the session that asked, not the scheduled one", () => {
+    const t = Thread.ref("delegated-beside-schedule");
+    const child = Thread.ref("delegated-child");
+    const story = Story.make({ name: "delegated-beside-schedule" });
+    const { codex } = story.providers;
+    return story(
+      Story.runningTurn(t, "USER_REQUEST"),
+      Story.when(Thread.delegate(t, "CHILD_TASK", { as: child, completionWake: "always" })),
+      Story.turnStarts(child, /CHILD_TASK/),
+      Story.emit(Provider.turnCompleted(t)),
+      Story.when(Thread.queue(t, "CHECK", daily)),
+      ...answers(t, codex, /CHECK$/),
+      Story.emit(Provider.assistantMessage(child, "CHILD_RESULT")),
+      Story.emit(Provider.turnCompleted(child)),
+      ...answers(t, codex, /^Delegated task [\s\S]*CHILD_RESULT/),
+      Story.projection(t, ({ runs }) => {
+        assert.notEqual(runs[1]?.providerThreadId, runs[0]?.providerThreadId);
+        assert.equal(runs[2]?.providerThreadId, runs[0]?.providerThreadId);
+      }),
+    );
+  });
+});

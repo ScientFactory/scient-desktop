@@ -58,6 +58,12 @@ export interface StoryProviderConfig {
   readonly prepareCompaction?: true;
   /** Accepts native history injection, as Codex does. */
   readonly injectsHistory?: boolean;
+  // SCIENT-FORK:START — wraps the stub for facts no scripted call carries, such as model windows,
+  // injected history and a session's closing.
+  readonly adapt?: (
+    adapter: ProviderAdapter.ProviderAdapter["Service"],
+  ) => ProviderAdapter.ProviderAdapter["Service"];
+  // SCIENT-FORK:END
 }
 
 /** The latest turn a thread started; `Story.emit` sends provider events into its session. */
