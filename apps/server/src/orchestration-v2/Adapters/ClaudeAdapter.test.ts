@@ -8129,6 +8129,8 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
     "ANTHROPIC_API_KEY",
     "ANTHROPIC_AUTH_TOKEN",
     "apiKeyHelper",
+    "apiKeyWithAuthToken",
+    "helperWithAuthToken",
   ] as const)("explains Claude auth failures (override: %s)", (override) =>
     Effect.gen(function* () {
       const configDir = "/synthetic/Claude config";
@@ -8149,7 +8151,15 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
       assert.equal(terminal.failure.code, "assistant_authentication_failed");
       assert.equal(terminal.failure.authFailure, "invalid");
       if (override) {
-        assert.include(terminal.failure.message, override);
+        if (override === "apiKeyWithAuthToken" || override === "helperWithAuthToken") {
+          assert.include(terminal.failure.message, "ANTHROPIC_AUTH_TOKEN");
+          assert.include(
+            terminal.failure.message,
+            override === "apiKeyWithAuthToken" ? "ANTHROPIC_API_KEY" : "apiKeyHelper",
+          );
+        } else {
+          assert.include(terminal.failure.message, override);
+        }
         assert.notInclude(terminal.failure.message, "claude auth login");
         assert.notInclude(terminal.failure.message, "Sign in to Claude Code");
         assert.notInclude(terminal.failure.message, configDir);

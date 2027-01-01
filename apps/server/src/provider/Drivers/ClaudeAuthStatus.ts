@@ -42,22 +42,29 @@ export function decodeClaudeAuthStatus(output: string): ClaudeAuthStatus | undef
   }
 }
 
-/** Only named configuration sources reported by this query can displace sign-in guidance. */
+/** A slow helper can appear only as tokenSource at startup, or first show up in system/init. */
 export function claudeAuthenticationOverride(
-  account:
-    | {
-        readonly tokenSource?: string;
-        readonly apiKeySource?: string;
-      }
-    | undefined,
+  account: { readonly tokenSource?: string; readonly apiKeySource?: string } | undefined,
+  initApiKeySource: string | undefined,
 ) {
-  if (!account) return undefined;
-  const { apiKeySource, tokenSource } = account;
-  // An explicit key outranks OAuth. A key saved by Console login does not.
-  if (apiKeySource === "ANTHROPIC_API_KEY" || apiKeySource === "apiKeyHelper") return apiKeySource;
-  if (apiKeySource && apiKeySource !== "none" && apiKeySource !== "/login managed key")
-    return undefined;
-  if (tokenSource === "CLAUDE_CODE_OAUTH_TOKEN" || tokenSource === "ANTHROPIC_AUTH_TOKEN")
+  const { apiKeySource, tokenSource } = account ?? {};
+  const key =
+    initApiKeySource === "ANTHROPIC_API_KEY" || initApiKeySource === "apiKeyHelper"
+      ? initApiKeySource
+      : apiKeySource;
+  // Explicit keys displace OAuth, but Claude can send a bearer token alongside a key.
+  if (key === "ANTHROPIC_API_KEY") {
+    return tokenSource === "ANTHROPIC_AUTH_TOKEN" ? "apiKeyWithAuthToken" : key;
+  }
+  if (key === "apiKeyHelper") {
+    return tokenSource === "ANTHROPIC_AUTH_TOKEN" ? "helperWithAuthToken" : key;
+  }
+  if (key && key !== "none" && key !== "/login managed key") return undefined;
+  if (
+    tokenSource === "CLAUDE_CODE_OAUTH_TOKEN" ||
+    tokenSource === "ANTHROPIC_AUTH_TOKEN" ||
+    tokenSource === "apiKeyHelper"
+  )
     return tokenSource;
   return undefined;
 }
@@ -67,6 +74,11 @@ export type ClaudeAuthenticationOverride = NonNullable<
 >;
 
 export function claudeOverrideFailureMessage(source: ClaudeAuthenticationOverride): string {
+  if (source === "apiKeyWithAuthToken" || source === "helperWithAuthToken") {
+    const key =
+      source === "apiKeyWithAuthToken" ? "ANTHROPIC_API_KEY" : "the key from apiKeyHelper";
+    return `Claude authentication failed. Check ANTHROPIC_AUTH_TOKEN and ${key}. Start a new thread.`;
+  }
   if (source === "apiKeyHelper") {
     return "Claude could not authenticate. Check the API key returned by apiKeyHelper, then start a new thread.";
   }

@@ -2243,6 +2243,9 @@ export const makeClaudeQueryRunner = (
       // stderr can hold private text, so it stays out of turn failures.
       let stderrTail = "";
       let stderrClosed: Promise<void> = Promise.resolve();
+      // SCIENT-FORK:START — system/init can identify a key helper after startup.
+      let initApiKeySource: string | undefined;
+      // SCIENT-FORK:END
       let answered = false;
       let conversationMissing = false;
       let startupFailure: string | undefined;
@@ -2637,8 +2640,12 @@ export const makeClaudeQueryRunner = (
             Effect.sync(() => {
               answered = true;
               // `/clear` starts a new session in the same CLI.
-              if (message.type === "system" && message.subtype === "init")
+              if (message.type === "system" && message.subtype === "init") {
                 sessionId = message.session_id || sessionId;
+                // SCIENT-FORK:START — replace the previous session's source even when absent.
+                initApiKeySource = message.apiKeySource;
+                // SCIENT-FORK:END
+              }
               if (isClaudeConversationNotFoundResult(message)) {
                 conversationMissing = true;
               }
@@ -2853,10 +2860,12 @@ export const makeClaudeQueryRunner = (
           }),
         // SCIENT-FORK:START — use the running query's source, including settings and launch overrides.
         authenticationOverride: Effect.tryPromise({
-          try: async () =>
-            claudeAuthenticationOverride((await queryRuntime.initializationResult()).account),
+          try: async () => (await queryRuntime.initializationResult()).account,
           catch: (cause) => queryRunnerError(cause, "initializationResult"),
-        }).pipe(Effect.orElseSucceed(() => undefined)),
+        }).pipe(
+          Effect.orElseSucceed(() => undefined),
+          Effect.map((account) => claudeAuthenticationOverride(account, initApiKeySource)),
+        ),
         // SCIENT-FORK:END
         // getSettings exists at runtime but is missing from the SDK's Query type. Only let
         // T3 prepare a paid summary after disabling Claude's own precompute for this query.
