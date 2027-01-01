@@ -21,9 +21,9 @@ const windows = jobsOf("windows-packaging");
 const release = jobsOf("release").jobs;
 const installer: Step[] = windows.jobs.package_windows.steps;
 
-// On a cache hit the installer job builds the launcher with the runner image's own Rust. Releases
+// Otherwise the installer job builds the launcher with the runner image's own Rust. Releases
 // build Windows on Linux, whose image has no Windows target, so they always set Rust up.
-it("sets Rust up for a resource monitor build, nightly runs and Windows releases", () => {
+it("sets Rust up for a resource monitor build, WSL runs and Windows releases", () => {
   const rust = (steps: Step[]) =>
     steps.find((step) => step.uses?.startsWith("dtolnay/rust-toolchain@"));
   expect(rust(installer)?.with?.targets).toBe("x86_64-pc-windows-msvc");

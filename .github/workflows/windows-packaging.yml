@@ -296,8 +296,8 @@ jobs:
           key: resource-monitor-x86_64-pc-windows-msvc-${{ hashFiles('.cargo/config.toml', 'native/resource-monitor/Cargo.lock', 'native/resource-monitor/Cargo.toml', 'native/resource-monitor/build.rs', 'native/resource-monitor/src/**') }}
       # The update launcher is always built from source, with the Rust this runner image ships.
       # Replacing that with the newest downloads seven components, about 20 s, whenever the image
-      # is behind. Nightly and manual runs still do it, so a Rust release that breaks the launcher
-      # shows there.
+      # is behind. Runs with WSL (nightly and manual CI) still do it, so a launcher that the newest
+      # Rust rejects shows there, not on its pull request.
       - uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable
         if: ${{ inputs.wsl || steps.resource_monitor_cache.outputs.cache-hit != 'true' }}
         with:
