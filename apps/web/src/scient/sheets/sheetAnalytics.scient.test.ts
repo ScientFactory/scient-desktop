@@ -152,6 +152,31 @@ const enter = (text: string, more = {}): SheetCommand => ({
   ...more,
 });
 
+it("reports how something was asked for, whatever was pressed before it was done", async () => {
+  const { office, open } = view();
+  const document = await open();
+  const via = vi.spyOn(office, "via", "get");
+  for (const ask of [
+    () => document.run(enter("7")),
+    () => document.resize({ sheet: 0, axis: "column", index: 0, delta: 9 }),
+    () => document.copies("copy", Promise.resolve()),
+    () => document.save(),
+  ]) {
+    via.mockReturnValue("keyboard");
+    const done = ask();
+    via.mockReturnValue("toolbar");
+    await done;
+  }
+  await document.close();
+  office.close();
+  expect(received("office.session.ended")).toMatchObject([
+    {
+      actions: ["type", "resize", "copy", "save"],
+      actionVia: ["keyboard", "keyboard", "keyboard", "keyboard"],
+    },
+  ]);
+});
+
 it("sends which steps were made and why one was refused, and nothing a cell or message says", async () => {
   const { office, open, answers } = view();
   const document = await open();

@@ -1118,6 +1118,7 @@ export class SheetDocument {
     id: string | undefined,
   ): Promise<SheetResult | undefined> {
     const { copied } = this;
+    const via = this.analytics?.via;
     const named = id === undefined ? {} : { id };
     // An edit still under way can make the first step to undo.
     const known = this.running.size === 0;
@@ -1130,7 +1131,7 @@ export class SheetDocument {
     });
     if (!reply) {
       if (!this.closed) {
-        this.report((to) => to.ran(command, undefined));
+        this.report((to) => to.ran(command, undefined, via));
         const refused = { ...notSaid, reason: failure ?? "" };
         return { ok: false, refused: [refused], count: 1 };
       }
@@ -1154,7 +1155,7 @@ export class SheetDocument {
     }
     const { result, outcome, layout, canUndo, canRedo } = reply;
     this.accepted = result.ok;
-    this.report((to) => to.ran(command, result));
+    this.report((to) => to.ran(command, result, via));
     if (!result.ok) {
       // Nobody is there to be told, until the file is opened again.
       const [refused] = result.refused;
@@ -1216,6 +1217,7 @@ export class SheetDocument {
     turn: number,
   ): Promise<void> {
     if (!this.state.editable) return;
+    const via = this.analytics?.via;
     const before = [...this.running];
     const reply = await sized.catch(() => undefined);
     if (reply?.command) this.keep(reply.command, turn);
@@ -1225,7 +1227,7 @@ export class SheetDocument {
       this.keep({ kind: "size", sheet, axis, index }, turn);
     }
     if (reply?.command || !this.closed)
-      this.report((to) => to.sized(reply && reply.command !== undefined));
+      this.report((to) => to.sized(reply && reply.command !== undefined, via));
     if (!this.closed && reply?.command) this.update({ canUndo: true, canRedo: false });
   }
 
@@ -1349,8 +1351,9 @@ export class SheetDocument {
 
   /** `written`: once the cells are on the clipboard. */
   async copies(as: CopyAs, written: Promise<unknown>) {
+    const via = this.analytics?.via;
     await written.then(
-      () => this.report((to) => to.copied(as)),
+      () => this.report((to) => to.copied(as, via)),
       () => this.report((to) => to.notCopied(as, "engine")),
     );
   }
@@ -1683,6 +1686,7 @@ export class SheetDocument {
     // Once the file is known to have changed, only a decision may lead to writing it, even if it is back as it was.
     const { engine } = this;
     if (!engine || !this.state.editable || this.state.saving || this.state.changed) return;
+    const via = this.analytics?.via;
     // The file can be left, and even be opened here again, while this waits. Then nobody asked to save what is there.
     const { signal } = this.leaving;
     const typed = this.enterTyping?.();
@@ -1705,7 +1709,7 @@ export class SheetDocument {
       return;
     }
     const startedAt = performance.now();
-    this.report((to) => to.saving());
+    this.report((to) => to.saving(via));
     const before = saving.get(this.key);
     const { promise: over, resolve: done } = Promise.withResolvers<void>();
     saving.set(this.key, over);

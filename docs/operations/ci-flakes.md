@@ -99,13 +99,6 @@ once ([above](#when-the-queue-drops-a-pull-request)).
 
 ### December 31, 2026
 
-- Test Server 1 › Test › `ServerBrowser.test.ts` › a desktop tab's first snapshot lists what its page logged and requested on load.
-  The [queue job for #1735](https://github.com/ScientFactory/scient-desktop/actions/runs/52974269701/job/164017818321)
-  failed with `PlatformError: NotFound: FileSystem.readFile` for the temporary profile's `DevToolsActivePort`.
-  The test reads the file once after launching Chromium and registering its route, before requesting a snapshot.
-  The [PR job](https://github.com/ScientFactory/scient-desktop/actions/runs/52970518761/job/164005446401)
-  passed. On queue commit `f951d0c972a` the test passed locally three times in parallel and again in the preview suites.
-  Browser preview owns checking whether Chromium publishes the port after the first read.
 - Test Server 5 › Test › `TaskFolders.scient.test.ts` › keeps a thread's own files beside Windows links, and a forced removal spares the project.
   The [PR job for #1735](https://github.com/ScientFactory/scient-desktop/actions/runs/52970518761/job/164005446343)
   reported `GitCommandError` in `task-folders-test` while creating the temporary `shop/web` repository.
@@ -184,6 +177,16 @@ once ([above](#when-the-queue-drops-a-pull-request)).
 
 ## Fixed
 
+### January 1, 2027
+
+- Test Web 6 and 7 › Test › `sheetAnalytics.scient.browser.test.tsx` › measures the real grid: ready with its first cells, and typing, pasting and undo in it.
+  Edits made with the keyboard were reported as made with the toolbar. Two runs on 2026-12-31:
+  [nightly](https://github.com/ScientFactory/scient-desktop/actions/runs/52942961297/job/163913585209) and
+  [PR](https://github.com/ScientFactory/scient-desktop/actions/runs/52914652190/job/163820246477).
+  The fault was in the Excel editor. It looked up how an edit was made once the workbook had carried it out,
+  and a click in between changed the answer. It now looks when the edit is asked for. The test
+  presses the toolbar while a paste is under way, which fails every time without the fix.
+
 ### December 31, 2026
 
 - Test Server 1 › Test › `ServerBrowser.test.ts` › a desktop tab's first snapshot lists what its page logged and requested on load.
@@ -192,7 +195,9 @@ once ([above](#when-the-queue-drops-a-pull-request)).
   passed on an identical tree. The test read the file as soon as the browser launch returned, but
   nothing makes Chrome write it before then. It now waits for the file to change until it is complete. Delaying the
   file by 300 ms gives the same error with the old test and passes with the new one. The
-  failure did not recur unforced in 39 local launches on Windows. Owner: Scient Browser.
+  failure did not recur unforced in 39 local launches on Windows. It also failed the
+  [queue run for #1735](https://github.com/ScientFactory/scient-desktop/actions/runs/52974269701/job/164017818321),
+  which did not have the fix yet. Owner: Scient Browser.
 
 ### December 30, 2026
 

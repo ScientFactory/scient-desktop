@@ -28,11 +28,16 @@ it("measures the real grid: ready with its first cells, and typing, pasting and 
   document.activeElement!.dispatchEvent(
     new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData }),
   );
-  await userEvent.keyboard("{Delete}");
-  await userEvent.click(sheet.panel.querySelector('button[aria-label="Undo"]')!);
-  // The last step was carried out once it can be redone.
+  // The toolbar is pressed before the workbook has answered. The paste still came from the keyboard.
+  const undo = sheet.panel.querySelector('button[aria-label="Undo"]')!;
+  undo.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+  await userEvent.click(undo);
+  // An undo was carried out once it can be redone, and the next edit once it no longer can.
   const redo = sheet.panel.querySelector('button[aria-label="Redo"]')!;
   await until(() => expect(redo.getAttribute("aria-disabled")).not.toBe("true"));
+  sheet.root.focus();
+  await userEvent.keyboard("{Delete}");
+  await until(() => expect(redo.getAttribute("aria-disabled")).toBe("true"));
   office.close();
   const summary = events.find(({ name }) => name === "office.session.ended")!.properties;
   expect(events.find(({ name }) => name === "office.opened")?.properties).toMatchObject({

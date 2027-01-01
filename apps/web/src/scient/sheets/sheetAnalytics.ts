@@ -1,4 +1,4 @@
-import type { OfficeAction, OfficeReason } from "@scientfactory/analytics/office";
+import type { OfficeAction, OfficeReason, OfficeVia } from "@scientfactory/analytics/office";
 import type {
   LookChange,
   LookToggle,
@@ -133,26 +133,30 @@ export class SheetAnalytics {
     else this.#file.failed(reason);
   }
 
+  /** How they ask for what they ask for now. By the time it is done they can be elsewhere. */
+  get via(): OfficeVia | undefined {
+    return this.#file.via;
+  }
   /** A command was carried out or refused. Without a result, the workbook did not answer. */
-  ran(command: SheetCommand, result: SheetResult | undefined) {
+  ran(command: SheetCommand, result: SheetResult | undefined, via: OfficeVia | undefined) {
     const action = actionOf(command);
     if (result === undefined) this.#edit("failed", action, "engine");
     else if (!result.ok) {
       // With no reason of its own, it was left out after another that was refused.
       const [first] = result.refused;
       if (first) this.#edit("refused", action, first.why);
-    } else if (result.box) this.#file.did(action);
+    } else if (result.box) this.#file.did(action, via);
   }
   /** A row or column has another size, or not: undefined when the workbook did not answer. */
-  sized(isDone: boolean | undefined) {
-    if (isDone) this.#file.did("resize");
+  sized(isDone: boolean | undefined, via: OfficeVia | undefined) {
+    if (isDone) this.#file.did("resize", via);
     else if (isDone === undefined) this.#edit("failed", "resize", "engine");
   }
   pasteRefused({ why }: Refusal) {
     this.#edit("refused", "paste", why);
   }
-  copied(as: CopyAs) {
-    this.#file.did(as);
+  copied(as: CopyAs, via: OfficeVia | undefined) {
+    this.#file.did(as, via);
   }
   notCopied(as: CopyAs, reason: "engine" | "too-many") {
     this.#edit(reason === "engine" ? "failed" : "refused", as, reason);
@@ -164,8 +168,8 @@ export class SheetAnalytics {
     else this.failed("engine", this.#count);
   }
 
-  saving() {
-    this.#file.did("save");
+  saving(via: OfficeVia | undefined) {
+    this.#file.did("save", via);
   }
   saved(ms?: number) {
     this.#file.worked("save", ms);
