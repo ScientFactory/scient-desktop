@@ -761,7 +761,8 @@ const promotedMessage = Effect.gen(function* () {
   });
   const requeue = sink.write({
     events: [
-      runEvent("retry", "run.created", retry),
+      // SCIENT-FORK: the test completes this retry itself. It has no provider or attempt to start.
+      runEvent("retry", "run.created", { ...retry, queueHeld: true }),
       messageUpdatedEvent("requeued", { ...message, runId: retry.id }),
       turnItemUpdatedEvent("steer-requeued", {
         ...steer,

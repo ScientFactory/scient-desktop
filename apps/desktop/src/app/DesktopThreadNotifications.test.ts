@@ -71,6 +71,7 @@ function setup(initial: Electron.ActivationArguments | null = null) {
     webContents: Object.assign(new NodeEvents.EventEmitter(), {
       id: 2,
       isDestroyed: () => false,
+      mainFrame: { isDestroyed: () => false },
       send: (_channel: string, payload: DesktopThreadNotificationEvent) => otherSent.push(payload),
     }),
   } as unknown as Electron.BrowserWindow;
