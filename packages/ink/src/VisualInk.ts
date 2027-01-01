@@ -1,3 +1,4 @@
+import { richProse } from "./ink/richProse";
 import { moveToLineBoundary } from "./ink/lineBoundary";
 import { literalParagraph, nativeProse, survivingParagraph } from "./ink/nativeProse";
 import { observePortals } from "./ink/portals";
@@ -231,6 +232,19 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
     "position:absolute;opacity:0;pointer-events:none;width:2px;resize:none;padding:0;border:0;z-index:1;overflow:hidden";
   input.style.cssText = caretStyle;
   const prose = nativeProse(input, caretStyle);
+  const rich = richProse(input, {
+    start: startComposition,
+    end: endComposition,
+    change: selectionChanged,
+    blur: leaveEditor,
+    commit,
+  });
+  function focused() {
+    return document.activeElement === input || rich.active;
+  }
+  function focusInput(options: FocusOptions = { preventScroll: true }) {
+    if (!focused()) input.focus(options);
+  }
   input.dir = "auto";
   if (showToolbar && controls.labels && paper.transform)
     input.setAttribute("aria-keyshortcuts", "Alt+F10");
@@ -290,8 +304,9 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
 
   function apply(action: InkAction): boolean {
     if (isReadOnly || !active || detached || refused || composing) return false;
+    rich.read();
     const point = { ...active, caret: input.selectionStart };
-    input.focus({ preventScroll: true });
+    focusInput();
     const ok = Boolean(paper.transform?.(version, point, input.selectionEnd, action));
     if (!ok) status.textContent = controls.labels?.failed ?? "";
     emitState();
@@ -302,8 +317,9 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
     if (isReadOnly || detached || refused || composing) return false;
     if (!active) move(1);
     if (!active) return false;
+    rich.read();
     const point = { ...active, caret: input.selectionStart };
-    input.focus({ preventScroll: true });
+    focusInput();
     const ok = Boolean(paper.command?.(version, point, input.selectionEnd, cmd));
     if (!ok) status.textContent = controls.labels?.failed ?? "";
     emitState();
@@ -340,7 +356,7 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
   toolbar.onkeydown = (e) => {
     if (e.key === "Escape") {
       e.preventDefault();
-      input.focus({ preventScroll: true });
+      focusInput();
     }
   };
 
@@ -590,7 +606,7 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
   // A width change can move the active row outside the virtual window before
   // position() can find it. Include page gaps when restoring its screen position.
   function visibleCaretAnchor() {
-    if (!active || document.activeElement !== input || selection || refused) return;
+    if (!active || !focused() || selection || refused) return;
     const row = painted.get(active.block);
     if (!row) return;
     const bounds = row.element.getBoundingClientRect();
@@ -664,18 +680,36 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
     lastStart = input.selectionStart;
     lastEnd = input.selectionEnd;
     lastDirection = input.selectionDirection;
-    if (!active || refused || selection) return;
+    if (!active || refused || selection || (composing && rich.active)) return;
     const { block: i, field: k } = active;
 
     if (marks.firstChild) marks.replaceChildren();
     currentEmpty?.removeAttribute("data-guide-current");
     currentEmpty = null;
+    const row = painted.get(i);
+    if (
+      controls.browserProse &&
+      !isReadOnly &&
+      focused() &&
+      row &&
+      !row.plan &&
+      !literalParagraph(paper.block(i))
+    ) {
+      prose.reset();
+      if (rich.place(row.element, paper.block(i), k)) {
+        if (reveal && (tops[i]! < viewport.top || tops[i]! + heights[i]! > viewport.bottom))
+          row.element
+            .querySelector("[contenteditable]")
+            ?.scrollIntoView({ block: "nearest", inline: "nearest" });
+        return;
+      }
+    }
+    rich.release();
     if (syncProse()) {
       if (reveal && (tops[i]! < viewport.top || tops[i]! + heights[i]! > viewport.bottom))
         input.scrollIntoView({ block: "nearest", inline: "nearest" });
       return;
     }
-    const row = painted.get(i);
     const plan = row ? row.plan : planFor(i);
     if (!plan) {
       const field = row?.element.querySelector('[data-ink-field="' + k + '"]');
@@ -840,7 +874,7 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
     if (input.getAttribute("aria-label") !== label) input.setAttribute("aria-label", label);
     if (input.selectionStart !== p.caret || input.selectionEnd !== p.caret)
       input.setSelectionRange(p.caret, p.caret);
-    if (document.activeElement !== input) input.focus({ preventScroll: true });
+    focusInput();
     if (status.textContent) status.textContent = "";
     position(reveal);
     tools();
@@ -1065,8 +1099,7 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
       if (i < left || tops[i]! > high) {
         // A background measurement may temporarily move the focused row
         // outside the window. Keep its caret geometry until focus moves.
-        if (controls.browserProse && active?.block === i && document.activeElement === input)
-          continue;
+        if (controls.browserProse && active?.block === i && focused()) continue;
         row.element.remove();
         painted.delete(i);
         paintedChanged = true;
@@ -1197,7 +1230,7 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
     scroll.scrollTop = returnPosition.top;
     resetReturn();
     render();
-    if (active) input.focus({ preventScroll: true });
+    if (active) focusInput();
     else layer.focus({ preventScroll: true });
   }
   function referenceAt(target: EventTarget | null) {
@@ -1487,6 +1520,7 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
       emitState();
       return true;
     }
+    rich.release();
     prose.reset();
     const backward = pointBefore(end, start);
     const a = backward ? end : start,
@@ -1524,7 +1558,7 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
     marks.replaceChildren();
     active = end;
     input.value = text;
-    input.focus({ preventScroll: true });
+    focusInput();
     input.setSelectionRange(0, text.length, backward ? "backward" : "forward");
     tools();
     if (!painted.has(end.block)) {
@@ -1681,6 +1715,7 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
       : null;
   }
   input.onfocus = () => {
+    if (rich.transferring) return;
     controls.editing(true);
     if (selection) {
       highlightNativeRange();
@@ -1693,6 +1728,9 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
     emitState();
   };
   input.onblur = () => {
+    if (!rich.transferring) leaveEditor();
+  };
+  function leaveEditor() {
     typing = undefined;
     prose.reset();
     conversion = undefined;
@@ -1702,7 +1740,7 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
     marks.replaceChildren();
     if (selection) painted.forEach((_, i) => repaint(i));
     else if (active) repaint(active.block);
-  };
+  }
   function documentEdge(end: boolean) {
     for (
       let block = end ? paper.length - 1 : 0;
@@ -1856,7 +1894,7 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
     }
     if (key.startsWith("arrow") || key === "home" || key === "end" || key === "tab")
       enteredContent = true;
-    if (prose.active && !e.metaKey && !e.altKey && !e.ctrlKey) {
+    if ((prose.active || rich.active) && !e.metaKey && !e.altKey && !e.ctrlKey) {
       if (e.shiftKey && key.startsWith("arrow")) {
         const head =
           input.selectionDirection === "backward" ? input.selectionStart : input.selectionEnd;
@@ -2108,7 +2146,8 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
       }
     }
   };
-  input.onselectionchange = () => {
+  input.onselectionchange = selectionChanged;
+  function selectionChanged() {
     if (selection) return;
     if (
       input.selectionStart === lastStart &&
@@ -2116,13 +2155,13 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
       input.selectionDirection === lastDirection
     )
       return;
-    if (active && !refused && !composing && document.activeElement === input) {
+    if (active && !refused && !composing && focused()) {
       scopeHistory = [];
       tools();
       position(false);
       repaint(active.block);
     }
-  };
+  }
   function dismissRecovery() {
     if (!active) return;
     clearPending();
@@ -2143,6 +2182,7 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
     notice.replaceChildren(dismiss, recovered ? controls.refused : controls.unstored);
   }
   function showRecovery() {
+    rich.release();
     prose.reset();
     hold();
     notice.hidden = false;
@@ -2217,6 +2257,7 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
         }
         if (result) {
           refused = true;
+          rich.release();
           pending.textContent = result.preview;
           if (!commandPopup.isConnected) layer.append(commandPopup);
           showChoices(result.choices ?? []);
@@ -2324,19 +2365,28 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
       selection,
       locked: isReadOnly || composing || refused,
     }),
+    focused,
     controls.clipboardPort,
   );
   input.oninput = commit;
-  input.addEventListener("compositionstart", () => {
+  input.addEventListener("compositionstart", startComposition);
+  input.addEventListener("compositionend", endComposition);
+  function startComposition() {
     composing = true;
     tools();
-  });
-  input.addEventListener("compositionend", () => {
+  }
+  function endComposition() {
     composing = false;
     if (prose.active) syncProse();
     commit();
+    if (isReadOnly) rich.release();
+    if (deferredLayout) {
+      const { metrics, fonts } = deferredLayout;
+      deferredLayout = undefined;
+      relayout(metrics, fonts);
+    }
     tools();
-  });
+  }
 
   function recomputeSearch(preserveActive = false, changed?: number) {
     search.refresh(paper, preserveActive, changed);
@@ -2410,7 +2460,9 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
       // Canvas edits can calculate exact geometry from font metrics. A DOM
       // visibility read here forces synchronous layout on every typed key.
       const plan = !structureChanged && !dirty?.length ? planFor(i) : null;
+      if (structureChanged || dirty?.length || plan) rich.release();
       if (!plan && embedded && !layer.getClientRects().length) {
+        rich.release();
         // Source mode can publish changes while the Visual tab has no layout.
         // Rebuild estimates and let hydration resume once rows have geometry.
         for (const row of painted.values()) row.element.remove();
@@ -2537,10 +2589,12 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
             literalParagraph(paper.block(i)) &&
             row.element.getAttribute("aria-hidden") === "true" &&
             row.element.querySelector('[data-ink-field="0"]');
-          const nextEl = literal ? row.element : createBlockElement(i, null);
+          const candidate = literal ? row.element : createBlockElement(i, null);
+          const nextEl = rich.retain(row.element, candidate) ? row.element : candidate;
           if (literal) {
             literal.textContent = paper.block(i).fields[0]!.text || "\u200b";
-          } else {
+          } else if (nextEl !== row.element) {
+            rich.release();
             retainPortals(i, row.element, nextEl);
             nextEl.dataset.page = String(pages[i]);
             nextEl.style.top = tops[i] + "px";
@@ -2582,7 +2636,7 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
         input.value = "";
         marks.replaceChildren();
         tools();
-      } else if (document.activeElement === input) choose(point);
+      } else if (focused()) choose(point);
       else {
         active = point;
         version = paper.revision;
@@ -2600,7 +2654,15 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
 
   let unsubscribe = bindPaperSubscription();
 
+  let deferredLayout: { metrics: InkPageMetrics | undefined; fonts: boolean } | undefined;
   function relayout(nextMetrics?: InkPageMetrics, fontsLoaded = false) {
+    if (composing && rich.active) {
+      deferredLayout = {
+        metrics: nextMetrics ?? deferredLayout?.metrics,
+        fonts: fontsLoaded || !!deferredLayout?.fonts,
+      };
+      return;
+    }
     if (detached) return;
     if (nextMetrics) {
       sheets.replaceChildren();
@@ -2618,6 +2680,8 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
     if (next !== width || nextMetrics || fontsLoaded) {
       if (nextMetrics || fontsLoaded) layout = paperLayout();
       const anchor = visibleCaretAnchor();
+      rich.read();
+      rich.release();
       const prevWidth = width;
       width = next;
       if (!embedded) layer.style.width = width + marginLeft + marginRight + "px";
@@ -2683,6 +2747,7 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
   render();
 
   function readSelection(): InkViewState {
+    rich.read();
     return readViewState({
       paper,
       input,
@@ -2719,7 +2784,7 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
     focus(options?: { preventScroll?: boolean }) {
       if (detached) return;
       if (!active) move(1);
-      input.focus(options);
+      focusInput(options);
     },
     apply,
     command: runCommand,
@@ -2728,6 +2793,7 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
       isReadOnly = next;
       scroll.dataset.inkEditable = String(!next);
       input.readOnly = next;
+      if (controls.browserProse && focused() && !composing) position(false);
       emitState();
     },
     scrollTop: () => scroll.scrollTop,
@@ -2805,6 +2871,14 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
     },
     replaceDocument(nextPaper: InkDocument) {
       if (detached || nextPaper === paper || pending.isConnected) return;
+      if (rich.active && composing) {
+        if (!controls.hold(input.value)) return;
+        composing = false;
+        active = undefined;
+        rich.release();
+        input.blur();
+        input.value = "";
+      }
       measurement.cancel();
       unsubscribe();
       const prevHeights = heights;
@@ -2812,6 +2886,8 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
       sheets.replaceChildren();
       paintedSheets.clear();
       if (controls.browserProse && active) {
+        rich.read();
+        rich.release();
         active =
           selection || input.selectionStart !== input.selectionEnd
             ? undefined
@@ -2867,6 +2943,7 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
     unmount() {
       if (detached) return;
       detached = true;
+      rich.release(false);
       for (const name of finishEvents) input.removeEventListener(name, finishDragSelection, true);
       resetReturn();
       measurement.cancel();

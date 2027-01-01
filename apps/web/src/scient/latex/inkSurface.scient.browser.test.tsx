@@ -17,8 +17,7 @@ import { assembleLatexProject } from "./latexProjectContext";
 import { planVisualProjectEdit } from "./latexProjectVisual";
 import { createLatexEditorSourceSnapshot, invertLatexSourcePatches } from "./latexSourceEditPlan";
 import { rangeFixture } from "./scientTeXRangeFixture";
-import { createInkSession } from "./scientTeX/inkDocument";
-import { createLayout } from "@scientfactory/ink/ink/layout";
+
 import { readStoredRecovery, removeRecovery } from "./scientTeX/visualRecovery";
 import {
   clearVisualDraft,
@@ -27,12 +26,6 @@ import {
 } from "./scientTeX/visualDrafts";
 import { parkUnappliedInput } from "./scientTeX/visualRecovery";
 import { compileScientTeX } from "./latexVisualDocument";
-import {
-  CSS_PIXELS_PER_INCH,
-  latexVisualLayoutProfile,
-  TEX_POINTS_PER_INCH,
-} from "./latexVisualLayout";
-
 function Chat({ send }: { send: (text: string, elapsed: number) => void }) {
   const editorRef = useRef<ComposerPromptEditorHandle>(null);
   const [draft, setDraft] = useState({ value: "", cursor: 0 });
@@ -123,28 +116,7 @@ it("jumps directly to page 30, edits the second denominator, saves, recovers ref
     const scroll = root.querySelector<HTMLElement>("[data-scient-ink]")!;
     expect(scroll.querySelectorAll("canvas").length).toBeLessThan(40);
     expect(root.querySelectorAll(".ProseMirror")).toHaveLength(1);
-    const layer = scroll.querySelector("textarea")!.parentElement!;
     const input = scroll.querySelector("textarea")!;
-
-    // Compute exact stop position using Visual's real layout profile and zoom scale.
-    const profile = latexVisualLayoutProfile(f.read().editorSnapshot.setupSource);
-    const contentWidth = Math.round(
-      (profile.paperWidthIn - profile.marginLeftIn - profile.marginRightIn) * CSS_PIXELS_PER_INCH,
-    );
-    const fontSize = Math.round((profile.fontSizePt * CSS_PIXELS_PER_INCH) / TEX_POINTS_PER_INCH);
-    const paper = createInkSession(f.doc, f.read().editorSnapshot, {
-      write: f.write,
-      reveal: () => {},
-    }).paper;
-    const display = paper.block(target);
-    const plan = createLayout(document.createElement("canvas").getContext("2d")!).layout(
-      display.tree!,
-      contentWidth,
-      fontSize,
-      display.display,
-      paper.paragraphLayout?.(target),
-    );
-    const stop = plan.stops.find((s) => s.offset === display.fields[8]!.from + 1)!;
 
     // Jump directly to the sheet containing block `target`.
     const start = performance.now();
@@ -161,14 +133,16 @@ it("jumps directly to page 30, edits the second denominator, saves, recovers ref
       targetEl = scroll.querySelector<HTMLElement>('[data-block="' + target + '"]');
     }
     expect(targetEl).toBeTruthy();
-    const blockRect = targetEl!.getBoundingClientRect();
-    const scale =
-      layer.offsetWidth > 0 ? layer.getBoundingClientRect().width / layer.offsetWidth : 1;
-    layer.dispatchEvent(
+    // Use the actual typeset denominator, including the current zoom.
+    const denominator = targetEl!.querySelector('[data-ink-field="8"]')!;
+    expect(denominator.textContent).toBe("2");
+    denominator.scrollIntoView({ block: "center" });
+    const rect = denominator.getBoundingClientRect();
+    denominator.dispatchEvent(
       new PointerEvent("pointerdown", {
         bubbles: true,
-        clientX: blockRect.left + stop.x * scale,
-        clientY: blockRect.top + (stop.y - 4) * scale,
+        clientX: rect.right - 1,
+        clientY: rect.top + rect.height / 2,
       }),
     );
     expect(document.activeElement === input).toBe(true);
@@ -1627,7 +1601,10 @@ it("opens only the clicked Library source without moving the editing caret", asy
     );
     const input = root.querySelector<HTMLTextAreaElement>("[data-scient-ink] textarea")!;
     input.focus();
-    input.setSelectionRange(2, 2);
+    const run = root.querySelector('[contenteditable="plaintext-only"]');
+    expect(document.activeElement).toBe(run);
+    document.getSelection()!.collapse(run!.firstChild, 2);
+    await expect.poll(() => input.selectionStart).toBe(2);
     const modified = {
       modifiers: [isMacPlatform(navigator.platform) ? ("Meta" as const) : ("Control" as const)],
     };
@@ -1638,6 +1615,7 @@ it("opens only the clicked Library source without moving the editing caret", asy
       expect.anything(),
     );
     expect(input.selectionStart).toBe(2);
+    expect(document.getSelection()?.focusOffset).toBe(2);
     await userEvent.click(second!, modified);
     expect(open).toHaveBeenLastCalledWith([{ key: "two", locator: null }], null, expect.anything());
     await userEvent.click(second!);

@@ -10,7 +10,10 @@ export function moveToLineBoundary(event: KeyboardEvent) {
     event.altKey ||
     event.ctrlKey ||
     event.metaKey ||
-    !(event.target instanceof HTMLTextAreaElement)
+    !(
+      event.target instanceof HTMLTextAreaElement ||
+      (event.target instanceof HTMLElement && event.target.isContentEditable)
+    )
   )
     return false;
   const doc = event.target.ownerDocument;

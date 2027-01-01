@@ -71,6 +71,7 @@ interface ClipboardState {
 export function bindClipboard(
   input: HTMLTextAreaElement,
   read: () => ClipboardState,
+  focused: () => boolean,
   clipboardPort?: MessagePort,
 ) {
   function currentClipboardRange({ selection, active }: ClipboardState): Range | null {
@@ -187,7 +188,7 @@ export function bindClipboard(
           const target = currentClipboardRange(now);
           if (
             !input.isConnected ||
-            !input.matches(":focus") ||
+            !focused() ||
             now.locked ||
             now.paper !== paper ||
             now.version !== version ||
