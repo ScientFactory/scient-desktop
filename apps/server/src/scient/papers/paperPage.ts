@@ -1,5 +1,5 @@
 import { openAthensProxiedSite } from "@t3tools/shared/scientPaperLinks";
-import { isIdentityPage, isLoginPlace } from "@t3tools/shared/scientSignInPage";
+import { isIdentityPage, isIdentityPath, isLoginPlace } from "@t3tools/shared/scientSignInPage";
 import * as Schema from "effect/Schema";
 
 /** What a page shows on the way to a paper. Words are only read here, once a PDF has failed. */
@@ -101,7 +101,11 @@ export function pageState(page: PaperPage): PageState {
   }
   if (URL.canParse(page.url)) {
     const url = new URL(page.url);
-    if (isLoginPlace(url) || (isIdentityPage(url) && !openAthensProxiedSite(url)))
+    // The managed proxy's host alone makes no page a sign-in; what the journal shows there can.
+    if (
+      isLoginPlace(url) ||
+      (openAthensProxiedSite(url) ? isIdentityPath(url) : isIdentityPage(url))
+    )
       return { state: "sign-in" };
   }
   if (REFUSED.has(page.status)) return { state: "refused" };
