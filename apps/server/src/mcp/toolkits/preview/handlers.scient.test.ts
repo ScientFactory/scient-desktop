@@ -1262,3 +1262,150 @@ it.effect(
       expect(operations.filter((op) => op !== "status")).toEqual(["dialog", "evaluate"]);
     }).pipe(Effect.scoped),
 );
+
+/** The standard tools of a session on a browser with one open tab, `invoke` answering the rest. */
+const toolsOn = Effect.fn(function* (
+  name: string,
+  tabId: string,
+  invoke: (
+    request: PreviewAutomationInvokeInput,
+  ) => Effect.Effect<unknown, PreviewAutomationControlInterruptedError>,
+) {
+  const threadId = ThreadId.make(name);
+  const { service } = yield* makeHarness();
+  const requests: PreviewAutomationInvokeInput[] = [];
+  const url = "https://example.test/";
+  const dependencies = Layer.mergeAll(
+    liveThreadsLayer,
+    yield* previewServer(`${name}-`),
+    Layer.succeed(McpInvocationContext, {
+      environmentId: EnvironmentId.make(name),
+      requestNamespace: name,
+      issuedAt: 0,
+      client: undefined,
+      capabilities: new Set(["preview"] as const),
+      thread: {
+        threadId,
+        providerSessionId: name,
+        providerInstanceId: ProviderInstanceId.make("codex"),
+      },
+    }),
+    Layer.succeed(AccountsService, service),
+    Layer.mock(ProjectionStoreV2)({
+      getThreadRecords: () => Effect.succeed(idleThreadProjection(liveThreadShell(threadId))),
+    }),
+    Layer.mock(PreviewAutomationBroker)({
+      invoke: <A>(request: PreviewAutomationInvokeInput) =>
+        Effect.suspend(() => {
+          requests.push(request);
+          return request.operation === "status"
+            ? Effect.succeed({
+                tabId,
+                available: true,
+                visible: true,
+                url,
+                title: "Draft",
+                loading: false,
+                profiles: [{ id: "default", name: "Main" }],
+                tabs: [{ tabId, profileId: "default", url }],
+                control: {
+                  owner: "human",
+                  ownedByCaller: true,
+                  generation: 1,
+                  intervention: "ready",
+                },
+              })
+            : invoke(request);
+        }) as Effect.Effect<A, PreviewAutomationControlInterruptedError>,
+    }),
+  );
+  const toolkit = yield* PreviewStandardToolkit.pipe(
+    Effect.provide(
+      McpToolAccess.HandlersLayer.layer(layerStandard).pipe(Layer.provide(dependencies)),
+    ),
+  );
+  return { toolkit, dependencies, requests };
+});
+
+// regression: an open the person interrupted failed, and the agent's turn ended there.
+it.effect(
+  "preview_open hands back a fresh look at the tab it reuses, never at an earlier one",
+  () =>
+    Effect.gen(function* () {
+      const tabId = "work-tab";
+      const { toolkit, dependencies, requests } = yield* toolsOn(
+        "open-interrupted",
+        tabId,
+        (request) =>
+          request.operation === "snapshot"
+            ? Effect.succeed({
+                url: "https://example.test/",
+                title: "Draft",
+                accessibilityTree: "textbox: human draft",
+              })
+            : Effect.fail(
+                new PreviewAutomationControlInterruptedError({
+                  environmentId: EnvironmentId.make("open-interrupted"),
+                  threadId: ThreadId.make("open-interrupted"),
+                  clientId: "server-browser",
+                  connectionId: "browser",
+                  requestId: "request",
+                  operation: request.operation,
+                  // The browser names the session's last tab, even for a new one.
+                  tabId,
+                  timeoutMs: 15_000,
+                  reason: "humanControl",
+                  remoteTag: "BrowserControlInterrupted",
+                  remoteMessageLength: 0,
+                  cause: undefined,
+                }),
+              ),
+      );
+      const open = (input: object) =>
+        toolkit
+          .handle("preview_open", { url: "https://example.test/next", ...input })
+          .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
+      const asked = (operation: PreviewAutomationOperation) =>
+        requests.filter((request) => request.operation === operation).length;
+      expect((yield* open({})).at(-1)?.encodedResult).toMatchObject({
+        interrupted: true,
+        tabId,
+        snapshot: { accessibilityTree: "textbox: human draft" },
+      });
+      // Looked at once, and opened once: the agent decides whether to go on.
+      expect([asked("open"), asked("snapshot")]).toEqual([1, 1]);
+      expect(yield* open({ reuseExistingTab: false }).pipe(Effect.flip)).toMatchObject({
+        reason: "humanControl",
+      });
+      expect([asked("open"), asked("snapshot")]).toEqual([2, 1]);
+    }).pipe(Effect.scoped),
+);
+
+// regression: a press or paste aimed at a field went to whatever had the focus instead.
+it.effect("an action without a target refuses one before anything reaches the page", () =>
+  Effect.gen(function* () {
+    const { toolkit, dependencies, requests } = yield* toolsOn("act-targets", "work-tab", () =>
+      Effect.succeed({}),
+    );
+    const act = (input: object) =>
+      toolkit
+        .handle("preview_act", input as never)
+        .pipe(Stream.unwrap, Stream.runDrain, Effect.flip, Effect.provide(dependencies));
+    for (const input of [
+      { action: "press", key: "Enter", locator: "#search" },
+      { action: "paste", selector: "#note" },
+      { action: "cut", x: 10, y: 10 },
+      { action: "type", text: "Ada", x: 10, y: 10 },
+      { action: "click", locator: "#save", target: "#bin" },
+    ])
+      expect(yield* act(input)).toMatchObject({
+        code: "invalid_request",
+        message: expect.stringMatching(/does not take .*nothing was sent/),
+      });
+    expect(requests).toEqual([]);
+    yield* toolkit
+      .handle("preview_act", { action: "press", key: "Enter" })
+      .pipe(Stream.unwrap, Stream.runDrain, Effect.provide(dependencies));
+    expect(requests.filter((request) => request.operation === "press")).toHaveLength(1);
+  }).pipe(Effect.scoped),
+);

@@ -4388,3 +4388,186 @@ it.live("opens a signed link longer than a tab's record keeps", () =>
     }),
   ).pipe(Effect.provide(layer)),
 );
+
+// regression: preview_open skipped the wait every other step gives the person, so it loaded another
+// page under their typing, or was refused for good once they had touched a streamed view.
+it.live("preview_open waits for the person in the tab it reuses, then loads the page once", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { browser, broker, tabId } = yield* ready;
+      let now = 0;
+      using _clock = vi.spyOn(performance, "now").mockImplementation(() => now);
+      const call = (operation: PreviewAutomationOperation, input: object) =>
+        broker.invoke<PreviewAutomationStatus>({ scope, tabId, operation, input });
+      const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
+      yield* viewer.input({
+        type: "takeControl",
+        temporary: true,
+        generation: (yield* call("status", {})).control!.generation,
+      });
+      yield* viewer.input({ type: "text", text: "synthetic-human-input" });
+      const { goto } = contexts[0]!.page;
+      const opened = yield* waitsForPerson(
+        call("open", { url: "https://example.test/next", reuseExistingTab: true }),
+        () => {
+          expect(goto).not.toHaveBeenCalled();
+          now += 3_000;
+        },
+      );
+      expect(opened).toMatchObject({ tabId, url: "https://example.test/next" });
+      expect(goto).toHaveBeenCalledTimes(1);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.live("preview_open never leaves a page the person is still typing in", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      desktopRendersNext = true;
+      const { broker, tabId } = yield* ready;
+      let now = 0;
+      using _clock = vi.spyOn(performance, "now").mockImplementation(() => now);
+      const { page, sessions } = desktopConnections[0]!.context;
+      const typing = () =>
+        sessions[0]!.emit("Runtime.bindingCalled", {
+          name: "__scientBrowserActivity",
+          payload: JSON.stringify(["keydown", 1, true, false]),
+        });
+      const open = broker.invoke<PreviewAutomationStatus>({
+        scope,
+        tabId,
+        operation: "open",
+        input: { url: "https://example.test/next", reuseExistingTab: true },
+      });
+      typing();
+      const refused = yield* waitsForPerson(Effect.flip(open), () => {
+        for (let typed = 0; typed < 12_000; typed += 2_000) {
+          now += 2_000;
+          typing();
+        }
+      });
+      expect(refused).toMatchObject({ reason: "humanControl", tabId });
+      // regression: it said to wait until they release control, which nobody does, so agents stopped.
+      expect(refused.message).toContain("Call preview_snapshot");
+      expect(page.goto).not.toHaveBeenCalled();
+      // It was told to look first, and after that look the same open goes through.
+      now += 3_000;
+      yield* broker.invoke({ scope, tabId, operation: "snapshot", input: {} });
+      expect((yield* open).url).toBe("https://example.test/next");
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.live("a tab the person starts using as it first loads is still returned, not lost", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      desktopRendersNext = true;
+      const { broker, tabId: earlier } = yield* ready;
+      let now = 0;
+      using _clock = vi.spyOn(performance, "now").mockImplementation(() => now);
+      desktopRendersNext = true;
+      initialNavigation = async () => {
+        const session = desktopConnections[1]!.context.sessions[0]!;
+        session.emit("Runtime.bindingCalled", {
+          name: "__scientBrowserActivity",
+          payload: JSON.stringify(["keydown", 1, true, false]),
+        });
+        // A sign-in redirect moves the page under them, which asks the agent for a fresh look.
+        session.emit("Page.frameNavigated", { frame: { id: "main" } });
+        now += 5_000;
+      };
+      const opened = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        operation: "open",
+        input: { url: "https://example.test/sign-in", reuseExistingTab: false },
+      });
+      expect(opened.tabId).not.toBe(earlier);
+      expect(opened).toMatchObject({
+        url: "https://example.test/sign-in",
+        control: { intervention: "ready" },
+      });
+      const tabId = PreviewTabId.make(opened.tabId!);
+      // Opening it gave the agent no leave to act before it looks.
+      const act = broker.invoke<string>({
+        scope,
+        tabId,
+        operation: "evaluate",
+        input: { expression: "act()" },
+      });
+      expect(yield* Effect.flip(act)).toMatchObject({ reason: "humanControl", tabId });
+      yield* broker.invoke({ scope, tabId, operation: "snapshot", input: {} });
+      expect(yield* act).toBe("evaluated");
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+// regression: Stop ended the call but not its wait, so the key went to the page once the person
+// paused, and a page the agent had asked for still replaced theirs.
+it.live("a step still waiting for the person is never sent after Stop", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      desktopRendersNext = true;
+      const { broker, tabId } = yield* ready;
+      let now = 0;
+      using _clock = vi.spyOn(performance, "now").mockImplementation(() => now);
+      const { page, sessions } = desktopConnections[0]!.context;
+      const press = vi.fn(async () => {});
+      Object.assign(page, { keyboard: { press } });
+      const call = (operation: PreviewAutomationOperation, input: object) =>
+        broker.invoke<PreviewAutomationStatus>({ scope, tabId, operation, input });
+      const enter = call("press", { key: "Enter" });
+      const steps = [
+        enter,
+        call("navigate", { url: "https://example.test/next" }),
+        call("open", { url: "https://example.test/next", reuseExistingTab: true }),
+      ];
+      for (const step of steps) {
+        sessions[0]!.emit("Runtime.bindingCalled", {
+          name: "__scientBrowserActivity",
+          payload: JSON.stringify(["keydown", 1, true, false]),
+        });
+        const stopped = yield* step.pipe(Effect.forkChild);
+        // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- a short window that shows the step still waits for the person; nothing marks waiting
+        yield* Effect.sleep("150 millis");
+        expect(stopped.pollUnsafe()).toBeUndefined();
+        yield* Fiber.interrupt(stopped);
+        now += 3_000;
+        // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- a stopped step sends nothing, so nothing marks that its wait is over
+        yield* Effect.sleep("300 millis");
+        // The next step queues behind whatever the stopped one would still do.
+        yield* call("evaluate", { expression: "read()" });
+      }
+      expect(press).not.toHaveBeenCalled();
+      expect(page.goto).not.toHaveBeenCalled();
+      // Stop ends that step alone.
+      yield* enter;
+      expect(press).toHaveBeenCalledTimes(1);
+
+      // A dialog is answered outside the queue, and waits for the person just the same.
+      const accept = vi.fn(async () => undefined);
+      page.emit("dialog", {
+        type: () => "confirm",
+        message: () => "Delete this record?",
+        defaultValue: () => "",
+        accept,
+        dismiss: async () => undefined,
+      });
+      sessions[0]!.emit("Runtime.bindingCalled", {
+        name: "__scientBrowserActivity",
+        payload: JSON.stringify(["keydown", 1, true, false]),
+      });
+      const answer = call("dialog", { accept: true });
+      const unanswered = yield* answer.pipe(Effect.forkChild);
+      // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- a short window that shows the step still waits for the person; nothing marks waiting
+      yield* Effect.sleep("150 millis");
+      expect(unanswered.pollUnsafe()).toBeUndefined();
+      yield* Fiber.interrupt(unanswered);
+      now += 3_000;
+      // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- a stopped step sends nothing, so nothing marks that its wait is over
+      yield* Effect.sleep("300 millis");
+      expect(accept).not.toHaveBeenCalled();
+      yield* answer;
+      expect(accept).toHaveBeenCalledTimes(1);
+    }),
+  ).pipe(Effect.provide(layer)),
+);

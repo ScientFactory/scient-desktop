@@ -366,6 +366,10 @@ const classifyResponseError = (
         ...context,
         ...remoteDiagnostics,
         ...(Option.isSome(reason) ? { reason: reason.value } : {}),
+        // SCIENT-FORK: what the agent should do next, which the reason alone doesn't say.
+        ...(context.clientId === SERVER_BROWSER_AUTOMATION_CLIENT_ID && error.message !== ""
+          ? { guidance: truncateReason(error.message) }
+          : {}),
       });
     }
     case "PreviewAutomationInvalidSelectorError": {
@@ -641,7 +645,11 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
           };
           // A person using the tab is told apart from a failure, as in the server browser.
           return isBrowserControlInterrupted(error)
-            ? new PreviewAutomationControlInterruptedError({ ...failure, reason: error.reason })
+            ? new PreviewAutomationControlInterruptedError({
+                ...failure,
+                reason: error.reason,
+                guidance: truncateReason(error.message),
+              })
             : new PreviewAutomationExecutionError({
                 ...failure,
                 reason: truncateReason(

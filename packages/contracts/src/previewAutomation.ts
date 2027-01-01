@@ -1047,9 +1047,13 @@ export class PreviewAutomationControlInterruptedError extends Schema.TaggedError
     ...PreviewAutomationRequestErrorFields,
     ...PreviewAutomationRemoteDiagnosticFields,
     reason: Schema.optional(PreviewAutomationControlReason),
+    // SCIENT-FORK: the in-process browser's own words.
+    guidance: Schema.optional(Schema.String),
   },
 ) {
   override get message(): string {
+    // SCIENT-FORK: a person's short use, their sign-in and a takeover each need another next step.
+    if (this.guidance !== undefined && this.reason !== "closed") return this.guidance;
     // SCIENT-FORK: only closing another session's tab unasked is refused.
     if (this.reason === "agentMismatch")
       return "This browser tab belongs to another agent session.";

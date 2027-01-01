@@ -360,6 +360,8 @@ class ServerBrowserDownloadsCleanupError extends Schema.TaggedError<ServerBrowse
 /** A tab's setup overlapped a Clear's rollover of its profile: it is made again, in the new data. */
 class RolledOver extends Schema.TaggedError<RolledOver>()("ServerBrowserRolledOver", {}) {}
 const isRolledOver = Schema.is(RolledOver);
+// SCIENT-FORK
+const isControlInterrupted = Schema.is(BrowserControlInterrupted);
 // SCIENT-FORK:END
 
 export class ServerBrowserLaunchError extends Schema.TaggedError<ServerBrowserLaunchError>()(
@@ -4115,6 +4117,77 @@ const make = Effect.gen(function* () {
     tab.control.agentId ?? agentSessionId;
   // SCIENT-FORK:END
 
+  // SCIENT-FORK:START — A write waits while the person uses the tab and goes on once they
+  // pause. A use that outlasts the call's time is handed back, for the agent to look again.
+  const yieldToPerson = async (
+    tab: ServerTab,
+    request: PreviewAutomationRequest,
+    deadlineMs: number,
+    signInInspection = false,
+  ) => {
+    const writes = !onlyReads(request);
+    if (writes && !(tab.control.agentId === null && personRun(request.agentSessionId))) {
+      await tab.human.waitForPerson(deadlineMs - 1000);
+      if (tab.human.busy)
+        throw new BrowserControlInterrupted({
+          reason: "humanControl",
+          // An open dialog blocks the look the guidance asks for.
+          message: tab.dialog
+            ? "A human controls this tab and its dialog. Call preview_dialog again once they pause."
+            : tab.human.guidance,
+        });
+    }
+    // A person at a streamed view reserves control synchronously. Once they pause or leave, the
+    // owner's next step releases it, drained first. Sign-in bookkeeping is safe meanwhile; only
+    // its actual inspection can resume it.
+    const temporary = tab.temporaryViewer;
+    if (
+      temporary &&
+      // Any agent the thread lets act takes the tab back with its write; only the owner's look does.
+      (writes ||
+        ((request.operation === "snapshot" || signInInspection) &&
+          tab.control.agentId === request.agentSessionId)) &&
+      tab.human.ready &&
+      !tab.dialog &&
+      !tab.fileChooser
+    ) {
+      await offPrivateHistory(tab, request, async () => {
+        if (
+          temporary === tab.temporaryViewer &&
+          tab.human.ready &&
+          !tab.dialog &&
+          !tab.fileChooser &&
+          !temporary.selectMenu &&
+          temporary.landing === 0 &&
+          temporary.pressedButtons.size === 0 &&
+          temporary.pressedKeys.size === 0
+        ) {
+          // The handback drains the work ahead, which can outlast this request. It goes on then.
+          const deadline = startDeadline(deadlineMs, "handback");
+          await Promise.race([temporary.returnControl(), deadline.passed]).finally(deadline.clear);
+        }
+      });
+    }
+    // The person left a page dialog open and paused: an answer is the agent's to give. Control
+    // goes back at once; the release's drain waits for the dialog itself.
+    if (
+      temporary &&
+      answersPageDialog(tab, request) &&
+      tab.control.agentId === request.agentSessionId &&
+      tab.human.ready &&
+      !tab.fileChooser
+    )
+      await offPrivateHistory(tab, request, async () => {
+        if (
+          temporary === tab.temporaryViewer &&
+          tab.control.controller === temporary.id &&
+          tab.human.ready
+        )
+          void temporary.returnControl().catch(Function.constVoid);
+      });
+  };
+  // SCIENT-FORK:END
+
   const requireTab = async (
     request: PreviewAutomationRequest,
     // SCIENT-FORK:START — a recording start still waiting for the person has not joined the queue.
@@ -4170,65 +4243,8 @@ const make = Effect.gen(function* () {
     // SCIENT-FORK:START — Scient Browser: a keyed request acts only in a tab of its bound store.
     await checkTabBinding(tab, request);
     // SCIENT-FORK:END
-    // SCIENT-FORK:START — A write waits while the person uses the tab and goes on once they
-    // pause. A use that outlasts the call's time is handed back, for the agent to look again.
-    const writes = !onlyReads(request);
-    if (writes && !(tab.control.agentId === null && personRun(request.agentSessionId))) {
-      await tab.human.waitForPerson(deadlineMs - 1000);
-      if (tab.human.busy)
-        throw new BrowserControlInterrupted({
-          reason: "humanControl",
-          message: tab.human.guidance,
-        });
-    }
-    // A person at a streamed view reserves control synchronously. Once they pause or leave, the
-    // owner's next step releases it, drained first. Sign-in bookkeeping is safe meanwhile; only
-    // its actual inspection can resume it.
-    const temporary = tab.temporaryViewer;
-    if (
-      temporary &&
-      // Any agent the thread lets act takes the tab back with its write; only the owner's look does.
-      (writes ||
-        ((request.operation === "snapshot" || signInInspection) &&
-          tab.control.agentId === request.agentSessionId)) &&
-      tab.human.ready &&
-      !tab.dialog &&
-      !tab.fileChooser
-    ) {
-      await offPrivateHistory(tab, request, async () => {
-        if (
-          temporary === tab.temporaryViewer &&
-          tab.human.ready &&
-          !tab.dialog &&
-          !tab.fileChooser &&
-          !temporary.selectMenu &&
-          temporary.landing === 0 &&
-          temporary.pressedButtons.size === 0 &&
-          temporary.pressedKeys.size === 0
-        ) {
-          // The handback drains the work ahead, which can outlast this request. It goes on then.
-          const deadline = startDeadline(deadlineMs, "handback");
-          await Promise.race([temporary.returnControl(), deadline.passed]).finally(deadline.clear);
-        }
-      });
-    }
-    // The person left a page dialog open and paused: an answer is the agent's to give. Control
-    // goes back at once; the release's drain waits for the dialog itself.
-    if (
-      temporary &&
-      answersPageDialog(tab, request) &&
-      tab.control.agentId === request.agentSessionId &&
-      tab.human.ready &&
-      !tab.fileChooser
-    )
-      await offPrivateHistory(tab, request, async () => {
-        if (
-          temporary === tab.temporaryViewer &&
-          tab.control.controller === temporary.id &&
-          tab.human.ready
-        )
-          void temporary.returnControl().catch(Function.constVoid);
-      });
+    // SCIENT-FORK:START
+    await yieldToPerson(tab, request, deadlineMs, signInInspection);
     if (tab.wake) await wakeTab(tab, request, deadlineMs);
     // SCIENT-FORK:END
     return tab;
@@ -4304,6 +4320,25 @@ const make = Effect.gen(function* () {
     };
     assertCurrent();
     return assertCurrent;
+  };
+  /**
+   * Refuses what an agent's step has yet to send once Stop ended its call. A close still closes, and
+   * Scient's own work finishes what it began.
+   */
+  const refuseAfterStop = (
+    request: PreviewAutomationRequest & {
+      readonly [PreviewAutomationBroker.callerSignal]?: AbortSignal;
+    },
+  ) => {
+    if (
+      request[PreviewAutomationBroker.callerSignal]?.aborted &&
+      !onlyReads(request) &&
+      !scientOwnWork(request) &&
+      request.scientSignIn !== true
+    )
+      throw new BrowserControlInterrupted({
+        message: "The call was stopped, so nothing more was sent.",
+      });
   };
   // SCIENT-FORK:END
 
@@ -4500,10 +4535,30 @@ const make = Effect.gen(function* () {
               "A browser dialog is pending. Read preview_status and use preview_dialog first.",
             reason: "dialogPending",
           });
-        // SCIENT-FORK:START — Scient Accounts: nothing from a tab where a code Scient typed may show.
+        // SCIENT-FORK:START — The person in a tab it reuses goes first, as for any other step.
+        if (existing) await yieldToPerson(existing, request, deadlineMs);
+        // Scient Accounts: nothing from a tab where a code Scient typed may show.
         if (existing?.wake) await wakeTab(existing, request, deadlineMs);
         const agentSessionId = request.agentSessionId;
-        const assertCurrent = writeGuard(tab, request);
+        // Once the page is open, a person who began using it keeps it as they have it. The agent
+        // still gets the tab, whose status asks it to look first.
+        let opened = existing === undefined;
+        const keptByPerson = async (cause: unknown) => {
+          if (
+            !opened ||
+            !isControlInterrupted(cause) ||
+            (cause.reason !== "humanControl" && cause.reason !== "interrupted")
+          )
+            throw cause;
+          const status = await statusWithTitle(tab, agentSessionId);
+          return download === undefined ? status : { ...status, download };
+        };
+        let assertCurrent: () => void;
+        try {
+          assertCurrent = writeGuard(tab, request);
+        } catch (cause) {
+          return await keptByPerson(cause);
+        }
         // A sign-in joins an agent's tab whose person is still at its streamed view: joining only
         // observes, and its first look waits for their pause.
         const joinsPerson =
@@ -4534,16 +4589,22 @@ const make = Effect.gen(function* () {
                 reason: "dialogPending",
               });
             if (existing) {
-              // SCIENT-FORK:START
-              if (url)
-                download = await navigate(
-                  tab,
-                  url,
-                  "load",
-                  navigationTimeout,
-                  undefined,
-                  assertCurrent,
-                );
+              // SCIENT-FORK:START — A navigation held for the person is refused if they go on.
+              if (url) {
+                const input = keepInterruption(() => {
+                  refuseAfterStop(request);
+                  assertCurrent();
+                });
+                tab.guardInput = input.check;
+                try {
+                  download = await input.run(() =>
+                    navigate(tab, url, "load", navigationTimeout, undefined, input.check),
+                  );
+                } finally {
+                  tab.guardInput = Function.constVoid;
+                }
+                opened = true;
+              }
               // SCIENT-FORK:END
             } else {
               // A failed open returns no tabId; a leftover hidden tab would block later reuse.
@@ -4624,7 +4685,8 @@ const make = Effect.gen(function* () {
           },
           deadlineMs,
           Boolean(existing && url),
-        );
+          // SCIENT-FORK
+        ).catch(keptByPerson);
       }
       case "recordingStop": {
         if (
@@ -4755,6 +4817,7 @@ const make = Effect.gen(function* () {
       const { dialogId, accept, promptText, authChallengeId } = response;
       // SCIENT-FORK:START — Scient Accounts: nothing from a tab where a code Scient typed may show.
       return offPrivateHistory(tab, request, async () => {
+        refuseAfterStop(request);
         assertCurrent();
         // A dialog the person left: the agent reads what it asks before answering it.
         const left = tab.dialog;
@@ -4807,7 +4870,10 @@ const make = Effect.gen(function* () {
           !signInRead &&
           (request.operation !== "evaluate" || request.scientAgentScript === true);
         // SCIENT-FORK:START
-        const input = keepInterruption(assertCurrent);
+        const input = keepInterruption(() => {
+          refuseAfterStop(request);
+          assertCurrent();
+        });
         tab.guardInput = input.check;
         tab.inputDeadline = Date.now() + (deadlineMs - performance.now());
         // SCIENT-FORK:END
@@ -4816,9 +4882,9 @@ const make = Effect.gen(function* () {
           // SCIENT-FORK:START — Scient Accounts: no agent operation where a code Scient typed may show.
           const execute = () =>
             offPrivateHistory(tab, request, () => {
-              assertCurrent();
+              input.check();
               return input.run(() =>
-                executeTabOperation(tab, request, deadlineMs, signal, assertCurrent),
+                executeTabOperation(tab, request, deadlineMs, signal, input.check),
               );
             });
           // A failed or withheld snapshot cannot hand the page back.
