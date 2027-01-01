@@ -278,3 +278,36 @@ it("keeps an opaque command when joining at a distant literal edge", () => {
   expect(doc.paper.history(false)).toBe(true);
   expect(doc.source()).toBe(before);
 });
+
+it("keeps ambiguous front matter locked and preserves declared author labels", () => {
+  function projected(cls: string, before: string, body = "") {
+    const source = [
+      "\\documentclass{" + cls + "}",
+      before,
+      "\\begin{document}",
+      body,
+      "\\maketitle",
+      "Text.",
+      "\\end{document}",
+    ].join("\n");
+    const session = createScientexSession(source);
+    const blocks = Array.from({ length: session.paper.length }, (_, i) => session.paper.block(i));
+    expect(session.source()).toBe(source);
+    return blocks.find((block) => block.title)?.title;
+  }
+  expect(projected("aa", "\\title{T}\\subtitle{Sub}\\author{A}\\institute{Lab}")).toBeUndefined();
+  expect(projected("article", "\\title{T $x$}\\newcommand{\\me}{\\author{A}}\\me")).toBeUndefined();
+  expect(projected("article", "\\title{T}\\author{Old}\\author{New}")).toBeUndefined();
+  expect(projected("article", "\\title{T}\\date{2020}\\date{2021}")).toBeUndefined();
+  expect(
+    projected("article", "\\title{T}", "\\ifx\\a\\b \\author{A} \\else \\author{B} \\fi"),
+  ).toBeUndefined();
+  expect(
+    projected("revtex4-2", "", "\\title{T}\\author{A}\\altaffiliation[Also at ]{Lab}"),
+  ).toEqual(["T", "A", "[Also at ]Lab"]);
+  expect(projected("elsarticle", "", "\\title{T}\\author[a]{Ada}\\affiliation[a]{Lab A}")).toEqual([
+    "T",
+    "Ada[a]",
+    "[a]Lab A",
+  ]);
+});

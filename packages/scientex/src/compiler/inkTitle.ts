@@ -1,3 +1,4 @@
+import { latexFrontMatterFields } from "../latexFrontMatterFields";
 import type { InkTitlePart } from "../display";
 import type { LatexFrontMatterEntry } from "./frontMatter";
 import {
@@ -126,6 +127,13 @@ function simpleTitle(preamble: string, blocks: readonly LatexVisualSourceBlock[]
   for (let j = 0; j < print; j++) {
     const block = blocks[j]!;
     const source = block.source.trim();
+    const name = String(block.node.attrs?.environment);
+    if (
+      (isLatexTitleBlockCommand(name) && !["title", "author", "date"].includes(name)) ||
+      name === "titleBlockEntry" ||
+      /\\if[A-Za-z@]*\b/u.test(source)
+    )
+      return;
     if (
       block.node.attrs?.kind !== "title" &&
       !(block.node.attrs?.kind === "documentCommand" && /^\\(?:title|author|date)\b/u.test(source))
@@ -189,6 +197,7 @@ function simpleTitle(preamble: string, blocks: readonly LatexVisualSourceBlock[]
   return {
     lines: lines.length ? lines : ["Untitled"],
     parts: undefined,
+    targets: undefined,
     noteCount: notes.length,
     artwork,
     declarations,
@@ -211,15 +220,64 @@ export function plainTitle(
   const anchor = anchors[0];
   if (!anchor || anchors.length !== 1) return;
   const attrs = anchor.node.attrs!;
-  if (
-    !Array.isArray(attrs.frontMatter) ||
-    /\\if[A-Za-z@]*\b/u.test(latexDisplayWithoutComments(preamble))
-  )
-    return;
+  if (!Array.isArray(attrs.frontMatter)) return;
   const entries = attrs.frontMatter as readonly LatexFrontMatterEntry[];
   const titles = entries.filter((e) => e.name === "title");
   if (titles.length !== 1 || !titles[0]!.pieces.some((p) => p.editable && p.text.trim())) return;
-  const parts = [titles[0]!, ...entries.filter((e) => e.name !== "title")]
+
+  // The class-specific metadata can omit declarations. Check the complete
+  // prefix and keep a locked block when a title could depend on expansion.
+  const end = blocks.findIndex((b) => b.source.trim() === "\\maketitle");
+  const prefix = [preamble];
+  const starts = new Map<number, number>();
+  let offset = preamble.length;
+  for (const [index, block] of blocks.entries()) {
+    if (index === end) break;
+    const text = block.source.trim();
+    if (end < 0 && text.startsWith("\\end{frontmatter}")) break;
+    if (text) {
+      starts.set(offset + 1, index);
+      prefix.push(text);
+      offset += text.length + 1;
+    }
+  }
+  const input = prefix.join("\n");
+  const { all, unread } = latexTitleDeclarationList(input);
+  if (unread.size || all.some((item) => "locked" in item)) return;
+  const fields = latexFrontMatterFields(preamble);
+  const repeats = (key: string) => entries.filter((e) => e.name === key).length > 1;
+  if (
+    repeats("date") ||
+    (repeats("author") &&
+      !fields.literalLabels &&
+      !/^(?:revtex4(?:-[12])?|elsarticle|cas-sc|cas-dc|acmart|amsart|amsbook|amsproc|aastex6|sn-jnl)$/u.test(
+        fields.documentClass,
+      ))
+  )
+    return;
+  const positions = new Map<number, number>();
+  let declaration = 0;
+  for (const cmd of latexSourceCommands(input)) {
+    if (cmd.name.startsWith("if")) return;
+    if (!isLatexTitleBlockCommand(cmd.name) && cmd.name !== "keywords" && cmd.name !== "ccsdesc")
+      continue;
+    if (cmd.depth && cmd.name === "thanks") continue;
+    const item = all[declaration];
+    if (cmd.depth || item?.name !== cmd.name || item.end < cmd.to) return;
+    const target = starts.get(cmd.from);
+    if (target !== undefined) positions.set(declaration, target);
+    declaration++;
+  }
+  if (
+    declaration !== all.length ||
+    all.some(
+      (item, index) =>
+        isLatexTitleBlockCommand(item.name) &&
+        !entries.some((entry) => entry.index === index && entry.name === item.name),
+    )
+  )
+    return;
+  const lines = [titles[0]!, ...entries.filter((e) => e.name !== "title")]
     .map((entry) => {
       const line = entry.pieces.map<InkTitlePart>(({ text, editable }) => {
         if (editable || !/[\\${}]/u.test(text)) return { kind: "text", text };
@@ -227,29 +285,27 @@ export function plainTitle(
         const expression = /^\$([0-9A-Za-z +*=^_{}.,()-]+)\$$/u.exec(text)?.[1];
         return expression ? { kind: "math", expression, text } : { kind: "literal", text };
       });
-      if (entry.mark) {
-        const mark: InkTitlePart = { text: "[" + entry.mark + "]", kind: "text" };
-        if (entry.markAfter) line.push(mark);
+      const option = entry.mark ?? all[entry.index]?.option;
+      if (option != null) {
+        const mark: InkTitlePart = { text: "[" + option + "]", kind: "literal" };
+        if (entry.markAfter || entry.name === "author") line.push(mark);
         else line.unshift(mark);
       }
-      return line;
+      return { line, target: positions.get(entry.index) };
     })
-    .filter((line) => line.some((piece) => piece.text.trim()));
+    .filter(({ line }) => line.some((piece) => piece.text.trim()));
   const declarations: string[] = [];
-  const end = blocks.findIndex((b) => b.source.trim() === "\\maketitle");
-  for (const block of blocks.slice(0, end < 0 ? blocks.indexOf(anchor) : end + 1)) {
-    if (block === anchor || block.node.attrs?.kind !== "documentCommand") continue;
-    const name = String(block.node.attrs.environment);
-    if (
-      name === "maketitle" ||
-      name === "titleBlockEntry" ||
-      (isLatexTitleBlockCommand(name) && entries.some((e) => e.name === name))
-    )
+  for (const { target } of lines) {
+    if (target === undefined) continue;
+    const block = blocks[target]!;
+    if (block !== anchor && block.node.attrs?.kind === "documentCommand")
       declarations.push(block.id);
   }
+  if (end >= 0 && blocks[end] !== anchor) declarations.push(blocks[end]!.id);
   return {
-    lines: parts.map((line) => line.map((piece) => piece.text).join("")),
-    parts,
+    lines: lines.map(({ line }) => line.map((piece) => piece.text).join("")),
+    parts: lines.map(({ line }) => line),
+    targets: lines.map(({ target }) => target),
     declarations,
     printId: anchor.id,
     artwork: [],

@@ -14,7 +14,7 @@ import { pointerHit, pointAtStop, pointBefore, verticalStop, wordBoundsAt } from
 import { createSearch } from "./ink/search";
 import { documentStats } from "./ink/documentStats";
 import { createLayout, drawParagraph, type Paragraph } from "./ink/layout";
-import { nativeLayout, semanticRow } from "./ink/semantic";
+import { nativeHit, nativeLayout, semanticRow } from "./ink/semantic";
 import type {
   InkAction,
   InkChoice,
@@ -1282,8 +1282,15 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
     const rect = row.getBoundingClientRect();
     const inset = Math.min(origin.height, rect.height) / 2;
     const y = up ? rect.bottom - inset : rect.top + inset;
-    const point = hitAt(origin.left, y, row)?.point;
-    if (point && !next.fields[point.field]?.math) return point;
+    // A mounted line can still be outside the viewport. The drag fallback
+    // there is the end of the run, which may be many lines away.
+    const hit = nativeHit(row, origin.left, y, true);
+    if (hit && next.fields[hit.field] && !next.fields[hit.field]!.math)
+      return {
+        block: index,
+        field: hit.field,
+        caret: Math.min(hit.caret, next.fields[hit.field]!.text.length),
+      };
   }
 
   let returnPosition: { top: number; revision: number } | undefined;
@@ -1469,6 +1476,15 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
       !(e.target instanceof HTMLButtonElement)
     ) {
       const direct = paper.block(directIndex);
+      const line =
+        e.target instanceof Element ? e.target.closest<HTMLElement>("[data-ink-title-line]") : null;
+      if (line && direct.titleParts) {
+        e.preventDefault();
+        controls.onInspectBlock(
+          direct.titleTargets?.[Number(line.dataset.inkTitleLine)] ?? directIndex,
+        );
+        return;
+      }
       if (direct?.generatedInvocation && !direct.fields.length && !direct.protectedBlock) {
         e.preventDefault();
         controls.onInspectBlock(directIndex);

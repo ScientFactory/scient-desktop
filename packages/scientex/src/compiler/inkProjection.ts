@@ -1169,7 +1169,12 @@ export function describe(
           ...(state.context.title?.printId === state.block.id
             ? {
                 title: state.context.title.lines,
-                ...(state.context.title.parts ? { titleParts: state.context.title.parts } : {}),
+                ...(state.context.title.parts
+                  ? {
+                      titleParts: state.context.title.parts,
+                      titleTargets: state.context.title.targets,
+                    }
+                  : {}),
                 ...(titleImages?.length
                   ? {
                       titleArtworks: titleImages.map(({ id, line, offset, gapInches }) => ({

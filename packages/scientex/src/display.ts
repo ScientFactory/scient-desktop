@@ -394,6 +394,8 @@ export interface InkBlock {
   readonly slideScale?: number;
   /** Unresolved title tokens stay visible alongside text and inline math. */
   readonly titleParts?: readonly (readonly InkTitlePart[])[];
+  /** Corresponding body declaration, when the line came from one. */
+  readonly titleTargets?: readonly (number | undefined)[];
   readonly titleNoteCount?: number;
   readonly titleArtworks?: readonly {
     readonly id: string;

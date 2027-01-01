@@ -12,11 +12,12 @@ function documentFor(body: string) {
       "\n\\end{document}",
   );
 }
-function mounted(body: string, doc = documentFor(body)) {
+function mounted(body: string, doc = documentFor(body), onInspectBlock?: (block: number) => void) {
   const host = document.createElement("div");
   host.style.cssText = "height:560px;width:720px";
   document.body.append(host);
   const view = mountInk(host, doc.paper, {
+    ...(onInspectBlock ? { onInspectBlock } : {}),
     browserProse: true,
     renderMath: createMathRenderer(),
     writing: "Text",
@@ -562,7 +563,7 @@ it("splits literal prose next to an opaque command and reopens at the same text"
   expect(f.doc.source()).toBe(before);
 });
 
-it("preserves journal affiliations, title math and unknown commands without guessing their meaning", () => {
+it("preserves journal affiliations, title math and unknown commands without guessing their meaning", async () => {
   const source = [
     "\\documentclass{revtex4-2}",
     "\\begin{document}",
@@ -574,11 +575,15 @@ it("preserves journal affiliations, title math and unknown commands without gues
     "Text.",
     "\\end{document}",
   ].join("\n");
-  using f = mounted("", createScientexSession(source));
+  const inspected: number[] = [];
+  using f = mounted("", createScientexSession(source), (block) => inspected.push(block));
   const lines = Array.from(f.host.querySelectorAll("[data-ink-title-line]"));
   expect(lines[0]?.querySelector("math")).toBeTruthy();
   expect(lines[0]?.textContent).toContain("\\unknown");
   expect(lines.slice(1).map((line) => line.textContent)).toEqual(["Ada", "Lab", "Bob"]);
+  await userEvent.click(lines[2]!);
+  expect(inspected).toHaveLength(1);
+  expect(f.doc.blockSource(inspected[0]!)?.source).toBe("\\affiliation{Lab}");
   expect(f.doc.source()).toBe(source);
 });
 

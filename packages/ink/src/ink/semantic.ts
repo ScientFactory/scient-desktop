@@ -61,7 +61,7 @@ function renderTitle(
   for (const [i, line] of title.entries()) {
     if (i >= title.length - noteCount) break;
     const part = document.createElement("div");
-    if (root) part.dataset.inkTitleLine = "";
+    if (root) part.dataset.inkTitleLine = String(i);
     part.textContent = line;
     const author = i === 1 && band?.authors;
     if (band && i > 0) {
@@ -657,7 +657,7 @@ function cellTarget(cell: Element, x: number): Element {
   return cell;
 }
 
-export function nativeHit(el: HTMLElement, x: number, y: number) {
+export function nativeHit(el: HTMLElement, x: number, y: number, requireCaret = false) {
   // Captured drags can leave the viewport. Resolve the innermost cell
   // in the same client coordinates even when hit testing returns null.
   const hit = document.elementFromPoint(x, y);
@@ -720,6 +720,7 @@ export function nativeHit(el: HTMLElement, x: number, y: number) {
   if (!best) return null;
   const range = document.caretRangeFromPoint(x, y);
   const exact = range && best.contains(range.startContainer);
+  if (requireCaret && !exact) return null;
   let caret = x > best.getBoundingClientRect().left ? best.textContent!.length : 0;
   if (exact) {
     const prefix = document.createRange();
