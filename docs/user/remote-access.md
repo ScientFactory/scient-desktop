@@ -159,6 +159,13 @@ On Windows and Linux, use the tray icon to reopen or quit. If your Linux desktop
 no tray, closing the last window quits Scient. Choose **Turn on notifications** beside
 the setting if you want alerts while the window is hidden.
 
+While you use Scient on a computer, your phone waits up to two minutes before alerting you
+that a turn finished. Reading the thread on any device cancels the alert. Approvals, questions
+and failures still alert you immediately. To get all alerts right away, turn off **Hold phone
+alerts while you're at your computer** in **Settings → General** on a computer or
+**Settings → Notifications** on your phone. This applies to every connected environment that
+publishes activity. Reconnect if an environment just started publishing activity.
+
 - **Other devices**: Sign in to the same Scient Connect account. Every environment on the account is added and connects by itself. To leave one out on a device, switch it off or remove it in **Settings → Environments**. A removed environment stays removed on that device until you add it again or sign out.
 
 ### Add a machine without signing in on it

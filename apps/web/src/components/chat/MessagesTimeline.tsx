@@ -143,6 +143,7 @@ import { useAssistantCitationTarget } from "./useAssistantCitationTarget";
 import { worktreeSetupAgentStarted } from "@t3tools/client-runtime/worktree-setup";
 import { resolveCitationPhase, type CitedHistory } from "./citationProcedure";
 import {
+  timelineEndBandCoversScrollRange,
   resolveTimelineMinimapHasPersistentGutter,
   resolveTimelineMinimapCurrentIndex,
   isTimelineMinimapTurnVisible,
@@ -455,7 +456,13 @@ export interface TimelineTurnNavigation {
   step(direction: "previous" | "next"): boolean;
 }
 
-export function MessagesTimeline(props: MessagesTimelineProps) {
+export function MessagesTimeline({
+  awaitingSync = false,
+  ...props
+}: MessagesTimelineProps & {
+  /** The entries are a kept copy shown as live, which its sync has not confirmed yet. */
+  readonly awaitingSync?: boolean;
+}) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Speech follows the displayed thread rather than the lifetime of virtualized message rows.
   useEffect(
     () => () => {
@@ -470,7 +477,11 @@ export function MessagesTimeline(props: MessagesTimelineProps) {
     <McpServerIconsProvider environmentId={props.activeThreadEnvironmentId}>
       {/* SCIENT-FORK:START — Scient's reading sizes, for the rows and the empty view. */}
       <div className="scient-reading-ui h-full min-h-0">
-        <ConversationTimeline {...props} {...find} />
+        <ConversationTimeline
+          {...props}
+          {...find}
+          syncing={props.syncing === true || awaitingSync}
+        />
       </div>
       {/* SCIENT-FORK:END */}
     </McpServerIconsProvider>
@@ -1257,6 +1268,21 @@ const ConversationTimeline = memo(function ConversationTimeline({
   // A running restore, cleared the moment it reports the thread positioned: the reader's scroll
   // that ends it is the reading position to keep, before the positioned state commits.
   const restoreRunningRef = useRef(false);
+  // A short cached timeline can be read immediately, even offline. If its sync
+  // expands it, apply the original opening target once more unless the reader
+  // already navigated. Never keep the opening cover or disable Find while waiting.
+  const [shortOpening, setShortOpening] = useState<string | null>(null);
+  if (shortOpening !== null && (shortOpening !== listIdentityKey || !syncing)) {
+    setShortOpening(null);
+    if (shortOpening === listIdentityKey && !findActive && !citationRequest && !anchorMessageId) {
+      setPositionedThreadKey(null);
+    }
+  }
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancel a pending sync restore on reader navigation
+  useLayoutEffect(() => {
+    if (shortOpening !== listIdentityKey || !attachedViewport) return;
+    return attachedViewport.subscribe(() => setShortOpening(null));
+  }, [shortOpening, listIdentityKey, attachedViewport]);
   // SCIENT-FORK:END
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- restores LegendList's scroll position for the shown thread before paint, after the list's own layout
   useLayoutEffect(() => {
@@ -1283,6 +1309,17 @@ const ConversationTimeline = memo(function ConversationTimeline({
     restoreRunningRef.current = true;
     const onPositioned = (threadKey: string) => {
       restoreRunningRef.current = false;
+      if (
+        syncing &&
+        !findOpenAtOpening &&
+        !citationRequest &&
+        !anchorMessageId &&
+        timelineEndBandCoversScrollRange(list.getState())
+      ) {
+        // Reposition after sync without covering a thread the reader has already seen.
+        setOpeningShownKey(threadKey);
+        setShortOpening(threadKey);
+      }
       setPositionedThreadKey(threadKey);
     };
     const followingPromptId = rememberedPosition?.followingPromptId;
@@ -1355,6 +1392,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     rememberedPosition,
     reportLeftEnd,
     restoreReady,
+    syncing,
   ]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the opening user message in place as LegendList's rows resize after the restore
   useLayoutEffect(() => {
@@ -1504,7 +1542,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     listRef,
     restoringThreadPosition,
     readingListLoaded,
-    positionHistoryLoading,
+    positionHistoryLoading: positionHistoryLoading || shortOpening === listIdentityKey,
     citationPositioning,
     timelinePositioningPending,
     runningRunId,
@@ -1694,6 +1732,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
     // An upstream raw save would overwrite it. Share reader input, end reports, unread counts and room release
     // through readerScrolling and readerScrollPolicy.
     if (restoringThreadPosition || positionHistoryLoading || state?.data !== rows) return;
+    if (syncing && followingPromptId() === null && state && timelineEndBandCoversScrollRange(state))
+      return;
     saveReadingPosition();
     const viewport = listRef.current?.getScrollableNode();
     if (state && viewport && onUnreadBelowChange) {

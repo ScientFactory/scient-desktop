@@ -106,6 +106,7 @@ import {
 import {
   makeClaudeCapabilitiesCacheKey,
   makeClaudeContinuationGroupKey,
+  makeClaudeCredentialKey,
   makeClaudeEnvironment,
   mergeClaudeProcessEnvironment,
   readClaudeProjectOAuthToken,
@@ -228,9 +229,10 @@ export const ClaudeDriver: ScientProviderDriver<ClaudeSettings, ClaudeDriverEnv,
         );
     // SCIENT-FORK:END
     const continuationGroupKey = yield* makeClaudeContinuationGroupKey(effectiveConfig, processEnv);
+    const credentialKey = yield* makeClaudeCredentialKey(effectiveConfig, processEnv);
     const configDir = yield* resolveClaudeHomePath(effectiveConfig, processEnv);
     const platform = yield* HostProcess.Platform;
-    const savedLoginKey = platform === "darwin" ? configDir : continuationGroupKey;
+    const savedLoginKey = platform === "darwin" ? configDir : credentialKey;
     const accountConfigPath = yield* ClaudeResetCredits.claudeAccountConfigPath(
       effectiveConfig.homePath.trim() || processEnv.CLAUDE_CONFIG_DIR?.trim()
         ? configDir
@@ -820,7 +822,7 @@ export const ClaudeDriver: ScientProviderDriver<ClaudeSettings, ClaudeDriverEnv,
 
     const auth = yield* makeClaudeAuth({
       instanceId,
-      credentialKey: continuationGroupKey,
+      credentialKey,
       binaryPath: effectiveConfig.binaryPath,
       environment: yield* makeClaudeEnvironment(effectiveConfig, processEnv),
       onChanged: Cache.invalidateAll(capabilitiesProbeCache).pipe(

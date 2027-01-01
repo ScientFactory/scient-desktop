@@ -2916,6 +2916,270 @@ describe("MessagesTimeline thread find", () => {
   });
 });
 
+describe("MessagesTimeline reopened thread", () => {
+  function ReopenTimeline({
+    entries,
+    routeThreadKey,
+    isWorking,
+    syncing,
+    awaitingSync = false,
+    following = false,
+    onPositioned,
+  }: {
+    entries: Entry[];
+    routeThreadKey: string;
+    isWorking: boolean;
+    syncing: boolean;
+    awaitingSync?: boolean;
+    following?: boolean;
+    onPositioned?: TimelineProps["onPositionedThreadKeyChange"];
+  }) {
+    const prompt = entries.findLast(
+      (entry) => entry.kind === "message" && entry.message.role === "user",
+    );
+    const [staticProps] = useState(baseProps);
+    const listRef = useRef<LegendListRef | null>(null);
+    const follow = useTimelineFollow({
+      legendListRef: listRef,
+      composerTimelineInset: 0,
+      routeThreadKey,
+      activeThreadKey: routeThreadKey,
+      isServerThread: false,
+      detailLoaded: false,
+      conversationRows: [],
+      workRows: [],
+      threadStatus: "live",
+      activeActivityRun: null,
+      activeRunningTurnId: null,
+      timelineEntries: entries,
+      timelineAnchorMessageId: null,
+      setTimelineAnchor: () => {},
+    });
+    return (
+      <div className="relative flex flex-col" style={{ height: 900, width: 900 }}>
+        <MessagesTimeline
+          {...staticProps}
+          listRef={listRef}
+          routeThreadKey={routeThreadKey}
+          displayThreadKey={routeThreadKey}
+          timelineEntries={entries}
+          isWorking={isWorking}
+          syncing={syncing}
+          awaitingSync={awaitingSync}
+          onPositionedThreadKeyChange={onPositioned}
+          readingFollowPromptId={
+            following && isWorking && prompt?.kind === "message" ? prompt.message.id : null
+          }
+          responseFollow={{
+            settled: !isWorking,
+            joined: 0,
+            onFinished: () => {},
+            onResume: () => {},
+            onReachedEnd: () => {},
+          }}
+          onIsAtEndChange={follow.onIsAtEndChangeStable}
+          onViewportAttach={follow.attachTimelineViewport}
+        />
+        {follow.showScrollToBottom ? (
+          <ScrollToEndButton
+            summary={null}
+            bottom={4}
+            onScrollToEnd={() => follow.scrollToEnd(true)}
+          />
+        ) : null}
+      </div>
+    );
+  }
+
+  it.each([
+    { left: "at its end", atEnd: true, isWorking: true, copy: "syncing" },
+    // Reopened from memory: the copy reads as live until its sync answers.
+    { left: "at its end", atEnd: true, isWorking: true, copy: "unconfirmed" },
+    { left: "scrolled up", atEnd: false, isWorking: true, copy: "syncing" },
+    { left: "scrolled up", atEnd: false, isWorking: false, copy: "syncing" },
+  ])(
+    "opens a thread left $left where it stays when a short $copy copy catches up (working: $isWorking)",
+    async ({ atEnd, isWorking, copy }) => {
+      setup();
+      using _settings = openThreadsAtLastUserMessage();
+      using _timers = fakeTimers();
+      const routeThreadKey = `environment-local:thread-reopen-${Math.random().toString(36).slice(2)}`;
+      const prompt = message("Do the task", {}, "reopen-prompt");
+      rememberTimelinePosition(routeThreadKey, {
+        rowId: prompt.id,
+        offsetWithinRow: 0,
+        scrollOffset: 0,
+        atEnd,
+      });
+      const timeline = (entries: Entry[], working: boolean, stale: boolean) => (
+        <ReopenTimeline
+          entries={entries}
+          routeThreadKey={routeThreadKey}
+          isWorking={working}
+          syncing={stale && copy === "syncing"}
+          awaitingSync={stale && copy === "unconfirmed"}
+        />
+      );
+      await using screen = await renderElement(
+        <ReopenTimeline
+          entries={[message("Other", {}, "reopen-other")]}
+          routeThreadKey={`${routeThreadKey}-other`}
+          isWorking={false}
+          syncing={false}
+        />,
+      );
+      const viewport = screen.container.querySelector<HTMLElement>(".messages-timeline-scroll")!;
+      const layOut = () => act(() => vi.advanceTimersByTimeAsync(200));
+      await layOut();
+      await screen.rerender(timeline([prompt], false, true));
+      await layOut();
+      const note = message("Looking", { role: "assistant" }, "reopen-note");
+      await screen.rerender(timeline([prompt, note], isWorking, true));
+      await layOut();
+
+      const reply = message(
+        "A long paragraph of the answer.\n\n".repeat(140),
+        { role: "assistant" },
+        "reopen-reply",
+      );
+      const followUp = message("Look again", {}, "reopen-follow-up");
+      const positions = new Set<number>();
+      viewport.addEventListener("scroll", () => positions.add(Math.round(viewport.scrollTop)));
+      await screen.rerender(timeline([prompt, reply, followUp], isWorking, false));
+
+      await vi.waitFor(
+        () => {
+          const end = viewport.scrollHeight - viewport.clientHeight;
+          expect(end).toBeGreaterThan(1000);
+          // The row's own top padding may be scrolled away.
+          expect(Math.abs(viewport.scrollTop - (atEnd ? end : 0))).toBeLessThanOrEqual(16);
+          expect(screen.buttons("Scroll to end")).toHaveLength(atEnd ? 0 : 1);
+        },
+        { timeout: 3_000 },
+      );
+      // Measuring new rows may correct the offset once or twice; a glide passes through dozens.
+      expect(positions.size).toBeLessThanOrEqual(3);
+    },
+  );
+
+  // SCIENT-FORK:START — offline copies may never receive a sync response.
+  it("reveals and finishes positioning a short cached thread even without a sync response", async () => {
+    setup();
+    using _timers = fakeTimers();
+    const positioned = vi.fn();
+    const key = "environment-local:thread-offline-copy";
+    await using screen = await renderElement(
+      <ReopenTimeline
+        entries={[message("Offline prompt")]}
+        routeThreadKey={key}
+        isWorking={false}
+        syncing
+        onPositioned={positioned}
+      />,
+    );
+    await act(() => vi.advanceTimersByTimeAsync(300));
+    expect(screen.container.querySelector("[data-timeline-opening-cover]")).toBeNull();
+    expect(positioned).toHaveBeenLastCalledWith(key);
+    expect(screen.container.textContent).toContain("Offline prompt");
+  });
+
+  it.each([
+    { grows: false, navigates: false },
+    { grows: true, navigates: false },
+    { grows: true, navigates: true },
+  ])(
+    "keeps a short thread visible through sync (growth: $grows, reader input: $navigates)",
+    async ({ grows, navigates }) => {
+      setup();
+      using _timers = fakeTimers();
+      const key = `environment-local:short-copy-${grows}-${navigates}`;
+      const prompt = message("Cached prompt", {}, "cached-prompt");
+      const cached = [prompt];
+      const timeline = (entries: Entry[], syncing: boolean) => (
+        <ReopenTimeline
+          entries={entries}
+          routeThreadKey={key}
+          isWorking={false}
+          syncing={syncing}
+        />
+      );
+      await using screen = await renderElement(timeline(cached, true));
+      const viewport = screen.container.querySelector<HTMLElement>(".messages-timeline-scroll")!;
+      const cover = () => screen.container.querySelector("[data-timeline-opening-cover]");
+      await act(() => vi.advanceTimersByTimeAsync(300));
+      expect(cover()).toBeNull();
+      if (navigates) {
+        await act(() => viewport.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })));
+      }
+      const reply = message(
+        "A long paragraph of the answer.\n\n".repeat(140),
+        { role: "assistant" },
+        "cached-reply",
+      );
+      await screen.rerender(timeline(grows ? [prompt, reply] : cached, false));
+      for (let frame = 0; frame < 12; frame++) {
+        expect(cover()).toBeNull();
+        await act(() => vi.advanceTimersByTimeAsync(16));
+      }
+      if (grows) {
+        const end = viewport.scrollHeight - viewport.clientHeight;
+        expect(end).toBeGreaterThan(1000);
+        expect(Math.abs(viewport.scrollTop - (navigates ? 0 : end))).toBeLessThanOrEqual(16);
+      }
+    },
+  );
+  // SCIENT-FORK:END
+
+  it("follows live growth smoothly after a sync that brought nothing new", async () => {
+    setup();
+    const routeThreadKey = `environment-local:thread-resync-${Math.random().toString(36).slice(2)}`;
+    const entries = [
+      message("Earlier task", {}, "earlier-prompt"),
+      message(
+        "A long paragraph of the answer.\n\n".repeat(60),
+        { role: "assistant" },
+        "earlier-reply",
+      ),
+      message("Do the task", {}, "resync-prompt"),
+      message("Working", { role: "assistant" }, "resync-reply"),
+    ];
+    const positioned = vi.fn();
+    const timeline = (syncing: boolean) => (
+      <ReopenTimeline
+        entries={entries}
+        routeThreadKey={routeThreadKey}
+        isWorking
+        following
+        onPositioned={positioned}
+        syncing={syncing}
+      />
+    );
+    await using screen = await renderElement(timeline(true));
+    const viewport = screen.container.querySelector<HTMLElement>(".messages-timeline-scroll")!;
+    const distanceFromEnd = () =>
+      viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
+    await vi.waitFor(() => {
+      expect(viewport.scrollHeight - viewport.clientHeight).toBeGreaterThan(1000);
+      expect(distanceFromEnd()).toBeLessThan(2);
+    });
+    await screen.rerender(timeline(false));
+    await vi.waitFor(() => expect(positioned).toHaveBeenLastCalledWith(routeThreadKey));
+    const start = viewport.scrollTop;
+    const positions = new Set<number>();
+    viewport.addEventListener("scroll", () => positions.add(Math.round(viewport.scrollTop)));
+
+    // Streamed text grows its row in place; the timeline keeps the same rows.
+    const rows = viewport.querySelectorAll<HTMLElement>("[data-timeline-row-id]");
+    rows[rows.length - 1]!.style.paddingBottom = "180px";
+
+    await vi.waitFor(() => {
+      expect(viewport.scrollTop - start).toBeGreaterThan(170);
+      expect(positions.size).toBeGreaterThan(3);
+      expect(distanceFromEnd()).toBeLessThan(2);
+    });
+  });
+});
+
 describe("compact reasoning math", () => {
   it.each([
     [

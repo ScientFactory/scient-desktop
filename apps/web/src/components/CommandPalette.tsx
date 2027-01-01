@@ -3084,7 +3084,6 @@ function OpenCommandPaletteDialog(props: {
           const destinationPath = getDefaultCloneDestination(
             addProjectCloneFlow.environmentId,
             remoteUrl,
-            rawRepository,
           );
           setAddProjectCloneFlow({
             step: "confirm",
@@ -3128,6 +3127,7 @@ function OpenCommandPaletteDialog(props: {
         const destinationPath = getDefaultCloneDestination(
           addProjectCloneFlow.environmentId,
           remoteUrl,
+          repository.nameWithOwner,
         );
         setAddProjectCloneFlow({
           step: "confirm",
@@ -3728,7 +3728,7 @@ function OpenCommandPaletteDialog(props: {
       if (highlightedItem?.kind === "action" && highlightedItem.pin) {
         event.preventDefault();
         event.stopPropagation();
-        highlightedItem.pin.toggle();
+        if (!event.repeat) highlightedItem.pin.toggle();
         return;
       }
     }

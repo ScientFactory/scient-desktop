@@ -191,7 +191,10 @@ it.layer(testLayer)("Configured native continuation identity", (it) => {
         const explicitSame = yield* create(2, inherited);
         const independent = yield* create(3, `${root}/independent`);
         assert.deepEqual(explicitSame.continuationIdentity, ambient.continuationIdentity);
-        assert.equal(ambient.continuationIdentity.continuationKey, `claude:home:${inherited}`);
+        assert.equal(
+          ambient.continuationIdentity.continuationKey,
+          `claude:sessions:${inherited}/projects`,
+        );
         assert.notEqual(
           independent.continuationIdentity.continuationKey,
           ambient.continuationIdentity.continuationKey,

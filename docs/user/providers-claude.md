@@ -315,14 +315,9 @@ visible initially so accounts can be distinguished; select it to hide or show it
 
 ## Can I Switch Claude Accounts In An Existing Thread?
 
-Usually, no.
-
-Scient only offers Claude providers that use the same config directory for an existing thread. A
-different config directory is treated as a different Claude environment.
-
-This is different from the recommended Codex setup. Claude Code keeps account and local state across
-multiple files under its config directory, so Scient keeps separate config directories isolated
-instead of trying to share part of the state.
+Yes. If both Claude instances use the same config directory or link to the same `projects`
+folder, Claude resumes the session. Otherwise, Scient passes the thread's history to a new
+session with the account you choose.
 
 ## I Want To Use OpenRouter
 

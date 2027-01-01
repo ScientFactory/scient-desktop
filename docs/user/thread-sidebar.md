@@ -72,7 +72,8 @@ choose a project every time.
 ## Move a thread on the same machine
 
 Choose **Move to project…** from an idle thread's menu or the command palette. Choose the destination in the project picker. On web and desktop, dropping a thread on another
-project folder puts that project first in the picker. The thread keeps its conversation and link. The next message runs in the destination project folder. Files stay in
+project folder puts that project first in the picker. The conversation keeps its link. Its side chats, subagents and their scheduled tasks move with it.
+Wait for any active side chats or subagents to finish. A subagent with its own worktree blocks the move. The next message runs in the destination project folder. Files stay in
 the folder where you left them.
 
 If a turn fails because its workspace folder is missing, Scient pauses sending and shows recovery
@@ -817,8 +818,7 @@ model, and reasoning level shown in the thread's composer, including for its fir
 reply. Change them for an individual side chat in its composer. Later changes to the
 parent do not change existing side chats.
 
-A side chat stays in its thread's project: it can't move to another project or continue
-without one. To take its conversation elsewhere, fork it from a response, then move the new
+A side chat moves with its parent. You can't move it on its own or detach it from the project. To take its conversation elsewhere, fork it from a response, then move the new
 thread. The fork's **Context from** link points to the thread that gave the side chat its context.
 
 To use what you learned, choose **Add to chat** at the top of the side chat, or type
