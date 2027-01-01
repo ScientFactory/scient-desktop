@@ -1371,6 +1371,9 @@ const capture = async (
     : track("screenshot", () =>
         takePicture(input.cdp, scale, deadline, input.fullScreenshot === true),
       );
+  // Like pageState, the picture can settle after another stage has ended this pass.
+  // The normal await below still propagates its failure to a caller that is waiting.
+  void picture?.catch(Function.constVoid);
   // SCIENT-FORK:END
   // SCIENT-FORK: Visible controls, focused records and query matches can be beyond any prefix.
   const tree = await track("accessibility tree", () =>
@@ -2976,10 +2979,12 @@ export const goTo = async (page: Page, url: string, timeout: number) => {
   const wanted = withoutHash(URL.parse(url)?.href ?? url);
   const stop = new AbortController();
   let requested: Request | undefined;
-  const committed = Promise.withResolvers<boolean>();
+  const outcome = Promise.withResolvers<"committed" | "failed" | "expired">();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const onFailed = (request: Request) => {
-    if (request === requested) committed.resolve(false);
+    if (request !== requested) return;
+    outcome.resolve("failed");
+    stop.abort();
   };
   const onRequest = (request: Request) => {
     if (!isMainNavigation(page, request)) return;
@@ -2992,19 +2997,23 @@ export const goTo = async (page: Page, url: string, timeout: number) => {
     requested = request;
     // Only the response attached to this commit identifies the document. A matching
     // address alone can be a fragment change, a reload or a different navigation.
-    void page
-      .waitForNavigation({
-        waitUntil: "commit",
-        signal: stop.signal,
-        timeout: 0,
-        url: (at) =>
-          requested !== undefined && withoutHash(at.href) === withoutHash(requested.url()),
-      })
-      .then(
-        (response) => committed.resolve(response !== null && response.request() === requested),
-        // Playwright may reject before the matching requestfailed event carries the cause.
-        Function.constVoid,
-      );
+    const watch = async () => {
+      while (!stop.signal.aborted && performance.now() < deadline) {
+        const response = await page.waitForNavigation({
+          waitUntil: "commit",
+          signal: stop.signal,
+          timeout: 0,
+          url: (at) =>
+            requested !== undefined && withoutHash(at.href) === withoutHash(requested.url()),
+        });
+        if (response?.request() === requested) {
+          outcome.resolve("committed");
+          return;
+        }
+      }
+    };
+    // Playwright may reject before the matching requestfailed event carries the cause.
+    void watch().catch(Function.constVoid);
   };
   page.on("request", onRequest);
   page.on("requestfailed", onFailed);
@@ -3014,8 +3023,11 @@ export const goTo = async (page: Page, url: string, timeout: number) => {
     const interrupted =
       cause instanceof Error && cause.message.includes("is interrupted by another navigation");
     if (!interrupted || !requested) throw cause;
-    timer = setTimeout(() => committed.resolve(false), Math.max(0, deadline - performance.now()));
-    if (await committed.promise) return;
+    timer = setTimeout(() => outcome.resolve("expired"), Math.max(0, deadline - performance.now()));
+    const result = await outcome.promise;
+    if (result === "committed") return;
+    if (result === "expired")
+      throw new DOMException(`page.goto: Timeout ${timeout}ms exceeded.`, "TimeoutError");
     const failure = requested.failure();
     if (failure && !failure.errorText.includes("ERR_ABORTED"))
       throw new Error(`page.goto: ${failure.errorText}`, { cause });

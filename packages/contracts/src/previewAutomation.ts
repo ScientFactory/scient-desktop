@@ -180,6 +180,8 @@ export const PreviewAutomationStatus = Schema.Struct({
   ),
   // SCIENT-FORK:START — Scient Browser: an action that starts a download returns the file.
   download: Schema.optional(PreviewAutomationDownload),
+  /** The host still has a transfer or file copy in progress on this tab. */
+  downloadsPending: Schema.optional(Schema.Boolean),
   // SCIENT-FORK:END
   // SCIENT-FORK: Scient agents act in any of the thread's tabs.
   /** Server hosts: an agent reads and acts in any of the thread's tabs no human controls. */

@@ -337,6 +337,50 @@ it("a fragment commit cannot answer an interrupted document navigation", async (
   expect(listeners.size).toBe(0);
 });
 
+it.each(["commit", "timeout"] as const)(
+  "waits for its own response after another matching commit (%s)",
+  async (outcome) => {
+    vi.useFakeTimers();
+    try {
+      const url = ORIGIN + "/report";
+      const frame = { url: () => url };
+      const request = {
+        isNavigationRequest: () => true,
+        frame: () => frame,
+        url: () => url,
+        failure: () => null,
+      };
+      const listeners = new Map<string, (arg: unknown) => void>();
+      const own = Promise.withResolvers<unknown>();
+      const wait = vi
+        .fn()
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce({ request: () => ({}) })
+        .mockReturnValue(own.promise);
+      const page = {
+        on: (event: string, fn: (arg: unknown) => void) => listeners.set(event, fn),
+        off: (event: string) => listeners.delete(event),
+        mainFrame: () => frame,
+        waitForNavigation: wait,
+        goto: async () => {
+          listeners.get("request")?.(request);
+          throw new Error("is interrupted by another navigation");
+        },
+      } as unknown as Page;
+      const result = ServerBrowserPage.goTo(page, url, 500).catch((error: unknown) => error);
+      await vi.advanceTimersByTimeAsync(100);
+      if (outcome === "commit") own.resolve({ request: () => request });
+      await vi.advanceTimersByTimeAsync(400);
+      if (outcome === "commit") expect(await result).toBeUndefined();
+      else expect(await result).toMatchObject({ name: "TimeoutError" });
+      expect(wait).toHaveBeenCalledTimes(3);
+      expect(listeners.size).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
+
 it("calls a page that never stops navigating changed, in time for its caller", async () => {
   vi.useFakeTimers();
   try {

@@ -3614,6 +3614,32 @@ it.live("a script started after the person's pause answers with its job inside t
   ).pipe(Effect.provide(layer)),
 );
 
+it.effect("an account load after queueing only spends the time remaining", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker, tabId } = yield* ready;
+      using clock = vi.spyOn(performance, "now").mockReturnValue(0);
+      const agent = SessionControl.prototype.agent;
+      using _admission = vi
+        .spyOn(SessionControl.prototype, "agent")
+        .mockImplementationOnce(function (this: SessionControl, ...args) {
+          clock.mockReturnValue(3_000);
+          return agent.apply(this, args);
+        });
+      yield* broker.invoke<void>({
+        scope,
+        tabId,
+        operation: "accountWaitForLoad",
+        input: {},
+        timeoutMs: 4_500,
+      });
+      expect(contexts[0]!.page.waitForLoadState).toHaveBeenLastCalledWith("load", {
+        timeout: 1500,
+      });
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
 it.live("calls on a tab answer inside their own time, whatever ran before them", () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -3955,10 +3981,11 @@ it.effect("a desktop download already copying can finish across a reconnect", ()
       yield* Effect.promise(() => copying.promise);
       yield* windowCloses(tabId);
       desktopTabs.add(tabId);
-      yield* askBrowser("status", tabId);
+      expect((yield* askBrowser("status", tabId)).downloadsPending).toBe(true);
       resume.resolve();
       yield* Effect.promise(() => finished.promise);
       const status = yield* askBrowser("status", tabId);
+      expect(status.downloadsPending).toBe(false);
       expect(status.downloads).toMatchObject([{ fileName: "data.csv", sizeBytes: 3 }]);
     }),
   ).pipe(Effect.provide(layer)),

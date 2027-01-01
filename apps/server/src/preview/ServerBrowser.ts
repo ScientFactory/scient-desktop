@@ -3548,6 +3548,7 @@ const make = Effect.gen(function* () {
         })),
       ...profileStatus(),
       // SCIENT-FORK:START — Scient Browser: an action that starts a download returns the file.
+      downloadsPending: tab.downloads.copying > 0,
       downloads: tab.downloads.files.map(
         ({ fileName, path, sizeBytes, mimeType, url, completedAt }) => ({
           fileName,
@@ -4923,7 +4924,7 @@ const make = Effect.gen(function* () {
           assertCurrent,
         );
       case "accountWaitForLoad":
-        return waitForAccountPage(tab.page, input, request.timeoutMs);
+        return waitForAccountPage(tab.page, input, timeoutMs);
       case "accountHistory":
         return accountHistory(tab.page, tab.cdp, input);
       // SCIENT-FORK:END

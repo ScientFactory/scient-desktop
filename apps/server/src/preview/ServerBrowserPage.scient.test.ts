@@ -152,6 +152,20 @@ describe("a snapshot keeps the page's text whatever happens to its picture", () 
     });
   });
 
+  it("observes the late picture after a tree failure ends the snapshot", async () => {
+    const page = fakePage();
+    const late = Promise.withResolvers<{ data: string }>();
+    const sent: string[] = [];
+    const cdp = fakeCdp(() => late.promise, sent);
+    vi.spyOn(page, "ariaSnapshot").mockRejectedValue(new Error("tree unavailable"));
+    await expect(
+      ServerBrowserPage.snapshot({ page, cdp, renderScale: 1, ...timeline }),
+    ).rejects.toThrow("tree unavailable");
+    expect(sent).toContain("Page.captureScreenshot");
+    // The suite's unhandled-rejection check waits one turn for the picture to settle.
+    late.resolve({ data: "" });
+  });
+
   it("takes no picture for a text snapshot and sizes it from the page", async () => {
     const sent: Array<string> = [];
     const snapshot = await ServerBrowserPage.snapshotMetadata({

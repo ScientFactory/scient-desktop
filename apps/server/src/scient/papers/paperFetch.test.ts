@@ -341,12 +341,15 @@ interface Landed {
  */
 const fetchFiles = Effect.fn(function* (
   files: ReadonlyArray<Landed>,
-  shows: "nothing" | "article" = "nothing",
+  shows: "nothing" | "article" | "copy" | "failed-download" = "nothing",
 ) {
   const url = "https://journal.example.org/files/1";
   const asked: Array<readonly [string, boolean]> = [];
   let copied: string | undefined;
-  const urlOf = (path: string) => `https://files.example.org${path}`;
+  const urlOf = (path: string) =>
+    shows === "copy" && path.endsWith("/main.pdf")
+      ? "blob:https://journal.example.org/requested"
+      : `https://files.example.org${path}`;
   // The browser says so when a file takes longer than an open waits.
   const slow = files.find(({ at }) => at > 10_000);
   const holds = (path: string) => files.find((file) => file.path === path)!.holds;
@@ -362,6 +365,7 @@ const fetchFiles = Effect.fn(function* (
     invoke: <A>(request: { readonly operation: string; readonly input: unknown }) =>
       Effect.gen(function* () {
         const downloads = yield* landed;
+        const elapsed = (yield* Clock.currentTimeMillis) - openedAt;
         const { expression } = request.input as { expression?: string };
         const answer = (): unknown => {
           if (request.operation === "open")
@@ -369,8 +373,16 @@ const fetchFiles = Effect.fn(function* (
               tabId: "tab-1",
               downloads,
               ...(slow && { download: { state: "downloading", url: urlOf(slow.path) } }),
+              ...(shows === "failed-download" && {
+                download: { state: "downloading", url: urlOf("/failed") },
+              }),
             };
-          if (request.operation === "status") return { defaultProfileId: "main", downloads };
+          if (request.operation === "status")
+            return {
+              defaultProfileId: "main",
+              downloads,
+              ...(shows === "failed-download" && { downloadsPending: elapsed < 2_000 }),
+            };
           if (request.operation !== "evaluate") return undefined;
           if (expression === paperPageScript)
             return {
@@ -385,8 +397,11 @@ const fetchFiles = Effect.fn(function* (
               institutionUrl: null,
               buy: false,
             } satisfies PaperPage;
-          if (expression === "window.__scientPaper") return copied;
-          copied = "failed";
+          if (expression === "window.__scientPaper") {
+            if (shows === "copy" && elapsed < 3000) return "working";
+            return copied;
+          }
+          copied = shows === "copy" ? urlOf("/downloads/main.pdf") : "failed";
           return true;
         };
         return answer() as A;
@@ -477,6 +492,24 @@ it.effect("never guesses which of several files is the paper", () =>
     expect((yield* fetchFiles([article, { ...article, path: "/downloads/2.pdf" }])).saved).toBe(
       article.holds,
     );
+  }),
+);
+
+it.effect("keeps a verified article when the other download ends without a file", () =>
+  Effect.gen(function* () {
+    const article = { path: "/downloads/main.pdf", at: 0, holds: pdf("article") };
+    expect((yield* fetchFiles([article], "failed-download")).saved).toBe(article.holds);
+    expect(
+      (yield* fetchFiles([{ ...article, holds: pdf("scan") }], "failed-download")).saved,
+    ).toBeUndefined();
+  }),
+);
+
+it.effect("a page clicking its download link does not mean the server has the file", () =>
+  Effect.gen(function* () {
+    const correction = { path: "/downloads/fix.pdf", at: 1000, holds: pdf("correction") };
+    const article = { path: "/downloads/main.pdf", at: 3500, holds: pdf("article") };
+    expect((yield* fetchFiles([correction, article], "copy")).saved).toBeUndefined();
   }),
 );
 

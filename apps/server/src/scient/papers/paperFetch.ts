@@ -165,7 +165,7 @@ const downloadScript = (url: string) => `(() => {
     document.documentElement.append(link);
     link.click();
     link.remove();
-    window.__scientPaper = "saved";
+    window.__scientPaper = link.href;
   })().catch(() => { window.__scientPaper = "failed"; });
   return true;
 })()`;
@@ -343,7 +343,11 @@ export const fetchFromPage = Effect.fn("Papers.fetchFromPage")(function* (reques
     let candidate: Uint8Array | undefined;
     let othersUntil = deadline;
     while ((yield* Clock.currentTimeMillis) < deadline) {
-      const { downloads = [] } = yield* invoke<PreviewAutomationStatus>("status", {}, tab);
+      const { downloads = [], downloadsPending } = yield* invoke<PreviewAutomationStatus>(
+        "status",
+        {},
+        tab,
+      );
       const fresh = downloads.filter((item) => !known.has(item.path));
       landed += fresh.length;
       // Read only for the page's own copy: a later download leaves the page, and its old answer.
@@ -352,15 +356,20 @@ export const fetchFromPage = Effect.fn("Papers.fetchFromPage")(function* (reques
             Effect.orElseSucceed(() => undefined),
           )
         : undefined;
-      /** The file asked for is still on its way, so any here is another one. */
+      // Clicking a blob link precedes the browser's download event. Only the
+      // matching file confirms the copy, even when no transfer is visible yet.
+      const blob = typeof copy === "string" && copy.startsWith("blob:") ? copy : undefined;
+      const missing =
+        from.pending !== undefined && !downloads.some(({ url }) => url === from.pending);
       const coming =
         copy === "working" ||
-        (from.pending !== undefined && !downloads.some(({ url }) => url === from.pending));
+        (blob !== undefined && !downloads.some(({ url }) => url === blob)) ||
+        (missing && downloadsPending !== false);
       for (const { path } of fresh) {
         known.add(path);
         const bytes = yield* fs.readFile(path).pipe(Effect.orElseSucceed(() => undefined));
         if (!bytes || !isPdf(bytes)) continue;
-        const verdict = yield* accept(bytes, landed > 1 || coming);
+        const verdict = yield* accept(bytes, landed > 1 || coming || missing);
         if (verdict === "preview") preview = true;
         if (verdict !== "the-paper") continue;
         if (candidate && Buffer.compare(candidate, bytes) !== 0) return undefined;
