@@ -1723,6 +1723,7 @@
   "stories/QueueAndHolds.story.ts": 12.191,
   "stories/RestartAndRecovery.story.ts": 21.42,
   "stories/RunExecution.story.ts": 30.731,
+  "stories/SelectionRestart.scient.story.ts": 3,
   "stories/SelectionRestart.story.ts": 12.958,
   "stories/SteeringAndStop.scient.story.ts": 2.312,
   "stories/SteeringAndStop.story.ts": 36.637,
@@ -1738,7 +1739,6 @@
   "testkit/NativeReadingIdentity.integration.test.ts": 3.577,
   "testkit/ReplayRootCheckpoint.test.ts": 0.007,
   "testkit/ScientCodexInputConjunction.integration.test.ts": 3.4,
-  "src/orchestration-v2/SelectionRestart.integration.test.ts": 15.263,
   "src/orchestration-v2/ThreadFork.execution.test.ts": 7.219,
   "testkit/ThreadFork.integration.test.ts": 9.686,
   "testkit/ThreadMergeBack.integration.test.ts": 13.91
