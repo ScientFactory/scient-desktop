@@ -1,5 +1,9 @@
 import { assert, it } from "@effect/vitest";
 import type { RunId } from "@t3tools/contracts/baseSchemas";
+import * as Duration from "effect/Duration";
+import * as Effect from "effect/Effect";
+
+import { ProjectionStoreReadError } from "../src/orchestration-v2/ProjectionStore.ts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 
 it.effect("a fork reads only missed prompts with files the provider still needs", () => {
@@ -54,5 +58,74 @@ it.effect("a fork reads only missed prompts with files the provider still needs"
     Story.when(Thread.send(thread, "Retry again")),
     turn(["second.png"]),
     Story.projection(thread, ({ runs }) => assert.deepEqual(reads, [[runs.at(-2)!.id]])),
+  );
+});
+
+it.effect(
+  "fails a run whose start never got past a broken read, once its retries are used up",
+  () => {
+    const thread = Thread.ref("start-gives-up");
+    return Story.make({
+      name: "start-gives-up",
+      wrapProjectionStore: (store) => ({
+        ...store,
+        getProviderWakeUpIds: (threadId) =>
+          Effect.fail(new ProjectionStoreReadError({ threadId, cause: "database unavailable" })),
+      }),
+    })(
+      Story.when(Thread.create(thread)),
+      Story.when(Thread.send(thread, "Start my work")),
+      ...[100, 200, 400, 800].flatMap((delay) => [
+        Story.runs(thread, ["starting"]),
+        Story.advance(Duration.millis(delay)),
+      ]),
+      Story.projection(thread, ({ attempts, nodes, runs, turnItems }) => {
+        assert.deepInclude(runs[0], { status: "failed", startedAt: null });
+        assert.deepInclude(attempts[0], { status: "failed", startedAt: null });
+        assert.equal(nodes.find(({ id }) => id === runs[0]?.rootNodeId)?.status, "failed");
+        assert.deepEqual(
+          turnItems.flatMap((item) => (item.type === "error" ? [item.failure.message] : [])),
+          [
+            "Scient could not start this turn. Send the message again; if it keeps failing, check the server logs.",
+          ],
+        );
+      }),
+    );
+  },
+);
+
+it.effect.each([
+  // A provider that cannot fork a working parent can still fork one that is done.
+  { parentIs: "idle", canForkWhileSourceRunning: false },
+  // The parent takes its next message after the side chat's fork was planned.
+  { parentIs: "working again", canForkWhileSourceRunning: true },
+])("forks a parent that is $parentIs natively", ({ parentIs, canForkWhileSourceRunning }) => {
+  const parent = Thread.ref("side-chat-parent");
+  const side = Thread.ref("side-chat");
+  return Story.make({
+    name: "side-chat-native-fork",
+    providers: { codex: { capabilities: { threads: { canForkWhileSourceRunning } } } },
+  })(
+    Story.runningTurn(parent, "PARENT_PROMPT"),
+    Story.emit(Provider.turnCompleted(parent)),
+    Story.when(Thread.fork(parent, side, { sideChat: true })),
+    Story.when(
+      Thread.send(side, "What is the main thread doing?"),
+      ...(parentIs === "idle" ? [] : [Thread.send(parent, "More work")]),
+    ),
+    Story.call(Provider.forkThread, { threadId: side, sourceTurnOrdinals: [1] }),
+    Story.succeed(Provider.forkThread),
+    Story.call(Provider.startTurn, {
+      threadId: side,
+      text: /^(?![\s\S]*PARENT_PROMPT)[\s\S]*What is the main thread doing\?/,
+    }),
+    Story.succeed(Provider.startTurn),
+    ...(parentIs === "idle" ? [] : Story.turnStarts(parent, /More work/)),
+    Story.projection(side, ({ contextTransfers }) =>
+      assert.deepEqual(
+        contextTransfers.map(({ status }) => status),
+        ["consumed"],
+      ),
+    ),
   );
 });
