@@ -1,5 +1,5 @@
 import { expect, it } from "vite-plus/test";
-import { compareRetention } from "./scient-alignment-retention.mjs";
+import { compareRetention, carryForward } from "./scient-alignment-retention.mjs";
 
 const path = "apps/server/src/orchestration-v2/EventSink.ts";
 const before = "const save = Effect.fn(function* () { yield* write(x); });";
@@ -41,5 +41,53 @@ it("flags a retained guard even if T3 only removed code and ignores branding and
       "function run(){ log('T3 Code'); }",
       '// local\nfunction run() {log("Scient")}',
     ]),
+  ).toEqual([]);
+});
+
+it("keeps renamed calls visible across alignments until resolution", () => {
+  const local = before.replace("write", "writeOwned");
+  const [loss] = compareRetention(path, [before, local, after, local]);
+  const decisions = carryForward({ findings: [loss], decisions: {} });
+  expect(compareRetention(path, [after, local, after, local], decisions)).toMatchObject([
+    { kind: "inherited", status: "open" },
+  ]);
+  const tracked = {
+    ...decisions,
+    [loss.key]: { ...decisions[loss.key], kind: "tracked", reason: "issue #42" },
+  };
+  expect(compareRetention(path, [after, local, after, local + "\n"], tracked)).toMatchObject([
+    { status: "tracked", reason: "issue #42" },
+  ]);
+  expect(
+    carryForward({
+      findings: compareRetention(path, [after, local, after, after], tracked),
+      decisions: tracked,
+    }),
+  ).toEqual({});
+});
+
+it("checks runtime arguments in schema heritage and distinguishes formatting", () => {
+  const v = 'class A extends Schema.Class<A>("A")({ id, priority }) {}';
+  expect(compareRetention(path, ["", "", v, v.replace(", priority", "")])).toMatchObject([
+    { kind: "new", sample: "priority" },
+  ]);
+  expect(
+    compareRetention("apps/web/src/a.tsx", [
+      "",
+      "",
+      "const x = <p>\n  Text </p>; fn(1,);",
+      "const x=<p>Text</p>;fn(1);",
+    ]),
+  ).toEqual([]);
+});
+
+it("keeps an acknowledgement across unrelated shared edits outside its context", () => {
+  const prefix = "function save(){a(); b(); c(); d();";
+  const [a, b] = ["write(x,1)}", "write(x)}"].map((s) => prefix + s);
+  const [{ id }] = compareRetention(path, ["", "", a, b]);
+  expect(
+    compareRetention(path, [a, b, a.replace("a()", "aa()"), b.replace("a()", "aa()")], {
+      [id]: { kind: "equivalent", reason: "reviewed" },
+    }),
   ).toEqual([]);
 });

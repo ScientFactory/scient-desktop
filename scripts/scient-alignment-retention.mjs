@@ -18,7 +18,12 @@ function scopes(path, text) {
   const result = new Map();
   const calls = new Map();
   function visit(node, scope) {
-    if (ts.isImportDeclaration(node) || ts.isTypeNode(node) || ts.isJSDoc(node)) return;
+    if (
+      ts.isImportDeclaration(node) ||
+      (ts.isTypeNode(node) && !ts.isExpressionWithTypeArguments(node)) ||
+      ts.isJSDoc(node)
+    )
+      return;
     if (
       (ts.isVariableDeclaration(node) &&
         node.initializer &&
@@ -36,9 +41,18 @@ function scopes(path, text) {
       calls.set(key, args);
     }
     if (ts.isToken(node)) {
+      if (
+        node.kind === ts.SyntaxKind.CommaToken &&
+        /^[\s]*[})]/u.test(text.slice(node.end, node.end + 100))
+      )
+        return;
       if (node.kind === ts.SyntaxKind.SemicolonToken || node.kind === ts.SyntaxKind.EndOfFileToken)
         return;
-      const token = (ts.isStringLiteral(node) ? JSON.stringify(node.text) : node.getText(source))
+      const raw = ts.isJsxText(node)
+        ? node.text.trim().replaceAll(/\s+/gu, " ")
+        : node.getText(source);
+      if (!raw) return;
+      const token = (ts.isStringLiteral(node) ? JSON.stringify(node.text) : raw)
         .replaceAll(/\b(?:T3 Code|T3Code|Scient)\b/gu, "T3")
         .replaceAll(/\bscient_/gu, "t3_");
       let tokens = result.get(scope);
@@ -79,8 +93,8 @@ export function compareRetention(path, [previous, base, target, head], decisions
   for (const [key, counts] of up.calls) {
     const actual = ours.calls.get(key);
     if (actual && actual.length === counts.length && actual.some((count, i) => count < counts[i])) {
-      const [scope, name] = key.split("#");
-      shortened.set(scope, name);
+      const scope = key.slice(0, key.lastIndexOf("#"));
+      shortened.set(scope, [...(shortened.get(scope) ?? []), key.slice(key.lastIndexOf("#") + 1)]);
     }
   }
   const findings = [];
@@ -96,30 +110,59 @@ export function compareRetention(path, [previous, base, target, head], decisions
     // Also surface edits to shared code where the fork adds a guard or changes order.
     const changed =
       !unchanged(tokens, prior) || shortened.has(scope) || !unchanged(owned, priorOwned);
-    if (!lost.length && !changed) continue;
-    const id = digest([path, scope, names(tokens), names(owned)]);
+    const key = digest([path, scope]);
+    const pending = decisions[key];
+    const unresolved =
+      pending?.kind === "open" || (pending?.kind === "tracked" && pending.reason?.trim());
+    if (!lost.length && !changed && !unresolved) continue;
+    // Bind acknowledgements to the actual difference and nearby context. An unrelated
+    // edit outside this span on both sides need not reopen a large function.
+    let start = 0;
+    let end = 0;
+    const length = Math.min(tokens.length, owned.length);
+    while (start < length && tokens[start].token === owned[start].token) start++;
+    while (end < length - start && tokens.at(-1 - end).token === owned.at(-1 - end).token) end++;
+    const span = (entries) =>
+      names(entries.slice(Math.max(0, start - 3), entries.length - Math.max(0, end - 3)));
+    const id = digest([path, scope, span(tokens), span(owned)]);
     const decision = decisions[id];
     if (["equivalent", "intentional"].includes(decision?.kind) && decision.reason?.trim()) continue;
-    const sample = fresh.length ? fresh : lost;
+    const sample = fresh.length ? fresh : lost.length ? lost : missing(owned, tokens);
+    const outstanding = unresolved ? pending : decision;
     findings.push({
       path,
-      scope,
+      scope: scope.replaceAll(/\s+/gu, " "),
+      key,
       id,
+      ...(outstanding?.kind === "tracked" && outstanding.reason?.trim()
+        ? { status: "tracked", reason: outstanding.reason }
+        : unresolved
+          ? { status: "open" }
+          : {}),
       priority: sensitive(path),
-      shorterCall: shortened.get(scope),
+      shorterCall: shortened.get(scope)?.join(", "),
       kind: fresh.length
         ? "new"
         : changed && (!lost.length || !unchanged(tokens, prior))
           ? "shared edit"
           : "inherited",
-      line: (sample[0] ?? tokens[0]).line,
-      sample: names(sample).slice(0, 8).join(" ").slice(0, 130),
+      line: (fresh[0] ?? lost[0] ?? tokens[0]).line,
+      sample: lost.length
+        ? names(sample).slice(0, 8).join(" ").replaceAll(/\s+/gu, " ").slice(0, 130)
+        : sample.length
+          ? "Scient adds " +
+            names(sample).slice(0, 6).join(" ").replaceAll(/\s+/gu, " ").slice(0, 105)
+          : "token order differs",
     });
   }
   return findings;
 }
 
 export function retentionReport(cwd, { previous, base, target, head = "HEAD" }) {
+  cwd = NodeChildProcess.execFileSync("git", ["rev-parse", "--show-toplevel"], {
+    cwd,
+    encoding: "utf8",
+  }).trim();
   const git = (...args) =>
     NodeChildProcess.execFileSync("git", args, {
       cwd,
@@ -154,9 +197,22 @@ export function retentionReport(cwd, { previous, base, target, head = "HEAD" }) 
       ),
   );
   const decisionsPath = "scripts/scient-alignment-decisions.json";
-  const decisions = trees[3].has(decisionsPath)
-    ? JSON.parse(git("show", head + ":" + decisionsPath))
-    : {};
+  let decisions = {};
+  if (trees[3].has(decisionsPath)) {
+    try {
+      decisions = JSON.parse(git("show", head + ":" + decisionsPath));
+      if (!decisions || typeof decisions !== "object" || Array.isArray(decisions))
+        throw new Error("expected a JSON object");
+    } catch (error) {
+      throw new Error(decisionsPath + ": " + error.message, { cause: error });
+    }
+  }
+  const pendingPaths = new Set(
+    Object.values(decisions)
+      .filter((d) => d?.kind === "open" || d?.kind === "tracked")
+      .map((d) => d.path),
+  );
+  for (const path of pendingPaths) if (path && !files.includes(path)) files.push(path);
   const findings = [];
   for (const path of files) {
     if (!trees[2].has(path)) continue;
@@ -169,10 +225,32 @@ export function retentionReport(cwd, { previous, base, target, head = "HEAD" }) 
     });
     findings.push(...compareRetention(path, contents, decisions));
   }
-  return findings.sort(
+  findings.sort(
     (a, b) =>
+      Number(!!b.status) - Number(!!a.status) ||
+      Number(b.kind === "new" && b.priority) - Number(a.kind === "new" && a.priority) ||
       Number(!!b.shorterCall) - Number(!!a.shorterCall) ||
       Number(b.priority) - Number(a.priority) ||
       Number(a.kind === "inherited") - Number(b.kind === "inherited"),
   );
+
+  return { findings, decisions };
+}
+
+// Acknowledgements are exact. Outstanding work follows the scope until it agrees,
+// including when that file drops out of the next official diff.
+export function carryForward({ findings, decisions }) {
+  const result = Object.fromEntries(
+    Object.entries(decisions).filter(([, d]) => d?.kind !== "open" && d?.kind !== "tracked"),
+  );
+  for (const f of findings) {
+    if (f.status || f.kind === "new" || f.shorterCall)
+      result[f.key] = {
+        kind: f.status ?? "open",
+        path: f.path,
+        scope: f.scope,
+        ...(f.reason ? { reason: f.reason } : {}),
+      };
+  }
+  return result;
 }
