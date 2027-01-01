@@ -140,7 +140,7 @@ export function FieldDictationControls({
 }
 
 /** The microphone's levels on the first line of an empty field, whose box is `relative`. */
-export function FieldDictationMeter({
+function FieldDictationMeter({
   recordingId,
   inset = "field",
 }: {
