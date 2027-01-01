@@ -1727,6 +1727,7 @@
   "stories/SelectionRestart.story.ts": 12.958,
   "stories/SteeringAndStop.scient.story.ts": 2.312,
   "stories/SteeringAndStop.story.ts": 36.637,
+  "stories/ThreadFork.scient.story.ts": 10,
   "stories/ThreadFork.story.ts": 12.28,
   "stories/ThreadLifecycle.story.ts": 17.479,
   "testkit/ClaudeWorkflowRuntime.integration.test.ts": 1.658,
@@ -1738,8 +1739,5 @@
   "testkit/NativeQuestionRecovery.integration.test.ts": 3.079,
   "testkit/NativeReadingIdentity.integration.test.ts": 3.577,
   "testkit/ReplayRootCheckpoint.test.ts": 0.007,
-  "testkit/ScientCodexInputConjunction.integration.test.ts": 3.4,
-  "src/orchestration-v2/ThreadFork.execution.test.ts": 7.219,
-  "testkit/ThreadFork.integration.test.ts": 9.686,
-  "testkit/ThreadMergeBack.integration.test.ts": 13.91
+  "testkit/ScientCodexInputConjunction.integration.test.ts": 3.4
 }
