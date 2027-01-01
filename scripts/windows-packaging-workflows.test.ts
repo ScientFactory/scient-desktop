@@ -21,14 +21,39 @@ const windows = jobsOf("windows-packaging");
 const release = jobsOf("release").jobs;
 const installer: Step[] = windows.jobs.package_windows.steps;
 
-// Otherwise the installer job builds the launcher with the runner image's own Rust. Releases
-// build Windows on Linux, whose image has no Windows target, so they always set Rust up.
-it("sets Rust up for a resource monitor build, WSL runs and Windows releases", () => {
+it("reuses the updater launcher only when its sources match and no WSL run compiles it", () => {
   const rust = (steps: Step[]) =>
     steps.find((step) => step.uses?.startsWith("dtolnay/rust-toolchain@"));
+  const named = (name: string) => installer.find((step) => step.name === name)!;
+  const restore = named("Restore the update launcher");
+  const save = named("Save the update launcher");
+  // Every tracked launcher file that can change the program selects a new cache entry.
+  const inputs = NodeChildProcess.execFileSync(
+    "git",
+    ["ls-files", "native/windows-launcher", ".cargo"],
+    { cwd: new URL("..", import.meta.url), encoding: "utf8" },
+  )
+    .trim()
+    .split("\n")
+    .filter((file) => !file.startsWith("native/windows-launcher/tests/"));
+  expect(inputs).toContain("native/windows-launcher/src/main.rs");
+  for (const file of inputs)
+    expect(restore.with?.key).toContain(
+      file.startsWith("native/windows-launcher/src/") ? "native/windows-launcher/src/**" : file,
+    );
+  expect(restore.with?.["restore-keys"]).toBeUndefined();
+  expect(save.if).toContain("github.ref == 'refs/heads/main'");
+  expect(save.with?.path).toBe(restore.with?.path);
+
+  const reused = named("Build and validate the real NSIS installer").env
+    ?.SCIENT_WINDOWS_LAUNCHER_PATH;
+  expect(reused).toMatch(
+    /^\$\{\{ !inputs\.wsl && steps\.launcher_cache\.outputs\.cache-hit == 'true' && .* \|\| '' \}\}$/,
+  );
+  expect(reused).toContain(restore.with?.path);
   expect(rust(installer)?.with?.targets).toBe("x86_64-pc-windows-msvc");
   expect(rust(installer)?.if).toBe(
-    "${{ inputs.wsl || steps.resource_monitor_cache.outputs.cache-hit != 'true' }}",
+    "${{ inputs.wsl || steps.resource_monitor_cache.outputs.cache-hit != 'true' || steps.launcher_cache.outputs.cache-hit != 'true' }}",
   );
   expect(rust(release.build_desktop.steps)?.if).toContain("matrix.platform == 'win' ||");
 });

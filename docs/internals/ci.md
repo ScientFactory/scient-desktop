@@ -152,9 +152,9 @@ gates (a queue candidate or main push may reuse an exact earlier qualification, 
   manifest that only gains `exports` entries.
   The PR tier builds its slim Windows NSIS installer with 7-Zip compression level 1.
   Full qualification and Windows release builds use the builder's default compression.
-  Every installer job compiles the update launcher from source with the runner image's Rust. When
-  it also builds the WSL installer (nightly and manual CI) or must rebuild the resource monitor,
-  it installs the newest stable Rust first.
+  The installer job reuses the update launcher that a main run built from the same Rust sources.
+  Without one it installs the newest stable Rust and compiles it. Nightly and manual CI always
+  compile it.
   On pull requests and in the queue, a Linux job builds the installer's web client, as releases
   do, and a Windows job checks that it builds there too. Both are required. The installer job
   takes the Linux copy if it is ready in time and otherwise builds the client itself, as it does
