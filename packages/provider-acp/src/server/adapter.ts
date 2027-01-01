@@ -9399,6 +9399,16 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               ? active
               : undefined) ?? (yield* Ref.get(detachedUnawaitedTools)).get(update.toolCallId);
           if (owner === undefined) return none;
+          // SCIENT-FORK:START — a new call may reuse the id of a daemon that has exited.
+          if (update.sessionUpdate === "tool_call" && active?.finalized === false) {
+            const previous = owner.tools.get(update.toolCallId);
+            if (
+              (previous?.status === "completed" || previous?.status === "failed") &&
+              flavor.isPersistentBackgroundTool?.(previous)
+            )
+              return none;
+          }
+          // SCIENT-FORK:END
           for (const event of parseSessionUpdateEvent(notification).events) {
             if (event._tag === "ToolCallUpdated") yield* emitTool(owner, event.toolCall);
           }
@@ -13298,6 +13308,17 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           // Some agents answer the prompt only after the turn settles; a completed turn read it.
           if (settledStatus === "completed") confirmInstructions(context.openingInstructions);
           const threadDisposition = options?.threadDisposition ?? "reusable";
+          // SCIENT-FORK:START — a daemon's late updates must stay on the turn that launched it.
+          if (settledStatus === "completed") {
+            for (const taskId of context.persistentBackgroundTaskIds) {
+              const id = context.toolCallIdsByBackgroundTaskId.get(taskId);
+              const tool = id === undefined ? undefined : context.tools.get(id);
+              if (tool !== undefined && toolStatus(tool.status) === "running") {
+                context.unawaitedToolCallIds.add(tool.toolCallId);
+              }
+            }
+          }
+          // SCIENT-FORK:END
           context.finalizedStatus = settledStatus;
           context.finalized = true;
           settledAgentWork = agentWork;

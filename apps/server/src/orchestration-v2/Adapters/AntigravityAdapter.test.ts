@@ -1900,6 +1900,36 @@ describe("AntigravityAdapter work after the prompt ends", () => {
     }).pipe(Effect.provide(layerSession)),
   );
 
+  // SCIENT-FORK:START — a daemon ends during another prompt, then its call id is reused.
+  it.effect("keeps a finished daemon on its own turn when a new tool reuses its id", () =>
+    Effect.gen(function* () {
+      const agy = yield* openRunningCommand(
+        { IsDaemon: true, WaitMsBeforeAsync: 500 },
+        { onFollowUpPrompt: ({ send }) => send(u.msg("On it.")).pipe(Effect.as(undefined)) },
+      );
+      const first = yield* agy.thread.turn("chart");
+      const second = yield* agy.thread.startTurn("new work");
+      yield* agy.harness.awaitEventOf(
+        "turn_item.updated",
+        (e) => e.turnItem.type === "assistant_message" && e.turnItem.text.includes("On it."),
+      );
+      yield* agy.send(u.tcu(agy.command.toolCallId, "completed"));
+      yield* agy.send(u.tc(agy.command.toolCallId, "Run view_file", "read", "completed", {}));
+      yield* agy.releaseSteer;
+      assert.equal((yield* second.awaitTerminal()).status, "completed");
+      const daemon = agy.harness
+        .turnItems(first.turn)
+        .find((i) => i.nativeItemRef?.nativeId === agy.command.toolCallId);
+      const reused = agy.harness
+        .turnItems(second)
+        .find((i) => i.nativeItemRef?.nativeId === agy.command.toolCallId);
+      assert.equal(daemon?.status, "completed");
+      assert.equal(reused?.status, "completed");
+      assert.notEqual(reused?.id, daemon?.id);
+    }).pipe(Effect.provide(layerSession)),
+  );
+  // SCIENT-FORK:END
+
   const abortAfter = (reason: string) =>
     `E1218 09:20:17.230196  80 errorreport.go:271] write /private/session: ${reason}\nSIGABRT: abort\n` +
     "x".repeat(180000);
