@@ -98,12 +98,16 @@ the helper.
 `start` requires full frozen SHAs, creates a new dedicated worktree, and runs Git's ordinary
 `--no-ff --no-commit --no-rerere-autoupdate` merge. A clean merge remains uncommitted, and it does
 not advance the cursor, commit, push, or accept a resolution. Conflicts remain unresolved, with
-two exceptions that `start` makes itself and prints:
+the following preparation that `start` performs and reports:
 
 - the merge runs with the [translation-catalog merge driver](#translation-catalogs), passed with
   `git -c` to that one command and never saved in Git config, so catalogs merge key by key;
 - [T3 files Scient replaced](#t3-areas-scient-replaced) are kept deleted, which resolves their
-  modify/delete conflicts, when they are exactly T3's version.
+  modify/delete conflicts, when they are exactly T3's version;
+- for Help and `.github/workflows/release.yml`, start and extend use Scient's side of
+  ordinary text conflict regions as a draft. Clean hunks stay in place. The index stays
+  unmerged. Edited, renamed, deleted and nonstandard conflicts need manual resolution.
+  Keep deleted Help pages deleted and check where their behavior belongs.
 
 Where the tooling cannot be sure, it stops or reports rather than rewriting, restoring or deleting.
 Before merging, it refuses when untracked or ignored files sit where T3's changes would be written,
@@ -310,6 +314,13 @@ receipt as either "Scient's reader already does this (test: <file> › <title>)"
 asserts it (add one when none does), or "port: <what Scient needs>", with the port done in the
 alignment or a linked follow-up. A performance fix to code Scient does not run is recorded with the
 reason it does not apply.
+
+### Release workflow
+
+For each release commit listed by the plan, compare the incoming change with the actual
+build, signing, update and publication steps. Check clean hunks too. Preserve Scient's
+release authority. Record the commit and decision with the evidence or reason in the
+receipt before staging a prepared resolution. General CI still needs manual review.
 
 ### Help pages (`docs/user/`)
 
