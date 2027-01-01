@@ -8,6 +8,7 @@ export default function MermaidViewer(props: { readonly text: string }) {
   return (
     <div
       tabIndex={-1}
+      aria-keyshortcuts="Space Shift+Space"
       onKeyDown={selectRenderedContentOnSelectAll}
       className="scrollbar-gutter-both min-h-0 flex-1 overflow-auto p-6"
     >

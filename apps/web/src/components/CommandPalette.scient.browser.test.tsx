@@ -1,3 +1,4 @@
+import * as Option from "effect/Option";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
@@ -5,6 +6,7 @@ import { DEFAULT_CLIENT_SETTINGS, DEFAULT_SERVER_SETTINGS } from "@t3tools/contr
 import { act, render } from "../../test/render";
 import { CommandPalette } from "./CommandPaletteHost";
 import { openCommandPalette } from "../commandPaletteBus";
+import { sourceControlEnvironment } from "../state/sourceControl";
 import { primaryServerKeybindingsAtom } from "../state/server";
 
 import "~/index.css";
@@ -54,10 +56,21 @@ vi.mock("../state/use-atom-command", () => ({
   useAtomCommand: () => dispatch,
 }));
 vi.mock("../state/use-atom-query-runner", () => ({
-  useAtomQueryRunner: () => async () => ({
-    _tag: "Success",
-    value: { parentPath: "/workspace/", entries: [] },
-  }),
+  useAtomQueryRunner: (family: unknown) =>
+    family === sourceControlEnvironment.repository
+      ? async () => ({
+          _tag: "Success",
+          value: {
+            provider: "azure-devops",
+            nameWithOwner: "Project/My Repo",
+            url: "https://dev.azure.com/org/Project/_git/My%20Repo",
+            sshUrl: "git@ssh.dev.azure.com:v3/org/Project/My%20Repo",
+          },
+        })
+      : async () => ({
+          _tag: "Success",
+          value: { parentPath: "/workspace/", entries: [] },
+        }),
 }));
 vi.mock("../state/environments", async (original) => ({
   ...(await original<typeof import("../state/environments")>()),
@@ -70,7 +83,11 @@ vi.mock("../state/environments", async (original) => ({
         entry: { target: { _tag: "PrimaryConnectionTarget" } },
         serverConfig: {
           environment: { platform: { os: "linux" }, capabilities: { projectCloneTracking: true } },
-          settings: { ...DEFAULT_SERVER_SETTINGS, addProjectBaseDirectory: "/workspace/" },
+          settings: {
+            ...DEFAULT_SERVER_SETTINGS,
+            addProjectBaseDirectory: "/workspace/",
+            offeredSourceControlProviders: { "azure-devops": true },
+          },
         },
       },
     ],
@@ -106,7 +123,20 @@ vi.mock("../state/filesystem", async (original) => ({
   ...(await original<typeof import("../state/filesystem")>()),
   useFilesystemReadAccess: () => ({ canReadFiles: true, isPending: false, error: null }),
 }));
-const discovery = vi.hoisted(() => ({ requests: 0, atom: { sourceControlDiscovery: true } }));
+const discovery = {
+  data: {
+    versionControlSystems: [],
+    sourceControlProviders: [
+      {
+        kind: "azure-devops",
+        status: "available",
+        auth: { status: "authenticated", host: Option.none() },
+      },
+    ],
+  },
+  requests: 0,
+  atom: { sourceControlDiscovery: true },
+};
 vi.mock("../state/sourceControl", async (original) => {
   const actual = await original<typeof import("../state/sourceControl")>();
   return {
@@ -124,7 +154,11 @@ vi.mock("../state/query", async (original) => ({
   ...(await original<typeof import("../state/query")>()),
   useEnvironmentQuery: (atom: unknown) =>
     atom === discovery.atom
-      ? { data: null, isPending: true, isLoading: true }
+      ? {
+          data: discovery.data,
+          isPending: false,
+          isLoading: false,
+        }
       : { data: undefined, isLoading: false },
 }));
 vi.mock("./settings/useAvailableSettingsSearchItems", () => ({
@@ -185,4 +219,18 @@ it("waits for a fresh Enter before cloning into the proposed folder", async () =
       }),
     }),
   );
+});
+
+it.each([
+  ["Git URL", "https://dev.azure.com/org/Project/_git/repo/pullrequest/12", "/workspace/repo"],
+  ["Azure DevOps repository", "Project/My Repo", "/workspace/My Repo"],
+])("suggests the checkout name when cloning from %s", async (source, repository, destination) => {
+  await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+  await act(() => openCommandPalette({ open: "add-project" }));
+  await page.getByText(source, { exact: true }).click();
+  const input = page.getByRole("combobox");
+  await input.fill(repository);
+  await userEvent.keyboard("{Enter}");
+  await expect.element(page.getByText("Create & Clone")).toBeVisible();
+  expect((input.element() as HTMLInputElement).value).toBe(destination);
 });
