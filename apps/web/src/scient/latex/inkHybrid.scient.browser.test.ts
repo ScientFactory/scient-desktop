@@ -209,6 +209,24 @@ it("edits the text of emphasis and leaves citation markup untouched", async () =
   expect(f.host.querySelector("math [contenteditable], a [contenteditable]")).toBeNull();
 });
 
+it("isolates an IME draft at the start of a styled field and restores its neighbors", () => {
+  using f = mounted("The \\emph{result} is $x+1$.");
+  const row = activeParagraph(f.host);
+  const first = activeRun(f.host);
+  const styled = row.querySelector("em [data-ink-field]")!;
+  document.getSelection()!.collapse(styled.firstChild, 0);
+  row.dispatchEvent(new CompositionEvent("compositionstart"));
+  expect(first.isContentEditable).toBe(false);
+  expect(row.querySelector("math")!.parentElement!.isContentEditable).toBe(false);
+  styled.firstChild!.textContent = "検証result";
+  document.getSelection()!.collapse(styled.firstChild, 2);
+  row.dispatchEvent(new CompositionEvent("compositionend", { data: "検証" }));
+  expect(f.doc.source()).toContain("The \\emph{検証result} is $x+1$.");
+  expect(first.isContentEditable).toBe(true);
+  expect(f.view.history(false)).toBe(true);
+  expect(f.doc.source()).toContain("The \\emph{result} is $x+1$.");
+});
+
 it("publishes mixed composition once and remaps the focused paragraph", () => {
   using f = mounted("Results $x$ here.");
   const run = activeRun(f.host);

@@ -8,7 +8,8 @@ export function paragraphRange(row: HTMLElement, block: InkBlock) {
   const doc = row.ownerDocument;
   const fields = new Map<number, HTMLSpanElement>();
   const parents = new Set<Element>();
-  const locks: Element[] = [];
+  const locks: HTMLElement[] = [];
+  const wrappers: HTMLSpanElement[] = [];
   for (const el of row.querySelectorAll<HTMLSpanElement>("span[data-ink-field]")) {
     const index = Number(el.dataset.inkField);
     const text = el.firstChild;
@@ -35,11 +36,30 @@ export function paragraphRange(row: HTMLElement, block: InkBlock) {
           child.hasAttribute("contenteditable")
         )
           continue;
-        child.setAttribute("contenteditable", "false");
-        locks.push(child);
+        // MathML ignores contenteditable. Chromium otherwise places
+        // deletion endpoints inside a fraction or exponent.
+        if (child instanceof HTMLElement) {
+          child.contentEditable = "false";
+          locks.push(child);
+        } else {
+          const wrapper = doc.createElement("span");
+          wrapper.contentEditable = "false";
+          child.replaceWith(wrapper);
+          wrapper.append(child);
+          wrappers.push(wrapper);
+        }
       }
   }
+  function isolate(field?: number) {
+    // At the beginning of a styled run Chromium can insert IME text
+    // into the previous run. Keep the native draft in its source field.
+    for (const [i, span] of fields) {
+      if (field === undefined) span.removeAttribute("contenteditable");
+      else if (i !== field) span.contentEditable = "false";
+    }
+  }
   function unlock() {
+    for (const wrapper of wrappers) wrapper.replaceWith(...wrapper.childNodes);
     for (const el of locks) el.removeAttribute("contenteditable");
   }
   function point(node: Node | null, offset: number): InkPoint | undefined {
@@ -86,5 +106,5 @@ export function paragraphRange(row: HTMLElement, block: InkBlock) {
       sel.setBaseAndExtent(first, a.caret, last, b.caret);
     return true;
   }
-  return { row, fields, lock, unlock, point, show };
+  return { row, fields, lock, unlock, isolate, point, show };
 }

@@ -1,4 +1,5 @@
 import type { InkBlock, InkPoint } from "@scientfactory/scientex/display";
+import { proseField } from "./nativeProse";
 import { paragraphRange } from "./paragraphRange";
 
 // One native selection spans the active paragraph. The browser handles
@@ -58,6 +59,7 @@ export function richProse(
     const { row, fields, unlock } = live;
     const field = fields.get(index);
     const original = rendered?.fields[index]?.text;
+    if (composing) live.isolate();
     lifetime?.abort();
     live = undefined;
     rendered = undefined;
@@ -191,6 +193,7 @@ export function richProse(
           range.show(start, start);
           input.value = "";
         }
+        range.isolate(index);
         composing = true;
         events.start();
       },
@@ -200,6 +203,7 @@ export function richProse(
       "compositionend",
       (e) => {
         if (!composing) return;
+        range.isolate();
         composing = false;
         if (compositionRange) {
           const { anchor, head } = compositionRange;
@@ -247,6 +251,7 @@ export function richProse(
   function place(row: HTMLElement, block: InkBlock, field: number) {
     if (live?.row !== row) {
       release();
+      if (!proseField(block, field)) return false;
       const range = paragraphRange(row, block);
       if (!range.fields.has(field)) return false;
       attach(range);
