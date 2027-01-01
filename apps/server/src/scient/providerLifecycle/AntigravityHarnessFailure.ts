@@ -3,7 +3,12 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
 import type { OrchestrationV2ProviderFailure } from "@t3tools/contracts/orchestrationV2";
-import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
+import {
+  knownProviderFailureMessage,
+  makeProviderFailure,
+} from "@t3tools/provider-core/server/failure";
+import * as Schema from "effect/Schema";
+import { AcpRequestError } from "effect-acp/errors";
 
 import { redactFailureDetail } from "./providerFailureText.ts";
 
@@ -14,28 +19,58 @@ const ERROR_CHAIN_FIELD = 0x12;
 const MAX_DETAIL_CHARACTERS = 600;
 const EXECUTOR_PREFIX = /^(?:failed to construct executor|agent executor error):\s*/u;
 const MCP_LOAD_FAILED = /^MCP load failed for (.+?): (?:calling "[^"]*": )?(.+)$/u;
-const GENERIC_MESSAGE = "Antigravity stopped this turn because of an error.";
 
-function errorChain(payload: Uint8Array): string | undefined {
+const isAcpRequestError = Schema.is(AcpRequestError);
+
+// The ACP response can contain the original request or private provider data. Only use
+// standard JSON-RPC categories, and let the shared mapper handle known errors such as auth.
+export function antigravityPromptRejection(cause: unknown) {
+  if (
+    !isAcpRequestError(cause) ||
+    cause.method !== "session/prompt" ||
+    cause.operation !== "receive-response" ||
+    knownProviderFailureMessage(cause) !== undefined
+  ) {
+    return undefined;
+  }
+
+  const message =
+    cause.code === -32602
+      ? "Antigravity rejected the prompt as invalid. Try a short message without attachments."
+      : cause.code === -32603
+        ? "Antigravity reported an internal error while handling the prompt. Check for partial results before retrying."
+        : "Antigravity returned an error for this prompt. Check for partial results before retrying.";
+  return makeProviderFailure({ class: "provider_error", message });
+}
+
+function errorChain(payload: Uint8Array | null): "missing" | "unreadable" | { detail: string } {
+  if (!payload?.length) return "missing";
   const bytes = Buffer.from(payload.buffer, payload.byteOffset, payload.byteLength);
   const headline = bytes.indexOf(HEADLINE);
-  if (headline < 0) return undefined;
+  if (headline < 0) return "unreadable";
   let offset = headline + HEADLINE.length;
-  if (bytes[offset++] !== ERROR_CHAIN_FIELD) return undefined;
+  if (offset === bytes.length) return "missing";
+  if (bytes[offset++] !== ERROR_CHAIN_FIELD) return "unreadable";
   let length = 0;
   for (let shift = 0; ; shift += 7) {
     const byte = bytes[offset++];
-    if (byte === undefined || shift > 21) return undefined;
+    if (byte === undefined || shift > 21) return "unreadable";
     length += (byte & 0x7f) * 2 ** shift;
     if (byte < 0x80) break;
   }
-  const line = bytes
-    .subarray(offset, offset + length)
-    .toString("utf8")
-    .split(/\r?\n/u, 1)[0]
-    ?.replace(EXECUTOR_PREFIX, "")
-    .trim();
-  return line ? redactFailureDetail(line) : undefined;
+  // The bounded step read can stop inside a field. Never show a fragment that could
+  // have cut through a sensitive value before redaction.
+  if (length > bytes.length - offset) return "unreadable";
+  let text: string;
+  try {
+    text = new TextDecoder("utf-8", { fatal: true }).decode(
+      bytes.subarray(offset, offset + length),
+    );
+  } catch {
+    return "unreadable";
+  }
+  const line = text.split(/\r?\n/u, 1)[0]?.replace(EXECUTOR_PREFIX, "").trim();
+  return line ? { detail: redactFailureDetail(line) } : "missing";
 }
 
 const bounded = (text: string) => {
@@ -106,8 +141,19 @@ export function antigravityHarnessFailure(
   payload: Uint8Array | null,
   servers?: AntigravityToolServers,
 ): OrchestrationV2ProviderFailure {
-  const chain = payload === null ? undefined : errorChain(payload);
-  const mcp = chain === undefined ? null : MCP_LOAD_FAILED.exec(chain);
+  const parsed = errorChain(payload);
+  if (typeof parsed === "string") {
+    return makeProviderFailure({
+      class: "provider_error",
+      code: "harness_error",
+      message:
+        parsed === "missing"
+          ? "Antigravity stopped this turn. No error details were available. Check for partial results before retrying."
+          : "Antigravity stopped this turn. Scient could not read the error details. Check for partial results before retrying.",
+    });
+  }
+  const chain = parsed.detail;
+  const mcp = MCP_LOAD_FAILED.exec(chain);
   if (mcp !== null) {
     const bridgeStatus = SCIENT_BRIDGE_HTTP_STATUS.exec(mcp[2]!)?.[1];
     return {
@@ -125,10 +171,7 @@ export function antigravityHarnessFailure(
   }
   return makeProviderFailure({
     class: "provider_error",
-    message:
-      chain === undefined
-        ? GENERIC_MESSAGE
-        : bounded(`Antigravity stopped this turn because of an error: ${chain}`),
+    message: bounded(`Antigravity stopped this turn because of an error: ${chain}`),
     code: "harness_error",
   });
 }

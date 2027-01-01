@@ -146,9 +146,26 @@ describe("watchAntigravityPromptOutcome (Scient)", () => {
           retryable: null,
         },
       );
+      // Never display raw bytes, incomplete fields, invalid UTF-8 or a stack in place of the chain.
+      const headline = field(0x0a, "Agent execution terminated due to error.");
+      for (const bytes of [
+        Buffer.from("private-unknown"),
+        Buffer.concat([headline, field(0x1a, "private-stack")]),
+        Buffer.concat([headline, Buffer.from([0x12, 0x80])]),
+        Buffer.concat([headline, Buffer.from([0x12, 0x02, 0xff, 0xfe])]),
+        Buffer.concat([headline, field(0x12, "private-fragment".repeat(1200))]),
+      ]) {
+        const failure = yield* turn(bytes);
+        assert.equal(failure?.code, "harness_error");
+        assert.equal(
+          failure?.message,
+          "Antigravity stopped this turn. Scient could not read the error details. Check for partial results before retrying.",
+        );
+      }
       assert.deepEqual(yield* turn(Buffer.from("Agent execution terminated due to error.")), {
         class: "provider_error",
-        message: "Antigravity stopped this turn because of an error.",
+        message:
+          "Antigravity stopped this turn. No error details were available. Check for partial results before retrying.",
         code: "harness_error",
         retryable: null,
       });
