@@ -214,3 +214,27 @@ it("does not join a paragraph inside a group or across an opaque command", () =>
     expect(doc.source()).toBe(before);
   }
 });
+
+it("uses the same source transaction for a raw paragraph split and a native break", () => {
+  const body = "One ordinary word near \\unknowncmd{a} here.";
+  for (const native of [true, false]) {
+    const doc = open(body);
+    const original = doc.source();
+    const p = doc.paper;
+    const point = { block: 0, field: 0, caret: 4 };
+    expect(p.actions!(point)).toContain("split");
+    expect(
+      native
+        ? p.replaceSelection!(p.revision, point, point, "\n\n")
+        : p.transform!(p.revision, point, point.caret, "split"),
+    ).toBe(true);
+    expect(doc.source()).toBe(original.replace("ordinary", "\n\nordinary"));
+    const fresh = createScientexSession(doc.source()).paper;
+    expect(p.length).toBe(2);
+    for (let i = 0; i < p.length; i++) expect(p.block(i)).toEqual(fresh.block(i));
+    expect(p.history(false)).toBe(true);
+    expect(doc.source()).toBe(original);
+    expect(p.history(true)).toBe(true);
+    expect(doc.source()).toBe(original.replace("ordinary", "\n\nordinary"));
+  }
+});

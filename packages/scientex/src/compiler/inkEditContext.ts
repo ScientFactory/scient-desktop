@@ -77,7 +77,21 @@ export function plain(item: Entry) {
   return item.view.paragraph && f.length === 1 && !f[0]!.math && item.source === f[0]!.text;
 }
 
+export function canSplitRawProse(item: Entry, p: InkPoint) {
+  const field = item.view.fields[p.field];
+  return (
+    item.block.node.type === "latexRawBlock" &&
+    !!item.view.richParagraph &&
+    !item.view.generatedInvocation &&
+    !!field &&
+    !field.math &&
+    p.caret > 0 &&
+    p.caret < field.text.length
+  );
+}
+
 export interface EditContext {
+  splitRawProse(point: InkPoint): boolean;
   readonly blocks: Entry[];
   readonly doc: LatexVisualDocument;
   readonly eol: string;

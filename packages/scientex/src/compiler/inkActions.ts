@@ -4,7 +4,13 @@ import { latexHeadingSource } from "../latexHeadingSource";
 import { editLatexTable, latexTableStructureEditable } from "../latexTableAuthoring";
 import { type InkAction, type InkPoint, type InkStyle } from "../display";
 import { type Entry } from "./inkProjection";
-import { plain, editTarget, type EditContext, type EditTarget } from "./inkEditContext";
+import {
+  canSplitRawProse,
+  plain,
+  editTarget,
+  type EditContext,
+  type EditTarget,
+} from "./inkEditContext";
 
 const styleCommandMap: Readonly<Record<InkStyle, string>> = {
   bold: "textbf",
@@ -146,7 +152,7 @@ export function createActions(edit: EditContext) {
     ) {
       a.push("split");
     }
-    if (item.view.paragraph && !f.math) a.push("split");
+    if ((item.view.paragraph && !f.math) || canSplitRawProse(item, p)) a.push("split");
     if (isPara && !f.math) {
       if (
         item.ranges[p.field] === 0 &&
@@ -221,6 +227,7 @@ export function createActions(edit: EditContext) {
       return editList(edit, targetEdit, action);
     }
     if (action === "split") {
+      if (canSplitRawProse(current, p)) return p.caret === end && edit.splitRawProse(p);
       if (current.view.heading) {
         // Keep the complete authored heading (including any short title,
         // star and label) and give its successor a separate paragraph id.

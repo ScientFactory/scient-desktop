@@ -51,7 +51,12 @@ import {
 import { editableFragmentLimit } from "./model";
 import { createActions } from "./inkActions";
 import { createCommand } from "./inkCommands";
-import { pointByteOffset, createClipboard, localClipboardSource } from "./inkClipboard";
+import {
+  isBalancedLatexSlice,
+  pointByteOffset,
+  createClipboard,
+  localClipboardSource,
+} from "./inkClipboard";
 
 export type { Owner, VisualProjectSource } from "./inkEditContext";
 // Keep history with the live source owner. No callbacks or DOM survive a remount.
@@ -862,6 +867,35 @@ export function createInkSession(
     compileFresh,
     commit,
     insertBlocksAt,
+    // Opaque blocks depend on surrounding TeX definitions. Compiling the
+    // halves in isolation can give a different view after reopening.
+    splitRawProse(point) {
+      const entry = blocks[point.block]!;
+      if (macroOrigins.has(entry.block) || loopOffsets.has(entry.block)) return false;
+      const offset = pointByteOffset(entry, point.field, point.caret);
+      if (
+        offset === null ||
+        !entry.source.startsWith(entry.view.fields[point.field]!.text, offset - point.caret) ||
+        !isBalancedLatexSlice(entry.source.slice(0, offset)) ||
+        !isBalancedLatexSlice(entry.source.slice(offset))
+      )
+        return false;
+      const at = start(point.block);
+      if (!snapshot.source.startsWith(entry.source, at)) return false;
+      const pos = at + offset;
+      const target = owner
+        .read?.()
+        ?.map({ snapshotId: snapshot.id, assembled: { from: pos, to: pos } });
+      if (owner.read && !target) return false;
+      const replacement = target?.physical.normalizeInsertion?.(eol + eol) ?? eol + eol;
+      return writeSource(
+        {
+          source: snapshot.source,
+          patches: [{ start: pos, end: pos, expected: "", replacement }],
+        },
+        "edit",
+      );
+    },
     get revision() {
       return revision;
     },

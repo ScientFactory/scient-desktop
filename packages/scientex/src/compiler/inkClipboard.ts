@@ -12,7 +12,7 @@ import { latexCommentRanges } from "./syntax";
 import { rawCellRange } from "./inkFloats";
 import { unsafe } from "./inkFields";
 import { type Entry, describe } from "./inkProjection";
-import { plain, type EditContext } from "./inkEditContext";
+import { canSplitRawProse, plain, type EditContext } from "./inkEditContext";
 
 // A complete object may contain non-editable parts. Keep those in the
 // compiler, off the system clipboard. The key holds no document or session.
@@ -151,7 +151,7 @@ function crossesSlideCommand(entry: Entry, first: number, last: number) {
   return false;
 }
 
-function isBalancedLatexSlice(slice: string): boolean {
+export function isBalancedLatexSlice(slice: string): boolean {
   let depth = 0;
   let inMath = false;
   for (let i = 0; i < slice.length; i++) {
@@ -1355,24 +1355,17 @@ export function createClipboard(
         after: { point: from, items: [empty] },
       });
     }
-    // A source-backed prose run may share a raw block with an unknown
-    // command. Enter in its interior needs a paragraph splice. A literal
-    // newline would print as a space and leave the projection out of sync.
-    const rawBreak =
+    if (
       (text === "\n" || text === "\n\n") &&
-      left.block.node.type === "latexRawBlock" &&
-      left.view.richParagraph &&
-      !left.view.generatedInvocation &&
+      unit === undefined &&
       from.block === to.block &&
       from.field === to.field &&
       from.caret === to.caret &&
-      from.caret > 0 &&
-      from.caret < left.view.fields[from.field]!.text.length &&
-      !left.view.fields[from.field]!.math &&
-      unit === undefined;
+      canSplitRawProse(left, from)
+    )
+      return edit.splitRawProse(from);
     if (
       unit === undefined &&
-      !rawBreak &&
       (left.view.table || left.view.slide || left.block.node.type === "latexRawBlock")
     ) {
       const result = literalEdit(left, from, to, text);
@@ -1385,7 +1378,7 @@ export function createClipboard(
       from.block === to.block &&
       lines.length > 1 &&
       !unit &&
-      (left.block.node.type === "paragraph" || rawBreak) &&
+      left.block.node.type === "paragraph" &&
       !left.view.fields[from.field]?.math &&
       !left.view.fields[to.field]?.math &&
       (from.field === to.field || !left.hasProtectedChip)
