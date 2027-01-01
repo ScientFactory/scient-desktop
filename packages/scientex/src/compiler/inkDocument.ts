@@ -270,7 +270,9 @@ export function createInkSession(
       const inverse = inverseDeltas.get(previous);
       if (
         inverse &&
-        !inverse.inserted &&
+        // A burst can begin by replacing a range. Its original bytes stay
+        // in the inverse while subsequent insertions extend the new text.
+        inverse.removed &&
         inverse.start + inverse.removed.length === lastDelta.start
       ) {
         const combined: Step = { at: step.at, before: previous.before, after: step.after };
@@ -1250,7 +1252,7 @@ export function createInkSession(
     selectionSteps,
     selectionBounds,
     selection,
-    replaceSelection(version, from, to, text, unit) {
+    replaceSelection(version, from, to, text, unit, typingGroup) {
       const entry = blocks[from.block];
       if (entry && macroOrigins.has(entry.block)) {
         if (
@@ -1271,7 +1273,7 @@ export function createInkSession(
           field.text.slice(0, from.caret) + text + field.text.slice(to.caret),
         );
       }
-      return replaceSelection(version, from, to, text, unit);
+      return replaceSelection(version, from, to, text, unit, typingGroup);
     },
     clipboard,
     localClipboardSource,

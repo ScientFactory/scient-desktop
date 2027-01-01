@@ -1289,6 +1289,7 @@ export function createClipboard(
     to: InkPoint,
     text: string,
     unit?: InkSelection["unit"],
+    typingGroup?: object,
   ) {
     if (text.length > 1000000 || !validRange(version, from, to, "replace", unit)) return false;
     const lines = text.split(/\r\n|\r|\n/u);
@@ -1437,15 +1438,26 @@ export function createClipboard(
         if (text || empty < 0) return false;
         dest = { field: empty, caret: 0 };
       }
-      return commit({
-        at: from.block,
-        selection: { prefix: before.length, suffix: after.length },
-        before: { point: { ...from }, items: [left] },
-        after: {
-          items: [next],
-          point: { block: from.block, ...dest },
+      return commit(
+        {
+          at: from.block,
+          selection: { prefix: before.length, suffix: after.length },
+          before: { point: { ...from }, items: [left] },
+          after: {
+            items: [next],
+            point: { block: from.block, ...dest },
+          },
         },
-      });
+        undefined,
+        left.block.node.type === "paragraph" &&
+          !cell &&
+          !unit &&
+          from.field !== to.field &&
+          !left.view.fields[from.field]?.math &&
+          !left.view.fields[to.field]?.math
+          ? typingGroup
+          : undefined,
+      );
     }
     // Rich cross-block replacement
     const startAtHead = from.field === 0 && from.caret === 0;

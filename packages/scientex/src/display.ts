@@ -612,6 +612,7 @@ export interface InkDocument {
     to: InkPoint,
     value: string,
     unit?: InkSelection["unit"],
+    typingGroup?: object,
   ): boolean;
   /** Resolve an original private copy only for a direct same-origin transfer. */
   localClipboardSource?(payload: InkClipboardPayload): string | undefined;

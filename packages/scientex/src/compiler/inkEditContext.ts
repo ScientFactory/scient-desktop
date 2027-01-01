@@ -95,7 +95,11 @@ export interface EditContext {
     allowTypeChange?: boolean,
   ): Entry | null;
   compileFresh(value: string, gap: string, idSuffix: string): Entry | null;
-  commit(step: Step, range?: { from: number; to: number; text: string }): boolean;
+  commit(
+    step: Step,
+    range?: { from: number; to: number; text: string },
+    typingGroup?: object,
+  ): boolean;
   insertBlocksAt(
     i: number,
     p: InkPoint,

@@ -96,7 +96,6 @@ export function mergeInkTyping<T extends Delta>(
   if (
     !prefix ||
     !previous ||
-    previous.removed ||
     next.removed ||
     previous.inserted !== prefix ||
     previous.start + prefix.length !== next.start

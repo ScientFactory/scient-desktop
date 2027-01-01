@@ -147,3 +147,47 @@ it("edits and restores a guided reviewer quotation without touching the environm
   expect(doc.source()).toContain(body);
   expect(open(body.replace("Guide: ", "")).paper.block(0).placeholder).toBeUndefined();
 });
+
+it("saves the original rich selection when typing continues after replacement", () => {
+  const original = "Start old $x$ end.";
+  using f = multiOwnerFixture(undefined, original);
+  const old = f.read().editorSnapshot;
+  const session = createInkSession(compileScientex(old.source, 0, old.setupSource), old, {
+    read: f.read,
+    write: f.write,
+    reveal: () => {},
+  });
+  const p = session.paper,
+    group = {};
+  const one = { undo: [], redo: [] },
+    project = { undo: [], redo: [] };
+  p.subscribe(() => {
+    const delta = session.historyDelta()!;
+    const prefix = session.mergedTypingPrefix();
+    advanceInkHistory(one, session.historyChange(), delta, prefix);
+    advanceProjectHistory(
+      project,
+      session.historyChange(),
+      [{ ...delta, path: "chapter.tex" }],
+      prefix,
+    );
+  });
+  expect(
+    p.replaceSelection!(
+      p.revision,
+      { block: 1, field: 0, caret: 6 },
+      { block: 1, field: 2, caret: 4 },
+      "a",
+      undefined,
+      group,
+    ),
+  ).toBe(true);
+  expect(p.replace(p.revision, { block: 1, field: 0, caret: 8 }, "Start ab.", group)).toBe(true);
+  const change = { removed: "old $x$ end", inserted: "ab" };
+  expect(one.undo).toMatchObject([change]);
+  expect(project.undo).toMatchObject([[change]]);
+  expect(p.history(false)).toBe(true);
+  expect(f.chapter.getSnapshot().draftSource).toBe(original);
+  expect(p.history(true)).toBe(true);
+  expect(f.chapter.getSnapshot().draftSource).toBe("Start ab.");
+});
