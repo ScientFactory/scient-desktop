@@ -227,9 +227,13 @@ export function measureDocument(
   let heights: number[] = [];
   let measured: number[] = [];
   let hydrateTimer = 0;
+  let lastHydration = 0;
+  let resumeTimer: number | undefined;
 
   let cancelled = false;
   function cancelHydration() {
+    window.clearTimeout(resumeTimer);
+    resumeTimer = undefined;
     if (hydrateTimer) {
       cancelAnimationFrame(hydrateTimer);
       hydrateTimer = 0;
@@ -275,6 +279,7 @@ export function measureDocument(
       return;
     }
     const started = performance.now();
+    lastHydration = started;
     const pending: { index: number; el: HTMLElement }[] = [];
     for (; cursor < paper.length; cursor++) {
       const i = cursor;
@@ -403,6 +408,19 @@ export function measureDocument(
     pageCuts,
     headingInsets,
     measureBlockParts,
+    // Visible rows are measured during the edit. Avoid forcing layout for
+    // distant rows in the same frame as typing. Keep making bounded progress
+    // even during continuous typing, without a timer per keystroke.
+    yieldToInput() {
+      if (!hydrateTimer || resumeTimer !== undefined || performance.now() - lastHydration >= 240)
+        return;
+      cancelAnimationFrame(hydrateTimer);
+      hydrateTimer = 0;
+      resumeTimer = window.setTimeout(() => {
+        resumeTimer = undefined;
+        if (!cancelled) hydrateTimer = requestAnimationFrame(hydrateNextChunk);
+      }, 120);
+    },
     resume() {
       if (!cancelled && suspended && !hydrateTimer) {
         suspended = false;

@@ -1,3 +1,4 @@
+import { withoutComments } from "./latexAuthoringModel";
 import { expect, it } from "vite-plus/test";
 import { assembleLatexProject } from "./latexProjectContext";
 import { createLatexEditorSourceSnapshot } from "./latexSourceEditPlan";
@@ -200,3 +201,30 @@ it.each([false, true])(
     ).toBeNull();
   },
 );
+
+it("publishes a verified prose prefix, falling back inside the math and past it", () => {
+  const f = rangeFixture("First.\n\nMeasure $x$ here.\n\nLast.");
+  const reused: boolean[] = [];
+  const { paper } = createInkSession(f.doc, f.read().editorSnapshot, {
+    read: f.read,
+    reveal: () => {},
+    write(request) {
+      const before = f.read().files.get(path)!;
+      const result = f.write(request);
+      if (!result.accepted) return result;
+      const after = f.read().files.get(path)!;
+      const local = publishParagraph(assemble(before), request, before, after);
+      if (local) expect(local).toEqual(assemble(after));
+      reused.push(!!local);
+      return result;
+    },
+  });
+  for (const [field, text] of ["We measure ", "y", " there."].entries())
+    expect(paper.replace(paper.revision, { block: 1, field, caret: text.length }, text)).toBe(true);
+  expect(reused).toEqual([true, false, false]);
+  expect(f.read().document.source).toContain("We measure $y$ there.");
+});
+
+it("keeps escaped percentages and newlines when scanning bibliography commands", () => {
+  expect(withoutComments("a\\%b % c\r\n\\\\% d\n%\ne")).toBe("a\\%b \n\\\\\n\ne");
+});

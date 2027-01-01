@@ -368,6 +368,17 @@ export function createInkSession(
         end: patch.end + delta,
       };
     }
+    const leadingProse = (entry: Entry, end: number) => {
+      const field = entry.view.fields[0];
+      return (
+        entry.block.node.type === "paragraph" &&
+        field &&
+        !field.math &&
+        entry.ranges[0] === 0 &&
+        end <= field.text.length &&
+        entry.source.startsWith(field.text)
+      );
+    };
     writing = true;
     try {
       const result = owner.write({
@@ -381,8 +392,8 @@ export function createInkSession(
         ...(expectedTarget &&
         before.items.length === 1 &&
         after.items.length === 1 &&
-        plain(before.items[0]!) &&
-        plain(after.items[0]!)
+        leadingProse(before.items[0]!, patch.end - at) &&
+        leadingProse(after.items[0]!, patch.start - at + patch.replacement.length)
           ? { paragraph: { from: at, to: at + original.length } }
           : {}),
       });

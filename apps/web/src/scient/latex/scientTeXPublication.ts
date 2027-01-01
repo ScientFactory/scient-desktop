@@ -26,7 +26,7 @@ function literalPatch(edit: LatexVisualEditRequest["edit"]) {
   }
 }
 
-// Only a literal paragraph inside a unique contiguous file can use this path.
+// Only leading literal text inside a unique contiguous file can use this path.
 // Keep physical coordinates separate from assembled offsets and include seams.
 export function publishParagraph(
   project: VisualProject,
@@ -78,6 +78,9 @@ export function publishParagraph(
 
   const patch = literalPatch(edit);
   const { from, to } = paragraph;
+  // A rich paragraph may have a math or formatting suffix. Keep the entire
+  // suffix byte-identical and prove the edit stays inside its literal prefix.
+  const literal = /^[\p{L}\p{M}\p{N} .,!?'"():+-]+/u.exec(source.slice(from, to))?.[0];
   // Standalone prose only. Never extend a command name or alter a directive,
   // its arguments, a paragraph separator or the document opening.
   if (
@@ -93,13 +96,16 @@ export function publishParagraph(
     from <= latexPreambleEnd(source) ||
     !/\r?\n\r?\n$/u.test(source.slice(Math.max(0, from - 4), from)) ||
     !/^\r?\n\r?\n/u.test(source.slice(to, to + 4)) ||
-    !/^[\p{L}\p{M}\p{N} .,!?'"():+-]+$/u.test(source.slice(from, to))
+    !literal ||
+    patch.end > from + literal.length ||
+    (from + literal.length < to && !/[\\$]/u.test(source[from + literal.length]!))
   )
     return null;
   const next = source.slice(0, patch.start) + patch.replacement + source.slice(patch.end);
   const text = next.slice(from, to + next.length - source.length);
   if (
     !text ||
+    (literal.length < to - from && !/^[\p{L}\p{N}]/u.test(text)) ||
     text.trim() !== text ||
     after.contents !==
       before.contents.slice(0, expectedTarget.start) +

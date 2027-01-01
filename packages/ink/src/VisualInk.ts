@@ -2593,6 +2593,7 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
 
   function bindPaperSubscription() {
     return paper.subscribe((point, changedAt, changedCount, dirty) => {
+      if (changedCount === 1) measurement.yieldToInput();
       resetReturn();
       scopeHistory = [];
       enteredContent = true;

@@ -14,16 +14,21 @@ export interface LatexReferenceChoice {
 }
 
 export function withoutComments(source: string) {
-  return source
-    .split(/\r?\n/u)
-    .map((line) => {
-      for (let index = 0; index < line.length; index++) {
-        if (line[index] === "\\") index++;
-        else if (line[index] === "%") return line.slice(0, index);
-      }
-      return line;
-    })
-    .join("\n");
+  // Visit comment candidates only. TeX treats a percent preceded by an
+  // odd run of backslashes as a literal. Keep the original line boundaries.
+  const parts: string[] = [];
+  let start = 0;
+  for (let i = source.indexOf("%"); i >= 0; i = source.indexOf("%", i + 1)) {
+    let j = i;
+    while (j && source[j - 1] === "\\") j--;
+    if ((i - j) % 2) continue;
+    parts.push(source.slice(start, i));
+    const end = source.indexOf("\n", i);
+    start = end < 0 ? source.length : end;
+    i = start;
+  }
+  parts.push(source.slice(start));
+  return parts.join("").replaceAll("\r\n", "\n");
 }
 
 /** An equation's title; the references worker has no catalog, so its choices are re-titled here. */
@@ -104,6 +109,7 @@ export function bibliographyChoices(source: string, file: string): LatexReferenc
 }
 
 export function bibliographyPaths(source: string, relativePath: string) {
+  if (!source.includes("\\bibliography") && !source.includes("\\addbibresource")) return [];
   const parent = relativePath.replaceAll("\\", "/").split("/").slice(0, -1);
   const paths: string[] = [];
   for (const match of withoutComments(source).matchAll(
