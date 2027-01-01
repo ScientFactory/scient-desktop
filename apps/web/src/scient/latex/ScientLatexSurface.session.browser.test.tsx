@@ -183,7 +183,7 @@ vi.mock("./scientTeX/LatexProjectVisualEditor", async () => {
       visual.props = props;
       const pane = useRef<HTMLDivElement>(null);
       return (
-        <div ref={pane} data-testid="visual-editor">
+        <div ref={pane} data-scient-ink="true" data-testid="visual-editor">
           {visual.hosts ? (
             <DocumentReaderControls
               label="Visual"

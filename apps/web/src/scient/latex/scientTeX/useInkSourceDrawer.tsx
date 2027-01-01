@@ -13,7 +13,7 @@ import { DockButton } from "../../writing/dockChrome";
 import { inkSourceScopes, type InkSourceScope } from "./inkSourceScopes";
 import "./inkSourceDrawer.css";
 import { InkLocalPreview } from "./InkLocalPreview";
-import { useLayoutEffect, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { createInkDrawerDraft } from "./inkDrawerDraft";
 import { useGT } from "gt-react";
 import { useStableCallback } from "~/hooks/useStableCallback";
@@ -91,6 +91,8 @@ export function useInkSourceDrawer(
     artwork?: HTMLElement | undefined;
     draft: string;
   } | null>(null);
+  const toggleRef = useRef<HTMLButtonElement>(null);
+  const drawerRef = useRef<HTMLElement>(null);
   const [outlet, setOutlet] = useState<HTMLDivElement | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [preview, setPreview] = useState(false);
@@ -100,6 +102,40 @@ export function useInkSourceDrawer(
     setAvailable(null);
     setPreview(target.preview === "auto");
   }
+  // An outside click must reach its destination. Keep a changed proposal
+  // in recovery, never silently apply arbitrary source or steal focus back.
+  const dismiss = useStableCallback((restoreFocus: boolean) => {
+    const dirty = checkpoint.pending();
+    if (!checkpoint.leave()) {
+      setNotice(gt`Recovery storage is full. Copy your text before leaving.`);
+      return;
+    }
+    setInspectedBlock(null);
+    if (dirty) setNotice(gt`Unapplied LaTeX saved in recovery.`);
+    if (restoreFocus) bindingRef.current?.focus({ preventScroll: true });
+  });
+  const open = !!inspectedBlock;
+  const selectedArtwork = inspectedBlock?.artwork;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listen across panes only while this drawer is mounted
+  useLayoutEffect(() => {
+    const drawer = drawerRef.current;
+    if (!open || !drawer) return;
+    function outside(event: PointerEvent) {
+      const target = event.target;
+      if (
+        !(target instanceof Element) ||
+        drawer?.contains(target) ||
+        toggleRef.current?.contains(target)
+      )
+        return;
+      // A repeated press on the artwork is a toggle, not another inspect request.
+      if (selectedArtwork?.contains(target)) event.stopPropagation();
+      dismiss(false);
+    }
+    const doc = drawer.ownerDocument;
+    doc.addEventListener("pointerdown", outside, true);
+    return () => doc.removeEventListener("pointerdown", outside, true);
+  }, [open, dismiss, selectedArtwork]);
   const handleInspectBlock = useStableCallback((block: number, artwork?: HTMLElement) => {
     if (inspectedBlock || bindingRef.current?.state() !== "clean") return;
     const original = session.blockSource(block);
@@ -129,6 +165,15 @@ export function useInkSourceDrawer(
       draft: snapshot.source.slice(target.from, target.to),
     });
   });
+
+  const toggleSource = () => {
+    if (inspectedBlock) {
+      dismiss(true);
+      return;
+    }
+    const view = bindingRef.current?.readSelection();
+    if (view?.active) handleInspectBlock(view.active.block);
+  };
 
   const scope = inspectedBlock?.scopes[inspectedBlock.level];
   const initial =
@@ -225,6 +270,7 @@ export function useInkSourceDrawer(
   const sourceDrawer =
     inspectedBlock && scope ? (
       <section
+        ref={drawerRef}
         data-scient-source-drawer="1"
         data-scope={scope.kind}
         aria-label={readOnly ? gt`View LaTeX` : gt`Edit LaTeX`}
@@ -282,9 +328,18 @@ export function useInkSourceDrawer(
                 return;
               }
               setInspectedBlock(null);
-              reveal(scope.from);
+              const editor = drawerRef.current?.querySelector("textarea");
+              const caret = editor?.selectionStart ?? 0;
+              const offset =
+                unchanged && editor
+                  ? editor.value
+                      .slice(0, caret)
+                      .replace(/\n/gu, initial.includes("\r\n") ? "\r\n" : "\n").length
+                  : (inspectedBlock.selection?.from ?? scope.from) - scope.from;
+              reveal(Math.min(scope.to, scope.from + offset));
             }}
           />
+          {inspectedBlock.artwork && unchanged && <div className="contents" ref={setOutlet} />}
           <span data-spacer="" />
           {!readOnly && whole && (
             <span data-confirm={confirmDelete || undefined}>
@@ -306,7 +361,6 @@ export function useInkSourceDrawer(
           )}
           <DockButton label={gt`Cancel`} icon={<X />} onClick={close} />
         </div>
-        {inspectedBlock.artwork && unchanged && <div ref={setOutlet} />}
         <div
           className="scient-ink-drawer-content"
           data-preview={(preview && available) || undefined}
@@ -352,5 +406,5 @@ export function useInkSourceDrawer(
     outlet && inspectedBlock?.artwork && unchanged
       ? { outlet, target: inspectedBlock.artwork }
       : null;
-  return { handleInspectBlock, sourceDrawer, artworkContext, checkpoint };
+  return { toggleSource, toggleRef, handleInspectBlock, sourceDrawer, artworkContext, checkpoint };
 }

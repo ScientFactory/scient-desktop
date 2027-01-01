@@ -2137,7 +2137,7 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
         }
         return;
       }
-      if ((field.math || field.cell) && paper.typeMath) {
+      if ((field.math || field.cell || input.value.includes("\\")) && paper.typeMath) {
         const result = paper.typeMath(
           version,
           { ...active, caret: input.selectionEnd },

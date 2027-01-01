@@ -2,11 +2,9 @@ import {
   AlignCenter,
   AlignLeft,
   AlignRight,
-  Grid3X3,
   Hash,
   ListOrdered,
   MoveHorizontal,
-  Omega,
   Square,
   TableCellsMerge,
   TableProperties,
@@ -31,29 +29,10 @@ export function InkObjectTools({
   runAction,
   runInkCommand,
   setActiveObjectPosition,
-  onMathPicker,
 }: InkToolActions & {
   setActiveObjectPosition: (value: string | null) => void;
-  onMathPicker: (picker: "matrix" | "symbols") => void;
 }) {
   const gt = useGT();
-  // The focused field can be math inside a table, heading or caption.
-  // Keep the enclosing controls available on that same row.
-  const mathButtons = inkState.math ? (
-    <>
-      <DockButton
-        label={gt`Symbols & structures`}
-        icon={<Omega aria-hidden="true" />}
-        onClick={() => onMathPicker("symbols")}
-      />
-      <DockButton
-        label={gt`Insert matrix`}
-        icon={<Grid3X3 aria-hidden="true" />}
-        onClick={() => onMathPicker("matrix")}
-      />
-    </>
-  ) : null;
-
   const tableContextToolbar = inkState.table ? (
     <div
       className="scient-latex-context-toolbar scient-latex-table-context"
@@ -64,7 +43,6 @@ export function InkObjectTools({
       data-context-position={gt`Table · row ${{ row: inkState.table.row + 1 }}, column ${{ column: inkState.table.column + 1 }}`}
       onClick={(event) => event.stopPropagation()}
     >
-      {mathButtons}
       <DockMenu
         label={gt`Rows & columns`}
         icon={<TableProperties aria-hidden="true" />}
@@ -201,7 +179,6 @@ export function InkObjectTools({
       }
       onClick={(event) => event.stopPropagation()}
     >
-      {mathButtons}
       {inkState.figureWidth !== null ? (
         <DockMenu
           label={gt`Width`}
@@ -243,7 +220,6 @@ export function InkObjectTools({
       data-context-position={gt`Code`}
       onClick={(event) => event.stopPropagation()}
     >
-      {mathButtons}
       <DockButton
         label={inkState.listingInfo.framed ? gt`Remove frame` : gt`Add frame`}
         icon={<Square aria-hidden="true" />}
@@ -281,7 +257,6 @@ export function InkObjectTools({
       data-context-position={gt`Heading ${{ level: inkState.heading.level }}`}
       onClick={(event) => event.stopPropagation()}
     >
-      {mathButtons}
       <DockButton
         label={inkState.heading.numbered ? gt`Remove heading number` : gt`Number heading`}
         icon={<Hash aria-hidden="true" />}
@@ -299,19 +274,7 @@ export function InkObjectTools({
         (tableContextToolbar ??
           figureContextToolbar ??
           listingContextToolbar ??
-          headingContextToolbar ??
-          (mathButtons && (
-            <div
-              className="scient-latex-context-toolbar"
-              data-context-presentation="inline"
-              role="toolbar"
-              aria-label={gt`Math tools`}
-              data-context-name={gt`Math`}
-              onClick={(event) => event.stopPropagation()}
-            >
-              {mathButtons}
-            </div>
-          )))}
+          headingContextToolbar)}
     </LatexContextTools>
   );
 }

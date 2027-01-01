@@ -1452,7 +1452,7 @@ export function createInkSession(
         version !== revision ||
         !current ||
         !field ||
-        (!field.math && !field.cell) ||
+        (!field.math && !field.cell && !current.view.paragraph) ||
         caret < 1 ||
         caret > text.length
       )

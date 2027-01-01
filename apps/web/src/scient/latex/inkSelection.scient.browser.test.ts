@@ -64,7 +64,7 @@ const expand = "{Control>}a{/Control}";
 const shrink = "{Alt>}{Shift>}{ArrowDown}{/Shift}{/Alt}";
 it("climbs from a numerator through fraction and inline math, then restores each smaller selection", async () => {
   using f = author("Before $\\frac{12}{34}+x$ after\n\nTail");
-  await userEvent.keyboard("{End}{ArrowRight}");
+  await userEvent.keyboard("{End}{ArrowRight}{ArrowRight}");
   const caret = f.input.selectionStart;
   for (const expected of [
     "$12$",

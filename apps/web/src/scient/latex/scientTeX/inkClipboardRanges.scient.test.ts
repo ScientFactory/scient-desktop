@@ -55,8 +55,8 @@ it.each([
   ["x^2", 1, "{a+b}^2"],
   ["x^2", 2, "x^{a+b}"],
   ["x_n", 2, "x_{a+b}"],
-  ["\\frac12", 1, "\\frac{a+b}2"],
-  ["\\frac12", 2, "\\frac1{a+b}"],
+  ["\\frac12", 2, "\\frac{a+b}2"],
+  ["\\frac12", 3, "\\frac1{a+b}"],
 ] as const)(
   "preserves the full bare argument in %s at field %i as %s",
   (formula, index, result) => {
@@ -86,14 +86,22 @@ it("cuts a complete math object in a padded table cell and pastes back into the 
   const formula = "$\\frac{1}{2}$";
   const body = "\\begin{tabular}{ll}A & " + formula + " \\\\ B & test \\end{tabular}";
   const edit = session(body);
-  const { from, to, unit } = edit.paper.selectionSteps!(point(1))[2]!;
+  const { from, to, unit } = edit.paper.selectionSteps!(point(2))[2]!;
   const clip = edit.paper.clipboard!(0, from, to, unit)!;
   expect(clip.markup).toBe(formula);
   expect(edit.paper.replaceSelection!(0, from, to, "", unit)).toBe(true);
   expect(edit.source()).toBe(source(body.replace(formula, "")));
   expect(edit.paper.block(0).fields[1]).toMatchObject({ text: "", cell: { row: 0, column: 1 } });
   expect(edit.paper.paste!(edit.paper.revision, point(1), point(1), clip)).toBe(true);
-  expect(edit.paper.block(0).fields.map((f) => f.text)).toEqual(["A", "1", "2", "B", "test"]);
+  expect(edit.paper.block(0).fields.map((f) => f.text)).toEqual([
+    "A",
+    "",
+    "1",
+    "2",
+    "",
+    "B",
+    "test",
+  ]);
   expect(edit.paper.history(false)).toBe(true);
   expect(edit.paper.history(false)).toBe(true);
   expect(edit.source()).toBe(source(body));

@@ -1,4 +1,6 @@
 import { ArtworkTools } from "./ArtworkTools";
+import { DockButton } from "../writing/dockChrome";
+import { Play } from "lucide-react";
 import { T, useGT } from "gt-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "~/components/ui/button";
@@ -36,7 +38,7 @@ export function DrawingCanvas(props: {
     message: string | null;
   } | null>(null);
   const status = !admitted
-    ? gt`Drawing preview is off. You can continue editing in Source.`
+    ? null
     : result?.permission === permission &&
         result.width === widthInches &&
         result.ratio === rasterPixelRatio
@@ -79,28 +81,11 @@ export function DrawingCanvas(props: {
   const request = () => setPermission({ paint, attempt: (permission?.attempt ?? 0) + 1 });
   return (
     <div ref={root} tabIndex={0} className="scient-latex-tikz" contentEditable={false}>
-      {status !== null && (props.schematic ?? <span>{props.label ?? gt`Protected drawing`}</span>)}
+      {(!admitted || status !== null) &&
+        (props.schematic ?? <span>{props.label ?? gt`Protected drawing`}</span>)}
       <ArtworkTools root={root}>
-        {!admitted && (
-          <div>
-            <p>
-              <T>
-                Preview runs this drawing and its document preamble with host TeX/Lua. It has the
-                environment’s filesystem authority; this is not a sandbox. Only run source you
-                trust.
-              </T>
-            </p>
-            <Button type="button" variant="outline" size="sm" onClick={request}>
-              <T>Run this drawing preview</T>
-            </Button>
-          </div>
-        )}
-        {admitted && (
-          <Button type="button" variant="outline" size="sm" onClick={request}>
-            <T>Run drawing preview again</T>
-          </Button>
-        )}
-        {status !== null && (
+        <DrawingPermission admitted={admitted} request={request} />
+        {admitted && status !== null && (
           <div className="scient-latex-tikz-status" role="status">
             {status}
           </div>
@@ -110,8 +95,44 @@ export function DrawingCanvas(props: {
         ref={canvas}
         role="img"
         aria-label={props.label ?? gt`TikZ drawing`}
-        hidden={status !== null}
+        hidden={!admitted || status !== null}
       />
     </div>
+  );
+}
+
+function DrawingPermission({ admitted, request }: { admitted: boolean; request: () => void }) {
+  const gt = useGT();
+  const [show, setShow] = useState(false);
+  return (
+    <>
+      <DockButton
+        label={gt`Drawing preview`}
+        icon={<Play />}
+        active={show}
+        onClick={() => setShow(!show)}
+      />
+      {show && (
+        <div className="order-last basis-full text-xs">
+          <p>
+            <T>
+              Only run trusted drawings. TeX/Lua runs the drawing and preamble with filesystem
+              access, outside a sandbox.
+            </T>
+          </p>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              setShow(false);
+              request();
+            }}
+          >
+            {admitted ? gt`Run drawing preview again` : gt`Run this drawing preview`}
+          </Button>
+        </div>
+      )}
+    </>
   );
 }

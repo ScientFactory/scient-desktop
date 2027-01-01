@@ -1423,4 +1423,3 @@ restrictions.
    by clause 1 of GUST-FONT-LICENSE.txt
 
    doc/fonts/lm/GUST-FONT-LICENSE.txt
-

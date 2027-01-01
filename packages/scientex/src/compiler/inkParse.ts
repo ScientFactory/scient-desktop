@@ -1624,10 +1624,11 @@ export function parseMath(
 
   function row(depth: number, inCell?: string, inline = false): InkNode | undefined {
     const items: InkNode[] = [];
-    // Keep the span consumed by the cell parser. An atom's own selection
+    // Keep the span consumed by the row parser. An atom's own selection
     // scope may be inside an extra pair of grouping braces.
     const spans =
-      inCell && (inCell.endsWith("matrix") || inCell === "cases" || inCell === "array")
+      depth === 0 ||
+      (inCell && (inCell.endsWith("matrix") || inCell === "cases" || inCell === "array"))
         ? new Map<InkNode, { from: number; to: number }>()
         : undefined;
     const fences: { index: number; from: number; styles: number }[] = [];
@@ -1768,7 +1769,7 @@ export function parseMath(
       const structure =
         spans &&
         !fences.length &&
-        (base.kind === "frac" || base.kind === "root" || base.kind === "grid");
+        (base.kind === "frac" || (inCell && (base.kind === "root" || base.kind === "grid")));
       if (source[pos] !== "^" && source[pos] !== "_") {
         // An argument has two distinct stops at its right edge. Reuse
         // the following literal run when possible so typing at the outer
@@ -1818,7 +1819,7 @@ export function parseMath(
     if (fences.length) return;
     closeStyles(0);
     if (spans?.size) {
-      // In a cell containing just a fraction, the existing fields belong
+      // In a row containing just a fraction, the existing fields belong
       // to its arguments. Give the parent row its own gaps. A literal run
       // already supplies both ends, and adjacent structures share one gap.
       const rowItems: InkNode[] = [];
@@ -1837,7 +1838,7 @@ export function parseMath(
         if (span && items[index + 1]?.kind !== "run") rowItems.push(gap(span.to));
       }
       const cell: InkNode = { kind: "row", items: rowItems };
-      structuredCells.add(cell);
+      if (inCell) structuredCells.add(cell);
       return cell;
     }
     if (!items.length) return run(source, pos, pos, true);

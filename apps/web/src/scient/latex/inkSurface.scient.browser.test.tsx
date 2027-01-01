@@ -144,7 +144,7 @@ it("jumps directly to page 30, edits the second denominator, saves, recovers ref
       display.display,
       paper.paragraphLayout?.(target),
     );
-    const stop = plan.stops.find((s) => s.offset === display.fields[5]!.from + 1)!;
+    const stop = plan.stops.find((s) => s.offset === display.fields[8]!.from + 1)!;
 
     // Jump directly to the sheet containing block `target`.
     const start = performance.now();
@@ -175,13 +175,10 @@ it("jumps directly to page 30, edits the second denominator, saves, recovers ref
     expect(input.value).toBe("2");
     expect(input.selectionStart).toBe(1);
     const click = performance.now() - start;
-    const mathTools = () => root.querySelector('[role="toolbar"][aria-label="Math tools"]');
-    await expect.poll(mathTools).toBeTruthy();
-    expect(mathTools()?.textContent).toBe("");
-    expect(mathTools()?.querySelector('button[aria-label="Insert matrix"] svg')).toBeTruthy();
-    expect(
-      mathTools()?.querySelector('button[aria-label="Symbols & structures"] svg'),
-    ).toBeTruthy();
+    const position = () => root.querySelector(".scient-document-footer-position")?.textContent;
+    await expect.poll(position).toBe("Equation");
+    expect(root.querySelector('.scient-latex-reader-footer [aria-label="Math tools"]')).toBeNull();
+    expect(root.querySelector(".scient-document-footer-count")).toBeNull();
     const times: number[] = [];
     input.addEventListener("beforeinput", () => times.push(performance.now()));
     input.addEventListener("input", () => {
@@ -303,7 +300,9 @@ it("connects Visual toolbar, shortcuts, outline, search, zoom and table tools to
     await userEvent.keyboard("{Tab}");
     expect(input.value).toBe("Hello world");
     await expect.poll(() => root.querySelector(".scient-latex-context-toolbar")).toBeNull();
-    expect(root.querySelector(".scient-document-footer-position")).toBeNull();
+    await expect
+      .poll(() => root.querySelector(".scient-document-footer-position")?.textContent)
+      .toBe("Text");
     expect(
       root.querySelector('.scient-latex-reader-footer [aria-label="Edit LaTeX"] svg'),
     ).toBeTruthy();
@@ -311,6 +310,9 @@ it("connects Visual toolbar, shortcuts, outline, search, zoom and table tools to
     await userEvent.keyboard("{Control>}b{/Control}");
     expect(f.read().document.source).toContain("\\textbf{Hello} world");
 
+    await expect
+      .poll(() => root.querySelector(".scient-document-footer-position")?.textContent)
+      .toContain("Bold");
     // Undo / Redo buttons in Visual's toolbar are enabled and wired to Ink.
     const undoBtn = root.querySelector<HTMLButtonElement>('button[aria-label="Undo"]')!;
     const redoBtn = root.querySelector<HTMLButtonElement>('button[aria-label="Redo"]')!;
@@ -777,9 +779,17 @@ it("renders and edits complex manuscripts (equations, multicols, nested lists, c
     const sketch = root.querySelector<SVGElement>("[data-ink-sketch]")!;
     expect(sketch).toBeTruthy();
     sketch.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0 }));
-    await expect
-      .poll(() => root.querySelector("[data-scient-source-drawer]")?.textContent)
-      .toContain("Run this drawing preview");
+    const consent = () =>
+      root.querySelector<HTMLButtonElement>(
+        '[data-scient-source-drawer] button[aria-label="Drawing preview"]',
+      );
+    await expect.poll(consent).toBeTruthy();
+    const controls = () => root.querySelector("[data-scient-source-drawer]")?.textContent;
+    expect(controls()).not.toContain("Run this drawing preview");
+    expect(controls()).not.toContain("filesystem");
+    consent()!.click();
+    await expect.poll(controls).toContain("Run this drawing preview");
+    expect(controls()).toContain("filesystem");
     await userEvent.keyboard("{Escape}");
     expect(f.read().document.source).toBe(f.initial);
     // Tab until we reach "Panel A."

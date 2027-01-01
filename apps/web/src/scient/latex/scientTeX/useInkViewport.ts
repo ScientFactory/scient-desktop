@@ -69,7 +69,6 @@ const EMPTY_INK_STATE: InkViewState = {
   state: "clean",
 };
 
-const EMPTY_WORDS = { total: 0, selected: null as number | null };
 function sameStringArray(a: readonly string[], b: readonly string[]): boolean {
   if (a === b) return true;
   if (a.length !== b.length) return false;
@@ -213,7 +212,6 @@ export function useInkViewport(options: InkDocumentOptions) {
   const [referenceReturn, setReferenceReturn] = useState<{ back: () => void } | null>(null);
   const [artworkTargets, setArtworkTargets] = useState(new Map<string, HTMLElement>());
   const [livePage] = useState(() => readerValue(1));
-  const [liveWords] = useState(() => readerValue(EMPTY_WORDS));
   const [drafts] = useState(() => readerValue(false));
   const [pageCount, setPageCount] = useState(1);
   const [inkState, setInkState] = useState<InkViewState>(EMPTY_INK_STATE);
@@ -228,12 +226,8 @@ export function useInkViewport(options: InkDocumentOptions) {
     settings.onLocalDraftChange?.(dirty);
   });
   const drawerDraft = useStableCallback((value: boolean) => report("drawer", value));
-  const { handleInspectBlock, sourceDrawer, artworkContext, checkpoint } = useInkSourceDrawer(
-    doc,
-    setNotice,
-    draftKey,
-    drawerDraft,
-  );
+  const { handleInspectBlock, toggleSource, toggleRef, sourceDrawer, artworkContext, checkpoint } =
+    useInkSourceDrawer(doc, setNotice, draftKey, drawerDraft);
   const editing = useStableCallback((value: boolean) => settings.onEditingChange(value));
   const draft = useStableCallback((value: boolean) => report("field", value));
   const opened = useStableCallback(() =>
@@ -386,21 +380,10 @@ export function useInkViewport(options: InkDocumentOptions) {
     const unwatch = watchPosition(visualScroll.current);
     const initialSnap = view.snapshot();
     setInkState(initialSnap);
-    liveWords.set({
-      total: Math.max(initialSnap.totalWords, initialSnap.selectedWords ?? 0),
-      selected: initialSnap.selectedWords,
-    });
     setPageCount(view.pageCount());
     livePage.set(view.page());
     const unsubscribe = view.subscribe(() => {
       const next = view.snapshot();
-      const words = {
-        total: Math.max(next.totalWords, next.selectedWords ?? 0),
-        selected: next.selectedWords,
-      };
-      const prevWords = liveWords.read();
-      if (prevWords.total !== words.total || prevWords.selected !== words.selected)
-        liveWords.set(words);
       setInkState((prev) => (sameToolbarInkState(prev, next) ? prev : next));
       setPageCount((current) => (current === next.pageCount ? current : next.pageCount));
     });
@@ -439,7 +422,6 @@ export function useInkViewport(options: InkDocumentOptions) {
     handleInspectBlock,
     syncZoomFrame,
     livePage,
-    liveWords,
   ]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- swap updated Scientex sessions into the mounted Ink viewport in place
@@ -457,14 +439,10 @@ export function useInkViewport(options: InkDocumentOptions) {
       view.setScrollTop(top);
       const nextSnap = view.snapshot();
       setInkState(nextSnap);
-      liveWords.set({
-        total: Math.max(nextSnap.totalWords, nextSnap.selectedWords ?? 0),
-        selected: nextSnap.selectedWords,
-      });
       setPageCount(view.pageCount());
       livePage.set(view.page());
     });
-  }, [bindingRef, canOpen, session, syncZoomFrame, livePage, liveWords]);
+  }, [bindingRef, canOpen, session, syncZoomFrame, livePage]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keep Ink's read-only state synchronized with document permissions and recovery offers
   useLayoutEffect(() => {
@@ -570,9 +548,9 @@ export function useInkViewport(options: InkDocumentOptions) {
     artworkContext,
     referenceReturn,
     sourceDrawer,
-    handleInspectBlock,
+    toggleSource,
+    toggleRef,
     livePage,
-    liveWords,
     drafts,
     pageCount,
     inkState,

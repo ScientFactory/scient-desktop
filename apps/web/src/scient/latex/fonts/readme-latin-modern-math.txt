@@ -21,7 +21,7 @@ License:
   %
   % This work consists of the files listed
   % in the MANIFEST-Latin-Modern-Math.txt file.
- 
+
 ###########################################################################
 ############          A BRIEF DESCRIPTION OF THE FONT          ############
 ###########################################################################
@@ -30,15 +30,15 @@ Latin Modern Math is a math companion for the Latin Modern family
 of fonts (see http://www.gust.org.pl/projects/e-foundry/latin-modern) in
 the OpenType format.
 
-The math OTF fonts should contain a special table, MATH, described in the 
-confidential Microsoft document "The MATH table and OpenType Features 
+The math OTF fonts should contain a special table, MATH, described in the
+confidential Microsoft document "The MATH table and OpenType Features
 for Math Processing". Moreover, they should contain a broad collection
 of special characters (see "Draft Unicode Technical Report #25.
 UNICODE SUPPORT FOR MATHEMATICS" by Barbara Beeton, Asmus Freytag,
 and Murray Sargent III). In particular, math OTF fonts are expected
-to contain the following scripts: a basic serif script (regular, bold, 
-italic and bold italic), a calligraphic script (regular and bold), 
-a double-struck script, a fraktur script (regular and bold), a sans-serif 
+to contain the following scripts: a basic serif script (regular, bold,
+italic and bold italic), a calligraphic script (regular and bold),
+a double-struck script, a fraktur script (regular and bold), a sans-serif
 script (regular, bold, oblique and bold oblique), and a monospaced script.
 
 The basic script is, obviously, Latin Modern. Some scripts, however,
@@ -51,7 +51,7 @@ be subject to change), belonging, however, to the "TeX circle":
   * the double struck script is excerpted from Alan Jeffrey's bbold font
     (http://www.tug.org/texlive/Contents/live/texmf-dist/doc/latex/bbold/bbold.pdf)
 
-  * the sans serif and monospaced alphabets are excerpted from 
+  * the sans serif and monospaced alphabets are excerpted from
     the Latin Modern Sans and Latin Modern Mono fonts
     (http://www.gust.org.pl/projects/e-foundry/latin-modern);
     sans serif bold Greek symbols (required by the already mentioned

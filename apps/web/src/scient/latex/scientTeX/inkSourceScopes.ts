@@ -120,6 +120,7 @@ export function inkSourceScopes(
     local(formula, "math", "auto");
   }
   if (context?.nested) local(context.nested, "math", "auto");
+  for (const style of context?.styles ?? []) local(style, "text", "manual");
   if (context?.cell) local(context.cell, "cell", "manual");
   if (context?.caption) local(context.caption, "caption", "manual");
   const kind = context?.display

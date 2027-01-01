@@ -65,7 +65,6 @@ import type { MatrixEnvironment } from "../../math/input/matrix";
 import { VisualWorkspace } from "../VisualWorkspace";
 import { LatexInsertMenu, LatexInsertMenuContent } from "../LatexInsertMenu";
 import { LatexMathMenuItems } from "../LatexMathMenuItems";
-import { LatexMatrixDialog } from "../LatexMatrixDialog";
 import { LatexLinkDialog } from "../LatexLinkDialog";
 import { LatexFigureInsertDialog } from "../LatexFigureInsertDialog";
 import { LatexBibliographyDialog } from "../LatexBibliographyDialog";
@@ -99,16 +98,6 @@ import { useInkViewport } from "./useInkViewport";
 import { useInkFind } from "./useInkFind";
 import { useInkFormatting } from "./useInkFormatting";
 import { InkObjectTools } from "./InkObjectTools";
-function InkDocumentFooter({
-  words,
-  ...props
-}: Omit<ComponentProps<typeof DocumentFooter>, "words"> & {
-  words: ReturnType<typeof readerValue<{ total: number; selected: number | null }>>;
-}) {
-  const current = useSyncExternalStore(words.subscribe, words.read, words.read);
-  return <DocumentFooter {...props} words={current} />;
-}
-
 function InkVisualNotice(props: { message: ReactNode; children: ReactNode }) {
   return (
     <div className="scient-latex-visual-notice" role="status" aria-live="polite">
@@ -203,7 +192,7 @@ export function InkEditor({
   const [shortcutsOpen, setShortcutsOpen] = useState<boolean | null>(null);
   const [shortcutHint, setShortcutHint] = useState("");
   const [insertOpen, setInsertOpen] = useState(false);
-  const [mathPicker, setMathPicker] = useState<"matrix" | "symbols" | null>(null);
+  const [mathPicker, setMathPicker] = useState(false);
   const [matrixEnvironment, setMatrixEnvironment] = useState<MatrixEnvironment>("bmatrix");
   const [activeObjectPosition, setActiveObjectPosition] = useState<string | null>(null);
   const [linkDialog, setLinkDialog] = useState<{ open: boolean; text: string } | null>(null);
@@ -243,9 +232,9 @@ export function InkEditor({
     artworkContext,
     referenceReturn,
     sourceDrawer,
-    handleInspectBlock,
+    toggleSource,
+    toggleRef,
     livePage,
-    liveWords,
     drafts,
     pageCount,
     inkState,
@@ -421,7 +410,7 @@ export function InkEditor({
       return true;
     }
     if (id === "math.palette") {
-      setMathPicker("symbols");
+      setMathPicker(true);
       return true;
     }
     if (id === "math.inline") return runAction("inlineMath");
@@ -562,7 +551,7 @@ export function InkEditor({
         )
           setNotice(gt`This change is unavailable here.`);
       }}
-      onSymbols={() => setMathPicker("symbols")}
+      onSymbols={() => setMathPicker(true)}
     />
   );
   const writingMathBar = (
@@ -779,11 +768,7 @@ export function InkEditor({
   );
 
   const localSourceLabel = readOnly ? gt`View LaTeX` : gt`Edit LaTeX`;
-  const openLocalSource = () => {
-    const current = binding.current?.snapshot();
-    if (current?.active && current.state === "clean") handleInspectBlock(current.active.block);
-  };
-  const localSourceDisabled = !inkState.active || inkState.state !== "clean" || !!sourceDrawer;
+  const localSourceDisabled = !sourceDrawer && (!inkState.active || inkState.state !== "clean");
   const historyBar = (
     <>
       <DockButton
@@ -818,16 +803,15 @@ export function InkEditor({
     <InkObjectTools
       {...tools}
       readOnly={readOnly || !!sourceDrawer}
-      onMathPicker={setMathPicker}
       setActiveObjectPosition={setActiveObjectPosition}
     />
   );
-  const footerPosition = (() => {
+  const location = (() => {
+    if (inkState.math && !inkState.table) return gt`Equation`;
     if (activeObjectPosition)
       return activeObjectPosition.slice(0, 1).toUpperCase() + activeObjectPosition.slice(1);
     if (inkState.table)
       return gt`Table · row ${{ row: inkState.table.row + 1 }}, column ${{ column: inkState.table.column + 1 }}`;
-    if (inkState.math) return gt({ context: "where the caret is in the document" })`Equation`;
     if (inkState.heading) {
       const style = headingStyles.find((candidate) => candidate.level === inkState.heading!.level);
       return style
@@ -851,6 +835,12 @@ export function InkEditor({
     if (inkState.title) return gt`Title`;
     return messages(WRITING_COMMAND_LABELS.text);
   })();
+
+  const styles = inkState.styles.map((style) => {
+    const command = style === "code" ? "inlineCode" : style === "strike" ? "strikethrough" : style;
+    return messages(WRITING_COMMAND_LABELS[command]);
+  });
+  const footerPosition = [location, ...styles].join(" \u00b7 ");
 
   const searchBar = findOpen ? (
     <ScientFindBar controller={findController} snapshot={findSnapshot} />
@@ -902,10 +892,8 @@ export function InkEditor({
   };
 
   const authoringContext = {
-    get source() {
-      return session.current().setupSource;
-    },
-    preamble: session.current().setupSource,
+    source: setupSource,
+    preamble: setupSource,
     prepare: () => binding.current?.state() === "clean",
     reportError: setNotice,
     renameLabel: () => false,
@@ -930,17 +918,17 @@ export function InkEditor({
           onRetry={journalOffer?.recovery === recovery ? retryJournalImport : undefined}
         />
       )}
-      {mathPicker === "symbols" && !readOnly && (
+      {mathPicker && !readOnly && (
         <SymbolPicker
           picker
           onOpen={() => {}}
-          onDismiss={() => setMathPicker(null)}
+          onDismiss={() => setMathPicker(false)}
           onReturnToMath={() => {
-            setMathPicker(null);
+            setMathPicker(false);
             binding.current?.focus({ preventScroll: true });
           }}
           onInsert={(symbol) => {
-            setMathPicker(null);
+            setMathPicker(false);
             if (
               !binding.current?.command({
                 kind: "insertMath",
@@ -974,7 +962,8 @@ export function InkEditor({
             aria-expanded={!!sourceDrawer}
             disabled={localSourceDisabled}
             onMouseDown={(event) => event.preventDefault()}
-            onClick={openLocalSource}
+            ref={toggleRef}
+            onClick={toggleSource}
           >
             <CodeXml size={16} aria-hidden="true" />
           </button>
@@ -1385,39 +1374,6 @@ export function InkEditor({
                   }}
                 />
               ) : null}
-              <LatexMatrixDialog
-                display={!mathActive}
-                open={mathPicker === "matrix"}
-                environment={matrixEnvironment}
-                onEnvironmentChange={setMatrixEnvironment}
-                onOpenChange={(open, outside) => {
-                  if (open) return;
-                  setMathPicker(null);
-                  returnToEditor(outside);
-                }}
-                onInsert={(choice) => {
-                  setMathPicker(null);
-                  const env = choice.environment;
-                  if (env === "aligned") {
-                    runAction("aligned");
-                  } else if (env === "cases") {
-                    runAction("cases");
-                  } else {
-                    const matrixEnv = env === "smallmatrix" ? "matrix" : env;
-                    if (
-                      !binding.current?.command({
-                        kind: "insertMatrix",
-                        environment: matrixEnv,
-                        rows: choice.rows,
-                        columns: choice.columns,
-                        display: choice.display,
-                      })
-                    )
-                      setNotice(gt`This change is unavailable here.`);
-                  }
-                  binding.current?.focus({ preventScroll: true });
-                }}
-              />
             </>
           ),
           references:
@@ -1459,17 +1415,20 @@ export function InkEditor({
               {visualNotice}
               {readerHost ? null : searchBar}
               {readerHost ? (
-                <InkDocumentFooter
+                <DocumentFooter
                   label={gt`Document status`}
                   className="scient-latex-reader-footer"
-                  position={null}
-                  words={liveWords}
+                  position={footerPosition}
+                  words={null}
                   leading={readerControls}
                 >
                   {contextTools}
-                </InkDocumentFooter>
+                </DocumentFooter>
               ) : (
-                <footer className="scient-latex-reader-footer">{readerControls}</footer>
+                <footer className="scient-latex-reader-footer">
+                  {readerControls}
+                  <span className="scient-document-footer-position">{footerPosition}</span>
+                </footer>
               )}
               <InkEditingStatus
                 drafts={drafts}

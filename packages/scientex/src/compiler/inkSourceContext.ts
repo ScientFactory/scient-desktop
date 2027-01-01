@@ -1,3 +1,4 @@
+import { proseMarks } from "./inkProse";
 import { latexSourceCommands } from "../latexSourceSyntax";
 import { isLatexTikz } from "../latexTikz";
 import { commandFullRange, type FieldRange } from "./fields";
@@ -41,6 +42,22 @@ export function sourceContext(entry: Entry, field: number | undefined, artwork?:
               source.slice(from, to),
             ),
         );
+  // Anchor a style to the actual source field. Identical text can occur
+  // multiple times and the active field can be nested in a longer group.
+  function styledRanges() {
+    if (field === undefined || location === undefined || artwork !== undefined) return [];
+    const run = view.fields[field];
+    if (!run?.styles?.length || run.math) return [];
+    const ranges = [];
+    for (const command of latexSourceCommands(source)) {
+      if (command.from >= location) break;
+      if (!proseMarks.has(command.name)) continue;
+      const mark = commandFullRange(source, command.name, [command]);
+      if (mark && mark.argument.from <= location && location + run.text.length <= mark.argument.to)
+        ranges.push({ from: mark.from, to: mark.to });
+    }
+    return ranges.reverse();
+  }
   function imageCommand() {
     if (artwork === undefined) return;
     const panel =
@@ -58,6 +75,7 @@ export function sourceContext(entry: Entry, field: number | undefined, artwork?:
   }
   return {
     caption,
+    styles: styledRanges(),
     cell,
     formula,
     nested,

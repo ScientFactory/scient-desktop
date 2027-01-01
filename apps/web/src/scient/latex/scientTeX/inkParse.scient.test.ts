@@ -10,6 +10,10 @@ function run(text: string, from: number, math = true): InkNode {
   return { kind: "run", text, math, from, to: from + text.length };
 }
 
+function boundary(at: number): InkNode {
+  return { kind: "run", math: true, text: "", from: at, to: at, cellBoundary: true };
+}
+
 function symbol(text: string, from: number, to: number): InkNode {
   return { kind: "symbol", text, from, to };
 }
@@ -31,7 +35,13 @@ it("maps each control word to one glyph with its original UTF-16 source span", (
 
 it("distinguishes source spellings and preserves symbol slots in nested groups", () => {
   expect(parseLine("$\\frac{\\phi}{\\varphi}$")).toEqual(
-    row({ kind: "frac", top: symbol("ϕ", 7, 11), bottom: symbol("φ", 13, 20) }),
+    row(
+      row(
+        boundary(1),
+        { kind: "frac", top: symbol("ϕ", 7, 11), bottom: symbol("φ", 13, 20) },
+        boundary(21),
+      ),
+    ),
   );
   expect(parseLine("$\\le\\leq\\ge\\geq$")).toEqual(
     row(row(symbol("≤", 1, 4), symbol("≤", 4, 8), symbol("≥", 8, 11), symbol("≥", 11, 15))),
@@ -61,14 +71,18 @@ it("keeps paragraph-relative UTF-16 offsets through nested slots and repeated gl
   expect(parseLine(source)).toEqual(
     row(
       run("😀 ", 0, false),
-      {
-        kind: "frac",
-        top: {
-          kind: "root",
-          body: { kind: "script", base: run("x", 16), sup: run("2", 19) },
+      row(
+        boundary(4),
+        {
+          kind: "frac",
+          top: {
+            kind: "root",
+            body: { kind: "script", base: run("x", 16), sup: run("2", 19) },
+          },
+          bottom: { kind: "frac", top: run("x", 30), bottom: run("2", 33) },
         },
-        bottom: { kind: "frac", top: run("x", 30), bottom: run("2", 33) },
-      },
+        boundary(36),
+      ),
       run(" end", 37, false),
     ),
   );
@@ -91,11 +105,17 @@ it("binds both orders to one base and takes only one unbraced Unicode scalar", (
 it("anchors empty runs at insertion offsets, including distinct empty slots", () => {
   expect(parseLine("")).toEqual(row(run("", 0, false)));
   expect(parseLine("$\\frac{}{}$")).toEqual(
-    row({
-      kind: "frac",
-      top: run("", 7),
-      bottom: run("", 9),
-    }),
+    row(
+      row(
+        boundary(1),
+        {
+          kind: "frac",
+          top: run("", 7),
+          bottom: run("", 9),
+        },
+        boundary(10),
+      ),
+    ),
   );
   expect(parseLine("$\\sqrt{}^{}_{}$")).toEqual(
     row({
@@ -119,17 +139,21 @@ it("keeps both fraction spellings and nested slots in original UTF-16 coordinate
   expect(parseLine(source)).toEqual(
     row(
       run("😀 ", 0, false),
-      {
-        kind: "frac",
-        displayStyle: true,
-        top: run("𝑥", source.indexOf("𝑥")),
-        bottom: {
+      row(
+        boundary(5),
+        {
           kind: "frac",
-          compact: true,
-          top: run("2", source.indexOf("2")),
-          bottom: run("2", source.lastIndexOf("2")),
+          displayStyle: true,
+          top: run("𝑥", source.indexOf("𝑥")),
+          bottom: {
+            kind: "frac",
+            compact: true,
+            top: run("2", source.indexOf("2")),
+            bottom: run("2", source.lastIndexOf("2")),
+          },
         },
-      },
+        boundary(source.indexOf("\\)")),
+      ),
       run("3", source.indexOf("3")),
       run("!", source.length - 1, false),
     ),
@@ -151,12 +175,18 @@ it.each(["equation", "equation*"])(
     const p = prefix.length;
     expect(parseLine(source)).toEqual(
       row(
-        row(symbol("∂", p, p + 8), symbol("×", p + 8, p + 14), {
-          kind: "frac",
-          compact: true,
-          top: run("1", p + 21),
-          bottom: run("2", p + 24),
-        }),
+        row(
+          symbol("∂", p, p + 8),
+          symbol("×", p + 8, p + 14),
+          boundary(p + 14),
+          {
+            kind: "frac",
+            compact: true,
+            top: run("1", p + 21),
+            bottom: run("2", p + 24),
+          },
+          boundary(p + 26),
+        ),
       ),
     );
   },
@@ -244,11 +274,17 @@ it.each(["matrix", "pmatrix", "bmatrix", "aligned"])(
 it.each(["equation", "equation*"])("keeps multiline %s offsets in the physical source", (env) => {
   const source = "  \\begin{" + env + "}\r\n  \\frac{1}{23}\n\\end{" + env + "}\r";
   expect(parseLine(source)).toEqual(
-    row({
-      kind: "frac",
-      top: run("1", source.indexOf("1")),
-      bottom: run("23", source.indexOf("23")),
-    }),
+    row(
+      row(
+        boundary(source.indexOf("\\frac")),
+        {
+          kind: "frac",
+          top: run("1", source.indexOf("1")),
+          bottom: run("23", source.indexOf("23")),
+        },
+        boundary(source.indexOf("\n\\end")),
+      ),
+    ),
   );
 });
 

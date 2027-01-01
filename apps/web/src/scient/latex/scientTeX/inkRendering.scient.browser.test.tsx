@@ -51,6 +51,9 @@ it("only paints a drawing on request, using its portal width, and cancels on unm
     await expect.poll(() => outlet.querySelector("button")).toBeTruthy();
     expect(paint).not.toHaveBeenCalled();
     outlet.querySelector("button")!.click();
+    await expect.poll(() => outlet.textContent).toContain("filesystem");
+    expect(paint).not.toHaveBeenCalled();
+    outlet.querySelectorAll("button")[1]!.click();
     await expect.poll(() => screen.container.querySelector("canvas")?.hidden).toBe(false);
     expect(paint).toHaveBeenCalledTimes(1);
     expect(paint.mock.calls[0]![0].widthInches).toBeCloseTo(4);

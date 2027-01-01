@@ -473,18 +473,17 @@ stops. Review the result before continuing.
 
 ### The footer and object controls
 
-The footer follows the current editing context. It shows object controls on the
-left and your position and estimated word count on the right, for example
-“Table · row 3, column 2”, “1,284 words” or “12 of 1,284 words”. Math, code,
-comments, commands and reference keys are excluded from the count.
+The footer shows the caret's location and active formatting, such as a heading,
+proof, equation, table cell or bold text. Object controls appear on the left.
+Use **Formatting > Math** for brackets, matrices and symbols.
 
-Click inside an object to edit its content on paper and use its footer controls.
-Common controls include **Rows & columns**, **Appearance** and **Edit LaTeX**.
-Other properties open in a compact panel above the footer. Clicking anywhere in
-the footer, including its empty space and word count, retains the active object
-and its open options. Click elsewhere, use Close or press Escape to close the
-options; closing does not discard unfinished fields. Opening a submenu or symbol
-picker retains the object.
+The **Edit LaTeX** code icon opens the source at the caret or selection. Expand
+to edit the enclosing command or block. Click the icon again or click elsewhere
+to close the editor. Unapplied changes go to recovery and leave the document
+unchanged. Use **Apply** to commit a change or **Cancel** to discard it.
+
+For drawings, the play icon reveals the host execution warning. Only **Run this
+drawing preview** authorizes execution. Use it only with trusted source.
 
 Referenceable objects show a compact label field or **Add label**. Enter or blur
 commits a valid unique key; invalid or duplicate keys remain drafts, and Escape

@@ -599,7 +599,7 @@ export function inkContext(
   };
 }
 
-const marks = new Map<string, InkRowPresentation>([
+export const proseMarks: ReadonlyMap<string, InkRowPresentation> = new Map([
   ["textbf", "bold"],
   ["textit", "italic"],
   ["emph", "italic"],
@@ -1420,7 +1420,7 @@ export function inkProse(
       return false;
     }
 
-    const style = marks.get(name);
+    const style = proseMarks.get(name);
     if (style) {
       const body = inkProse(text, context, arg.from, arg.to, depth + 1, proof, options);
       if (!body) return false;

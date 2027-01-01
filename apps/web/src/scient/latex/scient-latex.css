@@ -1400,6 +1400,14 @@
   border-top: 1px solid var(--border);
   background: var(--background);
 }
+.scient-latex-reader-footer > .scient-document-footer-position {
+  min-width: 0;
+  max-width: min(16rem, 40%);
+  margin-inline: 8px 12px;
+  color: var(--muted-foreground);
+  font-size: 12px;
+  white-space: nowrap;
+}
 .scient-latex-reader-footer > .scient-document-controls {
   flex: 1;
   width: auto;

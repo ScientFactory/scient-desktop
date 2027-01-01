@@ -16,7 +16,9 @@ export function useReviewEditor(surfaceRef: RefObject<HTMLElement | null>, enabl
         )
       )
         return;
-      const editor = (event.target as Element | null)?.closest?.("diffs-container, .ProseMirror");
+      const editor = (event.target as Element | null)?.closest?.(
+        "diffs-container, .ProseMirror, [data-scient-ink]",
+      );
       if (editor && last.current?.deref() !== editor) last.current = new WeakRef(editor);
     };
     const controller = new AbortController();

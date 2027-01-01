@@ -347,3 +347,25 @@ it("tabs over a table formula exit and still reaches it with ArrowRight", async 
   await userEvent.keyboard("{Shift>}{Tab}{/Shift}{End}{ArrowRight}.");
   expect(f.source()).toMatch(/\$\{x\}\$\.\s*&\s*2/u);
 });
+
+it.each(["frac", "tfrac", "dfrac"])(
+  "types on either side of a new %s without leaving inline math",
+  async (name) => {
+    using f = author("Before after");
+    await userEvent.keyboard("{Home}{ArrowRight>7/}");
+    expect(f.view.apply("inlineMath")).toBe(true);
+    await userEvent.keyboard("\\" + name + " g{ArrowRight}h{ArrowRight}+3");
+    const fraction = "{\\" + name + "{g}{h}}";
+    expect(f.source()).toContain("$" + fraction + "+3$");
+    await userEvent.keyboard("{Home}{ArrowLeft>5/}2");
+    expect(f.source()).toContain("$2" + fraction + "+3$");
+    expect(f.view.state()).toBe("clean");
+  },
+);
+
+it("starts a formula command immediately beside existing math without parking the surrounding prose", async () => {
+  using f = author("Before $\\frac{g}{h}$the encoder chooses");
+  await userEvent.keyboard("{Tab}{Tab}{Tab}j\\tfrac a{ArrowRight}b{ArrowRight}+k");
+  expect(f.view.state()).toBe("clean");
+  expect(f.source()).toContain("j$\\tfrac{a}{b}+k$the encoder chooses");
+});

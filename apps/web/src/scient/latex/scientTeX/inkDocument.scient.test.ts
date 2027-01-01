@@ -26,14 +26,18 @@ function open(body: string) {
 it("edits the second fraction, shifts following addresses, and round trips through the project writer", () => {
   const f = open("Twin $\\frac{1}{2}$ and $\\frac{1}{2}$.\r\n\r\nTail\r\n\r\n% retain");
   const { paper } = f;
-  const hit = { block: 0, field: 5, caret: 2 };
+  const hit = { block: 0, field: 8, caret: 2 };
   expect(paper.block(0).fields.map((v) => v.text)).toEqual([
     "Twin ",
+    "",
     "1",
     "2",
+    "",
     " and ",
+    "",
     "1",
     "2",
+    "",
     ".",
   ]);
   expect(JSON.stringify(paper.block(0))).not.toContain("frac{");
@@ -52,8 +56,16 @@ it("preserves cell ownership for repeated table values and embedded math", () =>
     "\\begin{tabular}{lr}\r\nTwin & Twin \\\\\r\nTwin & $\\frac{1}{2}$ \\\\\r\n\\end{tabular}",
   );
   const { paper } = f;
-  expect(paper.block(0).fields.map((v) => v.text)).toEqual(["Twin", "Twin", "Twin", "1", "2"]);
-  expect(paper.replace(0, { block: 0, field: 4, caret: 2 }, "27")).toBe(true);
+  expect(paper.block(0).fields.map((v) => v.text)).toEqual([
+    "Twin",
+    "Twin",
+    "Twin",
+    "",
+    "1",
+    "2",
+    "",
+  ]);
+  expect(paper.replace(0, { block: 0, field: 5, caret: 2 }, "27")).toBe(true);
   expect(paper.replace(1, { block: 0, field: 2, caret: 4 }, "Last")).toBe(true);
   expect(f.current().source).toBe(f.initial.replace("{2}", "{27}").replace("Twin & $", "Last & $"));
 });
@@ -157,7 +169,7 @@ it.each([false, true])(
     expect(i).toBeGreaterThanOrEqual(0);
     // The paragraph after this include belongs to a different physical file
     // (or a second occurrence). Even a whitespace-only boundary is off limits.
-    expect(session.paper.transform!(0, { block: i, field: 6, caret: 1 }, 1, "joinNext")).toBe(
+    expect(session.paper.transform!(0, { block: i, field: 10, caret: 1 }, 1, "joinNext")).toBe(
       false,
     );
     expect(version).toBe(0);
@@ -168,7 +180,7 @@ it.each([false, true])(
       ]),
     ).toBe(false);
     expect(version).toBe(0);
-    expect(session.paper.replace(0, { block: i, field: 5, caret: 2 }, "27")).toBe(!repeated);
+    expect(session.paper.replace(0, { block: i, field: 8, caret: 2 }, "27")).toBe(!repeated);
     if (!repeated) {
       const saved = project.files.get(chapter)!.contents;
       expect(saved).toBe(original.replace("{2}$.", "{27}$."));
@@ -193,8 +205,10 @@ it("keeps spaces between bursts and preserves physical lines when editing wrappe
   expect(paper.block(1).fields.map((v) => v.text)).toEqual([
     "A wrapped",
     "line with ",
+    "",
     "1",
     "2",
+    "",
     ".",
   ]);
   expect(paper.replace(2, { block: 1, field: 1, caret: 5 }, "lines with ")).toBe(true);
@@ -227,8 +241,8 @@ it("inserts a fraction on a selection and edits the new slot", () => {
   const f = open("Value 1 here.");
   const p = f.paper;
   expect(p.transform!(0, { block: 0, field: 0, caret: 6 }, 7, "fraction")).toBe(true);
-  expect(p.block(0).fields.map((v) => v.text)).toEqual(["Value ", "1", "", " here."]);
-  expect(p.replace(1, { block: 0, field: 2, caret: 1 }, "2")).toBe(true);
+  expect(p.block(0).fields.map((v) => v.text)).toEqual(["Value ", "", "1", "", "", " here."]);
+  expect(p.replace(1, { block: 0, field: 3, caret: 1 }, "2")).toBe(true);
   expect(f.current().source).toBe(f.initial.replace("1", "$\\frac{1}{2}$"));
   expect(p.history(false)).toBe(true);
   expect(p.history(false)).toBe(true);

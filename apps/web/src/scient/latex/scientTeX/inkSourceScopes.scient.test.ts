@@ -30,7 +30,7 @@ it("targets the second copy of an inline fraction by address and expands to the 
   const equation = "\\frac{1}{2}";
   const paragraph = "Twin $" + equation + "$ and $" + equation + "$.";
   const { inspect, session } = open(paragraph);
-  const scopes = inspect(5);
+  const scopes = inspect(8);
   expect(scopes.map((s) => s.source)).toEqual([equation, "$" + equation + "$", paragraph]);
   expect(scopes[0]).toMatchObject({
     from: session.current().source.lastIndexOf(equation),
@@ -38,7 +38,7 @@ it("targets the second copy of an inline fraction by address and expands to the 
     wrap: "inline",
     preview: "auto",
   });
-  expect(inspect(5, 0, 1)[0]).toMatchObject({ kind: "selection", source: "2", wrap: "inline" });
+  expect(inspect(8, 0, 1)[0]).toMatchObject({ kind: "selection", source: "2", wrap: "inline" });
   expect(inspect(0, 0, 2)[0]).toMatchObject({ kind: "selection", source: "Tw", preview: "manual" });
 });
 
@@ -130,4 +130,14 @@ it("resolves a plain table cell separately from the caption and table", () => {
   expect(field).toBeGreaterThanOrEqual(0);
   expect(inspect(field)[0]).toMatchObject({ kind: "cell", source: "North", preview: "manual" });
   expect(inspect(0)[0]).toMatchObject({ kind: "caption", source: "Names", preview: "manual" });
+});
+
+it("follows the caret into the second styled phrase and expands nested marks in order", () => {
+  const phrase = "\\textbf{a \\emph{word}}";
+  const paragraph = phrase + " and " + phrase + ".";
+  const { inspect, session } = open(paragraph);
+  const index = session.paper.block(0).fields.findLastIndex((f) => f.text === "word");
+  const scopes = inspect(index, 2);
+  expect(scopes.map((s) => s.source)).toEqual(["\\emph{word}", phrase, paragraph]);
+  expect(scopes[0]?.from).toBe(session.current().source.lastIndexOf("\\emph"));
 });

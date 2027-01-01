@@ -20,6 +20,7 @@ it("keeps ordinary prose full width and opens a preview for inline math", async 
   const container = document.createElement("div");
   container.style.cssText = "height:640px;width:900px";
   document.body.append(container);
+  let revealed: number | undefined;
   function Harness() {
     const [current, setCurrent] = useState(owner.snapshot);
     return (
@@ -32,6 +33,9 @@ it("keeps ordinary prose full width and opens a preview for inline math", async 
           sourceSnapshot={current}
           onEditingChange={() => {}}
           onOpenSource={() => {}}
+          onOpenSourceAt={(offset) => {
+            revealed = offset;
+          }}
           onEdit={(request) => {
             const outcome = owner.edit(request);
             if (outcome.accepted) setCurrent(outcome.snapshot);
@@ -51,6 +55,24 @@ it("keeps ordinary prose full width and opens a preview for inline math", async 
     await expect.poll(input, { timeout: 20000 }).toBeTruthy();
     input()!.focus();
     await expect.poll(() => open()?.disabled).toBe(false);
+    open()!.click();
+    await expect.poll(drawer).toBeTruthy();
+    await userEvent.click(open()!);
+    await expect.poll(drawer).toBeNull();
+    open()!.click();
+    await expect.poll(drawer).toBeTruthy();
+    const outside = document.createElement("button");
+    outside.textContent = "Outside";
+    outside.style.cssText = "position:fixed;top:8px;right:8px;z-index:1000;padding:6px";
+    document.body.append(outside);
+    try {
+      await userEvent.click(outside);
+      await expect.poll(drawer).toBeNull();
+      expect(document.activeElement).toBe(outside);
+    } finally {
+      outside.remove();
+    }
+    input()!.focus();
     open()!.click();
     await expect.poll(drawer).toBeTruthy();
     const directory = import.meta.env.VITE_INK_DRAWER_CAPTURE;
@@ -75,9 +97,17 @@ it("keeps ordinary prose full width and opens a preview for inline math", async 
       .toContain("predicted");
     await userEvent.keyboard("{Escape}");
     expect(document.activeElement).toBe(input());
+    input()!.setSelectionRange(8, 8);
+    open()!.click();
+    await expect.poll(() => drawer()?.selectionStart).toBe(8);
+    action("Open in Source")!.click();
+    expect(revealed).toBe(initial.indexOf("The predicted") + 8);
+    await expect.poll(drawer).toBeNull();
+    input()!.focus();
     input()!.setSelectionRange(4, 13);
     open()!.click();
     await expect.poll(() => drawer()?.value).toBe("predicted");
+    expect([drawer()!.selectionStart, drawer()!.selectionEnd]).toEqual([0, 9]);
     expect(action("Delete block")).toBeNull();
     await userEvent.keyboard("{Escape}");
     expect([input()!.selectionStart, input()!.selectionEnd]).toEqual([4, 13]);
@@ -116,6 +146,14 @@ it("keeps ordinary prose full width and opens a preview for inline math", async 
     await expect.poll(() => owner.snapshot.source).toBe(initial.replace("$p$", "$p+q$"));
     await userEvent.keyboard("{Control>}z{/Control}");
     await expect.poll(() => owner.snapshot.source).toBe(initial);
+    input()!.focus();
+    open()!.click();
+    await expect.poll(drawer).toBeTruthy();
+    await userEvent.keyboard("{End}unapplied");
+    await userEvent.click(open()!);
+    await expect.poll(drawer).toBeNull();
+    expect(owner.snapshot.source).toBe(initial);
+    expect(readStoredRecovery(key)?.text).toContain("unapplied");
   } finally {
     clearVisualDraft(key);
     const saved = readStoredRecovery(key);
