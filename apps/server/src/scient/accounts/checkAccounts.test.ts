@@ -641,3 +641,60 @@ it.effect("reads the person's sign-out again right before a look opens the page"
     expect(looked.operations).not.toContain("open");
   }),
 );
+
+it.effect("an automatic sign-in that lost the connection is unreachable, and the row stays", () =>
+  Effect.gen(function* () {
+    const allowed: AccountSummary = {
+      ...account,
+      controls: { ...account.controls, access: "allowed" },
+      signIn: { state: "unknown", at: "2026-01-01T00:00:00.000Z" },
+    };
+    const fake = fakeAccounts({ accounts: [allowed], values: { password: "synthetic-password" } });
+    const operations: string[] = [];
+    const broker = PreviewAutomationBroker.of({
+      connect: () => Effect.succeed(Stream.empty),
+      focusHost: () => Effect.void,
+      respond: () => Effect.void,
+      invoke: <A>(request: Parameters<PreviewAutomationBroker["Service"]["invoke"]>[0]) =>
+        Effect.sync(() => {
+          operations.push(request.operation);
+          const { expression } = request.input as { expression?: string };
+          if (request.operation === "accountCookies") return [] as A;
+          if (request.operation !== "evaluate")
+            return {
+              tabId: "tab-fixture",
+              tabs: [{ tabId: "tab-fixture", url, profileId: "default", ownedByCaller: true }],
+            } as A;
+          return (
+            expression?.includes("finalUrl")
+              ? { ...page, passwordField: true }
+              : {
+                  origin: "null",
+                  username: null,
+                  password: null,
+                  otp: null,
+                  submit: null,
+                  challenge: null,
+                  signedIn: false,
+                  broken: true,
+                  unreached: true,
+                }
+          ) as A;
+        }),
+    });
+    const look = yield* lookBeforeRun(
+      allowed,
+      EnvironmentId.make("env-fixture"),
+      "task:hours",
+    ).pipe(
+      Effect.provideService(AccountsService, fake.service),
+      Effect.provideService(PreviewAutomationBroker, broker),
+    );
+    // The run waits for the connection, not for the person.
+    expect(look).toEqual({ state: "unknown", unreachable: true, looked: false });
+    // What the site did show is kept: its session had ended.
+    expect(fake.checks).toMatchObject([{ state: "signed-out" }]);
+    expect(fake.uses.map((use) => use.signInOutcome)).toEqual([undefined]);
+    expect(operations).not.toContain("accountType");
+  }),
+);
