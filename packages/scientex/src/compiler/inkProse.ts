@@ -1,3 +1,4 @@
+import { TEXT_SYMBOLS, textAccent } from "./tokens";
 import { isBalancedLatexSlice } from "./syntax";
 import { latexDocumentCommand } from "../latexDocumentStructure";
 import {
@@ -480,13 +481,10 @@ export function inkContext(
       }
     }
     if (attrs?.kind === "bibliography" && attrs.sourceMeta?.bibliographySource) {
-      for (const [j, entry] of (attrs.sourceMeta.entries ?? []).entries()) {
-        const num = String(j + 1);
-        citations.set(
-          entry.key,
-          citations.has(entry.key) || entry.displayLabel !== null ? "" : num,
-        );
-        citationsList.push({ key: entry.key, number: num });
+      for (const entry of attrs.sourceMeta.entries ?? []) {
+        const number = entry.displayLabel ?? "";
+        citations.set(entry.key, citations.has(entry.key) ? "" : number);
+        citationsList.push({ key: entry.key, number });
       }
     }
     // A graphic containing a figure can itself be classified as a protected float.
@@ -627,19 +625,6 @@ export const proseMarks: ReadonlyMap<string, InkRowPresentation> = new Map([
   ["textup", "serif"],
   ["textsc", "serif"],
 ]);
-
-const ACCENTS: Readonly<Record<string, string>> = {
-  "'": "\u0301",
-  "`": "\u0300",
-  "^": "\u0302",
-  '"': "\u0308",
-  "~": "\u0303",
-  "=": "\u0304",
-  H: "\u030b",
-  c: "\u0327",
-  v: "\u030c",
-  u: "\u0306",
-};
 
 // A newly authored statement has no document counter until the edit commits.
 // Its editable body and styling still come from the document declaration.
@@ -1201,15 +1186,10 @@ export function inkProse(
       fixed("\n", at + lb[0].length);
       return true;
     }
-    // Diacritic accents: \"a, \'e, \H{o}, \c{c}, etc.
-    const accent = /^\\(['`^"~]|(?:H|c|v|u)(?=\{))(?:\{(\\[ij]|[A-Za-z])\}|([A-Za-z]))/u.exec(tail);
-    if (accent) {
-      const mark = ACCENTS[accent[1]!];
-      if (mark) {
-        const letter = (accent[2] ?? accent[3])!.replace(/^\\/u, "");
-        fixed((letter + mark).normalize("NFC"), at + accent[0].length);
-        return true;
-      }
+    const accent = textAccent(tail);
+    if (accent && !Object.hasOwn(context.setup?.math.macros ?? {}, tail[1]!)) {
+      fixed(accent.text, at + accent.source.length);
+      return true;
     }
     // An escaped punctuation token has a literal caret on either side,
     // even when adjacent tokens leave no editable text between them.
@@ -1313,11 +1293,20 @@ export function inkProse(
       }
     }
 
+    if (!declared && Object.hasOwn(TEXT_SYMBOLS, name)) {
+      const delimiter = /^(?:\{\}|[ \t]*)/u.exec(text.slice(cursor, end))!;
+      fixed(TEXT_SYMBOLS[name]!, cursor + delimiter[0].length);
+      return true;
+    }
     if (!declared && (name === "TeX" || name === "LaTeX")) {
       fixed(name, cursor);
       return true;
     }
     const deck = context.setup?.beamer;
+    if (name === "newblock" && !declared && !deck?.redefined.has(name)) {
+      fixed(" ", cursor);
+      return true;
+    }
     if (deck?.enabled && !deck.redefined.has(name)) {
       if (
         !declared &&
@@ -1346,10 +1335,6 @@ export function inkProse(
           .filter(Boolean);
         options.onProtectedChip?.();
         fixed([...new Set(labels)].join(" / ") || "\u2b1a", atom.end, { chip: true });
-        return true;
-      }
-      if (!declared && name === "newblock") {
-        fixed(" ", cursor);
         return true;
       }
       // Legacy seminar decks often set centering before a frame title.

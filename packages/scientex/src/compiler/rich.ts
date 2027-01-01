@@ -235,6 +235,7 @@ function parsePartPreview(source: string): JSONContent | null {
 
 export interface BibliographyEntry {
   key: string;
+  customLabel: boolean;
   displayLabel: string | null;
   body: string;
   source: string;
@@ -269,6 +270,9 @@ export function parseBibliographyPreview(source: string): JSONContent | null {
   const matches = [...masked.matchAll(/\\bibitem\s*(?:\[([^[\]]*)\]\s*)?\{([^{}\\\s]+)\}/gu)];
   if (matches.length > 100) return null;
   const firstEntry = matches[0]?.index ?? body.length;
+  // Only an unlabelled \bibitem advances the list counter. An unreadable
+  // optional label must never turn into a plausible but incorrect number.
+  let number = 0;
   const entries: BibliographyEntry[] = matches.map((match, index) => {
     const start = match.index + match[0].length;
     const end = matches[index + 1]?.index ?? body.length;
@@ -277,17 +281,17 @@ export function parseBibliographyPreview(source: string): JSONContent | null {
     const from = start + text.length - text.trimStart().length;
     const to = Math.max(from, start + text.trimEnd().length);
     const raw = body.slice(from, to);
-    const displayLabel = match[1] === undefined ? null : metadataText(match[1]);
+    const displayLabel = match[1] === undefined ? String(++number) : metadataText(match[1]);
     return {
       key: match[2]!,
+      customLabel: match[1] !== undefined,
       displayLabel,
       body: raw,
       source: body.slice(match.index, end),
       bodyFrom: from - match.index,
       bodyTo: to - match.index,
       // A comment inside an entry's text, or content its field cannot hold, keeps it locked.
-      editable:
-        latexInlineFieldContent(raw) !== null && (match[1] === undefined || displayLabel !== null),
+      editable: latexInlineFieldContent(raw) !== null && displayLabel !== null,
     };
   });
   return {

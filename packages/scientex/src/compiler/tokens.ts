@@ -114,7 +114,7 @@ export const TEXT_ACCENTS: Readonly<Record<string, string>> = {
   d: "\u0323",
 };
 
-function textAccent(source: string): { source: string; text: string } | null {
+export function textAccent(source: string): { source: string; text: string } | null {
   const command = /^\\(['"`^~=.]|[uvHckrbd](?![A-Za-z]))/u.exec(source);
   if (!command) return null;
   const argument =

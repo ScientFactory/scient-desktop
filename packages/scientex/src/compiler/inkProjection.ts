@@ -771,20 +771,23 @@ function readText(state: BlockState): InkNode | null | undefined {
       return null;
     let pos = meta.header.length;
     const items: InkNode[] = [];
+    const labels: string[] = [];
     for (const entry of meta.entries) {
       if (
-        !entry.editable ||
-        entry.displayLabel !== null ||
+        !entry.displayLabel ||
+        !state.source.startsWith(entry.source, pos) ||
         entry.source.slice(entry.bodyFrom, entry.bodyTo) !== entry.body
       )
         return null;
-      const found = state.source.indexOf(entry.source, pos);
-      if (found < 0 || state.source.slice(pos, found).trim() !== "") return null;
-      items.push(cell(state, entry.body, found + entry.bodyFrom, true));
-      pos = found + entry.source.length;
+      // The metadata dialog rewrites a whole entry. Ink instead edits
+      // literal runs in place, keeping comments and formatting in source.
+      items.push(cell(state, entry.body, pos + entry.bodyFrom, true));
+      labels.push("[" + entry.displayLabel + "]");
+      pos += entry.source.length;
     }
     if (state.source.slice(pos).trim() !== "\\end{thebibliography}") return null;
     state.list = "ordered";
+    state.listMarkers = { labels, style: "normal" };
     return { kind: "row", items };
   }
   if (state.node.type === "heading") return readHeading(state);

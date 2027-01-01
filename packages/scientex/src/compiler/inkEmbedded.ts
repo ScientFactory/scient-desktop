@@ -140,7 +140,7 @@ function readSlideBibliography(state: BlockState, source: string, base: number):
   let cursor = meta.header.length;
   const items: InkNode[] = [];
   for (const entry of meta.entries) {
-    if (entry.displayLabel !== null || !masked.startsWith(entry.source, cursor)) return null;
+    if (entry.customLabel || !masked.startsWith(entry.source, cursor)) return null;
     const from = cursor + entry.bodyFrom,
       to = cursor + entry.bodyTo;
     items.push(cell(state, source.slice(from, to), base + from, true, false, true));
