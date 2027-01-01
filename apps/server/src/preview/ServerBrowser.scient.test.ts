@@ -4520,6 +4520,7 @@ it.live("a step still waiting for the person is never sent after Stop", () =>
         enter,
         call("navigate", { url: "https://example.test/next" }),
         call("open", { url: "https://example.test/next", reuseExistingTab: true }),
+        call("close", AGENT_CLOSE_INPUT),
       ];
       for (const step of steps) {
         sessions[0]!.emit("Runtime.bindingCalled", {

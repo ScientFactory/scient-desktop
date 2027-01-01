@@ -139,12 +139,18 @@ it.effect("lists no tab a user signs in on, nor a university's own sign-in page"
       expect(listed).toMatchObject({ sessions: [] });
       expect(JSON.stringify(listed)).not.toContain("AuthState");
       // regression: closing one blamed the profile's access and sent the user to Settings.
-      for (const tabId of [site.tabId, idp.tabId])
-        expect((yield* close(tabId)).at(-1)?.result).toMatchObject({
-          _tag: "AccountsError",
-          reason: "denied",
-          message: "The user is signing in on this tab. Wait for scient_account_sign_in.",
-        });
+      expect((yield* close(site.tabId)).at(-1)?.result).toMatchObject({
+        _tag: "AccountsError",
+        reason: "denied",
+        message: "The user is signing in on this tab. Wait for scient_account_sign_in.",
+      });
+      const privatePage = (yield* close(idp.tabId)).at(-1)?.result;
+      expect(privatePage).toMatchObject({
+        _tag: "AccountsError",
+        reason: "denied",
+        message: expect.stringContaining("university sign-in page"),
+      });
+      expect(JSON.stringify(privatePage)).not.toContain("AuthState");
       expect((yield* manager.list({ threadId })).sessions).toHaveLength(2);
       // Once the sign-in ends, its tab is listed again; the sign-in page never is.
       yield* fake.service.removeAttempt("attempt-1");

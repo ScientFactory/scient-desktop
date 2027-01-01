@@ -148,10 +148,11 @@ export const visiblePreviewSessions = Effect.fn("AccountsAgent.visiblePreviewSes
 /** Why {@link visiblePreviewSessions} keeps this tab from the session: its profile, or a sign-in on it. */
 export const hiddenSessionRefusal = Effect.fn("AccountsAgent.hiddenSessionRefusal")(function* (
   scope: AccountSessionScope,
-  { profileId }: PreviewSessionSnapshot,
+  { profileId, tabId, navStatus }: PreviewSessionSnapshot,
 ) {
   const visible = yield* visibleProfiles(scope, profileId ? [profileId] : []);
-  return visible(profileId) ? signingInHere() : profileUnavailable();
+  if (!visible(profileId)) return yield* profileUnavailable();
+  return yield* signingInHere({ tabId, url: "url" in navStatus ? navStatus.url : undefined });
 });
 
 export const authorizePreviewTab = Effect.fn("AccountsAgent.authorizePreviewTab")(function* (

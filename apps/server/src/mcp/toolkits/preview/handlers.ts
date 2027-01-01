@@ -763,7 +763,8 @@ const handlers = {
                 spent,
             },
           );
-          return { ...result, ...observed };
+          // A warning about dispatch takes priority over a later warning about the optional read.
+          return { ...observed, ...result };
         }),
       ),
       // SCIENT-FORK:END

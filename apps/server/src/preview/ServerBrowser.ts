@@ -4322,8 +4322,8 @@ const make = Effect.gen(function* () {
     return assertCurrent;
   };
   /**
-   * Refuses what an agent's step has yet to send once Stop ended its call. A close still closes, and
-   * Scient's own work finishes what it began.
+   * Stop cancels pending agent input, including a requested tab close. Scient's own cleanup
+   * still finishes what it began.
    */
   const refuseAfterStop = (
     request: PreviewAutomationRequest & {
@@ -4369,6 +4369,7 @@ const make = Effect.gen(function* () {
       // Closed as it is, without a page.
       const own = sleeping?.automationOwner === request.agentSessionId;
       if (sleeping && (own || agentAskedToClose(request))) {
+        if (agentAskedToClose(request)) refuseAfterStop(request);
         await runPromise(manager.close({ threadId: request.threadId, tabId: sleeping.tabId }));
         return {};
       }
@@ -4794,6 +4795,7 @@ const make = Effect.gen(function* () {
         });
       // SCIENT-FORK:START — Scient Accounts: nothing from a tab where a code Scient typed may show.
       return offPrivateHistory(tab, request, async () => {
+        if (agentAskedToClose(request)) refuseAfterStop(request);
         assertCurrent();
         await runPromise(manager.close({ threadId: tab.threadId, tabId: tab.tabId }));
         dropTab(tab, false);

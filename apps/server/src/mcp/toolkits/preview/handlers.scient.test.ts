@@ -1141,6 +1141,10 @@ it.effect(
       yield* click;
       expect(sent).toEqual(["click", "snapshot", "click", "click"]);
 
+      // A failed optional read must not erase a slow click's warning against a second submit.
+      clicked = { observationWarning: "Do not click again." };
+      expect((yield* click).at(-1)?.result).toMatchObject(clicked);
+
       // An action kept from a target that changed comes back with the reason and the page now.
       const reason = 'The target changed from "Save item A" to "Save item B", so it was not sent.';
       changed = new PreviewAutomationExecutionError({
