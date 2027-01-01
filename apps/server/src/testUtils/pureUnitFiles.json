@@ -283,7 +283,6 @@
   "src/orchestration-v2/ProviderTurnStartService.scient.test.ts",
   "src/orchestration-v2/PullRequestWatchReactor.test.ts",
   "src/orchestration-v2/QueuedRunOrder.test.ts",
-  "src/orchestration-v2/RemoteDelegatedTask.test.ts",
   "src/orchestration-v2/RestartBackgroundNote.test.ts",
   "src/orchestration-v2/RunCompletionReads.test.ts",
   "src/orchestration-v2/RunExecutionService.scient.test.ts",
