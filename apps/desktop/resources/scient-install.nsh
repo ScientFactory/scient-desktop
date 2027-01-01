@@ -1,0 +1,201 @@
+; SCIENT-FORK:START — Install beside the running release. Never invoke the old
+; uninstaller on update. In particular, 0.6.46 deletes the only launchable
+; release before it learns that a file is in use.
+!ifndef BUILD_UNINSTALLER
+
+!macro scientReplace FROM TO
+  StrCpy $1 5
+  ${Do}
+    ; MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH. Never delete first.
+    System::Call 'kernel32::MoveFileExW(w "${FROM}", w "${TO}", i 9) i .r0'
+    ${If} $0 <> 0
+      ${ExitDo}
+    ${EndIf}
+    IntOp $1 $1 - 1
+    StrCmp $1 0 scientInstallFailed
+    Sleep 500
+  ${Loop}
+!macroend
+
+!macro customExtractPackage ARCHIVE
+  ; Use the same pinned extractor as the app. The NSIS plugin does not
+  ; report a failed extraction and its last-resort copy ignores errors.
+  SetOutPath "$PLUGINSDIR"
+  File "${BUILD_RESOURCES_DIR}\windows-launcher\7z.exe"
+  File "${BUILD_RESOURCES_DIR}\windows-launcher\7z.dll"
+  StrCpy $2 "$INSTDIR\.scient-installing"
+  StrCpy $3 "$INSTDIR\app-${VERSION}"
+  StrCpy $4 "$INSTDIR\.scient-repair-${VERSION}"
+  ${If} ${FileExists} "$2\.scient-installing"
+    RMDir /r "$2"
+  ${EndIf}
+  RMDir "$2" ; also recover a stop just after CreateDirectoryW
+  System::Call 'kernel32::CreateDirectoryW(w r2, p 0) i .r0'
+  StrCmp $0 0 scientInstallFailed
+  ClearErrors
+  FileOpen $0 "$2\.scient-installing" w
+  IfErrors scientInstallFailed
+  FileClose $0
+  nsExec::Exec /TIMEOUT=240000 '"$PLUGINSDIR\7z.exe" x -y -bsp0 -o"$2" "${ARCHIVE}"'
+  Pop $0
+  StrCmp $0 0 +2
+    Goto scientInstallFailed
+  !insertmacro customInstallPhase decompress
+
+  ; Both files are prepared on the destination volume. A short write,
+  ; including a disk filling up after extraction, must stop here.
+  ClearErrors
+  FileOpen $0 "$2\.scient-activated" w
+  IfErrors scientInstallFailed
+  FileWrite $0 "${VERSION}"
+  FileClose $0
+  IfErrors scientInstallFailed
+  FileOpen $0 "$2\current.json" w
+  IfErrors scientInstallFailed
+  FileWrite $0 '{"schemaVersion":1,"activeVersion":"${VERSION}","activatedAt":0,"launcherVersion":1,"uninstallRegistryKey":"${UNINSTALL_APP_KEY}","installScope":"$installMode"}'
+  FileClose $0
+  IfErrors scientInstallFailed
+  System::Call 'kernel32::CopyFileW(w "$2\resources\windows-launcher\scient-win-launcher.exe", w "$2\launcher.exe", i 1) i .r0'
+  StrCmp $0 0 scientInstallFailed
+
+  ; Stage the executable alongside its final name.
+  !insertmacro scientReplace "$2\launcher.exe" "$INSTDIR\Scient.exe.launcher.tmp"
+
+  ; A repair can have the same version. The launcher also recognizes the
+  ; old directory under its temporary name between these two renames.
+  ${If} ${FileExists} "$3\*.*"
+    IfFileExists "$3\.scient-activated" +1 scientInstallFailed
+    ${If} ${FileExists} "$4\.scient-activated"
+      RMDir /r "$4"
+    ${EndIf}
+    ClearErrors
+    Rename "$3" "$4"
+    IfErrors scientInstallFailed
+  ${EndIf}
+  ClearErrors
+  Rename "$2" "$3"
+  IfErrors scientInstallFailed
+  Delete "$3\.scient-installing"
+
+  ; A flat app stays intact up to this rename. From then on the new
+  ; launcher can recover the marked directory even without current.json.
+  !insertmacro scientReplace "$INSTDIR\Scient.exe.launcher.tmp" "$appExe"
+  !insertmacro scientReplace "$3\current.json" "$INSTDIR\current.json"
+  !insertmacro customInstallPhase payloadCopy
+  ; The template writes its signed uninstaller relative to OUTDIR.
+  SetOutPath "$3"
+  Goto scientInstalled
+
+  scientInstallFailed:
+    MessageBox MB_OK|MB_ICONEXCLAMATION "$(decompressionFailed)" /SD IDOK
+    SetErrorLevel 2
+    Quit
+  scientInstalled:
+!macroend
+
+
+; Electron 44 on 0.6.46 wrote a disposable path into the user's Start
+; menu. A pin is a copy and may be renamed or already dangling. Read
+; the raw target without asking Windows to search for the missing file.
+!include "Win\COM.nsh"
+!macro scientRepairLinks FOLDER
+  FindFirst $0 $1 "${FOLDER}\*.lnk"
+  ${DoWhile} $1 != ""
+    StrCpy $2 "${FOLDER}\$1"
+    !insertmacro ComHlpr_CreateInProcInstance ${CLSID_ShellLink} ${IID_IShellLink} r3 ""
+    ${If} $3 P<> 0
+      ${IUnknown::QueryInterface} $3 '("${IID_IPersistFile}",.r4)'
+      ${If} $4 P<> 0
+        ${IPersistFile::Load} $4 '(r2,0).r5'
+        ${If} $5 = 0
+          ${IShellLink::GetPath} $3 '(.r6,${NSIS_MAX_STRLEN},0,4).r5'
+          ${If} $5 = 0
+            ${GetParent} "$6" $7
+            ${GetParent} "$7" $8
+            ${GetFileName} "$7" $9
+            StrCpy $9 $9 4
+            ${If} $8 == "$INSTDIR\releases"
+            ${AndIf} $9 == "app-"
+            ${AndIf} $6 == "$7\${APP_EXECUTABLE_FILENAME}"
+              ${IShellLink::SetPath} $3 '("$appExe")'
+              ${IShellLink::SetWorkingDirectory} $3 '("$INSTDIR")'
+              ${IShellLink::SetIconLocation} $3 '("$appExe",0)'
+              ${IPersistFile::Save} $4 '(r2,1)'
+            ${EndIf}
+          ${EndIf}
+        ${EndIf}
+        ${IUnknown::Release} $4 ""
+      ${EndIf}
+      ${IUnknown::Release} $3 ""
+    ${EndIf}
+    FindNext $0 $1
+  ${Loop}
+  FindClose $0
+!macroend
+
+; 0.6.21 through 0.6.46 left Electron's files loose at the root.
+; Explicit names only. A shared install folder can have unrelated files.
+!macro scientRemoveLegacy
+  ${If} ${FileExists} "$INSTDIR\resources\app.asar"
+  ${AndIf} ${FileExists} "$INSTDIR\resources\app-update.yml"
+    Delete "$INSTDIR\LICENSE.electron.txt"
+    Delete "$INSTDIR\LICENSES.chromium.html"
+    Delete "$INSTDIR\chrome_100_percent.pak"
+    Delete "$INSTDIR\chrome_200_percent.pak"
+    Delete "$INSTDIR\d3dcompiler_47.dll"
+    Delete "$INSTDIR\dxcompiler.dll"
+    Delete "$INSTDIR\dxil.dll"
+    Delete "$INSTDIR\ffmpeg.dll"
+    Delete "$INSTDIR\icudtl.dat"
+    Delete "$INSTDIR\resources.pak"
+    Delete "$INSTDIR\snapshot_blob.bin"
+    Delete "$INSTDIR\v8_context_snapshot.bin"
+    Delete "$INSTDIR\vk_swiftshader.dll"
+    Delete "$INSTDIR\vk_swiftshader_icd.json"
+    Delete "$INSTDIR\vulkan-1.dll"
+    RMDir /r "$INSTDIR\locales"
+    RMDir /r "$INSTDIR\resources"
+  ${EndIf}
+  FindFirst $0 $1 "$INSTDIR\releases\app-*"
+  ${DoWhile} $1 != ""
+    ${If} ${FileExists} "$INSTDIR\releases\$1\.scient-activated"
+      RMDir /r "$INSTDIR\releases\$1"
+    ${EndIf}
+    FindNext $0 $1
+  ${Loop}
+  FindClose $0
+  RMDir "$INSTDIR\releases"
+!macroend
+
+!macro scientVersionedLayoutInstall
+  SetOutPath "$INSTDIR"
+  !insertmacro scientReplace "$INSTDIR\app-${VERSION}\${UNINSTALL_FILENAME}" "$INSTDIR\${UNINSTALL_FILENAME}"
+  ; Reopen through the launcher, independently of shell shortcut state.
+  StrCpy $launchLink "$appExe"
+  !insertmacro scientRepairLinks "$SMPROGRAMS"
+  !insertmacro scientRepairLinks "$DESKTOP"
+  !insertmacro scientRepairLinks "$QUICKLAUNCH\User Pinned\TaskBar"
+  Delete "$INSTDIR\current.json.bak"
+  !insertmacro scientRemoveLegacy
+  !insertmacro scientRemoveObsolete
+!macroend
+!endif
+
+; Only remove our own installations. Never enumerate or move a user's
+; entire install root, which can contain unrelated documents or links.
+!macro scientRemoveObsolete
+  FindFirst $0 $1 "$INSTDIR\app-*"
+  ${DoWhile} $1 != ""
+    ${If} $1 != "app-${VERSION}"
+    ${AndIf} ${FileExists} "$INSTDIR\$1\.scient-activated"
+      RMDir /r "$INSTDIR\$1"
+    ${EndIf}
+    FindNext $0 $1
+  ${Loop}
+  FindClose $0
+  ${If} ${FileExists} "$INSTDIR\.scient-repair-${VERSION}\.scient-activated"
+    RMDir /r "$INSTDIR\.scient-repair-${VERSION}"
+  ${EndIf}
+  ClearErrors
+!macroend
+; SCIENT-FORK:END

@@ -1199,11 +1199,11 @@ jobs:
           if ($upgrade.ExitCode -ne 0) { throw "Upgrade failed with exit $($upgrade.ExitCode)" }
           $active = (Get-Content -Raw -LiteralPath "$dir/current.json" | ConvertFrom-Json).activeVersion
           if ($active -ne '${{ needs.preflight.outputs.version }}') { throw "Unexpected active release $active" }
-          if ((Get-FileHash "$dir/releases/app-$active/Scient.exe").Hash -ne (Get-FileHash verify/win-unpacked/Scient.exe).Hash) { throw 'Upgrade did not install the release executable' }
+          if ((Get-FileHash "$dir/app-$active/Scient.exe").Hash -ne (Get-FileHash verify/win-unpacked/Scient.exe).Hash) { throw 'Upgrade did not install the release executable' }
           if ((Get-FileHash "$dir/Scient.exe").Hash -ne (Get-FileHash verify/win-unpacked/resources/windows-launcher/scient-win-launcher.exe).Hash) { throw 'Upgrade did not install the release launcher' }
           if (Test-Path "$dir/resources") { throw "The upgrade left 0.6.21's resources" }
           foreach ($name in @('wsl-runtime.tar.gz', 'wsl-runtime.tar.gz.sha256')) {
-            if (Test-Path "$dir/releases/app-$active/resources/$name") { throw "The slim installer installed $name" }
+            if (Test-Path "$dir/app-$active/resources/$name") { throw "The slim installer installed $name" }
           }
           node scripts/qualify-windows-install-folder.mjs installed "$dir" "$id"
           if ($LASTEXITCODE -ne 0) { throw 'The upgraded folder failed protection checks' }

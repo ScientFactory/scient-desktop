@@ -76,7 +76,7 @@ function isSafeVersionSegment(version: string): boolean {
 
 /**
  * Resolves the versioned install root (`$INSTDIR`) when Scient was launched by the stable launcher
- * or directly from `$INSTDIR\releases\app-<ver>\Scient.exe`. Returns null on legacy flat installs.
+ * or directly from `$INSTDIR\app-<ver>\Scient.exe`. Returns null on legacy flat installs.
  */
 export function resolveWindowsVersionedInstallDir(input: {
   readonly execPath: string;
@@ -90,11 +90,11 @@ export function resolveWindowsVersionedInstallDir(input: {
   }
   const exeDir = NodePath.dirname(NodePath.resolve(input.execPath));
   const parent = NodePath.dirname(exeDir);
-  if (
-    NodePath.basename(exeDir).startsWith("app-") &&
-    NodePath.basename(parent).toLowerCase() === WINDOWS_RELEASES_DIR
-  ) {
-    const root = NodePath.dirname(parent);
+  if (NodePath.basename(exeDir).startsWith("app-")) {
+    const root =
+      NodePath.basename(parent).toLowerCase() === WINDOWS_RELEASES_DIR
+        ? NodePath.dirname(parent)
+        : parent;
     if (NodeFS.existsSync(NodePath.join(root, WINDOWS_CURRENT_POINTER_FILE))) {
       return root;
     }
@@ -329,7 +329,7 @@ function normalizeWindowsComparableVersion(raw: string): string {
 /**
  * Unpacks a downloaded Windows NSIS update payload into `$INSTDIR\releases\staging\...`,
  * verifies required files, version metadata, and Authenticode signatures, and promotes it
- * reversibly to `$INSTDIR\releases\app-<version>\` without modifying `current.json`.
+ * reversibly to `$INSTDIR\app-<version>\` without modifying `current.json`.
  */
 export async function stageWindowsUpdateReversibly(input: {
   readonly installDir: string;
@@ -367,7 +367,7 @@ export async function stageWindowsUpdateReversibly(input: {
     };
   }
   const releasesRoot = NodePath.join(input.installDir, WINDOWS_RELEASES_DIR);
-  const targetReleaseDir = NodePath.join(releasesRoot, `app-${input.version}`);
+  const targetReleaseDir = NodePath.join(input.installDir, `app-${input.version}`);
   const receiptPath = NodePath.join(targetReleaseDir, WINDOWS_STAGE_RECEIPT_FILE);
 
   // Reuse an already-verified staged release for this exact version & installer.
@@ -529,7 +529,7 @@ export async function stageWindowsUpdateReversibly(input: {
       }
     }
 
-    // 4) Promote verified payload into `$INSTDIR\releases\app-<version>\` (reversible — current.json unchanged!).
+    // 4) Promote verified payload into `$INSTDIR\app-<version>\` (reversible — current.json unchanged!).
     await NodeFSP.rm(targetReleaseDir, { recursive: true, force: true }).catch(() => undefined);
     await NodeFSP.rename(extractedPayloadRoot, targetReleaseDir);
 
@@ -557,7 +557,7 @@ export async function stageWindowsUpdateReversibly(input: {
 
 /**
  * Confirms health of `runningVersion` in `current.json` (clearing `pendingHealthVersion`)
- * and prunes obsolete `releases\app-*` and leftover `releases\staging\*` directories while
+ * and prunes obsolete `app-*` and leftover `releases\staging\*` directories while
  * preserving active, previous, and any in-flight staged versions.
  */
 export async function confirmWindowsReleaseHealthAndPrune(input: {
@@ -592,14 +592,20 @@ export async function confirmWindowsReleaseHealthAndPrune(input: {
   for (const version of input.preserveVersions ?? []) {
     keep.add(`app-${version}`);
   }
-  const releasesRoot = NodePath.join(input.installDir, WINDOWS_RELEASES_DIR);
   const pruned: string[] = [];
-  const entries = await NodeFSP.readdir(releasesRoot).catch(() => [] as string[]);
+  const entries = await NodeFSP.readdir(input.installDir).catch(() => [] as string[]);
+  if (!input.skipStagingCleanup)
+    entries.push(NodePath.join(WINDOWS_RELEASES_DIR, WINDOWS_STAGING_DIR));
   for (const entry of entries) {
     if (keep.has(entry)) continue;
-    if (entry === WINDOWS_STAGING_DIR && input.skipStagingCleanup) continue;
-    if (entry === WINDOWS_STAGING_DIR || entry.startsWith("app-")) {
-      const removed = await NodeFSP.rm(NodePath.join(releasesRoot, entry), {
+    const folder = NodePath.join(input.installDir, entry);
+    if (
+      entry === NodePath.join(WINDOWS_RELEASES_DIR, WINDOWS_STAGING_DIR) ||
+      (entry.startsWith("app-") &&
+        (NodeFS.existsSync(NodePath.join(folder, ".scient-activated")) ||
+          NodeFS.existsSync(NodePath.join(folder, WINDOWS_STAGE_RECEIPT_FILE))))
+    ) {
+      const removed = await NodeFSP.rm(folder, {
         recursive: true,
         force: true,
       }).then(

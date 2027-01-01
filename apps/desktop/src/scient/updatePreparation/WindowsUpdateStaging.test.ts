@@ -19,10 +19,14 @@ describe("WindowsUpdateStaging", () => {
   it("stages reversibly without modifying current.json, verifies signatures, confirms health, and prunes obsolete data", async () => {
     const installDir = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "scient-win-stage-"));
     try {
-      const releasesRoot = NodePath.join(installDir, "releases");
+      const releasesRoot = installDir;
       await NodeFSP.mkdir(NodePath.join(releasesRoot, "app-0.6.23", "resources"), {
         recursive: true,
       });
+      await NodeFSP.writeFile(
+        NodePath.join(releasesRoot, "app-0.6.23", ".scient-activated"),
+        "0.6.23",
+      );
       await NodeFSP.mkdir(NodePath.join(releasesRoot, "app-0.6.24", "resources"), {
         recursive: true,
       });

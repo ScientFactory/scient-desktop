@@ -1262,7 +1262,7 @@ import {
 export { renderWindowsConversationAssociationInclude, WINDOWS_CONVERSATION_ASSOCIATION_INCLUDE };
 import { renderWindowsInstallFolderMacros } from "./scient/installFolderProtection.ts";
 import { renderWindowsInstallTimingMacros } from "./scient/installTiming.ts";
-import { renderWindowsVersionedLayoutMacros } from "./scient/windowsVersionedLayout.ts";
+import { brandLauncher } from "./stage-windows-update-tools.ts";
 // SCIENT-FORK:END
 export const DESKTOP_FILE_EXCLUSIONS = [
   "!apps/desktop/resources/file-exchange",
@@ -5387,8 +5387,6 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
           path.join(repoRoot, "scripts/stage-windows-update-tools.ts"),
           `--arch=${options.arch === "arm64" ? "arm64" : "x64"}`,
           `--destination=${path.join(stageResourcesDir, "windows-launcher")}`,
-          `--icon=${path.join(repoRoot, iconAssets.windowsIconIco)}`,
-          `--product-name=${resolveDesktopProductName(appVersion)}`,
         ],
         { cwd: repoRoot },
       ),
@@ -5586,10 +5584,27 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
   yield* fs.copy(stageResourcesDir, stageProdResourcesDir);
   if (options.platform === "win") {
     // SCIENT-FORK:START
+    yield* Effect.tryPromise({
+      try: () =>
+        brandLauncher(
+          path.join(stageProdResourcesDir, "windows-launcher", "scient-win-launcher.exe"),
+          {
+            icon: path.join(stageResourcesDir, "icon.ico"),
+            productName: resolveDesktopProductName(appVersion),
+            version: appVersion,
+          },
+        ),
+      catch: (cause) =>
+        new BuildCommandFailedError({
+          command: "brand Windows launcher",
+          exitCode: 1,
+          stderrTail: String(cause),
+        }),
+    });
     yield* fs.writeFileString(
       path.join(stageResourcesDir, WINDOWS_CONVERSATION_ASSOCIATION_INCLUDE),
       renderWindowsInstallFolderMacros() +
-        renderWindowsVersionedLayoutMacros() +
+        '!include "${BUILD_RESOURCES_DIR}\\scient-install.nsh"\n' +
         renderWindowsInstallTimingMacros() +
         renderWindowsConversationAssociationInclude(
           previewChannel,

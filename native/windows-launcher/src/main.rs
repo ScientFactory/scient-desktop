@@ -1,5 +1,5 @@
 //! SCIENT-OWNED: Stable Windows launcher binary (`$INSTDIR\Scient.exe`).
-//! Routes launches to `$INSTDIR\releases\app-<activeVersion>\Scient.exe`, performs
+//! Routes launches to `$INSTDIR\app-<activeVersion>\Scient.exe`, performs
 //! sub-second atomic pointer activation (`--scient-activate-update=<session>`), and renders
 //! an independent Win32 native progress & recovery window across old-exit -> swap/NSIS -> usable
 //! (`--scient-show-progress=<session>`).

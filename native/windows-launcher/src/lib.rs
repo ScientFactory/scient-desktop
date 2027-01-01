@@ -1,7 +1,7 @@
 //! SCIENT-OWNED: Stable Windows launcher and atomic versioned-release pointer state machine.
 //! Preserves `$INSTDIR\Scient.exe` across updates so Start Menu shortcuts, Desktop shortcuts,
 //! taskbar pins, `.scic` file associations, protocol handlers, and ACLs stay intact while
-//! activating pre-unpacked `$INSTDIR\releases\app-<version>\` payloads in milliseconds.
+//! activating pre-unpacked `$INSTDIR\app-<version>\` payloads in milliseconds.
 
 use std::cmp::Ordering;
 use std::fs;
@@ -12,7 +12,6 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub const CURRENT_POINTER_FILE: &str = "current.json";
 pub const CURRENT_POINTER_BACKUP_FILE: &str = "current.json.bak";
-pub const RELEASES_DIR: &str = "releases";
 pub const STAGING_DIR: &str = "staging";
 pub const STAGE_RECEIPT_FILE: &str = "stage-receipt.json";
 pub const ACTIVATED_MARKER_FILE: &str = ".scient-activated";
@@ -65,7 +64,7 @@ pub fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
-/// Validates a semantic release version folder component so it cannot traverse outside `releases/`.
+/// Validates a semantic release version folder component so it cannot traverse outside the installation.
 pub fn is_safe_version_component(version: &str) -> bool {
     if version.is_empty() || version.len() > 64 {
         return false;
@@ -144,9 +143,7 @@ pub fn release_dir_for(install_dir: &Path, version: &str) -> Option<PathBuf> {
     if !is_safe_version_component(version) {
         return None;
     }
-    let dir = install_dir
-        .join(RELEASES_DIR)
-        .join(format!("app-{version}"));
+    let dir = install_dir.join(format!("app-{version}"));
     if dir.components().any(|c| matches!(c, Component::ParentDir)) {
         return None;
     }
@@ -155,6 +152,12 @@ pub fn release_dir_for(install_dir: &Path, version: &str) -> Option<PathBuf> {
 
 pub fn release_executable_for(install_dir: &Path, version: &str) -> Option<PathBuf> {
     let dir = release_dir_for(install_dir, version)?;
+    // The installer may have been stopped between the two directory
+    // renames of a same-version repair. The old app is still complete.
+    let backup = install_dir.join(format!(".scient-repair-{version}"));
+    if !dir.exists() && backup.join(ACTIVATED_MARKER_FILE).is_file() {
+        return Some(backup.join("Scient.exe"));
+    }
     Some(dir.join("Scient.exe"))
 }
 
@@ -377,17 +380,19 @@ pub fn resolve_launch_target(install_dir: &Path) -> Option<(String, PathBuf)> {
         }
     }
 
-    // Power-loss fallback: scan `releases/app-*` and consider ONLY committed releases
+    // Power-loss fallback: scan `app-*` and consider ONLY committed releases
     // (those containing `.scient-activated`, `Scient.exe`, and `resources/app.asar`).
-    let releases_root = install_dir.join(RELEASES_DIR);
-    let entries = fs::read_dir(releases_root).ok()?;
+    let entries = fs::read_dir(install_dir).ok()?;
     let mut candidates: Vec<(String, PathBuf)> = Vec::new();
     for entry in entries.flatten() {
         let name = entry.file_name();
         let Some(name_str) = name.to_str() else {
             continue;
         };
-        let Some(version) = name_str.strip_prefix("app-") else {
+        let Some(version) = name_str
+            .strip_prefix("app-")
+            .or_else(|| name_str.strip_prefix(".scient-repair-"))
+        else {
             continue;
         };
         if !is_safe_version_component(version) {
@@ -816,6 +821,26 @@ mod tests {
         if activated {
             fs::write(dir.join(ACTIVATED_MARKER_FILE), version).unwrap();
         }
+    }
+
+    #[test]
+    fn interrupted_repair_starts_the_intact_release() {
+        let root = temp_dir("repair");
+        seed_release(&root, "1.2.3", true);
+        activate_staged_release(&root, "1.2.3", now_ms()).unwrap();
+        let old = root.join(".scient-repair-1.2.3");
+        fs::rename(root.join("app-1.2.3"), &old).unwrap();
+        fs::create_dir(root.join(".scient-installing")).unwrap();
+        assert_eq!(
+            resolve_launch_target(&root).unwrap().1,
+            old.join("Scient.exe")
+        );
+        seed_release(&root, "1.2.3", true);
+        assert_eq!(
+            resolve_launch_target(&root).unwrap().1,
+            root.join("app-1.2.3/Scient.exe")
+        );
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

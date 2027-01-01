@@ -45,6 +45,7 @@
     ${EndIf}
   !endif
   ; SCIENT-FORK:START — compose install-folder protection and conversation registration with shortcut recovery.
+  !insertmacro scientVersionedLayoutInstall
   !ifmacrodef scientInstallFolderInstall
     !insertmacro scientInstallFolderInstall
   !endif

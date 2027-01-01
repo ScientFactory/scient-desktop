@@ -6,7 +6,7 @@ import * as NodeAssert from "node:assert/strict";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeEvents from "node:events";
 import * as NodeFS from "node:fs";
-import * as NodeOS from "node:os";
+
 import * as NodePath from "node:path";
 
 // eslint-disable-next-line t3code/no-global-process-runtime -- Standalone target-host probe runs outside the Effect application runtime.
@@ -14,7 +14,7 @@ NodeAssert.equal(process.platform, "win32", "Run this probe on the target Window
 const [installer, installDir] = process.argv.slice(2).map((path) => NodePath.resolve(path));
 NodeAssert.ok(installer && installDir, "Usage: <installer> <install folder>");
 const launcher = NodePath.join(installDir, "Scient.exe");
-const releases = NodePath.join(installDir, "releases");
+
 const readPointer = () =>
   JSON.parse(NodeFS.readFileSync(NodePath.join(installDir, "current.json"), "utf8"));
 // A pwsh step's module path keeps Windows PowerShell from loading its own modules.
@@ -27,16 +27,6 @@ const powershell = (script, env = {}) =>
     ["-NoProfile", "-NonInteractive", "-Command", `$ErrorActionPreference = 'Stop'; ${script}`],
     { encoding: "utf8", env: { ...windowsPowerShellEnv, ...env }, maxBuffer: 64 * 1024 * 1024 },
   ).trim();
-
-/** Every installed file with its size. */
-const installedFiles = () =>
-  NodeFS.readdirSync(installDir, { recursive: true, withFileTypes: true })
-    .filter((entry) => entry.isFile())
-    .map((entry) => {
-      const path = NodePath.join(entry.parentPath, entry.name);
-      return `${NodePath.relative(installDir, path)} ${NodeFS.statSync(path).size}`;
-    })
-    .toSorted();
 
 /** What a virus scanner or backup does: reads a file and lets nobody move or delete it. */
 async function whileHeld(path, run) {
@@ -64,36 +54,25 @@ async function whileHeld(path, run) {
 
 async function blockedUpdate() {
   const { activeVersion } = readPointer();
-  const before = installedFiles();
-  const unchanged = (what) =>
-    NodeAssert.deepEqual(installedFiles(), before, `${what} changed the app it could not replace`);
-  const spawn = (executable, args) =>
-    NodeChildProcess.spawnSync(executable, args, { env: windowsPowerShellEnv, timeout: 120_000 });
-  await whileHeld(NodePath.join(releases, `app-${activeVersion}`, "resources", "app.asar"), () => {
-    // The installer looks for a held file first. Its uninstaller, which a later version runs,
-    // must also put everything back if a file is taken after that look.
-    const uninstaller = NodePath.join(
-      NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "scient-uninstaller-")),
-      "old-uninstaller.exe",
-    );
-    NodeFS.copyFileSync(NodePath.join(installDir, "Uninstall Scient.exe"), uninstaller);
-    const removal = spawn(uninstaller, [
-      "/S",
-      "/KEEP_APP_DATA",
-      "/currentuser",
-      "--keep-shortcuts",
-      "--updated",
-      `_?=${installDir}`,
-    ]);
-    NodeAssert.ok(removal.status, `The blocked uninstaller exited ${removal.status}`);
-    unchanged("The uninstaller");
-    const update = spawn(installer, ["--updated", "/S"]);
+  await whileHeld(launcher, () => {
+    const update = NodeChildProcess.spawnSync(installer, ["--updated", "/S"], {
+      env: windowsPowerShellEnv,
+      timeout: 180_000,
+    });
     NodeAssert.equal(update.status, 2, `The blocked installer exited ${update.status}`);
-    unchanged("The installer");
+    NodeAssert.equal(readPointer().activeVersion, activeVersion);
+    const start = NodeChildProcess.spawnSync(launcher, ["-p", "process.execPath"], {
+      env: { ...windowsPowerShellEnv, ELECTRON_RUN_AS_NODE: "1" },
+      encoding: "utf8",
+      timeout: 30_000,
+    });
+    NodeAssert.equal(start.status, 0, start.stderr);
+    NodeAssert.equal(start.stdout.trim().toLowerCase(), active().toLowerCase());
   });
-  console.log(`An update with a file in use left all ${before.length} files as they were.`);
+  console.log("The locked launcher still starts the installed app.");
 }
 
+const active = () => NodePath.join(installDir, `app-${readPointer().activeVersion}`, "Scient.exe");
 const programs = NodePath.join(
   powershell("[Environment]::GetFolderPath('Programs')"),
   "Scient.lnk",
@@ -109,7 +88,7 @@ const shortcutTarget = (path) =>
 const running = () =>
   powershell(
     "@(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -like \"$env:SCIENT_RELEASES\\*\" }).ProcessId -join ' '",
-    { SCIENT_RELEASES: releases },
+    { SCIENT_RELEASES: NodePath.dirname(active()) },
   );
 const stopApp = () => {
   for (const pid of running().split(" ").filter(Boolean))
@@ -121,7 +100,7 @@ async function reopeningUpdate() {
   NodeFS.mkdirSync(NodePath.dirname(pin), { recursive: true });
   NodeFS.copyFileSync(programs, pin);
   // A release folder that the update deletes, as an older version's is.
-  const gone = NodePath.join(releases, "app-0.0.1", "Scient.exe");
+  const gone = NodePath.join(installDir, "releases", "app-0.6.46", "Scient.exe");
   for (const link of [programs, pin])
     powershell(
       "$link = (New-Object -ComObject WScript.Shell).CreateShortcut($env:SCIENT_LINK); $link.TargetPath = $env:SCIENT_TARGET; $link.Save()",
@@ -133,7 +112,7 @@ async function reopeningUpdate() {
   });
   const [code] = await NodeEvents.once(update, "exit", { signal: AbortSignal.timeout(240_000) });
   NodeAssert.equal(code, 0, `The installer exited ${code}`);
-  // Electron may already have changed the Start Menu shortcut again; the pin is the installer's.
+  // The pin is a separate copy that Electron never repairs.
   NodeAssert.equal(shortcutTarget(pin).toLowerCase(), launcher.toLowerCase());
   NodeAssert.ok(NodeFS.existsSync(shortcutTarget(programs)), "The Start Menu shortcut is dead");
   const deadline = Date.now() + 60_000;
@@ -141,6 +120,7 @@ async function reopeningUpdate() {
     NodeAssert.ok(Date.now() < deadline, "The installer did not open the app again");
     await new Promise((resolve) => setTimeout(resolve, 1_000));
   }
+  NodeAssert.equal(shortcutTarget(programs).toLowerCase(), launcher.toLowerCase());
   stopApp();
   console.log("An update kept the shortcuts working and opened the app again.");
 }
@@ -154,6 +134,7 @@ function launcherIcon() {
   NodeAssert.ok(Number(icons) > 0, "The launcher has no icon");
 }
 
+NodeAssert.equal(NodeFS.existsSync(NodePath.join(installDir, "resources")), false);
 launcherIcon();
 await blockedUpdate();
 await reopeningUpdate();

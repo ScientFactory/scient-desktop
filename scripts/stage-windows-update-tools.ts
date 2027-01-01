@@ -159,9 +159,9 @@ export async function resolveWindowsSevenZipExecutable(input: {
  * `.scic` files show the launcher's, and electron-builder edits only the app's own executable, with
  * this editor. The version is the launcher's: an update can replace the app behind it.
  */
-async function brandLauncher(
+export async function brandLauncher(
   launcher: string,
-  brand: { readonly icon: string; readonly productName: string },
+  brand: { readonly icon: string; readonly productName: string; readonly version: string },
 ): Promise<void> {
   const desktop = NodeModule.createRequire(
     new URL("../apps/desktop/package.json", import.meta.url),
@@ -176,11 +176,12 @@ async function brandLauncher(
       readonly iconPath: string;
     }) => Promise<void>;
   };
+  const version = brand.version.split(/[+-]/u)[0] + ".0";
   await editWindowsResources({
     file: launcher,
     versionStrings: { FileDescription: brand.productName, ProductName: brand.productName },
-    fileVersion: "1.0.0.0",
-    productVersion: "1.0.0.0",
+    fileVersion: version,
+    productVersion: version,
     iconPath: brand.icon,
   });
 }
@@ -191,7 +192,6 @@ export async function stageWindowsUpdateTools(input: {
   readonly destination: string;
   readonly prebuiltLauncher?: string | undefined;
   readonly sevenZipPath?: string | undefined;
-  readonly brand?: { readonly icon: string; readonly productName: string } | undefined;
 }): Promise<{ readonly launcherPath: string; readonly sevenZipPath: string }> {
   const rustTarget = input.arch === "arm64" ? "aarch64-pc-windows-msvc" : "x86_64-pc-windows-msvc";
   const expectedMachine = WINDOWS_7ZIP_TOOLSET[input.arch].peMachine;
@@ -260,7 +260,6 @@ export async function stageWindowsUpdateTools(input: {
     const launcherPath = NodePath.join(input.destination, "scient-win-launcher.exe");
     const sevenZipPath = NodePath.join(input.destination, "7z.exe");
     await NodeFSP.copyFile(builtLauncher, launcherPath);
-    if (input.brand) await brandLauncher(launcherPath, input.brand);
     await NodeFSP.copyFile(resolved, sevenZipPath);
     await NodeFSP.copyFile(dll, NodePath.join(input.destination, "7z.dll"));
     await NodeFSP.writeFile(
@@ -278,13 +277,10 @@ function parseCliArgs(argv: readonly string[]): {
   arch: "x64" | "arm64";
   destination: string;
   prebuiltLauncher?: string;
-  brand?: { icon: string; productName: string };
 } {
   let arch: "x64" | "arm64" = "x64";
   let destination = "";
   let prebuiltLauncher: string | undefined;
-  let icon: string | undefined;
-  let productName: string | undefined;
   for (const arg of argv) {
     if (arg.startsWith("--arch=")) {
       const value = arg.slice("--arch=".length);
@@ -296,10 +292,6 @@ function parseCliArgs(argv: readonly string[]): {
       destination = arg.slice("--destination=".length);
     } else if (arg.startsWith("--prebuilt-launcher=")) {
       prebuiltLauncher = arg.slice("--prebuilt-launcher=".length);
-    } else if (arg.startsWith("--icon=")) {
-      icon = arg.slice("--icon=".length);
-    } else if (arg.startsWith("--product-name=")) {
-      productName = arg.slice("--product-name=".length);
     }
   }
   if (!destination) {
@@ -309,7 +301,6 @@ function parseCliArgs(argv: readonly string[]): {
     arch,
     destination,
     ...(prebuiltLauncher !== undefined ? { prebuiltLauncher } : {}),
-    ...(icon !== undefined && productName !== undefined ? { brand: { icon, productName } } : {}),
   };
 }
 
