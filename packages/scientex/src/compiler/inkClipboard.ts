@@ -1,3 +1,4 @@
+import { escapeText } from "./tokens";
 import {
   type InkNode,
   type InkClipboardPayload,
@@ -1295,14 +1296,14 @@ export function createClipboard(
     // Plain clipboard text and replacement typing are literal prose.
     // Give TeX punctuation the same quoting as a single typed character.
     // Structural input, math and rich clipboard payloads have their own paths.
-    if (unit === undefined && from.block === to.block && /[%&_#$]/u.test(text)) {
+    if (unit === undefined && from.block === to.block && /[%&_#${}^~]/u.test(text)) {
       const block = blocks[from.block]!;
-      const markup = text.replace(/[%&_#$]/gu, "\\$&");
+      const markup = text.replace(/[%&_#${}^~]/gu, (char) => escapeText(char));
       if (
         block.block.node.type === "paragraph" &&
         !block.view.fields[from.field]?.math &&
         !block.view.fields[to.field]?.math &&
-        !unsafe.test(text.replace(/[%&_#$]/gu, ""))
+        !unsafe.test(text.replace(/[%&_#${}^~]/gu, ""))
       )
         return paste(version, from, to, { plain: text, markup });
     }

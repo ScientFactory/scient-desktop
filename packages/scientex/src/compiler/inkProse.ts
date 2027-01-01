@@ -1195,17 +1195,18 @@ export function inkProse(
         return true;
       }
     }
-    if (/^\\(?:\r?\n|[ \t#%&_${},;:!])/u.test(tail)) {
+    // An escaped punctuation token has a literal caret on either side,
+    // even when adjacent tokens leave no editable text between them.
+    const literal = /^\\(?:([%&_#${}])|textascii(circum|tilde)\{\})/u.exec(tail);
+    if (literal) {
+      if (items.at(-1)?.kind !== "run")
+        items.push({ kind: "run", math: false, text: "", from: at, to: at });
+      fixed(literal[1] ?? (literal[2] === "circum" ? "^" : "~"), at + literal[0].length);
+      if (at === end) items.push({ kind: "run", math: false, text: "", from: at, to: at });
+      return true;
+    }
+    if (/^\\(?:\r?\n|[ \t,;:!])/u.test(tail)) {
       const c = text[at + 1]!;
-      // Keep a typing position on each side of an escaped literal, including
-      // at paragraph edges and between adjacent literals.
-      if (/^[%&_#$]$/u.test(c)) {
-        if (items.at(-1)?.kind !== "run")
-          items.push({ kind: "run", math: false, text: "", from: at, to: at });
-        fixed(c, at + 2);
-        if (at === end) items.push({ kind: "run", math: false, text: "", from: at, to: at });
-        return true;
-      }
       if (c === "\r" || c === "\n") {
         const step = c === "\r" && text[at + 2] === "\n" ? 3 : 2;
         fixed(" ", at + step);

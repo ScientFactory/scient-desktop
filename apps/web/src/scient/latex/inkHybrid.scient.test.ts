@@ -238,3 +238,19 @@ it("uses the same source transaction for a raw paragraph split and a native brea
     expect(doc.source()).toBe(original.replace("ordinary", "\n\nordinary"));
   }
 });
+
+it("types literal TeX punctuation into prose without changing the following math", () => {
+  const doc = open("Before after $x^2$.");
+  const before = doc.source();
+  const p = doc.paper;
+  let point = { block: 0, field: 0, caret: 7 };
+  p.subscribe((next) => {
+    point = next;
+  });
+  for (const c of "^{}~") expect(p.typeText!(p.revision, point, c)).toBe("inserted");
+  expect(doc.source()).toBe(
+    before.replace("after", "\\textasciicircum{}\\{\\}\\textasciitilde{}after"),
+  );
+  for (let i = 0; i < 4; i++) expect(p.eraseSymbol!(p.revision, point, true)).toBe(true);
+  expect(doc.source()).toBe(before);
+});

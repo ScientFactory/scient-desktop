@@ -229,7 +229,7 @@ export function bindClipboard(
     if (!markup && !cached) {
       // Ordinary paste can use the native input. Punctuation that needs
       // quoting must be handled before the input loses the source range.
-      if (/[%&_#$]/u.test(plain)) {
+      if (/[%&_#${}^~]/u.test(plain)) {
         const range = currentClipboardRange(state);
         if (range && paper.paste(version, range.from, range.to, { plain }, state.selection?.unit))
           e.preventDefault();

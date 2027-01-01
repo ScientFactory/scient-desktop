@@ -1,3 +1,4 @@
+import { escapeText } from "./tokens";
 import { sourceContext } from "./inkSourceContext";
 import { macroOrigins, projectBlockMacros } from "./inkBlockMacros";
 import { loopOffsets, projectInkBlocks } from "./inkLoopProjection";
@@ -1412,7 +1413,7 @@ export function createInkSession(
             ? "inserted"
             : false;
       }
-      if (selectionEnd !== point.caret || !/^[ %&_#$]$/u.test(text)) return false;
+      if (selectionEnd !== point.caret || !/^[ %&_#${}^~]$/u.test(text)) return false;
       const { block: i, field: k, caret } = point;
       const current = blocks[i];
       const field = current?.view.fields[k];
@@ -1476,7 +1477,7 @@ export function createInkSession(
           ? "converted"
           : "inserted";
       }
-      const escaped = "\\" + text;
+      const escaped = escapeText(text);
       const next = compile(
         current,
         current.source.slice(0, from) + escaped + current.source.slice(from),
@@ -1523,7 +1524,7 @@ export function createInkSession(
         const name = /^\\([a-zA-Z]+)$/u.exec(gap)?.[1];
         if (!name || !mathSymbol(name) || Object.hasOwn(context.setup?.math.macros ?? {}, name))
           return false;
-      } else if (!/^\\[%&_#$]$/u.test(gap)) return false;
+      } else if (!/^\\(?:[%&_#${}]|textascii(?:circum|tilde)\{\})$/u.test(gap)) return false;
       const next = compile(
         current,
         current.source.slice(0, from) + current.source.slice(to + separator),
