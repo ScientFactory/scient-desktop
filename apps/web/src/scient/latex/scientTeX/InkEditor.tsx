@@ -83,9 +83,12 @@ import {
   mergeBibliographySourceEdit,
 } from "../latexBibliographyModel";
 import { updateLatexDocumentSettingsSource } from "../latexDocumentSettingsSource";
-import { latexTitleDeclarations } from "../latexDocumentStructure";
 import { latexPreambleEnd } from "../latexSourceSyntax";
-import { prepareLatexDocumentTitle, type LatexVisualDocument } from "../latexVisualDocument";
+import {
+  openTitleField as readTitleField,
+  prepareLatexDocumentTitle,
+  type LatexVisualDocument,
+} from "../latexVisualDocument";
 import { RecoveryOffer } from "./RecoveryOffer";
 import { type JournalOffer } from "./visualTypingJournal";
 import { latexOwnedSourcePatch } from "../latexSourceEditPlan";
@@ -207,10 +210,7 @@ export function InkEditor({
   const [settingsSection, setSettingsSection] = useState<LatexDocumentSettingsSection | null>(null);
   const settingsSourceAfterCloseRef = useRef(false);
   const [titleMenuOpen, setTitleMenuOpen] = useState(false);
-  const [titleDialog, setTitleDialog] = useState<{
-    field: "title" | "author" | "date";
-    value: string;
-  } | null>(null);
+  const [titleDialog, setTitleDialog] = useState<ReturnType<typeof readTitleField>>(null);
   const [figureOpen, setFigureOpen] = useState(false);
   useSyncExternalStore(
     subscribeKeyboardPreferences,
@@ -603,9 +603,14 @@ export function InkEditor({
     titleMenuOpen && !displayedTitle && prepareLatexDocumentTitle(settings.source) !== null;
   const openTitleField = (field: "title" | "author" | "date") => {
     if (readOnly) return;
-    const currentSource = session.current().source;
-    const decl = latexTitleDeclarations(currentSource).get(field);
-    setTitleDialog({ field, value: decl?.value ?? "" });
+    const dialog = readTitleField(session.current().source, field);
+    if (!dialog) {
+      setNotice(
+        gt`This title uses a custom structure. Edit its LaTeX to preserve the existing layout.`,
+      );
+      return;
+    }
+    setTitleDialog(dialog);
   };
   const addTitleBlock = () => {
     if (readOnly) return;
@@ -617,24 +622,19 @@ export function InkEditor({
       return;
     }
     if (commitHostEdit(prepared.edit)) {
-      setTitleDialog({ field: "title", value: prepared.title });
+      openTitleField("title");
     }
   };
-  const saveTitleField = (field: "title" | "author" | "date", value: string) => {
-    if (readOnly) return false;
-    const currentSource = session.current().source;
-    const clean = value.replace(/[\\{}^_$%&#~\r\n\t]/gu, "");
-    const decl = latexTitleDeclarations(currentSource).get(field);
-    let patch;
-    if (decl) {
-      patch = latexOwnedSourcePatch(currentSource, decl.from, decl.to, clean);
-    } else {
-      const end = latexPreambleEnd(currentSource);
-      const lead = end === 0 || currentSource[end - 1] === "\n" ? "" : "\n";
-      patch = latexOwnedSourcePatch(currentSource, end, end, `${lead}\\${field}{${clean}}\n`);
+  const saveTitleField = () => {
+    if (readOnly || !titleDialog) return false;
+    const edit = titleDialog.edit(session.current().source, titleDialog.value);
+    if (!edit) {
+      setNotice(
+        gt`This title uses a custom structure. Edit its LaTeX to preserve the existing layout.`,
+      );
+      return false;
     }
-    if (!patch) return false;
-    return commitHostEdit({ source: currentSource, patches: [patch] });
+    return edit.patches.length === 0 || commitHostEdit(edit);
   };
 
   const documentSettings =
@@ -1263,7 +1263,7 @@ export function InkEditor({
                         className="flex flex-col gap-3"
                         onSubmit={(event) => {
                           event.preventDefault();
-                          if (saveTitleField(titleDialog.field, titleDialog.value)) {
+                          if (saveTitleField()) {
                             setTitleDialog(null);
                             binding.current?.focus({ preventScroll: true });
                           }

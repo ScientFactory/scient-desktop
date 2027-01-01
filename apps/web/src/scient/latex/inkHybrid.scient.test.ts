@@ -1,6 +1,6 @@
 import { expect, it } from "vite-plus/test";
 import { createScientexSession } from "@scientfactory/scientex";
-import { compileScientex } from "./latexVisualDocument";
+import { compileScientex, openTitleField } from "./latexVisualDocument";
 import { createInkSession } from "./scientTeX/inkDocument";
 import { multiOwnerFixture } from "./inkMultiOwnerFixture";
 
@@ -63,4 +63,19 @@ it("groups contiguous insertions but preserves the next independent edit", () =>
     expect(p.history(redo)).toBe(true);
     expect(p.block(0).fields[0]!.text).toBe(text);
   }
+});
+
+it("keeps complex declarations intact and escapes literal edits without losing punctuation", () => {
+  const source =
+    "\\documentclass{article}\n\\title{Research}\n\\author{A\\thanks{Grant}\\and B}\n\\begin{document}\n\\maketitle\n\\end{document}";
+  expect(openTitleField(source, "author")).toBeNull();
+  const title = openTitleField(source, "title")!;
+  expect(title.edit(source, title.value)?.patches).toEqual([]);
+  expect(title.edit(source + " ", "Edited")).toBeNull();
+  const edited = title.edit(source, "R&D at 95%")!;
+  expect(edited.patches).toHaveLength(1);
+  const patch = edited.patches[0]!;
+  expect(source.slice(0, patch.start) + patch.replacement + source.slice(patch.end)).toBe(
+    source.replace("Research", "R\\&D at 95\\%"),
+  );
 });

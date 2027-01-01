@@ -4546,6 +4546,39 @@ function frontMatterEntries(node: JSONContent | undefined): LatexFrontMatterEntr
   return Array.isArray(node?.attrs?.frontMatter) ? node.attrs.frontMatter : [];
 }
 
+/** A single-line control can edit one plain field. Keep compound declarations
+ * with their owner, including optional arguments, comments and author notes. */
+export function openTitleField(source: string, field: "title" | "author" | "date") {
+  const before = titleMetadata(source);
+  const entries = before.frontMatter.filter((entry) => entry.name === field);
+  const entry = entries[0];
+  const piece = entry?.pieces[0];
+  if (entries.length > 1 || (entry && (entry.pieces.length !== 1 || !piece?.editable))) return null;
+  const value = piece?.text ?? before[field];
+  if (value === null || /[\r\n]/u.test(value)) return null;
+  return {
+    field,
+    value,
+    edit(current: string, next: string): LatexSourceEdit | null {
+      if (current !== source || /[\r\n]/u.test(next)) return null;
+      if (value === next) return { source, patches: [] };
+      const after = entry
+        ? {
+            ...before,
+            frontMatter: before.frontMatter.map((item) =>
+              item === entry ? { ...entry, pieces: [{ editable: true, text: next }] } : item,
+            ),
+          }
+        : { ...before, [field]: next };
+      const stages: (readonly DocumentSourcePatch[])[] = [];
+      const changed = updateTitleMetadata(source, { attrs: before }, { attrs: after }, (patches) =>
+        stages.push(patches),
+      );
+      return changed === null ? null : { source, patches: declarationPatches(source, stages) };
+    },
+  };
+}
+
 function updateTitleMetadata(
   source: string,
   previous: JSONContent,
