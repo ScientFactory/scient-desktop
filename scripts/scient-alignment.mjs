@@ -5,6 +5,7 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
+import { carryForward, retentionReport } from "./scient-alignment-retention.mjs";
 
 import {
   LOG_NAME as CATALOG_LOG,
@@ -375,10 +376,17 @@ function impactSignals(root, previous, target, paths) {
 function argumentsFor(argv) {
   const [command, ...rest] = argv;
   if (command === "facts") {
-    if (rest.length !== 2 || rest[0] !== "--merge" || !rest[1] || rest[1].startsWith("--")) {
-      throw new Error("facts requires exactly --merge <upstream-merge-commit>");
+    const full = rest.length === 3 && rest[2] === "--full";
+    const pending = rest.length === 3 && rest[2] === "--pending";
+    if (
+      (!full && !pending && rest.length !== 2) ||
+      rest[0] !== "--merge" ||
+      !rest[1] ||
+      rest[1].startsWith("--")
+    ) {
+      throw new Error("facts requires --merge <upstream-merge-commit> [--full|--pending]");
     }
-    return { command, args: { "--merge": rest[1] } };
+    return { command, args: { "--merge": rest[1], full, pending } };
   }
   if (command === "replaced") {
     if (rest.length > 0) throw new Error("replaced takes no arguments");
@@ -923,8 +931,51 @@ export function runAlignment(argv = process.argv.slice(2), options) {
   const { command, args } = argumentsFor(argv);
   if (command === "facts") {
     const facts = alignmentFacts(args["--merge"], options);
-    printFacts(facts);
-    return { facts };
+    if (!args.pending) printFacts(facts);
+    const extension = facts.laterMerges.filter((m) => m.kind === "official-extension").at(-1);
+    process.stderr.write("Checking upstream retention against committed HEAD…\n");
+    let report;
+    try {
+      report = retentionReport(options?.cwd ?? process.cwd(), {
+        ...facts,
+        target: extension?.merged ?? facts.target,
+      });
+    } catch (error) {
+      throw new Error("Retention report unavailable: " + error.message, { cause: error });
+    }
+    const { findings } = report;
+    if (args.pending) {
+      const pending = carryForward(report);
+      for (const [key, entry] of Object.entries(report.decisions)) {
+        if (!(key in pending))
+          process.stderr.write(
+            `Review resolved, moved or renamed scope before dropping ${key}: ${JSON.stringify(entry)}\n`,
+          );
+      }
+      process.stdout.write(JSON.stringify(pending, null, 2) + "\n");
+      return { facts, findings };
+    }
+    const selected = args.full
+      ? findings
+      : findings.filter((f) => f.status || f.shorterCall || f.kind !== "inherited");
+    process.stdout.write(
+      `\nUpstream retention (advisory, official lines). Showing ${selected.length} of ${findings.length}. Use --full for inherited differences.\n`,
+    );
+    for (const f of selected) {
+      const signal = f.shorterCall ? `fewer arguments to ${f.shorterCall}, ` : "";
+      const label = f.status === "changed" ? `changed, ${f.kind}` : (f.status ?? f.kind);
+      const reason = f.previousReason ? "prior review: " + f.previousReason : f.reason;
+      process.stdout.write(
+        `- ${signal}${label} ${f.path}:${f.line} ${f.scope} [${f.id}] ${f.sample}${reason ? " — " + reason.replaceAll(/\s+/gu, " ") : ""}\n`,
+      );
+    }
+    const count = selected.filter(
+      (f) => f.status === "changed" || (!f.status && (f.kind === "new" || f.shorterCall)),
+    ).length;
+    process.stdout.write(
+      `${count} unclassified new losses, shorter calls or changed scopes. ${selected.filter((f) => f.status === "open").length} open. Use --pending to export outstanding scopes.\n`,
+    );
+    return { facts, findings };
   }
   if (command === "replaced") return resolveReplaced(options);
   if (command === "extend") {

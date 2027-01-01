@@ -93,7 +93,10 @@ describe("alignment workflow", () => {
     const catchUp = f.git("rev-parse", "HEAD");
     f.git("switch", "-q", "official");
     NodeFS.writeFileSync(NodePath.join(f.root, "official-later.txt"), "later upstream work\n");
-    f.git("add", "official-later.txt");
+    NodeFS.mkdirSync(NodePath.join(f.root, "apps", "web"), { recursive: true });
+    const file = NodePath.join(f.root, "apps", "web", "save.ts");
+    NodeFS.writeFileSync(file, "function save(){write(x, true)}");
+    f.git("add", "official-later.txt", "apps");
     f.git("commit", "-qm", "later upstream behavior");
     const laterTarget = f.git("rev-parse", "HEAD");
     f.git("update-ref", "refs/remotes/upstream/main", laterTarget);
@@ -131,6 +134,40 @@ describe("alignment workflow", () => {
     });
     expect(() => alignmentFacts(f.base, { cwd: f.root })).toThrow(/exactly two parents/u);
     expect(() => alignmentFacts(catchUp, { cwd: f.root })).toThrow(/not official history/u);
+    // An extension change lost after the catch-up is reported even from a subdirectory.
+    NodeFS.writeFileSync(file, "function save(){writeOwned(x)}");
+    f.git("commit", "-qam", "lose priority");
+    const run = (...args) =>
+      NodeChildProcess.execFileSync(
+        process.execPath,
+        [
+          NodePath.join(import.meta.dirname, "scient-alignment.mjs"),
+          "facts",
+          "--merge",
+          merge,
+          ...args,
+        ],
+        { cwd: NodePath.dirname(file), encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
+      );
+    expect(run()).toContain("1 unclassified");
+    const pending = JSON.parse(run("--pending"));
+    const [key] = Object.keys(pending);
+    expect(pending[key]).toMatchObject({
+      kind: "open",
+      scope: "module.save",
+      path: "apps/web/save.ts",
+    });
+    NodeFS.mkdirSync(NodePath.join(f.root, "scripts"), { recursive: true });
+    const decisions = NodePath.join(f.root, "scripts", "scient-alignment-decisions.json");
+    NodeFS.writeFileSync(
+      decisions,
+      JSON.stringify({ [key]: { ...pending[key], kind: "tracked", reason: "issue #42" } }),
+    );
+    expect(run()).not.toContain("issue #42");
+    f.git("add", "scripts");
+    f.git("commit", "-qm", "track loss");
+    expect(run()).toContain("tracked apps/web/save.ts");
+    expect(run("--full")).toContain("issue #42");
     // On main the alignment arrived through a second parent, so its continuation is elsewhere.
     f.git("switch", "-q", "main");
     expect(() => alignmentFacts(merge, { cwd: f.root })).toThrow(/not on its mainline/u);
