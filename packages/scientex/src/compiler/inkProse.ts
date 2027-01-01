@@ -12,6 +12,7 @@ import { slideMathOptions } from "./inkSlideMath";
 import { crossReferenceText } from "./inkCrossReference";
 import {
   DocumentCounters,
+  headingsOf,
   numberedDisplaysOf,
   numberedRows,
   type DisplayShorthands,
@@ -355,6 +356,18 @@ export function inkContext(
     if (target && number) record(target, number, "theorem", env);
     return existingStatementStyle(env, setup, number);
   }
+  /** Counts a heading and resolves its label. */
+  function numberHeading(command: string, label: string | undefined) {
+    const number = counters.stepHeading(command) ?? "";
+    // cleveref calls everything after `\appendix` an appendix. hyperref names only its first level so.
+    const type = !counters.appendix
+      ? command
+      : command === "chapter" || (command === "section" && !counters.chapters)
+        ? "appendix"
+        : "appendix-" + command;
+    if (label) record(label, number, "heading", type);
+    return number;
+  }
   for (const b of blocks) {
     destination++;
     const prologue = macroOrigins.get(b)?.prologue;
@@ -376,6 +389,13 @@ export function inkContext(
     }
     if (b.source.trim() === "\\appendix") counters.startAppendix();
     else counters.read(b.source, numbersDisplays(b.source, shorthands));
+    // A heading Visual shows as source still takes its number.
+    if (b.node.type !== "heading")
+      for (const { command, at, label } of headingsOf(b.source)) {
+        numberHeading(command, label);
+        if (b.source.slice(0, at).trim() && numbersDisplays(b.source, shorthands))
+          counters.forget("equation");
+      }
     if (startsPage) pageLeads.add(b.id);
     startsPage = /^\s*\\(?:newpage|clearpage)\s*$/u.test(b.source);
     if (b.source.includes("\\footnote") && b.node.attrs?.environment !== "lstlisting") {
@@ -557,15 +577,7 @@ export function inkContext(
     if (!info || info.starred) continue;
     const level = ["section", "subsection", "subsubsection"].indexOf(info.command);
     if (level < 0 && info.command !== "chapter") continue;
-    const number = counters.stepHeading(info.command) ?? "";
-    const key = info.label?.value;
-    // cleveref calls everything after `\appendix` an appendix. hyperref names only its first level so.
-    const type = !counters.appendix
-      ? info.command
-      : info.command === "chapter" || (!level && !counters.chapters)
-        ? "appendix"
-        : "appendix-" + info.command;
-    if (key) record(key, number, "heading", type);
+    const number = numberHeading(info.command, info.label?.value);
     if (level < 0) continue;
     if (number) headings.set(b.id, number);
     headingsList.push({
@@ -680,6 +692,14 @@ function displayShorthands(preamble: string): DisplayShorthands {
   const open = new Map<string, string>();
   const close = new Map<string, string>();
   const hidden = new Set<string>();
+  const rows = new Map<string, string>();
+  for (const match of source.matchAll(
+    /\\(?:(?:re)?newcommand|providecommand|def)(?![A-Za-z])\s*\*?\s*\{?\s*\\([A-Za-z]+)\s*\}?\s*(?=\{)/gu,
+  )) {
+    const body = latexSourceArgument(source, match.index + match[0].length)?.value;
+    if (body && /^(?:\s|&|\\(?:nonumber|notag)(?![A-Za-z])|\\\\)+$/u.test(body) && /\\/u.test(body))
+      rows.set(match[1]!, body);
+  }
   for (const match of source.matchAll(DISPLAY_SHORTHAND))
     (match[2] === "begin" ? open : close).set(match[1]!, match[3]!);
   if (NUMBERED_DISPLAY.test(source))
@@ -690,7 +710,7 @@ function displayShorthands(preamble: string): DisplayShorthands {
       if (body && !open.has(match[2]!) && NUMBERED_DISPLAY.test(body))
         hidden.add((match[1] ? "{" : "\\") + match[2]);
     }
-  return { open, close, hidden };
+  return { open, close, hidden, rows };
 }
 
 /** Whether a source may hold a numbered display, in full or through the author's own commands. */

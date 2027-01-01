@@ -1,4 +1,9 @@
-import { latexSourceArgument, latexWithoutComments, maskLatexSource } from "../latexSourceSyntax";
+import {
+  latexSourceArgument,
+  latexSourceCommands,
+  latexWithoutComments,
+  maskLatexSource,
+} from "../latexSourceSyntax";
 import type { LatexVisualSetup } from "./model";
 
 const HEADINGS = ["chapter", "section", "subsection", "subsubsection"];
@@ -142,7 +147,7 @@ export class DocumentCounters {
   private readonly documentClass: string;
   /** Whether the document has chapters, which then carry the appendix letters. */
   readonly chapters: boolean;
-  private readonly equationStatements = new Map<string, string>();
+  private readonly sharedStatements = new Map<string, string>();
   /** Counters the block being read prints in a format of its own. */
   private readonly reformatted = new Set<string>();
   private unnumberedMatter = false;
@@ -175,12 +180,22 @@ export class DocumentCounters {
       if (within) this.parents.set(counter, within);
       this.formats.set(counter, (within ? `\\the${within}.` : "") + `\\arabic{${counter}}`);
     }
+    // `\newaliascnt{lemma}{theorem}` gives one counter a second name.
+    const aliases = new Map<string, string>();
+    for (const [, name, target] of source.matchAll(
+      /\\newaliascnt\s*\{([A-Za-z]+)\}\s*\{([A-Za-z]+)\}/gu,
+    ))
+      aliases.set(name!, aliases.get(target!) ?? target!);
     // `\newtheorem{thm}[equation]{Theorem}` numbers theorems and equations in one sequence.
     for (const [, name, shared] of source.matchAll(
       /\\newtheorem\s*\{([A-Za-z]+\*?)\}\s*\[([A-Za-z]+)\]/gu,
-    ))
-      if (shared === "equation" || this.equationStatements.has(shared!))
-        this.equationStatements.set(name!, "equation");
+    )) {
+      const counter =
+        aliases.get(shared!) ??
+        this.sharedStatements.get(shared!) ??
+        (shared === "equation" && shared);
+      if (counter) this.sharedStatements.set(name!, counter);
+    }
     for (const change of counterChanges(source)) if (!change.grouped) this.apply(change);
   }
 
@@ -268,7 +283,7 @@ export class DocumentCounters {
   /** Advances the counter of a statement environment. */
   stepStatement(env: string, setup: LatexVisualSetup | undefined): string | undefined {
     const counter =
-      setup?.declarations.environments.get(env)?.counter ?? this.equationStatements.get(env);
+      this.sharedStatements.get(env) ?? setup?.declarations.environments.get(env)?.counter;
     return counter ? this.step(counter) : undefined;
   }
 
@@ -325,6 +340,8 @@ export interface DisplayShorthands {
   readonly close: ReadonlyMap<string, string>;
   /** Commands and environments that hold a numbered display Visual does not count. */
   readonly hidden: ReadonlySet<string>;
+  /** Commands that end a row or leave it unnumbered, such as `\nn` for `\nonumber`. */
+  readonly rows: ReadonlyMap<string, string>;
 }
 
 const NUMBERED = "equation|align|alignat|flalign|eqnarray|gather|multline|dmath|subequations";
@@ -365,7 +382,17 @@ export function numberedDisplaysOf(
     }
     if (!end) return null;
     token.lastIndex = end.index + end[0].length;
-    if (numbered.test(env)) result.push({ env, body: source.slice(from, end.index) });
+    if (!numbered.test(env)) continue;
+    const body = source.slice(from, end.index);
+    result.push({
+      env,
+      body: shorthands.rows.size
+        ? body.replace(
+            /\\(?:([A-Za-z]+)|[^])/gu,
+            (command, name) => shorthands.rows.get(name) ?? command,
+          )
+        : body,
+    });
   }
   return result;
 }
@@ -389,4 +416,22 @@ export function numberedRows({ env, body }: NumberedDisplay): string[] {
   }
   rows.push(body.slice(from));
   return rows;
+}
+
+/** The unstarred headings written in a source that is not itself a heading Visual reads. */
+export function headingsOf(value: string): { command: string; at: number; label?: string }[] {
+  if (!/\\(?:chapter|(?:sub){0,2}section)(?![A-Za-z])/u.test(value)) return [];
+  const source = maskLatexSource(value, { literals: true });
+  const result: { command: string; at: number; label?: string }[] = [];
+  // A heading in a macro definition, example or another heading's title
+  // is not a separate section. Only count top-level control words.
+  for (const { name, depth, from, to } of latexSourceCommands(source)) {
+    if (depth || !HEADINGS.includes(name)) continue;
+    const short = latexSourceArgument(source, to, "[", "]");
+    const title = latexSourceArgument(source, short?.end ?? to);
+    if (!title) continue;
+    const label = /^\s*\\label\{([^{}\\%\s]+)\}/u.exec(source.slice(title.end))?.[1];
+    result.push({ command: name, at: from, ...(label ? { label } : {}) });
+  }
+  return result;
 }

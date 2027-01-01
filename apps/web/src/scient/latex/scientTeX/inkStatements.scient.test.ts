@@ -237,6 +237,40 @@ describe("numbers LaTeX prints", () => {
     expect(text(paper("\\newtheorem{theorem}{Theorem}", body)).last).toBe("See (1), (3), (4).");
   });
 
+  it("reads the author's own name for an unnumbered row", () => {
+    const body =
+      "\\begin{eqnarray}a&=&b\\nn\\\\c&=&d\\label{a}\\end{eqnarray}\n\n\\begin{equation}\\label{b}y\\end{equation}\n\nSee \\eqref{a}, \\eqref{b}.";
+    expect(text(paper("\\newcommand{\\nn}{\\nonumber}", body)).last).toBe("See (1), (2).");
+    expect(text(paper("\\def\\nn{\\nonumber\\\\}", body.replace("\\nn\\\\", "\\nn "))).last).toBe(
+      "See (1), (2).",
+    );
+  });
+
+  it("ignores headings in a definition, verbatim example and starred section", () => {
+    const body = [
+      "\\newcommand{\\unused}{\\section{Hidden}}",
+      "\\begin{verbatim}\n\\section{Example}\n\\end{verbatim}",
+      "\\section*{Preface}",
+      "\\section{Visible}\\label{s}",
+      "See \\ref{s}.",
+    ].join("\n\n");
+    expect(text(paper("", body)).last).toBe("See 1.");
+  });
+
+  it("counts a heading it can only show as source", () => {
+    const body =
+      '\\section{One}\n\n\\section{Schr\\"o\\-din\\-ger \\unknown{x}}\\label{s}\n\n\\section{Three}\\label{t}\n\nSee \\ref{s}, \\ref{t}.';
+    expect(text(paper("", body)).last).toBe("See 2, 3.");
+  });
+
+  it("follows a counter given a second name", () => {
+    const names =
+      "\\usepackage{aliascnt}\n\\newtheorem{theorem}{Theorem}[section]\n\\newaliascnt{lemma}{theorem}\n\\newtheorem{lemma}[lemma]{Lemma}\n\\aliascntresetthe{lemma}";
+    const body =
+      "\\section{A}\n\n\\begin{theorem}X\\end{theorem}\n\n\\begin{lemma}Y\\end{lemma}\n\n\\begin{theorem}Z\\end{theorem}";
+    expect(text(paper(names, body)).labels).toEqual(["Theorem 1.1", "Lemma 1.2", "Theorem 1.3"]);
+  });
+
   it("stops numbering after a display it cannot count", () => {
     const hidden = "\\newcommand{\\law}[1]{\\begin{equation}#1\\end{equation}}";
     const { blocks } = open(
