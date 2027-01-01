@@ -4122,6 +4122,55 @@ it.effect("restarts by stopping the running turn when the provider cannot interr
   }),
 );
 
+// SCIENT-FORK:START — replay a web dispatch against the private running-turn harness.
+it.effect.each(["queue", "steer"] as const)(
+  "admits a web %s once when its reply is lost after commit",
+  (mode) =>
+    Effect.gen(function* () {
+      const { started, steered, layer, startFirstTurn } = yield* nextTurnSelectionHarness(
+        `lost-receipt-${mode}`,
+      );
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const threadId = yield* startFirstTurn;
+        const command = {
+          type: "message.dispatch",
+          commandId: CommandId.make("composer-submission:qitem_retry"),
+          messageId: MessageId.make("qitem_retry"),
+          threadId,
+          text: "Check the sample size",
+          attachments: [],
+          modelSelection: runSelection,
+          ...(mode === "queue"
+            ? ({ dispatchMode: { type: "queue_after_active" } } as const)
+            : ({ dispatchMode: { type: "start_immediately" }, deliveryIntent: "steer" } as const)),
+          createdBy: "user",
+          creationSource: "web",
+        } as const;
+        yield* orchestrator.dispatch(command);
+        yield* worker.drain();
+        const replay = yield* orchestrator.dispatch(command);
+        yield* worker.drain();
+        const projection = yield* orchestrator.getThreadProjection(threadId);
+        assert.equal(replay.replayed, true);
+        assert.lengthOf(
+          projection.messages.filter((m) => m.id === command.messageId),
+          1,
+        );
+        assert.lengthOf(
+          projection.runs.filter(
+            (run) => run.userMessageId === command.messageId && run.status === "queued",
+          ),
+          mode === "queue" ? 1 : 0,
+        );
+        assert.deepEqual(steered, mode === "steer" ? [command.text] : []);
+        assert.lengthOf(started, 1);
+      }).pipe(Effect.provide(layer));
+    }),
+);
+// SCIENT-FORK:END
+
 it.effect.each(["steer", "queue"] as const)("follows a %s send to completion", (mode) =>
   Effect.gen(function* () {
     const name = "steer-retry-after-completion";

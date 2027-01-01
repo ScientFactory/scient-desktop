@@ -95,6 +95,7 @@ import { type SetStateAction, useLayoutEffect, useRef } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import {
   isAtomCommandInterrupted,
+  isAtomCommandOutcomeUnknown,
   settlePromise,
   squashAtomCommandFailure,
   type AtomCommandResult,
@@ -167,7 +168,12 @@ import {
   startAttachmentUpload,
 } from "../../lib/attachmentUploadQueue";
 // SCIENT-FORK: read the live thread if a send loses its receipt.
-import { readThreadProjection } from "../../state/entities";
+import {
+  readStreamedAdmission,
+  restoredSubmission,
+  showUnconfirmedSend,
+  closeUnconfirmedSend,
+} from "../../scient/threadQueue/unconfirmedSend";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import {
   countPreparingComposerImages,
@@ -218,25 +224,6 @@ import type { useUsageLimitsPanel } from "./useUsageLimitsPanel";
 import type { useWorktreeSetup } from "./useWorktreeSetup";
 
 const ENVIRONMENT_UNAVAILABLE_SEND_TOAST_TRAIL_SIZE = 3;
-
-// SCIENT-FORK:START — the thread stream can confirm a send before its command reply is lost.
-function readStreamedAdmission(ref: ScopedThreadRef, messageId: MessageId) {
-  const projection = readThreadProjection(ref)?.projection;
-  if (!projection) return null;
-  // A queued message has a run before it has a turn item. A steer can join an existing run.
-  const run = projection.runs.find((candidate) => candidate.userMessageId === messageId);
-  if (run) return { queued: run.status === "queued" };
-  if (
-    projection.messages.some((message) => message.role === "user" && message.id === messageId) ||
-    projection.turnItems.some(
-      (item) => item.type === "user_message" && item.messageId === messageId,
-    )
-  ) {
-    return { queued: false };
-  }
-  return null;
-}
-// SCIENT-FORK:END
 
 function readEnvironmentPresentation(environmentId: EnvironmentId) {
   return appAtomRegistry.get(environmentPresentations.presentationsAtom).get(environmentId);
@@ -1665,7 +1652,10 @@ export function useComposerSend(input: ComposerSendInput) {
         const sendGeneration = ++composerSendGenerationRef.current;
         let submittedMessageId: MessageId | null = null;
         let requestAccepted = false;
-        const unadmittedDraft: { restore: ((interrupted: boolean) => void) | null } = {
+        const unadmittedDraft: {
+          recover?: () => boolean;
+          restore: ((interrupted: boolean) => void) | null;
+        } = {
           restore: null,
         };
         let markMessageSent!: () => void;
@@ -1790,29 +1780,42 @@ export function useComposerSend(input: ComposerSendInput) {
 
           // SCIENT-FORK:START — an ordinary send has a durable queue submission identity, so an
           // ambiguous response cannot submit twice.
+          const originalSubmission =
+            directPrompt === null && !directAnnotation
+              ? restoredSubmission(draftSnapshotForSend, submissionTargetKey)
+              : undefined;
+          const delivery =
+            originalSubmission?.delivery ??
+            (steerRequested || directAnnotation ? "steer" : turnDispatchMode);
           const submissionIdentityResult = await settlePromise(async () => {
-            if (steerRequested || directAnnotation || multipleModelSelections !== null)
-              return undefined;
-            return queueSubmissionId(submissionTargetKey, {
-              threadId: threadIdForSend,
-              text: outgoingMessageText,
-              context: outgoingMessageContext,
-              modelSelection: ctxSelectedModelSelection,
-              runtimeMode,
-              interactionMode: DEFAULT_INTERACTION_MODE,
-              selectedScientSkillNames,
-              ...(multipleModelSelections !== null ? { multipleModels: true } : {}),
-              attachments: await Promise.all(
-                composerAttachmentsSnapshot.map(async (attachment) => ({
-                  type: attachment.type,
-                  id: attachment.id,
-                  name: attachment.name,
-                  mimeType: attachment.mimeType,
-                  data: attachment.file ? await readFileAsDataUrl(attachment.file) : attachment,
-                  source: attachment.source,
-                })),
-              ),
-            });
+            if (multipleModelSelections !== null) return undefined;
+            return queueSubmissionId(
+              submissionTargetKey,
+              {
+                threadId: threadIdForSend,
+                text: outgoingMessageText,
+                context: outgoingMessageContext,
+                modelSelection: ctxSelectedModelSelection,
+                runtimeMode,
+                interactionMode: DEFAULT_INTERACTION_MODE,
+                selectedScientSkillNames,
+                // Queue and auto can alternate as the thread becomes idle. Preserve their existing
+                // journal key. An explicit change of intent must not consume a different operation.
+                ...(delivery === "steer" || delivery === "restart" ? { delivery } : {}),
+                ...(freshArm === undefined ? {} : { freshContext: true }),
+                attachments: await Promise.all(
+                  composerAttachmentsSnapshot.map(async (attachment) => ({
+                    type: attachment.type,
+                    id: attachment.id,
+                    name: attachment.name,
+                    mimeType: attachment.mimeType,
+                    data: attachment.file ? await readFileAsDataUrl(attachment.file) : attachment,
+                    source: attachment.source,
+                  })),
+                ),
+              },
+              originalSubmission?.messageId,
+            );
           });
           if (submissionIdentityResult._tag === "Failure") {
             if (!sendQueuesBehindSetup) resetLocalDispatch();
@@ -1907,6 +1910,12 @@ export function useComposerSend(input: ComposerSendInput) {
               writeToEditor(messageTextForSend, { cursor, detectTrigger: true });
               options?.admission?.("restored");
             };
+            unadmittedDraft.recover = () => {
+              if (sendInFlightRef.current || !canRestoreFailedComposerDraft(composerDraftTarget))
+                return false;
+              putDraftBack();
+              return true;
+            };
             unadmittedDraft.restore = (interrupted) => {
               // A restored draft clones its images, so the sent copies are no longer used.
               optimisticBlobPreviews.release(optimisticMessage);
@@ -1931,10 +1940,7 @@ export function useComposerSend(input: ComposerSendInput) {
                     children: m(msg("Restore message")),
                     // Reads only state that outlives this composer, so it still works after a remount.
                     onClick: () => {
-                      if (
-                        sendInFlightRef.current ||
-                        !canRestoreFailedComposerDraft(composerDraftTarget)
-                      ) {
+                      if (!unadmittedDraft.recover?.()) {
                         toastManager.update(recoveryToastId, {
                           description: m(
                             msg("Send, stash or clear that conversation's current draft first."),
@@ -1942,7 +1948,6 @@ export function useComposerSend(input: ComposerSendInput) {
                         });
                         return;
                       }
-                      putDraftBack();
                       toastManager.close(recoveryToastId);
                     },
                   },
@@ -2083,6 +2088,7 @@ export function useComposerSend(input: ComposerSendInput) {
           }
 
           let turnStartSucceeded = false;
+          let unconfirmed = false;
           let backgroundDraftOpened = false;
           if (failure === null && turnAttachmentsResult._tag === "Success") {
             const sendGroup = draftSendGroup(draftThread?.group, environmentId);
@@ -2144,6 +2150,7 @@ export function useComposerSend(input: ComposerSendInput) {
             const commandIdForSend = CommandId.make(
               submissionId ? `composer-submission:${submissionId}` : randomUUID(),
             );
+            let dispatched = false;
             const preparedPacket: Parameters<typeof startThreadTurn>[0] = {
               environmentId,
               input: {
@@ -2165,12 +2172,15 @@ export function useComposerSend(input: ComposerSendInput) {
                 titleSeed: title,
                 runtimeMode,
                 interactionMode: DEFAULT_INTERACTION_MODE,
-                dispatchMode: steerRequested || directAnnotation ? "steer" : turnDispatchMode,
+                dispatchMode: delivery,
                 ...(freshArm === undefined ? {} : { freshContext: true }),
                 ...(bootstrap ? { bootstrap } : {}),
                 createdAt: messageCreatedAt,
                 waitForSession: true,
-                onSent: markMessageSent,
+                onSent: () => {
+                  dispatched = true;
+                  markMessageSent();
+                },
               },
             };
             assertCurrentDraft();
@@ -2225,20 +2235,19 @@ export function useComposerSend(input: ComposerSendInput) {
             }
             const startResult = await startPromise;
             // SCIENT-FORK:START — only restore a failed send if the server hasn't shown it.
+            const ref = scopeThreadRef(environmentId, threadIdForSend);
             const streamed =
-              startResult._tag === "Failure"
-                ? readStreamedAdmission(
-                    scopeThreadRef(environmentId, threadIdForSend),
-                    messageIdForSend,
-                  )
-                : null;
+              startResult._tag === "Failure" ? readStreamedAdmission(ref, messageIdForSend) : null;
             if (startResult._tag === "Failure" && !streamed) {
               acknowledge?.("failed");
-              options?.admission?.(
-                isRejectedSubmission(commandIdForSend, squashAtomCommandFailure(startResult))
-                  ? "rejected"
-                  : "unconfirmed",
+              const rejected = isRejectedSubmission(
+                commandIdForSend,
+                squashAtomCommandFailure(startResult),
               );
+              options?.admission?.(rejected ? "rejected" : "unconfirmed");
+              unconfirmed =
+                dispatched && !bootstrap && !rejected && isAtomCommandOutcomeUnknown(startResult);
+              if (rejected) closeUnconfirmedSend(ref, messageIdForSend);
               failure = startResult;
               // A durably rejected identity would refuse this draft forever; a new one can be
               // admitted once the user resolves the cause.
@@ -2256,6 +2265,7 @@ export function useComposerSend(input: ComposerSendInput) {
               }
               // SCIENT-FORK:END
             } else {
+              closeUnconfirmedSend(ref, messageIdForSend);
               turnStartSucceeded = true;
               const skillRefresh = skillReloadRefresh({
                 prompt: trimmed,
@@ -2353,10 +2363,36 @@ export function useComposerSend(input: ComposerSendInput) {
             setOptimisticUserMessages((existing) =>
               existing.filter((message) => message.id !== messageIdForSend),
             );
-            unadmittedDraft.restore?.(isAtomCommandInterrupted(failure));
+            if (unconfirmed) {
+              if (draftClearedForSend) optimisticBlobPreviews.release(optimisticMessage);
+              showUnconfirmedSend({
+                ref: scopeThreadRef(environmentId, threadIdForSend),
+                messageId: messageIdForSend,
+                m,
+                recover: unadmittedDraft.recover,
+                delivery,
+                clearRestored: () => {
+                  const composer = composerRef.current;
+                  if (
+                    composer?.getAttachmentTargetKey() === composerTargetKey(composerDraftTarget) &&
+                    (promptRef.current !== messageTextForSend || composer.hasPendingAttachments())
+                  )
+                    return false;
+                  clearComposerDraftContent(composerDraftTarget, { sent: true });
+                  writeToEditor("");
+                  flushComposerDraftPersistence();
+                  return true;
+                },
+                accepted: (releaseAttachments) => {
+                  if (freshArm !== undefined) disarmFreshSession(routeThreadKey, freshArm);
+                  if (releaseAttachments && turnUsesAttachmentUploads)
+                    releaseDraftAttachments(composerAttachmentsSnapshot);
+                },
+              });
+            } else unadmittedDraft.restore?.(isAtomCommandInterrupted(failure));
             unadmittedDraft.restore = null;
             // SCIENT-FORK:END
-            if (!isAtomCommandInterrupted(failure)) {
+            if (!unconfirmed && !isAtomCommandInterrupted(failure)) {
               const error = squashAtomCommandFailure(failure);
               if (
                 resolvedSubmissionIntent !== "background" &&
@@ -2407,7 +2443,14 @@ export function useComposerSend(input: ComposerSendInput) {
             );
             if (!sendQueuesBehindSetup && isCurrentRouteThread()) resetLocalDispatch();
           }
-          if (turnStartSucceeded && submissionId && !sendQueuesBehindSetup) resetLocalDispatch();
+          if (
+            turnStartSucceeded &&
+            !steerRequested &&
+            !directAnnotation &&
+            submissionId &&
+            !sendQueuesBehindSetup
+          )
+            resetLocalDispatch();
         });
         // SCIENT-FORK:START — a thrown attempt removes its unadmitted row and reports the cause.
         if (sendAttempt._tag === "Failure") {

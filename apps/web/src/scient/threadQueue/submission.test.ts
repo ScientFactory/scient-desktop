@@ -61,6 +61,16 @@ function withoutWebCrypto() {
 }
 
 describe("queueSubmissionId", () => {
+  it("never replaces a restored identity when the payload changes or another window confirms it", async () => {
+    const id = await queueSubmissionId(target, payload);
+    expect(await queueSubmissionId(target, payload, id)).toBe(id);
+    await expect(queueSubmissionId(target, { ...payload, model: "other" }, id)).rejects.toThrow();
+    acknowledgeQueueSubmission(target, id);
+    await expect(queueSubmissionId(target, payload, id)).rejects.toThrow();
+    expect(localStorage.length).toBe(0);
+    expect(await queueSubmissionId(target, payload)).not.toBe(id);
+  });
+
   it("issues a new identity once the payload changes", async () => {
     const first = await queueSubmissionId(target, payload);
     expect(await queueSubmissionId(target, { ...payload, text: "hello again" })).not.toBe(first);

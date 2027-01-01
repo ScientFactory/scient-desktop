@@ -1,4 +1,5 @@
 import "~/index.css";
+import { EnvironmentRpcUnavailableError } from "@t3tools/client-runtime/rpc";
 
 import { createMemoryHistory } from "@tanstack/react-router";
 import {
@@ -18,7 +19,7 @@ import {
   ThreadRoomId,
   type ThreadRoom,
 } from "@t3tools/contracts/scient/threadRoom";
-import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderTurnId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -428,7 +429,7 @@ it("keeps Ask the agent's recipient when the server rejects its send", async () 
   await vi.waitFor(() => expect(sentMessages()).toHaveLength(1));
 
   // The server refuses it; the request comes back to the composer, still for the agent.
-  await rejectPendingCommand("The provider is busy.");
+  await rejectPendingCommand("The provider is busy.", "rejected");
   await vi.waitFor(() => expect(editor.element().textContent).toContain("private.tex"));
   await userEvent.click(editor);
   await userEvent.keyboard("{Enter}");
@@ -438,6 +439,136 @@ it("keeps Ask the agent's recipient when the server rejects its send", async () 
     posted: 0,
   });
 });
+
+function loseFirstReceipt() {
+  const commands: OrchestrationV2Command[] = [];
+  const reply = Promise.withResolvers<void>();
+  const transport = answerRpc(
+    ORCHESTRATION_V2_WS_METHODS.dispatchCommand,
+    (command: OrchestrationV2Command) => {
+      if (command.type !== "message.dispatch") return Effect.succeed({ sequence: 1 });
+      commands.push(command);
+      if (commands.length > 1) return Effect.succeed({ sequence: 2 });
+      return Effect.promise(() => reply.promise).pipe(
+        Effect.andThen(
+          Effect.fail(
+            new EnvironmentRpcUnavailableError({
+              environmentId: ENVIRONMENT_ID,
+              outcomeUnknown: true,
+              message: "The host did not confirm the message within 60 seconds.",
+            }),
+          ),
+        ),
+      );
+    },
+  );
+  return { commands, reply, [Symbol.dispose]: () => transport[Symbol.dispose]() };
+}
+
+it("reconciles a send when the thread catches up after the timeout without losing later typing", async () => {
+  const name = "Lab notes";
+  await using _app = await openThread(name, "codex", "gpt-5.4", [CODEX_PROVIDER]);
+  const thread = threadWithHistory(name, 2);
+  const ref = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  const journal = `scient-queue-submission:${composerTargetKey(ref)}`;
+  using transport = loseFirstReceipt();
+  const { commands, reply } = transport;
+  await editor.fill("Summarize the observations");
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(commands).toHaveLength(1));
+  const command = commands[0]!;
+  if (command.type !== "message.dispatch") throw new Error("Expected a message");
+  await editor.fill("Compare the samples next");
+  reply.resolve();
+  await vi.waitFor(() =>
+    expect(draftSendState(scopedThreadKey(ref)).sendInFlight.current).toBe(false),
+  );
+  const notice = page.getByText("Delivery unconfirmed", { exact: true });
+  await expect.element(notice).toBeVisible();
+  await expect.element(page.getByText("Message not sent", { exact: true })).not.toBeInTheDocument();
+  await page.getByRole("button", { name: "Restore draft", exact: true }).click();
+  await expect.element(editor).toHaveTextContent("Compare the samples next");
+  expect(localStorage.getItem(journal)).toContain(command.messageId);
+  await emitThreadEvent(thread.id, {
+    type: "run.created",
+    payload: {
+      ...thread.runs[1]!,
+      status: "running",
+      completedAt: null,
+      userMessageId: command.messageId,
+    },
+  });
+  await vi.waitFor(() => expect(localStorage.getItem(journal)).toBeNull());
+  await expect.element(notice).not.toBeInTheDocument();
+  await expect.element(editor).toHaveTextContent("Compare the samples next");
+  expect(commands).toHaveLength(1);
+});
+
+it.each(["untouched", "edited", "retried"] as const)(
+  "handles a late steer after restoring a draft (%s)",
+  async (state) => {
+    const name = `steering-${state}`;
+    await using _app = await openThread(name, "codex", "gpt-5.4", [CODEX_PROVIDER], {
+      running: true,
+      followUpBehavior: "steer",
+    });
+    const thread = threadWithHistory(name, 2);
+    const ref = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+    const journal = `scient-queue-submission:${composerTargetKey(ref)}`;
+    using transport = loseFirstReceipt();
+    const { commands, reply } = transport;
+    const text = "Check the sample size";
+    const send = async () => {
+      await editor.click();
+      await userEvent.keyboard("{Enter}");
+      await vi.waitFor(() =>
+        expect(draftSendState(scopedThreadKey(ref)).sendInFlight.current).toBe(false),
+      );
+    };
+    await editor.fill(text);
+    reply.resolve();
+    await send();
+    await page.getByRole("button", { name: "Restore draft", exact: true }).click({ timeout: 5000 });
+    await expect.element(editor).toHaveTextContent(text);
+    expect(commands).toHaveLength(1);
+    const first = commands[0]!;
+    if (first.type !== "message.dispatch") throw new Error("Expected dispatch");
+    expect(first.deliveryIntent).toBe("steer");
+    if (state === "retried") {
+      await send();
+      expect(commands[1]).toMatchObject({
+        commandId: first.commandId,
+        messageId: first.messageId,
+        deliveryIntent: "steer",
+      });
+    }
+    if (state === "edited") await editor.fill("A different question");
+    const item = thread.items[2]!;
+    if (item.type !== "user_message") throw new Error("Expected user message");
+    await emitThreadEvent(thread.id, {
+      type: "turn-item.updated",
+      payload: {
+        ...item,
+        runId: thread.runs[0]!.id,
+        messageId: first.messageId,
+        providerTurnId: ProviderTurnId.make("synthetic-turn"),
+        inputIntent: "steer",
+        text,
+      },
+    });
+    await vi.waitFor(() => expect(localStorage.getItem(journal)).toBeNull());
+    await vi.waitFor(() =>
+      expect(editor.element().textContent).toBe(state === "edited" ? "A different question" : ""),
+    );
+    expect(commands).toHaveLength(state === "retried" ? 2 : 1);
+    if (state === "untouched") {
+      await editor.fill(text);
+      await send();
+      expect(commands).toHaveLength(2);
+      expect(commands[1]?.commandId).not.toBe(first.commandId);
+    }
+  },
+);
 
 it.each(["running", "ended"] as const)(
   "keeps a retried prompt out of the composer when its %s run arrives but its receipt fails",

@@ -163,14 +163,19 @@ skills recomputed from the edited `$skill` mentions, as a new send computes them
 `context: null` clears context; an explicit empty skill-selection list clears selections. Every
 accepted native edit discards the previous composer snapshot.
 
-An ordinary send carries a durable submission identity from
+A single composer send, including an explicit steer, carries a durable submission identity from
 [`submission.ts`](../../apps/web/src/scient/threadQueue/submission.ts), so an unknown
 acknowledgment retries the same command and message IDs instead of submitting twice. The server
 reconciles accepted command receipts before repeating upload claims or bootstrap side effects. A
 queued acknowledgment removes the optimistic message and releases local dispatch immediately. An
-ordinary send clears its draft when its optimistic message appears, as upstream does. A failure
-removes that message and returns the draft to an empty composer; otherwise a persistent toast
-restores the whole snapshot once the composer is empty.
+ordinary send clears its draft when its optimistic message appears, as upstream does. A known failure
+returns the message to an empty composer or offers recovery once the composer is empty.
+
+When a dispatched message loses its reply, the composer checks the original thread for the
+message ID. If the outcome remains unknown, a warning offers to restore the draft without
+sending it. While the warning is open, a matching run, user message or steering item resolves it
+and retires the journal entry. Only the unchanged restored draft can clear. Later edits stay in
+the composer. This confirms admission only. New-thread and worktree launches use a separate RPC.
 
 Queue attachment ownership participates in existing revert pruning and removal
 cleanup. Bytes still referenced by a queued item or projected message are retained.

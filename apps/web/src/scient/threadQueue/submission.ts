@@ -1,3 +1,5 @@
+import { translatableError } from "@t3tools/client-runtime/errors";
+import { msg } from "gt-react";
 import { sha256 } from "@noble/hashes/sha2";
 import { OrchestrationV2DispatchCommandError } from "@t3tools/contracts/orchestrationV2";
 import { randomUUID } from "../../lib/utils";
@@ -60,10 +62,22 @@ async function payloadFingerprint(payload: unknown): Promise<string> {
 }
 
 /** Lost responses retain every outstanding intent, even while newer drafts are sent. */
-export async function queueSubmissionId(targetKey: string, payload: unknown): Promise<string> {
+export async function queueSubmissionId(
+  targetKey: string,
+  payload: unknown,
+  expectedId?: string,
+): Promise<string> {
   const fingerprint = await payloadFingerprint(payload);
   const key = `scient-queue-submission:${targetKey}`;
   const journal = readSubmissionJournal(key);
+  // Another window or a late projection can retire this draft while Send is preparing it.
+  if (expectedId !== undefined && journal[fingerprint] !== expectedId) {
+    throw translatableError(
+      msg(
+        "The restored message changed or was already confirmed. Check the conversation before sending again.",
+      ),
+    );
+  }
   if (journal[fingerprint]) return journal[fingerprint];
   const id = `qitem_${randomUUID()}`;
   localStorage.setItem(key, JSON.stringify({ ...journal, [fingerprint]: id }));

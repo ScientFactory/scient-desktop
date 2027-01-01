@@ -1310,6 +1310,30 @@ describe("mounted composer send admission owner", () => {
     );
   });
 
+  // SCIENT-FORK:START — private composer fixture.
+  it("keeps explicit steer identity on an unchanged retry and isolates ordinary sends", async () => {
+    await using fixture = await setup();
+    const failed = await settlePromise(async () => {
+      throw new Error("Lost reply");
+    });
+    if (failed._tag !== "Failure") throw new Error("Expected synthetic failure");
+    fixture.command.mockResolvedValueOnce(failed).mockResolvedValueOnce(failed);
+    const send = (steer: boolean) =>
+      fixture.send(undefined, "auto", "foreground", undefined, {
+        directPrompt: "Compare the samples",
+        steer,
+      });
+    await send(true);
+    await send(false);
+    await send(true);
+    const [first, ordinary, retry] = fixture.command.mock.calls.map(([{ input }]) => input);
+    expect(first?.dispatchMode).toBe("steer");
+    expect(ordinary?.commandId).not.toBe(first?.commandId);
+    expect(retry?.commandId).toBe(first?.commandId);
+    expect(retry?.message.messageId).toBe(first?.message.messageId);
+  });
+  // SCIENT-FORK:END
+
   it("reuses the journal's command and message identity after a lost acknowledgement", async () => {
     await using fixture = await setup();
     const failed = await settlePromise(async () => {
