@@ -1,6 +1,24 @@
 ; SCIENT-FORK:START — Install beside the running release. Never invoke the old
 ; uninstaller on update. In particular, 0.6.46 deletes the only launchable
 ; release before it learns that a file is in use.
+
+; Delete the ownership marker last. A reader or an interruption may
+; leave a partial extraction which the next attempt must be able to remove.
+!macro scientClearStaging
+  ${If} ${FileExists} "$INSTDIR\.scient-installing\.scient-installing"
+    FindFirst $0 $1 "$INSTDIR\.scient-installing\stage-*"
+    ${DoWhile} $1 != ""
+      RMDir /r "$INSTDIR\.scient-installing\$1"
+      FindNext $0 $1
+    ${Loop}
+    FindClose $0
+    ${IfNot} ${FileExists} "$INSTDIR\.scient-installing\stage-*"
+      Delete "$INSTDIR\.scient-installing\.scient-installing"
+    ${EndIf}
+  ${EndIf}
+  RMDir "$INSTDIR\.scient-installing"
+!macroend
+
 !ifndef BUILD_UNINSTALLER
 Var /GLOBAL scientLegacy
 
@@ -36,10 +54,7 @@ Var /GLOBAL scientLegacy
   StrCpy $2 "$INSTDIR\.scient-installing"
   StrCpy $3 "$INSTDIR\app-${VERSION}"
   StrCpy $4 "$INSTDIR\.scient-repair-${VERSION}"
-  ${If} ${FileExists} "$2\.scient-installing"
-    RMDir /r "$2"
-  ${EndIf}
-  RMDir "$2" ; also recover a stop just after CreateDirectoryW
+  !insertmacro scientClearStaging
   System::Call 'kernel32::CreateDirectoryW(w r2, p 0) i .r0'
   StrCmp $0 0 scientInstallFailed
   ClearErrors
@@ -49,7 +64,7 @@ Var /GLOBAL scientLegacy
   ; A killed installer can leave 7-Zip running. Its old output path must
   ; never be the next installer's payload, even on an immediate retry.
   ${GetFileName} "$PLUGINSDIR" $0
-  StrCpy $2 "$2\$0"
+  StrCpy $2 "$2\stage-$0"
   nsExec::Exec /TIMEOUT=240000 '"$PLUGINSDIR\7z.exe" x -y -bsp0 -o"$2" "${ARCHIVE}"'
   Pop $0
   StrCmp $0 0 +2
@@ -82,9 +97,7 @@ Var /GLOBAL scientLegacy
   ; old directory under its temporary name between these two renames.
   ${If} ${FileExists} "$3\*.*"
     IfFileExists "$3\.scient-activated" +1 scientInstallFailed
-    ${If} ${FileExists} "$4\.scient-activated"
-      RMDir /r "$4"
-    ${EndIf}
+    !insertmacro scientRetire "$4"
     ClearErrors
     Rename "$3" "$4"
     IfErrors scientInstallFailed
@@ -92,7 +105,7 @@ Var /GLOBAL scientLegacy
   ClearErrors
   Rename "$2" "$3"
   IfErrors scientInstallFailed
-  RMDir /r "$INSTDIR\.scient-installing"
+  !insertmacro scientClearStaging
 
   ; A flat app stays intact up to this rename. From then on the new
   ; launcher can recover the marked directory even without current.json.
@@ -105,9 +118,7 @@ Var /GLOBAL scientLegacy
 
   scientInstallFailed:
     ; Return the staging space even when extraction filled the volume.
-    ${If} ${FileExists} "$INSTDIR\.scient-installing\.scient-installing"
-      RMDir /r "$INSTDIR\.scient-installing"
-    ${EndIf}
+    !insertmacro scientClearStaging
     MessageBox MB_OK|MB_ICONEXCLAMATION "$(decompressionFailed)" /SD IDOK
     SetErrorLevel 2
     Quit
@@ -272,7 +283,12 @@ FunctionEnd
     FindNext $0 $1
   ${Loop}
   FindClose $0
-  !insertmacro scientRetire "$INSTDIR\.scient-repair-${VERSION}"
+  FindFirst $0 $1 "$INSTDIR\.scient-repair-*"
+  ${DoWhile} $1 != ""
+    !insertmacro scientRetire "$INSTDIR\$1"
+    FindNext $0 $1
+  ${Loop}
+  FindClose $0
   ClearErrors
 !macroend
 
@@ -288,9 +304,7 @@ FunctionEnd
   ${If} ${FileExists} "$INSTDIR\app-${VERSION}\.scient-activated"
     RMDir /r "$INSTDIR\app-${VERSION}"
   ${EndIf}
-  ${If} ${FileExists} "$INSTDIR\.scient-installing\.scient-installing"
-    RMDir /r "$INSTDIR\.scient-installing"
-  ${EndIf}
+  !insertmacro scientClearStaging
   Delete "$INSTDIR\${APP_EXECUTABLE_FILENAME}"
   Delete "$INSTDIR\${UNINSTALL_FILENAME}"
   Delete "$INSTDIR\current.json"

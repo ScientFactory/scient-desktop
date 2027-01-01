@@ -155,7 +155,10 @@ async function checkUninstall(fresh, shared = false) {
         : !NodeFS.existsSync(fresh);
     for (let wait = 0; !removed() && wait < 240; wait++)
       await new Promise((resolve) => setTimeout(resolve, 500));
-    NodeAssert.ok(removed(), "Uninstall left application files or deleted the shared folder");
+    if (!removed()) {
+      const residue = NodeFS.existsSync(fresh) ? NodeFS.readdirSync(fresh) : "folder deleted";
+      NodeAssert.fail(`Unexpected uninstall result in ${fresh}: ${JSON.stringify(residue)}`);
+    }
     if (inside.exitCode === null && inside.signalCode === null) {
       await NodeEvents.once(inside, "exit", { signal: AbortSignal.timeout(10_000) });
     }

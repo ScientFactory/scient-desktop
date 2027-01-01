@@ -55,9 +55,9 @@ async function whileHeld(path, run) {
   }
 }
 
-async function blockedUpdate() {
+async function blockedUpdate(file) {
   const { activeVersion } = readPointer();
-  await whileHeld(launcher, () => {
+  await whileHeld(file, () => {
     const update = NodeChildProcess.spawnSync(installer, ["--updated", "/S"], {
       env: windowsPowerShellEnv,
       timeout: 180_000,
@@ -72,7 +72,7 @@ async function blockedUpdate() {
     NodeAssert.equal(start.status, 0, start.stderr);
     NodeAssert.equal(start.stdout.trim().toLowerCase(), active().toLowerCase());
   });
-  console.log("The locked launcher still starts the installed app.");
+  console.log(`The installed app still starts with ${file} locked.`);
 }
 
 const active = () => NodePath.join(installDir, `app-${readPointer().activeVersion}`, "Scient.exe");
@@ -139,5 +139,13 @@ function launcherIcon() {
 
 NodeAssert.equal(NodeFS.existsSync(NodePath.join(installDir, "resources")), false);
 launcherIcon();
-await blockedUpdate();
+// A stopped extraction may still have a file open when cleanup begins.
+const staging = NodePath.join(installDir, ".scient-installing");
+const partial = NodePath.join(staging, "stage-interrupted", "partial");
+NodeFS.mkdirSync(NodePath.dirname(partial), { recursive: true });
+NodeFS.writeFileSync(NodePath.join(staging, ".scient-installing"), "");
+NodeFS.writeFileSync(partial, "");
+await blockedUpdate(partial);
+await blockedUpdate(launcher);
+NodeAssert.equal(NodeFS.existsSync(staging), false, "Retry left an interrupted extraction");
 await reopeningUpdate();
