@@ -1477,7 +1477,7 @@ it.effect("a click on an offer that a newer look no longer lists still wins", ()
 );
 
 // regression: an edited message kept its offer's id, so a click on the code shown typed another.
-it.effect("a click on a code whose message was edited since puts in the code that was shown", () =>
+it.effect("clicking the old offer after a message edit types neither code", () =>
   Effect.gen(function* () {
     let looks = 0;
     let card: (() => AccountHandoff | undefined) | undefined;
@@ -1512,7 +1512,7 @@ it.effect("a click on a code whose message was edited since puts in the code tha
     expect(ids[0]).toBeDefined();
     expect(ids[1]).toBeDefined();
     expect(ids[1]).not.toBe(ids[0]);
-    expect(typed).not.toContain("222222");
+    expect(typed).toEqual([]);
     expect(result.outcome).not.toBe("signed-in");
   }),
 );

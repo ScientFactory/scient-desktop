@@ -1,9 +1,6 @@
 import { expect, it } from "@effect/vitest";
 import { codeAttempt } from "./codeAttempt.ts";
 
-it("does not count sign-ins without a code step", () => {
-  expect(codeAttempt(() => 0).summary("agent", "signed_in", [])).toBeUndefined();
-});
 it("times the first match and entry once, even on later polls and retries", () => {
   let now = 300;
   const run = codeAttempt(() => now);
@@ -44,6 +41,7 @@ it("times the first match and entry once, even on later polls and retries", () =
 });
 it("keeps lookup failure distinct from a skipped search and a successful sign-in", () => {
   const run = codeAttempt(() => 42);
+  expect(run.summary("person", "signed_in", [])).toBeUndefined();
   run.observe({ stage: "detected" });
   expect(run.summary("person", "needs_user", [])).toMatchObject({
     match: "unchecked",

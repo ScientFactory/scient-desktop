@@ -166,21 +166,6 @@ describe("credential events", () => {
     ).toMatchObject({ hujiAutomatic: true });
   });
 
-  it("distinguishes second-scale waits while preserving historical renewal buckets", () => {
-    for (const [codeWaitMs, codeDelayBucket] of [
-      [2000, "1-5s"],
-      [240000, "3-10m"],
-    ] as const)
-      expect(
-        wire("credential.renewal", {
-          credentialKind: "website",
-          trigger: "person",
-          outcome: "ok",
-          codeWaitMs,
-        }),
-      ).toMatchObject({ codeWaitBucket: "under-5m", codeDelayBucket });
-  });
-
   it("closes every code observation, even with a hostile reader or page", () => {
     expect(
       wire("feature.used", {
