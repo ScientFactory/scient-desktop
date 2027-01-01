@@ -84,10 +84,19 @@ const pin = NodePath.join(
   powershell("[Environment]::GetFolderPath('ApplicationData')"),
   "Microsoft/Internet Explorer/Quick Launch/User Pinned/TaskBar/Scient.lnk",
 );
+// Electron rewrites Start on launch. During IPersistFile::Save the link
+// can be empty for a few milliseconds. Never retry a nonempty wrong target.
 const shortcutTarget = (path) =>
-  powershell("(New-Object -ComObject WScript.Shell).CreateShortcut($env:SCIENT_LINK).TargetPath", {
-    SCIENT_LINK: path,
-  });
+  powershell(
+    `$shell = New-Object -ComObject WScript.Shell
+    for ($i = 0; $i -lt 20; $i++) {
+      $target = $shell.CreateShortcut($env:SCIENT_LINK).TargetPath
+      if ($target) { return $target }
+      Start-Sleep -Milliseconds 100
+    }
+    throw "No target in $env:SCIENT_LINK"`,
+    { SCIENT_LINK: path },
+  );
 const running = () =>
   powershell(
     "@(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -like \"$env:SCIENT_RELEASES\\*\" }).ProcessId -join ' '",
