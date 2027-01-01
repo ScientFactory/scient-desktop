@@ -2,17 +2,14 @@ name: CI
 
 on:
   pull_request:
-  # SCIENT-FORK:START — native GitHub merge queue.
-  merge_group:
-    types: [checks_requested]
-  # SCIENT-FORK:END
   push:
     branches:
       - main
-  # SCIENT-FORK:START — main pushes reuse exact queue qualification, so this full run on every
-  # computer catches drift and anything an exact gate missed.
+  # SCIENT-FORK:START — every night, whether or not main moved, with what main pushes leave out: the
+  # Intel Mac and the WSL installer. Hours before the stable candidate (04:00 in Jerusalem), which
+  # cannot use a commit while a run of it is outstanding.
   schedule:
-    - cron: "41 2 * * *"
+    - cron: "41 21 * * *"
   workflow_dispatch:
   # SCIENT-FORK:END
 
@@ -20,79 +17,18 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.sha }}
+  # SCIENT-FORK: main pushes take turns. One runs to its end and only the newest waits, because a
+  # newer push holds everything the one it replaces had. Reruns, nightly and manual runs keep out of
+  # that line, so none of them can take the newest push's place.
+  group: ci-${{ github.event_name == 'push' && github.run_attempt == 1 && 'main' || github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # SCIENT-FORK:START — hosted runners throughout; no paid Blacksmith fleet.
-  # Reuse is an optimization only: unavailable evidence runs normal CI. A queue entry reuses
-  # its PR run, and a main push its queue runs, only for the exact same content and base.
-  queue_ci:
-    name: Reuse exact CI
-    if: ${{ !cancelled() && (github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    continue-on-error: true
-    permissions:
-      contents: read
-      actions: read
-    outputs:
-      reused: ${{ steps.complete.outputs.reused }}
-      web_reports: ${{ steps.restore.outputs.web_reports }}
-      server_reports: ${{ steps.restore.outputs.server_reports }}
-      source_run_id: ${{ steps.restore.outputs.source_run_id }}
-      source_url: ${{ steps.restore.outputs.source_url }}
-      overleaf_windows: ${{ steps.restore.outputs.overleaf_windows }}
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        # Ends a download GitHub leaves silent for a minute. The action retries its fetch, but git
-        # downloads a sparse checkout's file contents afterwards, once per remote: `retry` is
-        # this repository again. Its variables end with the step.
-        env: &checkout_env
-          GIT_HTTP_LOW_SPEED_LIMIT: 1000
-          GIT_HTTP_LOW_SPEED_TIME: 60
-          GIT_CONFIG_COUNT: 2
-          GIT_CONFIG_KEY_0: remote.retry.url
-          GIT_CONFIG_VALUE_0: ${{ github.server_url }}/${{ github.repository }}
-          GIT_CONFIG_KEY_1: remote.retry.promisor
-          GIT_CONFIG_VALUE_1: "true"
-        with:
-          sparse-checkout: |
-            .github/scripts
-            .github/actions/ci-queue-reporting
-      - name: Verify qualification and restore reports
-        id: restore
-        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
-        with:
-          script: |
-            await require('./.github/scripts/ci-queue-reuse.cjs').restore({ github, context, core });
-      - name: Preserve applicable reports
-        id: preserve
-        continue-on-error: true
-        if: steps.restore.outputs.candidate == 'true'
-        uses: ./.github/actions/ci-queue-reporting
-        with:
-          web_reports: ${{ steps.restore.outputs.web_reports }}
-          server_reports: ${{ steps.restore.outputs.server_reports }}
-      # This is deliberately last: partial publication never suppresses CI.
-      - name: Confirm reuse
-        if: steps.restore.outputs.candidate == 'true' && steps.preserve.outcome == 'success'
-        id: complete
-        env:
-          SOURCE_URL: ${{ steps.restore.outputs.source_url }}
-        run: |
-          echo "reused=true" >> "$GITHUB_OUTPUT"
-          printf 'Reused successful [CI](%s) of this exact content and comparison base. All applicable reporting artifacts were preserved.\n' "$SOURCE_URL" >> "$GITHUB_STEP_SUMMARY"
-
-  # SCIENT-FORK:END
-
   # SCIENT-FORK:START — only literal release notes can replace the full test matrices.
   # Changes retains upstream ownership for release smoke and exact native gates.
-  # Unknown diffs fail open; the nightly run and a main push that cannot reuse run every lane.
+  # Unknown diffs fail open; the nightly run and main pushes run every lane, pushes without the Intel Mac.
   # SCIENT-FORK:END
   changes:
-    needs: [queue_ci]
-    if: ${{ !cancelled() && needs.queue_ci.outputs.reused != 'true' }}
     name: Changes
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -110,16 +46,16 @@ jobs:
       mobile_native: ${{ steps.detect.outputs.mobile_native }}
       # SCIENT-FORK:START — native selectors share this immutable-diff checkout.
       notes_only: ${{ steps.gates.outputs.notes_notes_only == 'true' }}
-      compute_changed: ${{ (github.event_name != 'pull_request' && github.event_name != 'merge_group') && 'true' || steps.gates.outputs.compute_changed }}
-      real_kernel: ${{ (github.event_name != 'pull_request' && github.event_name != 'merge_group') && 'true' || steps.gates.outputs.compute_real_kernel }}
-      managed_python: ${{ (github.event_name != 'pull_request' && github.event_name != 'merge_group') && 'true' || steps.gates.outputs.compute_managed_python }}
-      python_product: ${{ (github.event_name != 'pull_request' && github.event_name != 'merge_group') && 'true' || steps.gates.outputs.compute_python_product }}
-      compute_platforms: ${{ (github.event_name != 'pull_request' && github.event_name != 'merge_group') && 'all' || steps.gates.outputs.compute_platforms }}
+      compute_changed: ${{ github.event_name != 'pull_request' && 'true' || steps.gates.outputs.compute_changed }}
+      real_kernel: ${{ github.event_name != 'pull_request' && 'true' || steps.gates.outputs.compute_real_kernel }}
+      managed_python: ${{ github.event_name != 'pull_request' && 'true' || steps.gates.outputs.compute_managed_python }}
+      python_product: ${{ github.event_name != 'pull_request' && 'true' || steps.gates.outputs.compute_python_product }}
+      compute_platforms: ${{ github.event_name != 'pull_request' && 'all' || steps.gates.outputs.compute_platforms }}
       windows_tier: ${{ steps.gates.outputs.packaging_tier }}
-      windows_changed: ${{ (github.event_name != 'pull_request' && github.event_name != 'merge_group') && 'true' || steps.gates.outputs.packaging_changed }}
-      remote_server_changed: ${{ (github.event_name != 'pull_request' && github.event_name != 'merge_group') && 'true' || steps.gates.outputs.packaging_remote_server_changed }}
-      linux_changed: ${{ (github.event_name != 'pull_request' && github.event_name != 'merge_group') && 'true' || steps.gates.outputs.packaging_linux_changed }}
-      windows_overleaf: ${{ (github.event_name != 'pull_request' && github.event_name != 'merge_group') && 'true' || steps.gates.outputs.windows_overleaf_changed }}
+      windows_changed: ${{ github.event_name != 'pull_request' && 'true' || steps.gates.outputs.packaging_changed }}
+      remote_server_changed: ${{ github.event_name != 'pull_request' && 'true' || steps.gates.outputs.packaging_remote_server_changed }}
+      linux_changed: ${{ github.event_name != 'pull_request' && 'true' || steps.gates.outputs.packaging_linux_changed }}
+      windows_overleaf: ${{ github.event_name != 'pull_request' && 'true' || steps.gates.outputs.windows_overleaf_changed }}
       # Advisory gates cannot fail Changes, so for them a missing output must read as `true`.
       macos_overleaf: ${{ steps.gates.outputs.macos_overleaf_changed || 'true' }}
       mobile_compiler: ${{ steps.gates.outputs.mobile_compiler_changed || 'true' }}
@@ -129,7 +65,17 @@ jobs:
       # SCIENT-FORK: retain the immutable event base even if main has since advanced.
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        env: *checkout_env
+        # Ends a download GitHub leaves silent for a minute. The action retries its fetch, but git
+        # downloads a sparse checkout's file contents afterwards, once per remote: `retry` is
+        # this repository again. Its variables end with the step.
+        env: &checkout_env
+          GIT_HTTP_LOW_SPEED_LIMIT: 1000
+          GIT_HTTP_LOW_SPEED_TIME: 60
+          GIT_CONFIG_COUNT: 2
+          GIT_CONFIG_KEY_0: remote.retry.url
+          GIT_CONFIG_VALUE_0: ${{ github.server_url }}/${{ github.repository }}
+          GIT_CONFIG_KEY_1: remote.retry.promisor
+          GIT_CONFIG_VALUE_1: "true"
         with:
           fetch-depth: 0
           sparse-checkout: |
@@ -180,8 +126,8 @@ jobs:
   # nobody can review a binary, so the committed ones must be what the source gives.
   ghostty:
     name: Ghostty binaries (${{ matrix.target }})
-    needs: [queue_ci, changes]
-    if: ${{ !cancelled() && needs.queue_ci.outputs.reused != 'true' && needs.changes.outputs.ghostty != 'false' }}
+    needs: [changes]
+    if: ${{ !cancelled() && needs.changes.outputs.ghostty != 'false' }}
     # Zig 0.17 crashes on Blacksmith's runners.
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -211,8 +157,6 @@ jobs:
   # file, docs included. The `Check` job at the end of this file passes only
   # when every other job passes or was skipped by `changes`.
   lint:
-    needs: [queue_ci]
-    if: ${{ !cancelled() && needs.queue_ci.outputs.reused != 'true' }}
     name: Lint
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -311,9 +255,7 @@ jobs:
       # Only main saves this and Chromium. A pull request's copy is readable by its own
       # reruns alone, saves them a 2s download, and evicts caches every branch reads.
       - name: Save Electron download
-        # SCIENT-FORK:START — a main push that reuses its queue run skips this job; the nightly run saves.
-        if: (github.event_name == 'push' || github.event_name == 'schedule') && steps.electron_cache.outputs.cache-hit != 'true'
-        # SCIENT-FORK:END
+        if: github.event_name == 'push' && steps.electron_cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/electron
@@ -383,8 +325,6 @@ jobs:
   build:
     name: Build and Typecheck
     # SCIENT-FORK: it reads nothing from `changes`, so it does not wait for it.
-    needs: [queue_ci]
-    if: ${{ !cancelled() && needs.queue_ci.outputs.reused != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -487,8 +427,8 @@ jobs:
     # package the other parts don't name, so a new package always runs.
     name: ${{ matrix.part == 1 && 'Test' || format('Test {0}', matrix.part) }}
     # SCIENT-FORK:END
-    needs: [queue_ci, changes]
-    if: ${{ !cancelled() && needs.queue_ci.outputs.reused != 'true' && (needs.changes.result != 'success' || needs.changes.outputs.notes_only != 'true') }}
+    needs: [changes]
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.notes_only != 'true') }}
     runs-on: ubuntu-24.04
     # SCIENT-FORK:START — retain the measured standard-runner workspace ceiling.
     timeout-minutes: 20
@@ -740,8 +680,8 @@ jobs:
   # SCIENT-FORK:START — only an isolated data edit can replace the three test matrices.
   release_notes:
     name: Release notes
-    needs: [queue_ci, changes]
-    if: ${{ !cancelled() && needs.queue_ci.outputs.reused != 'true' && needs.changes.result == 'success' && needs.changes.outputs.notes_only == 'true' }}
+    needs: [changes]
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.notes_only == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -779,8 +719,8 @@ jobs:
   # that gated every run. release.yml mirrors this test, test_web, and test_server split.
   # SCIENT-FORK:START — duration-balanced hosted shards, JSON reports and performance suites.
   test_web:
-    needs: [queue_ci, changes]
-    if: ${{ !cancelled() && needs.queue_ci.outputs.reused != 'true' && (needs.changes.result != 'success' || needs.changes.outputs.notes_only != 'true') }}
+    needs: [changes]
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.notes_only != 'true') }}
     name: Test Web ${{ matrix.shard }}
     runs-on: ubuntu-24.04
     # SCIENT-FORK:START — headroom over the slowest web shard (upstream: 10).
@@ -813,7 +753,7 @@ jobs:
           # What the web suite loads, and the server and desktop packages that the last shard's web
           # build lists licenses for. One filter for every shard, so all can use one copy of the
           # prepared browser dependencies below.
-          install-args: &web_install --filter=@t3tools/desktop... --filter=t3... --filter=@t3tools/scripts...
+          install-args: --filter=@t3tools/desktop... --filter=t3... --filter=@t3tools/scripts...
           restore-pnpm-store: "false"
 
       # The browser project runs React tests in headless Chromium. Same cache key as
@@ -834,9 +774,7 @@ jobs:
         run: node apps/web/node_modules/playwright/cli.js install --only-shell chromium
 
       - name: Save Chromium
-        # SCIENT-FORK:START — a main push that reuses its queue run skips this job; the nightly run saves.
-        if: (github.event_name == 'push' || github.event_name == 'schedule') && matrix.shard == 1 && steps.chromium_cache.outputs.cache-hit != 'true'
-        # SCIENT-FORK:END
+        if: github.event_name == 'push' && matrix.shard == 1 && steps.chromium_cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ms-playwright
@@ -910,9 +848,8 @@ jobs:
           suite: web-${{ matrix.shard }}
 
       - name: Save prepared browser dependencies
-        # Only main's copy is readable by every branch. `Browser test dependencies` saves it first
-        # when a push changes the key.
-        if: (github.event_name == 'push' || github.event_name == 'schedule') && matrix.shard == 1 && steps.browser_deps.outputs.cache-hit != 'true'
+        # Only main's copy is readable by every branch.
+        if: github.event_name == 'push' && matrix.shard == 1 && steps.browser_deps.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: apps/web/node_modules/.vite/vitest/*/deps
@@ -961,8 +898,8 @@ jobs:
   # outside the shared list still run in their own process.
   test_server:
     # The organization allows 60 concurrent jobs; six runners keep each near six minutes.
-    needs: [queue_ci, changes]
-    if: ${{ !cancelled() && needs.queue_ci.outputs.reused != 'true' && (needs.changes.result != 'success' || needs.changes.outputs.notes_only != 'true') }}
+    needs: [changes]
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.notes_only != 'true') }}
     name: Test Server ${{ matrix.shard }}
     runs-on: ubuntu-24.04
     # SCIENT-FORK:START — upstream's 20-minute limit; the slowest shard takes about 5 minutes.
@@ -1087,8 +1024,7 @@ jobs:
 
       # Each server test file runs in its own Vitest process, and a fresh install starts
       # Vitest's content-keyed module cache empty, so every file re-transformed its imports.
-      # Only pushes to main save it, so pull requests never evict each other's entries.
-      # Scient has no per-job changes step here; a reused queue run skips these shards.
+      # Only main's nightly run saves it, so pull requests never evict each other's entries.
       - name: Restore Vitest module cache
         if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -1139,8 +1075,9 @@ jobs:
           retention-days: 14
 
       - name: Save Vitest module cache
-        # Main pushes usually reuse the queue's result, so the nightly run saves too.
-        if: github.event_name == 'push' || github.event_name == 'schedule'
+        # SCIENT-FORK: nightly only. Every shard's copy is new for each commit, about 190 MB in all, so
+        # saving on every push would evict main's other caches.
+        if: github.event_name == 'schedule'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: node_modules/.vitest-cache
@@ -1215,8 +1152,8 @@ jobs:
   # for checks that take under 3s, on the critical path of every PR.
   rust:
     name: Rust
-    needs: [queue_ci, changes]
-    if: ${{ !cancelled() && needs.queue_ci.outputs.reused != 'true' && needs.changes.outputs.rust != 'false' }}
+    needs: [changes]
+    if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
@@ -1267,8 +1204,8 @@ jobs:
 
   mobile_native_static_analysis:
     name: Mobile Native Static Analysis
-    needs: [queue_ci, changes]
-    if: ${{ !cancelled() && needs.queue_ci.outputs.reused != 'true' && needs.changes.outputs.mobile_native != 'false' }}
+    needs: [changes]
+    if: ${{ !cancelled() && needs.changes.outputs.mobile_native != 'false' }}
     runs-on: macos-26
     timeout-minutes: 10
     steps:
@@ -1357,8 +1294,8 @@ jobs:
 
   release_smoke:
     name: Release Smoke
-    needs: [queue_ci, changes]
-    if: ${{ !cancelled() && needs.queue_ci.outputs.reused != 'true' && needs.changes.outputs.release_smoke != 'false' }}
+    needs: [changes]
+    if: ${{ !cancelled() && needs.changes.outputs.release_smoke != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -1389,12 +1326,12 @@ jobs:
           node scripts/release-smoke.ts
 
   # SCIENT-FORK:START — Windows Overleaf and Accounts evidence is mandatory, and so are the Sources
-  # file tests. Exact reuse carries the source's verified pass instead of rerunning it. Accounts and
+  # file tests. Accounts and
   # Sources ride this job to reuse its install: a job of their own would wait for a runner and install again.
   overleaf_windows:
     name: Overleaf Windows
-    needs: [queue_ci, changes]
-    if: ${{ !cancelled() && needs.queue_ci.outputs.reused != 'true' && needs.changes.outputs.windows_overleaf != 'false' }}
+    needs: [changes]
+    if: ${{ !cancelled() && needs.changes.outputs.windows_overleaf != 'false' }}
     runs-on: windows-2025
     timeout-minutes: 30
     steps:
@@ -1495,11 +1432,10 @@ jobs:
   # identity, path budget) and sync, recovery and process death on its disk; not a required check.
   overleaf_macos:
     name: Overleaf macOS
-    needs: [queue_ci, changes]
-    # Nothing waits on it in the merge queue. It runs on the nightly run, on main pushes that could
-    # not reuse the queue's qualification, and on pull requests whose diff can reach what it tests
+    needs: [changes]
+    # It runs on the nightly run, on main pushes, and on pull requests whose diff can reach what it tests
     # (overleaf-macos-ci-gate.mjs); a gate that fails or cannot read the diff runs it.
-    if: ${{ !cancelled() && github.event_name != 'merge_group' && needs.queue_ci.outputs.reused != 'true' && needs.changes.outputs.macos_overleaf != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.macos_overleaf != 'false' }}
     runs-on: macos-26
     timeout-minutes: 20
     steps:
@@ -1543,85 +1479,6 @@ jobs:
       - name: Save a download in Electron's browser on macOS
         working-directory: apps/desktop
         run: node scripts/browser-download-smoke.mjs
-  # SCIENT-FORK:END
-
-  # SCIENT-FORK:START — a reused main push skips the jobs that save main's dependency store,
-  # which pull requests restore. Save only a store the merged lockfile does not have yet.
-  main_caches:
-    name: Main dependency store
-    needs: [queue_ci]
-    if: ${{ !cancelled() && github.event_name == 'push' && needs.queue_ci.outputs.reused == 'true' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    steps:
-      - name: Checkout
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        env: *checkout_env
-        with:
-          sparse-checkout: |
-            /*
-            !/.repos/
-            !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
-          sparse-checkout-cone-mode: false
-      # When main's exact store and lockfile verification are saved already, there is nothing to
-      # refresh: look both up without downloading them. The keys and paths are setup-ci-deps' own
-      # (scripts/ci-workflows.test.ts keeps them equal); a miss or a failed lookup refreshes.
-      - name: Setup Vite+
-        uses: ./.github/actions/setup-ci-deps
-        with:
-          install: "false"
-      - name: Resolve the pnpm store
-        id: store
-        run: echo "path=$(vp pm cache dir)" >> "$GITHUB_OUTPUT"
-      - name: Look up main's exact store
-        id: exact_store
-        continue-on-error: true
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ steps.store.outputs.path }}
-          key: pnpm-full-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'package.json') }}
-          lookup-only: true
-      - name: Look up main's exact lockfile verification
-        id: exact_verified
-        if: steps.exact_store.outcome == 'success' && steps.exact_store.outputs.cache-hit == 'true'
-        continue-on-error: true
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/pnpm-metadata/lockfile-verified.jsonl
-          key: pnpm-verified-v1-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'package.json') }}
-          lookup-only: true
-      # Restores the full store and saves it under a new key when the lockfile changed.
-      - name: Refresh the Linux store
-        if: steps.exact_store.outcome != 'success' || steps.exact_store.outputs.cache-hit != 'true' || steps.exact_verified.outcome != 'success' || steps.exact_verified.outputs.cache-hit != 'true'
-        uses: ./.github/actions/setup-ci-deps
-      - name: Look up the Windows resource monitor
-        id: windows_monitor
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        with:
-          lookup-only: true
-          enableCrossOsArchive: true
-          path: native/resource-monitor/target/x86_64-pc-windows-msvc/release/scient-resource-monitor.exe
-          key: resource-monitor-x86_64-pc-windows-msvc-${{ hashFiles('.cargo/config.toml', 'native/resource-monitor/Cargo.lock', 'native/resource-monitor/Cargo.toml', 'native/resource-monitor/build.rs', 'native/resource-monitor/src/**') }}
-      - name: Install the Windows target
-        if: steps.windows_monitor.outputs.cache-hit != 'true'
-        uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable
-        with:
-          targets: x86_64-pc-windows-msvc
-      - name: Install pinned Windows cross compiler
-        if: steps.windows_monitor.outputs.cache-hit != 'true'
-        uses: taiki-e/install-action@8cca0918f8471c33515202b73f56ab27f2bed283
-        with:
-          tool: cargo-xwin@0.23.1
-      - name: Build the Windows resource monitor
-        if: steps.windows_monitor.outputs.cache-hit != 'true'
-        run: cargo xwin build --locked --release --manifest-path native/resource-monitor/Cargo.toml --target x86_64-pc-windows-msvc
-      - name: Save the Windows resource monitor
-        if: steps.windows_monitor.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        with:
-          enableCrossOsArchive: true
-          path: native/resource-monitor/target/x86_64-pc-windows-msvc/release/scient-resource-monitor.exe
-          key: ${{ steps.windows_monitor.outputs.cache-primary-key }}
   # SCIENT-FORK:END
 
   # SCIENT-FORK:START — the copy of main's files that the checkouts above start from. Built by plain
@@ -1679,70 +1536,22 @@ jobs:
             while read -r id; do gh api --method DELETE "$caches/$id"; done
   # SCIENT-FORK:END
 
-  # SCIENT-FORK:START — the web shards' browser dependencies, bundled as soon as a push to main
-  # changes them instead of at the next nightly run. Nothing waits for it.
-  main_browser_deps:
-    name: Browser test dependencies
-    needs: [queue_ci]
-    if: ${{ !cancelled() && github.event_name == 'push' && needs.queue_ci.outputs.reused == 'true' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - name: Checkout
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        env: *checkout_env
-        with:
-          filter: blob:limit=1g
-          sparse-checkout: |
-            /*
-            !/.repos/
-            !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
-          sparse-checkout-cone-mode: false
-      - name: Look up this commit's copy
-        id: browser_deps
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: apps/web/node_modules/.vite/vitest/*/deps
-          key: *browser_deps_key
-          lookup-only: true
-      # The web shards' own filter: Vite compares the installed lockfile, which the filter changes.
-      - name: Setup Vite+
-        if: steps.browser_deps.outputs.cache-hit != 'true'
-        uses: ./.github/actions/setup-ci-deps
-        with:
-          install-args: *web_install
-          restore-pnpm-store: "false"
-      - name: Install Chromium
-        if: steps.browser_deps.outputs.cache-hit != 'true'
-        run: node apps/web/node_modules/playwright/cli.js install --with-deps --only-shell chromium
-      # Any browser test makes Vite bundle them; this one is small.
-      - name: Bundle the browser dependencies
-        if: steps.browser_deps.outputs.cache-hit != 'true'
-        working-directory: apps/web
-        run: vp test run --project browser src/components/chat/AddSecretDialog.browser.test.tsx
-      - name: Save prepared browser dependencies
-        if: steps.browser_deps.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: apps/web/node_modules/.vite/vitest/*/deps
-          key: *browser_deps_key
-  # SCIENT-FORK:END
-
   # SCIENT-FORK:START — native qualification stays under the same required gate.
   compute_native:
-    needs: [queue_ci, changes]
-    if: ${{ !cancelled() && needs.queue_ci.outputs.reused != 'true' && needs.changes.outputs.compute_changed != 'false' }}
+    needs: [changes]
+    if: ${{ !cancelled() && needs.changes.outputs.compute_changed != 'false' }}
     uses: ./.github/workflows/scient-compute-python-kernel.yml
     with:
       real_kernel: ${{ needs.changes.outputs.real_kernel != 'false' }}
       managed_python: ${{ needs.changes.outputs.managed_python != 'false' }}
       python_product: ${{ needs.changes.outputs.python_product != 'false' }}
-      # Only an explicit `linux` or `no-intel` narrows it; a missing output runs all four.
-      platforms: ${{ needs.changes.outputs.compute_platforms == 'linux' && 'linux' || needs.changes.outputs.compute_platforms == 'no-intel' && 'no-intel' || 'all' }}
+      # Only an explicit `linux` or `no-intel` narrows it; a missing output runs all four. Main pushes
+      # leave out the slow Intel Mac: the nightly run and every release run it.
+      platforms: ${{ github.event_name == 'push' && 'no-intel' || needs.changes.outputs.compute_platforms == 'linux' && 'linux' || needs.changes.outputs.compute_platforms == 'no-intel' && 'no-intel' || 'all' }}
 
   windows_packaging:
-    needs: [queue_ci, changes]
-    if: ${{ !cancelled() && needs.queue_ci.outputs.reused != 'true' && needs.changes.outputs.windows_changed != 'false' && (needs.changes.result != 'success' || needs.changes.outputs.notes_only != 'true') }}
+    needs: [changes]
+    if: ${{ !cancelled() && needs.changes.outputs.windows_changed != 'false' && (needs.changes.result != 'success' || needs.changes.outputs.notes_only != 'true') }}
     # SCIENT-FORK:START — the installer job waits on its Linux prerequisites through the API.
     permissions:
       contents: read
@@ -1751,65 +1560,19 @@ jobs:
     uses: ./.github/workflows/windows-packaging.yml
     # SCIENT-FORK:START — the full WSL installer, which releases do not ship, only nightly and by hand.
     with:
-      tier: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.changes.outputs.windows_tier == 'pr' && 'pr' || 'full' }}
+      tier: ${{ github.event_name == 'pull_request' && needs.changes.outputs.windows_tier == 'pr' && 'pr' || 'full' }}
       wsl: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
     # SCIENT-FORK:END
 
   remote_server_packaging:
-    needs: [queue_ci, changes]
-    if: ${{ !cancelled() && needs.queue_ci.outputs.reused != 'true' && needs.changes.outputs.remote_server_changed != 'false' && (needs.changes.result != 'success' || needs.changes.outputs.notes_only != 'true') }}
+    needs: [changes]
+    if: ${{ !cancelled() && needs.changes.outputs.remote_server_changed != 'false' && (needs.changes.result != 'success' || needs.changes.outputs.notes_only != 'true') }}
     uses: ./.github/workflows/remote-server-packaging.yml
 
   linux_packaging:
-    needs: [queue_ci, changes]
-    if: ${{ !cancelled() && needs.queue_ci.outputs.reused != 'true' && needs.changes.outputs.linux_changed != 'false' }}
+    needs: [changes]
+    if: ${{ !cancelled() && needs.changes.outputs.linux_changed != 'false' }}
     uses: ./.github/workflows/linux-packaging.yml
-
-  # Only Check is required, so one reporter per reused suite is sufficient.
-  test_web_reused:
-    needs: [queue_ci]
-    if: ${{ !cancelled() && needs.queue_ci.outputs.reused == 'true' }}
-    name: Test Web (qualified)
-    runs-on: ubuntu-24.04
-    timeout-minutes: 2
-    steps:
-      - name: Report reused qualification
-        env:
-          SOURCE_URL: ${{ needs.queue_ci.outputs.source_url }}
-        run: |
-          printf 'See applicable checks in [exact-content CI](%s).\n' "$SOURCE_URL" >> "$GITHUB_STEP_SUMMARY"
-
-  test_server_reused:
-    needs: [queue_ci]
-    if: ${{ !cancelled() && needs.queue_ci.outputs.reused == 'true' }}
-    name: Test Server (qualified)
-    runs-on: ubuntu-24.04
-    timeout-minutes: 2
-    steps:
-      - name: Report reused qualification
-        env:
-          SOURCE_URL: ${{ needs.queue_ci.outputs.source_url }}
-        run: |
-          printf 'See applicable checks in [exact-content CI](%s).\n' "$SOURCE_URL" >> "$GITHUB_STEP_SUMMARY"
-
-  # SCIENT-FORK:START — release/stable's protection requires these names on the promoted commit.
-  # A skipped matrix reports one unexpanded name, so a reused run reports each one here.
-  stable_contexts_reused:
-    needs: [queue_ci]
-    if: ${{ !cancelled() && needs.queue_ci.outputs.reused == 'true' }}
-    name: ${{ matrix.check }}
-    strategy:
-      matrix:
-        check: [Test, Test Server 1, Test Server 2, Test Server 3]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 2
-    steps:
-      - name: Report reused qualification
-        env:
-          SOURCE_URL: ${{ needs.queue_ci.outputs.source_url }}
-        run: |
-          printf 'See applicable checks in [exact-content CI](%s).\n' "$SOURCE_URL" >> "$GITHUB_STEP_SUMMARY"
-  # SCIENT-FORK:END
 
   # Fails when the change adds more Scient tests than its limit. It needs only Git, so it says so
   # within a minute. After an exception, rerun the failed jobs; the tests do not run again.
@@ -1838,7 +1601,7 @@ jobs:
   # The same for added test time. It waits for the shards to read their timings.
   test_growth:
     name: Test growth
-    needs: [queue_ci, test_web, test_server]
+    needs: [test_web, test_server]
     if: ${{ !cancelled() && github.event_name == 'pull_request' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -1868,34 +1631,6 @@ jobs:
           SERVER: ${{ needs.test_server.result }}
         run: node .github/scripts/test-growth.mjs time
 
-  qualification:
-    name: Qualification receipt
-    needs: [queue_ci, changes, fork_archives, ghostty, lint, build, release_notes, test, test_web, test_server, test_growth_cases, test_growth, overleaf_windows, rust, mobile_native_static_analysis, release_smoke, compute_native, windows_packaging, remote_server_packaging, linux_packaging, test_web_reused, test_server_reused, stable_contexts_reused]
-    if: ${{ !cancelled() && (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.head.repo.full_name == github.repository)) }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        env: *checkout_env
-        with:
-          sparse-checkout: .github/scripts
-      - name: Record complete qualification
-        id: receipt
-        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
-        env:
-          QUALIFICATION_NEEDS: ${{ toJSON(needs) }}
-        with:
-          script: |
-            return await require('./.github/scripts/ci-queue-reuse.cjs').writeReceipt({
-              github, context, core, needs: JSON.parse(process.env.QUALIFICATION_NEEDS),
-            });
-      - if: steps.receipt.outputs.result == 'true'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ci-${{ github.event_name == 'merge_group' && 'queue' || 'pr' }}-qualification-attempt-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/ci-queue-reuse/receipt.json
-          if-no-files-found: error
-          retention-days: 14
   # SCIENT-FORK:END
 
   # Branch protection requires this job by its name, `Check`. It fails when any
@@ -1906,7 +1641,7 @@ jobs:
   check:
     name: Check
     if: ${{ always() }}
-    needs: [queue_ci, changes, fork_archives, ghostty, lint, build, release_notes, test, test_web, test_server, test_growth_cases, test_growth, overleaf_windows, rust, mobile_native_static_analysis, release_smoke, compute_native, windows_packaging, remote_server_packaging, linux_packaging, test_web_reused, test_server_reused, stable_contexts_reused, qualification]
+    needs: [changes, fork_archives, ghostty, lint, build, release_notes, test, test_web, test_server, test_growth_cases, test_growth, overleaf_windows, rust, mobile_native_static_analysis, release_smoke, compute_native, windows_packaging, remote_server_packaging, linux_packaging]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     # SCIENT-FORK:START — the quarantine reads failed jobs' logs.
@@ -1915,7 +1650,7 @@ jobs:
       actions: read
     # SCIENT-FORK:END
     steps:
-      # SCIENT-FORK:START — validate explicit skip reasons, including reuse and native gates.
+      # SCIENT-FORK:START — validate explicit skip reasons, including native gates.
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         env: *checkout_env
         with:
@@ -1924,7 +1659,6 @@ jobs:
         id: gate
         env:
           RESULTS: ${{ toJSON(needs) }}
-          QUALIFYING_PR: ${{ github.event.pull_request.base.ref == 'main' && github.event.pull_request.head.repo.full_name == github.repository }}
         run: node .github/scripts/ci-check.cjs
 
       # When only test lanes failed, each failed job must be fully explained by open rows of the
@@ -1935,7 +1669,7 @@ jobs:
         if: steps.gate.outputs.quarantine == 'candidate'
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
         env:
-          REGISTER_REF: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.sha }}
+          REGISTER_REF: ${{ github.event.pull_request.base.sha || github.sha }}
         with:
           script: |
             const quarantine = require('./.github/scripts/ci-quarantine.cjs');
@@ -1951,7 +1685,7 @@ jobs:
       # The native scripts also require the workspace matrix. For catalog edits
       # ci-check enforces the native selectors and the focused replacement directly.
       - name: Require applicable native qualification
-        if: needs.queue_ci.outputs.reused != 'true' && needs.changes.outputs.notes_only != 'true'
+        if: needs.changes.outputs.notes_only != 'true'
         env:
           WORKSPACE_RESULT: ${{ steps.quarantine.outputs.ok == 'true' && needs.test.result == 'failure' && 'success' || needs.test.result }}
           DETECTION_RESULT: ${{ needs.changes.result }}
@@ -1978,7 +1712,7 @@ jobs:
       - name: Require transfer measurements and wire benchmarks
         env:
           GH_TOKEN: ${{ github.token }}
-          TRANSFER_REQUIRED: ${{ needs.test_server.result == 'success' || needs.queue_ci.outputs.server_reports == 'true' }}
+          TRANSFER_REQUIRED: ${{ needs.test_server.result == 'success' }}
           SERVER_RAN: ${{ needs.test_server.result == 'success' && needs.changes.outputs.test_server != 'false' }}
           CLIENT_RAN: >-
             ${{ needs.test.result == 'success' &&

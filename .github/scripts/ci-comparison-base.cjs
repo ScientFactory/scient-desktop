@@ -6,13 +6,13 @@ const fs = require("node:fs");
 const SHA = /^[0-9a-f]{40}$/;
 
 /**
- * The base every change gate diffs against and a receipt records. A PR run's `base.sha` can lag
+ * The base every change gate diffs against. A PR run's `base.sha` can lag
  * the main GitHub merged its head onto, so that merge's first parent is the base; any other tested
- * commit keeps the event's base, which no receipt joins. Undefined when unknown.
+ * commit keeps the event's base. Undefined when unknown.
  */
 function comparisonBase(event, parents) {
   const pr = event.pull_request;
-  if (!pr) return event.merge_group?.base_sha ?? event.before;
+  if (!pr) return event.before;
   // No parents means Git could not see them (a shallow checkout grafts them away).
   if (parents === null || parents.length === 0) return undefined;
   const [main, head] = parents;

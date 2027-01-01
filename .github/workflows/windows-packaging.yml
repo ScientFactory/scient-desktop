@@ -1,6 +1,6 @@
 name: Windows Packaging
 
-# Pull requests, merge groups and main pushes qualify the slim installer that releases ship. The
+# Pull requests and main pushes qualify the slim installer that releases ship. The
 # full installer with the WSL runtime, which no release ships yet, is built and qualified only
 # when the caller asks for it: CI's nightly and manual runs.
 on:
@@ -25,7 +25,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: windows-packaging-${{ github.event.pull_request.number || github.ref }}
+  group: windows-packaging-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -73,7 +73,7 @@ jobs:
   # packages and their licenses. Both are required. Other events build in the installer job.
   app_bundles:
     name: Windows packaging / App bundles (${{ matrix.os }})
-    if: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
+    if: ${{ github.event_name == 'pull_request' }}
     strategy:
       fail-fast: false
       matrix:
@@ -338,7 +338,7 @@ jobs:
       # about 95 s, and there about 140 s from that job's start. So this waits only when they are
       # due within a minute, and never longer in all; it stops at once if that job failed.
       - name: Take the bundles built on Linux if they are nearly ready
-        if: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
+        if: ${{ github.event_name == 'pull_request' }}
         id: app_bundles
         shell: bash
         env:

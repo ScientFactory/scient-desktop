@@ -32,10 +32,11 @@ In GitHub Actions, open **Scient desktop release**, choose **Run workflow** from
 build and publication. There is no later approval or manual publish step.
 
 Leave `version` and `source_sha` blank for the normal path. The workflow pins the
-exact `main` commit at dispatch and requires successful CI for that exact commit.
-The merge queue tests the exact commit that lands on `main`, so its successful
-run qualifies a Beta as soon as the PR merges; there is no need to wait for the
-push run on `main`.
+exact `main` commit at dispatch and requires that commit to have
+[passed](../internals/ci.md#which-main-commits-passed) CI, Documentation and upstream
+provenance on `main`; its pull request's runs do not count. A newer push can replace
+the CI run while it waits its turn, and then only the newer commit can become a Beta.
+This is checked once, before the build starts: a run that fails later does not stop it.
 It generates `x.y.z-beta.YYYYMMDD.N` using the UTC date and the next stable patch
 core, retaining a higher existing Beta core if one exists. It advances beyond
 all existing Beta release versions, including reserved drafts, and increments N
@@ -118,10 +119,17 @@ profiles to obtain test evidence.
 Beta publication is not authority to release Stable. Use the stable
 promotion/release workflow and production approval. The optional `beta_version`
 promotion input selects a published Beta's exact source when `main` has advanced:
-it verifies the immutable handoff, successful source CI and main ancestry before
-the existing fast-forward-only promotion. Without that input, promotion still
-requires current main. The stable version must match the tested Beta core and
+it verifies the immutable handoff, successful main CI for that source and main ancestry before
+the existing fast-forward-only promotion. If a later nightly or rerun on that commit
+failed, rerun that run's failed jobs first. GitHub allows that for 30 days; after that,
+and with `main` advanced, accept a new Beta instead. Without `beta_version`, promotion
+still requires current main. The stable version must match the tested Beta core and
 still needs the normal stable release notes and manual acceptance.
+
+The release then runs as `release.yml` is in that source, so promotion refuses a source from
+before the current release check (`.github/scripts/main-ci.cjs`). Publish and accept a new
+Beta from `main` instead. Always start **Promote main to release/stable** from `main`, so
+that its own checks are the current ones.
 
 If a Beta is faulty, disable further Beta publication and produce a
 higher-version fix from reviewed source. Do not replace a release, move a

@@ -499,7 +499,6 @@ NodeTest.test(
       for (const [index, payload] of [
         { pull_request: { base: { sha: base } } },
         { before: base },
-        { merge_group: { base_sha: base } },
       ].entries()) {
         const event = NodePath.join(root, `event-${index}.json`);
         const output = NodePath.join(root, `output-${index}`);

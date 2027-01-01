@@ -38,19 +38,23 @@ function fixture(t) {
     );
   };
   const base = commit(original);
-  git("update-ref", "refs/remotes/origin/main", base);
-  const queue = (head, baseSha = base, baseRef = "refs/heads/main") =>
-    notesOnly({
+  // A pull request run of this content on `baseSha`: GitHub's merge of a branch that made it.
+  const pull = (content, baseSha = base, baseRef = "main") => {
+    const tree = `${content}^{tree}`;
+    const branch = git("commit-tree", tree, "-p", baseSha, "-m", "branch");
+    const head = git("commit-tree", tree, "-p", baseSha, "-p", branch, "-m", "merge");
+    return notesOnly({
       cwd,
       head,
-      eventName: "merge_group",
-      event: { merge_group: { head_sha: head, base_sha: baseSha, base_ref: baseRef } },
+      eventName: "pull_request",
+      event: { pull_request: { head: { sha: branch }, base: { sha: baseSha, ref: baseRef } } },
     });
-  return { cwd, git, base, commit, queue };
+  };
+  return { cwd, git, base, commit, pull };
 }
 
-test("a literal edit qualifies against the tested PR merge's first parent and the queue base", (t) => {
-  const { cwd, base, commit, queue } = fixture(t);
+test("a literal edit qualifies against the tested PR merge's first parent", (t) => {
+  const { cwd, base, commit, pull } = fixture(t);
   const branch = commit(updated, base);
   const head = commit(updated, base, branch);
   const event = { pull_request: { head: { sha: branch }, base: { sha: branch, ref: "main" } } };
@@ -58,39 +62,20 @@ test("a literal edit qualifies against the tested PR merge's first parent and th
   for (const eventName of ["push", "schedule", "workflow_dispatch"])
     assert.equal(notesOnly({ cwd, head, eventName, event }), false);
   assert.equal(notesOnly({ cwd, head: branch, eventName: "pull_request", event }), false);
-  assert.equal(queue(head), true);
-  assert.equal(queue(head, branch), false);
-  assert.equal(queue(head, "unknown"), false);
   fs.writeFileSync(path.join(cwd, "other.ts"), "code");
-  assert.equal(queue(commit(updated)), false);
-});
-
-test("a later HEADGREEN entry cannot qualify unmerged code with only a catalog check", (t) => {
-  const { git, cwd, base, commit, queue } = fixture(t);
-  const notes = commit(updated, base);
-  fs.writeFileSync(path.join(cwd, "code.ts"), "export const change = true;");
-  const ahead = commit(original, base);
-  const combined = commit(updated, ahead, notes);
-  assert.equal(queue(combined, ahead), false);
-  git("update-ref", "refs/remotes/origin/main", ahead);
-  assert.equal(queue(combined, ahead), true);
-  git("update-ref", "-d", "refs/remotes/origin/main");
-  assert.equal(queue(combined, ahead), false);
+  assert.equal(pull(commit(updated)), false);
 });
 
 test("stable and other targets keep their required matrix checks", (t) => {
-  const { cwd, base, commit, queue } = fixture(t);
-  const branch = commit(updated, base);
-  const head = commit(updated, base, branch);
-  for (const ref of ["release/stable", "feature", ""]) {
-    const event = { pull_request: { head: { sha: branch }, base: { ref, sha: base } } };
-    assert.equal(notesOnly({ cwd, head, eventName: "pull_request", event }), false);
-    assert.equal(queue(head, base, "refs/heads/" + ref), false);
-  }
+  const { base, commit, pull } = fixture(t);
+  const notes = commit(updated);
+  assert.equal(pull(notes), true);
+  for (const ref of ["release/stable", "feature", ""])
+    assert.equal(pull(notes, base, ref), false, ref);
 });
 
 test("code, other exports, nonliteral bases and non-regular edits keep the normal tests", (t) => {
-  const { git, base, commit, queue } = fixture(t);
+  const { git, base, commit, pull } = fixture(t);
   for (const body of [
     "[getNotes()]",
     "[...notes]",
@@ -100,17 +85,14 @@ test("code, other exports, nonliteral bases and non-regular edits keep the norma
     '[{ get title() { return "x" } }]',
     "[]",
   ])
-    assert.equal(queue(commit(prefix + body + suffix)), false, body);
+    assert.equal(pull(commit(prefix + body + suffix)), false, body);
   const code = commit("run();\n" + updated);
-  assert.equal(queue(code), false);
-  assert.equal(queue(commit(updated + "run();\n")), false);
-  git("update-ref", "refs/remotes/origin/main", code);
-  assert.equal(queue(commit(updated), code), false);
-  git("update-ref", "refs/remotes/origin/main", base);
+  assert.equal(pull(code), false);
+  assert.equal(pull(commit(updated + "run();\n")), false);
+  assert.equal(pull(commit(updated), code), false);
   git("update-index", "--chmod=+x", CATALOG);
-  assert.equal(queue(git("commit-tree", git("write-tree"), "-m", "mode")), false);
+  assert.equal(pull(git("commit-tree", git("write-tree"), "-m", "mode")), false);
   const deleted = commit(null);
-  assert.equal(queue(deleted), false);
-  git("update-ref", "refs/remotes/origin/main", deleted);
-  assert.equal(queue(base, deleted), false);
+  assert.equal(pull(deleted), false);
+  assert.equal(pull(base, deleted), false);
 });
