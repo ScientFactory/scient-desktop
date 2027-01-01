@@ -47,14 +47,19 @@ it.effect.each([
     "a full-access link",
     "full-access",
     true,
-    ["orchestration", "pull-requests", "whatsapp", "worktree"],
+    ["issues", "orchestration", "pull-requests", "whatsapp", "worktree"],
   ],
-  ["a link below full access", "auto", true, ["orchestration", "pull-requests", "worktree"]],
+  [
+    "a link below full access",
+    "auto",
+    true,
+    ["issues", "orchestration", "pull-requests", "worktree"],
+  ],
   [
     "a full-access outside agent",
     "full-access",
     false,
-    ["orchestration", "pull-requests", "sources:read", "sources:write", "worktree"],
+    ["issues", "orchestration", "pull-requests", "sources:read", "sources:write", "worktree"],
   ],
 ] as const)("grants %s the grants its access allows", ([, access, peerLink, expected]) =>
   capabilitiesOf(access, peerLink).pipe(Effect.map((granted) => expect(granted).toEqual(expected))),

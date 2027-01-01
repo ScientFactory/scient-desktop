@@ -531,18 +531,16 @@ function historySelectionBatches(messages: ReadonlyArray<HistorySelectionMessage
     message.kind === "user_message" && !message.usageLimitResume && !isCompactionCommand(message);
   const isUserInstruction = (message: HistorySelectionMessage) =>
     !message.automatedPrompt && isInstruction(message);
-  const latestUser = messages.findLastIndex(isUserInstruction);
-  const latest = messages.findLastIndex(isInstruction);
   const newestFirst = Array.from(
     { length: messages.length },
     (_, index) => messages.length - index - 1,
   );
   const priority = new Set(
     [
-      latestUser,
-      ...(latest !== latestUser ? [messages.findIndex(isUserInstruction), latest] : []),
-      messages.findLastIndex((message) => message.kind === "assistant_message"),
+      messages.findLastIndex(isUserInstruction),
       messages.findIndex(isUserInstruction),
+      messages.findLastIndex(isInstruction),
+      messages.findLastIndex((message) => message.kind === "assistant_message"),
       messages.findIndex(isInstruction),
       messages.findLastIndex((message) => !isTurn(message) && !REFERENCE_KINDS.has(message.kind)),
       messages.findLastIndex((message) => message.kind === "file_change"),

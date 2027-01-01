@@ -5,18 +5,9 @@ import {
   isOrchestrationV2WorkActive,
   type OrchestrationV2ExecutionNode,
   type OrchestrationV2Subagent,
-  type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
-import type {
-  NodeId,
-  ProviderThreadId,
-  ProviderTurnId,
-  ThreadId,
-  TurnItemId,
-} from "@t3tools/contracts/baseSchemas";
+import type { NodeId, ProviderThreadId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
-import * as Effect from "effect/Effect";
-import * as Ref from "effect/Ref";
 
 import type { ProviderAdapterEvent } from "@t3tools/provider-core/server/ProviderAdapter";
 import type {
@@ -139,7 +130,15 @@ export function routeWorkflowSubagentEvent(
   event: SubagentUpdatedEvent,
   input: ProviderEventRouteIdentity,
   state: ProviderEventRoutingState,
-  ownership: { readonly ownsRun: boolean; readonly ownsChildThread: boolean },
+  ownership: {
+    readonly ownsRun: boolean;
+    readonly ownsChildThread: boolean;
+    readonly releaseChildThread: (
+      state: ProviderEventRoutingState,
+      childThreadId: ThreadId | null,
+      providerThreadId: ProviderThreadId | null,
+    ) => ProviderEventRoutingState;
+  },
 ): readonly [boolean, ProviderEventRoutingState] {
   const task = event.subagent;
   const belongs = ownership.ownsRun || ownership.ownsChildThread;
@@ -155,9 +154,7 @@ export function routeWorkflowSubagentEvent(
     const coordinators = new Map(state.workflowCoordinators);
     const members = new Map(state.workflowMembers);
     const previous = coordinators.get(task.id);
-    const ownedThreadIds = new Set(state.ownedThreadIds);
-    const ownedProviderThreadIds = new Set(state.ownedProviderThreadIds);
-    const ownedProviderTurns = new Map(state.ownedProviderTurns);
+    let routed = state;
     const workflowMemberParents = new Map(state.workflowMemberParents);
     if (
       ownership.ownsRun &&
@@ -181,26 +178,22 @@ export function routeWorkflowSubagentEvent(
     ) {
       // An authoritative resume may transfer this task to a later run.
       coordinators.delete(task.id);
-      if (previous.childThreadId !== null && previous.childThreadId !== input.threadId) {
-        ownedThreadIds.delete(previous.childThreadId);
-        const revokedThreads = new Set([previous.childThreadId]);
+      const child = previous.childThreadId === input.threadId ? null : previous.childThreadId;
+      routed = ownership.releaseChildThread(
+        routed,
+        child,
+        previous.providerThreadId === input.providerThreadId ? null : previous.providerThreadId,
+      );
+      if (child !== null) {
+        const revokedThreads = new Set([child]);
         // Member conversations follow the exact coordinator that enrolled them.
         // Its authoritative transfer revokes their old subscriber too.
         for (const [memberThreadId, parentThreadId] of workflowMemberParents) {
           if (revokedThreads.has(parentThreadId)) {
             revokedThreads.add(memberThreadId);
-            ownedThreadIds.delete(memberThreadId);
+            routed = ownership.releaseChildThread(routed, memberThreadId, null);
             workflowMemberParents.delete(memberThreadId);
           }
-        }
-      }
-      if (
-        previous.providerThreadId !== null &&
-        previous.providerThreadId !== input.providerThreadId
-      ) {
-        ownedProviderThreadIds.delete(previous.providerThreadId);
-        for (const [turnId, providerThreadId] of ownedProviderTurns) {
-          if (providerThreadId === previous.providerThreadId) ownedProviderTurns.delete(turnId);
         }
       }
       for (const [id, member] of members) {
@@ -210,10 +203,7 @@ export function routeWorkflowSubagentEvent(
     return [
       belongs,
       {
-        ...state,
-        ownedThreadIds,
-        ownedProviderThreadIds,
-        ownedProviderTurns,
+        ...routed,
         workflowMemberParents,
         workflowCoordinators: coordinators,
         workflowMembers: members,
@@ -289,109 +279,3 @@ export function revokedOwnershipForEvent(
   }
   return revoked;
 }
-
-interface WorkflowTrackedProjection {
-  readonly subagents: ReadonlyMap<NodeId, OrchestrationV2Subagent>;
-  readonly turnItems: ReadonlyMap<NodeId, { readonly id: TurnItemId; readonly subagentId: NodeId }>;
-  readonly childTurnItems: ReadonlyMap<TurnItemId, OrchestrationV2TurnItem>;
-  readonly nodes: ReadonlyMap<NodeId, OrchestrationV2ExecutionNode>;
-  readonly linkedChildThreadIds: ReadonlySet<ThreadId>;
-  readonly linkedWorkflowMemberIds: ReadonlySet<NodeId>;
-}
-
-/** Stop tracking every row a transferred workflow coordinator took with it. */
-export const releaseRevokedWorkflowTracking = Effect.fn(
-  "NativeWorkflowOwnership.releaseRevokedWorkflowTracking",
-)(function* <Open extends WorkflowTrackedProjection>(
-  revoked: RevokedWorkflowOwnership,
-  tracked: {
-    readonly openRunOwnedSubagents: Ref.Ref<Open>;
-    readonly activeBackgroundTurnItems: Ref.Ref<ReadonlySet<OrchestrationV2TurnItem["id"]>>;
-    readonly activeChildProviderTurns: Ref.Ref<ReadonlySet<ProviderTurnId>>;
-    readonly activeChildSubagents: Ref.Ref<ReadonlyMap<NodeId, ThreadId>>;
-    readonly ownedProviderTurns: ProviderEventRoutingState["ownedProviderTurns"];
-    readonly ownedProviderThreadIds: ProviderEventRoutingState["ownedProviderThreadIds"];
-    readonly pendingBackgroundProviderTurns: Set<ProviderTurnId>;
-    readonly childSnapshotPendingWork: Set<ProviderThreadId>;
-  },
-) {
-  const { ids, threadIds: revokedThreadIds } = revoked;
-  const {
-    openRunOwnedSubagents,
-    activeBackgroundTurnItems,
-    activeChildProviderTurns,
-    activeChildSubagents,
-  } = tracked;
-  const open = yield* Ref.get(openRunOwnedSubagents);
-  const revokedIds = new Set([
-    ...ids,
-    // Rich workflow members are runless rows on the coordinator child
-    // thread. They lose the old subscriber with that exact child owner.
-    ...Array.from(open.subagents.values())
-      .filter((task) => revokedThreadIds.has(task.threadId))
-      .map((task) => task.id),
-  ]);
-  const revokedItemIds = new Set([
-    ...Array.from(open.turnItems.values())
-      .filter((item) => revokedIds.has(item.subagentId))
-      .map((item) => item.id),
-    ...Array.from(open.childTurnItems.values())
-      .filter((item) => revokedThreadIds.has(item.threadId))
-      .map((item) => item.id),
-  ]);
-  yield* Ref.update(
-    activeBackgroundTurnItems,
-    (current) => new Set(Array.from(current).filter((id) => !revokedItemIds.has(id))),
-  );
-  const revokedTurnIds = new Set(
-    Array.from(open.nodes.values()).flatMap((node) =>
-      revokedThreadIds.has(node.threadId) && node.providerTurnId !== null
-        ? [node.providerTurnId]
-        : [],
-    ),
-  );
-  yield* Ref.update(
-    activeChildProviderTurns,
-    (current) =>
-      new Set(
-        Array.from(current).filter(
-          (id) => !revokedTurnIds.has(id) && tracked.ownedProviderTurns.has(id),
-        ),
-      ),
-  );
-  yield* Ref.update(
-    activeChildSubagents,
-    (current) =>
-      new Map(
-        Array.from(current).filter(
-          ([id, threadId]) => !revokedIds.has(id) && !revokedThreadIds.has(threadId),
-        ),
-      ),
-  );
-  yield* Ref.update(openRunOwnedSubagents, (current) => ({
-    ...current,
-    subagents: new Map(Array.from(current.subagents).filter(([id]) => !revokedIds.has(id))),
-    nodes: new Map(
-      Array.from(current.nodes).filter(
-        ([id, node]) => !revokedIds.has(id) && !revokedThreadIds.has(node.threadId),
-      ),
-    ),
-    turnItems: new Map(Array.from(current.turnItems).filter(([id]) => !revokedIds.has(id))),
-    childTurnItems: new Map(
-      Array.from(current.childTurnItems).filter(([, item]) => !revokedThreadIds.has(item.threadId)),
-    ),
-    linkedChildThreadIds: new Set(
-      Array.from(current.linkedChildThreadIds).filter((id) => !revokedThreadIds.has(id)),
-    ),
-    linkedWorkflowMemberIds: new Set(
-      Array.from(current.linkedWorkflowMemberIds).filter((id) => !revokedIds.has(id)),
-    ),
-  }));
-  for (const id of tracked.pendingBackgroundProviderTurns) {
-    if (!tracked.ownedProviderTurns.has(id)) tracked.pendingBackgroundProviderTurns.delete(id);
-  }
-  // Routing now rejects the moved thread's snapshots, so none would clear its entry.
-  for (const id of tracked.childSnapshotPendingWork) {
-    if (!tracked.ownedProviderThreadIds.has(id)) tracked.childSnapshotPendingWork.delete(id);
-  }
-});

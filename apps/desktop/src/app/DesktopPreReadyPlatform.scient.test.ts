@@ -111,10 +111,11 @@ describe("Scient DesktopPreReadyPlatform", () => {
       throw new Error("read-only filesystem");
     });
 
-    return DesktopPreReadyPlatform.make.pipe(
+    return DesktopPreReadyPlatform.configureAfterSingleInstanceLock().pipe(
+      Effect.provide(DesktopPreReadyPlatform.layer),
       Effect.provideService(HostProcess.Platform, "linux"),
       Effect.provideService(HostProcess.HomeDirectory, "/home/me"),
-      Effect.asVoid,
+      Effect.tap(() => Effect.sync(() => assert.isTrue(mkdirSyncMock.mock.calls.length > 0))),
     );
   });
 

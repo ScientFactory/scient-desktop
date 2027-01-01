@@ -164,7 +164,6 @@ const LinuxDesktopEntryConfig = Config.all({
 export const make = Effect.gen(function* () {
   const platform = yield* HostProcess.Platform;
   const homeDirectory = yield* HostProcess.HomeDirectory;
-  const linuxDesktopEntryConfig = yield* LinuxDesktopEntryConfig;
   return yield* Effect.sync((): DesktopPreReadyElectronOptions["Service"] => {
     Electron.app.on("child-process-gone", keepAliveAfterLastGpuFallback);
     // SCIENT-FORK:START — Chromium reads the macOS spelling setting while it starts.
@@ -196,6 +195,68 @@ export const make = Effect.gen(function* () {
     if (linux !== null) {
       restoreAccessibilityBridgeAfterReady();
       if (x11UrlLaunch) completeX11StartupOnFirstShow();
+      if (linux.passwordStore !== null && linuxPasswordStoreCommandLine === null) {
+        Electron.app.commandLine.appendSwitch("password-store", linux.passwordStore);
+      }
+    }
+
+    // Chromium keeps only the last --disable-features value, so pass the merged list.
+    const disableFeatures = DesktopEarlyElectronStartup.resolveDisableFeaturesSwitch({
+      platform,
+      env: process.env,
+      ozonePlatform: readCommandLineSwitchValue(Electron.app.commandLine, "ozone-platform"),
+      enableFeatures: readCommandLineSwitchValue(Electron.app.commandLine, "enable-features"),
+      disableFeatures: readCommandLineSwitchValue(Electron.app.commandLine, "disable-features"),
+      readHyprctlVersionJson: () =>
+        NodeChildProcess.execFileSync("hyprctl", ["version", "-j"], {
+          encoding: "utf8",
+          stdio: ["ignore", "pipe", "ignore"],
+          timeout: 1000,
+          maxBuffer: 64 * 1024,
+        }),
+    });
+    if (disableFeatures !== null) {
+      Electron.app.commandLine.appendSwitch("disable-features", disableFeatures);
+    }
+
+    // SCIENT-FORK:START — soft-navigation detection can crash a renderer, on every platform.
+    // Runs after the Linux merge: Chromium keeps only the last --disable-features value.
+    const withSoftNavigationDisabled = disableFeaturesWithSoftNavigation(
+      readCommandLineSwitchValue(Electron.app.commandLine, "disable-features"),
+    );
+    if (withSoftNavigationDisabled !== null)
+      Electron.app.commandLine.appendSwitch("disable-features", withSoftNavigationDisabled);
+    // SCIENT-FORK:END
+
+    return {
+      linux,
+      linuxPasswordStoreCommandLine,
+      completeForwardedLaunch: x11UrlLaunch ? Effect.promise(completeX11Startup) : Effect.void,
+    };
+  });
+}).pipe(Effect.withSpan("desktop.electron.configureBeforeReady"));
+
+// Complete scheme privileges and switches before later layers can observe app readiness. A launch that
+// loses the single-instance lock builds this too, so it must not write files the running app uses.
+export const layer = Layer.mergeAll(
+  ElectronProtocol.layerSchemePrivileges,
+  Layer.effect(DesktopPreReadyElectronOptions, make),
+);
+
+// Run only once the single-instance lock is held: a launch that lost it must not overwrite the running
+// app's files, and exiting while the Wayland worker is still loading crashes inside Node. Must not
+// yield, or Chromium starts first.
+export const configureAfterSingleInstanceLock = Effect.fn(
+  "desktop.electron.configureAfterSingleInstanceLock",
+)(function* () {
+  const { linux } = yield* DesktopPreReadyElectronOptions;
+  const homeDirectory = yield* HostProcess.HomeDirectory;
+  const linuxDesktopEntryConfig = yield* LinuxDesktopEntryConfig;
+  yield* Effect.sync(() => {
+    if (linux !== null) {
+      if (readCommandLineSwitchValue(Electron.app.commandLine, "ozone-platform") === "wayland") {
+        watchForWaylandWithoutOutputs(linux.isDevelopment);
+      }
       DesktopEarlyElectronStartup.restoreEarlyLinuxDeviceScaleFactor({
         env: process.env,
         homeDirectory,
@@ -266,7 +327,7 @@ export const make = Effect.gen(function* () {
             linux.linuxDesktopEntryName,
             NodePath.posix.join,
           );
-          // Only the instance holding the single-instance lock records itself, after startup.
+          // Keep any existing handler intact until startup registration atomically refreshes it.
           if (!NodeFS.existsSync(handlerPath)) {
             NodeFS.mkdirSync(NodePath.posix.dirname(handlerPath), { recursive: true });
             NodeFS.writeFileSync(
@@ -287,7 +348,7 @@ export const make = Effect.gen(function* () {
           Option.isNone(linuxDesktopEntryConfig.launcherPath) &&
           needsExecQuoting(process.execPath)
         ) {
-          // Registration creates the link after startup; a second instance must not undo its entry.
+          // Registration creates the link after startup; reuse it so pre-ready matches the registered entry.
           const linkPath = executableLinkPath(
             applicationsDir,
             linux.linuxDesktopEntryName,
@@ -313,8 +374,7 @@ export const make = Effect.gen(function* () {
             execTarget,
             scheme: ElectronProtocol.getDesktopScheme(linux.isDevelopment),
             ...(iconPath === undefined ? {} : { iconPath }),
-            // SCIENT-FORK:START linux-app-menu-entry — a second launch exits before startup
-            // rewrites the entry, so it keeps the menu listing the primary instance chose.
+            // SCIENT-FORK:START linux-app-menu-entry — keep Scient listed until registration completes.
             listed: previousEntryListed,
             // SCIENT-FORK:END
           }),
@@ -323,63 +383,6 @@ export const make = Effect.gen(function* () {
       } catch {}
       // Chromium caches portal identity; set it before any asynchronous initialization.
       Electron.app.setDesktopName(linux.linuxDesktopEntryName);
-      if (linux.passwordStore !== null && linuxPasswordStoreCommandLine === null) {
-        Electron.app.commandLine.appendSwitch("password-store", linux.passwordStore);
-      }
     }
-
-    // Chromium keeps only the last --disable-features value, so pass the merged list.
-    const disableFeatures = DesktopEarlyElectronStartup.resolveDisableFeaturesSwitch({
-      platform,
-      env: process.env,
-      ozonePlatform: readCommandLineSwitchValue(Electron.app.commandLine, "ozone-platform"),
-      enableFeatures: readCommandLineSwitchValue(Electron.app.commandLine, "enable-features"),
-      disableFeatures: readCommandLineSwitchValue(Electron.app.commandLine, "disable-features"),
-      readHyprctlVersionJson: () =>
-        NodeChildProcess.execFileSync("hyprctl", ["version", "-j"], {
-          encoding: "utf8",
-          stdio: ["ignore", "pipe", "ignore"],
-          timeout: 1000,
-          maxBuffer: 64 * 1024,
-        }),
-    });
-    if (disableFeatures !== null) {
-      Electron.app.commandLine.appendSwitch("disable-features", disableFeatures);
-    }
-
-    // SCIENT-FORK:START — soft-navigation detection can crash a renderer, on every platform.
-    // Runs after the Linux merge: Chromium keeps only the last --disable-features value.
-    const withSoftNavigationDisabled = disableFeaturesWithSoftNavigation(
-      readCommandLineSwitchValue(Electron.app.commandLine, "disable-features"),
-    );
-    if (withSoftNavigationDisabled !== null)
-      Electron.app.commandLine.appendSwitch("disable-features", withSoftNavigationDisabled);
-    // SCIENT-FORK:END
-
-    return {
-      linux,
-      linuxPasswordStoreCommandLine,
-      completeForwardedLaunch: x11UrlLaunch ? Effect.promise(completeX11Startup) : Effect.void,
-    };
   });
-}).pipe(Effect.withSpan("desktop.electron.configureBeforeReady"));
-
-// Complete scheme privileges and switches before later layers can observe app readiness.
-export const layer = Layer.mergeAll(
-  ElectronProtocol.layerSchemePrivileges,
-  Layer.effect(DesktopPreReadyElectronOptions, make),
-);
-
-// Build only once the single-instance lock is held: a launch that lost it exits at once, and exiting
-// while the worker is still loading crashes inside Node. Must not yield, or Chromium blocks first.
-export const layerWaylandOutputWatch = Layer.effectDiscard(
-  Effect.gen(function* () {
-    const { linux } = yield* DesktopPreReadyElectronOptions;
-    if (
-      linux !== null &&
-      readCommandLineSwitchValue(Electron.app.commandLine, "ozone-platform") === "wayland"
-    ) {
-      watchForWaylandWithoutOutputs(linux.isDevelopment);
-    }
-  }),
-);
+});

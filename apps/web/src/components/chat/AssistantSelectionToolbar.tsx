@@ -33,7 +33,7 @@ import {
   resolveSelectionToolbarPosition,
   selectionClipRects,
 } from "~/lib/selectionActions";
-import { useOwnerWindow } from "~/lib/ownerWindow";
+import { isElementOfAnyWindow, useOwnerWindow } from "~/lib/ownerWindow";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 import { CitationActionBar, type FileSelectionActions } from "~/scient/chat/CitationActionBar";
 import { SideChatCitationContext, type CitationDestination } from "~/scient/chat/sideChatCitation";
@@ -89,7 +89,7 @@ export function SelectionCitationToolbar<T extends { readonly text: string }>({
     citation: T;
     placement: Pick<
       Parameters<typeof resolveSelectionToolbarPosition>[0],
-      "bounds" | "selection" | "anchorLeft" | "releaseX"
+      "bounds" | "selection" | "anchorLeft" | "releaseX" | "touchClearance"
     >;
     sourceAnchor: AssistantCitationSourceAnchor & { range: Range };
   } | null>(null);
@@ -168,14 +168,14 @@ export function SelectionCitationToolbar<T extends { readonly text: string }>({
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the working row can move the selection without a scroll or selectionchange
   useEffect(() => {
-    if (!isWorking && toolbarRef.current) actionsRef.current?.selectionChanged();
+    if (!isWorking && toolbarRef.current) actionsRef.current?.refresh();
   }, [isWorking]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to document selectionchange and keydown to track text selections in the viewport
   useEffect(() => {
     if (!viewport) return;
     const clear = () => setSelection(null);
-    const update = (releaseX: number | null) => {
+    const update = (releaseX: number | null, touchClearance: number) => {
       const captured = capture();
       if (!captured) {
         clear();
@@ -252,6 +252,7 @@ export function SelectionCitationToolbar<T extends { readonly text: string }>({
           // The message's own edge, so selections without a release point share one column.
           anchorLeft: captured.sourceAnchor.source.getBoundingClientRect().left,
           releaseX,
+          touchClearance,
         },
       });
     };
@@ -261,6 +262,12 @@ export function SelectionCitationToolbar<T extends { readonly text: string }>({
       ...(allowPreventedSelectionStart ? { allowPreventedSelectionStart } : {}),
       restoreAfterScroll: true,
       immediateMultiClick: true,
+      canHandleTouchSelection: (target) =>
+        isElementOfAnyWindow(target) &&
+        !target.closest("a, button, img, [role=button]") &&
+        !isEditableFocused(target) &&
+        captureAssistantTextSelection(viewport, view.getSelection())?.source.contains(target) ===
+          true,
       onSelection: update,
       onDismiss: clear,
     });

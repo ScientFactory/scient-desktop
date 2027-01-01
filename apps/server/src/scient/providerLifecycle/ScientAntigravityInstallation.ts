@@ -1,3 +1,5 @@
+import * as ProcessRunner from "../../processRunner.ts";
+import { makeDeleteUnusedReleases } from "../../provider/managedRelease.ts";
 import { ServerConfig } from "../../config.ts";
 import {
   AntigravityInstallation,
@@ -54,8 +56,9 @@ export const scientAntigravityInstallationLayer = Layer.effect(
       selectAntigravityManagedRelease(current, platform, arch, musl);
     return yield* makeAntigravityInstallation({
       baseDir: config.baseDir,
+      deleteUnusedReleases: yield* makeDeleteUnusedReleases,
       refreshLatestRelease: catalog.refresh.pipe(Effect.map(resolve)),
       latestRelease: catalog.current.pipe(Effect.map(resolve)),
     });
   }),
-);
+).pipe(Layer.provide(ProcessRunner.layer));

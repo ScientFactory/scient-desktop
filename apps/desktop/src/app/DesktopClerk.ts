@@ -84,7 +84,6 @@ export class DesktopClerkBridgeCleanupError extends Schema.TaggedError<DesktopCl
 export class DesktopClerk extends Context.Service<
   DesktopClerk,
   {
-    readonly isPrimaryInstance: boolean;
     readonly configure: (options?: {
       readonly relaunch?: (
         reason: string,
@@ -260,6 +259,7 @@ export const make = Effect.gen(function* () {
     yield* electronApp.quit;
     return yield* Effect.interrupt;
   }
+  yield* DesktopPreReadyPlatform.configureAfterSingleInstanceLock();
   // Chromium opens these caches at the first event-loop turn, before ready.
   yield* DesktopUserData.clearStaleGpuCaches({
     userDataPath,
@@ -333,8 +333,6 @@ export const make = Effect.gen(function* () {
   );
 
   return DesktopClerk.of({
-    // SCIENT-FORK: the profile lock above already rejected secondary instances.
-    isPrimaryInstance: true,
     configure: Effect.fn("desktop.clerk.configure")(function* (options) {
       const electronApp = yield* ElectronApp.ElectronApp;
       const electronDialog = yield* ElectronDialog.ElectronDialog;

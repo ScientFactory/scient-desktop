@@ -216,6 +216,60 @@ it("keeps a held side popup in place when its trigger moves as the pointer enter
   expect(popup.getBoundingClientRect().left).toBeCloseTo(popupLeft, 0);
 });
 
+it("does not swallow the wheel when the pointer rests on a tooltip over a scrolling list", async () => {
+  await using screen = await render(
+    <SharedTooltipProvider>
+      {/* SCIENT-FORK: Tailwind skips tests, so size the scroll area and its contents inline. */}
+      <div data-testid="list" style={{ height: 192, width: 256, overflowY: "auto" }}>
+        <div style={{ height: 96 }} />
+        <SharedTooltipTrigger label="Snooze thread" render={<button type="button" />}>
+          Snooze
+        </SharedTooltipTrigger>
+        <div style={{ height: 384 }} />
+      </div>
+    </SharedTooltipProvider>,
+  );
+  const list = screen.getByTestId("list").element();
+  const label = page.getByText("Snooze thread");
+  await userEvent.hover(screen.getByRole("button", { name: "Snooze" }));
+  await expect.element(label).toBeVisible();
+
+  // Forced, because a popup that lets the pointer through is a valid fix.
+  await userEvent.hover(label, { force: true });
+  await commands.pointerWheel(60);
+
+  // Either the list scrolls, or the tooltip gets out of the way of the next notch.
+  await vi.waitFor(() => expect(list.scrollTop > 0 || label.query() === null).toBe(true));
+});
+
+it("keeps a tooltip open while the wheel scrolls its own content", async () => {
+  await using screen = await render(
+    <SharedTooltipProvider>
+      <SharedTooltipTrigger
+        label={
+          // SCIENT-FORK: Tailwind skips tests, so give the popup real scrollable content inline.
+          <div data-testid="links" style={{ height: 64, overflowY: "auto" }}>
+            <div style={{ height: 384 }}>Linked pull requests</div>
+          </div>
+        }
+        render={<button type="button" />}
+      >
+        Badge
+      </SharedTooltipTrigger>
+    </SharedTooltipProvider>,
+  );
+  await userEvent.hover(screen.getByRole("button", { name: "Badge" }));
+  const links = page.getByTestId("links");
+  await expect.element(links).toBeVisible();
+
+  await userEvent.hover(links);
+  await commands.pointerWheel(60);
+
+  await vi.waitFor(() => expect(links.element().scrollTop).toBeGreaterThan(0));
+  await expect.element(links).toBeVisible();
+  expect(links.element().closest("[data-open]")).not.toBeNull();
+});
+
 it("shows a disabled-reason tooltip on a disabled trigger that opts in", async () => {
   await using screen = await render(
     <SharedTooltipProvider>

@@ -74,21 +74,24 @@ describe("client settings saved by another desktop window", () => {
     const firstPatch = persistClientSettingsPatch({ wordWrap: false });
     await first.started;
     const secondPatch = persistClientSettingsPatch({ timestampFormat: "12-hour" });
+    const last = persistClientSettingsPatch({ appearanceContrast: 130 });
 
     desktop.otherWindowSaved({ ...DEFAULT_CLIENT_SETTINGS, diffLayout: "split" });
     expect(getClientSettings()).toMatchObject({
       diffLayout: "split",
       wordWrap: false,
       timestampFormat: "12-hour",
+      appearanceContrast: 130,
     });
     expect(persistenceMocks.setClientSettings).toHaveBeenCalledOnce();
 
     first.finish();
-    await Promise.all([firstPatch, secondPatch]);
+    await Promise.all([firstPatch, secondPatch, last]);
     expect(persistenceMocks.setClientSettings.mock.lastCall?.[0]).toMatchObject({
       diffLayout: "split",
       wordWrap: false,
       timestampFormat: "12-hour",
+      appearanceContrast: 130,
     });
 
     desktop.otherWindowSaved({ ...DEFAULT_CLIENT_SETTINGS, wordWrap: true });

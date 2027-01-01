@@ -3,6 +3,7 @@ import { assert, it } from "@effect/vitest";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as TestClock from "effect/testing/TestClock";
@@ -18,6 +19,7 @@ import {
   pinnedRuntimePaths,
   PinnedRuntimeInstallError,
   prunePinnedRuntimes,
+  runningExecutables,
 } from "./pinnedRuntime.ts";
 
 const missing = (path: string) =>
@@ -121,6 +123,18 @@ it.layer(NodeServices.layer)("prunePinnedRuntimes on Linux", (it) => {
         yield* prune("exits, as does process 5, which ran 1.0.0 in the first pass"),
         ["1.1.0"],
       );
+    }),
+  );
+
+  it.effect("can still identify a native executable when its arguments are unreadable", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const binaries = yield* runningExecutables().pipe(
+        Effect.provideService(FileSystem.FileSystem, withProc(fs, "stays unreadable", "")),
+        Effect.provideService(HostProcess.Platform, "linux"),
+        Effect.provide(ProcessRunner.layer),
+      );
+      assert.include(Option.getOrThrow(binaries), "/usr/bin/node");
     }),
   );
 

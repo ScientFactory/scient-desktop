@@ -556,7 +556,7 @@ export function CleanupModelRow({
                   settingLabel={gt`Cleanup model`}
                   getModelDisabledReason={modelDisabledReason}
                   onInstanceModelChange={(instanceId, model) =>
-                    setModel(pickModelSelection(selection, instanceId, model))
+                    setModel(pickModelSelection(selection, instanceId, model, instanceEntries))
                   }
                 />
                 <TraitsPicker
@@ -1414,6 +1414,9 @@ function TranscriptionTest(props: {
                   onPointerEnter={speech.prewarm}
                   onFocus={speech.prewarm}
                   onClick={() => {
+                    // Dictation appends to the draft and reads it before the next render.
+                    draftRef.current = "";
+                    setTranscript(null);
                     setShowTranscript(true);
                     void speech.start();
                   }}

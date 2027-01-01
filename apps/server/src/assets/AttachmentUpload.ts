@@ -1,3 +1,4 @@
+import * as PlatformError from "effect/PlatformError";
 // oxlint-disable effecttsgo/node-builtin-import -- exclusive copy and streaming hashes are filesystem boundaries missing from Effect's API.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
@@ -32,6 +33,7 @@ import { attachmentStoragePaths, resolveAttachmentRelativePath } from "../attach
 import { base64UrlDecodeUtf8, base64UrlEncode } from "../auth/utils.ts";
 import * as AssetSigner from "./AssetSigner.ts";
 import * as ServerConfig from "../config.ts";
+import { fileSystemBlockSize } from "../fileSystemBlockSize.ts";
 import { inferImageExtension } from "../imageMime.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
 // SCIENT-FORK: publishing without replacement, with or without hard links.
@@ -162,7 +164,7 @@ export const FreeDiskBytes = Context.Reference<(directory: string) => Effect.Eff
     defaultValue: () => (directory) =>
       Effect.promise(() =>
         NodeFSP.statfs(directory).then(
-          (disk) => disk.bavail * disk.bsize,
+          (disk) => disk.bavail * fileSystemBlockSize(disk),
           // A file system that does not report free space must not block uploads.
           () => Number.POSITIVE_INFINITY,
         ),
@@ -235,15 +237,19 @@ const reserveLargeUploadSpace = (
           (outcome) => Effect.sync(() => (typeof outcome === "function" ? outcome() : undefined)),
         );
         if (admitted === "stale") continue;
-        if (admitted === "full") {
-          return { ok: false, status: 507, detail: "Not enough disk space for this file." };
-        }
+        if (admitted === "full") return insufficientStorage;
         return { ok: true };
       }
       return { ok: false, status: 503, detail: "The server is busy with other uploads." };
     }),
   );
 // SCIENT-FORK:END
+
+const insufficientStorage = {
+  ok: false,
+  status: 507,
+  detail: "Not enough disk space for this file.",
+} as const;
 
 export type StoreAttachmentUploadResult =
   | { readonly ok: true }
@@ -338,6 +344,15 @@ export const storeAttachmentUpload = Effect.fn("AttachmentUpload.store")(functio
     return { ok: true } satisfies StoreAttachmentUploadResult;
   }).pipe(
     Effect.scoped,
+    Effect.catchIf(
+      (error) =>
+        PlatformError.isPlatformError(error) &&
+        error.reason.module === "FileSystem" &&
+        error.reason.cause instanceof Error &&
+        "code" in error.reason.cause &&
+        error.reason.cause.code === "ENOSPC",
+      () => Effect.succeed(insufficientStorage),
+    ),
     Effect.catch((cause) =>
       Effect.logError("Failed to persist attachment upload.", {
         attachmentId: claims.attachmentId,

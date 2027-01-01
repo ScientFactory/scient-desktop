@@ -17,6 +17,8 @@ export const signInLimits = {
 export type SignInStage = keyof typeof signInLimits;
 
 export const signInMessages = {
+  configuration:
+    "Antigravity's configuration does not allow Google sign-in. A custom gateway (AGY_LLM_GATEWAY_URL) is a common cause.",
   unsupported:
     "This Antigravity version doesn’t support Google sign-in with a code. Update Antigravity or choose the Scient-managed installation in Settings → Providers.",
   proxy:
@@ -40,6 +42,7 @@ export const signInMessages = {
 export type SignInProblem = keyof typeof signInMessages;
 
 const patterns: ReadonlyArray<readonly [SignInProblem, RegExp]> = [
+  ["configuration", /sign-in isn't available in this configuration/iu],
   [
     "unsupported",
     /(?:unknown|unrecognized|unsupported|undefined) (?:flag|option|argument)[:= ]+['"]?--?login(?![\w-])|flags? provided but not defined: -{1,2}login(?![\w-])/iu,

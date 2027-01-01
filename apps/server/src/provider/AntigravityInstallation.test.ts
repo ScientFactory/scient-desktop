@@ -1624,79 +1624,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
   );
   // SCIENT-FORK:END
 
-  // SCIENT-FORK:START — other custom binaries need their harness beside them.
-  // The mocked Linux PATH walk needs POSIX paths; Windows temp paths contain colons.
-  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
-    "accepts the agy CLI without a harness sibling but still requires one for other binaries",
-    () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const baseDir = yield* fs
-          .makeTempDirectoryScoped({ prefix: "t3-agy-cli-test-" })
-          .pipe(Effect.flatMap((directory) => fs.realPath(directory)));
-        const cliDirectory = path.join(baseDir, 'cli" ');
-        yield* fs.makeDirectory(cliDirectory);
-        const siblingDirectory = path.join(baseDir, 'cli"');
-        yield* fs.makeDirectory(siblingDirectory);
-        yield* fs.writeFileString(path.join(siblingDirectory, "agy"), "other cli", { mode: 0o755 });
-        const cli = path.join(cliDirectory, "antigravity");
-        const alias = path.join(cliDirectory, "agy");
-        const other = path.join(cliDirectory, "custom-acp");
-        yield* fs.writeFileString(cli, "cli", { mode: 0o755 });
-        yield* fs.symlink(cli, alias);
-        yield* fs.writeFileString(other, "other", { mode: 0o755 });
-        const { installation } = yield* makeHarness({ baseDir });
-
-        expect(yield* installation.resolve(cli)).toMatchObject({
-          executablePath: cli,
-          harnessPath: null,
-          source: "override",
-          version: null,
-        });
-        expect(yield* installation.resolve(alias)).toMatchObject({
-          executablePath: alias,
-          harnessPath: null,
-        });
-        expect(yield* installation.resolve("agy", { PATH: cliDirectory })).toMatchObject({
-          executablePath: alias,
-          harnessPath: null,
-        });
-        expect(yield* installation.resolve(undefined, { PATH: cliDirectory })).toMatchObject({
-          executablePath: alias,
-          harnessPath: null,
-          source: "path",
-        });
-        expect(yield* installation.resolve(other).pipe(Effect.flip)).toMatchObject({
-          operation: "resolve",
-        });
-
-        // Version-manager shims dispatch by their invoked name, so the shim path is what runs.
-        const shims = path.join(baseDir, "shims");
-        const mise = path.join(baseDir, "mise");
-        yield* fs.makeDirectory(shims);
-        yield* fs.writeFileString(mise, "mise", { mode: 0o755 });
-        yield* fs.symlink(mise, path.join(shims, "agy"));
-        expect(yield* installation.resolve("agy", { PATH: shims })).toMatchObject({
-          executablePath: path.join(shims, "agy"),
-          harnessPath: null,
-        });
-
-        const { installation: windows } = yield* makeHarness({ baseDir, platform: "win32" });
-        for (const name of ["agy.EXE", "agy.cmd"]) {
-          const windowsDirectory = path.join(baseDir, `windows-${name}`);
-          yield* fs.makeDirectory(windowsDirectory);
-          yield* fs.writeFileString(path.join(windowsDirectory, name), "cli");
-          const selected = yield* windows.resolve("agy", { PATH: `"${windowsDirectory}"` });
-          expect(selected.harnessPath).toBeNull();
-          expect((yield* fs.realPath(selected.executablePath)).toLowerCase()).toBe(
-            (yield* fs.realPath(path.join(windowsDirectory, name))).toLowerCase(),
-          );
-        }
-      }),
-  );
-  // SCIENT-FORK:END
-
   // The mocked Linux PATH walk needs POSIX paths; Windows temp paths contain colons.
   it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
     "accepts only the agy CLI as a custom or PATH executable",
@@ -1752,6 +1679,29 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
           operation: "resolve",
         });
 
+        // SCIENT-FORK:START — a CLI without a usable version still needs no paired harness.
+        yield* fs.writeFileString(cli, "cli", { mode: 0o755 });
+        expect(yield* installation.resolve(cli)).toMatchObject({
+          executablePath: cli,
+          harnessPath: null,
+          source: "override",
+          version: null,
+        });
+        expect(yield* installation.resolve(alias)).toMatchObject({
+          executablePath: alias,
+          harnessPath: null,
+        });
+        expect(yield* installation.resolve("agy", { PATH: cliDirectory })).toMatchObject({
+          executablePath: alias,
+          harnessPath: null,
+        });
+        expect(yield* installation.resolve(undefined, { PATH: cliDirectory })).toMatchObject({
+          executablePath: alias,
+          harnessPath: null,
+          source: "path",
+        });
+        // SCIENT-FORK:END
+
         // Version-manager shims dispatch by their invoked name, so the shim path is what runs.
         const shims = path.join(baseDir, "shims");
         const mise = path.join(baseDir, "mise");
@@ -1760,6 +1710,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
         yield* fs.symlink(mise, path.join(shims, "agy"));
         expect(yield* installation.resolve("agy", { PATH: shims })).toMatchObject({
           executablePath: path.join(shims, "agy"),
+          harnessPath: null,
           version: null,
         });
 
@@ -1789,6 +1740,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
           yield* fs.makeDirectory(windowsDirectory);
           yield* fs.writeFileString(path.join(windowsDirectory, name), "cli");
           const selected = yield* windows.resolve("agy", { PATH: `"${windowsDirectory}"` });
+          expect(selected.harnessPath).toBeNull();
           expect((yield* fs.realPath(selected.executablePath)).toLowerCase()).toBe(
             (yield* fs.realPath(path.join(windowsDirectory, name))).toLowerCase(),
           );

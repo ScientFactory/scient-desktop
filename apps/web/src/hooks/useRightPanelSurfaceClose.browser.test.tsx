@@ -19,6 +19,7 @@ const fixture = vi.hoisted(() => ({
 vi.mock("../lib/terminalCloseConfirm", () => ({
   confirmTerminalClose: (labels: readonly string[]) => fixture.confirm(labels),
 }));
+vi.mock("../lib/draftHasUnsentWork", () => ({ draftHasUnsentWork: () => false }));
 vi.mock("../components/ChatView.logic", () => ({
   agentControlledBrowserCloseConfirmation: () => null,
 }));
@@ -57,7 +58,11 @@ vi.mock("../state/terminalSessions", () => ({ useKnownTerminalSessions: () => nu
 vi.mock("../composerDraftStore", async () => {
   const Schema = await import("effect/Schema");
   return {
-    useComposerDraftStore: () => null,
+    // SCIENT-FORK: An unused side chat has no draft in flight when its tab closes.
+    composerTargetKey: (ref: ScopedThreadRef) => scopedThreadKey(ref),
+    useComposerDraftStore: Object.assign(() => null, {
+      getState: () => ({ sendingDraftsByThreadKey: {} }),
+    }),
     DraftId: Schema.String.pipe(Schema.brand("DraftId")),
   };
 });

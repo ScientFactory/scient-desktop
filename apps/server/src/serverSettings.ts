@@ -570,9 +570,10 @@ export class ServerSettingsService extends Context.Service<
     ) => Effect.Effect<ServerSettings, ServerSettingsError>;
 
     // SCIENT-FORK:START — provider revocation can read current unresolved settings without trusting an older emission.
+    /** `requireDecoded` fails where reads give defaults or leave out an instance with a bad key. */
     readonly withSettingsSnapshot: <A, E, R>(
       use: (settings: ServerSettings) => Effect.Effect<A, E, R>,
-      options?: { readonly allowUnresolvedSecrets?: boolean },
+      options?: { readonly requireDecoded?: boolean; readonly allowUnresolvedSecrets?: boolean },
     ) => Effect.Effect<A, E | ServerSettingsError, R>;
     // SCIENT-FORK:END
 
@@ -2013,6 +2014,19 @@ const make = Effect.gen(function* () {
       ),
     );
   // SCIENT-FORK:END
+  const reloadDecodedSettings = reloadSettings.pipe(
+    Effect.tap(({ parseFailure }) =>
+      Option.isSome(parseFailure)
+        ? Effect.fail(
+            new ServerSettingsError({
+              settingsPath,
+              operation: "read-file",
+              cause: parseFailure.value,
+            }),
+          )
+        : Effect.void,
+    ),
+  );
 
   const materializeSettingsSecrets = Effect.fn("serverSettings.materializeSettingsSecrets")(
     function* (settings: ServerSettings): Effect.fn.Return<ServerSettings, ServerSettingsError> {
@@ -2330,18 +2344,7 @@ const make = Effect.gen(function* () {
     for (;;) {
       const result = yield* writeSemaphore.withPermits(1)(
         Effect.gen(function* () {
-          const {
-            settings: current,
-            parseFailure,
-            skippedProviderInstances,
-          } = yield* reloadSettings;
-          if (Option.isSome(parseFailure)) {
-            return yield* new ServerSettingsError({
-              settingsPath,
-              operation: "read-file",
-              cause: parseFailure.value,
-            });
-          }
+          const { settings: current, skippedProviderInstances } = yield* reloadDecodedSettings;
           if (guard) {
             // Stored settings contain redaction markers in place of the credentials being compared.
             const snapshot = yield* getMaterializedSettings;
@@ -2457,15 +2460,33 @@ const make = Effect.gen(function* () {
     options,
   ) =>
     writeSemaphore.withPermits(1)(
-      getMaterializedSettings.pipe(
-        Effect.catchIf(
-          (error) => options?.allowUnresolvedSecrets === true && error.operation === "read-secret",
-          () =>
-            getSettingsFromCache.pipe(
-              Effect.map((settings) =>
-                withScientAgentFeedbackOff(resolveTextGenerationProvider(settings)),
-              ),
+      (options?.requireDecoded
+        ? reloadDecodedSettings.pipe(
+            Effect.filterOrFail(
+              ({ skippedProviderInstances }) => skippedProviderInstances.ids.length === 0,
+              () =>
+                new ServerSettingsError({
+                  settingsPath,
+                  operation: "read-file",
+                  cause: "Invalid provider instance keys",
+                }),
             ),
+          )
+        : Effect.void
+      ).pipe(
+        Effect.andThen(
+          getMaterializedSettings.pipe(
+            Effect.catchIf(
+              (error) =>
+                options?.allowUnresolvedSecrets === true && error.operation === "read-secret",
+              () =>
+                getSettingsFromCache.pipe(
+                  Effect.map((settings) =>
+                    withScientAgentFeedbackOff(resolveTextGenerationProvider(settings)),
+                  ),
+                ),
+            ),
+          ),
         ),
         Effect.flatMap(use),
       ),

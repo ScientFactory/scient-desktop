@@ -26,7 +26,7 @@ import type { ProviderEventIngestorV2Shape } from "../ProviderEventIngestor.ts";
 import type * as ProjectionStore from "../ProjectionStore.ts";
 import type * as ProjectStore from "../ProjectStore.ts";
 import type { ProviderEventRoutingState } from "../RunExecutionService.ts";
-import type { makeCommitPublication } from "./CommitPublication.ts";
+import type { CommitAndPublish } from "./CommitPublication.ts";
 
 /** The records that decide whether a captured owner still runs its thread. */
 const RUNNING_FORK_OWNER_FIELDS = [
@@ -242,9 +242,7 @@ export const makeRunningForkTextSnapshots = (input: {
  */
 export const makeRunningForkTextCapture = <EOwner, EAppend, ESequence>(deps: {
   /** Commits after queued provider snapshots of `threadIds`, then publishes. */
-  readonly commitAndPublishFor: (
-    threadIds: ReadonlyArray<ThreadId>,
-  ) => Effect.Success<ReturnType<typeof makeCommitPublication>>["commitAndPublish"];
+  readonly commitAndPublishFor: (threadIds: ReadonlyArray<ThreadId>) => CommitAndPublish;
   readonly readOwner: (owner: ProviderTextSnapshotOwner) => Effect.Effect<unknown, EOwner>;
   /** Normalizes, appends and applies the events inside the transaction. */
   readonly appendAndApply: (

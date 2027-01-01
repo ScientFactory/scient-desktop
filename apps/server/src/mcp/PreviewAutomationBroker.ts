@@ -63,6 +63,9 @@ export const PREVIEW_AUTOMATION_DEFAULT_TIMEOUT_MS = 15_000;
 // Carry an explicit preview_open reveal through navigation only on the in-process host.
 export const explicitReveal = Symbol("explicitReveal");
 
+// Only the in-process browser can report its resolved tab separately from page data.
+export const onEvaluationTarget = Symbol("onEvaluationTarget");
+
 export interface PreviewAutomationInvokeInput {
   // SCIENT-FORK:START — Scient callers pass the transport-neutral invocation scope.
   readonly scope: AgentInvocationContext.AgentInvocationScope;
@@ -762,7 +765,12 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
     }
     const { connection, requestId, requestContext, requestSequence } = route;
     const { timeoutMs } = requestContext;
-    input.onTargetTab?.(requestContext.tabId);
+    let targetTabId = requestContext.tabId;
+    const resolveEvaluationTarget =
+      input.operation === "evaluate" &&
+      targetTabId === undefined &&
+      connection.clientId === SERVER_BROWSER_AUTOMATION_CLIENT_ID;
+    if (!resolveEvaluationTarget) input.onTargetTab?.(targetTabId);
     const removePending = SynchronizedRef.update(state, (next) => {
       if (!next.pending.has(requestId)) return next;
       const pending = new Map(next.pending);
@@ -786,6 +794,13 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
             // SCIENT-FORK: the transport-neutral scope names its thread directly.
             threadId: input.scope.threadId,
             tabId: requestContext.tabId,
+            ...(resolveEvaluationTarget
+              ? {
+                  [onEvaluationTarget]: (tabId: PreviewTabId) => {
+                    targetTabId = tabId;
+                  },
+                }
+              : {}),
             tabIdExplicit: input.tabId !== undefined,
             agentSessionId: hostAssignmentKey(input.scope),
             // SCIENT-FORK:START — Never derive this from a page or model-supplied input.
@@ -883,8 +898,10 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
         }),
       }),
     );
+    if (resolveEvaluationTarget) input.onTargetTab?.(targetTabId);
     if (input.updateCurrentTab === false) return result;
-    const responseTabId = readResultTabId(result);
+    // Evaluation returns arbitrary page data, including objects with their own tabId.
+    const responseTabId = input.operation === "evaluate" ? targetTabId : readResultTabId(result);
     const resultTabId = responseTabId === undefined ? input.tabId : responseTabId;
     if (
       requestContext.tabId !== undefined &&

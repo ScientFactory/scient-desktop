@@ -41,6 +41,7 @@ vi.mock(import("~/hooks/useThreadActionMenu"), () => ({
     openMenu: vi.fn(),
     closeMenu: vi.fn(),
     readMenu: () => ({
+      canToggleUnread: true,
       run: menu.run,
       items: [
         { id: "move-workspace", label: "Move to project", disabled: menu.running },

@@ -159,6 +159,7 @@ describe("WSL package capability in slim Windows builds", () => {
                   relaunchReasons.push(reason);
                 }),
               register: () => Effect.void,
+              takeOverSignals: Effect.void,
             }),
           ),
         );

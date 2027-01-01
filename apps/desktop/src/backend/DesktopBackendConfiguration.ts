@@ -8,6 +8,7 @@ import {
   isValidDesktopReadinessProof,
 } from "@t3tools/shared/desktopReadinessProof";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { mergePathValues } from "@t3tools/shared/shell";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -910,10 +911,9 @@ const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl
   }
 
   // wsl.exe --exec omits the login-shell PATH needed to find provider CLIs and npm.
-  // Pass dynamic values as separate argv entries to preserve quotes and reserve stdin for bootstrap.
-  const lastSlash = preflight.nodePath.lastIndexOf("/");
-  const nodeBinDir = lastSlash > 0 ? preflight.nodePath.slice(0, lastSlash) : "/usr/bin";
-  const launchPath = `${nodeBinDir}:${WSL_SERVER_SYSTEM_PATH}:${preflight.resolvedPath}`;
+  const launchPath =
+    mergePathValues(preflight.resolvedPath, WSL_SERVER_SYSTEM_PATH, "linux") ??
+    WSL_SERVER_SYSTEM_PATH;
 
   return {
     ...baseConfig,

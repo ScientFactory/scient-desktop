@@ -38,6 +38,7 @@ import {
   subagentCardDetail,
 } from "@t3tools/client-runtime/state/subagent-display";
 import { ProviderDriverKind, type ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { selectLatestSubagentsByChildThread } from "@t3tools/client-runtime/state/thread-relationships";
 import type {
   OrchestrationV2ModelSwitch,
   OrchestrationV2Notification,
@@ -106,6 +107,7 @@ export function V2LifecycleRow(props: {
   const { item } = props;
   const gt = useGT();
   const m = useMessages();
+  const canOpenThreads = use(SideThreadsOpenContext);
   if (item.type === "run_interrupt_result") {
     const reason = runStopReasonLabel(item.message, m);
     return (
@@ -158,8 +160,12 @@ export function V2LifecycleRow(props: {
       <TimelineSystemDivider
         label={incoming ? gt`Forked from conversation` : gt`Conversation fork`}
         icon={GitForkIcon}
-        actionLabel={incoming ? gt`Open source conversation` : gt`Open fork`}
-        onAction={() => props.onOpenThread(relatedThreadId)}
+        {...(canOpenThreads
+          ? {
+              actionLabel: incoming ? gt`Open source conversation` : gt`Open fork`,
+              onAction: () => props.onOpenThread(relatedThreadId),
+            }
+          : {})}
       />
     );
   }
@@ -179,16 +185,18 @@ export function V2LifecycleRow(props: {
           >
             {item.title ?? gt`Created thread`}
           </span>
-          <Button
-            size="xs"
-            variant="outline"
-            aria-label={
-              item.title != null ? gt`Open ${{ title: item.title }}` : gt`Open created thread`
-            }
-            onClick={() => props.onOpenThread(item.targetThreadId)}
-          >
-            <T>Open chat</T>
-          </Button>
+          {canOpenThreads ? (
+            <Button
+              size="xs"
+              variant="outline"
+              aria-label={
+                item.title != null ? gt`Open ${{ title: item.title }}` : gt`Open created thread`
+              }
+              onClick={() => props.onOpenThread(item.targetThreadId)}
+            >
+              <T>Open chat</T>
+            </Button>
+          ) : null}
         </div>
       );
     }
@@ -206,14 +214,16 @@ export function V2LifecycleRow(props: {
           )
         }
         trailing={
-          <InlineButton
-            aria-label={
-              item.title != null ? gt`Open ${{ title: item.title }}` : gt`Open created thread`
-            }
-            onClick={() => props.onOpenThread(item.targetThreadId)}
-          >
-            <T>Open chat</T>
-          </InlineButton>
+          canOpenThreads ? (
+            <InlineButton
+              aria-label={
+                item.title != null ? gt`Open ${{ title: item.title }}` : gt`Open created thread`
+              }
+              onClick={() => props.onOpenThread(item.targetThreadId)}
+            >
+              <T>Open chat</T>
+            </InlineButton>
+          ) : null
         }
       />
     );
@@ -430,11 +440,23 @@ export function SubagentNotificationLink(props: {
   const agent = useAtomValue(
     environmentThreadDetails.threadOutlineAtom(props.parentRef),
     (thread) =>
+      // A resumed provider subagent has one record per run; the latest one started before this notice is meant.
+      (props.taskIds === undefined
+        ? selectLatestSubagentsByChildThread(
+            thread?.projection.subagents.filter(
+              (agent) =>
+                agent.origin === "provider_native" &&
+                agent.childThreadId === props.childThreadId &&
+                !subagentResumedSince(agent, props.createdAt),
+            ) ?? [],
+          ).get(props.childThreadId)
+        : undefined) ??
       thread?.projection.subagents.find((agent) =>
         props.taskIds === undefined
           ? agent.childThreadId === props.childThreadId
           : props.taskIds.includes(agent.id),
-      ) ?? null,
+      ) ??
+      null,
   );
   if (agent === null) return props.fallback;
   const resumed =

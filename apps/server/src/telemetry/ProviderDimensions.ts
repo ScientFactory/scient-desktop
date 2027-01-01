@@ -285,6 +285,8 @@ export function agentToolProperties(input: {
   readonly tool: string;
   readonly providers: ReadonlyArray<ServerProvider>;
   readonly caller: AgentThread | undefined;
+  /** How a caller without a thread connected. */
+  readonly callerClient?: "cli" | "linked" | "mcp_client";
   readonly callerProviderInstanceId?: ModelSelection["instanceId"];
   readonly callerDepth?: number;
   readonly callerScheduledRun?: boolean;
@@ -313,7 +315,7 @@ export function agentToolProperties(input: {
       input.caller === undefined ? undefined : scrubModelId(input.caller.modelSelection.model),
     callerOrigin:
       input.caller === undefined
-        ? undefined
+        ? input.callerClient
         : callerOrigin({
             thread: input.caller,
             scheduledRun: input.callerScheduledRun === true,

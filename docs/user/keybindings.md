@@ -30,6 +30,9 @@ open editors across environments. Application rules above them still belong to
 the selected environment's `keybindings.json`. This is one place to discover
 shortcuts, not a migration of environment settings into browser storage.
 
+In the command palette, press `mod+c` to copy the highlighted thread link and close the palette.
+If you select part of the search text first, the shortcut copies that text and keeps the palette open.
+
 The focused document gets first use of its recognized commands. For example,
 `mod+b` formats Markdown instead of toggling the sidebar; outside that document
 the application shortcut still works. Nested equation and code inputs retain

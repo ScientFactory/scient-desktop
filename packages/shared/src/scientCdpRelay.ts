@@ -253,9 +253,11 @@ export function createCdpRelayConnection(
       }
       case "Target.detachFromTarget": {
         const sessionId = command.params?.["sessionId"];
-        if (typeof sessionId === "string" && frameSessions.delete(sessionId)) return {};
-        if (typeof sessionId === "string" && sessionId !== PAGE_SESSION_ID) {
-          sessions.delete(sessionId);
+        if (
+          typeof sessionId === "string" &&
+          sessionId !== PAGE_SESSION_ID &&
+          (sessions.delete(sessionId) || frameSessions.delete(sessionId))
+        ) {
           extraNetworkEnabled.delete(sessionId);
           extraRuntimeEnabled.delete(sessionId);
           bindingsBySession.delete(sessionId);
@@ -263,6 +265,13 @@ export function createCdpRelayConnection(
           skippedFrames.delete(sessionId);
           releaseHeldFramesWithoutHolders();
           target.sessionDetached?.(sessionId);
+          // Playwright keeps a detached session until this event. A targetId on its root session
+          // would close the whole page, so it is left out.
+          send({
+            method: "Target.detachedFromTarget",
+            params: { sessionId },
+            ...(command.sessionId === undefined ? {} : { sessionId: command.sessionId }),
+          });
         }
         return {};
       }

@@ -203,7 +203,7 @@ describe("Scient DesktopLifecycle background running", () => {
         Effect.provide(
           Layer.mergeAll(
             layer,
-            DesktopLifecycle.layer,
+            DesktopLifecycle.layer(() => {}),
             DesktopShutdown.layer,
             layerBackgroundDefault(platform),
             app,
@@ -239,7 +239,7 @@ describe("Scient DesktopLifecycle background running", () => {
       Effect.provide(
         Layer.mergeAll(
           layer,
-          DesktopLifecycle.layer,
+          DesktopLifecycle.layer(() => {}),
           DesktopShutdown.layer,
           layerBackgroundDefault("win32"),
           app,
@@ -259,7 +259,7 @@ describe("Scient DesktopLifecycle background running", () => {
   ) {
     const appListeners = new Map<string, (...args: readonly unknown[]) => void>();
     const quitRequested = yield* Deferred.make<void>();
-    const layer = DesktopLifecycle.layer.pipe(
+    const layer = DesktopLifecycle.layer(() => {}).pipe(
       Layer.provideMerge(
         layerElectronApp(
           appListeners,
@@ -341,7 +341,7 @@ describe("Scient DesktopLifecycle background running", () => {
       const confirmed = "confirmed" in scenario && scenario.confirmed;
       const hooks: boolean[] = [];
       const appListeners = new Map<string, (...args: readonly unknown[]) => void>();
-      const layer = DesktopLifecycle.layer.pipe(
+      const layer = DesktopLifecycle.layer(() => {}).pipe(
         Layer.provideMerge(layerElectronApp(appListeners)),
         Layer.provideMerge(layerElectronTheme),
         Layer.provideMerge(layerElectronWindow(Effect.void, Effect.succeedSome({} as never))),
@@ -407,7 +407,7 @@ describe("Scient DesktopLifecycle background running", () => {
       announced.by = () => events.push("announce");
       const appListeners = new Map<string, (...args: readonly unknown[]) => void>();
       const quitRequested = yield* Deferred.make<void>();
-      const layer = DesktopLifecycle.layer.pipe(
+      const layer = DesktopLifecycle.layer(() => {}).pipe(
         Layer.provideMerge(
           layerElectronApp(
             appListeners,
@@ -452,7 +452,7 @@ describe("Scient DesktopLifecycle background running", () => {
           announced.by = () => events.push("announce");
           const done = yield* Deferred.make<void>();
           const finish = Deferred.succeed(done, undefined).pipe(Effect.asVoid);
-          const layer = DesktopLifecycle.layer.pipe(
+          const layer = DesktopLifecycle.layer(() => {}).pipe(
             Layer.provideMerge(
               layerElectronApp(
                 new Map(),
@@ -518,7 +518,7 @@ describe("Scient DesktopLifecycle background running", () => {
       Effect.gen(function* () {
         const appListeners = new Map<string, (...args: readonly unknown[]) => void>();
         const quitRequested = yield* Deferred.make<void>();
-        const layer = DesktopLifecycle.layer.pipe(
+        const layer = DesktopLifecycle.layer(() => {}).pipe(
           Layer.provideMerge(
             layerElectronApp(
               appListeners,
@@ -630,7 +630,7 @@ describe("Scient DesktopLifecycle background running", () => {
           }).pipe(Effect.andThen(Deferred.succeed(shown, kind)), Effect.asVoid);
         const recorded: Array<Readonly<Record<string, string | number | boolean>>> = [];
         const reported = yield* Deferred.make<void>();
-        const layer = DesktopLifecycle.layer.pipe(
+        const layer = DesktopLifecycle.layer(() => {}).pipe(
           Layer.provideMerge(layerElectronApp(appListeners)),
           Layer.provideMerge(layerElectronTheme),
           Layer.provideMerge(

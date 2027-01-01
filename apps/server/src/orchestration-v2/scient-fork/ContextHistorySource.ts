@@ -21,7 +21,7 @@ import {
   limitCommandOutput,
 } from "@t3tools/provider-core/server/handoffBudget";
 import { historicalMessage } from "../ScientHistoricalContext.ts";
-import { quoteSlashCommands } from "../ContextHandoffDelivery.ts";
+import { quoteStoredText } from "../ContextHandoffDelivery.ts";
 import { attachedContext, withContextSources } from "../ContextHandoffService.ts";
 import { JAVASCRIPT_TRIM_WHITESPACE } from "../deferredCommandMessage.ts";
 import { forkContextFilter, readForkContext } from "./ForkContextBoundary.ts";
@@ -805,7 +805,7 @@ const selectCapturedContextHistory = Effect.fn("ContextHistory.selectCaptured")(
     // Upstream's thread reader cannot return this text, so name the reader that can.
     const pointer = `Saved summary omitted. Read it with scient_handoff_summary_read({threadId:"${handoff.threadId}",contextHandoffId:"${handoff.id}"}), then textOffset=nextTextOffset until null.`;
     const fits = (text: string) => historyCost([], `${coverage}\n${text}`) + 512 <= input.budget;
-    const quoted = quoteSlashCommands(summary.text);
+    const quoted = quoteStoredText(summary.text);
     if (summary.nextTextOffset === null && fits(quoted)) coverage += `\n${quoted}`;
     else if (fits(pointer)) coverage += `\n${pointer}`;
   }
@@ -841,7 +841,7 @@ const selectCapturedContextHistory = Effect.fn("ContextHistory.selectCaptured")(
   const admit = (index: number, message: OrchestrationV2HistoricalMessage | null) => {
     if (message === null) return false;
     const { attachedComments, attachedExcerpts, ...body } = message;
-    if (!selection.tryAdd(index, { ...body, text: quoteSlashCommands(body.text) })) return false;
+    if (!selection.tryAdd(index, { ...body, text: quoteStoredText(body.text) })) return false;
     if (
       attachedComments !== undefined ||
       attachedExcerpts !== undefined ||
@@ -908,7 +908,7 @@ const selectCapturedContextHistory = Effect.fn("ContextHistory.selectCaptured")(
     for (const index of commented.splice(0)) {
       const context = yield* readAttached(index);
       if (context?.attachedComments !== undefined) {
-        const attachedComments = quoteSlashCommands(context.attachedComments);
+        const attachedComments = quoteStoredText(context.attachedComments);
         if (!selection.expand(index, { attachedComments }, attachedComments)) continue;
       }
       if (context?.attachedExcerpts !== undefined) excerpts.push(index);
@@ -916,7 +916,7 @@ const selectCapturedContextHistory = Effect.fn("ContextHistory.selectCaptured")(
     for (const index of excerpts) {
       const context = yield* readAttached(index);
       if (context?.attachedExcerpts === undefined) continue;
-      const attachedExcerpts = quoteSlashCommands(context.attachedExcerpts);
+      const attachedExcerpts = quoteStoredText(context.attachedExcerpts);
       selection.expand(index, { attachedExcerpts }, attachedExcerpts);
     }
   }

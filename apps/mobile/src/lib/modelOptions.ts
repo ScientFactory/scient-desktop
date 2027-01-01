@@ -19,7 +19,6 @@ import {
   resolveHiddenModels,
   resolveInstanceAutomaticModel,
 } from "@t3tools/shared/model";
-import { withStoredModelOptions } from "@t3tools/client-runtime/model-option-memory";
 import { resolveModelShortName } from "@t3tools/client-runtime/provider-clients";
 import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";
 // SCIENT-FORK:START — Scient provider names and order
@@ -337,18 +336,6 @@ export function resolveThreadModelSelection(
       stickySelection: null,
       modelOptions: buildModelOptions(config, null, undefined, thread.projectId),
     }),
-  );
-}
-
-// Rows built after a pick on another instance carry no options for the thread's own model.
-export function withStoredThreadModelOptions(
-  option: ModelOption,
-  stored: ModelSelection,
-): ModelSelection {
-  return normalizeSelectionOptions(
-    withStoredModelOptions(option.selection, stored),
-    option.providerDriver,
-    option.capabilities,
   );
 }
 

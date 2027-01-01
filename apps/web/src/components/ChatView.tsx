@@ -23,7 +23,7 @@ import {
 // SCIENT-FORK:END
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { msg, T, useGT, useMessages, plural, part as gtPart } from "gt-react";
+import { msg, useGT, useMessages, plural, part as gtPart } from "gt-react";
 import { resolveThreadOrigin } from "@t3tools/client-runtime/thread-origin";
 import { useThreadTitle } from "../state/threadTitles";
 import { ChildThreadApprovals } from "./chat/ChildThreadApprovals";
@@ -35,8 +35,6 @@ import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { readThreadProjection } from "../state/entities";
 import { deriveTimelineEntriesFromVisibleTurnItemsWithState } from "../session-logic";
-import { Button } from "./ui/button";
-import { ChevronDownIcon } from "lucide-react";
 import { useIncrementalTimelineEntries } from "../hooks/useIncrementalTimelineEntries";
 import { previewEnvironment } from "../state/preview";
 import { latestTurnUnfinished } from "./chat/readerScrollPolicy";
@@ -118,7 +116,7 @@ import {
   resolveUsageLimitContinueWith,
 } from "./ChatView.logic";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
-import { WorkspaceFileDropOverlay } from "./chat/TimelineOverlays";
+import { ScrollToEndButton, WorkspaceFileDropOverlay } from "./chat/TimelineOverlays";
 import { usePasteToFocusComposer } from "./chat/usePasteToFocusComposer";
 import { useFocusComposerOnThreadOpen } from "./chat/useFocusComposerOnThreadOpen";
 import {
@@ -379,7 +377,7 @@ import {
   lockSelectionDuringTimelineDrag,
   TIMELINE_SELECTION_DRAG_LOCK_CLASS,
 } from "~/lib/timelineSelectionDragLock";
-import { useThreadPopoutStore } from "~/threadPopoutStore";
+import { onDragEndInAnyWindow, useThreadPopoutStore } from "~/threadPopoutStore";
 import {
   NO_PROVIDER_MODEL_SELECTION,
   providerInstanceEntriesFor,
@@ -467,7 +465,8 @@ import {
   useThreadStatus,
   useThreadHistory,
   useDescendantSubagentShells,
-  useSubagentChildShellsComplete,
+  useWorkflowAgentCounts,
+  useExcludedSubagentIds,
   useQuietThreadShell,
   useQuietThreadShellSelector,
   useReopenedRemoteTasks,
@@ -1180,10 +1179,8 @@ function ChatViewContent(props: ChatViewProps) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- window dragend listener that clears the workspace file drag state
   useEffect(() => {
     if (!isWorkspaceFileDragActive) return;
-    const clearWorkspaceFileDrag = () => setIsWorkspaceFileDragActive(false);
-    view.addEventListener("dragend", clearWorkspaceFileDrag);
-    return () => view.removeEventListener("dragend", clearWorkspaceFileDrag);
-  }, [isWorkspaceFileDragActive, view]);
+    return onDragEndInAnyWindow(() => setIsWorkspaceFileDragActive(false));
+  }, [isWorkspaceFileDragActive]);
   const prefersPlanSidebarSheet = useRightPanelSheetLayout();
   const isMobileViewport = useMediaQuery("max-sm");
   // Focusing the composer without a tap raises the on-screen keyboard on touch devices.
@@ -1319,7 +1316,9 @@ function ChatViewContent(props: ChatViewProps) {
   const sideThreadKind = serverThread === null ? null : sideThreadKindOf(serverThread.source);
   const isProviderSubagent =
     sideThreadKind !== null && sideThreadComposer(sideThreadKind) === "read-only";
-  const supportsProviderSwitchingViaHandoff = threadSupportsProviderHandoff(serverProjection);
+  // A queued message hands off when its own turn starts, so the running turn never locks its edit.
+  const supportsProviderSwitchingViaHandoff =
+    queuedRunEdit.isEditing || threadSupportsProviderHandoff(serverProjection);
   // SCIENT-FORK:START — an archived route's detail stands in for its missing shell.
   const activeLatestRun = serverLatestRun ?? activeThread?.latestRun ?? null;
   const activeActivityRun = serverActivityRun ?? activeThread?.latestRun ?? null;
@@ -1706,7 +1705,6 @@ function ChatViewContent(props: ChatViewProps) {
     workspaceRecovery.data?.entries[0]?.kind !== "directory"
       ? {
           path: workspacePath,
-          canLeaveProject: activeThreadShell?.lineage.sideChat !== true,
           changeProject: !activeThread?.worktreePath && activeProject?.isScratch !== true,
           canMove:
             canMoveWorkspace &&
@@ -3105,7 +3103,7 @@ function ChatViewContent(props: ChatViewProps) {
   );
   const subagentsOwnerRef = isServerThread && !embedded ? activeThreadRef : null;
   const rawChildSubagentShells = useDescendantSubagentShells(subagentsOwnerRef);
-  const subagentChildShellsComplete = useSubagentChildShellsComplete(subagentsOwnerRef);
+  const excludedChildIds = useExcludedSubagentIds(subagentsOwnerRef);
   const childSubagentShells = filterNonRolledBackSubagentShells(
     rawChildSubagentShells,
     rolledBackOnlyChildThreadIds,
@@ -3127,8 +3125,9 @@ function ChatViewContent(props: ChatViewProps) {
         currentThreadId: activeThreadId,
         projection: serverProjection,
         shells: childSubagentShells,
-        childShellsComplete: subagentChildShellsComplete,
+        excludedChildIds,
       }));
+  const workflowAgents = useWorkflowAgentCounts(isServerThread ? activeThreadRef : null);
   // Built only from hook outputs that keep their identity, so the compiler reuses the map and
   // timeline rows skip a render each time this view does.
   let subagentRequests: ReadonlyMap<ThreadId, "approval" | "user_input"> | undefined;
@@ -3375,6 +3374,8 @@ function ChatViewContent(props: ChatViewProps) {
     return result;
   };
 
+  const threadFindEnabled = isServerThread && serverConfig?.threadFind === true;
+  const isThreadFindActive = useThreadFindOpen(activeThreadRef, threadFindEnabled);
   const {
     showScrollToBottom,
     unreadBelowCount,
@@ -3417,6 +3418,7 @@ function ChatViewContent(props: ChatViewProps) {
     turnUnfinished,
     currentRouteThreadKeyRef,
     setTimelineAnchor,
+    liveFollowPaused: isThreadFindActive,
   });
   // SCIENT-FORK:START — the reader's queued messages stay reachable (chat/queuedRunsInView.ts).
   const [queuedRunsElement, setQueuedRunsElement] = useState<HTMLDivElement | null>(null);
@@ -4320,8 +4322,6 @@ function ChatViewContent(props: ChatViewProps) {
         ]
       : effectiveActiveProviderSkills;
   // SCIENT-FORK:END
-  const threadFindEnabled = isServerThread && serverConfig?.threadFind === true;
-  const isThreadFindActive = useThreadFindOpen(activeThreadRef, threadFindEnabled);
   const openThreadFindStable = useStableCallback((threadRef: ScopedThreadRef) => {
     if (threadFindEnabled && scopedThreadKey(threadRef) === activeThreadKey) {
       openThreadFind(activeThreadKey);
@@ -4470,7 +4470,8 @@ function ChatViewContent(props: ChatViewProps) {
     if (embedded || backgroundThread || poppedOut) return;
     return window.desktopBridge?.onMenuAction((action) => {
       runPanelShortcut(action);
-      if (action === "rightPanel.toggle") toggleRightPanelStable();
+      if (action === "terminal.toggle") toggleTerminalVisibilityStable();
+      else if (action === "rightPanel.toggle") toggleRightPanelStable();
       else if (action === "rightPanel.toggleMaximized") toggleRightPanelMaximizedStable();
       else if (action === "rightPanel.close") closeActiveRightPanelSurfaceStable();
       else if (action === "thread.copyReference" && !isCommandPaletteOpen()) {
@@ -4481,6 +4482,7 @@ function ChatViewContent(props: ChatViewProps) {
     embedded,
     backgroundThread,
     poppedOut,
+    toggleTerminalVisibilityStable,
     toggleRightPanelStable,
     toggleRightPanelMaximizedStable,
     closeActiveRightPanelSurfaceStable,
@@ -4883,7 +4885,11 @@ function ChatViewContent(props: ChatViewProps) {
           isSavingEdit={queuedRunEdit.isSaving}
           workspaceMissing={missingWorkspace !== null}
           editBlockedReason={queuedRunEditBlockedReason(
-            { openQuestionCount: pendingUserInputs.length },
+            {
+              openQuestionCount: pendingUserInputs.length,
+              // The edited message's own row offers Cancel instead of Edit.
+              otherEditOpen: queuedRunEdit.isEditing,
+            },
             messages,
           )}
           onEditQueuedRun={queuedRunEdit.beginEdit}
@@ -5548,6 +5554,7 @@ function ChatViewContent(props: ChatViewProps) {
                   {...(canForkInView ? { onForkFromRun: onForkFromRunStable } : {})}
                   onOpenThread={onOpenRelatedThreadStable}
                   subagentRequests={subagentRequests}
+                  workflowAgents={workflowAgents}
                   parentThreadLink={timelineOriginLink}
                   workflowOpening={workflowOpening}
                   supportsConversationRollback={supportsConversationRollback}
@@ -5609,47 +5616,13 @@ function ChatViewContent(props: ChatViewProps) {
                 />
               </ThreadWorkspaceMutationIdProvider>
 
-              {/* SCIENT-FORK: include covered reply actions and queued messages. */}
-              {showEndControl && !isThreadFindActive && (
-                <div
-                  className="chat-scroll-to-bottom pointer-events-none absolute z-30 flex select-none justify-center py-1.5"
-                  style={{ bottom: scrollToEndClearance + 4 }}
-                >
-                  <Button
-                    data-scroll-to-end="true"
-                    // SCIENT-FORK:START — the label says how many answers are unread below.
-                    aria-label={
-                      unreadBelowCount > 0
-                        ? gt`${plural({ count: unreadBelowCount }, { one: gtPart`Scroll to end, ${{ count: unreadBelowCount }} unread message below`, other: gtPart`Scroll to end, ${{ count: unreadBelowCount }} unread messages below` })}`
-                        : gt`Scroll to end`
-                    }
-                    // SCIENT-FORK:END
-                    onPointerDown={(event) => event.preventDefault()}
-                    onClick={() => scrollToEnd(true)}
-                    className="pointer-events-auto"
-                    size="xs"
-                    variant="glass"
-                  >
-                    <ChevronDownIcon className="size-3.5" />
-                    <T>Scroll to end</T>
-                    {scrollToEndSummary === null ? null : (
-                      <span className="text-muted-foreground">
-                        <span aria-hidden>· </span>
-                        {scrollToEndSummary}
-                      </span>
-                    )}
-                    {/* SCIENT-FORK:START — the unread count badge, on the button's corner. */}
-                    {unreadBelowCount > 0 && (
-                      <span
-                        aria-hidden="true"
-                        className="pointer-events-none absolute -top-1 -end-1 flex h-4 min-w-4 items-center justify-center rounded-full border border-info/20 bg-background/90 bg-linear-to-b from-info/5 to-info/5 px-1 text-3xs leading-none font-semibold text-info-foreground tabular-nums backdrop-blur-sm"
-                      >
-                        {unreadBelowCount > 99 ? "99+" : unreadBelowCount}
-                      </span>
-                    )}
-                    {/* SCIENT-FORK:END */}
-                  </Button>
-                </div>
+              {showEndControl && (
+                <ScrollToEndButton
+                  bottom={scrollToEndClearance + 4}
+                  summary={scrollToEndSummary}
+                  unreadBelowCount={unreadBelowCount}
+                  onScrollToEnd={() => scrollToEnd(true)}
+                />
               )}
             </div>
 

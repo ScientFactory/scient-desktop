@@ -25,6 +25,7 @@ import { unpackHistory } from "../orchestration-v2/scient-fork/UnpackHistory.ts"
 import { checkMigrations, checkDatabaseFile, isDatabaseBusy } from "./Migrations.ts";
 import * as ProjectionMaintenance from "../orchestration-v2/ProjectionMaintenance.ts";
 import { rebuildMessageSearch } from "../orchestration-v2/messageSearchIndex.ts";
+import { fileSystemBlockSize } from "../fileSystemBlockSize.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
 // SCIENT-FORK:START — durable repair phase marker.
 import { searchRebuildMarker } from "./ScientSearchRebuildRecovery.ts";
@@ -682,7 +683,7 @@ export const readVolume = Effect.fn("DatabaseMaintenance.readVolume")(function* 
     try: () => NodeFSP.statfs(directory),
     catch: checkError,
   });
-  return { dev, freeBytes: stats.bavail * stats.bsize };
+  return { dev, freeBytes: stats.bavail * fileSystemBlockSize(stats) };
 });
 
 /**

@@ -41,6 +41,7 @@ import { useThreadRouteTarget } from "~/hooks/useThreadRouteTarget";
 import { useWorkingThreadPopout } from "~/threadPopoutStore";
 import { PortalContainerContext } from "./portal-container";
 import { SharedTooltipTrigger } from "./shared-tooltip";
+import { anchoredToastManager, toastManager } from "./toastManager";
 
 export type ThreadToastData = {
   threadRef?: ScopedThreadRef | null;
@@ -81,41 +82,9 @@ export type ThreadToastData = {
     | "secondary";
 };
 
-type BaseToastManager = ReturnType<typeof Toast.createToastManager<ThreadToastData>>;
-type ToastManagerListener = Parameters<BaseToastManager[" subscribe"]>[0];
-type ToastManagerEvent = Parameters<ToastManagerListener>[0];
-
-/**
- * base-ui's manager drops events while no provider is subscribed. App services raise toasts
- * from before the first render, so hold those until a provider listens.
- */
-function createBufferedToastManager(): BaseToastManager {
-  const manager = Toast.createToastManager<ThreadToastData>();
-  const listeners = new Set<ToastManagerListener>();
-  const pending: ToastManagerEvent[] = [];
-  manager[" subscribe"]((event) => {
-    if (listeners.size === 0) {
-      pending.push(event);
-      return;
-    }
-    for (const listener of listeners) listener(event);
-  });
-  return {
-    ...manager,
-    " subscribe"(listener) {
-      listeners.add(listener);
-      for (const event of pending.splice(0)) listener(event);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
-  };
-}
-
-const toastManager = createBufferedToastManager();
-const anchoredToastManager = createBufferedToastManager();
 type ToastId = ReturnType<typeof toastManager.add>;
 const threadToastVisibleTimeoutRemainingMs = new Map<ToastId, number>();
+const TOAST_LIMIT = 3;
 
 const TOAST_ICONS = {
   error: CircleAlertIcon,
@@ -667,7 +636,7 @@ export function AppToastProviders({ children }: { children: ReactNode }) {
 
 function ToastProvider({ children, position = "top-right", ...props }: ToastProviderProps) {
   return (
-    <Toast.Provider toastManager={toastManager} {...props}>
+    <Toast.Provider toastManager={toastManager} limit={TOAST_LIMIT} {...props}>
       {children}
       <Toasts position={position} />
     </Toast.Provider>
@@ -711,6 +680,21 @@ function Toasts({ position }: { position: ToastPosition }) {
       }
     }
   }, [toasts]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- moves DOM focus off a closing toast when Base UI picked a toast of another thread, which is not on screen
+  useEffect(() => {
+    const closing = visibleToasts.findIndex(
+      (toast) =>
+        toast.transitionStatus === "ending" &&
+        toast.ref?.current?.matches(":focus-visible, :has(:focus-visible)"),
+    );
+    if (closing === -1) return;
+    const isOpen = (toast: (typeof visibleToasts)[number]) => toast.transitionStatus !== "ending";
+    const next =
+      visibleToasts.slice(closing + 1).find(isOpen) ??
+      visibleToasts.slice(0, closing).findLast(isOpen);
+    next?.ref?.current?.focus();
+  }, [visibleToasts]);
 
   return (
     <ToastWindowPortal data-slot="toast-portal" container={workingPopout?.popups}>
@@ -799,7 +783,10 @@ function Toasts({ position }: { position: ToastPosition }) {
                   ? [isTop ? "up" : "down"]
                   : [onRightEdge ? "right" : "left", isTop ? "up" : "down"]
               }
-              toast={toast}
+              // Base UI counts its limit over every thread, not only the toasts shown here.
+              toast={
+                toast.limited && visibleIndex < TOAST_LIMIT ? { ...toast, limited: false } : toast
+              }
             >
               <ThreadToastVisibleAutoDismiss
                 dismissAfterVisibleMs={toast.data?.dismissAfterVisibleMs}

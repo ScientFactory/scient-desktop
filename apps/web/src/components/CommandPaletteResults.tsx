@@ -129,6 +129,8 @@ interface CommandPaletteVirtualizedResultsProps extends Omit<
   rows: ReadonlyArray<CommandPaletteRow>;
   listRef: RefObject<LegendListRef | null>;
   onHoverItem?: (value: string) => void;
+  /** The pointer moved over, pressed or scrolled the results, even on the highlighted one. */
+  onInteract?: (() => void) | undefined;
 }
 
 /** Pass flat items with virtualized to Command, scroll highlights via listRef, and handle Enter for
@@ -186,7 +188,11 @@ export function CommandPaletteVirtualizedResults(props: CommandPaletteVirtualize
     );
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <CommandListVirtualized>
+      <CommandListVirtualized
+        onMouseMove={props.onInteract}
+        onPointerDown={props.onInteract}
+        onWheel={props.onInteract}
+      >
         <LegendList<CommandPaletteRow>
           ref={scrollRef}
           data={scrollingRows}

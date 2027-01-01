@@ -81,6 +81,7 @@ const layerConnect = Layer.mock(CloudManagedEndpointRuntime)({
     pid: 1,
     readyConnections: 1,
     connectedOrConfiguredAt: Effect.succeed(0),
+    tunnelChanged: Effect.succeed(false),
     hostname: value,
     origin: null,
     protocol: "http2",
