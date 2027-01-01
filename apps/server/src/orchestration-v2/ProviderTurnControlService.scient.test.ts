@@ -80,6 +80,7 @@ interface DeliveredSteer {
   readonly text: string;
   /** The credential's skill scope at the moment the provider received the steer. */
   readonly scope: McpScientSkillScope | undefined;
+  readonly appContext: ProviderAdapter.ProviderAdapterSteerInput["appContext"];
 }
 
 /**
@@ -89,6 +90,9 @@ interface DeliveredSteer {
 const makeSteerFixture = Effect.fnUntraced(function* (input: {
   readonly delegated?: boolean;
   readonly decline?: boolean;
+  /** Another agent's thread, and what an MCP app on this thread last reported. */
+  readonly sender?: ThreadId;
+  readonly appReport?: string;
 }) {
   const now = yield* DateTime.now;
   const threadId = ThreadId.make("thread:skill-steer");
@@ -121,6 +125,7 @@ const makeSteerFixture = Effect.fnUntraced(function* (input: {
   const plannedChange = yield* Ref.make<PreparationChange | undefined>(undefined);
   const change = yield* Ref.make<PreparationChange | undefined>(undefined);
   const delivered = yield* Ref.make<ReadonlyArray<DeliveredSteer>>([]);
+  const interrupted = yield* Ref.make<ReadonlyArray<OrchestrationV2ProviderThread>>([]);
 
   const registry = yield* McpSessionRegistry.McpSessionRegistry;
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
@@ -154,7 +159,7 @@ const makeSteerFixture = Effect.fnUntraced(function* (input: {
     ensureThread: () => Effect.die("unused ensure"),
     resumeThread: () => Effect.die("unused resume"),
     startTurn: () => Effect.die("unused start"),
-    steerTurn: ({ message }) =>
+    steerTurn: ({ message, appContext }) =>
       input.decline
         ? Effect.fail(
             new ProviderAdapter.ProviderAdapterSteerDeclinedError({
@@ -165,10 +170,14 @@ const makeSteerFixture = Effect.fnUntraced(function* (input: {
           )
         : publishedScope.pipe(
             Effect.flatMap((scope) =>
-              Ref.update(delivered, (steers) => [...steers, { text: message.text, scope }]),
+              Ref.update(delivered, (steers) => [
+                ...steers,
+                { text: message.text, scope, appContext },
+              ]),
             ),
           ),
-    interruptTurn: () => Effect.die("unused interrupt"),
+    interruptTurn: ({ providerThread: target }) =>
+      Ref.update(interrupted, (targets) => [...targets, target]),
     respondToRuntimeRequest: () => Effect.die("unused request"),
     readThreadSnapshot: () => Effect.die("unused snapshot"),
     rollbackThread: () => Effect.die("unused rollback"),
@@ -188,15 +197,34 @@ const makeSteerFixture = Effect.fnUntraced(function* (input: {
       },
     }),
     Layer.succeed(McpProviderSessions.McpProviderSessions, mcpSessions),
-    McpAppModelContext.layerEmpty,
-    Layer.mock(EventSink.EventSinkV2)({}),
+    Layer.succeed(
+      McpAppModelContext.McpAppModelContext,
+      McpAppModelContext.McpAppModelContext.of({
+        set: () => Effect.void,
+        forThread: () =>
+          Effect.succeed(
+            input.appReport === undefined
+              ? []
+              : [
+                  {
+                    itemId: "turn-item:call-1",
+                    server: "tools",
+                    tool: "picker",
+                    text: input.appReport,
+                    updatedAt: "2026-11-23T14:02:17.000Z",
+                  },
+                ],
+          ),
+      }),
+    ),
+    Layer.mock(EventSink.EventSinkV2)({ latestSequence: () => Effect.succeed(0) }),
     ServerConfig.layerTest(process.cwd(), { prefix: "mandatory-input-service-" }).pipe(
       Layer.provideMerge(NodeServices.layer),
     ),
     Layer.mock(ProjectionStore.ProjectionStoreV2)({
       getProviderControlContext: () =>
-        Effect.all([Ref.get(selection), Ref.get(change)]).pipe(
-          Effect.map(([selectedScientSkillNames, changed]) => ({
+        Effect.all([Ref.get(selection), Ref.get(change), Ref.get(interrupted)]).pipe(
+          Effect.map(([selectedScientSkillNames, changed, stops]) => ({
             providerThread,
             providerTurn: {
               id: providerTurnId,
@@ -205,7 +233,7 @@ const makeSteerFixture = Effect.fnUntraced(function* (input: {
               runAttemptId: changed === "turn-attempt" ? newAttemptId : attemptId,
               nativeTurnRef: { driver, nativeId: "native-turn:skill-steer", strength: "strong" },
               ordinal: 1,
-              status: "running" as const,
+              status: stops.length > 0 ? ("interrupted" as const) : ("running" as const),
               startedAt: now,
               completedAt: null,
             },
@@ -236,8 +264,13 @@ const makeSteerFixture = Effect.fnUntraced(function* (input: {
               text: `Continue $${release.name}`,
               attachments: [],
               selectedScientSkillNames,
-              createdBy: "user" as const,
-              creationSource: "web" as const,
+              ...(input.sender === undefined
+                ? { createdBy: "user" as const, creationSource: "web" as const }
+                : {
+                    createdBy: "agent" as const,
+                    creationSource: "mcp" as const,
+                    senderThreadId: input.sender,
+                  }),
               createdAt: now,
               updatedAt: now,
               streaming: false,
@@ -303,18 +336,21 @@ const makeSteerFixture = Effect.fnUntraced(function* (input: {
         ),
     }),
   );
-  const steer = Effect.gen(function* () {
-    const service = yield* ProviderTurnControlService.ProviderTurnControlServiceV2;
-    return yield* service.steer({
-      threadId,
-      providerSessionId,
-      providerThreadId,
-      providerTurnId,
-      messageId,
-    });
-  }).pipe(Effect.provide(ProviderTurnControlService.layer.pipe(Layer.provide(dependencies))));
+  const target = { threadId, providerSessionId, providerThreadId, providerTurnId };
+  const control = <A, E>(
+    use: (
+      service: ProviderTurnControlService.ProviderTurnControlServiceV2["Service"],
+    ) => Effect.Effect<A, E>,
+  ) =>
+    ProviderTurnControlService.ProviderTurnControlServiceV2.use(use).pipe(
+      Effect.provide(ProviderTurnControlService.layer.pipe(Layer.provide(dependencies))),
+    );
   return {
-    steer,
+    steer: control((service) => service.steer({ ...target, messageId })),
+    control,
+    target,
+    attemptId,
+    interrupted: Ref.get(interrupted),
     selection,
     plannedChange,
     publishedScope,
@@ -383,6 +419,58 @@ it.effect("publishes a delegated steer's skill scope when its cohort stays open"
     assert.deepEqual(
       steers[0]!.scope?.skills.map((skill) => skill.name),
       [release.name],
+    );
+  }).pipe(provideFixture),
+);
+
+it.effect("steers with the sending agent named and the thread's MCP app report attached", () =>
+  Effect.gen(function* () {
+    const fixture = yield* makeSteerFixture({
+      sender: ThreadId.make("thread:steer-sender"),
+      appReport: "Pressed: blue",
+    });
+    yield* fixture.steer;
+    const [steer] = yield* fixture.delivered;
+    assert.include(
+      steer?.text,
+      '[Scient: the agent in Scient thread "thread:steer-sender" sent this message, not the user.]',
+    );
+    assert.deepEqual(steer?.appContext, [
+      {
+        key: "mcp_app_turn-item_call-1",
+        text: "Pressed: blue",
+        updatedAt: "2026-11-23T14:02:17.000Z",
+      },
+    ]);
+  }).pipe(provideFixture),
+);
+
+// A session restart records the new session before it stops the old one.
+it.effect("only a restart into the recorded session may interrupt the session it replaced", () =>
+  Effect.gen(function* () {
+    const { control, target, ...fixture } = yield* makeSteerFixture({});
+    const old = { ...target, providerSessionId: ProviderSessionId.make("session:replaced") };
+    const restartInto = (replacementProviderSessionId: ProviderSessionId) =>
+      control((service) =>
+        service.interruptAndAwaitTerminal({
+          ...old,
+          replacementProviderSessionId,
+          interruptedAttemptId: fixture.attemptId,
+        }),
+      );
+    for (const refused of [
+      control((service) => service.interrupt(old)),
+      restartInto(ProviderSessionId.make("session:unrelated")),
+    ]) {
+      const error = yield* Effect.flip(refused);
+      assert.equal(error.cause, "The recorded provider execution target is no longer valid.");
+    }
+    assert.deepEqual(yield* fixture.interrupted, []);
+
+    yield* restartInto(target.providerSessionId);
+    assert.deepEqual(
+      (yield* fixture.interrupted).map((thread) => [thread.id, thread.providerSessionId]),
+      [[target.providerThreadId, old.providerSessionId]],
     );
   }).pipe(provideFixture),
 );
