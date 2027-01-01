@@ -4,6 +4,7 @@ import {
   type DocumentSourceEdit,
   type DocumentSourcePatch,
 } from "@scientfactory/scient-document";
+import { scanLatexLiterals } from "@scientfactory/scient-document/latex";
 import type { LatexSourceEdit, LatexVisualEditRequest } from "./latexSourceEditPlan";
 import {
   bindProjectSpan,
@@ -20,8 +21,6 @@ import {
   latexLoopEnd,
   latexPreambleEnd,
   latexSpacesEnd,
-  latexUncertainLiterals,
-  maskLatexSource,
 } from "./latexSourceSyntax";
 
 export interface VisualProjectFile {
@@ -179,10 +178,10 @@ export function scanLatexProjectFile(source: string): ProjectFileScan {
     scans.set(source, known);
     return known;
   }
-  const masked = maskLatexSource(source, { literals: true });
+  const { masked, uncertain } = scanLatexLiterals(source);
   const scan = {
     masked,
-    uncertain: latexUncertainLiterals(source).length > 0,
+    uncertain,
     unfollowed: UNFOLLOWED.test(masked),
     inspect: EXPANSION_COMMAND.test(masked),
   };

@@ -279,9 +279,21 @@ export function maskLatexSource(
   )
     return source;
   const facts = latexLexicalFacts(source, options.literalAlltt, options.opaqueEnvironments);
+  return maskFacts(source, facts, options.literals);
+}
+
+/** Project assembly needs both the mask and whether it can trust the literal boundaries. */
+export function scanLatexLiterals(source: string) {
+  if (!source.includes("%") && !possibleLiteral.test(source))
+    return { masked: source, uncertain: false };
+  const facts = latexLexicalFacts(source);
+  return { masked: maskFacts(source, facts, true), uncertain: facts.uncertain.length > 0 };
+}
+
+function maskFacts(source: string, facts: LatexLexicalFacts, literals = false) {
   return maskLatexRanges(
     source,
-    [...facts.comments, ...(options.literals ? facts.literals : [])].sort(
+    [...facts.comments, ...(literals ? facts.literals : [])].sort(
       (left, right) => left.from - right.from,
     ),
   );
