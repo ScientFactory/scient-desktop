@@ -48,21 +48,23 @@ async function whileHeld(path, run) {
   );
   try {
     await NodeEvents.once(holder.stdout, "data", { signal: AbortSignal.timeout(60_000) });
-    await run();
+    run();
   } finally {
     holder.kill();
     await NodeEvents.once(holder, "exit");
   }
 }
 
+const quietUpdate = () =>
+  NodeChildProcess.spawnSync(installer, ["--updated", "/S"], {
+    env: windowsPowerShellEnv,
+    timeout: 180_000,
+  }).status;
+
 async function blockedUpdate(file) {
   const { activeVersion } = readPointer();
   await whileHeld(file, () => {
-    const update = NodeChildProcess.spawnSync(installer, ["--updated", "/S"], {
-      env: windowsPowerShellEnv,
-      timeout: 180_000,
-    });
-    NodeAssert.equal(update.status, 2, `The blocked installer exited ${update.status}`);
+    NodeAssert.equal(quietUpdate(), 2, "Expected a bounded failure");
     NodeAssert.equal(readPointer().activeVersion, activeVersion);
     const start = NodeChildProcess.spawnSync(launcher, ["-p", "process.execPath"], {
       env: { ...windowsPowerShellEnv, ELECTRON_RUN_AS_NODE: "1" },
@@ -110,7 +112,8 @@ const stopApp = () => {
 /** An update as the app's updater runs it, after Electron and a pin took the release's own path. */
 async function reopeningUpdate() {
   NodeFS.copyFileSync(programs, pin);
-  for (const link of [programs, pin]) setLegacyTarget(link);
+  const missing = NodePath.join(releases, "app-0.6.45", "Scient.exe");
+  for (const link of [programs, pin]) setLegacyTarget(link, missing);
   const update = NodeChildProcess.spawn(installer, ["--updated", "/S", "--force-run"], {
     env: windowsPowerShellEnv,
     stdio: "ignore",
@@ -164,13 +167,17 @@ NodeFS.writeFileSync(NodePath.join(older, ".scient-activated"), "0.6.46");
 NodeFS.writeFileSync(target, "old");
 const heldPin = NodePath.join(NodePath.dirname(pin), "Scient locked.lnk");
 NodeFS.mkdirSync(NodePath.dirname(pin), { recursive: true });
-const setLegacyTarget = (link) =>
+const setLegacyTarget = (link, path) =>
   powershell(
     "$link = (New-Object -ComObject WScript.Shell).CreateShortcut($env:SCIENT_LINK); $link.TargetPath = $env:SCIENT_TARGET; $link.Save()",
-    { SCIENT_LINK: link, SCIENT_TARGET: target },
+    { SCIENT_LINK: link, SCIENT_TARGET: path },
   );
-setLegacyTarget(heldPin);
-await whileHeld(heldPin, reopeningUpdate);
+setLegacyTarget(heldPin, target);
+// Reopen only on the last install. Otherwise the next repair can race the
+// shutdown of the app the test just launched.
+await whileHeld(heldPin, () =>
+  NodeAssert.equal(quietUpdate(), 0, "A locked pin blocked the update"),
+);
 NodeAssert.ok(NodeFS.existsSync(target), "Retired the target of a locked pin");
 NodeAssert.ok(!NodeFS.existsSync(debris), "Left the failed background extraction");
 await reopeningUpdate();
