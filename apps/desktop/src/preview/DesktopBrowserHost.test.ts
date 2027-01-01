@@ -1282,9 +1282,9 @@ describe("DesktopBrowserHost", () => {
   );
 
   it.effect.each([
-    { method: "Input.dispatchMouseEvent", type: "mousePressed" },
-    { method: "Input.dispatchKeyEvent", type: "keyDown" },
-  ])("a refused $method leaves a slow download with the person", ({ method, type }) =>
+    { method: "Input.dispatchMouseEvent", type: "mousePressed", release: "mouseReleased" },
+    { method: "Input.dispatchKeyEvent", type: "keyDown", release: "keyUp" },
+  ])("a refused $method leaves a slow download with the person", ({ method, type, release }) =>
     Effect.scoped(
       Effect.gen(function* () {
         const host = yield* makeDrawnHost;
@@ -1302,6 +1302,8 @@ describe("DesktopBrowserHost", () => {
         Object.assign(page, { focusedFrame: {} });
         host.personInput(page);
         yield* agentCommand(host, 1, method, { type });
+        // Playwright can queue the release before the press gets its answer.
+        yield* agentCommand(host, 2, method, { type: release });
         yield* settle;
         page.emit("did-start-navigation", {
           isMainFrame: true,
@@ -1309,12 +1311,19 @@ describe("DesktopBrowserHost", () => {
           url: "https://example.test/next",
         });
         yield* TestClock.adjust("1 second");
-        expect(yield* Queue.take(replies)).toBe(1);
-        expect(dispatched).toEqual([]);
-        expect(host.humanStartedDownload(page, linkDownload)).toBe(true);
-        yield* agentCommand(host, 2, method, { type });
-        expect(yield* Queue.take(replies)).toBe(2);
+        const answers = [yield* Queue.take(replies), yield* Queue.take(replies)];
+        expect(answers.sort()).toEqual([1, 2]);
         expect(dispatched).toEqual([method]);
+        expect(host.humanStartedDownload(page, linkDownload)).toBe(true);
+        yield* agentCommand(host, 3, method, { type });
+        expect(yield* Queue.take(replies)).toBe(3);
+        expect(host.humanStartedDownload(page, linkDownload)).toBe(false);
+        yield* TestClock.adjust("1 second");
+        host.personInput(page);
+        yield* TestClock.adjust("1 second");
+        yield* agentCommand(host, 4, method, { type: release });
+        expect(yield* Queue.take(replies)).toBe(4);
+        expect(dispatched).toEqual([method, method, method]);
         expect(host.humanStartedDownload(page, linkDownload)).toBe(false);
       }),
     ),
