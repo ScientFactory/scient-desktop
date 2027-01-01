@@ -1,4 +1,5 @@
 import * as NodeAssert from "node:assert/strict";
+import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -49,4 +50,27 @@ test("a gate whose tests or detection fail reports nothing, and the others still
     GATES.filter((entry) => entry.advisory).map((entry) => entry.name),
     ["macos_overleaf", "mobile_compiler", "notes"],
   );
+});
+
+// A moved file keeps its old name in a gate, which then silently stops selecting its lanes. Git's
+// list is compared, not the disk: a Mac's ignores case.
+test("every repository path a gate names exists", () => {
+  const root = NodePath.resolve(import.meta.dirname, "../..");
+  const files = NodeChildProcess.execFileSync("git", ["ls-files"], {
+    cwd: root,
+    encoding: "utf8",
+    maxBuffer: 64 * 1024 * 1024,
+  }).split("\n");
+  const missing = NodeFS.readdirSync(import.meta.dirname)
+    .filter((name) => /\.[cm]js$/.test(name) && !name.includes(".test."))
+    .flatMap((name) => {
+      const source = NodeFS.readFileSync(NodePath.join(import.meta.dirname, name), "utf8");
+      const named = source.matchAll(
+        /"((?:apps|packages|scripts|infra|native|patches|\.github)\/[^"*${}\s]+)"/g,
+      );
+      return Array.from(named, ([, path]) => path)
+        .filter((path) => !files.some((file) => file.startsWith(path)))
+        .map((path) => `${name}: ${path}`);
+    });
+  assert.deepEqual(missing, []);
 });

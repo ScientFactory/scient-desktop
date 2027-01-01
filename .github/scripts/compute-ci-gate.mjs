@@ -26,6 +26,8 @@ export function computeQualificationSuites(paths, context = null) {
     "apps/server/src/scient/compute/PythonKernel.integration.test.ts",
     "apps/server/src/scient/compute/PythonComputeService.integration.test.ts",
     "apps/server/src/scient/compute/FreshCompute.integration.test.ts",
+    // A unit test the kernel job also runs, for what Windows briefly locks.
+    "apps/server/src/scient/compute/PythonPrivateKernel.test.ts",
   ]);
   // The product and agent cases run in the Linux 3.12 leg of the kernel job, which every
   // real-kernel run includes; changing only them, or the agent's tools, needs only that leg.
@@ -36,7 +38,6 @@ export function computeQualificationSuites(paths, context = null) {
   ]);
   const managedLock = "apps/server/src/scient/compute/managed-python/uv.lock";
   const managedOnly = new Set([
-    "apps/server/src/scient/compute/ManagedPythonProduct.live.test.ts",
     "apps/server/src/scient/compute/ManagedPythonProduct.bench.ts",
     "apps/server/src/scient/compute/ComputeRecipe.live.test.ts",
     "apps/server/src/scient/compute/managed-python/pyproject.toml",
@@ -51,7 +52,7 @@ export function computeQualificationSuites(paths, context = null) {
     ".github/scripts/compute-roles.mjs",
     ".pnpmfile.cjs",
     "apps/server/vite.config.ts",
-    "apps/server/src/atomicWrite.ts",
+    "packages/shared/src/atomicWrite.ts",
     "apps/server/scripts/compute-recipes.ts",
     "apps/server/scripts/publish-compute-recipe.ts",
     ".github/workflows/scient-compute-recipes.yml",
@@ -72,7 +73,7 @@ export function computeQualificationSuites(paths, context = null) {
     "packages/scient-execution/",
     "packages/scient-project-init/",
     "packages/scient-provider-runtime/",
-    "packages/shared/src/hostProcess",
+    "packages/shared/src/HostProcess",
   ];
   // Linux only: the nightly main run covers all four computers and catches what this misses.
   const broadExact = new Set([
@@ -89,7 +90,7 @@ export function computeQualificationSuites(paths, context = null) {
   let allPlatforms = false;
   let intel = false;
   for (const path of paths) {
-    if (ordinaryTest(path)) continue;
+    if (ordinaryTest(path) && !kernelOnly.has(path)) continue;
     if (path === "pnpm-lock.yaml") {
       if (lockfileAffectsClosure(context, ["t3"])) {
         realKernel = true;

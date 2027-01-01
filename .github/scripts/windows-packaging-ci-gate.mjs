@@ -26,7 +26,6 @@ const { readWorkspace } = require("./ci-changes.cjs");
 const COPIED_PAYLOAD_PREFIXES = [
   "apps/web/public/",
   "apps/desktop/resources/",
-  "apps/desktop/prod-resources/",
   "apps/desktop/gnome-extension/",
   "patches/",
   "native/",
@@ -454,7 +453,6 @@ export function needsLinuxPackaging(paths, context = null) {
     "apps/server/src/scient/overleaf/",
     "apps/server/src/scient/workspace/",
     "apps/server/src/workspace/",
-    "scripts/measure-linux-",
   ];
   for (const path of paths) {
     if (exact.has(path)) return true;
