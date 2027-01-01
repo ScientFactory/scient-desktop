@@ -412,7 +412,7 @@ Stop turns into a queued message joins the held queue. A stop made so a queued m
 (a `/goal`, or Send now into a running compaction) does not hold the queue
 (`scient/orchestration/TerminalQueueHold.ts`). Upstream's release block in `Orchestrator.ts`
 is not composed; marked expectations in `ThreadLaunchService.test.ts` and
-`SteeringCompletion.integration.test.ts` assert Scient's rule. Send now on a held message is
+`apps/server/stories/QueueAndHolds.scient.story.ts` assert Scient's rule. Send now on a held message is
 upstream's `queued-run.start`, with its order and refusals; the same file reads an older Scient
 client's `queue.resume` with a `runId` as that command.
 Upstream's release of unattended messages after a later completed run is composed: the

@@ -1,3 +1,4 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
   COMPOSER_CONTEXT_TERMINAL_TEXT_MAX_CHARS,
@@ -5,6 +6,7 @@ import {
 } from "@t3tools/contracts/composerContext";
 import {
   CommandId,
+  EventId,
   MessageId,
   NodeId,
   ProjectId,
@@ -13,25 +15,39 @@ import {
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t3tools/contracts/chatAttachment";
+import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
+import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
+import { persistChatAttachments } from "../AttachmentPersistence.ts";
+import type * as ServerConfig from "../config.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EffectWorker from "./EffectWorker.ts";
+import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
+import * as ThreadManagementService from "./ThreadManagementService.ts";
+import {
+  makeScriptedProviderAdapter,
+  type ScriptedStartedTurn,
+} from "../../testkit/McpToolkitSupport.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 
 const driver = ProviderDriverKind.make("codex");
@@ -307,4 +323,383 @@ it.effect.each(["user", "notification"] as const)(
         }).pipe(Effect.provide(layer));
       }),
     ),
+);
+
+/** A thread whose first turn runs on a provider that takes steers, or declines them. */
+const withRunningTurn = <E>(
+  answer: "takes" | "declines",
+  body: (
+    thread: Effect.Success<ReturnType<typeof startTurn>>,
+  ) => Effect.Effect<
+    void,
+    E,
+    | Orchestrator.OrchestratorV2
+    | EffectWorker.OrchestrationEffectWorkerV2
+    | EventSink.EventSinkV2
+    | ThreadManagementService.ThreadManagementService
+    | NodeServices.NodeServices
+    | ServerConfig.ServerConfig
+    | Scope.Scope
+  >,
+) =>
+  Effect.gen(function* () {
+    const turns: ScriptedStartedTurn[] = [];
+    const steered: string[] = [];
+    const scripted = makeScriptedProviderAdapter({
+      instanceId,
+      driver,
+      model: modelSelection.model,
+      cwd: yield* checkpointWorkspace("steered-send"),
+      capabilities: CodexProviderCapabilities,
+      turns,
+    });
+    const layerHarness = ProviderReplayHarness.layerWithRegistry(
+      { name: "steered-send" },
+      ProviderAdapterRegistry.layerSingle({
+        ...scripted,
+        openSession: (input) =>
+          Effect.map(scripted.openSession(input), (session) => ({
+            ...session,
+            steerTurn: (steer) =>
+              answer === "takes"
+                ? Effect.sync(() => void steered.push(steer.message.text))
+                : Effect.fail(
+                    new ProviderAdapter.ProviderAdapterSteerDeclinedError({
+                      driver,
+                      providerThreadId: steer.providerThread.id,
+                      providerTurnId: steer.providerTurnId,
+                    }),
+                  ),
+          })),
+      }),
+      { runEffectWorker: false },
+    );
+    const layer = ThreadManagementService.layer.pipe(
+      Layer.provideMerge(layerHarness),
+      Layer.provide(ServerSettings.layerTest()),
+      Layer.provide(CommandReceiptStore.layer.pipe(Layer.provide(SqlitePersistence.layerMemory))),
+      Layer.provideMerge(NodeServices.layer),
+    );
+    yield* startTurn(turns, steered).pipe(Effect.flatMap(body), Effect.provide(layer));
+  });
+
+const startTurn = Effect.fn("startTurn")(function* (
+  turns: ReadonlyArray<ScriptedStartedTurn>,
+  steered: ReadonlyArray<string>,
+) {
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+  const threadId = ThreadId.make("thread:steered-send");
+  const projectId = ProjectId.make("project:steered-send");
+  const awaitEvent = (matches: (event: OrchestrationV2DomainEvent) => boolean) =>
+    orchestrator.streamDomainEvents.pipe(
+      Stream.filter(matches),
+      Stream.take(1),
+      Stream.runDrain,
+      Effect.forkScoped({ startImmediately: true }),
+    );
+  yield* orchestrator.dispatch({
+    type: "thread.create",
+    commandId: CommandId.make("create"),
+    threadId,
+    projectId,
+    title: "Steered send",
+    modelSelection,
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    branch: null,
+    worktreePath: null,
+    createdBy: "user",
+    creationSource: "web",
+  });
+  const running = yield* awaitEvent(
+    (event) => event.type === "provider-turn.updated" && event.payload.status === "running",
+  );
+  yield* orchestrator.dispatch({
+    type: "message.dispatch",
+    commandId: CommandId.make("first"),
+    threadId,
+    messageId: MessageId.make("message:first"),
+    text: "first",
+    attachments: [],
+    dispatchMode: { type: "start_immediately" },
+    createdBy: "user",
+    creationSource: "web",
+  });
+  yield* worker.drain();
+  yield* Fiber.join(running);
+  const { turn, events } = turns[0]!;
+  const finishTurn = Effect.gen(function* () {
+    const completed = yield* awaitEvent(
+      (event) =>
+        event.type === "run.updated" &&
+        event.payload.id === turn.runId &&
+        event.payload.status === "completed",
+    );
+    yield* Queue.offer(events, {
+      type: "turn.terminal",
+      driver,
+      providerThreadId: turn.providerThread.id,
+      providerTurnId: ProviderTurnId.make(`provider-turn:${turn.attemptId}`),
+      runOrdinal: turn.runOrdinal,
+      status: "completed",
+      failure: null,
+      threadDisposition: "reusable",
+    });
+    yield* Fiber.join(completed);
+    yield* worker.drain();
+  });
+  return {
+    orchestrator,
+    worker,
+    threadId,
+    projectId,
+    runId: turn.runId,
+    turns,
+    steered,
+    events,
+    awaitEvent,
+    finishTurn,
+  };
+});
+
+const instruction = {
+  messageId: MessageId.make("message:instruction"),
+  text: "Please report the test result",
+  attachments: [],
+  createdBy: "agent",
+  creationSource: "mcp",
+} as const;
+
+it.effect("a declined steer starts the next turn with its stored image", () =>
+  withRunningTurn(
+    "declines",
+    Effect.fn("declinedImage")(function* (thread) {
+      const messageId = MessageId.make("message:image");
+      const attachments = yield* persistChatAttachments({
+        threadId: thread.threadId,
+        messageId,
+        attachments: [
+          {
+            type: "image",
+            name: "image.png",
+            mimeType: "image/png",
+            sizeBytes: 10,
+            dataUrl: "data:image/png;base64,AAECAwQFBgcICQ==",
+          },
+        ],
+      });
+      yield* thread.orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("steer-image"),
+        threadId: thread.threadId,
+        messageId,
+        text: "fix the popover",
+        attachments,
+        dispatchMode: { type: "steer_active", targetRunId: thread.runId },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* thread.worker.drain();
+      yield* thread.finishTurn;
+      yield* thread.orchestrator.resumeQueuedRuns;
+      yield* thread.worker.drain();
+      assert.lengthOf(thread.turns, 2);
+      const { message } = thread.turns[1]!.turn;
+      assert.equal(message.messageId, messageId);
+      assert.deepEqual(message.attachments, attachments);
+    }),
+  ),
+);
+
+it.effect("sending a steer again after it was read reports the same delivery", () =>
+  withRunningTurn(
+    "takes",
+    Effect.fn("replayedSteer")(function* (thread) {
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const input = {
+        ...instruction,
+        projectId: thread.projectId,
+        threadId: thread.threadId,
+        commandId: CommandId.make("steer"),
+        mode: "steer",
+      } as const;
+      const accepted = yield* threads.sendToThread(input);
+      assert.deepInclude(accepted, { delivery: "steered", read: false });
+      yield* thread.worker.drain();
+      const read = yield* thread.awaitEvent(
+        (event) =>
+          event.type === "turn-item.updated" &&
+          event.payload.type === "user_message" &&
+          event.payload.messageId === input.messageId &&
+          event.payload.status === "completed",
+      );
+      yield* TestClock.adjust("1 second");
+      for (const status of ["pending", "completed"] as const) {
+        yield* Queue.offer(thread.events, {
+          type: "steer.updated",
+          driver,
+          threadId: thread.threadId,
+          runId: thread.runId,
+          messageId: input.messageId,
+          status,
+        });
+      }
+      yield* Fiber.join(read);
+      yield* thread.finishTurn;
+
+      const replayed = yield* threads.sendToThread(input);
+      assert.deepInclude(replayed, { delivery: "steered", read: true });
+      assert.isTrue(replayed.dispatch.replayed);
+      assert.equal(replayed.message.id, accepted.message.id);
+      assert.equal(replayed.run.id, accepted.run.id);
+      assert.equal(replayed.run.status, "completed");
+
+      // With nothing left to steer, a new one starts a turn of its own.
+      const fresh = yield* threads.sendToThread({
+        ...input,
+        commandId: CommandId.make("fresh"),
+        messageId: MessageId.make("message:fresh"),
+      });
+      assert.equal(fresh.delivery, "started");
+      assert.notEqual(fresh.run.id, accepted.run.id);
+      yield* thread.worker.drain();
+      assert.deepEqual(thread.steered, [
+        `[Scient: this message came through Scient's tools, not from the user typing in this chat.]\n\n${input.text}`,
+      ]);
+      assert.lengthOf(thread.turns, 2);
+    }),
+  ),
+);
+
+it.effect("waiting on a queued send promoted into a turn follows that turn", () =>
+  withRunningTurn(
+    "takes",
+    Effect.fn("promotedSend")(function* (thread) {
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const { projectId, threadId } = thread;
+      const accepted = yield* threads.sendToThread({
+        ...instruction,
+        projectId,
+        threadId,
+        commandId: CommandId.make("queue"),
+        mode: "queue",
+      });
+      assert.equal(accepted.delivery, "queued");
+      assert.isUndefined(accepted.read);
+      yield* thread.orchestrator.dispatch({
+        type: "queued-message.promote-to-steer",
+        commandId: CommandId.make("promote"),
+        threadId,
+        queuedRunId: accepted.run.id,
+        targetRunId: thread.runId,
+      });
+      yield* thread.worker.drain();
+      yield* thread.finishTurn;
+      assert.lengthOf(thread.turns, 1);
+      assert.lengthOf(thread.steered, 1);
+      const waited = yield* threads.waitForThread({
+        projectId,
+        threadId,
+        runId: accepted.run.id,
+        timeoutMs: 1_000,
+        untilDelegatedWorkSettled: true,
+      });
+      assert.equal(waited.run?.id, thread.runId);
+      assert.equal(waited.resultRun?.id, thread.runId);
+    }),
+  ),
+);
+
+it.effect("a steer waits while its run's workspace is prepared, then joins the turn", () =>
+  withRunningTurn(
+    "takes",
+    Effect.fn("preparingSteer")(function* (thread) {
+      const { orchestrator, threadId, runId } = thread;
+      const sink = yield* EventSink.EventSinkV2;
+      const before = yield* orchestrator.getThreadProjection(threadId);
+      const run = before.runs[0]!;
+      const turn = before.providerTurns[0]!;
+      const occurredAt = yield* DateTime.now;
+      yield* sink.write({
+        events: [
+          {
+            id: EventId.make("preparing-run"),
+            type: "run.updated",
+            threadId,
+            occurredAt,
+            payload: { ...run, status: "preparing" },
+          },
+          {
+            id: EventId.make("preparing-turn"),
+            type: "provider-turn.updated",
+            threadId,
+            occurredAt,
+            payload: { ...turn, status: "pending" },
+          },
+        ],
+      });
+      const send = (text: string, deliveryIntent?: "steer") =>
+        orchestrator.dispatch({
+          ...instruction,
+          type: "message.dispatch",
+          commandId: CommandId.make(text),
+          threadId,
+          messageId: MessageId.make(`message:${text}`),
+          text,
+          createdBy: "user",
+          creationSource: "web",
+          dispatchMode: { type: "queue_after_active" },
+          ...(deliveryIntent === undefined ? {} : { deliveryIntent }),
+        });
+      yield* send("steered", "steer");
+      yield* send("promoted");
+      const waiting = (yield* orchestrator.getThreadProjection(threadId)).runs.slice(1);
+      assert.deepEqual(
+        waiting.map((queued) => queued.steerWhenReadyRunId),
+        [runId, undefined],
+      );
+      yield* orchestrator.dispatch({
+        type: "queued-message.promote-to-steer",
+        commandId: CommandId.make("promote"),
+        threadId,
+        queuedRunId: waiting[1]!.id,
+        targetRunId: runId,
+      });
+      yield* thread.worker.drain();
+      assert.deepEqual(thread.steered, []);
+
+      const joined = yield* thread.awaitEvent(
+        (event) =>
+          event.type === "run.updated" &&
+          event.payload.id === waiting[1]!.id &&
+          event.payload.status === "cancelled",
+      );
+      yield* sink.write({
+        events: [
+          {
+            id: EventId.make("prepared-run"),
+            type: "run.updated",
+            threadId,
+            occurredAt,
+            payload: run,
+          },
+        ],
+      });
+      yield* Queue.offer(thread.events, {
+        type: "provider_turn.updated",
+        driver,
+        providerTurn: turn,
+      });
+      yield* Fiber.join(joined);
+      yield* thread.worker.drain();
+      assert.deepEqual(thread.steered, ["steered", "promoted"]);
+      assert.lengthOf(thread.turns, 1);
+      const after = yield* orchestrator.getThreadProjection(threadId);
+      assert.deepEqual(
+        after.messages.slice(1).map((message) => message.runId),
+        [runId, runId],
+      );
+    }),
+  ),
 );
