@@ -1740,7 +1740,8 @@ describe("PiAdapter Recovery", () => {
           event.turnItem.type === "system_notice" &&
           event.turnItem.message === "scient:context-recovery: compacting",
       );
-      yield* fake.emit({ type: "agent_settled" });
+      // Pi compacts by aborting the request it has not sent yet.
+      yield* fake.emit({ type: "agent_settled", aborted: true });
       yield* fake.takeRequest("get_state");
       yield* fake.emit({
         type: "extension_ui_request",
