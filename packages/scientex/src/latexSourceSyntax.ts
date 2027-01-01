@@ -130,3 +130,16 @@ export function latexLoopEnd(clean: string, from: number): number | null {
   }
   return null;
 }
+
+// A control word's name at the end of some source, not a line break's second backslash, and
+// the same with the spaces that end it.
+const COMMAND_END = /(?<!\\)(?:\\\\)*\\[A-Za-z@]+$/u;
+const COMMAND_SPACED = /(?<!\\)(?:\\\\)*\\[A-Za-z@]+[\t ]*(?:\r?\n[\t ]*)?$/u;
+
+/**
+ * Whether `after` standing right after `before` needs an empty group to end a command's name
+ * there: a letter would join the name, and a space would be skipped as the name's end.
+ */
+export const latexNeedsCommandSeparator = (before: string, after: string) =>
+  (COMMAND_END.test(before) && /^[A-Za-z@\s]/u.test(after)) ||
+  (COMMAND_SPACED.test(before) && /^\s/u.test(after));

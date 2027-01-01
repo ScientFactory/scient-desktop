@@ -477,3 +477,29 @@ it("keeps incomplete inline math visible while editing only the surrounding text
   }
   expect(open("Before $\\frac{x$ after.").paper.block(0).protectedBlock).toBeDefined();
 });
+
+it.each([
+  ["A \\ldots, b \\emph{c} d.", 0, 3, 1, "", "A \\ldots{}d."],
+  ["A \\ldots, b.\n\nFoo bar.", 1, 0, 4, "", "A \\ldots{}bar."],
+  ["A \\ldots, b.\n\nFoo bar.", 1, 0, 4, "z 5%", "A \\ldots{}z 5\\%bar."],
+  ["Use \\LaTeX, then \\textbf{bold} more.", 0, 2, 2, "s", "Use \\LaTeX{}s\\textbf{ld} more."],
+  ["Use \\LaTeX, then.", 0, 1, 0, "a\n\nb", "Use \\LaTeX{}a\n\nb, then."],
+  ["A\\\\ b \\emph{q} [x] c", 0, 3, 1, "", "A\\\\{}[x] c"],
+  ["A\\\\ b \\emph{q} * c", 0, 3, 1, "", "A\\\\{}* c"],
+  ["A \\ldots, b \\emph{c} d.", 0, 3, 1, "!", "A \\ldots!d."],
+] as const)(
+  "preserves adjacent commands in %s through a selection splice",
+  (body, block, field, caret, text, expected) => {
+    const doc = open(body);
+    const before = doc.source();
+    const p = doc.paper;
+    const from = { block: 0, field: 1, caret: 0 };
+    expect(p.replaceSelection!(p.revision, from, { block, field, caret }, text)).toBe(true);
+    expect(doc.source()).toBe(before.replace(body, expected));
+    const fresh = open(expected).paper;
+    expect(p.length).toBe(fresh.length);
+    for (let i = 0; i < p.length; i++) expect(p.block(i)).toEqual(fresh.block(i));
+    expect(p.history(false)).toBe(true);
+    expect(doc.source()).toBe(before);
+  },
+);

@@ -1,3 +1,4 @@
+import { latexNeedsCommandSeparator } from "../latexSourceSyntax";
 import { escapeText } from "./tokens";
 import {
   type InkNode,
@@ -79,6 +80,19 @@ function latexEquationPasteSource(
     result = renamed.source;
   }
   return result;
+}
+
+// Deleting text can join a command to the next word, or turn literal
+// brackets into an optional argument of a line break. Keep the caret and
+// selection offsets in the original prefix and suffix.
+function proseReplacement(prefix: string, text: string, suffix: string) {
+  const next = text || suffix;
+  if (
+    latexNeedsCommandSeparator(prefix, next) ||
+    (/(?<!\\)(?:\\\\)+[ \t]*$/u.test(prefix) && /^[ \t]*(?:\[|\*)/u.test(next))
+  )
+    return "{}" + text;
+  return text;
 }
 
 // An unresolved reference can be replaced only when the text selection
@@ -1417,6 +1431,14 @@ export function createClipboard(
         left.view.fields[from.field]?.math &&
         ((before.endsWith("$") && after.startsWith("$")) ||
           (before.endsWith("\\(") && after.startsWith("\\)")));
+      if (
+        !group &&
+        !unit &&
+        left.block.node.type === "paragraph" &&
+        !left.view.fields[from.field]?.math &&
+        !left.view.fields[to.field]?.math
+      )
+        text = proseReplacement(before, text, after);
       const value = before + (group?.text ?? (emptyMath ? "{}" : text)) + after;
       if (!isBalancedLatexSlice(value)) return false;
       const next = compile(left, value, false, left.gap, !cell);
@@ -1521,7 +1543,8 @@ export function createClipboard(
     separator = eol + eol,
   ) {
     const rawValues = text.replace(/\r\n?/gu, "\n").split(/\n\n?/u);
-    rawValues[0] = prefix + rawValues[0]!;
+    rawValues[0] =
+      prefix + proseReplacement(prefix, rawValues[0]!, rawValues.length === 1 ? suffix : "");
     const lastIdx = rawValues.length - 1;
     rawValues[lastIdx] = rawValues[lastIdx]! + suffix;
     // A break at either edge of one paragraph creates an empty editable
