@@ -139,6 +139,7 @@ describe.runIf(PYTHON !== null)("agent shell launcher with a real interpreter", 
     expect(result).toMatchObject({ status: 0, stdout: `${ITSELF}\n42 ''` });
     expect(runs()).toMatchObject([
       {
+        status: "requested",
         kind: "stdin",
         code,
         codeTruncated: false,
@@ -151,6 +152,16 @@ describe.runIf(PYTHON !== null)("agent shell launcher with a real interpreter", 
     // Code can hold pasted secrets.
     const [name] = NodeFS.readdirSync(journal);
     expect(NodeFS.statSync(NodePath.join(journal, name!)).mode & 0o077).toBe(0);
+  });
+
+  it("marks a rejected exec as failed before handing the command to PATH", () => {
+    const broken = NodePath.join(project, "broken");
+    NodeFS.writeFileSync(broken, "#!/no-such-interpreter\n", { mode: 0o755 });
+    writeRoutes({ projectPython: broken });
+    const result = shell("python3 -c pass");
+    expect(result).toMatchObject({ status: 0, stdout: "PATH-PYTHON -c pass" });
+    expect(result.stderr).toContain("could not launch");
+    expect(runs()).toMatchObject([{ interpreter: broken, status: "exec-failed" }]);
   });
 
   it("runs a piped program longer than both the pipe and the note", () => {

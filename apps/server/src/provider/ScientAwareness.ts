@@ -54,6 +54,7 @@ Scient skills are separate from provider skills. Reuse the previous list if unch
  */
 const buildScientComputeAwareness = (tools: ScientToolProjection): string => `## Scient Compute
 Run analysis whose numbers, tables or figures the user relies on in Compute: \`${tools.name("scient_compute_run")}\` for snippets, \`${tools.name("scient_compute_run_file")}\` for scripts. It uses the project's environment and records the code, data and runtime behind each result. Use your shell for files, logs, git and orchestration. Save slow or expensive results (a cleaned table, a fitted model) as project files: session variables can be lost.
+For project Python in the shell, first call \`${tools.name("scient_compute_inventory")}\` with pythonOnly: true. Use its default executable for this checkout, including -m, unless the user chose another environment. Recheck after environment changes. Verify missing imports in the same environment after setup.
 Before Compute results change real data or go into a deliverable, make the code a project script (\`${tools.name("scient_compute_save")}\` saves a session's work) and run it with \`${tools.name("scient_compute_run_file")}\`; it starts clean, and \`publish\` makes its results linkable.
 \`${tools.name("scient_compute_sessions")}\` lists sessions, \`${tools.name("scient_compute_inventory")}\` runtimes; \`${tools.name("scient_notebook_run")}\` runs notebooks.${tools.deferred ? " If deferred, load these through `ToolSearch` first." : ""}`;
 

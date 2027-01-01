@@ -211,35 +211,43 @@ def main():
     except Exception:
         python = None
     if python is not None:
+        entry = None
         if project is not None and not os.environ.get(PARENT_RUN):
             try:
                 run_id = os.urandom(8).hex()
                 code, truncated = source_of(kind, value, cwd)
                 if code:
-                    note(
-                        project,
-                        {
-                            "schemaVersion": 1,
-                            "runId": run_id,
-                            "startedAtMs": int(started * 1000),
-                            "cwd": cwd,
-                            "invokedAs": invoked,
-                            "interpreter": python,
-                            "kind": kind,
-                            "arguments": None if kind == "command" else args,
-                            "script": os.path.join(cwd, value) if kind == "script" else None,
-                            "code": code,
-                            "codeTruncated": truncated,
-                            "threadId": os.environ.get("T3CODE_THREAD_ID") or None,
-                        },
-                    )
+                    entry = {
+                        "schemaVersion": 2,
+                        "status": "requested",
+                        "runId": run_id,
+                        "startedAtMs": int(started * 1000),
+                        "cwd": cwd,
+                        "invokedAs": invoked,
+                        "interpreter": python,
+                        "kind": kind,
+                        "arguments": None if kind == "command" else args,
+                        "script": os.path.join(cwd, value) if kind == "script" else None,
+                        "code": code,
+                        "codeTruncated": truncated,
+                        "threadId": os.environ.get("T3CODE_THREAD_ID") or None,
+                    }
+                    note(project, entry)
                     os.environ[PARENT_RUN] = run_id
             except Exception:
                 pass
         try:
             replace_with(python, args)
-        except OSError:
-            pass
+        except OSError as error:
+            # A launch request is never proof of completion. Record the failed handoff and
+            # leave the shell's fallback outside the journal, like any other PATH invocation.
+            if entry is not None:
+                os.environ.pop(PARENT_RUN, None)
+                try:
+                    note(project, dict(entry, status="exec-failed"))
+                except Exception:
+                    pass
+            sys.stderr.write("Scient: could not launch %s (%s). Trying shell Python.\n" % (python, error))
     if fallback is None:
         sys.stderr.write("%s: command not found\n" % invoked)
         return 127

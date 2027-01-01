@@ -261,7 +261,9 @@ export function makeScientRouteServices<
       Layer.provide(
         ComputeMcpGatewayLive.pipe(
           // Agent shell Python routes follow the same Compute choices the gateway serves.
-          Layer.merge(AgentShellPython.layerRoutes),
+          Layer.merge(
+            AgentShellPython.layerRoutes.pipe(Layer.provide(WorkspaceAuthorityProjection.layer)),
+          ),
           Layer.provideMerge(
             ScientificRunServices.layer.pipe(Layer.provide(LocalExecutionProcess.layer)),
           ),

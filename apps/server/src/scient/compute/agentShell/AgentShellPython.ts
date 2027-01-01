@@ -17,6 +17,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { ServerConfig } from "../../../config.ts";
 import { ProjectStoreV2 } from "../../../orchestration-v2/ProjectStore.ts";
 import { ServerSettingsService } from "../../../serverSettings.ts";
+import { WorkspaceAuthorityProjection } from "../../projectScope/WorkspaceAuthorityProjection.ts";
 import { ScientificRunServices } from "../../analysis/ScientificRunServices.ts";
 import { materialize, writeIfChanged } from "./AgentShellHostEnvironment.ts";
 import {
@@ -55,6 +56,7 @@ export const layerRoutes = Layer.effectDiscard(
     const path = yield* Path.Path;
     const settings = yield* ServerSettingsService;
     const projects = yield* ProjectStoreV2;
+    const authority = yield* WorkspaceAuthorityProjection;
     const { computeGateway } = yield* ScientificRunServices;
     const layout = agentShellLayout((yield* ServerConfig).computeDir);
 
@@ -135,8 +137,14 @@ export const layerRoutes = Layer.effectDiscard(
       yield* materialize(layout);
       const defaultPython = yield* inspect(null);
       const shells = yield* projects.listShells();
+      const active = new Set(shells.filter((shell) => !shell.archivedAt).map((shell) => shell.id));
+      // Several chats can share one worktree. Inspect its own environment only once.
+      const roots = new Map<string, { id: string; workspaceRoot: string }>();
+      for (const { projectId, workspaceRoot } of yield* authority.listRegisteredRoots()) {
+        if (active.has(projectId)) roots.set(workspaceRoot, { id: projectId, workspaceRoot });
+      }
       const routes: ReadonlyArray<AgentShellProjectRoute> = yield* Effect.forEach(
-        shells.filter((shell) => !shell.archivedAt),
+        roots.values(),
         (shell) =>
           locate(shell.workspaceRoot).pipe(
             Effect.flatMap((root) =>

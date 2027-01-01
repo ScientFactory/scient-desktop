@@ -118,14 +118,6 @@ export const withAgentShellPath = (env: NodeJS.ProcessEnv, bin: string): NodeJS.
   return next;
 };
 
-/** The shim folder on this PATH, if any. */
-export const agentShellBinOnPath = (env: NodeJS.ProcessEnv) =>
-  (env.PATH ?? "").split(":").find((entry) => entry.endsWith(`/${AGENT_SHELL_FOLDER}/bin`));
-
-/** The `routes.json` beside a shim folder. */
-export const agentShellRoutesBeside = (bin: string) =>
-  NodePathPosix.join(NodePathPosix.dirname(bin), "routes.json");
-
 export interface AgentShellProjectRoute {
   readonly projectId: string;
   /** With links resolved, as the launcher sees its working directory. */
@@ -164,7 +156,8 @@ export const agentShellBootstrap = (
 
 /** One noted run, as the launcher writes it just before the interpreter takes over. */
 export const AgentShellRun = Schema.Struct({
-  schemaVersion: Schema.Literal(1),
+  schemaVersion: Schema.Literal(2),
+  status: Schema.Literals(["requested", "exec-failed"]),
   runId: Schema.String,
   startedAtMs: Schema.Number,
   cwd: Schema.String,

@@ -57,7 +57,7 @@ function defaultRuntime(
   inspected: ComputeRuntimeInspection["languages"][number] | undefined,
 ): string | null {
   const chosen = inspected?.selection?.executable;
-  if (chosen) return chosen;
+  if (inspected?.failure || inspected?.selection) return chosen ?? null;
   const preference = { executable: language.configuredExecutable ?? "" };
   return (
     defaultComputeInstallation(language, preference, language.managedRuntime)?.executable ?? null
@@ -108,4 +108,49 @@ export function inventorySummary(
     else languages.push(row);
   }
   return { languages, notFound, ...(incomplete ? { incomplete } : {}) };
+}
+
+/** Inspect just this checkout on demand. A failed project choice must not become a machine default. */
+export function pythonInventory(
+  inspection: ComputeRuntimeInspection,
+  cwd: string | null,
+): ComputeToolInventory {
+  const python = inspection.languages.find(({ descriptor }) => descriptor.languageId === "python");
+  const selected = python?.selection;
+  const problem =
+    python?.failure ??
+    selected?.problem ??
+    (selected?.executable
+      ? null
+      : "No Python selected. Check the project's environment or set one up.");
+  const executable = problem === null ? (selected?.executable ?? null) : null;
+  return {
+    languages: [
+      {
+        language: "python",
+        name: "Python",
+        status: problem ?? "Selected for new sessions. Imports have not been tested.",
+        use: "scient_compute_run",
+        default: executable,
+        runtimes: (python?.runtimes ?? []).map(({ profile, verification }) =>
+          toRuntime(
+            profile.executable,
+            profile.languageVersion === "unknown" ? null : profile.languageVersion,
+            profile.origin ?? profile.source,
+            verification.readiness === "ready" ? null : verification.message,
+          ),
+        ),
+        shell: {
+          cwd,
+          selection: selected?.mode ?? "unknown",
+          problem,
+          packages:
+            cwd === null
+              ? "Machine inventory only. Check the working folder before installing anything."
+              : "For shell imports use this checkout's own environment. Restore from its lockfile when needed. For a matching Compute session, setup with into: environment targets only a project-owned venv. Additions into Scient are visible only in Compute. Verify the import where it failed.",
+        },
+      },
+    ],
+    notFound: [],
+  };
 }

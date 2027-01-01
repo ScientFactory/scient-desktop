@@ -1,8 +1,23 @@
 # Agent shell Python
 
-> For maintainers. Experimental, macOS and Linux only, off by default:
-> `scientificComputing.agentShellPython` in `settings.json`. There is no UI for it. It is for
-> trying on the owner's Mac before anyone decides on a wider rollout.
+> For maintainers. Agents with Compute get checkout-specific shell guidance.
+> The additional launcher is experimental, macOS and Linux only, off by default.
+> Compare it using `scientificComputing.agentShellPython` in `settings.json` and
+> restart the dev app between conditions.
+
+## Explicit interpreter lookup
+
+Before shell Python for a project, agents can ask `scient_compute_inventory` with
+`pythonOnly: true`. This refreshes Python for the thread's verified checkout,
+including a worktree. It reads discovery data without running Python. Use the
+returned default as one executable path even for modules. A broken selection
+has a null default and a problem. A folder change needs a fresh lookup.
+
+For a shell dependency, restore the checkout's environment from its own
+requirements. For a matching Compute session, `scient_compute_setup` with
+`into: environment` refuses to write outside a directly owned project venv.
+Packages added in Scient's own directory only appear in Compute. Verify the
+import in the original context. Leave existing notebook sessions on their kernel.
 
 ## Problem
 
@@ -22,7 +37,7 @@ Agents run Python in their own shell about ten times as often as through
 - **No record.** Compute records code, data read and interpreter. The shell records nothing
   beyond the transcript.
 
-## What it does
+## Optional automatic routing
 
 With the setting on at startup, the provider host environment
 (`ProviderInstanceRegistryHydration`) gets `<computeDir>/agent-shell/bin` first on PATH. That
@@ -30,7 +45,7 @@ folder holds `python` and `python3` sh shims. A shim runs a small launcher with 
 interpreter (`-I -S`, standard library only). The launcher:
 
 1. Reads `routes.json`, which `AgentShellPython.layerRoutes` writes from Compute's own runtime
-   inspection: the machine's choice and each project's, so the shell gets the interpreter
+   inspection: the machine's choice and each registered project and worktree's, so the shell gets the interpreter
    `scient_compute_run` would use.
 2. Decides what CPython would run from the arguments. It routes only code: a program on stdin,
    `-c`, and a script inside the project. `-m`, prompts, `--version`, scripts outside the project,
@@ -38,7 +53,9 @@ interpreter (`-I -S`, standard library only). The launcher:
    refuse all run the interpreter PATH would have found, with the same arguments.
 3. For a run inside a project, writes one JSON file to `agent-shell/runs/<projectId>/`: code
    (64 KiB cap), kind, arguments, folder, interpreter and thread (`T3CODE_THREAD_ID`). Runs that a
-   routed run starts are routed but not noted again. Environment variables are never recorded.
+   routed run starts are routed but not noted again. Environment variables are never recorded. A note has status `requested`.
+   A failed handoff attempts to change it to `exec-failed` before trying PATH.
+   Neither status proves completion.
 4. Replaces itself with the chosen interpreter (`exec`), arguments unchanged.
 
 Anything the launcher cannot decide, or any error of its own, runs the PATH interpreter. Turning
@@ -51,12 +68,9 @@ keeps the newest 2,000 runs per project; nothing in the app reads it yet.
 - **Replace, never wrap.** With the interpreter as a child process, `kill -9` or a timeout in
   `subprocess.run` ends the launcher and leaves the interpreter running, and `<(...)` arguments
   do not reach it. Because of this a note has no exit status or duration: it is written first.
-- **Login shells move the shims.** macOS `path_helper` and `brew shellenv` put their folders ahead
-  of everything inherited. Claude Code and Scient Agent keep the PATH they were given. Codex
-  starts `zsh -lc`, so Scient starts it with `allow_login_shell=false` while the shims are on its
-  PATH (`agentShellCodexArgs`). Codex then also misses other variables that only a login profile
-  exports. `shell_environment_policy.set.PATH` is not enough: it works only while Codex's shell
-  snapshot does.
+- **Login shells may move the shims.** macOS startup files can put Homebrew first.
+  Keep Codex login behavior intact for every command. Explicit executable paths
+  work independently of PATH.
 - **A `.zshenv` that puts a Python folder first still wins.** So would an agent that uses
   an absolute path.
 - **A project on a network drive may stop answering.** The launcher never looks at registered
@@ -76,28 +90,25 @@ keeps the newest 2,000 runs per project; nothing in the app reads it yet.
 
 ## Which agents
 
-| Agent                                | Gets the shims | How that is known                                                                   |
-| ------------------------------------ | -------------- | ----------------------------------------------------------------------------------- |
-| Claude Code, Scient Agent            | Yes            | Run on a Mac                                                                        |
-| Codex                                | Yes            | Run on a Mac, with `allow_login_shell=false`                                        |
-| Antigravity, ACP registry agents, Pi | Expected       | Read from source: built from `HostProcess.Environment`                              |
-| OMP, Droid, Cursor, OpenCode v2      | No             | Read from source: start from the server's own `process.env` or outside the registry |
-| User terminal                        | No             | Deliberately: the person's own terminal                                             |
+| Agent                                | Gets the shims  | How that is known                                                                   |
+| ------------------------------------ | --------------- | ----------------------------------------------------------------------------------- |
+| Claude Code, Scient Agent            | Yes             | Earlier live Mac runs                                                               |
+| Codex                                | Depends on PATH | Login startup may reorder it                                                        |
+| Antigravity, ACP registry agents, Pi | Expected        | Read from source: built from `HostProcess.Environment`                              |
+| OMP, Droid, Cursor, OpenCode v2      | No              | Read from source: start from the server's own `process.env` or outside the registry |
+| User terminal                        | No              | Deliberately: the person's own terminal                                             |
 
 Starting through the shims added about 30 ms to each run on a Mac.
 
 ## Known gaps
 
-- A thread in a worktree runs outside the project folder, so it gets the machine's choice and is
-  not noted.
 - A script outside the project keeps PATH Python, including one an agent writes to `/tmp`.
 - Scient Agent's shell has no `T3CODE_THREAD_ID`, so its notes name no thread.
 - Packages added through `PythonLibraries` are on a Compute kernel's path, not the shell's.
 - A project `.venv` without a package that Homebrew Python had now fails where it used to work.
   That matches Compute.
-- A new project or a new `.venv` can take five minutes to be noticed. Until then the shell uses the
+- The optional shim can take a refresh cycle to notice a new checkout or `.venv`. Until then the shell uses the
   previous choice.
-- A Codex process started before the setting was turned off keeps `allow_login_shell=false` until
   it restarts.
 
 ## Before a wider rollout

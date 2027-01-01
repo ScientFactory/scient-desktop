@@ -46,7 +46,6 @@ import {
 // SCIENT-FORK: shared native start receipts and prompt acceptance.
 import { turnStartErrorKeepingReceipt } from "../scient-provider/NativeTurnReceipts.ts";
 // SCIENT-FORK: temporary Computer Use launch paths (openai/codex#35448).
-import { agentShellCodexArgs } from "../../scient/compute/agentShell/AgentShellHostEnvironment.ts";
 import { codexComputerUsePathArgs } from "../../scient/providerLifecycle/CodexComputerUsePath.ts";
 // SCIENT-FORK:START Scient complete native input composition
 // SCIENT-FORK: native delivery uses the same complete input composition as preflight.
@@ -2994,8 +2993,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             // SCIENT-FORK: temporary — make ChatGPT's relative Computer Use entry start (openai/codex#35448).
             // First, so explicit launch arguments still win.
             ...(yield* codexComputerUsePathArgs(environment, fileSystem, path)),
-            // SCIENT-FORK: agent shell Python, when on, must survive Codex's shell startup.
-            ...(yield* agentShellCodexArgs(environment, fileSystem)),
             ...(yield* resolveCodexAppServerArgs({
               binaryPath: settings.binaryPath || "codex",
               homePath: settings.homePath,

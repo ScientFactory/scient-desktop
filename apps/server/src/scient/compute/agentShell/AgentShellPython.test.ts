@@ -1,5 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -14,6 +15,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as ServerConfig from "../../../config.ts";
 import { ProjectStoreV2 } from "../../../orchestration-v2/ProjectStore.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
+import { WorkspaceAuthorityProjection } from "../../projectScope/WorkspaceAuthorityProjection.ts";
 import { ScientificRunServices } from "../../analysis/ScientificRunServices.ts";
 import { layerRoutes } from "./AgentShellPython.ts";
 import { agentShellLayout } from "./agentShellFiles.ts";
@@ -51,6 +53,7 @@ const withRoutes = <A, E>(
     E,
     FileSystem.FileSystem | ServerConfig.ServerConfig | ServerSettings.ServerSettingsService
   >,
+  worktrees: ReadonlyArray<string> = [],
 ) => {
   const services = {
     computeGateway: {
@@ -70,6 +73,20 @@ const withRoutes = <A, E>(
       layerRoutes.pipe(
         Layer.provide(Layer.succeed(ScientificRunServices, services)),
         Layer.provide(Layer.succeed(ProjectStoreV2, projects)),
+        Layer.provide(
+          Layer.succeed(WorkspaceAuthorityProjection, {
+            getProjectContext: () => Effect.succeedNone,
+            getThreadContext: () => Effect.succeedNone,
+            listRegisteredRoots: () =>
+              Effect.succeed(
+                [workspaceRoot, ...worktrees].map((root) => ({
+                  projectId: ProjectId.make("project-1"),
+                  workspaceRoot: root,
+                  threadId: null,
+                })),
+              ),
+          }),
+        ),
         Layer.provide(Layer.succeed(HostProcess.Platform, "linux")),
         Layer.provide(
           locate === undefined
@@ -149,6 +166,25 @@ describe("agent shell routes", () => {
           expect(off.bootstrap).toBeUndefined();
         }),
       );
+    }),
+  );
+
+  it.live("inspects a sibling worktree once even when two threads use it", () =>
+    Effect.gen(function* () {
+      const { registered, locate } = yield* project;
+      const other = yield* project;
+      const inspected: Array<string | null> = [];
+      yield* withRoutes(
+        registered,
+        locate,
+        (cwd) => {
+          inspected.push(cwd);
+          return Effect.succeed("/usr/bin/python3");
+        },
+        until((now) => now.bootstrap !== undefined),
+        [other.registered, other.registered],
+      );
+      expect(inspected.filter((cwd) => cwd === other.registered)).toHaveLength(1);
     }),
   );
 

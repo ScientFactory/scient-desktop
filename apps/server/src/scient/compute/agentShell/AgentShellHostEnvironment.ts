@@ -9,10 +9,7 @@ import { ServerConfig } from "../../../config.ts";
 import { ServerSettingsService } from "../../../serverSettings.ts";
 import { agentShellLauncherSource } from "./agentShellLauncher.ts";
 import {
-  AGENT_SHELL_MARKER,
-  agentShellBinOnPath,
   agentShellLayout,
-  agentShellRoutesBeside,
   agentShellShimFiles,
   agentShellSupported,
   withAgentShellPath,
@@ -54,24 +51,6 @@ const turnedOff = (fs: FileSystem.FileSystem, routes: string) =>
     Effect.map(({ enabled }) => !enabled),
     Effect.orElseSucceed(() => false),
   );
-
-/**
- * Codex starts a login shell, whose startup files (macOS `path_helper`, `brew shellenv`) put other
- * folders ahead of the shims. It keeps PATH as given when told not to. Agents keep the shims on
- * PATH after the setting is turned off, so that alone does not say they are in use.
- */
-export const agentShellCodexArgs = Effect.fn("AgentShellPython.codexArgs")(function* (
-  environment: NodeJS.ProcessEnv,
-  fs: FileSystem.FileSystem,
-): Effect.fn.Return<ReadonlyArray<string>> {
-  const bin = agentShellBinOnPath(environment);
-  if (bin === undefined) return [];
-  const ours = yield* fs
-    .exists(`${bin}/${AGENT_SHELL_MARKER}`)
-    .pipe(Effect.orElseSucceed(() => false));
-  if (!ours || (yield* turnedOff(fs, agentShellRoutesBeside(bin)))) return [];
-  return ["-c", "allow_login_shell=false"];
-});
 
 /**
  * The provider host environment, with the shim folder first on PATH when the setting is on at
