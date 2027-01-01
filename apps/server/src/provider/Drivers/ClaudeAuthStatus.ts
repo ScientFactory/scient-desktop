@@ -54,6 +54,7 @@ export function claudeAuthenticationOverride(
       : apiKeySource;
   // Explicit keys displace OAuth, but Claude can send a bearer token alongside a key.
   if (key === "ANTHROPIC_API_KEY") {
+    if (tokenSource === "apiKeyHelper") return "apiKeyWithHelper";
     return tokenSource === "ANTHROPIC_AUTH_TOKEN" ? "apiKeyWithAuthToken" : key;
   }
   if (key === "apiKeyHelper") {
@@ -74,6 +75,9 @@ export type ClaudeAuthenticationOverride = NonNullable<
 >;
 
 export function claudeOverrideFailureMessage(source: ClaudeAuthenticationOverride): string {
+  if (source === "apiKeyWithHelper") {
+    return "Claude authentication failed. Check ANTHROPIC_API_KEY and the key from apiKeyHelper. Start a new thread.";
+  }
   if (source === "apiKeyWithAuthToken" || source === "helperWithAuthToken") {
     const key =
       source === "apiKeyWithAuthToken" ? "ANTHROPIC_API_KEY" : "the key from apiKeyHelper";

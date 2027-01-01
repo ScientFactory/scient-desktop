@@ -434,7 +434,7 @@ it.effect.each([
   },
   {
     account: { tokenSource: "apiKeyHelper", apiKeySource: "ANTHROPIC_API_KEY" },
-    expected: "ANTHROPIC_API_KEY",
+    expected: "apiKeyWithHelper",
   },
   {
     account: { tokenSource: "CLAUDE_CODE_OAUTH_TOKEN" },
