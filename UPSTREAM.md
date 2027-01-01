@@ -2630,8 +2630,9 @@ native page handling and focused-guest checks remain authoritative.
 LaTeX compilation is isolated under `apps/server/src/scient/latex` and
 `apps/web/src/scient/latex`, with `packages/contracts/src/scientLatex.ts` and
 `packages/client-runtime/src/state/scientLatexHttp.ts` as owned contracts and
-transport. The pure source-preserving visual projection lives in
-`packages/shared/src/latexVisual.ts`. Settings and installation helpers, file-editor
+transport. `packages/scientex` owns source-preserving projection and edits.
+`packages/ink` renders the paper and handles input. `packages/scientex-integration`
+binds the compiler to project ownership. Settings and installation helpers, file-editor
 bindings, preview and glyph generators, and standalone selection qualification
 are also Scient-owned files, enumerated in `scient-latex-seams.json`. The inherited-host seams are limited to file-preview
 recognition, the file-panel surface mount, server config and service wiring, and

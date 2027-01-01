@@ -22,6 +22,11 @@ import { environmentCatalog } from "~/connection/catalog";
 import { setProjectFileQueryData } from "~/components/files/projectFilesQueryState";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { confirmSavedProjectFile } from "~/scient/files/confirmSavedProjectFile";
+import type {
+  ProjectWriteFileBatchInput,
+  ProjectWriteFileBatchResult,
+} from "@t3tools/contracts/project";
+import { serverEnvironment } from "~/state/server";
 import { projectEnvironment } from "~/state/projects";
 import { normalizeMarkdownReadSnapshot } from "./markdownReadSnapshot";
 import {
@@ -37,6 +42,11 @@ export interface MarkdownPersistenceTarget {
 }
 
 export type MarkdownPersistenceFailureKind = DocumentPersistenceFailureKind;
+
+class BatchRestored extends Schema.TaggedError<BatchRestored>()("BatchRestored", {
+  cause: Schema.Defect(),
+}) {}
+const isBatchRestored = Schema.is(BatchRestored);
 
 const isConnectionTransient = Schema.is(ConnectionTransientError);
 const isRpcFailure = Schema.is(RpcClientError.RpcClientError);
@@ -99,6 +109,10 @@ export function classifyMarkdownPersistenceFailure(error: unknown): MarkdownPers
 }
 
 export interface MarkdownPersistenceTransport {
+  readonly supportsBatch?: () => boolean;
+  readonly writeBatch?: (
+    files: ProjectWriteFileBatchInput["files"],
+  ) => Promise<ProjectWriteFileBatchResult>;
   readonly write: (intent: MarkdownSaveIntent) => Promise<{ readonly revision: string }>;
   readonly read: () => Promise<DocumentPersistenceReadResult>;
   readonly readForReview?: () => Promise<DocumentPersistenceCurrentReview>;
@@ -125,6 +139,26 @@ export function createMarkdownPersistenceTransport(
   // Retained across autosaves. Report only the first result and changes of state.
   let lastWrite: "failed" | "created" | "saved" | undefined;
   const transport: MarkdownPersistenceTransport = {
+    supportsBatch: () =>
+      appAtomRegistry.get(serverEnvironment.configValueAtom(target.environmentId))?.environment
+        .capabilities?.projectFileBatchWrite === true,
+    async writeBatch(files) {
+      const result = await runAtomCommand(
+        appAtomRegistry,
+        projectEnvironment.writeFileBatch,
+        { environmentId: target.environmentId, input: { cwd: target.cwd, files } },
+        options,
+      );
+      if (result._tag === "Failure") {
+        if (
+          documentPublicationOutcome(result.cause) === "unchanged" &&
+          classifyMarkdownPersistenceFailure(result.cause) === "conflict"
+        )
+          throw new BatchRestored({ cause: result.cause });
+        throw result.cause;
+      }
+      return result.value;
+    },
     async write(intent) {
       const report = beginUiWork(target.environmentId, "document");
       const result = await runAtomCommand(
@@ -194,8 +228,10 @@ export function createMarkdownPersistenceTransport(
       if (result._tag === "Failure") throw result.cause;
       return { revision: result.value.revision };
     },
-    describeOutcome: documentPublicationOutcome,
-    classifyFailure: classifyMarkdownPersistenceFailure,
+    describeOutcome: (error) =>
+      isBatchRestored(error) ? "unchanged" : documentPublicationOutcome(error),
+    classifyFailure: (error) =>
+      isBatchRestored(error) ? "rolled_back" : classifyMarkdownPersistenceFailure(error),
     subscribe(callbacks) {
       const changes = projectEnvironment.fileChanges({
         environmentId: target.environmentId,

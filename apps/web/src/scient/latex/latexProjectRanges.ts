@@ -21,11 +21,49 @@ interface PhysicalRange extends Range {
   readonly occurrence?: number;
 }
 
+// Only the assembler guarantees ordered, immutable coordinates. A physical
+// file can appear more than once, so physical lookups still check every span.
+const repeatedPaths = new WeakMap<SourceSpan[], ReadonlySet<string>>();
+
+export function publishProjectSpans(spans: SourceSpan[]) {
+  if (spans.length < 64) return;
+  // The assembler appends in source order. Protect those coordinates even before
+  // the first binary search. Do not pay to group all files on ordinary edits.
+  const first = new Map<string, number>();
+  const repeated = new Set<string>();
+  for (const span of spans) {
+    Object.freeze(span);
+    // Includes split their parent into several spans of the same occurrence.
+    if (span.path === null) continue;
+    const prior = first.get(span.path);
+    if (prior === undefined) first.set(span.path, span.occurrence);
+    else if (prior !== span.occurrence) repeated.add(span.path);
+  }
+  Object.freeze(spans);
+  repeatedPaths.set(spans, repeated);
+}
+
+// The assembler already visits every appearance. Only skip expansion if it
+// proved this file was visited at most once in this immutable assembly.
 export function repeatedProjectSpans(
   document: VisualProjectDocument,
   path: string,
 ): readonly SourceSpan[] {
+  const repeated = document.spans.length >= 64 ? repeatedPaths.get(document.spans) : undefined;
+  if (repeated && !repeated.has(path)) return [];
   return document.spans.filter((s) => s.path === path);
+}
+
+// Include equality for seams, including multiple empty appearances at one offset.
+function lowerBound(spans: SourceSpan[], offset: number) {
+  let lo = 0,
+    hi = spans.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (spans[mid]!.to < offset) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
 }
 
 export function insertionSpan(
@@ -33,8 +71,12 @@ export function insertionSpan(
   offset: number,
   affinity: "before" | "after" | undefined,
 ) {
+  const spans = document.spans;
+  const ordered = spans.length >= 64 && repeatedPaths.has(spans);
   let found: SourceSpan | undefined;
-  for (const span of document.spans) {
+  for (let i = ordered ? lowerBound(spans, offset) : 0; i < spans.length; i++) {
+    const span = spans[i]!;
+    if (ordered && span.from > offset) break;
     const interior = span.from < offset && offset < span.to;
     if (
       !interior &&
@@ -56,10 +98,14 @@ function coveringSpan(document: VisualProjectDocument, range: Range, path?: stri
   let first: SourceSpan | undefined;
   let previous: SourceSpan | undefined;
   let covered = from;
-  for (const span of document.spans) {
+  const spans = document.spans;
+  const ordered = path === undefined && spans.length >= 64 && repeatedPaths.has(spans);
+  for (let i = ordered ? lowerBound(spans, from) : 0; i < spans.length; i++) {
+    const span = spans[i]!;
     if (path !== undefined && span.path !== path) continue;
     const start = path === undefined ? span.from : span.sourceFrom;
     const end = start + (span.to - span.from);
+    if (ordered && start >= to) break;
     if (end <= from || start >= to) continue;
     if (start > covered) return undefined;
     if (
@@ -79,7 +125,7 @@ function coveringSpan(document: VisualProjectDocument, range: Range, path?: stri
 }
 
 /** A synthetic span still has a null path. Empty insertions use the planner's affinity rules. */
-function assembledRangeSpan(document: VisualProjectDocument, from: number, to: number) {
+export function assembledRangeSpan(document: VisualProjectDocument, from: number, to: number) {
   return to <= document.source.length ? coveringSpan(document, { from, to }) : undefined;
 }
 

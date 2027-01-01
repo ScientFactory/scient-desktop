@@ -1,6 +1,9 @@
-# Visual editor: architecture and implementation plan
+# Visual authoring proposal from October 2026
 
-**Status:** Contextual authoring controls are partly implemented in the working tree, updated 2026-10-06. Menu extensions are future work recorded in [Editing-command placement](../design/editing-commands-placement.md#functionality-to-add-placement-pending). The coverage below separates current controls from the remaining architectural roadmap. Current implementation details remain in [Source-derived writing canvas](scient-latex-visual.md).
+This is a historical design proposal for the previous editor. Its implementation notes
+and component names describe that period. See [Visual editing](scient-latex-visual.md)
+for the current architecture and [editing-command placement](../design/editing-commands-placement.md)
+for control decisions.
 
 ## Renderer regression repair plan — 2026-10-15
 
@@ -288,7 +291,7 @@ Useful code owners:
 - [Project source ownership](../../apps/web/src/scient/latex/latexProjectVisual.ts)
 - [Shared patch contract](../../packages/scient-document/src/sourcePatch.ts)
 - [Document save/build preparation](../../apps/web/src/scient/latex/prepareLatexDocument.ts)
-- [Active editing target](../../apps/web/src/scient/latex/latexEditingTarget.ts)
+- [Current input and selection handling](../../packages/ink/src/VisualInk.ts)
 - [Merged menu decisions](../../docs/design/editing-commands-placement.md)
 
 The earlier efficiency changes are retained at the end of this document as a historical note, not evidence for the future architecture.

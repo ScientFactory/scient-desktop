@@ -3,7 +3,7 @@
 Status: Draft
 Owner: Yaacov
 Created: 2026-08-14
-Last updated: 2026-12-17
+Last updated: 2027-01-01
 Purpose: Explain creating, editing, compiling and reviewing LaTeX documents in Scient Desktop.
 Doc type: Operational procedure
 
@@ -26,7 +26,8 @@ You can also choose the Files bar's **New** button (file-plus icon)
 then **LaTeX**, or **New document here → LaTeX** from a folder's context menu.
 A single-file template starts as `untitled.tex`; a folder template such as Thesis
 starts at `main.tex` inside its own folder. The document opens in Visual, using
-your default template and placing the cursor in its title. Type the title and keep writing. For Markdown, see
+your default template. Choose **Document > Title & authors > Edit title** to
+enter a title, then choose **Apply**. For Markdown, see
 [Writing Markdown](./markdown.md). Once the title is saved and you move on, the
 file takes its name from it once, for example `spectral-bounds.tex`; later
 title changes leave the file name alone. Templates without a title, such as a
@@ -367,51 +368,15 @@ A description term keeps a small gap before its text in either direction.
 
 ### Title, authors, date and abstract
 
-**Document > Title & authors** offers **Edit title**, **Edit authors** and
-**Edit date** when a title block exists. Each item focuses its field on the page.
-When no title is shown, **Add a title** is offered where the source supports it;
-a title block is never added silently. There is no separate title footer.
+Use **Document > Title & authors** to choose **Edit title**, **Edit authors**
+or **Edit date**. Enter plain text and choose **Apply** to update the paper.
+**Cancel** closes the dialog without applying the edit. When the document has
+no title block, **Add a title** is available for supported layouts.
 
-Standard `\title`, `\author` and `\date` metadata appears at `\maketitle`.
-Edit it directly on paper; fields grow with their text. Editing one line of a
-title with a line break changes only that line. Clearing a field empties its
-declaration, and typing in it again fills the same one. A date appears only when
-the document declares one: `\date{}` prints nothing, so its field shows only while
-you edit it, and `\date{\today}` is shown as written. Placeholders appear only while
-the block is active. Standard report metadata declared inside `document` is also
-supported.
-
-Title blocks appear in the order they are declared. Every `\title`, `\author`,
-`\date`, affiliation, address, email or note is its own line, including repeated,
-equal and empty ones; authblk labels (`\author[1]`, `\affil[1]`) show as
-superscripts and commented text is not shown. In a line or a title, the text is
-editable and everything else is shown as written and locked: commands such as
-`\thanks{…}`, maths, formatting, and the options of commands inside the text. A few commands show as
-they print instead: the LaTeX logos by name, `\\` and `\and` between authors as
-line breaks, `\sep` in Elsevier keywords as a comma, and LNCS `\inst{1}` as a
-superscript. So the names in `\author{Ann\inst{1} \and Bo\inst{2}}`, an acmart
-`\institution{…}` or an Elsevier city can be edited, and typing changes only the
-text typed in. A command with no text, such as `\noaffiliation`, is
-shown as written. A value declared before an Elsevier `frontmatter` environment
-is shown locked. A declaration's own short form, such as the short title in
-`\title[Short]{Long}` or Beamer's `\author[Short]{…}`, is not shown: you edit the
-long form, and the short form stays in the source as written, comments and line
-breaks included. Shift+Enter in a title, author, affiliation or address starts a
-new line (`\\`). A declaration Visual cannot read, or one inside a group such as
-`{\title{…}}`, is shown as written and locked, and no field adds a second one.
-A star or option after `\maketitle` that the class does not read is shown as
-source.
-
-REVTeX, Elsevier (`frontmatter`), acmart and LNCS title blocks appear where they
-are declared, with `\subtitle` and acmart's address parts. Beamer's `\maketitle`
-shows `\subtitle`, `\institute` and `\titlegraphic` too. `\keywords` and the
-`keyword` and `IEEEkeywords` environments show a labelled keyword line with each
-keyword editable, and acmart's CCS concepts show under their heading, editable the
-same way. Keywords declared among the title declarations appear with them. Running heads, `\preprint` and `\received` show as
-small locked pieces. An abstract, figure or `\pacs` line between the title
-declarations and `\maketitle` stays where it is, and the abstract stays editable.
-**Add a title** adds
-only the declarations that are missing and leaves existing ones as written.
+The printed title can contain more than plain text. Use **Source** to edit a
+declaration that includes commands, mathematics, line breaks or affiliations.
+Applying a plain-text field replaces its value and can remove that formatting.
+For example, change `\date{\today}` in Source to keep a date command.
 
 Abstracts support ordinary paragraphs and inline or display math, written as
 the `abstract` environment or as `\abstract{…}`. **Insert >
@@ -545,8 +510,13 @@ Ctrl/Cmd+Shift+M or Alt+Shift+= inserts display math. Outside command entry, pla
 Enter or Escape returns to text. A paragraph is added after a display only when
 needed. Tab and arrows navigate structural slots and return to text at a boundary.
 Backspace or Delete in a completely empty equation removes it. Clicking outside
-math dismisses its controls. MathLive's separate menu and virtual keyboard are
-hidden.
+math dismisses its controls.
+
+To write a blackboard-bold letter, type `\mathbb` in math, press Tab to
+accept it, then type `R`. Press Right to continue outside the argument.
+Press Left to go back inside it. This also works in a table formula.
+The gray corners show the current argument. If you inserted an empty
+argument by mistake, Backspace removes the empty structure.
 
 ### Select and paste equations
 
@@ -1020,17 +990,16 @@ boundary to select a rectangular area. Delete or Backspace clears all selected c
 the table structure stays in place. Ctrl/Cmd+C copies the selected cells as a
 LaTeX table fragment, and Ctrl/Cmd+X copies and clears them.
 
-Clicking a table border focuses the active cell. Use the table's keyboard selection to
-select the whole table. Ctrl/Cmd+A inside a cell
-first selects its text; pressing it again selects the table. Copy then includes
-the full table with its caption and settings. Delete, Backspace or Cut removes
-a selected whole table. Escape returns to editing a cell.
+To select more than a cell, press Ctrl/Cmd+A repeatedly. In a table with a
+caption, the selection grows from the cell to the grid, then to the table
+including its caption, then to the document. Inside a formula, the first
+press can select a smaller math argument. Alt+Shift+Down restores the
+previous smaller selection. Alt-click the table to select it directly.
 
-Cell selections highlight complete cells. Whole-table selections highlight the
-table block and its caption together. Dragging from a cell out into surrounding
-text switches to document selection: Delete removes the table and any selected
-text. Dragging across a table from surrounding text also selects it as a complete
-block. Selecting the table does not move the caret into its first cell.
+Copy a whole table to keep its structure and supported math editable in
+Visual. Copy just the cells to transfer a smaller range. When a range
+includes protected content, copying can still work even if cutting would
+remove source that Visual cannot safely replace. Use **Source** for that edit.
 
 ### Figures and panels
 
@@ -1929,11 +1898,17 @@ returns to the span just left; otherwise it prefers the following span. Repeated
 entry visits nested formatting from outer to inner. Menu use retains the chosen
 typing style as well as the selection.
 
-Repeated Ctrl+A starts with the innermost scope and climbs through every parent.
-For `\underbrace{1+\cdots+1}_{n\ \textbf{times}}`, this selects bold text,
-the label, the whole underbrace, then the equation and enclosing content. Opening
-menus preserves both the selection and this sequence. Clicking, moving the caret
-or typing starts again from the current scope.
+For example, place the caret in the numerator of `\frac{12}{34}+x` in
+inline math. Repeated Ctrl+A selects the numerator, the fraction, the
+whole formula and then the document. Alt+Shift+Down steps back through
+those selections to your original caret.
+
+To move mixed content, select the passage including its formulas or tables,
+then cut and paste in Visual. A copied formula can be pasted into prose,
+a list item or a table cell. Pasting inside existing math keeps the formula
+inside that math. Another application may keep only the plain text.
+For content that needs the original Visual session, keep the source tab
+open and paste before copying something else.
 
 At the outermost scope, Ctrl+A selects the entire document, including formulas,
 tables, figures and captions, title fields, code and source-only blocks. Repeating

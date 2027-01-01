@@ -116,6 +116,7 @@ export type DocumentPersistenceAttention =
 
 export type DocumentPersistenceFailureKind =
   | "conflict"
+  | "rolled_back"
   | "transient"
   | "operation"
   | "disconnected"
@@ -551,6 +552,51 @@ export class DocumentPersistenceCoordinator<
    * recorded as they are: no whole-source diff.
    */
   applyEdit(edit: DocumentSourceEdit): DocumentSourceEditOutcome {
+    const plan = this.prepareEdit(edit);
+    if (!plan.accepted) return plan;
+    return this.commitEdit(plan.source, plan.patches, edit);
+  }
+
+  /**
+   * Apply an edit and its companion edits to independent working documents.
+   * Validate the complete batch first, then install every snapshot before
+   * notifying any observer or starting any write. The receipt is for the
+   * first (requesting) document. Disk publication remains per document.
+   */
+  static applyEditBatch<R extends DocumentReconciliation>(
+    edits: readonly { coordinator: DocumentPersistenceCoordinator<R>; edit: DocumentSourceEdit }[],
+  ): DocumentSourceEditOutcome {
+    if (!edits.length || new Set(edits.map(({ coordinator }) => coordinator)).size !== edits.length)
+      return { accepted: false, reason: "unavailable" };
+    // Sample injectable clocks before validation. No host callbacks are
+    // allowed between validating the first version and installing the last.
+    const timed = edits.map(({ coordinator, edit }) => ({
+      coordinator,
+      edit,
+      time: coordinator.options.now?.() ?? Date.now(),
+    }));
+    const plans = [];
+    for (const { coordinator, edit, time } of timed) {
+      const plan = coordinator.prepareEdit(edit);
+      if (!plan.accepted) return plan;
+      plans.push({ coordinator, edit, time, ...plan });
+    }
+    const results = plans.map(({ coordinator, source, patches, edit, time }) =>
+      coordinator.commitEdit(source, patches, edit, { time }),
+    );
+    for (const [i, { coordinator, edit }] of plans.entries()) {
+      if (results[i]!.version === edit.basedOnVersion) continue;
+      coordinator.notifyObservers();
+      coordinator.scheduleDraft();
+    }
+    return results[0]!;
+  }
+
+  private prepareEdit(
+    edit: DocumentSourceEdit,
+  ):
+    | { accepted: true; source: string; patches: ExactSourcePatch[] | null }
+    | Extract<DocumentSourceEditOutcome, { accepted: false }> {
     if (this.disposed || this.renameHold !== null)
       return { accepted: false, reason: "unavailable" };
     if (edit.basedOnVersion !== this.snapshot.editVersion)
@@ -567,9 +613,18 @@ export class DocumentPersistenceCoordinator<
         return { accepted: false, reason: error.problem };
       throw error;
     }
+    return { accepted: true, source, patches };
+  }
+
+  private commitEdit(
+    source: string,
+    patches: ExactSourcePatch[] | null,
+    edit: DocumentSourceEdit,
+    batch?: { time: number },
+  ): Extract<DocumentSourceEditOutcome, { accepted: true }> {
     if (patches?.length === 0 || source === this.snapshot.draftSource)
       return { accepted: true, version: this.snapshot.editVersion, change: null };
-    const { version, change } = this.commitLocal(source, patches, edit, "edit");
+    const { version, change } = this.commitLocal(source, patches, edit, "edit", batch);
     return { accepted: true, version, change };
   }
 
@@ -579,6 +634,7 @@ export class DocumentPersistenceCoordinator<
     patches: readonly ExactSourcePatch[] | null,
     options: DocumentChangeOptions,
     kind: "edit" | "undo" | "redo",
+    batch?: { time: number },
   ): { readonly version: number; readonly change: DocumentSourceChange | null } {
     this.releaseStop();
     const origin = options.origin ?? (kind === "edit" ? "edit" : "history");
@@ -592,23 +648,26 @@ export class DocumentPersistenceCoordinator<
           ? {}
           : { selectionBefore: options.selectionBefore }),
         ...(options.selectionAfter === undefined ? {} : { selectionAfter: options.selectionAfter }),
-        time: this.options.now?.() ?? Date.now(),
+        time: batch?.time ?? this.options.now?.() ?? Date.now(),
       });
     else if (kind === "undo") this.history.commitUndo();
     else this.history.commitRedo();
     this.nextChange = { patches, origin, kind };
     const version = this.snapshot.editVersion + 1;
     // Recorded before any observer runs, so an edit an observer makes cannot change it.
-    const change = this.update({
-      draftSource: source,
-      editVersion: this.snapshot.editVersion + 1,
-      // Editing on means this text was kept; the other stays in the file's history.
-      ...(this.snapshot.recoveryFromElsewhere
-        ? { recoverySource: null, recoveryFromElsewhere: false }
-        : {}),
-      restoredDraft: this.waited && this.snapshot.restoredDraft,
-    });
-    this.scheduleDraft();
+    const change = this.update(
+      {
+        draftSource: source,
+        editVersion: this.snapshot.editVersion + 1,
+        // Editing on means this text was kept; the other stays in the file's history.
+        ...(this.snapshot.recoveryFromElsewhere
+          ? { recoverySource: null, recoveryFromElsewhere: false }
+          : {}),
+        restoredDraft: this.waited && this.snapshot.restoredDraft,
+      },
+      !!batch,
+    );
+    if (!batch) this.scheduleDraft();
     return { version, change };
   }
 
@@ -1251,7 +1310,10 @@ export class DocumentPersistenceCoordinator<
   }
 
   /** Returns the change this update recorded, if it moved the version. */
-  private update(patch: Partial<DocumentPersistenceSnapshot>): DocumentSourceChange | null {
+  private update(
+    patch: Partial<DocumentPersistenceSnapshot>,
+    defer = false,
+  ): DocumentSourceChange | null {
     const previous = this.snapshot;
     this.snapshot = { ...this.snapshot, ...patch };
     if (this.snapshot.draftSource === this.snapshot.baselineSource) this.replacesOther = false;
@@ -1272,7 +1334,7 @@ export class DocumentPersistenceCoordinator<
       if (this.snapshot.baselineSource === this.snapshot.draftSource)
         this.baselineVersion = this.snapshot.editVersion;
     }
-    this.publish();
+    this.publish(defer);
     return change;
   }
 
@@ -1328,7 +1390,7 @@ export class DocumentPersistenceCoordinator<
     return { recoverySource: this.snapshot.baselineSource, recoveryFromElsewhere: true };
   }
 
-  private publish(): void {
+  private publish(defer = false): void {
     const needsPublication =
       this.snapshot.draftSource !== this.snapshot.baselineSource ||
       this.snapshot.conflict !== null ||
@@ -1387,6 +1449,10 @@ export class DocumentPersistenceCoordinator<
               (this.snapshot.restoredDraft ? null : this.stopped?.error) ??
               null),
     };
+    if (!defer) this.notifyObservers();
+  }
+
+  private notifyObservers() {
     this.announceChanges();
     for (const listener of this.listeners) {
       try {
@@ -1557,7 +1623,13 @@ export class DocumentPersistenceCoordinator<
       this.writeOperation = null;
       this.saveDue = true;
       const kind = this.classify(error);
-      if (kind === "conflict" || this.restored?.lost) {
+      if (kind === "rolled_back") {
+        // A compensated save consumed its receipts. Re-read before issuing
+        // fresh intents and back off if a companion repeatedly fails.
+        this.publicationUncertain = false;
+        this.verificationNeeded = true;
+        this.handleFailure(error, "transient");
+      } else if (kind === "conflict" || this.restored?.lost) {
         this.publicationUncertain = false;
         this.verificationNeeded = true;
         this.update({ error: null });

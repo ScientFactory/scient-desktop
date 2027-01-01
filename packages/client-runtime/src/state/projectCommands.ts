@@ -149,6 +149,22 @@ export function createProjectEnvironmentAtoms<R, E>(
     key: ({ environmentId, input }: { environmentId: string; input: { projectId: string } }) =>
       JSON.stringify([environmentId, input.projectId]),
   };
+  function refreshWrite(
+    environmentId: EnvironmentId,
+    input: EnvironmentRpcInput<typeof WS_METHODS.projectsWriteFile>,
+    registry: AtomRegistry.AtomRegistry,
+    result: EnvironmentRpcSuccess<typeof WS_METHODS.projectsWriteFile>,
+  ) {
+    // A diff can be rooted at a nested repository inside the editor's workspace.
+    let directory = input.cwd;
+    for (const segment of result.relativePath.split("/")) {
+      const revision = projectFileWriteRevision(environmentId, directory);
+      if (registry.getNodes().has(revision)) registry.update(revision, (count) => count + 1);
+      directory = resolveWorkspaceFilePath(segment, directory);
+    }
+    for (const path of writtenFilePaths(input, result))
+      fileMetadata.refreshPath(environmentId, path, registry);
+  }
   const fileConcurrency = {
     mode: "serial" as const,
     key: ({
@@ -321,6 +337,35 @@ export function createProjectEnvironmentAtoms<R, E>(
       scheduler: fileScheduler,
       concurrency: fileConcurrency,
     }),
+    writeFileBatch: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:projects:write-file-batch",
+      tag: WS_METHODS.projectsWriteFileBatch,
+      scheduler: fileScheduler,
+      concurrency: {
+        mode: "serial",
+        key: ({ environmentId, input }) => JSON.stringify(["file-batch", environmentId, input.cwd]),
+      },
+      execute: Effect.fn("ProjectCommands.writeFileBatch")(function* (input) {
+        const result = yield* requestGuarded(WS_METHODS.projectsWriteFileBatch, input);
+        for (const [index, file] of input.files.entries()) {
+          const receipt = result.files[index];
+          if (receipt)
+            yield* Effect.forEach(
+              writtenFilePaths({ cwd: input.cwd, ...file }, receipt),
+              fileMetadata.invalidate,
+            );
+        }
+        return result;
+      }),
+      onSuccess: ({ environmentId, input }, registry, result) =>
+        Effect.sync(() => {
+          for (const [index, file] of input.files.entries()) {
+            const receipt = result.files[index];
+            if (receipt)
+              refreshWrite(environmentId, { cwd: input.cwd, ...file }, registry, receipt);
+          }
+        }),
+    }),
     writeFile: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:projects:write-file",
       tag: WS_METHODS.projectsWriteFile,
@@ -341,15 +386,7 @@ export function createProjectEnvironmentAtoms<R, E>(
       ),
       onSuccess: ({ environmentId, input }, registry, result) =>
         Effect.sync(() => {
-          // A diff can be rooted at a nested repository inside the editor's workspace.
-          let directory = input.cwd;
-          for (const segment of result.relativePath.split("/")) {
-            const revision = projectFileWriteRevision(environmentId, directory);
-            if (registry.getNodes().has(revision)) registry.update(revision, (count) => count + 1);
-            directory = resolveWorkspaceFilePath(segment, directory);
-          }
-          for (const path of writtenFilePaths(input, result))
-            fileMetadata.refreshPath(environmentId, path, registry);
+          refreshWrite(environmentId, input, registry, result);
         }),
     }),
     // One stream per environment and project, dropped when its last consumer unmounts. Each event

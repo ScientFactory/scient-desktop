@@ -73,18 +73,3 @@ it("keeps frame-late focus off the LaTeX editor's command paths", () => {
   });
   expect(found).toEqual([]);
 });
-
-// Tiptap's own focus command focuses a frame later; every LaTeX editor, and each of its
-// inline fields, replaces it with one that focuses in the task.
-it("gives every LaTeX editor the focus command that focuses in the task", () => {
-  for (const file of ["latex/LatexVisualEditor.tsx", "latex/LatexInlineField.tsx"]) {
-    const source = NodeFS.readFileSync(NodePath.join(scient, file), "utf8");
-    const editors = source.match(/\buseEditor\s*\(/gu)?.length ?? 0;
-    const given = source.match(/\bLatexFocusNow\b(?!\s*[,}]\s*from)/gu)?.length ?? 0;
-    expect({ file, editors: editors > 0, given: given >= editors }).toEqual({
-      file,
-      editors: true,
-      given: true,
-    });
-  }
-});

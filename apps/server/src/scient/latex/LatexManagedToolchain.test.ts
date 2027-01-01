@@ -246,6 +246,8 @@ const makeHarness = (
       ),
       Layer.provideMerge(ServerConfig.layerTest(baseDir, baseDir)),
       Layer.provideMerge(NodeServices.layer),
+      // Only the fixture's unpacked engine should be discoverable, even on a TeX Live host.
+      Layer.provide(Layer.succeed(HostProcess.Environment, {})),
       Layer.provide(Layer.succeed(HostProcess.Platform, input.platform ?? "win32")),
       Layer.provide(Layer.succeed(HostProcess.Architecture, input.arch ?? "x64")),
       Layer.provide(Layer.succeed(TinyTexManifestRef, manifest)),

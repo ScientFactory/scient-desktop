@@ -15,7 +15,7 @@ it.each([0, 1])("maps and edits only banner argument %i when both spellings matc
   expect(block.node.attrs?.layout).toMatchObject({ kind: "macroLayout", role: "heading" });
   // `\textbf` reads its argument without `\long`; the group around the second takes paragraphs.
   expect(
-    block.node.content?.map((field) => [field.attrs?.layout.index, !!field.attrs?.layout.short]),
+    block.node.content?.map((field) => [field.attrs?.layout?.index, !!field.attrs?.layout?.short]),
   ).toEqual([
     [0, true],
     [1, false],

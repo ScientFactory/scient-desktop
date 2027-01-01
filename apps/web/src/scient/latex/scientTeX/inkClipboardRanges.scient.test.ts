@@ -1,0 +1,265 @@
+import { createScientexSession } from "@scientfactory/scientex";
+import { expect, it } from "vite-plus/test";
+
+function source(body: string) {
+  return "\\documentclass{article}\n\\begin{document}\n" + body + "\n\\end{document}";
+}
+const session = (body: string) => createScientexSession(source(body));
+const point = (field: number, caret = 0, block = 0) => ({ block, field, caret });
+const replacement = { plain: "r", markup: "$r$" };
+
+function verify(edit: ReturnType<typeof session>, before: string, after: string) {
+  expect(edit.source()).toBe(source(after));
+  const reopened = createScientexSession(edit.source());
+  expect(edit.paper.length).toBe(reopened.paper.length);
+  for (let i = 0; i < reopened.paper.length; i++)
+    expect(edit.paper.block(i).fields).toEqual(reopened.paper.block(i).fields);
+  expect(edit.paper.history(false)).toBe(true);
+  expect(edit.source()).toBe(source(before));
+}
+
+it.each([
+  "A $a+\\frac{1}{2}+b$ B",
+  "A \\(a+\\frac{1}{2}+b\\) B",
+  "\\[a+\\frac{1}{2}+b\\]",
+  "\\begin{tabular}{ll}A & $\\frac{1}{2}$ \\\\ B & test \\end{tabular}",
+])("replaces a fraction without closing its surrounding math in %s", (body) => {
+  const edit = session(body);
+  const i = edit.paper.block(0).fields.findIndex((f) => f.text === "1");
+  const { from, to, unit } = edit.paper.selectionSteps!(point(i))[1]!;
+  expect(edit.paper.paste!(0, from, to, replacement, unit)).toBe(true);
+  expect(edit.paper.paste!(0, from, to, replacement, unit)).toBe(false);
+  verify(edit, body, body.replace("\\frac{1}{2}", "r"));
+});
+
+it("distinguishes two complete formulas from the runs of a single formula", () => {
+  const body = "A $x$ and $y$ B";
+  const edit = session(body);
+  const from = point(1),
+    to = point(3, 1);
+  expect(edit.paper.clipboard!(0, from, to)?.markup).toBe("$x$ and $y$");
+  expect(edit.paper.paste!(0, from, to, replacement)).toBe(true);
+  verify(edit, body, "A $r$ B");
+});
+
+it("refuses a mixture of prose and inline math inside a formula", () => {
+  const body = "A $x+y$ B";
+  const edit = session(body);
+  expect(
+    edit.paper.paste!(0, point(1), point(1, 1), { plain: "x and y", markup: "$x$ and $y$" }),
+  ).toBe(false);
+  expect(edit.source()).toBe(source(body));
+});
+
+it.each([
+  ["x^2", 1, "{a+b}^2"],
+  ["x^2", 2, "x^{a+b}"],
+  ["x_n", 2, "x_{a+b}"],
+  ["\\frac12", 1, "\\frac{a+b}2"],
+  ["\\frac12", 2, "\\frac1{a+b}"],
+] as const)(
+  "preserves the full bare argument in %s at field %i as %s",
+  (formula, index, result) => {
+    const body = "A $" + formula + "$ B";
+    const edit = session(body);
+    expect(
+      edit.paper.paste!(
+        0,
+        point(index),
+        point(index, 1),
+        { plain: "a+b", markup: "$a+b$" },
+        "field",
+      ),
+    ).toBe(true);
+    verify(edit, body, "A $" + result + "$ B");
+  },
+);
+
+it("keeps a bare script slot writable after cutting", () => {
+  const body = "A $x^2$ B";
+  const edit = session(body);
+  expect(edit.paper.replaceSelection!(0, point(2), point(2, 1), "", "field")).toBe(true);
+  verify(edit, body, "A $x^{}$ B");
+});
+
+it("cuts a complete math object in a padded table cell and pastes back into the same slot", () => {
+  const formula = "$\\frac{1}{2}$";
+  const body = "\\begin{tabular}{ll}A & " + formula + " \\\\ B & test \\end{tabular}";
+  const edit = session(body);
+  const { from, to, unit } = edit.paper.selectionSteps!(point(1))[2]!;
+  const clip = edit.paper.clipboard!(0, from, to, unit)!;
+  expect(clip.markup).toBe(formula);
+  expect(edit.paper.replaceSelection!(0, from, to, "", unit)).toBe(true);
+  expect(edit.source()).toBe(source(body.replace(formula, "")));
+  expect(edit.paper.block(0).fields[1]).toMatchObject({ text: "", cell: { row: 0, column: 1 } });
+  expect(edit.paper.paste!(edit.paper.revision, point(1), point(1), clip)).toBe(true);
+  expect(edit.paper.block(0).fields.map((f) => f.text)).toEqual(["A", "1", "2", "B", "test"]);
+  expect(edit.paper.history(false)).toBe(true);
+  expect(edit.paper.history(false)).toBe(true);
+  expect(edit.source()).toBe(source(body));
+});
+
+it.each([" and $x$ ", " and $x$\n\nnext "])(
+  "keeps both unselected styles when clipping across %j",
+  (gap) => {
+    const body = "A \\textbf{bold}" + gap + "\\emph{italic} B";
+    const edit = session(body);
+    const block = edit.paper.length - 1;
+    const from = point(1, 2),
+      to = point(
+        edit.paper.block(block).fields.findIndex((f) => f.text === "italic"),
+        3,
+        block,
+      );
+    const clip = edit.paper.clipboard!(0, from, to)!;
+    expect(clip.markup).toBe("\\textbf{ld}" + gap + "\\emph{ita}");
+    expect(edit.paper.paste!(0, from, to, replacement)).toBe(true);
+    verify(edit, body, "A \\textbf{bo}$r$\\emph{lic} B");
+    expect(edit.paper.replaceSelection!(edit.paper.revision, from, to, "")).toBe(true);
+    verify(edit, body, "A \\textbf{bo}\\emph{lic} B");
+  },
+);
+
+it("inserts at the end of math without mistaking the closing dollar for an opening one", () => {
+  const body = "Before $x$ after";
+  const edit = session(body);
+  const end = point(1, 1);
+  expect(edit.paper.paste!(0, end, end, replacement)).toBe(true);
+  verify(edit, body, "Before $xr$ after");
+});
+
+it.each([
+  "\\section{Model}\\label{sec:model}",
+  "\\begin{proof}\nBy induction.\n\\end{proof}",
+  "\\begin{equation}x+y\\label{eq:sum}\\end{equation}",
+])("pastes a section on either side of %s without splicing the wrapper", (body) => {
+  const section = "\\section{Results}\\label{sec:results}\n\nWe get $x=2$.";
+  const copy = session(section).paper;
+  const payload = copy.clipboard!(0, point(0), point(2, 1, 1))!;
+  expect(payload.markup).toBe(section);
+  for (const before of [true, false]) {
+    const edit = session(body);
+    const fields = edit.paper.block(0).fields;
+    const caret = before ? point(0) : point(fields.length - 1, fields.at(-1)!.text.length);
+    expect(edit.paper.paste!(0, caret, caret, payload)).toBe(true);
+    verify(edit, body, before ? section + "\n\n" + body : body + "\n\n" + section);
+  }
+});
+
+it("rejects a structural paste inside a heading and over a partial selection", () => {
+  const body = "\\section{Methods}\\label{sec:m}";
+  const edit = session(body);
+  const payload = { plain: "Results", markup: "\\section{Results}" };
+  expect(edit.paper.paste!(0, point(0, 3), point(0, 3), payload)).toBe(false);
+  expect(edit.paper.paste!(0, point(0, 3), point(0, 7), payload)).toBe(false);
+  expect(edit.source()).toBe(source(body));
+});
+
+it("moves a whole section with unresolved citations and math, then undoes both operations", () => {
+  const part = "\\section{Model}\\label{sec:model}\n\nSee \\cite{pending} and $x$.";
+  const rest = "\\section{Next}\\label{sec:next}";
+  const body = part + "\n\n" + rest;
+  const edit = session(body),
+    p = edit.paper;
+  const a = point(0),
+    fields = p.block(1).fields;
+  const z = point(fields.length - 1, fields.at(-1)!.text.length, 1);
+  const clip = p.clipboard!(0, a, z)!;
+  expect(clip.markup).toBe(part);
+  expect(p.replaceSelection!(0, a, z, "")).toBe(true);
+  const dest = point(0, 4);
+  expect(p.paste!(p.revision, dest, dest, clip)).toBe(true);
+  expect(edit.source()).toContain(rest + "\n\n" + part);
+  expect(p.history(false)).toBe(true);
+  expect(p.history(false)).toBe(true);
+  expect(edit.source()).toBe(source(body));
+});
+it.each(["See \\unknown{private} now.", "See % comment\nalso."])(
+  "protects opaque or hidden source on a whole-section cut of %s",
+  (text) => {
+    const body = "\\section{A}\n\n" + text + "\n\nEnd";
+    const edit = session(body),
+      p = edit.paper;
+    expect(p.replaceSelection!(0, point(0), point(0, 3, p.length - 1), "")).toBe(false);
+    expect(edit.source()).toBe(source(body));
+  },
+);
+it.each([
+  "\\begin{proof}Let X.\\end{proof}",
+  "\\section{Let X.}",
+  "\\begin{itemize}\\item Let X.\\end{itemize}",
+])("pastes an inline formula into %s", (body) => {
+  const edit = session(body),
+    p = edit.paper;
+  const fields = p.block(0).fields;
+  const k = fields.findIndex((f) => f.text.includes("X"));
+  const at = fields[k]!.text.indexOf("X");
+  expect(p.paste!(0, point(k, at), point(k, at + 1), { plain: "x", markup: "$x$" })).toBe(true);
+  verify(edit, body, body.replace("X", "$x$"));
+});
+
+it.each(["otherlanguage", "otherlanguage*"])(
+  "keeps the %s language out of editable fields",
+  (env) => {
+    const body = "\\begin{" + env + "}{hebrew}\n\u05e9\u05dc\u05d5\u05dd $x$\n\\end{" + env + "}";
+    const edit = session(body);
+    expect(edit.paper.block(0).fields[0]?.text).toContain("\u05e9\u05dc\u05d5\u05dd");
+    expect(edit.paper.replaceSelection!(0, point(0), point(0), "\u05d0")).toBe(true);
+    verify(edit, body, body.replace("\u05e9", "\u05d0\u05e9"));
+  },
+);
+
+it.each(["$x+y$", "\\(x+y\\)"])(
+  "pastes a copied literal inside %s beside opaque source",
+  (formula) => {
+    const body = "Before " + formula + " and \\unknown{hidden} after.";
+    const edit = session(body);
+    const paper = edit.paper;
+    const i = paper.block(0).fields.findIndex((f) => f.math && f.text.startsWith("x"));
+    const payload = paper.clipboard!(0, point(i), point(i, 1))!;
+    expect(payload.markup).toBe("$x$");
+    expect(paper.paste!(0, point(i), point(i), payload)).toBe(true);
+    expect(paper.paste!(0, point(i), point(i), payload)).toBe(false);
+    verify(edit, body, body.replace("x+y", "xx+y"));
+  },
+);
+
+it("keeps source padding and cell ownership after deleting a leading word", () => {
+  const body =
+    "\\begin{tabular}{|l|l|}\n\\hline\nLeft & First word\\tabularnewline\n\\hline\n\\end{tabular}";
+  const edit = session(body);
+  const i = edit.paper.block(0).fields.findIndex((f) => f.text === "First word");
+  expect(edit.paper.replaceSelection!(0, point(i), point(i, 5), "")).toBe(true);
+  expect(edit.paper.block(0).fields[i]?.text).toBe("word");
+  verify(edit, body, body.replace("First", ""));
+});
+
+it("pastes and clears text inside a math subscript in a table", () => {
+  const body = "\\begin{tabular}{ll}Left & log$_{\\text{2}}$m\\tabularnewline\n\\end{tabular}";
+  const edit = session(body),
+    paper = edit.paper;
+  const i = paper.block(0).fields.findIndex((f) => f.math && f.text === "2");
+  const copy = paper.clipboard!(0, point(i), point(i, 1))!;
+  expect(paper.paste!(0, point(i), point(i), copy)).toBe(true);
+  verify(edit, body, body.replace("2", "22"));
+  expect(paper.replaceSelection!(paper.revision, point(i), point(i, 1), "")).toBe(true);
+  verify(edit, body, body.replace("2", ""));
+});
+
+it("pastes an intact expression beside protected prose without flattening a different payload", () => {
+  const body = "Before $x+y$ and \\unknown{hidden} after.";
+  const edit = session(body),
+    paper = edit.paper;
+  const i = paper.block(0).fields.findIndex((f) => f.math);
+  const payload = paper.clipboard!(0, point(i), point(i, 3))!;
+  expect(payload.markup).toBe("$x+y$");
+  expect(paper.paste!(0, point(i, 3), point(i, 3), payload)).toBe(true);
+  verify(edit, body, body.replace("x+y", "x+yx+y"));
+  expect(
+    paper.paste!(paper.revision, point(i), point(i), {
+      plain: "x+y",
+      markup: "$x+y$ and $z$",
+    }),
+  ).toBe(false);
+  expect(edit.source()).toBe(source(body));
+});

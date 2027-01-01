@@ -330,6 +330,7 @@ import * as LayoutCommandApprovalWrites from "./workspace/LayoutCommandApprovalW
 import * as TaskFolders from "./workspace/TaskFolders.ts";
 import * as KnownWorkspaces from "./workspace/KnownWorkspaces.ts";
 import * as WorkspaceFileSystem from "./workspace/WorkspaceFileSystem.ts";
+import { writeWorkspaceFileBatch } from "./workspace/WorkspaceFileBatch.ts";
 import { PodcastJobs } from "./scient/podcast/PodcastJobs.ts";
 import { generatePodcastText } from "./scient/podcast/generatePodcastText.ts";
 import { TextGeneration } from "./textGeneration/TextGeneration.ts";
@@ -5673,6 +5674,12 @@ export const layerWsRpc = (
                   ),
                 );
               }),
+              { "rpc.aggregate": "workspace" },
+            ),
+          [WS_METHODS.projectsWriteFileBatch]: (input) =>
+            observeRpcEffect(
+              WS_METHODS.projectsWriteFileBatch,
+              writeWorkspaceFileBatch(workspaceFileSystem, input, projectFileFailureContext),
               { "rpc.aggregate": "workspace" },
             ),
           [WS_METHODS.projectsSubscribePodcastJobs]: (input) =>

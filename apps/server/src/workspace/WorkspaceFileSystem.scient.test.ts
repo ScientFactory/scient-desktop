@@ -24,6 +24,7 @@ import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as KnownWorkspaces from "./KnownWorkspaces.ts";
 import * as WorkspaceEntries from "./WorkspaceEntries.ts";
 import * as WorkspaceFileSystem from "./WorkspaceFileSystem.ts";
+import { writeWorkspaceFileBatch } from "./WorkspaceFileBatch.ts";
 import * as WorkspacePaths from "./WorkspacePaths.ts";
 import { fileContentRevision } from "@t3tools/shared/fileContentRevision";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
@@ -130,6 +131,154 @@ const makeWslHost = Effect.gen(function* () {
 });
 
 it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive (Scient)", (it) => {
+  describe("guarded group saves", () => {
+    const prepare = Effect.gen(function* () {
+      const service = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+      const cwd = yield* makeTempDir;
+      const paths = ["paper.tex", "parts/section.tex"];
+      const files = yield* Effect.forEach(paths, (relativePath) =>
+        Effect.gen(function* () {
+          yield* writeTextFile(cwd, relativePath, "\uFEFFbefore\n");
+          const original = yield* service.readFile({ cwd, relativePath });
+          return {
+            relativePath,
+            contents: "after " + relativePath,
+            mutationId: NodeCrypto.randomUUID(),
+            expectedRevision: original.revision,
+          };
+        }),
+      );
+      const save = (members = files, writeFile: typeof service.writeFile = service.writeFile) =>
+        writeWorkspaceFileBatch({ ...service, writeFile }, { cwd, files: members }, () => ({
+          failure: "operation_failed",
+          publicationOutcome: "unchanged",
+        }));
+      const read = () =>
+        Effect.forEach(paths, (relativePath) => service.readFile({ cwd, relativePath }));
+      return { cwd, files, save, read, service };
+    });
+
+    it.effect(
+      "preflights stale, aliased, managed and non-round-trippable members before writing",
+      () =>
+        Effect.gen(function* () {
+          const { files, save, read } = yield* prepare;
+          const first = files[0]!;
+          const last = files[1]!;
+          for (const extra of [
+            { expectedRevision: "stale" },
+            { relativePath: "./paper.tex" },
+            { relativePath: ".scient/skills.lock.json" },
+            { mutationId: first.mutationId },
+            { contents: "binary\0" },
+            { contents: "\uD800" },
+          ]) {
+            yield* save([first, { ...last, ...extra }], () => Effect.die("unexpected write")).pipe(
+              Effect.flip,
+            );
+          }
+          expect((yield* read()).map((file) => file.contents)).toEqual(["before\n", "before\n"]);
+        }),
+    );
+
+    it.effect("returns ordered receipts, tolerates a lost response and refuses a mixed retry", () =>
+      Effect.gen(function* () {
+        const { cwd, files, save, read } = yield* prepare;
+        const receipts = yield* save();
+        expect(receipts.files.map((file) => file.mutationId)).toEqual(
+          files.map((file) => file.mutationId),
+        );
+        expect(yield* save()).toEqual(receipts);
+        yield* writeTextFile(cwd, "parts/section.tex", "outside");
+        const error = yield* save().pipe(Effect.flip);
+        expect(error.failure).toBe("revision_conflict");
+        expect((yield* read()).map((file) => file.contents)).toEqual([
+          files[0]!.contents,
+          "outside",
+        ]);
+      }),
+    );
+
+    it.effect("undoes an acknowledged write when its verification read fails", () =>
+      Effect.gen(function* () {
+        const { service, cwd, files, read } = yield* prepare;
+        let failNextRead = false;
+        const error = yield* writeWorkspaceFileBatch(
+          {
+            ...service,
+            writeFile: (input) =>
+              service.writeFile(input).pipe(
+                Effect.tap(() =>
+                  Effect.sync(() => {
+                    failNextRead = input.mutationId !== undefined;
+                  }),
+                ),
+              ),
+            readFile: (input) => {
+              if (!failNextRead) return service.readFile(input);
+              failNextRead = false;
+              return Effect.fail(
+                new WorkspaceFileSystem.WorkspaceFileSystemOperationError({
+                  workspaceRoot: cwd,
+                  relativePath: input.relativePath,
+                  resolvedPath: input.relativePath,
+                  operationPath: input.relativePath,
+                  operation: "read",
+                  cause: new Error("transient failure"),
+                }),
+              );
+            },
+          },
+          { cwd, files },
+          () => ({ failure: "operation_failed" }),
+        ).pipe(Effect.flip);
+        expect(error.failure).toBe("revision_conflict");
+        expect(error.publicationOutcome).toBe("unchanged");
+        expect((yield* read()).map((file) => file.revision)).toEqual(
+          files.map((file) => file.expectedRevision),
+        );
+      }),
+    );
+
+    it.effect.each([
+      { race: true, title: "leaves a concurrent edit intact and reports uncertainty" },
+      { race: false, title: "rolls back byte-for-byte and rejects stale receipts" },
+    ])("$title", ({ race }) =>
+      Effect.gen(function* () {
+        const { service, cwd, files, save, read } = yield* prepare;
+        const path = yield* Path.Path;
+        const fs = yield* FileSystem.FileSystem;
+        const result = yield* save(files, (input) =>
+          Effect.gen(function* () {
+            if (input.relativePath === files[1]!.relativePath) {
+              if (race)
+                yield* fs
+                  .writeFileString(path.join(cwd, "paper.tex"), "outside")
+                  .pipe(Effect.orDie);
+              return yield* new WorkspaceFileSystem.WorkspaceFileChangedError({
+                workspaceRoot: cwd,
+                relativePath: input.relativePath,
+                resolvedPath: path.join(cwd, input.relativePath),
+              });
+            }
+            return yield* service.writeFile(input);
+          }),
+        ).pipe(Effect.flip);
+        const after = yield* read();
+        expect(result.publicationOutcome).toBe(race ? undefined : "unchanged");
+        expect(after[0]!.contents).toBe(race ? "outside" : "before\n");
+        expect(after[1]!.revision).toBe(files[1]!.expectedRevision);
+        if (!race) {
+          expect(after[0]!.revision).toBe(files[0]!.expectedRevision);
+          yield* save().pipe(Effect.flip);
+          expect((yield* read()).map((file) => file.revision)).toEqual(
+            files.map((file) => file.expectedRevision),
+          );
+        }
+      }),
+    );
+  });
+
   describe("readFile", () => {
     // Windows cannot hold a file name that ends in a space.
     it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(

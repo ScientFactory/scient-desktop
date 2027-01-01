@@ -4,7 +4,7 @@ import { useLayoutEffect, useState } from "react";
 import { expect, it } from "vite-plus/test";
 import { page } from "vitest/browser";
 import { batch, press } from "./latexCdpInput.testkit";
-import { LatexDocumentSettings } from "./LatexDocumentSettings";
+import { DocumentSettings as LatexDocumentSettings } from "./scientTeX/DocumentSettings";
 import { updateLatexDocumentSettingsSource } from "./latexDocumentSettingsSource";
 import { latexDocumentLanguage } from "./latexLanguage";
 import "~/index.css";
@@ -162,3 +162,26 @@ function _createFixture() {
   };
 }
 type _Fixture = ReturnType<typeof _createFixture>;
+
+it("shows readable page fields and protects custom formatting when applying an unrelated change", async () => {
+  await using fixture = _createFixture();
+  fixture.cleanup.defer(() => _cleanupFixture0(fixture));
+  const preamble = String.raw`\usepackage{fancyhdr}
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\leftmark}
+\fancyfoot[R]{\textbf{Special}}
+`;
+  await mount(fixture, preamble);
+  await page.getByText("Headers and footers", { exact: true }).click();
+  await expect
+    .element(page.getByRole("textbox", { name: "Left header", exact: true }))
+    .toHaveValue("Chapter title");
+  const footer = page.getByRole("textbox", { name: "Right footer", exact: true });
+  await expect.element(footer).toHaveValue("Custom format");
+  await expect.element(footer).toBeDisabled();
+  await chooseLanguage("Hebrew");
+  await page.getByRole("button", { name: "Apply", exact: true }).click();
+  expect(fixture.applyCount).toBe(1);
+  expect(fixture.source).toContain("\\fancyfoot[R]{\\textbf{Special}}");
+});

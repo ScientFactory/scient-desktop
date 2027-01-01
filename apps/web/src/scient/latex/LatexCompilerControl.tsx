@@ -11,16 +11,15 @@ import {
 import { DockCommandItem, DockCommandRadioItem } from "../writing/dockChrome";
 import {
   LATEX_COMPILER_CHOICES,
-  declaredLatexCompiler,
-  latexCompilerDeclaration,
   latexCompilerAvailabilityLabel,
   isLatexCompilerUnavailable,
   type LatexCompilerChoice,
-} from "./latexCompiler";
+} from "./compilerChoices";
 import { T, useGT, useMessages, Var } from "gt-react";
 
 export interface LatexCompilerControlProps {
-  source: string | null;
+  selected: LatexCompilerChoice | "unread" | "source-declaration";
+  declaration: string | null;
   report: ScientLatexToolchainReport | null;
   offline: boolean;
   blockedReason: string | null;
@@ -34,12 +33,7 @@ export interface LatexCompilerControlProps {
 function LatexCompilerMenuItems(props: LatexCompilerControlProps) {
   const gt = useGT();
   const messages = useMessages();
-  const compiler = props.source === null ? null : declaredLatexCompiler(props.source);
-  const declaration = props.source === null ? null : latexCompilerDeclaration(props.source);
-  const selected =
-    props.source === null
-      ? "unread"
-      : (compiler ?? (declaration === null ? "automatic" : "source-declaration"));
+  const { selected, declaration } = props;
   return (
     <DropdownMenuGroup>
       {props.blockedReason ? <DropdownMenuLabel>{props.blockedReason}</DropdownMenuLabel> : null}

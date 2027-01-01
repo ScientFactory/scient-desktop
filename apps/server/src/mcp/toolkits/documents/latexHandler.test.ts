@@ -1,4 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Tests exercise the real project filesystem boundary.
+import { directoryLink, fileLink } from "../../../scient/latex/directoryLink.testkit.ts";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -734,12 +735,19 @@ describe("Scient LaTeX build handler", () => {
       yield* Effect.promise(() => writeTex(root));
       const outsideTex = yield* Effect.promise(() => writeTex(outside, "outside.tex"));
       yield* Effect.promise(() => NodeFSP.writeFile(NodePath.join(root, "notes.txt"), "notes"));
-      yield* Effect.promise(() => NodeFSP.symlink(outsideTex, NodePath.join(root, "linked.tex")));
-      yield* Effect.promise(() => NodeFSP.symlink(outside, NodePath.join(root, "linked-output")));
+      const leaf = yield* Effect.promise(() =>
+        fileLink(outsideTex, NodePath.join(root, "linked.tex")),
+      );
+      yield* Effect.promise(() => directoryLink(outside, NodePath.join(root, "linked-output")));
       const builds = makeBuildService({ initial: snapshot() });
       const { context } = yield* makeContext(root, builds);
 
-      for (const sourcePath of [outsideTex, "../outside.tex", "notes.txt", "linked.tex"]) {
+      for (const sourcePath of [
+        outsideTex,
+        "../outside.tex",
+        "notes.txt",
+        leaf ? "linked.tex" : "linked-output/outside.tex",
+      ]) {
         const result = yield* runBuild(
           buildScientLatexForInvocation({ ...defaultInput, sourcePath }),
           context,

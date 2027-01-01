@@ -778,6 +778,29 @@ export const ProjectWriteFileResult = Schema.Struct({
 });
 export type ProjectWriteFileResult = typeof ProjectWriteFileResult.Type;
 
+// SCIENT-FORK:START — Save an edit spanning several existing text files.
+export const PROJECT_WRITE_FILE_BATCH_MAX_FILES = 64;
+
+export const ProjectWriteFileBatchInput = Schema.Struct({
+  cwd: TrimmedNonEmptyString,
+  files: Schema.Array(
+    Schema.Struct({
+      relativePath: FilePathString.check(Schema.isMaxLength(PROJECT_FILE_PATH_MAX_LENGTH)),
+      contents: Schema.String,
+      expectedRevision: TrimmedNonEmptyString,
+      mutationId: TrimmedNonEmptyString,
+    }),
+  ).check(Schema.isMinLength(1), Schema.isMaxLength(PROJECT_WRITE_FILE_BATCH_MAX_FILES)),
+});
+export type ProjectWriteFileBatchInput = typeof ProjectWriteFileBatchInput.Type;
+
+/** Receipts are in input order. Reconcile every participant after an uncertain failure. */
+export const ProjectWriteFileBatchResult = Schema.Struct({
+  files: Schema.Array(ProjectWriteFileResult),
+});
+export type ProjectWriteFileBatchResult = typeof ProjectWriteFileBatchResult.Type;
+// SCIENT-FORK:END
+
 export const PODCAST_UPLOAD_CHUNK_BYTES = 256 * 1024;
 export const MAX_PODCAST_AUDIO_BYTES = 48 * 1024 * 1024;
 export const MAX_PODCAST_SCRIPT_CHARACTERS = 80_000;

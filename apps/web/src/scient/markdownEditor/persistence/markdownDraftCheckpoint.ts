@@ -80,6 +80,7 @@ const GenericSaveState = Schema.Struct({
   failureKind: Schema.NullOr(
     Schema.Literals([
       "conflict",
+      "rolled_back",
       "transient",
       "operation",
       "disconnected",

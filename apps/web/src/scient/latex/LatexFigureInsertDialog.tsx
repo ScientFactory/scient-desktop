@@ -15,7 +15,6 @@ import { Button } from "~/components/ui/button";
 import { useAssetUrlState } from "~/assets/assetUrls";
 import type { AssetResource } from "@t3tools/contracts/assets";
 import { uploadLatexImage } from "./imageUpload";
-import { latexFigureSource } from "./figureSource";
 import { T, useGT } from "gt-react";
 
 export function LatexFigureInsertDialog(props: {
@@ -24,8 +23,7 @@ export function LatexFigureInsertDialog(props: {
   environmentId: EnvironmentId;
   cwd: string;
   relativePath: string;
-  source: string;
-  onInsert: (source: string) => void;
+  onInsert: (choice: { assetPath: string; caption: string; width: number }) => void;
   onCancel?: (outside: boolean) => void;
 }) {
   const uploading = useRef(false);
@@ -70,8 +68,8 @@ export function LatexFigureInsertDialog(props: {
                 onBusyChange={(busy) => {
                   uploading.current = busy;
                 }}
-                onInsert={(source) => {
-                  props.onInsert(source);
+                onInsert={(choice) => {
+                  props.onInsert(choice);
                   props.onOpenChange(false);
                 }}
               />
@@ -153,15 +151,7 @@ function FigurePicker(
       setPendingUpload(false);
       props.onBusyChange(false);
     }
-    props.onInsert(
-      latexFigureSource({
-        documentPath: props.relativePath,
-        assetPath,
-        source: props.source,
-        caption,
-        width,
-      }),
-    );
+    props.onInsert({ assetPath, caption, width });
   };
   return (
     <form

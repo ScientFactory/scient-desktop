@@ -1,3 +1,4 @@
+import { directoryLink } from "./directoryLink.testkit.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeOS from "node:os";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -510,7 +511,7 @@ it.effect(
       '{"pid":2147483647}',
     );
     yield* f.fs.writeFileString(f.path.join(outside, "sentinel"), "Not owned by the cache");
-    yield* f.fs.symlink(outside, link);
+    yield* Effect.promise(() => directoryLink(outside, link));
     const realKill = process.kill;
     yield* Effect.acquireRelease(
       Effect.sync(() =>

@@ -377,18 +377,6 @@ type LoadAt = (
 type DeferAt = (text: string, maybe: boolean) => void;
 
 /**
- * The declarations of a package or class Visual can read, as preamble text: each made at the
- * top level and unconditionally, in order; the rest is package code Visual never runs.
- * `declared` holds what earlier files declared, in load order, so a later change to it counts.
- */
-export function readablePackageDeclarations(
-  text: string,
-  declared: Set<string> = new Set(),
-): string {
-  return readDeclarations(text, declared, false, () => text);
-}
-
-/**
  * Read `text` in order, a package's or the document's own (`own`: kept whole), noting what it
  * declares. Each file it loads or inputs is read at that statement, so what it declares is known
  * to the statements after it. `project` is the project's own text. Text TeX only `maybe` reads

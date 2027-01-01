@@ -11,27 +11,20 @@ import {
   DialogPanel,
 } from "~/components/ui/dialog";
 import { useFocusOnOpen } from "../writing/menuCommand";
-import { withoutComments } from "./latexAuthoringModel";
 import { T, useGT } from "gt-react";
 
+export type BibliographyChoice = { mode: string; fileKey: string; style: string };
 export function LatexBibliographyDialog(props: {
   open: boolean;
-  source: string;
+  options: { biblatex: boolean; natbib: boolean; linked: boolean; styled: boolean };
   onClose: () => void;
   /** In the task that closes the dialog; `outside` when a press elsewhere closed it. */
   onCancel: (outside: boolean) => void;
-  onInsert: (source: string) => void;
+  onInsert: (choice: BibliographyChoice) => void;
   onClosed: () => void;
 }) {
   const gt = useGT();
-  const source = withoutComments(props.source);
-  const biblatex = /\\(?:usepackage|RequirePackage)(?:\[[^\]]*\])?\s*\{[^{}]*\bbiblatex\b/u.test(
-    source,
-  );
-  const natbib = /\\(?:usepackage|RequirePackage)(?:\[[^\]]*\])?\s*\{[^{}]*\bnatbib\b/u.test(
-    source,
-  );
-  const linked = /\\addbibresource\b/u.test(source);
+  const { biblatex, natbib, linked, styled } = props.options;
   const [mode, setMode] = useState("file");
   const [file, setFile] = useState("");
   const [style, setStyle] = useState(natbib ? "plainnat" : "plain");
@@ -43,7 +36,7 @@ export function LatexBibliographyDialog(props: {
   // In the opening command's task, so the next keys reach the dialog.
   const [, fieldRef] = useFocusOnOpen<HTMLElement>(props.open);
   // The insertion or the return to the editor happens in the task that closes the dialog.
-  const close = (outside: boolean, value?: string) => {
+  const close = (outside: boolean, value?: BibliographyChoice) => {
     if (value !== undefined) props.onInsert(value);
     else props.onCancel(outside);
     props.onClose();
@@ -75,14 +68,7 @@ export function LatexBibliographyDialog(props: {
             onSubmit={(event) => {
               event.preventDefault();
               if (!valid) return;
-              const value = biblatex
-                ? String.raw`\printbibliography`
-                : mode === "manual"
-                  ? "\\begin{thebibliography}{99}\n\\bibitem{reference1} \n\\end{thebibliography}"
-                  : (/\\bibliographystyle\b/u.test(source)
-                      ? ""
-                      : `\\bibliographystyle{${style}}\n`) + `\\bibliography{${fileKey}}`;
-              close(false, value);
+              close(false, { mode, style, fileKey });
             }}
           >
             {!biblatex && (
@@ -110,7 +96,7 @@ export function LatexBibliographyDialog(props: {
                         onChange={(event) => setFile(event.target.value)}
                       />
                     </label>
-                    {!/\\bibliographystyle\b/u.test(source) && (
+                    {!styled && (
                       <label>
                         <T context="bibliography style">Style</T>
                         <LatexSelect

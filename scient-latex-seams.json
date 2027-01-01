@@ -7,6 +7,9 @@
     "apps/web/src/scient/pdf",
     "apps/server/src/scient/documentArtifacts",
     "packages/scient-document-artifacts",
+    "packages/scientex",
+    "packages/scientex-integration",
+    "packages/ink",
     "packages/scient-pdf-validation"
   ],
   "ownedFiles": [
@@ -39,9 +42,6 @@
     "apps/web/src/scient/documents/useLatexInstallation.ts",
     "apps/web/src/scient/fileSurfaces/scientFileEditorBindings.tsx",
     "scripts/generate-math-symbol-glyphs.mjs",
-    "apps/web/latex-visual-benchmark.html",
-    "apps/web/latexVisualBenchmark.config.ts",
-    "apps/web/scripts/latex-visual-benchmark.ts",
     "packages/contracts/src/fileCitations.ts",
     "packages/shared/src/composerCitations.ts",
     "packages/shared/src/pdfCitations.ts",
@@ -179,11 +179,6 @@
       "path": "apps/server/vite.config.ts",
       "anchor": "src/pdf.worker.ts",
       "purpose": "Emit pdfjs' sibling fake-worker module so packaged PDF validation can load it."
-    },
-    {
-      "path": "knip.jsonc",
-      "anchor": "latexVisualBenchmark.config.ts",
-      "purpose": "Register the Visual LaTeX benchmark's production build configuration, page entry and runner."
     },
     {
       "path": "apps/web/src/components/files/AttachmentFilePreview.tsx",

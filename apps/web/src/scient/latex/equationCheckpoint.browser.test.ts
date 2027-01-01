@@ -7,7 +7,7 @@ import {
   retainEquationDatabase,
   retireHeldKey,
 } from "./equationCheckpoint";
-import { discardHeldKey, readStoredRecovery, restoreHeldKeys } from "./visualRecovery";
+import { discardHeldKey, readStoredRecovery, restoreHeldKeys } from "./scientTeX/visualRecovery";
 
 it("keeps separate interactions, refuses stale discard and never replays held keys", async () => {
   const key = randomUUID();

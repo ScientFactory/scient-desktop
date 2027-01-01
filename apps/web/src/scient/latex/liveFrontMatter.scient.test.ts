@@ -24,7 +24,7 @@ it("keeps superscripts, line spacing and small paragraphs live through a name ed
     "latexInlineMath",
     "spacedBreak",
   ]);
-  expect(addresses!.attrs?.layout.kind).toBe("small");
+  expect(addresses!.attrs?.layout?.kind).toBe("small");
   expect(addresses!.content!.map((n) => n.type)).toEqual(["paragraph", "paragraph"]);
   names!.content![0]!.content![0]!.text = "Anne";
   expect(applyLatexVisualDocumentChange(source, projected, next)?.source).toBe(

@@ -4,7 +4,7 @@ import {
   introducesLatexParagraphDirection,
   latexParagraphDirectionSupported,
   prepareLatexParagraphDirectionSetup,
-} from "./latexParagraphDirectionSetup";
+} from "@scientfactory/scientex/latexParagraphDirectionSetup";
 import { applyLatexVisualDocumentChange, projectLatexVisualDocument } from "./latexVisualDocument";
 
 const document = (setup = "") =>

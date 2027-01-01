@@ -9,7 +9,7 @@ import {
   flushVisualDraft,
   readPersistedVisualDraft,
   readVisualDraftForSource,
-} from "./visualDrafts";
+} from "./scientTeX/visualDrafts";
 
 const keys = [
   "versioned",

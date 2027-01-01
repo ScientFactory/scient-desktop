@@ -1,5 +1,5 @@
 import type { MarkdownPersistenceLease } from "~/scient/markdownEditor/persistence/markdownPersistenceRegistry";
-import { planVisualFileEdit } from "./latexProjectVisual";
+import { planVisualFileEdit, type PhysicalLatexSourceEdit } from "./latexProjectVisual";
 import {
   createLatexEditorSourceSnapshot,
   invertLatexSourcePatches,
@@ -16,6 +16,9 @@ export function applyVisualFileEdit(
   lease: Pick<MarkdownPersistenceLease, "documentId" | "target" | "getSnapshot" | "applyEdit">,
   editVersion: number,
   request: LatexVisualEditRequest,
+  commit: (
+    edit: PhysicalLatexSourceEdit,
+  ) => ReturnType<MarkdownPersistenceLease["applyEdit"]> = lease.applyEdit,
 ): LatexVisualEditOutcome {
   const current = lease.getSnapshot();
   const path = lease.target.relativePath;
@@ -38,7 +41,7 @@ export function applyVisualFileEdit(
       snapshot: request.snapshot,
       inverseEdit: { source: request.snapshot.source, patches: [] },
     };
-  const outcome = lease.applyEdit(edit);
+  const outcome = commit(edit);
   if (!outcome.accepted)
     return { accepted: false, reason: `The source edit was refused (${outcome.reason}).` };
   const accepted = lease.getSnapshot().draftSource;

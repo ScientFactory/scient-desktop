@@ -1,4 +1,3 @@
-import type { JSONContent } from "@tiptap/core";
 import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
 import { expect } from "vite-plus/test";
 import { invertLatexSourcePatches } from "./latexSourceEditPlan";
@@ -7,6 +6,8 @@ import {
   projectLatexVisualDocument,
   type LatexVisualDocument,
 } from "./latexVisualDocument";
+
+type JSONContent = LatexVisualDocument["content"];
 
 export const article = (body: string, preamble = "") =>
   `\\documentclass{article}\n${preamble}\\begin{document}\n${body}\n\\end{document}\n`;
@@ -55,16 +56,6 @@ export const saveBlocks = (
   blocks: JSONContent[],
 ) => applyLatexVisualDocumentChange(source, projection, { type: "doc", content: blocks });
 
-/** Saves the opened content as `rewrite` returns it edited. */
-export function saveRewrite<Args extends unknown[]>(
-  source: string,
-  projection: LatexVisualDocument,
-  rewrite: (content: JSONContent, ...args: Args) => JSONContent,
-  ...args: Args
-) {
-  return applyLatexVisualDocumentChange(source, projection, rewrite(projection.content, ...args));
-}
-
 function checkedEdit(source: string, action: (content: JSONContent) => void, untouched: boolean) {
   const { projection, content } = project(source);
   if (untouched) {
@@ -92,10 +83,3 @@ export const retype = (from: string, to: string) => (content: JSONContent) => {
   if (!node) throw new Error(`no text ${from}`);
   node.text = node.text!.replace(from, to);
 };
-
-/** A copy of `content` with the first text containing `from` retyped. */
-export function withText(content: JSONContent, from: string, to: string) {
-  const next = structuredClone(content);
-  retype(from, to)(next);
-  return next;
-}

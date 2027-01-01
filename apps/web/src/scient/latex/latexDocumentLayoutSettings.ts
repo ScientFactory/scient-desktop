@@ -10,43 +10,8 @@ import { latexLengthInches, latexVisualLayoutProfile } from "./latexVisualLayout
 import { latexRunningPageSourceFields, latexRunningPageStyle } from "./latexPageLayouts";
 import { latexDocumentLanguage } from "./latexLanguage";
 
-export interface DocumentLayoutSettings {
-  columns?: 1 | 2;
-  columnGap?: string;
-  columnRule?: string;
-  lineSpacing?: number;
-  paragraphIndent?: string;
-  paragraphGap?: string;
-  alignment?: "justify" | "left";
-  paperWidth?: string;
-  paperHeight?: string;
-  gutter?: string;
-  mirroredMargins?: boolean;
-  engine?: "pdflatex" | "xelatex" | "lualatex";
-  /** "default", a generic family, or the name of a catalogue font (written for the document's engine). */
-  fontFamily?: string;
-  mainFont?: string;
-  sansFont?: string;
-  monoFont?: string;
-  headerLeft?: string;
-  headerCenter?: string;
-  headerRight?: string;
-  footerLeft?: string;
-  footerCenter?: string;
-  footerRight?: string;
-  pageNumbering?: "arabic" | "roman" | "Roman" | "alph" | "Alph";
-  headingSize?: number;
-  headingBefore?: string;
-  headingAfter?: string;
-  numberingDepth?: number;
-  titleSize?: number;
-  firstPageStyle?: "default" | "same" | "plain" | "empty";
-  evenHeaderLeft?: string;
-  evenHeaderRight?: string;
-  evenFooterLeft?: string;
-  evenFooterRight?: string;
-}
-
+import type { DocumentLayoutSettings } from "./settingsView";
+export type { DocumentLayoutSettings } from "./settingsView";
 /** The default-family declaration written for each generic family. */
 const FAMILY_DEFAULTS = { serif: "rmdefault", "sans-serif": "sfdefault", monospace: "ttdefault" };
 /** `\familydefault` holds a generic (`\rmdefault`) or a font family code (`qtm`) for a catalogue font. */

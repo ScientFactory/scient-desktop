@@ -33,7 +33,7 @@ describe("shared editable containers", () => {
     );
     const original = openWhole(source);
     const next = structuredClone(original.content);
-    next.content![0]!.attrs!.rows[0][1] = "Before \\(y^2\\) after \\textbf{bold}";
+    next.content![0]!.attrs!.rows![0]![1] = "Before \\(y^2\\) after \\textbf{bold}";
     const changed = applyLatexVisualDocumentChange(source, original, next);
     expect(changed).not.toBeNull();
     expect(changed!.source).toContain("Alpha & Before \\(y^2\\) after \\textbf{bold}");

@@ -160,7 +160,7 @@ const harness = Effect.fnUntraced(function* (
     ),
     Layer.provide(configLayer),
     Layer.provide(Layer.succeed(HostProcess.Environment, {})),
-    Layer.provide(Layer.succeed(HostProcess.Platform, "darwin")),
+    // Workspace durability uses the real filesystem and its directory sync rules.
     Layer.provide(Layer.succeed(SpawnExecutableResolution, (command) => command)),
     Layer.provide(NodeServices.layer),
   );

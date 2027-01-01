@@ -21,7 +21,7 @@ import type { MathInputController } from "~/scient/math/input/controller";
 import { sourceMathController, sourceMathOwnsEvent } from "~/scient/math/input/sourceAdapter";
 import { installLatexFileCompletion } from "~/scient/latex/latexFileCompletion";
 import { bibliographyPaths } from "~/scient/latex/latexAuthoringModel";
-import { useLatexCitationSuggestions } from "~/scient/latex/useLatexCitationSuggestions";
+import { useLatexCitationSuggestions } from "~/scient/latex/source/useLatexCitationSuggestions";
 import type { MarkdownPersistenceLease } from "~/scient/markdownEditor/persistence/markdownPersistenceRegistry";
 import {
   diffSourceLines,

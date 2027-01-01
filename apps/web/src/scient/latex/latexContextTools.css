@@ -137,7 +137,9 @@
 .scient-latex-context-tools[data-inspector] .scient-latex-context-toolbar [aria-invalid="true"] {
   border-color: var(--destructive);
 }
-.scient-latex-context-tools[data-inspector] .scient-latex-context-toolbar > button {
+.scient-latex-context-tools[data-inspector]
+  .scient-latex-context-toolbar
+  > button:not(.scient-markdown-command-button) {
   justify-self: start;
   border: 0;
   border-radius: 4px;

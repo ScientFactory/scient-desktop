@@ -1,14 +1,16 @@
-import { sha256 } from "@noble/hashes/sha2";
-import { bytesToHex } from "@noble/hashes/utils";
-import type { LatexBuildPageAnchors, LatexSourcePageAnchors } from "./latexPageMarkers";
 import {
   validateDocumentSourcePatches,
   DocumentSourcePatchError,
   type DocumentSourceEdit,
   type DocumentSourcePatch,
 } from "@scientfactory/scient-document";
-import type { LatexSourceEdit } from "./latexSourceEditPlan";
-import { bindProjectSpan, insertionSpan, repeatedProjectSpans } from "./latexProjectRanges";
+import type { LatexSourceEdit, LatexVisualEditRequest } from "./latexSourceEditPlan";
+import {
+  bindProjectSpan,
+  insertionSpan,
+  publishProjectSpans,
+  repeatedProjectSpans,
+} from "./latexProjectRanges";
 import { latexSourceEditKeepsLocks, projectLatexVisualDocument } from "./latexVisualDocument";
 import { latexOpensConditional } from "./latexDocumentOwnCommands";
 import {
@@ -39,6 +41,8 @@ export interface SourceSpan {
 export interface VisualProjectDocument {
   source: string;
   spans: SourceSpan[];
+  /** In expansion order, even if a file contributes no visible bytes. */
+  includeTrace?: { parent: number; command: string; target: string }[];
   paths: string[];
   /** Included files not read yet; the document waits for them. */
   missing: string[];
@@ -101,7 +105,7 @@ export interface VisualProjectAssemblyOptions {
 
 // A larger project keeps its remaining includes in place as source, include by include.
 const INCLUDE_LIMIT = 4096;
-const SOURCE_LIMIT = 4_000_000;
+export const SOURCE_LIMIT = 4_000_000;
 const DEPTH_LIMIT = 32;
 // Files one assembly may ask for in all, and at once. Includes past them stay in place.
 const READ_LIMIT = 1024;
@@ -139,6 +143,7 @@ const DEFINITION_COMMANDS = new Set([
 const INSPECTED = new Set([
   ...DEFINITION_COMMANDS,
   "newif",
+  "usepackage",
   "loop",
   "fi",
   "else",
@@ -406,7 +411,7 @@ export function assembleVisualProject(
     path: string,
     stack: readonly string[],
     imports: readonly string[],
-    subfile: boolean,
+    bodyOnly: boolean,
     // Text of the including files still to come after this one.
     reserve: number,
   ) => {
@@ -433,10 +438,11 @@ export function assembleVisualProject(
     const clean = scan.masked;
     let search: string[] = [];
     let preambleEnd: number | undefined;
+    let docmute = false;
     if (scan.unfollowed) result.incomplete = unread = true;
     let start = 0,
       end = source.length;
-    if (subfile) {
+    if (bodyOnly) {
       const boundary = latexDocumentBoundary(source);
       if (boundary) {
         start = boundary.bodyFrom;
@@ -477,6 +483,19 @@ export function assembleVisualProject(
       const after = at + token[0].length;
       if (!(name.startsWith("if") || INCLUDE_COMMANDS.has(name) || INSPECTED.has(name))) continue;
       const skipped = conditions.includes("skip");
+      // docmute lets an ordinary input be a standalone document. Require
+      // an unconditional, literal package declaration in the root preamble.
+      if (name === "usepackage") {
+        if (
+          path === root &&
+          depth === 0 &&
+          conditions.length === 0 &&
+          next(/\s*\{\s*docmute\s*\}/uy, after) &&
+          at < (preambleEnd ??= latexPreambleEnd(source))
+        )
+          docmute = true;
+        continue;
+      }
       if (name === "newif") {
         // The flag it declares is not opened here.
         const declaration = next(/\\[A-Za-z@]+/uy, latexSpacesEnd(source, after, end));
@@ -724,8 +743,22 @@ export function assembleVisualProject(
       }
       append(source.slice(cursor, at), path, cursor, occurrence);
       cursor = after + consumed;
+      (result.includeTrace ??= []).push({
+        parent: occurrence,
+        command: source.slice(at, cursor),
+        target: targetPath,
+      });
       if (pageBreak) append("\n\\clearpage\n", null, 0, occurrence);
-      expand(targetPath, [...stack, path], nextImports, nextSubfile, tail);
+      // Reuse subfile body spans, without changing the include's directory.
+      // Preserve the original physical offsets for edits and undo.
+      const muted =
+        docmute &&
+        (name === "input" || name === "include") &&
+        at > (preambleEnd ?? source.length) &&
+        /^\s*(?:\\nonstopmode\s*)?\\documentclass(?![A-Za-z@])/u.test(
+          scanLatexProjectFile(included.contents).masked,
+        );
+      expand(targetPath, [...stack, path], nextImports, nextSubfile || muted, tail);
       // File EOF ends a TeX input line, including an unterminated comment.
       if (last !== "\n") append("\n", null, 0, occurrence);
       if (ended) {
@@ -807,6 +840,7 @@ export function assembleVisualProject(
   result.missing = [...new Set(result.missing)];
   result.absent = [...absent].filter((path) => !files.has(path));
   result.errors = [...new Set(result.errors)];
+  publishProjectSpans(result.spans);
   return result;
 }
 
@@ -895,10 +929,74 @@ function equivalentRange(
  * New text with the line end of the file it goes into. The writer reads the assembled paper, which
  * looks like CRLF as soon as one of its files is.
  */
-function withFileLineEnds(contents: string, text: string): string {
+export function withFileLineEnds(contents: string, text: string): string {
   return contents.includes("\n") && !contents.includes("\r\n")
     ? text.replaceAll("\r\n", "\n")
     : text;
+}
+
+/** Keep the exact ordered include tree, even when deleting all text in a chapter.
+ * A byte-preserving command can otherwise disappear into a comment or group. */
+export function sameVisualIncludes(before: VisualProjectDocument, after: VisualProjectDocument) {
+  const trace = before.includeTrace;
+  return (
+    !!trace?.length &&
+    trace.length === after.includeTrace?.length &&
+    trace.every(({ parent, command, target }, index) => {
+      const next = after.includeTrace![index]!;
+      return next.parent === parent && next.command === command && next.target === target;
+    })
+  );
+}
+
+/** A selection names its endpoints explicitly. The parent commands are holes
+ * in the physical ranges, and the assembler owns the input's final newline.
+ * Neither belongs in a file patch. Never split an inferred source diff here. */
+function splitProjectSelection(
+  document: VisualProjectDocument,
+  files: ReadonlyMap<string, VisualProjectFile>,
+  spans: readonly SourceSpan[],
+  patch: DocumentSourcePatch,
+  append: (path: string, patch: DocumentSourcePatch) => void,
+) {
+  if (
+    !document.includeTrace?.length ||
+    document.errors.length ||
+    document.missing.length ||
+    document.incomplete ||
+    document.changesIncludes ||
+    !spans[0]?.path ||
+    !spans.at(-1)?.path ||
+    patch.expected === undefined
+  )
+    return false;
+  let cursor = patch.start;
+  const paths = new Set<string>();
+  for (const span of spans) {
+    const from = Math.max(patch.start, span.from);
+    const to = Math.min(patch.end, span.to);
+    if (from !== cursor || from > to) return false;
+    cursor = to;
+    if (from === to) continue;
+    const expected = document.source.slice(from, to);
+    if (span.path === null) {
+      if (expected !== "\n" || from !== span.from || to !== span.to) return false;
+      continue;
+    }
+    const path = span.path;
+    const bound = bindProjectSpan(document, files, span, { from, to });
+    if (
+      !bound?.owner ||
+      repeatedProjectSpans(document, path).some((other) => other.occurrence !== span.occurrence)
+    )
+      return false;
+    paths.add(path);
+    const replacement =
+      from === patch.start ? withFileLineEnds(files.get(path)!.contents, patch.replacement) : "";
+    if (expected !== replacement)
+      append(path, { start: bound.from, end: bound.to, expected, replacement });
+  }
+  return cursor === patch.end && paths.size > 1;
 }
 
 /** Map already-owned original-coordinate patches; never infer an edit from a text diff. */
@@ -907,13 +1005,25 @@ export function planVisualProjectEdit(
   edit: LatexSourceEdit,
   files: ReadonlyMap<string, VisualProjectFile>,
   root: string,
+  target?: LatexVisualEditRequest["expectedTarget"],
 ): VisualProjectEditPlan {
   const refused = (error: string): VisualProjectEditPlan => ({
     edits: new Map(),
     error,
   });
+  if (target && (edit.physical || edit.root || edit.patches.length !== 1))
+    return refused("The live selection no longer matches this edit.");
   if (edit.source !== document.source)
     return refused("The source changed while this edit was being prepared.");
+  if (
+    edit.projectSelection &&
+    (target ||
+      edit.physical ||
+      edit.root ||
+      edit.patches.length !== 1 ||
+      edit.patches[0]!.start >= edit.patches[0]!.end)
+  )
+    return refused("The live selection no longer matches this edit.");
   const byFile = new Map<string, DocumentSourcePatch[]>();
   const append = (path: string, patch: DocumentSourcePatch) => {
     const patches = byFile.get(path) ?? [];
@@ -942,6 +1052,16 @@ export function planVisualProjectEdit(
         const spans = document.spans.filter(
           (item) => item.from < patch.end && item.to > patch.start,
         );
+        if (edit.projectSelection) {
+          if (
+            !splitProjectSelection(document, files, spans, patch, append) ||
+            !latexSourceEditKeepsLocks(projectLatexVisualDocument(document.source), edit)
+          )
+            return refused(
+              "This selection crosses protected or ambiguous included-file boundaries.",
+            );
+          continue;
+        }
         span = spans[0];
         if (!oneOwner(spans))
           return refused(
@@ -974,6 +1094,17 @@ export function planVisualProjectEdit(
       if (!bound)
         return refused("The source map is no longer current. Reopen the document before editing.");
       const { from: start, to: end } = bound;
+      if (
+        target &&
+        (span.path !== target.path ||
+          span.occurrence !== target.occurrence ||
+          start !== target.start ||
+          end !== target.end ||
+          file.revision !== target.revision ||
+          file.owner?.documentId !== target.documentId ||
+          file.owner.editVersion !== target.editVersion)
+      )
+        return refused("The live selection no longer matches this edit.");
       const expected = document.source.slice(patch.start, patch.end);
       const replacement = withFileLineEnds(file.contents, patch.replacement);
       append(span.path, { start, end, replacement, expected });
@@ -1013,10 +1144,6 @@ export function planVisualProjectEdit(
       for (const patch of physical.patches)
         append(path, { ...patch, expected: file.contents.slice(patch.start, patch.end) });
     }
-    if (byFile.size > 1)
-      return refused(
-        "This edit also changes another file. Add the required declaration in Source, then retry the edit.",
-      );
     // A file shown more than once changes in every appearance, also ones the edit did not
     // touch, and each may read it under other definitions: none may change a locked piece.
     for (const [path, patches] of byFile) {
@@ -1116,93 +1243,4 @@ export function planVisualFileEdit(
     new Map([[path, file]]),
     path,
   );
-}
-
-const placedAnchors = new WeakMap<LatexBuildPageAnchors, LatexSourcePageAnchors>();
-/** Per build and file: the contents last checked and whether they were compiled. */
-const checkedFiles = new WeakMap<
-  LatexBuildPageAnchors["sourceRevisions"],
-  Map<string, { readonly contents: string; readonly compiled: boolean }>
->();
-
-function contentRevisions(contents: string) {
-  const encoder = new TextEncoder();
-  return [contents, `\uFEFF${contents}`].map(
-    (text) => `sha256:${bytesToHex(sha256(encoder.encode(text)))}`,
-  );
-}
-
-/**
- * Place build page anchors only while every displayed source revision matches the build. Cache
- * hashes per contents and placement per build; stale pages cannot describe an edited assembled
- * document.
- */
-function matchesVisualBuild(
-  revisions: LatexBuildPageAnchors["sourceRevisions"],
-  paths: readonly string[],
-  files: ReadonlyMap<string, VisualProjectFile>,
-): boolean {
-  let checked = checkedFiles.get(revisions);
-  if (!checked) checkedFiles.set(revisions, (checked = new Map()));
-  for (const path of paths) {
-    const file = files.get(path);
-    if (!file || file.truncated) return false;
-    const contents = file.contents;
-    let entry = checked.get(path);
-    if (entry?.contents !== contents) {
-      const revision = revisions[path];
-      entry = {
-        contents,
-        compiled: revision !== undefined && contentRevisions(contents).includes(revision),
-      };
-      checked.set(path, entry);
-    }
-    if (!entry.compiled) return false;
-  }
-  return true;
-}
-
-export function placeBuildPageAnchors(
-  build: LatexBuildPageAnchors,
-  document: VisualProjectDocument,
-  files: ReadonlyMap<string, VisualProjectFile>,
-): LatexSourcePageAnchors | null {
-  if (!matchesVisualBuild(build.sourceRevisions, document.paths, files)) return null;
-  const placed = placedAnchors.get(build);
-  if (placed?.source === document.source) return placed;
-  const lineStarts = new Map<string, number[]>();
-  const starts = (contents: string, path: string) => {
-    let result = lineStarts.get(path);
-    if (!result) {
-      result = [0];
-      for (let index = 0; index < contents.length; index++)
-        if (contents.charCodeAt(index) === 10) result.push(index + 1);
-      lineStarts.set(path, result);
-    }
-    return result;
-  };
-  // Pages run forward through the document; several can begin on one long
-  // source line. A file included more than once gives a page several possible
-  // places after the previous page; such a page is left without a marker.
-  const anchors: { page: number; offset: number }[] = [];
-  let floor = 0;
-  for (const anchor of [...build.anchors].toSorted((a, b) => a.page - b.page)) {
-    const contents = files.get(anchor.relativePath)?.contents;
-    if (contents === undefined) continue;
-    const offset = starts(contents, anchor.relativePath)[anchor.line - 1];
-    if (offset === undefined) continue;
-    const candidates: number[] = [];
-    for (const span of document.spans) {
-      if (span.path !== anchor.relativePath) continue;
-      if (offset < span.sourceFrom || offset >= span.sourceFrom + (span.to - span.from)) continue;
-      const candidate = span.from + offset - span.sourceFrom;
-      if (candidate >= floor) candidates.push(candidate);
-    }
-    if (candidates.length !== 1) continue;
-    floor = candidates[0]!;
-    anchors.push({ page: anchor.page, offset: floor });
-  }
-  const result = { key: build.key, source: document.source, pageCount: build.pageCount, anchors };
-  placedAnchors.set(build, result);
-  return result;
 }

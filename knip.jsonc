@@ -202,13 +202,6 @@
         // The public share page (infra/scient-cloud/share) builds from these.
         "src/scient/cloud/share/main.tsx!",
         "vite/sharePage.ts",
-        // The Visual performance benchmark: its production build configuration,
-        // page entry (latex-visual-benchmark.html) and Node runner.
-        "latexVisualBenchmark.config.ts",
-        "src/scient/latex/visualBenchmark/main.tsx",
-        "scripts/latex-visual-benchmark.ts",
-        // The benchmark launches this renderer by path in Electron.
-        "scripts/latex-visual-window.cjs",
         "src/scient/diagrams/mermaidRecovery.fixtures.ts",
         "public/scient-voice-worklet.js!",
         // Retained donor update capsule and confirmation dialog: the sidebar shows other machines'

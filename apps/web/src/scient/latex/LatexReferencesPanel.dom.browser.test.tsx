@@ -55,9 +55,11 @@ import {
 } from "~/scient/markdownEditor/persistence/markdownPersistenceRegistry";
 import { createMarkdownPersistenceTransport } from "~/scient/markdownEditor/persistence/markdownPersistenceTransport";
 import { createMarkdownPersistenceGuards } from "~/scient/markdownEditor/persistence/useMarkdownPersistenceGuards";
-import { LatexReferencesPanel, type BibliographyDocument } from "./LatexReferencesPanel";
-import { readStoredRecovery } from "./visualRecovery";
-import { readPersistedVisualDraft } from "./visualDrafts";
+import { LatexReferencesPanel, type BibliographyDocument } from "./scientTeX/References";
+import { LatexVisualEditor } from "./scientTeX/LatexVisualEditor";
+import { rangeFixture } from "./scientTeXRangeFixture";
+import { readStoredRecovery } from "./scientTeX/visualRecovery";
+import { readPersistedVisualDraft } from "./scientTeX/visualDrafts";
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -123,7 +125,8 @@ describe("References bibliography session", () => {
       vi.restoreAllMocks();
       vi.unstubAllGlobals();
     });
-    resources.defer(() => act(() => tab.release()));
+    const lease = tab;
+    resources.defer(() => act(() => lease.release()));
     // The tab owns the file lease. No router is involved.
     const screen = resources.use(await _fixtureRender(null, { router: false }));
     const stack = resources.move();
@@ -184,6 +187,48 @@ describe("References bibliography session", () => {
         .find((button) => button.textContent === "Close")!
         .click(),
     );
+
+  it("keeps linked entries current in Visual before opening References", async () => {
+    await using fixture = await setup();
+    const f = rangeFixture("See \\cite{known}.\r\n\r\n\\bibliography{../refsA}");
+    const current = f.read();
+    fixture.host.style.cssText = "width:820px;height:620px";
+    await fixture.screen.rerender(
+      <LatexVisualEditor
+        draftKey={draftKey + "-visual"}
+        fileRevision="r"
+        disabled={false}
+        compiledBibliography={
+          "\\begin{thebibliography}{1}\n\\bibitem{known}Compiled Original.\n\\end{thebibliography}"
+        }
+        bibliographyBuildTime={100}
+        rootRelativePath="nested/paper.tex"
+        environmentId={tab.target.environmentId}
+        cwd={tab.target.cwd}
+        source={current.document.source}
+        sourceSnapshot={current.editorSnapshot}
+        readLiveProject={f.read}
+        onEditingChange={() => {}}
+        onOpenSource={() => {}}
+        onEdit={f.write}
+      />,
+    );
+    const entry = () =>
+      fixture.host.querySelector('[data-ink-bibliography-key="known"]')?.textContent;
+    await expect.poll(entry, { timeout: 15000 }).toContain("Compiled Original");
+    expect(fixture.host.querySelector("[data-ink-citation]")?.textContent).toBe("[1]");
+    expect(field(fixture)).toBeNull();
+    await act(() => {
+      expect(tab.change(disk.source.replace("Original", "Revised"), 0)).toBe(true);
+    });
+    await expect.poll(entry).toContain("Revised");
+    await act(async () => {
+      publication.resolve({ revision: "r2" });
+      expect(await tab.flushNow()).toBe(true);
+    });
+    expect(entry()).toContain("Revised");
+    expect(f.writes).toEqual([]);
+  });
 
   // A file being read used to block Undo in the adjacent Source pane.
   it("reports unsaved bibliography edits, never a pending read, to the history guard", async () => {
@@ -323,6 +368,31 @@ describe("References bibliography session", () => {
     expect(disk.source).toContain("Draft for A");
     expect(field(_fixture)).toBeNull();
     expect(onSaved).toHaveBeenCalledOnce();
+  });
+
+  it("keeps unsupported manual commands in the entry editor and out of list labels", async () => {
+    await using _fixture = await setup();
+    const apply = vi.fn(() => true);
+    const command = "\\unknownTitle{Private}";
+    await mount(_fixture, "", [
+      {
+        id: "root",
+        path: "paper.tex",
+        source:
+          "\\begin{thebibliography}{99}\n\\bibitem{known} " + command + "\n\\end{thebibliography}",
+        kind: "bibitem",
+        readOnly: false,
+        apply,
+      },
+    ]);
+    const label = _fixture.host.querySelector(".scient-latex-references-list strong");
+    expect(label?.textContent).toBe("known");
+    expect(
+      _fixture.host.querySelector<HTMLTextAreaElement>(
+        'textarea[aria-label="Reference entry text"]',
+      )?.value,
+    ).toContain(command);
+    expect(apply).not.toHaveBeenCalled();
   });
 
   it("retains a manual draft when its document ID is reused for a different file path", async () => {

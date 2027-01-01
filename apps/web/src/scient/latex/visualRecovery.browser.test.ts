@@ -9,7 +9,7 @@ import {
   flushVisualDraft,
   readPersistedVisualDraft as readVisualDraft,
   readVisualDraftForSource,
-} from "./visualDrafts";
+} from "./scientTeX/visualDrafts";
 import {
   canApplyRecovery,
   compareRecoveredSource,
@@ -25,13 +25,13 @@ import {
   readStoredRecovery,
   removeRecovery,
   type LatexVisualRecovery,
-} from "./visualRecovery";
+} from "./scientTeX/visualRecovery";
 import {
   clearTypingDraft,
   discardTypingDraft,
   readTypingDraft,
   typingDraftIdentity,
-} from "./visualTyping";
+} from "./scientTeX/visualTyping";
 
 const KEY = "recovery-unit";
 const tex = (body: string) =>

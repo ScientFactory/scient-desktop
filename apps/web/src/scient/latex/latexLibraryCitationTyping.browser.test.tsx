@@ -8,7 +8,7 @@ import { render } from "../../../test/render";
 import { publishLibraryVersion } from "../sources/librarySourceRequest";
 import { bibliographyPaths } from "./latexAuthoringModel";
 import { installLatexTextareaCompletion } from "./latexTextCompletion";
-import { useLatexCitationSuggestions } from "./useLatexCitationSuggestions";
+import { useLatexCitationSuggestions } from "./source/useLatexCitationSuggestions";
 
 const mocks = vi.hoisted(() => ({ readScientSources: vi.fn(), readFile: vi.fn() }));
 

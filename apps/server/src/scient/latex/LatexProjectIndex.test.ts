@@ -1,4 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Temporary workspaces exercise the Node index directly.
+import { directoryLink, fileLink } from "./directoryLink.testkit.ts";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -243,7 +244,7 @@ describe("resolveLatexDocument", () => {
       "real/main.tex": String.raw`\documentclass{article}\input{chapter}`,
       "real/chapter.tex": "Chapter text.",
     });
-    await NodeFSP.symlink("real", NodePath.join(root, "alias"));
+    await directoryLink(NodePath.join(root, "real"), NodePath.join(root, "alias"));
 
     const result = await resolveSource(root, "alias/chapter.tex");
 
@@ -461,7 +462,19 @@ Chapter text.`,
       "chapter.tex": "Chapter.",
       "linked-source.tex": "Linked source.",
     });
-    await NodeFSP.symlink("linked-source.tex", NodePath.join(root, "alias.tex"));
+    if (!(await fileLink("linked-source.tex", NodePath.join(root, "alias.tex")))) {
+      const real = NodePath.join(root, "real");
+      await NodeFSP.mkdir(real);
+      await NodeFSP.rename(
+        NodePath.join(root, "linked-source.tex"),
+        NodePath.join(real, "alias.tex"),
+      );
+      await directoryLink(real, NodePath.join(root, "linked"));
+      await NodeFSP.writeFile(
+        NodePath.join(root, "main.tex"),
+        String.raw`\documentclass{article}\begin{document}\input{chapter}\input{linked/alias}\end{document}`,
+      );
+    }
 
     const result = await resolveSource(root, "chapter.tex");
 

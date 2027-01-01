@@ -29,7 +29,7 @@ Privacy & Security definitions & Messaging & Private analytics \\
     const projection = openWhole(source);
     const table = projection.blocks[0]!.node;
     expect(table.attrs?.rows).toHaveLength(3);
-    expect(table.attrs?.rows.every((row: string[]) => row.length === 4)).toBe(true);
+    expect(table.attrs?.rows?.every((row: string[]) => row.length === 4)).toBe(true);
     expect(latexVisualTablePresentation(source)).toMatchObject({
       columnKinds: ["fixed", "flexible", "flexible", "flexible"],
       size: "scriptsize",
@@ -37,7 +37,7 @@ Privacy & Security definitions & Messaging & Private analytics \\
       trimRight: true,
     });
     const next = structuredClone(projection.content);
-    next.content![0]!.attrs!.rows[2][3] = "Revised project";
+    next.content![0]!.attrs!.rows![2]![3] = "Revised project";
     const changed = applyLatexVisualDocumentChange(source, projection, next);
     expect(changed?.source).toBe(source.replace("Private analytics", "Revised project"));
   });
@@ -63,7 +63,7 @@ Privacy & Security definitions & Messaging & Private analytics \\
     );
     const projection = openWhole(source);
     expect(projection.blocks[1]!.node.attrs?.rows).toHaveLength(120);
-    expect(projection.blocks[1]!.node.attrs?.rows.at(-1)).toEqual(["120", "Item 120"]);
+    expect(projection.blocks[1]!.node.attrs?.rows?.at(-1)).toEqual(["120", "Item 120"]);
     expect(projection.blocks[2]!.node.type).toBe("latexDisplayMath");
     expect(resave(source, projection)?.source).toBe(source);
   });
@@ -82,7 +82,7 @@ Privacy & Security definitions & Messaging & Private analytics \\
         String.raw`\caption{Gallery}\end{figure}`,
     );
     const projection = openWhole(source);
-    expect(projection.blocks[0]!.node.attrs?.sourceMeta.panels[1]).toMatchObject({
+    expect(projection.blocks[0]!.node.attrs?.sourceMeta?.panels?.[1]).toMatchObject({
       path: "photo_01.jpg",
       rowBreakBefore: true,
     });
@@ -130,5 +130,8 @@ it("reads literal graphics search paths and rejects unknown transformations", ()
     trim: [1 / 72, 2 / 72, 3 / 72, 4 / 72],
     clip: true,
   });
+  expect(latexGraphicsOptions("scale=.5")?.scale).toBe(0.5);
+  expect(latexGraphicsOptions("scale=0")).toBeNull();
+  expect(latexGraphicsOptions("scale=2,width=1cm")).toBeNull();
   expect(latexGraphicsOptions("viewport=0 0 10 10")).toBeNull();
 });

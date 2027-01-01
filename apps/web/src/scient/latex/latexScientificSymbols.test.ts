@@ -15,7 +15,7 @@ function checkFormula(formula: string) {
   const next = structuredClone(projection.content);
   const node = next.content![0]!.content![0]!.content!.find((n) => n.type === "latexInlineMath")!;
   expect(node.attrs!.locked).toBeFalsy();
-  node.attrs!.tex = node.attrs!.tex.replace("x+", "xy+");
+  node.attrs!.tex = node.attrs!.tex!.replace("x+", "xy+");
   const result = applyLatexVisualDocumentChange(source, projection, next, {});
   expect(result?.source).toBe(source.replace("x+", "xy+"));
 }

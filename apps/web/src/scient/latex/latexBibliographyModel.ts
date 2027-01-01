@@ -23,9 +23,10 @@ export interface BibliographyContainer {
 /** Keep TeX offsets, labels and formatted entry bodies instead of reconstructing a list. */
 /** `error` is a `msg()` string: resolve it with `useMessages()` (or `m` in events) where it is shown. */
 export function manualBibliography(source: string) {
-  const clean = latexWithoutComments(source);
   const entries: BibliographyEntry[] = [];
   const containers: BibliographyContainer[] = [];
+  if (!source.includes("thebibliography")) return { entries, containers, error: null };
+  const clean = latexWithoutComments(source);
   const pattern = /\\begin\s*\{thebibliography\}\s*\{/gu;
   let opening: RegExpExecArray | null;
   while ((opening = pattern.exec(clean))) {

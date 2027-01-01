@@ -1,6 +1,15 @@
 import type { MarkdownPersistenceLease } from "../markdownEditor/persistence/markdownPersistenceRegistry";
-import type { LatexSourceHistory } from "./LatexSourceStep";
-import { invertLatexSourcePatches, latexOwnedSourcePatch } from "./latexSourceEditPlan";
+import {
+  invertLatexSourcePatches,
+  latexOwnedSourcePatch,
+  type LatexSourceEdit,
+} from "./latexSourceEditPlan";
+
+/** Session-only source facts attached to the editor's existing document history. */
+export interface LatexSourceHistory {
+  edit: LatexSourceEdit | null;
+  inverse: LatexSourceEdit | null;
+}
 
 interface PhysicalFile {
   documentId: string;
@@ -28,7 +37,7 @@ function sameConflict(a: Conflict, b: Conflict) {
   return a.externalRevision === b.externalRevision && a.externalSource === b.externalSource;
 }
 
-// A single-use receipt between Pierre's accepted lease change and PM's
+// A single-use receipt between Pierre's accepted lease change and Ink's
 // projection. Never a second undo stack, and never a source of write authority.
 export class SourceSessionHistory {
   // An unmounted shared editor must never expose stale native history.
@@ -43,6 +52,43 @@ export class SourceSessionHistory {
   };
   readonly historyState = () => this.ownership;
 
+  // Split can also display files reached through a citation or SyncTeX that
+  // aren't in this projection. Their Undo must never operate on the paper.
+  private members: Map<string, string> | undefined;
+  private generation = 0;
+  private readonly detached = new Map<string, number>();
+  setHistoryOwner(owner: SourceOwner) {
+    if (
+      owner.documentId !== this.source.documentId ||
+      owner.path !== this.source.target.relativePath
+    )
+      return;
+    const members = new Map([[owner.path, owner.documentId]]);
+    for (const file of owner.files ?? []) members.set(file.path, file.documentId);
+    const previous = this.members;
+    if (
+      previous &&
+      previous.size === members.size &&
+      [...members].every(([path, id]) => previous.get(path) === id)
+    )
+      return;
+    this.members = members;
+    if (!this.ownership.shared) return;
+    // An excluded chapter needs a fresh native stack. Preserve the caret
+    // and history generation in every other pane, including the root.
+    for (const [path, id] of previous ?? []) {
+      if (members.get(path) !== id) this.detached.set(path, ++this.generation);
+    }
+    this.ownership = { ...this.ownership };
+    for (const notify of this.listeners) notify();
+  }
+  includesPath(path: string) {
+    return this.members?.has(path) ?? true;
+  }
+  nativeGeneration(path: string) {
+    return this.detached.get(path) ?? this.ownership.generation;
+  }
+
   // Each file has its own Pierre undo stack. Only remember stacks while
   // detached, and never carry them over to a fresh native generation.
   private readonly retainedNative = new Set<string>();
@@ -55,7 +101,8 @@ export class SourceSessionHistory {
   private changeOwner(shared: boolean) {
     if (this.ownership.shared === shared) return;
     this.retainedNative.clear();
-    this.ownership = { shared, generation: this.ownership.generation + (shared ? 0 : 1) };
+    if (!shared) this.detached.clear();
+    this.ownership = { shared, generation: shared ? this.ownership.generation : ++this.generation };
     for (const notify of this.listeners) notify();
   }
 
@@ -76,7 +123,12 @@ export class SourceSessionHistory {
     this.route = route;
     // An edit made while Visual loaded exists only in Source. Do not
     // replace that undo stack with an empty one just because loading ended.
-    if (route && !hasNativeSteps && this.retainedNative.size === 0) this.changeOwner(true);
+    if (
+      route &&
+      !hasNativeSteps &&
+      ![...this.retainedNative].some((path) => this.includesPath(path))
+    )
+      this.changeOwner(true);
   };
 
   visualEdited() {
@@ -93,6 +145,7 @@ export class SourceSessionHistory {
   readonly isReplaying = () => this.replaying;
 
   replay(redo: boolean) {
+    if (!this.ownership.shared || this.replaying) return false;
     this.replaying = true;
     try {
       return this.route?.(redo) ?? false;
@@ -115,9 +168,11 @@ export class SourceSessionHistory {
     const next = lease.getSnapshot();
     if (old.editVersion === next.editVersion) return;
     const path = lease.target.relativePath;
+    if (this.members && this.members.get(path) !== lease.documentId) return;
     const from = { documentId: lease.documentId, editVersion: old.editVersion, path };
     const prior = this.pending;
     this.pending = undefined;
+    this.writer = undefined;
     if (
       old.editingBlocked ||
       this.source.target.environmentId !== lease.target.environmentId ||
@@ -177,6 +232,14 @@ export class SourceSessionHistory {
         !from ||
         !to ||
         from.length !== to.length ||
+        !same(
+          from.find((file) => file.path === previous.path),
+          previous,
+        ) ||
+        !same(
+          to.find((file) => file.path === owner.path),
+          owner,
+        ) ||
         new Set(from.map((file) => file.path)).size !== from.length ||
         new Set(to.map((file) => file.path)).size !== to.length
       )
@@ -197,6 +260,7 @@ export class SourceSessionHistory {
       return null;
     const state = writer.getSnapshot();
     if (
+      (this.members && this.members.get(receipt.to.path) !== receipt.to.documentId) ||
       state.editVersion !== receipt.to.editVersion ||
       state.draftSource !== after ||
       !sameConflict(state.conflict, receipt.conflict) ||

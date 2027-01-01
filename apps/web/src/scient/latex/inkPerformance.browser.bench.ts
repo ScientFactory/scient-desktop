@@ -1,0 +1,76 @@
+import { mountInk } from "@scientfactory/ink";
+import { createScientexSession } from "@scientfactory/scientex";
+import { expect, it } from "vite-plus/test";
+import "./scient-latex.css";
+
+const first = "Introduction";
+const source = [
+  "\\documentclass{article}",
+  "\\begin{document}",
+  first,
+  ...Array.from({ length: 600 }, (_, i) =>
+    i % 4 === 0
+      ? "A mixed paragraph containing $\\frac{1}{2}$ and more prose."
+      : "A plain paragraph with several terms about measurement and analysis.",
+  ),
+  "\\end{document}",
+].join("\n\n");
+
+// Measure the synchronous edit and layout separately from desktop input-to-frame timing.
+it("edits and scrolls a long Visual paper without changing adjacent source", async ({ bench }) => {
+  const session = createScientexSession(source);
+  const { paper } = session;
+  const host = document.createElement("div");
+  host.style.cssText = "position:relative;width:816px;height:720px;overflow:auto";
+  document.body.append(host);
+  const view = mountInk(host, paper, {
+    scrollContainer: host,
+    toolbar: false,
+    writing: "Text",
+    formula: "Formula",
+    protectedContent: "Protected",
+    refused: "Refused",
+    unstored: "Unstored",
+    hold: () => true,
+    editing() {},
+    pageMetrics: {
+      paperWidth: 816,
+      paperHeight: 1056,
+      marginLeft: 96,
+      marginRight: 96,
+      marginTop: 96,
+      marginBottom: 96,
+      gap: 24,
+      fontSize: 14.54,
+    },
+  });
+  try {
+    await document.fonts.ready;
+    view.goToBlock(0);
+    view.focus();
+    expect(paper.block(0).fields[0]?.text).toBe(first);
+    let text = first;
+    const options = { time: 0, iterations: 60, warmup: false, retainSamples: true } as const;
+    const typing = await bench("Visual paragraph edit through layout", { async: false }, () => {
+      text += "x";
+      if (!paper.replace(paper.revision, { block: 0, field: 0, caret: text.length }, text))
+        throw new Error("Paragraph edit refused");
+      return host.scrollHeight;
+    }).run(options);
+    expect(typing.latency.samples).toHaveLength(options.iterations);
+    expect(text).toBe(first + "x".repeat(options.iterations));
+    const distance = host.scrollHeight - host.clientHeight;
+    expect(distance).toBeGreaterThan(0);
+    let step = 0;
+    const scrolling = await bench("Visual scroll through layout", { async: false }, () => {
+      view.setScrollTop((++step / options.iterations) * distance);
+      return host.scrollHeight;
+    }).run(options);
+    expect(scrolling.latency.samples).toHaveLength(options.iterations);
+    expect(host.querySelector('[data-block="600"]')).toBeTruthy();
+    expect(session.source()).toBe(source.replace(first, text));
+  } finally {
+    view.unmount();
+    host.remove();
+  }
+});

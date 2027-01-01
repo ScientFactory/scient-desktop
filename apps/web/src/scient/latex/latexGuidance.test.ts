@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { guidanceText, latexGuidance } from "./latexGuidance";
+import { createScientexSession } from "@scientfactory/scientex";
+import { guidanceText } from "@scientfactory/scientex/latexGuidanceText";
 import { projectLatexVisualDocument } from "./latexVisualDocument";
 
 const document = (body: string) =>
@@ -25,7 +26,12 @@ describe("template guidance", () => {
         "\\section{Results}\n",
     );
     const projection = projectLatexVisualDocument(source);
-    const guidance = latexGuidance(projection);
+    const { paper } = createScientexSession(source);
+    const guidance = new Map<number, string>();
+    for (let i = 0; i < paper.length; i++) {
+      const hint = paper.block(i).placeholder;
+      if (hint) guidance.set(i, hint);
+    }
     expect([...guidance.values()]).toEqual(["Explain the problem.", "State the problem."]);
     // Places are blocks by position: the page's top-level nodes, one for one.
     expect(projection.content.content).toHaveLength(projection.blocks.length);

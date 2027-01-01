@@ -9,7 +9,7 @@ import {
   type MarkdownPersistenceLease,
 } from "../markdownEditor/persistence/markdownPersistenceRegistry";
 import type { MarkdownDraftCheckpoint } from "../markdownEditor/persistence/markdownDraftCheckpoint";
-import { LinkedSourceNotice } from "./LatexVisualSourcePane";
+import { LinkedSourceNotice } from "./source/LatexVisualSourcePane";
 
 const target = {
   environmentId: EnvironmentId.make("test"),

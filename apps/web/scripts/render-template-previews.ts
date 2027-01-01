@@ -8,7 +8,7 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import { rewriteGuidedPlaces } from "../src/scient/latex/latexGuidanceText.ts";
+import { rewriteGuidedPlaces } from "../../../packages/scientex/src/latexGuidanceText.ts";
 
 const documents = NodePath.resolve(import.meta.dirname, "../src/scient/documents");
 const templates = NodePath.join(documents, "templates");

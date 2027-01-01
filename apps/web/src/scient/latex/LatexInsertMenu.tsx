@@ -82,6 +82,9 @@ function latexInsertLayout(actions: readonly LatexInsertAction[]): InsertMenuLay
             <MenuSeparator />
             {STATEMENTS.slice(5, 8).map(item)}
             <MenuSeparator />
+            {actions
+              .filter((action) => action.id.startsWith("statement:"))
+              .map((action) => item(action.id))}
             {item("proof")}
           </MenuSubPopup>
         </MenuSub>

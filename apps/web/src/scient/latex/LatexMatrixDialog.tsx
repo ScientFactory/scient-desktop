@@ -10,8 +10,8 @@ import {
   DialogHeader,
   DialogPanel,
 } from "~/components/ui/dialog";
-import { insertMatrix, type MatrixEnvironment } from "../math/input/matrix";
-import { LatexMatrixBrackets } from "./LatexMatrixSizeMenu";
+import type { MatrixEnvironment } from "../math/input/matrix";
+import { LatexMatrixBrackets, type MatrixChoice } from "./LatexMatrixSizeMenu";
 import { T, useGT } from "gt-react";
 
 export function LatexMatrixDialog({
@@ -26,14 +26,14 @@ export function LatexMatrixDialog({
   environment: MatrixEnvironment;
   onEnvironmentChange: (value: MatrixEnvironment) => void;
   onOpenChange: (open: boolean, outside?: boolean) => void;
-  onInsert: (tex: string) => void;
+  onInsert: (choice: MatrixChoice) => void;
   display: boolean;
 }) {
   const gt = useGT();
   const [, rowsRef] = useFocusOnOpen<HTMLInputElement>(open);
   const [rows, setRows] = useState(2);
   const [columns, setColumns] = useState(2);
-  const matrix = insertMatrix({ from: 0, to: 0 }, environment, rows, columns, display);
+  const valid = [rows, columns].every((n) => Number.isInteger(n) && n >= 1 && n <= 20);
   return (
     <Dialog
       open={open}
@@ -55,7 +55,7 @@ export function LatexMatrixDialog({
             className="scient-writing-dialog"
             onSubmit={(event) => {
               event.preventDefault();
-              if (matrix) onInsert(matrix.insert);
+              if (valid) onInsert({ environment, rows, columns, display });
             }}
           >
             <div className="grid grid-cols-2 gap-3">
@@ -90,7 +90,7 @@ export function LatexMatrixDialog({
               <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
                 <T>Cancel</T>
               </Button>
-              <Button type="submit" disabled={!matrix}>
+              <Button type="submit" disabled={!valid}>
                 <T>Insert matrix</T>
               </Button>
             </div>
