@@ -79,7 +79,8 @@ import {
   startFrozenConversationFork,
 } from "./scient-fork/PortableTurnStart.ts";
 // SCIENT-FORK:END
-// SCIENT-FORK:START — a pending start keeps its session out of idle release.
+// SCIENT-FORK:START — native session recovery and idle release.
+import { shouldRecoverAntigravityContext } from "./scient-provider/AntigravityContextRecovery.ts";
 import { reserveSessionForStartup } from "./scient-provider/StartupSessionHold.ts";
 // SCIENT-FORK:END
 // SCIENT-FORK:START provider-enabled-at-open
@@ -3915,7 +3916,35 @@ export const layer: Layer.Layer<
             Effect.as(true),
             Effect.catchTags({ ContextHandoffBudgetError: () => Effect.succeed(false) }),
           );
-          if (fits) return resumed.success;
+          // SCIENT-FORK:START — an ordinary send can have no pending handoffs and still
+          // resume a full native conversation. Use the same fresh-fit and pending-work checks.
+          const recoverOverflow =
+            fits &&
+            session.driver === "antigravity" &&
+            context.sameNativeThread &&
+            !requireExistingSession &&
+            providerMessage.createdBy === "user" &&
+            (providerMessage.creationSource === "web" ||
+              providerMessage.creationSource === "mobile") &&
+            !deferInline &&
+            (yield* shouldRecoverAntigravityContext(
+              projection,
+              resumed.success,
+              run,
+              projectionStore.getNodeErrorItems,
+            ));
+          if (fits && !recoverOverflow) return resumed.success;
+          // A worker retry can reuse the loaded thread without repeating the resume
+          // that reported these tasks. Stop this send until the user tries again.
+          if (recoverOverflow && resumed.success.pendingBackgroundTasks?.length) {
+            yield* settleStartFailure({
+              signal: "provider-thread-load-failure",
+              title: "Provider turn failed to start",
+              error: new ContextHandoffBackgroundWorkError(),
+            });
+            return undefined;
+          }
+          // SCIENT-FORK:END
           const freshThread = { ...resumed.success, nativeThreadRef: null };
           const freshContext = handoffContextForThread(freshThread);
           // SCIENT-FORK:START — a failed portable-history read has already settled this start.
@@ -3923,6 +3952,9 @@ export const layer: Layer.Layer<
           if (recovery === PORTABLE_HISTORY_SETTLED) return undefined;
           // SCIENT-FORK:END
           const handoff = rewoundHandoff ?? recovery?.handoff;
+          // SCIENT-FORK:START — never drop a conversation that cannot be carried over.
+          if (recoverOverflow && !handoff) return resumed.success;
+          // SCIENT-FORK:END
           const fitsFresh = yield* deliverContextHandoffs({
             handoffs: withRecoveryHandoff(handoff),
             providerThread: freshThread,

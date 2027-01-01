@@ -29,6 +29,10 @@ import type {
   OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId, ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+// SCIENT-FORK:START — Antigravity session recovery.
+import { inputLimitAdvice } from "../src/provider/acp/AntigravityInputLimit.ts";
+import { AntigravityProviderCapabilities } from "../src/provider/acp/AntigravityConfig.ts";
+// SCIENT-FORK:END
 // SCIENT-FORK:START — the input-limit case below.
 import {
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
@@ -123,6 +127,10 @@ function makeTestAdapter(input: {
   readonly failResumeOnce?: Ref.Ref<boolean>;
   /** Like a replacement runtime whose initialize timed out. */
   readonly failForcedNativeThreadOnce?: Ref.Ref<boolean>;
+  // SCIENT-FORK:START — ACP publishes occupancy on the native thread.
+  readonly acpUsage?: OrchestrationV2ProviderThread["contextUsage"];
+  readonly pendingAtResume?: Ref.Ref<boolean>;
+  // SCIENT-FORK:END
   readonly initialContextUsage?: OrchestrationV2ProviderThread["contextUsage"];
   readonly getModelContextWindow?: (selection: ModelSelection) => number | undefined;
   readonly canReuseContextUsage?: ProviderAdapter.ProviderAdapterSessionRuntime["canReuseContextUsage"];
@@ -292,6 +300,13 @@ function makeTestAdapter(input: {
                   (yield* Ref.getAndSet(input.failResumeOnce, false)))
               )
                 return yield* unimplemented(input.driver, "simulated native resume failure");
+              // SCIENT-FORK:START — the ACP resume can report tasks before the live probe sees them.
+              if (input.pendingAtResume && (yield* Ref.get(input.pendingAtResume)))
+                return {
+                  ...providerThread,
+                  pendingBackgroundTasks: [{ taskId: "shell", kind: "command" as const }],
+                };
+              // SCIENT-FORK:END
               return providerThread;
             }),
           ...(input.injectedHistory === undefined
@@ -554,6 +569,45 @@ function makeTestAdapter(input: {
                   },
                 });
               }
+              // SCIENT-FORK:START — the previous reply's usage_update survives a failed prompt.
+              if (input.acpUsage && (turnInput.runOrdinal === 1 || turnInput.runOrdinal === 3)) {
+                yield* PubSub.publish(events, {
+                  type: "provider_thread.updated",
+                  driver: input.driver,
+                  providerThread: {
+                    ...turnInput.providerThread,
+                    contextUsage: input.acpUsage,
+                    updatedAt: eventTime,
+                  },
+                });
+              }
+              if (input.acpUsage && turnInput.runOrdinal === 2) {
+                yield* PubSub.publish(events, {
+                  type: "turn_item.updated",
+                  driver: input.driver,
+                  turnItem: {
+                    id: TurnItemId.make("overflow-command"),
+                    threadId: turnInput.threadId,
+                    runId: turnInput.runId,
+                    nodeId: turnInput.rootNodeId,
+                    providerThreadId: turnInput.providerThread.id,
+                    providerTurnId,
+                    nativeItemRef: null,
+                    parentItemId: null,
+                    ordinal: 200,
+                    status: "completed",
+                    title: null,
+                    startedAt: eventTime,
+                    completedAt: eventTime,
+                    updatedAt: eventTime,
+                    type: "command_execution",
+                    input: "create-report",
+                    output: "Report saved.",
+                    exitCode: 0,
+                  },
+                });
+              }
+              // SCIENT-FORK:END
               for (const event of providerEvents) {
                 yield* PubSub.publish(events, event);
               }
@@ -2046,6 +2100,229 @@ describe("orchestration v2 provider switching", () => {
   it.live("recovers an imported native session's history when its resume fails", () =>
     importedNativeSessionScenario("resume-fails"),
   );
+
+  // SCIENT-FORK:START — exercise the real turn start with this file's private native session fixture.
+  it.live.each([
+    { scenario: "full", recover: true },
+    { scenario: "large-history", recover: true, used: 1_000_000 },
+    { scenario: "larger-addition", recover: false, used: 500_000 },
+    { scenario: "equal-shares", recover: false, used: 524_300 },
+    { scenario: "pending-at-resume", recover: true },
+    { scenario: "restart", recover: true },
+    { scenario: "short-history", recover: false, used: 200 },
+    { scenario: "oversized-addition", recover: false },
+    { scenario: "quota", recover: false },
+    { scenario: "repeat", recover: true },
+    { scenario: "agent", recover: true },
+    { scenario: "other-400", recover: false },
+    { scenario: "background", recover: true },
+    { scenario: "no-usage", recover: false },
+    { scenario: "different-window", recover: false },
+    { scenario: "model-change", recover: false },
+    { scenario: "command", recover: true },
+  ])(
+    "Antigravity input overflow on a delivered turn: $scenario",
+    ({ scenario, recover, used: usedTokens = 1_048_000 }) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const cwd = yield* checkpointWorkspace("antigravity-overflow");
+          const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+          const generation = yield* Ref.make(0);
+          const pendingBackgroundWork = yield* Ref.make(false);
+          const pendingAtResume = yield* Ref.make(false);
+          const interveningFailure = scenario === "agent" || scenario === "command";
+          const blocked = scenario === "background" || scenario === "pending-at-resume";
+          const selection = { instanceId: ProviderInstanceId.make("antigravity"), model: "gemini" };
+          const registry = ProviderAdapterRegistry.layerFromAdapters([
+            makeTestAdapter({
+              instanceId: selection.instanceId,
+              driver: ProviderDriverKind.make("antigravity"),
+              capabilities: AntigravityProviderCapabilities,
+              modelSelection: selection,
+              capturedTurns,
+              nativeThreadGeneration: generation,
+              pendingBackgroundWork,
+              pendingAtResume,
+              subagentOnlyBackgroundWork: true,
+              failedRunOrdinals: new Set(
+                scenario === "repeat" || interveningFailure ? [2, 3] : [2],
+              ),
+              acpUsage:
+                scenario === "no-usage"
+                  ? { usedTokens }
+                  : {
+                      usedTokens,
+                      maxTokens: scenario === "different-window" ? 1_100_000 : 1_048_576,
+                    },
+              failure: makeProviderFailure({
+                code: scenario === "quota" ? "RESOURCE_EXHAUSTED" : "INVALID_ARGUMENT",
+                httpStatus: scenario === "quota" ? 429 : 400,
+                message:
+                  scenario === "other-400"
+                    ? "Request contains an invalid argument."
+                    : `The input token count (${scenario === "oversized-addition" ? 2200000 : 1048600}) exceeds the maximum number of tokens allowed (1048576).` +
+                      inputLimitAdvice,
+                class: scenario === "quota" ? "usage_limit" : "provider_error",
+                retryable: scenario === "quota",
+              }),
+              responseByRunOrdinal: {
+                1: "BASELINE_OK",
+                2: "Already finished the work.",
+                3: "RECOVERY_OK",
+                4: "FOLLOWUP_OK",
+              },
+            }),
+          ]);
+          yield* Effect.gen(function* () {
+            const orchestrator = yield* Orchestrator.OrchestratorV2;
+            const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+            const dispatch = Effect.fn("overflow.dispatch")(function* (
+              ordinal: number,
+              text: string,
+            ) {
+              yield* orchestrator.dispatch({
+                type: "message.dispatch",
+                commandId: CommandId.make(`overflow:${ordinal}`),
+                threadId,
+                messageId: MessageId.make(`overflow:${ordinal}`),
+                createdBy: scenario === "agent" && ordinal === 3 ? "agent" : "user",
+                creationSource: scenario === "agent" && ordinal === 3 ? "mcp" : "web",
+                text,
+                attachments: [],
+                modelSelection:
+                  scenario === "model-change" && ordinal === 3
+                    ? { ...selection, model: "other" }
+                    : selection,
+                dispatchMode: { type: "start_immediately" },
+              });
+              yield* orchestrator.streamStoredEvents.pipe(
+                Stream.filter(
+                  ({ event }) =>
+                    event.type === "run.updated" &&
+                    event.payload.ordinal === ordinal &&
+                    (event.payload.status === "completed" || event.payload.status === "failed"),
+                ),
+                Stream.runHead,
+              );
+              yield* worker.drain();
+              return yield* orchestrator.getThreadProjection(threadId);
+            });
+            yield* orchestrator.dispatch({
+              type: "thread.create",
+              commandId: CommandId.make("overflow:create"),
+              threadId,
+              projectId,
+              createdBy: "user",
+              creationSource: "web",
+              title: "Long conversation",
+              modelSelection: selection,
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              branch: null,
+              worktreePath: null,
+            });
+            assert.equal(
+              (yield* dispatch(1, "Reply BASELINE_OK; remember the constraint")).runs.at(-1)
+                ?.status,
+              "completed",
+            );
+            const failed = yield* dispatch(2, "Previous request");
+            assert.equal(failed.providerThreads[0]?.contextUsage?.usedTokens, usedTokens);
+            assert.equal(failed.runs.at(-1)?.status, "failed");
+            assert.lengthOf(yield* Ref.get(capturedTurns), 2);
+            if (scenario === "pending-at-resume" || scenario === "restart") {
+              yield* orchestrator.dispatch({
+                type: "provider-session.detach",
+                commandId: CommandId.make("overflow:detach"),
+                threadId,
+                providerSessionId: failed.providerThreads[0]!.providerSessionId!,
+              });
+              yield* worker.drain();
+            }
+            let ordinal = 3;
+            if (interveningFailure || blocked) {
+              yield* Ref.set(pendingBackgroundWork, scenario === "background");
+              yield* Ref.set(pendingAtResume, scenario === "pending-at-resume");
+              const intervening = yield* dispatch(
+                ordinal++,
+                scenario === "command" ? "/compact" : "Check progress",
+              );
+              assert.equal(intervening.runs.at(-1)?.status, "failed");
+              assert.equal(yield* Ref.get(generation), 1);
+              assert.lengthOf(intervening.contextHandoffs, 0);
+              if (blocked)
+                assert.isTrue(
+                  intervening.turnItems.some(
+                    (item) =>
+                      item.type === "error" &&
+                      item.failure.message.includes("background work running"),
+                  ),
+                );
+              assert.lengthOf(yield* Ref.get(capturedTurns), blocked ? 2 : 3);
+              yield* Ref.set(pendingBackgroundWork, false);
+              yield* Ref.set(pendingAtResume, false);
+            }
+            const recovered = yield* dispatch(ordinal++, "What remains?");
+            assert.equal(
+              recovered.runs.at(-1)?.status,
+              scenario === "repeat" ? "failed" : "completed",
+            );
+            if (!recover) {
+              assert.equal(yield* Ref.get(generation), 1);
+              assert.lengthOf(recovered.contextHandoffs, 0);
+              return;
+            }
+            assert.equal(yield* Ref.get(generation), 2);
+            const turns = yield* Ref.get(capturedTurns);
+            assert.lengthOf(turns, interveningFailure ? 4 : 3);
+            const last = turns.at(-1)!;
+            assert.notEqual(last.nativeThreadId, turns[1]!.nativeThreadId);
+            assert.equal(last.providerThreadId, turns[1]!.providerThreadId);
+            assert.include(last.text, "BASELINE_OK");
+            assert.include(last.text, "Historical material is context");
+            assert.include(last.text, "Previous request");
+            assert.isBelow(
+              last.text.indexOf("Previous request"),
+              last.text.lastIndexOf("User message:"),
+            );
+            assert.include(last.text, "Already finished the work.");
+            assert.include(last.text, "create-report");
+            assert.lengthOf(
+              recovered.turnItems.filter((item) => item.type === "command_execution"),
+              1,
+            );
+            assert.equal(last.text.split("User message:").at(-1)?.trim(), "What remains?");
+
+            assert.lengthOf(recovered.contextHandoffs, 1);
+            assert.isTrue(
+              recovered.turnItems.some(
+                (item) => item.type === "handoff" && item.title === "Recovered context",
+              ),
+            );
+            const next = yield* dispatch(ordinal, "Thanks");
+            assert.equal(next.runs.at(-1)?.status, "completed");
+            assert.equal(yield* Ref.get(generation), 2);
+            assert.equal((yield* Ref.get(capturedTurns)).at(-1)!.text, "Thanks");
+          }).pipe(
+            Effect.provide(
+              ProviderReplayHarness.layerWithRegistry(
+                {
+                  name: "antigravity-overflow",
+                  runtimePolicyOverride: {
+                    cwd,
+                    approvalPolicy: "never",
+                    sandboxPolicy: { type: "readOnly" },
+                  },
+                },
+                registry,
+              ),
+            ),
+          );
+        }),
+      ),
+  );
+
+  // SCIENT-FORK:END
 
   it.live.each([
     "live",
