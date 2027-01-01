@@ -289,6 +289,7 @@ import {
 // SCIENT-FORK:START — a failed turn names the custom endpoint it went to.
 import {
   type ClaudeApiEndpoint,
+  claudeConnectionRefusalMessage,
   resolveClaudeApiEndpoint,
   withClaudeApiEndpoint,
 } from "../../scient/providerLifecycle/ClaudeApiEndpoint.ts";
@@ -6475,19 +6476,34 @@ const CLAUDE_ASSISTANT_AUTH_FAILURES: Partial<
  * the latest assistant message, which says how it failed (sign-in, plan, model). An API
  * failure keeps its status code, and the error still says what it meant for the account.
  */
-function withClaudeAssistantErrorCode(
+function classifyClaudeResultFailure(
   failure: OrchestrationV2ProviderFailure | null,
   message: SDKResultMessage,
   assistantError: SDKAssistantMessageError | undefined,
+  hostPlatform: NodeJS.Platform,
 ): OrchestrationV2ProviderFailure | null {
+  if (failure === null || failure.class !== "provider_error") return failure;
+  // A statusless API failure can carry only a catch-all assistant error. Never
+  // override a response, a model refusal, or a more specific SDK diagnosis.
   if (
-    failure === null ||
-    failure.class !== "provider_error" ||
-    assistantError === undefined ||
-    assistantError === "unknown"
+    message.subtype === "success" &&
+    message.api_error_status == null &&
+    failure.code === "api_error" &&
+    (assistantError === undefined ||
+      assistantError === "unknown" ||
+      assistantError === "server_error")
   ) {
-    return failure;
+    const guidance = claudeConnectionRefusalMessage(failure.message, hostPlatform);
+    if (guidance !== undefined) {
+      return {
+        ...failure,
+        class: "transport_error",
+        code: "connection_refused",
+        message: guidance,
+      };
+    }
   }
+  if (assistantError === undefined || assistantError === "unknown") return failure;
   const apiStatus = message.subtype === "success" ? message.api_error_status : null;
   const generic = GENERIC_CLAUDE_RESULT_CODES.has(failure.code);
   if (!generic && apiStatus == null) return failure;
@@ -6504,8 +6520,8 @@ function withClaudeAssistantErrorCode(
   };
 }
 
-/** Only a result the API answered went to an endpoint; a local setup failure never left. */
-function claudeResultReachedApi(
+/** An API attempt can fail before a response. Exclude local setup errors. */
+function claudeResultAttemptedApi(
   message: SDKResultMessage,
   assistantError: SDKAssistantMessageError | undefined,
 ): boolean {
@@ -17132,19 +17148,20 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 ? modelResetAt
                 : (accountResetAt ?? null);
             // SCIENT-FORK:START — a failure with no API status is named by the SDK's closed
-            // assistant error, and one sent to a custom endpoint names that endpoint.
+            // assistant error, and an API attempt names its configured endpoint.
             const failedEndpoint =
               resultFailure !== null &&
-              claudeResultReachedApi(message, context.latestAssistantError)
+              claudeResultAttemptedApi(message, context.latestAssistantError)
                 ? liveQuery.apiEndpoint
                 : undefined;
             const terminalFailure = withClaudeApiEndpoint(
-              withClaudeAssistantErrorCode(
+              classifyClaudeResultFailure(
                 resultFailure?.class === "usage_limit"
                   ? { ...resultFailure, resetAt }
                   : resultFailure,
                 message,
                 context.latestAssistantError,
+                hostPlatform,
               ),
               failedEndpoint,
             );

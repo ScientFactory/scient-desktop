@@ -40,8 +40,29 @@ export const EXTERNAL_PROVIDER_AUTH_TYPES: ReadonlySet<string> = new Set([
   "bedrock",
 ]);
 
+// Match only the leading connection diagnostic. A gateway can quote a refused
+// upstream connection in an HTTP error. Never echo the socket address or URL.
+const CONNECTION_REFUSED =
+  /^(?:Claude Code: )?(?:API Error: )?(?:(?:connect )?ECONNREFUSED\b|Connection refused\b|Unable to connect to (?:the )?API \((?:ConnectionRefused|ECONNREFUSED)\))/iu;
+
+export function claudeConnectionRefusalMessage(
+  message: string,
+  platform: NodeJS.Platform,
+): string | undefined {
+  if (!CONNECTION_REFUSED.test(message)) return undefined;
+  const host =
+    platform === "win32"
+      ? "Windows PC"
+      : platform === "darwin"
+        ? "Mac"
+        : platform === "linux"
+          ? "Linux computer"
+          : "computer";
+  return `Connection refused. Check the API address, proxy and firewall on the ${host} running Claude Code.`;
+}
+
 /**
- * Marks a failed turn whose request went to a custom endpoint, for the app to name beside the
+ * Names the configured custom endpoint beside a failed API attempt, even for a connection
  * error. An endpoint path can hold a tenant or key, so an echo of it in the text keeps its origin.
  */
 export function withClaudeApiEndpoint(

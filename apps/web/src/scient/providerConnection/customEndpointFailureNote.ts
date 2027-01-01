@@ -3,7 +3,7 @@ import { msg } from "gt-react";
 
 import type { MessageResolver } from "../../i18n/messages";
 
-/** Says where a failed request went when a custom API endpoint replaced the vendor's. */
+/** Configuration identifies the intended destination even if no connection opened. */
 export function customEndpointFailureNote(
   failure: Pick<OrchestrationV2ProviderFailure, "customEndpoint">,
   resolve: MessageResolver,
@@ -12,9 +12,9 @@ export function customEndpointFailureNote(
   if (endpoint === undefined) return null;
   return endpoint.source === "claude-settings"
     ? resolve(
-        msg`This request went to ${{ endpoint: endpoint.origin }}, not to Anthropic. It is set by ANTHROPIC_BASE_URL in Claude's settings.`,
+        msg`Claude’s settings specify ${{ endpoint: endpoint.origin }} as the API address (ANTHROPIC_BASE_URL).`,
       )
     : resolve(
-        msg`This request went to ${{ endpoint: endpoint.origin }}, not to Anthropic. It is set by the ANTHROPIC_BASE_URL environment variable, in this provider's settings or on this computer.`,
+        msg`ANTHROPIC_BASE_URL in the provider or host environment sets the API address to ${{ endpoint: endpoint.origin }}.`,
       );
 }
