@@ -3928,6 +3928,42 @@ it.effect(
     ).pipe(Effect.provide(layer)),
 );
 
+it.effect("a desktop download already copying can finish across a reconnect", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker } = yield* ready;
+      desktopRendersNext = true;
+      const opened = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        operation: "open",
+        input: { reuseExistingTab: false, show: false },
+      });
+      const tabId = PreviewTabId.make(opened.tabId!);
+      const copying = Promise.withResolvers<void>();
+      const resume = Promise.withResolvers<void>();
+      const finished = Promise.withResolvers<void>();
+      const file = fakeDownload("https://example.test/data.csv", "data.csv", "abc");
+      desktopConnections[0]!.context.page.emit("download", {
+        ...file,
+        saveAs: async (path: string) => {
+          await file.saveAs(path);
+          copying.resolve();
+          await resume.promise;
+        },
+        delete: async () => finished.resolve(),
+      });
+      yield* Effect.promise(() => copying.promise);
+      yield* windowCloses(tabId);
+      desktopTabs.add(tabId);
+      yield* askBrowser("status", tabId);
+      resume.resolve();
+      yield* Effect.promise(() => finished.promise);
+      const status = yield* askBrowser("status", tabId);
+      expect(status.downloads).toMatchObject([{ fileName: "data.csv", sizeBytes: 3 }]);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
 it.effect("navigating a tab to a file returns the saved file instead of an error", () =>
   Effect.scoped(
     Effect.gen(function* () {

@@ -154,7 +154,7 @@ describe("the network study", () => {
     expect((await b.list())[0]?.id).not.toBe(id);
   });
 
-  it("keeps filtered results readable during new traffic and releases them on the next list", async () => {
+  it("keeps the two latest nonempty lists readable in a busy tab", async () => {
     const study = networkStudyOf(fakePage());
     const add = (n: number) => study.onRequest(fakeRequest("https://app.test/" + n));
     for (let i = 0; i < 200; i++) add(i);
@@ -164,7 +164,11 @@ describe("the network study", () => {
     const recent = await study.list();
     expect(recent).toHaveLength(60);
     expect(recent.at(-1)?.url).toBe("https://app.test/200");
+    expect(await study.list("not-present")).toEqual([]);
     add(201);
+    expect((await study.detail(id))?.url).toBe("https://app.test/0");
+    await study.list("/201");
+    add(202);
     expect(await study.detail(id)).toBeUndefined();
   });
   it("hides every known secret from listed URLs and errors, in any encoding", async () => {

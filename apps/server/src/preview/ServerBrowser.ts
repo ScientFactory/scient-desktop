@@ -658,7 +658,8 @@ interface ServerTab {
   readonly profileId: string | undefined;
   readonly openerTabId: string | undefined;
 
-  readonly downloads: Array<ServerDownload>;
+  // SCIENT-FORK: A desktop tab can reconnect while Playwright is copying a file.
+  readonly downloads: { files: ServerDownload[]; copying: number };
   fileChooser: {
     readonly id: string;
     readonly chooser: FileChooser;
@@ -924,9 +925,8 @@ const make = Effect.gen(function* () {
   const trialOpens = new WeakMap<PreviewAutomationRequest, PreviewSessionSnapshot["tabId"]>();
   // SCIENT-FORK:END
   const closedSessions = new Set<string>();
-  // SCIENT-FORK: The temporary files belong to a tab, including while its desktop
-  // connection is down. Keep only the saved file metadata during that interval.
-  const detachedDownloads = new Map<string, ServerDownload[]>();
+  // SCIENT-FORK: A temporary disconnect doesn't end the tab or its file copies.
+  const detachedDownloads = new Map<string, ServerTab["downloads"]>();
   // SCIENT-FORK: tabs still on a page someone typed into from another device, open or lost.
   const guestTabs = new Set<string>();
   let hostConnectionId: string | null = null;
@@ -1653,10 +1653,23 @@ const make = Effect.gen(function* () {
     if (tab.recording) void retireRecording(tab, tab.recording);
     // SCIENT-FORK:END
     // SCIENT-FORK:START
-    if (end === "reconnect" && tab.desktop && tab.downloads.length > 0) {
+    if (
+      end === "reconnect" &&
+      tab.desktop &&
+      (tab.downloads.files.length || tab.downloads.copying)
+    ) {
       detachedDownloads.set(key, tab.downloads);
+      // Detached tabs no longer count toward the live tab limit. Keep at most
+      // one server's worth, oldest first, without evicting a tab being restored.
+      if (detachedDownloads.size > SERVER_TAB_LIMIT) {
+        for (const old of detachedDownloads.keys()) {
+          if (pendingTabs.has(old)) continue;
+          removeDownloads(old);
+          break;
+        }
+      }
     } else {
-      removeDownloads(tab);
+      removeDownloads(key);
     }
     // SCIENT-FORK:END
     reportLiveTabs();
@@ -1963,7 +1976,11 @@ const make = Effect.gen(function* () {
       openerTabId:
         adopted?.openerTabId ?? (popupId === undefined ? undefined : snapshot.openerTabId),
       // SCIENT-FORK:END
-      downloads: detachedDownloads.get(tabKey(snapshot.threadId, snapshot.tabId)) ?? [], // SCIENT-FORK
+      // SCIENT-FORK
+      downloads: detachedDownloads.get(tabKey(snapshot.threadId, snapshot.tabId)) ?? {
+        files: [],
+        copying: 0,
+      },
       fileChooser: null,
       dialog: null,
       authWaiters: new Set(),
@@ -2422,16 +2439,13 @@ const make = Effect.gen(function* () {
   );
   // Tab ids are opaque server strings; hashing keeps them out of the path.
   // SCIENT-FORK:START — a detached tab can close with no live Playwright page.
-  const removeDownloads = (tab: { threadId: string; tabId: string }) => {
-    detachedDownloads.delete(tabKey(tab.threadId, tab.tabId));
-    void NodeFSP.rm(downloadDir(tab), { recursive: true, force: true }).catch(Function.constVoid);
+  const downloadDir = (key: string) =>
+    NodePath.join(downloadsRoot, NodeCrypto.createHash("sha256").update(key).digest("hex"));
+  const removeDownloads = (key: string) => {
+    detachedDownloads.delete(key);
+    void NodeFSP.rm(downloadDir(key), { recursive: true, force: true }).catch(Function.constVoid);
   };
   // SCIENT-FORK:END
-  const downloadDir = (tab: { threadId: string; tabId: string }) =>
-    NodePath.join(
-      downloadsRoot,
-      NodeCrypto.createHash("sha256").update(tabKey(tab.threadId, tab.tabId)).digest("hex"),
-    );
 
   const clearAbortedNavigation = (tab: ServerTab) => {
     if (tab.abortedNavigation !== null) clearTimeout(tab.abortedNavigation.timer);
@@ -2483,8 +2497,15 @@ const make = Effect.gen(function* () {
     const id = NodeCrypto.randomUUID();
     // Clients and asset previews pick a viewer from the path's extension.
     const extension = NodePath.extname(download.suggestedFilename()).toLowerCase();
+    // SCIENT-FORK: Only a live tab or the same store in transit can accept a late copy.
+    const key = tabKey(tab.threadId, tab.tabId);
+    const directory = downloadDir(key);
+    const retained = () =>
+      !tab.closing ||
+      (tab.ended === "reconnect" &&
+        (detachedDownloads.get(key) ?? tabs.get(key)?.downloads) === tab.downloads);
     const path = NodePath.join(
-      downloadDir(tab),
+      directory,
       /^\.[a-z0-9]{1,10}$/.test(extension) ? `${id}${extension}` : id,
     );
     const navigation =
@@ -2506,11 +2527,16 @@ const make = Effect.gen(function* () {
     let ended: BrowserDownloadOutcome = "failed";
     let endedBytes: number | undefined;
     // SCIENT-FORK:END
+    tab.downloads.copying++;
     try {
       if (await download.failure()) return;
-      await NodeFSP.mkdir(downloadDir(tab), { recursive: true, mode: 0o700 });
+      if (!retained()) {
+        ended = "discarded";
+        return;
+      }
+      await NodeFSP.mkdir(directory, { recursive: true, mode: 0o700 });
       // mkdir leaves the mode of a folder that already exists, such as one an older build made.
-      await NodeFSP.chmod(downloadDir(tab), 0o700);
+      await NodeFSP.chmod(directory, 0o700);
       await download.saveAs(path);
       // saveAs copies with the process umask; a download should stay readable by its owner only.
       await NodeFSP.chmod(path, 0o600);
@@ -2518,9 +2544,9 @@ const make = Effect.gen(function* () {
       // SCIENT-FORK:START — Scient analytics: how the download ended.
       endedBytes = size;
       // SCIENT-FORK:END
-      if (tab.closing || size > DOWNLOAD_MAX_BYTES) {
+      if (!retained() || size > DOWNLOAD_MAX_BYTES) {
         // SCIENT-FORK:START — Scient analytics: how the download ended.
-        ended = tab.closing ? "discarded" : "too_large";
+        ended = !retained() ? "discarded" : "too_large";
         // SCIENT-FORK:END
         await NodeFSP.rm(path, { force: true });
         return;
@@ -2535,13 +2561,14 @@ const make = Effect.gen(function* () {
         completedAt: new Date().toISOString(),
         mimeType: started.mimeType,
       };
-      tab.downloads.push(saved);
+      const { files } = tab.downloads;
+      files.push(saved);
       started.saved(saved);
       // SCIENT-FORK:END
       // SCIENT-FORK:START — Scient analytics: how the download ended.
       ended = "saved";
       // SCIENT-FORK:END
-      for (const evicted of tab.downloads.splice(0, tab.downloads.length - DOWNLOAD_LIMIT)) {
+      for (const evicted of files.splice(0, files.length - DOWNLOAD_LIMIT)) {
         await NodeFSP.rm(evicted.path, { force: true }).catch(Function.constVoid);
       }
       offered = { id, fileName: saved.fileName };
@@ -2560,6 +2587,7 @@ const make = Effect.gen(function* () {
       runFork(Effect.logWarning("server preview download failed", { cause }));
     } finally {
       // SCIENT-FORK:START — Scient analytics: how the download ended.
+      tab.downloads.copying--;
       tabNotes.note({
         type: "download",
         downloadRef,
@@ -2708,7 +2736,7 @@ const make = Effect.gen(function* () {
     Effect.sync(() => {
       const download = tabs
         .get(tabKey(input.threadId, input.tabId))
-        ?.downloads.find((candidate) => candidate.id === input.downloadId);
+        ?.downloads.files.find((candidate) => candidate.id === input.downloadId);
       return download === undefined
         ? Option.none()
         : Option.some({ path: download.path, fileName: download.fileName });
@@ -3520,14 +3548,16 @@ const make = Effect.gen(function* () {
         })),
       ...profileStatus(),
       // SCIENT-FORK:START — Scient Browser: an action that starts a download returns the file.
-      downloads: tab.downloads.map(({ fileName, path, sizeBytes, mimeType, url, completedAt }) => ({
-        fileName,
-        path,
-        sizeBytes,
-        ...(mimeType === undefined ? {} : { mimeType }),
-        url,
-        completedAt,
-      })),
+      downloads: tab.downloads.files.map(
+        ({ fileName, path, sizeBytes, mimeType, url, completedAt }) => ({
+          fileName,
+          path,
+          sizeBytes,
+          ...(mimeType === undefined ? {} : { mimeType }),
+          url,
+          completedAt,
+        }),
+      ),
       // SCIENT-FORK:END
     };
   };
@@ -5299,7 +5329,7 @@ const make = Effect.gen(function* () {
       // SCIENT-FORK:END
       if (event.type === "closed" && !tab && pendingTabs.has(key)) closedPendingTabs.add(key);
       // SCIENT-FORK
-      if (event.type === "closed" && !tab && detachedDownloads.has(key)) removeDownloads(event);
+      if (event.type === "closed" && !tab && detachedDownloads.has(key)) removeDownloads(key);
       if (!tab) return;
       if (event.type === "closed") {
         closedSessions.add(key);

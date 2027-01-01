@@ -184,7 +184,7 @@ const makeNetworkStudy = (page: Page) => {
   // Leave room for the counter within the tool's 32-character limit.
   const prefix = Buffer.from(globalThis.crypto.getRandomValues(new Uint8Array(9))).toString("hex");
   let sequence = 0;
-  let listed = new Set<string>();
+  const listed: Set<string>[] = [];
   let eagerBytes = 0;
 
   /** A tab reading reused for a few seconds, so recording and listing never wait long. */
@@ -309,8 +309,9 @@ const makeNetworkStudy = (page: Page) => {
 
   const forget = () => {
     while (entries.length > KEEP) {
-      // Protect just the last list (at most 60 of 200), including filtered older hits.
-      const index = entries.findIndex((entry) => !listed.has(entry.id));
+      // Two lists pin at most 120 of 200. Keep room for fresh traffic even
+      // when the agent is comparing two filters that match only older requests.
+      const index = entries.findIndex((entry) => !listed.some((ids) => ids.has(entry.id)));
       const [old] = entries.splice(index, 1);
       if (old?.body !== undefined) eagerBytes -= old.body.length;
     }
@@ -474,8 +475,9 @@ const makeNetworkStudy = (page: Page) => {
         .filter((entry) => match === undefined || entry.request.url().toLowerCase().includes(match))
         .slice(-NETWORK_LIST_LIMIT);
       // Pin before awaiting the masking reads. Incoming traffic can evict entries meanwhile.
-      listed = new Set(visible.map((entry) => entry.id));
       if (visible.length === 0) return [];
+      listed.push(new Set(visible.map((entry) => entry.id)));
+      if (listed.length > 2) listed.shift();
       const shown = shownWith(await knownFor(kept));
       return visible.map((entry) => ({
         id: entry.id,
