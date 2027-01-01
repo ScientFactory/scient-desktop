@@ -66,6 +66,14 @@ export const explicitReveal = Symbol("explicitReveal");
 // Only the in-process browser can report its resolved tab separately from page data.
 export const onEvaluationTarget = Symbol("onEvaluationTarget");
 
+// SCIENT-FORK:START
+/**
+ * Aborts once nobody waits for the request's answer: the call was cancelled, or timed out. Only the
+ * in-process browser can be told.
+ */
+export const callerSignal = Symbol("callerSignal");
+// SCIENT-FORK:END
+
 export interface PreviewAutomationInvokeInput {
   // SCIENT-FORK:START — Scient callers pass the transport-neutral invocation scope.
   readonly scope: AgentInvocationContext.AgentInvocationScope;
@@ -778,6 +786,8 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
       return { ...next, pending };
     });
     const awaitResponse = Effect.fn("PreviewAutomationBroker.awaitResponse")(function* () {
+      // SCIENT-FORK
+      const caller = yield* Effect.abortSignal;
       const offered = yield* SynchronizedRef.modifyEffect(state, (current) => {
         // Serialize generation checks and offers with queue closure; routes can outlive eviction.
         if (
@@ -801,6 +811,11 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
                   },
                 }
               : {}),
+            // SCIENT-FORK:START
+            ...(connection.clientId === SERVER_BROWSER_AUTOMATION_CLIENT_ID
+              ? { [callerSignal]: caller }
+              : {}),
+            // SCIENT-FORK:END
             tabIdExplicit: input.tabId !== undefined,
             agentSessionId: hostAssignmentKey(input.scope),
             // SCIENT-FORK:START — Never derive this from a page or model-supplied input.
@@ -891,6 +906,8 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
         ...(assignment.tabId === tabId ? { tabId: undefined } : {}),
       }));
     const result = yield* awaitResponse().pipe(
+      // SCIENT-FORK: ends the caller's signal with the wait.
+      Effect.scoped,
       Effect.ensuring(removePending),
       Effect.catchTags({
         PreviewAutomationTabNotFoundError: Effect.fnUntraced(function* (error) {

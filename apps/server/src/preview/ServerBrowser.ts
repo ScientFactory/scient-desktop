@@ -4258,6 +4258,8 @@ const make = Effect.gen(function* () {
   const runOperation = async (
     request: PreviewAutomationRequest & {
       readonly [PreviewAutomationBroker.onEvaluationTarget]?: (tabId: string) => void;
+      // SCIENT-FORK
+      readonly [PreviewAutomationBroker.callerSignal]?: AbortSignal;
     },
     deadlineMs: number,
     signal: AbortSignal,
@@ -4834,7 +4836,10 @@ const make = Effect.gen(function* () {
 
   const executeTabOperation = async (
     tab: ServerTab,
-    request: PreviewAutomationRequest,
+    // SCIENT-FORK: A cancelled script or wait leaves the tab's queue at once.
+    request: PreviewAutomationRequest & {
+      readonly [PreviewAutomationBroker.callerSignal]?: AbortSignal;
+    },
     deadlineMs: number,
     signal: AbortSignal,
     // SCIENT-FORK:START
@@ -5164,12 +5169,19 @@ const make = Effect.gen(function* () {
             // answer, which may name a job to wait on, must reach the broker before it gives up.
             Math.max(1, timeoutMs - EVALUATE_ANSWER_MARGIN_MS),
             // SCIENT-FORK:END
-            // SCIENT-FORK
+            // SCIENT-FORK:START
             assertCurrent,
+            request[PreviewAutomationBroker.callerSignal],
+            // SCIENT-FORK:END
           )
         );
       case "waitFor":
-        return ServerBrowserPage.waitFor(tab.page, input as PreviewAutomationWaitForInput);
+        return ServerBrowserPage.waitFor(
+          tab.page,
+          input as PreviewAutomationWaitForInput,
+          // SCIENT-FORK
+          request[PreviewAutomationBroker.callerSignal],
+        );
       case "recordingStart": {
         const recording = await startRecording(tab, signal);
         return { tabId: tab.tabId, recording: true, startedAt: recording.startedAt };

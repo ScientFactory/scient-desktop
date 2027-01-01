@@ -2486,7 +2486,8 @@ const evaluationTimeout = (timeoutMs: number, reason: string) =>
 /**
  * Runs a page script, or waits for one still running as `jobId`. At the limit, a script that
  * blocks the page is stopped, so it cannot hold the tab's control queue; one the page is waiting
- * on keeps running and is answered with a job id to wait on.
+ * on keeps running and is answered with a job id to wait on. `caller` aborts when nobody waits for
+ * the answer, which ends the wait as the limit does.
  */
 export const evaluate = async (
   page: Page,
@@ -2495,7 +2496,9 @@ export const evaluate = async (
   timeoutMs: number,
   // SCIENT-FORK: Recheck the original owner before retrying in console mode.
   assertCurrent: () => void = Function.constVoid,
+  caller?: AbortSignal,
 ) => {
+  caller?.throwIfAborted();
   const jobs = evaluationJobs.get(cdp) ?? new Map<string, Promise<EvaluateAnswer>>();
   evaluationJobs.set(cdp, jobs);
   let timedOut = false;
@@ -2539,7 +2542,7 @@ export const evaluate = async (
         failure?.exception?.className === "SyntaxError" &&
         failure.scriptId !== undefined &&
         failure.stackTrace === undefined;
-      if (!unparsed || timedOut || !expression.includes("await")) return classic;
+      if (!unparsed || timedOut || caller?.aborted || !expression.includes("await")) return classic;
       assertCurrent();
       return runEvaluation({ ...params, replMode: true });
     });
@@ -2551,7 +2554,9 @@ export const evaluate = async (
   );
   const probeMs = Math.min(JOB_PROBE_MS, Math.max(JOB_PROBE_MIN_MS, Math.floor(timeoutMs / 2)));
   const limit = Promise.withResolvers<"limit">();
-  const timer = setTimeout(() => limit.resolve("limit"), timeoutMs - probeMs);
+  const reachLimit = () => limit.resolve("limit");
+  const timer = setTimeout(reachLimit, Math.max(0, timeoutMs - probeMs));
+  caller?.addEventListener("abort", reachLimit, { once: true });
   const dialogPending = (): never => {
     timedOut = true;
     throw new BrowserControlInterrupted({
@@ -2563,7 +2568,10 @@ export const evaluate = async (
     page,
     Promise.race([settled, limit.promise]),
     dialogPending,
-  ).finally(() => clearTimeout(timer));
+  ).finally(() => {
+    clearTimeout(timer);
+    caller?.removeEventListener("abort", reachLimit);
+  });
   if (reached === "limit") {
     const probe = Promise.withResolvers<"blocked">();
     const probeTimer = setTimeout(() => probe.resolve("blocked"), probeMs);
@@ -2587,6 +2595,8 @@ export const evaluate = async (
         "The script kept the page busy, so it was stopped. Split the work, or await between parts, so the page can answer.",
       );
     }
+    // Nobody hears a cancelled call: its script gets no job, and a job it waited on keeps its result.
+    caller?.throwIfAborted();
     if (state !== "settled") {
       if (jobId === undefined) {
         jobId = NodeCrypto.randomUUID().slice(0, 8);
@@ -2651,7 +2661,14 @@ const showsText = async (page: Page, text: string) => {
   return found.includes(true);
 };
 
-export const waitFor = async (page: Page, input: PreviewAutomationWaitForInput) => {
+export const waitFor = async (
+  page: Page,
+  input: PreviewAutomationWaitForInput,
+  // SCIENT-FORK: Aborts when nobody waits for the answer.
+  caller?: AbortSignal,
+) => {
+  // SCIENT-FORK
+  caller?.throwIfAborted();
   const timeoutMs = input.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const locator = targetLocator(page, input);
   const { text, urlIncludes } = input;
@@ -2663,6 +2680,8 @@ export const waitFor = async (page: Page, input: PreviewAutomationWaitForInput) 
   if (urlIncludes !== undefined) checks.push(async () => page.url().includes(urlIncludes));
   // `count()` and `evaluate()` take no timeout; a stalled check would hold the tab's control queue.
   let timer: ReturnType<typeof setTimeout> | undefined;
+  // SCIENT-FORK
+  let abandon = Function.constVoid;
   const expired = new Promise<never>((_, reject) => {
     timer = setTimeout(
       () =>
@@ -2674,6 +2693,10 @@ export const waitFor = async (page: Page, input: PreviewAutomationWaitForInput) 
         ),
       timeoutMs,
     );
+    // SCIENT-FORK:START
+    abandon = () => reject(caller?.reason);
+    caller?.addEventListener("abort", abandon, { once: true });
+    // SCIENT-FORK:END
   });
   try {
     for (;;) {
@@ -2683,6 +2706,8 @@ export const waitFor = async (page: Page, input: PreviewAutomationWaitForInput) 
     }
   } finally {
     clearTimeout(timer);
+    // SCIENT-FORK
+    caller?.removeEventListener("abort", abandon);
   }
 };
 

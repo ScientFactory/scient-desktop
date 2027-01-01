@@ -65,6 +65,7 @@ import * as Manager from "./Manager.ts";
 import * as PreviewAgentActivity from "./PreviewAgentActivity.ts";
 import * as ServerBrowser from "./ServerBrowser.ts";
 import * as PreviewBrowser from "./PreviewBrowser.ts";
+import { SessionControl } from "./SessionControl.ts";
 
 // SCIENT-FORK:START — Scient Accounts: the jar's quarantine, as the jar hands it over (round 6m).
 const quarantined: string[] = [];
@@ -3579,6 +3580,118 @@ it.live("a script started after the person's pause answers with its job inside t
       expect(error.message).toMatch(/jobId: "[^"]+"/);
       // 1500 ms were left after the person's 3000; the answer leaves the broker a margin.
       expect(Number(limit)).toBeLessThan(1_500);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.live("calls on a tab answer inside their own time, whatever ran before them", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const launched = yield* Effect.acquireRelease(
+        Effect.promise(() => chromium.launch({ headless: true })),
+        (browser) => Effect.promise(() => browser.close()),
+      );
+      const context = yield* Effect.promise(() => launched.newContext());
+      realContextOverride = context;
+      const { broker, tabId } = yield* ready;
+      const page = context.pages()[0]!;
+      const marks: Array<string> = [];
+      page.on("console", (message) => marks.push(message.text()));
+      using queue = vi.spyOn(SessionControl.prototype, "agent");
+      const until = (reached: () => boolean) =>
+        Effect.promise(() => expect.poll(reached, { interval: 5 }).toBe(true));
+      const call = (operation: "evaluate" | "waitFor", input: object, timeoutMs = 10_000) =>
+        broker.invoke<string>({ scope, tabId, operation, input, timeoutMs });
+      const script = (expression: string, timeoutMs?: number) =>
+        call("evaluate", { expression }, timeoutMs);
+      /** Starts `work`, and waits until it logs `mark` from the page. */
+      const started = Effect.fn(function* (mark: string, work: ReturnType<typeof call>) {
+        const fiber = yield* work.pipe(Effect.forkScoped);
+        yield* until(() => marks.includes(mark));
+        return fiber;
+      });
+
+      // Queued behind a script that outlasts it, a call answers at its own limit and never runs.
+      const ahead = yield* started(
+        "ahead",
+        script("console.log('ahead'); new Promise((done) => { window.finish = done; })", 600_000),
+      );
+      const expired = yield* script("window.ran = 'ran'", 300).pipe(Effect.flip);
+      // The browser's answer, not the broker giving up on it.
+      expect(expired).toMatchObject({ remoteTag: "PreviewAutomationTimeoutError" });
+      expect(expired.message).toContain("expired in the queue before it could start");
+      yield* Effect.promise(() => page.evaluate("window.finish('kept')"));
+      expect(yield* Fiber.join(ahead)).toBe("kept");
+      expect(yield* script("window.ran ?? 'never ran'")).toBe("never ran");
+
+      // A cancelled call frees the tab, and one cancelled while queued never runs.
+      yield* Effect.promise(() =>
+        page.evaluate(`Object.defineProperty(document.body, "innerText", {
+          get() { console.log("waits for text"); return ""; },
+        })`),
+      );
+      for (const [mark, work] of [
+        ["waits", script("console.log('waits'); new Promise(() => {})", 600_000)],
+        ["busy", script("console.log('busy'); for (;;) {}", 600_000)],
+        ["waits for text", call("waitFor", { text: "never shown" }, 60_000)],
+      ] as const) {
+        const running = yield* started(mark, work);
+        const calls = queue.mock.calls.length;
+        const queued = yield* script("window.ran = 'ran'").pipe(Effect.forkScoped);
+        yield* until(() => queue.mock.calls.length > calls);
+        yield* Fiber.interrupt(queued);
+        yield* Fiber.interrupt(running);
+        expect(yield* script("window.ran ?? 'never ran'"), mark).toBe("never ran");
+      }
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.live("a call that waits for the person's control back answers inside its own time", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { browser, broker, tabId } = yield* ready;
+      const began = Promise.withResolvers<void>();
+      const sent: Array<string> = [];
+      for (const session of contexts[0]!.sessions) {
+        const send = session.send.getMockImplementation()!;
+        session.send.mockImplementation((method, input) => {
+          const { expression } = (input ?? {}) as { readonly expression?: string };
+          if (method !== "Runtime.evaluate" || !expression?.endsWith("()"))
+            return send(method, input);
+          sent.push(expression);
+          began.resolve();
+          return new Promise(() => {});
+        });
+      }
+      const evaluate = (expression: string, timeoutMs: number) =>
+        broker.invoke<string>({
+          scope,
+          tabId,
+          operation: "evaluate",
+          input: { expression },
+          timeoutMs,
+        });
+      yield* evaluate("ahead()", 600_000).pipe(Effect.forkScoped);
+      yield* Effect.promise(() => began.promise);
+      let skipped = 0;
+      const now = performance.now.bind(performance);
+      using _clock = vi.spyOn(performance, "now").mockImplementation(() => now() + skipped);
+      const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
+      // Taking control waits for the script too.
+      using take = vi.spyOn(SessionControl.prototype, "take");
+      yield* viewer.input({ type: "takeControl" }).pipe(Effect.forkScoped);
+      yield* Effect.promise(() => expect.poll(() => take.mock.calls.length).toBe(1));
+
+      const error = yield* waitsForPerson(evaluate("behind()", 4_500).pipe(Effect.flip), () => {
+        skipped = 3_200;
+      });
+
+      expect(error).toMatchObject({
+        _tag: "PreviewAutomationTimeoutError",
+        remoteTag: "PreviewAutomationTimeoutError",
+      });
+      expect(sent).toEqual(["ahead()"]);
     }),
   ).pipe(Effect.provide(layer)),
 );
