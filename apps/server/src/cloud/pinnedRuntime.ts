@@ -669,10 +669,6 @@ const shellLauncherTargets = Effect.fn("cloud.pinned_runtime.shell_launcher_targ
   return targets;
 });
 
-/**
- * Node hosts execute scripts from immutable runtime directories. Process arguments must keep
- * those directories referenced even though the executable itself is a shared Node installation.
- */
 // SCIENT-FORK:START — an unresolvable Node invocation cannot prove a runtime is unused.
 const hasRelativeNodeScript = (processes: string) =>
   processes.split(/\r?\n/).some((line) => {
@@ -732,10 +728,15 @@ const scanLinuxProcesses = Effect.fn("cloud.pinned_runtime.scan_linux_processes"
 });
 // SCIENT-FORK:END
 
-// SCIENT-FORK: Native agents need the executable itself. Only Scient's server runs a Node script.
+// SCIENT-FORK:START — include script paths only for Scient server runtimes.
+/**
+ * Native agents need the resolved executable. Scient servers share a Node executable,
+ * so their process arguments identify which runtime directories are still in use.
+ */
 export const runningExecutables = Effect.fn("cloud.pinned_runtime.executables")(function* ({
   includeNodeScripts = false,
 }: { readonly includeNodeScripts?: boolean } = {}) {
+  // SCIENT-FORK:END
   const fs = yield* FileSystem.FileSystem;
   const runner = yield* ProcessRunner.ProcessRunner;
   const platform = yield* HostProcess.Platform;
@@ -764,6 +765,7 @@ export const runningExecutables = Effect.fn("cloud.pinned_runtime.executables")(
   }
   const result = yield* runner
     .run({
+      // SCIENT-FORK:START — lsof omits Node script arguments.
       ...(platform === "win32"
         ? {
             command: windowsPowerShellPath(yield* HostProcess.Environment),
@@ -777,16 +779,19 @@ export const runningExecutables = Effect.fn("cloud.pinned_runtime.executables")(
         : includeNodeScripts
           ? { command: "ps", args: ["-ax", "-o", "command="] }
           : { command: "lsof", args: ["-nP", "-w", "-d", "txt", "-F", "n"] }),
+      // SCIENT-FORK:END
       timeout: Duration.seconds(10),
       maxOutputBytes: 16 * 1024 * 1024,
     })
     .pipe(Effect.option);
+  // SCIENT-FORK:START — keep server runtimes on an ambiguous script path.
   return Option.isSome(result) &&
     result.value.code === 0 &&
     result.value.stdout.length > 0 &&
     (!includeNodeScripts || !hasRelativeNodeScript(result.value.stdout))
     ? Option.some(result.value.stdout)
     : Option.none<string>();
+  // SCIENT-FORK:END
 });
 
 const selectUnusedRuntimes = Effect.fn("cloud.pinned_runtime.select_unused")(function* (input: {
@@ -871,7 +876,9 @@ const selectUnusedRuntimes = Effect.fn("cloud.pinned_runtime.select_unused")(fun
       keep.add(state.update.targetVersion);
     }
   }
+  // SCIENT-FORK:START — server releases are Node scripts.
   const executables = yield* runningExecutables({ includeNodeScripts: true });
+  // SCIENT-FORK:END
   // Without a process list, a runtime in use would look unused.
   if (Option.isNone(executables)) return pruned;
   const platform = yield* HostProcess.Platform;

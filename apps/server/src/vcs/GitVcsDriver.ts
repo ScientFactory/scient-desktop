@@ -3538,6 +3538,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         yield* Clock.currentTimeMillis,
       );
       let submodulePaths: ReadonlyArray<string> = [];
+      // Remove earlier refs first so restore leaves any submodule this capture misses alone.
       const dropSubmoduleRefs = Effect.suspend(() =>
         Effect.forEach(
           submodulePaths,
