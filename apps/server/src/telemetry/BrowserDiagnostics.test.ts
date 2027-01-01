@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "@effect/vitest";
 import { normalizeInheritedEvent } from "@scientfactory/analytics";
 import * as McpSchema from "effect/ai/McpSchema";
 import * as Effect from "effect/Effect";
@@ -19,33 +19,85 @@ const normalized = (properties: object) =>
     ?.properties;
 
 describe("browser evidence", () => {
-  it("distinguishes an unanswered request from an answered timeout without guessing a cause", () => {
-    for (const answered of [false, true]) {
+  it.effect(
+    "distinguishes an unanswered request from an answered timeout without guessing a cause",
+    () =>
+      Effect.gen(function* () {
+        for (const answered of [false, true]) {
+          const failure: ToolFailureFacts = {};
+          yield* noteToolFailure({
+            _tag: "PreviewAutomationTimeoutError",
+            operation: "snapshot",
+            clientId: "server-browser",
+            timeoutMs: 15000,
+            reason: "private",
+            steps: ["private"],
+            ...(answered
+              ? { remoteTag: "PreviewAutomationTimeoutError", pendingStages: ["page state"] }
+              : {}),
+          }).pipe(Effect.provideService(ToolFailureNote, failure));
+          const row = normalized(scientToolOutcome(failed, failure));
+          expect(row).toMatchObject({
+            browserOperation: "snapshot",
+            browserRoute: "server",
+            browserTimeoutMs: 15000,
+            browserStage: answered ? "host_response" : "host_wait",
+            failureOwner: "unknown",
+            ...(answered ? { pendingStage: "page_state" } : {}),
+          });
+          expect(JSON.stringify(row)).not.toContain("private");
+        }
+      }),
+  );
+
+  it.effect("keeps a human takeover distinct from a cancelled request", () =>
+    Effect.gen(function* () {
       const failure: ToolFailureFacts = {};
-      Effect.runSync(
-        noteToolFailure({
-          _tag: "PreviewAutomationTimeoutError",
-          operation: "snapshot",
-          clientId: "server-browser",
-          timeoutMs: 15000,
-          reason: "private",
-          steps: ["private"],
-          ...(answered
-            ? { remoteTag: "PreviewAutomationTimeoutError", pendingStages: ["page state"] }
-            : {}),
-        }).pipe(Effect.provideService(ToolFailureNote, failure)),
-      );
-      const row = normalized(scientToolOutcome(failed, failure));
-      expect(row).toMatchObject({
-        browserOperation: "snapshot",
-        browserRoute: "server",
-        browserTimeoutMs: 15000,
-        browserStage: answered ? "host_response" : "host_wait",
-        failureOwner: "unknown",
-        ...(answered ? { pendingStage: "page_state" } : {}),
+      yield* noteToolFailure({
+        _tag: "PreviewAutomationControlInterruptedError",
+        operation: "click",
+        clientId: "private",
+        remoteTag: "PreviewAutomationControlInterruptedError",
+        reason: "humanControl",
+      }).pipe(Effect.provideService(ToolFailureNote, failure));
+      expect(normalized(scientToolOutcome(failed, failure))).toMatchObject({
+        browserRoute: "client",
+        browserOperation: "click",
+        failureClass: "control_human_control",
       });
-      expect(JSON.stringify(row)).not.toContain("private");
-    }
+      const cancelled: ToolFailureFacts = { unresulted: "cancelled" };
+      recordBrowserCall(new BrowserToolCallLedger(), "t", {
+        tool: "preview_snapshot",
+        args: {},
+        result: undefined,
+        failure: cancelled,
+        startedAt: 1,
+        endedAt: 3,
+      });
+      expect(normalized(scientToolOutcome(undefined, cancelled))).toMatchObject({
+        browserStage: "cancelled",
+        failureOwner: "cancelled",
+      });
+    }),
+  );
+
+  it("does not blame the agent when a requested network record is no longer available", () => {
+    const failure: ToolFailureFacts = { tag: "not-found" };
+    recordBrowserCall(new BrowserToolCallLedger(), "t", {
+      tool: "preview_network",
+      args: { requestId: "private" },
+      result: failed,
+      failure,
+      startedAt: 2,
+      endedAt: 4,
+    });
+    const row = normalized({ tool: "preview_network", ...scientToolOutcome(failed, failure) });
+    expect(row).toMatchObject({
+      browserOperation: "networkRequest",
+      failureOwner: "unknown",
+      errorCode: "not_found",
+    });
+    expect(JSON.stringify(row)).not.toContain("private");
   });
 
   it("rejects unexpected diagnostic values in the open event format", () => {

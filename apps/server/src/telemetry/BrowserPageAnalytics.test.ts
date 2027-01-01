@@ -62,6 +62,21 @@ describe("browserSite", () => {
 });
 
 describe("createBrowserPageMapper", () => {
+  it("distinguishes a server renderer crash from a generic -2 failure and never forwards the description", () => {
+    const mapper = createBrowserPageMapper();
+    for (const description of ["Page crashed", "ERR_FAILED", "Page crashed private"]) {
+      const page = { url: "https://example.org/private", title: "" };
+      mapper.observe(navigated({ _tag: "Loading", ...page }, { runtime: "server" }), 1);
+      const failure = { ...base, type: "failed", ...page, code: -2, description } as PreviewEvent;
+      const [event] = mapper.observe(failure, 2);
+      expect(event?.properties.rendererCrashed).toBe(
+        description === "Page crashed" ? true : undefined,
+      );
+      expect(JSON.stringify(event)).not.toContain("private");
+      expect(mapper.observe(failure, 3)).toEqual([]);
+    }
+  });
+
   it("reports each finished load once, failures with the browser's error, and the tab's life", () => {
     const mapper = createBrowserPageMapper();
     const page = { url: "https://example.org/private", title: "Private title" };

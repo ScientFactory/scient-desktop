@@ -2155,6 +2155,7 @@ function browserFailureProperties(input: Readonly<Record<string, unknown>>) {
     ...optionalClosed(input, "browserStage", [
       "host_response",
       "host_wait",
+      "request_lookup",
       "routing",
       "access",
       "validation",
@@ -4700,7 +4701,7 @@ function normalizeEvent(
         ...browserTabProperties(input),
         ...optionalSite(input),
         outcome: listedValue(property(input, "outcome"), BROWSER_LOAD_OUTCOMES) ?? "unknown",
-        ...optionalProperties(input, { loadMs: "count" }),
+        ...optionalProperties(input, { loadMs: "count", rendererCrashed: "boolean" }),
         ...optionalErrorCode(input),
         ...(typeof errorName === "string" && CHROMIUM_ERROR_NAME_PATTERN.test(errorName)
           ? { errorName }

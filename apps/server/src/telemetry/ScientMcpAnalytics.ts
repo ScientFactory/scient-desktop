@@ -97,6 +97,7 @@ export type BrowserCallFacts = {
   browserStage?:
     | "host_response"
     | "host_wait"
+    | "request_lookup"
     | "routing"
     | "access"
     | "validation"
@@ -104,6 +105,7 @@ export type BrowserCallFacts = {
     | "unknown";
 };
 
+const isBrowserOperation = Schema.is(PreviewAutomationOperation);
 const isInvalidParams = Schema.is(McpSchema.InvalidParams);
 
 /**
@@ -130,8 +132,8 @@ const stringOf = (value: unknown, key: string) =>
     : undefined;
 
 /**
- * A browser host that answered a timeout found the page not ready; one that never answered
- * overran. A lost tab says why control went, and a refused element says whether its ref was stale.
+ * The legacy timeout classes distinguish a host reporting a timeout from no timely response.
+ * Neither alone identifies the cause. A lost tab says why control went, and a refused element says whether its ref was stale.
  * An execution failure stays unclassified: the host gives a script that threw on the page and a
  * failed browser call the same tag, so neither can be told to be the agent's code.
  */
@@ -298,7 +300,7 @@ export const noteToolFailure = Effect.fn("ScientMcpAnalytics.noteToolFailure")(f
     const timeout = fieldsOf(error).timeoutMs;
     const pendingStage = browserPendingStage(error);
     note.browser = {
-      ...(Schema.is(PreviewAutomationOperation)(operation) ? { browserOperation: operation } : {}),
+      ...(isBrowserOperation(operation) ? { browserOperation: operation } : {}),
       ...(client === undefined
         ? {}
         : {
@@ -703,7 +705,13 @@ export function recordBrowserCall(
       ? args.action
       : undefined;
   const loadErrorCode = fieldsOf(content.loadError).code;
-  if (outcome.outcome !== "ok")
+  if (outcome.outcome !== "ok") {
+    // A valid request id can have aged out of the 200 retained entries. Absence
+    // alone says nothing about who caused it. Never record the id or filter.
+    if (call.tool === "preview_network" && outcome.errorCode === "not_found") {
+      call.failure.failureOwner ??= "unknown";
+      call.failure.browser = { browserOperation: "networkRequest", browserStage: "request_lookup" };
+    }
     call.failure.browser = {
       browserStage:
         outcome.errorCode === "accounts" || outcome.errorCode === "preview_account_check_timeout"
@@ -717,6 +725,7 @@ export function recordBrowserCall(
       ...(site === undefined ? {} : { site }),
       ...(action === undefined ? {} : { action }),
     };
+  }
   ledger.record(
     threadId,
     {

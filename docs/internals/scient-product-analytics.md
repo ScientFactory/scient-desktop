@@ -972,6 +972,8 @@ for tabs people and agents drive:
   carry Chromium's `errorCode` and, when it is a Chromium name, `errorName`, once per navigation
   however often the desktop repeats it. A Success with no Loading before it (title updates,
   same-page changes) is not a load. `takenOver` appears on loads after the takeover.
+  A server page that Playwright reports crashed carries `rendererCrashed: true`. A generic
+  -2 load failure alone cannot establish a crash. No description is sent.
 - `browser.tab.closed`: the tab's lifetime, loads, failures and distinct sites (counted up to
   200), and `openedFor` when a Scient feature opened it (`papers` for paper fetching). The feature
   names its tab once it has opened, so `openedFor` is on the tab's close, not on its first load.
@@ -1035,7 +1037,8 @@ not answer in time (`host_overrun`) and one reporting its own timeout (`page_not
 both leave the cause unknown. Older versions assigned these to Scient and external
 respectively. Human control and account denials have their own classes. Tab closure
 (`scient_preview_close`) stays in the ordinary tool summary even when its failure is
-included in browser diagnostics.
+included in browser diagnostics. A missing `preview_network` entry appears as `request_lookup`.
+The id may never have existed or the bounded tab history may have evicted it.
 
 ### Accounts saves and fills
 

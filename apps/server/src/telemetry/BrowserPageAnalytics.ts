@@ -157,6 +157,13 @@ export function createBrowserPageMapper() {
           page(state, now, event.url, {
             outcome: download ? "download" : "failed",
             errorCode: event.code,
+            // Only the server browser supplies this fixed marker from its page crash event.
+            ...(state.runtime === "server" &&
+            !download &&
+            event.code === -2 &&
+            event.description === "Page crashed"
+              ? { rendererCrashed: true }
+              : {}),
             ...(errorName === undefined ? {} : { errorName }),
           }),
         ];
