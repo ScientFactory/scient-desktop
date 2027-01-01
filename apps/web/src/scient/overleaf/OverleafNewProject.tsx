@@ -3,7 +3,7 @@
 // Scient project and brings the paper in as a subfolder of it.
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { msg, useGT } from "gt-react";
-import { useRef } from "react";
+import { lazy, Suspense, useRef } from "react";
 import { create } from "zustand";
 
 import { ITEM_ICON_CLASS, type CommandPaletteActionItem } from "~/components/CommandPalette.logic";
@@ -14,8 +14,12 @@ import { waitForProjectProjection } from "~/lib/projectProjection";
 import { readLocalApi } from "~/localApi";
 import { OverleafMark } from "~/scient/files/ExternalFolderMarks";
 
-import { ConnectOverleafDialog } from "./ConnectOverleafDialog";
 import { createProjectForOverleaf, type ProjectForOverleaf } from "./createProjectForOverleaf";
+
+// The Add project list imports this module at startup; the dialog loads when it is opened.
+const ConnectOverleafDialog = lazy(() =>
+  import("./ConnectOverleafDialog").then((module) => ({ default: module.ConnectOverleafDialog })),
+);
 
 interface OverleafNewProjectRequest {
   readonly environmentId: EnvironmentId;
@@ -141,23 +145,25 @@ function OverleafNewProjectDialog({ request }: { readonly request: OverleafNewPr
   };
 
   return (
-    <ConnectOverleafDialog
-      environmentId={request.environmentId}
-      cwd=""
-      folder=""
-      newProject={{
-        location: request.location,
-        chooseFolder: request.canChooseFolder ? chooseFolder : undefined,
-        create: async (root) => {
-          const project = await createProjectForOverleaf({
-            environmentId: request.environmentId,
-            root,
-          });
-          made.current = project;
-          return project.cwd;
-        },
-      }}
-      onClose={close}
-    />
+    <Suspense fallback={null}>
+      <ConnectOverleafDialog
+        environmentId={request.environmentId}
+        cwd=""
+        folder=""
+        newProject={{
+          location: request.location,
+          chooseFolder: request.canChooseFolder ? chooseFolder : undefined,
+          create: async (root) => {
+            const project = await createProjectForOverleaf({
+              environmentId: request.environmentId,
+              root,
+            });
+            made.current = project;
+            return project.cwd;
+          },
+        }}
+        onClose={close}
+      />
+    </Suspense>
   );
 }

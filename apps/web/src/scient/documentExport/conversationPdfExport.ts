@@ -7,10 +7,7 @@ import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { scientDocumentPdfEnvironment } from "~/state/scientDocumentPdf";
 import { readPreparedConnection } from "~/state/session";
 
-import type {
-  ConversationExportClientAvailability,
-  ConversationExportProduced,
-} from "../conversationExport/formatRegistry";
+import type { ConversationExportProduced } from "../conversationExport/formatRegistry";
 import { documentPdfAvailability, renderDocumentPagePdf } from "./documentPagePdf";
 import {
   conversationPdfFileName,
@@ -34,13 +31,6 @@ import {
 
 export const CONVERSATION_PDF_TOO_LARGE_MESSAGE =
   "This conversation is too large for a PDF. Try leaving out the work log and reasoning, or export it as Markdown.";
-
-export function conversationPdfAvailability(): ConversationExportClientAvailability {
-  const availability = documentPdfAvailability();
-  return availability.available
-    ? { available: true }
-    : { available: false, reason: availability.reason };
-}
 
 export interface ConversationPdfExportDependencies
   extends

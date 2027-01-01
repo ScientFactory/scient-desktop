@@ -3,16 +3,25 @@ import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 
 import { stackedThreadToast, toastManager } from "../../components/ui/toast";
 import { useEnvironmentProviders, useEnvironments } from "../../state/environments";
 import { isConnectionTargetOnThisDevice } from "./environmentLocality";
 import { OnboardingSignInContext, onboardingForRequest } from "./onboardingSignIn";
-import { ProviderConnectionDialog } from "./ProviderConnectionDialog";
 import { providerConnectionInputNeeded } from "./providerConnectionPresentation";
-import { hasOpenedProviderSignInPage, hasProviderSignInSurface } from "./providerSignInOpenings";
+import {
+  hasOpenedProviderSignInPage,
+  hasProviderSignInSurface,
+  useProviderSignInSurface,
+} from "./providerSignInOpenings";
 import { holdsSignInRequest, useProviderSignInChanges } from "./providerSignInRequests";
+
+const ProviderConnectionDialog = lazy(() =>
+  import("./ProviderConnectionDialog").then((module) => ({
+    default: module.ProviderConnectionDialog,
+  })),
+);
 
 interface DialogTarget {
   readonly environmentId: EnvironmentId;
@@ -23,6 +32,12 @@ const providerName = (provider: ServerProvider) =>
   provider.displayName?.trim() ||
   PROVIDER_DISPLAY_NAMES[provider.driver] ||
   String(provider.driver);
+
+/** Stands in for the setup dialog while it loads, so the reminder it replaced doesn't return. */
+function LoadingSetupDialog({ environmentId, instanceId }: DialogTarget) {
+  useProviderSignInSurface({ environmentId, instanceId });
+  return null;
+}
 
 /**
  * A sign-in this window started can wait for a code after its setup view closed, or start from
@@ -144,15 +159,17 @@ export function ProviderSignInInputReminder() {
     <OnboardingSignInContext.Provider
       value={onboardingForRequest(dialogProvider.connection?.operation?.signInRequestId)}
     >
-      <ProviderConnectionDialog
-        environmentId={dialog.environmentId}
-        provider={dialogProvider}
-        displayName={providerName(dialogProvider)}
-        open
-        onOpenChange={(open) => {
-          if (!open) setDialog(null);
-        }}
-      />
+      <Suspense fallback={<LoadingSetupDialog {...dialog} />}>
+        <ProviderConnectionDialog
+          environmentId={dialog.environmentId}
+          provider={dialogProvider}
+          displayName={providerName(dialogProvider)}
+          open
+          onOpenChange={(open) => {
+            if (!open) setDialog(null);
+          }}
+        />
+      </Suspense>
     </OnboardingSignInContext.Provider>
   );
 }

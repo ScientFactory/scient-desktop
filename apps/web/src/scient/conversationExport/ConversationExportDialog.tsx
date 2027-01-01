@@ -30,7 +30,6 @@ import {
   prepareConversationWordDiagrams,
 } from "./client";
 import { showInOwningThread } from "../documentExport/showInOwningThread";
-import { captureWordDiagrams } from "../wordExport/captureDiagrams";
 import {
   INCLUDE_CAUTION,
   buildExportRequest,
@@ -194,15 +193,19 @@ function ConversationExportDialog({ request }: { readonly request: OpenRequest }
             closeRequest();
             break completeOperation;
           }
-          const preparedRequest =
-            exportRequest.format === "docx"
-              ? {
-                  ...exportRequest,
-                  diagramCapture: await captureWordDiagrams(
-                    await prepareConversationWordDiagrams(threadRef.environmentId, exportRequest),
-                  ),
-                }
-              : exportRequest;
+          let preparedRequest = exportRequest;
+          if (exportRequest.format === "docx") {
+            const diagrams = await prepareConversationWordDiagrams(
+              threadRef.environmentId,
+              exportRequest,
+            );
+            // The Mermaid renderer loads only for a Word export.
+            const { captureWordDiagrams } = await import("../wordExport/captureDiagrams");
+            preparedRequest = {
+              ...exportRequest,
+              diagramCapture: await captureWordDiagrams(diagrams),
+            };
+          }
           const result = await exportConversation(threadRef.environmentId, preparedRequest);
           if (result.file !== null) {
             const saved = await saveConversationExport(threadRef.environmentId, result.file);
