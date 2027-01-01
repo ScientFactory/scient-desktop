@@ -400,18 +400,41 @@ it.effect.each([
   }),
 );
 
+// SCIENT-FORK:START — the private SDK harness supplies synthetic initialization metadata.
 it.effect.each([
-  { account: { tokenSource: "CLAUDE_CODE_OAUTH_TOKEN" }, expected: true },
+  { account: { tokenSource: "CLAUDE_CODE_OAUTH_TOKEN" }, expected: "CLAUDE_CODE_OAUTH_TOKEN" },
+  {
+    account: { tokenSource: "CLAUDE_CODE_OAUTH_TOKEN", apiKeySource: "none" },
+    expected: "CLAUDE_CODE_OAUTH_TOKEN",
+  },
   {
     account: { tokenSource: "CLAUDE_CODE_OAUTH_TOKEN", apiKeySource: "ANTHROPIC_API_KEY" },
-    expected: false,
+    expected: "ANTHROPIC_API_KEY",
+  },
+  {
+    account: { tokenSource: "CLAUDE_CODE_OAUTH_TOKEN", apiKeySource: "apiKeyHelper" },
+    expected: "apiKeyHelper",
   },
   {
     account: { tokenSource: "CLAUDE_CODE_OAUTH_TOKEN", apiKeySource: "/login managed key" },
-    expected: true,
+    expected: "CLAUDE_CODE_OAUTH_TOKEN",
   },
-  { account: { tokenSource: "ANTHROPIC_AUTH_TOKEN" }, expected: false },
-])("blames the OAuth token only when Claude uses it: $account", ({ account, expected }) =>
+  {
+    account: { tokenSource: "ANTHROPIC_AUTH_TOKEN", apiKeySource: "none" },
+    expected: "ANTHROPIC_AUTH_TOKEN",
+  },
+  {
+    account: { tokenSource: "none", apiKeySource: "ANTHROPIC_API_KEY" },
+    expected: "ANTHROPIC_API_KEY",
+  },
+  { account: { apiKeySource: "/login managed key" }, expected: undefined },
+  {
+    account: { tokenSource: "CLAUDE_CODE_OAUTH_TOKEN", apiKeySource: "unknown" },
+    expected: undefined,
+  },
+  { account: { tokenSource: "unknown", apiKeySource: "unknown" }, expected: undefined },
+  { account: undefined, expected: undefined },
+])("identifies the Claude authentication override from $account", ({ account, expected }) =>
   Effect.gen(function* () {
     const runner = yield* ClaudeAgentSdkQueryRunner.pipe(
       Effect.provide(
@@ -426,9 +449,10 @@ it.effect.each([
     );
     const { mcpServers: _mcpServers, ...options } = resumedMcpQueryInput.options;
     const session = yield* runner.open({ ...resumedMcpQueryInput, options });
-    assert.equal(yield* session.usesOAuthToken ?? Effect.succeed(false), expected);
+    assert.equal(yield* session.authenticationOverride ?? Effect.undefined, expected);
   }).pipe(Effect.scoped),
 );
+// SCIENT-FORK:END
 
 it.effect("starts the next CLI of a session once the closed one has exited", () =>
   Effect.gen(function* () {

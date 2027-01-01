@@ -19,6 +19,9 @@ import {
 } from "@t3tools/contracts/providerInstance";
 import type * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import type * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+// SCIENT-FORK:START — identify the configured credential for a failed turn.
+import type { ClaudeAuthenticationOverride } from "../../provider/Drivers/ClaudeAuthStatus.ts";
+// SCIENT-FORK:END
 // SCIENT-FORK:START Scient Extensions connectors
 import type { ClaudeConnectors } from "../../scient/extensions/ClaudeConnectorRegistration.ts";
 // SCIENT-FORK:END
@@ -251,8 +254,9 @@ export interface ClaudeAgentSdkQuerySession {
   }) => Effect.Effect<unknown, ClaudeAgentSdkQueryRunnerError>;
   /** Where Claude auto-compacts this session, or undefined with auto-compaction off. */
   readonly autoCompactThreshold?: Effect.Effect<number | undefined, ClaudeAgentSdkQueryRunnerError>;
-  /** Whether Claude authenticates with `CLAUDE_CODE_OAUTH_TOKEN` rather than a login or API key. */
-  readonly usesOAuthToken?: Effect.Effect<boolean>;
+  // SCIENT-FORK:START — the effective override, if Claude could identify one.
+  readonly authenticationOverride?: Effect.Effect<ClaudeAuthenticationOverride | undefined>;
+  // SCIENT-FORK:END
   readonly claimBackgroundCompaction?: Effect.Effect<boolean>;
   readonly listPermissionRules: Effect.Effect<
     ReadonlyArray<ClaudePermissionRule>,
