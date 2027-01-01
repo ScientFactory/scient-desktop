@@ -7,6 +7,7 @@ import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { PreviewTabId } from "@t3tools/contracts/preview";
 import { expect, it } from "@effect/vitest";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as TestClock from "effect/testing/TestClock";
@@ -206,9 +207,11 @@ it.effect("keeps the institutional consent form without downloading or submittin
 
 it.effect("a preview cannot be saved as a complete paper", () =>
   Effect.gen(function* () {
-    const { result } = yield* fetchWith({ pdf: true }, [], undefined, {
+    const job = yield* fetchWith({ pdf: true }, [], undefined, {
       accept: () => Effect.succeed("preview" as const),
-    });
+    }).pipe(Effect.forkChild);
+    yield* TestClock.adjust("5 seconds");
+    const { result } = yield* Fiber.join(job);
     expect(result).toMatchObject({ status: "no-access", reason: "preview" });
   }),
 );
@@ -284,7 +287,12 @@ it.effect("keeps the PDF an address sends as a file instead of a page", () =>
     const blank = { url: "about:blank", title: "", status: 0 };
     const address = "https://journal.example.org/files/1";
     const open = (verdict: "the-paper" | "preview") =>
-      fetchWith(blank, [], address, { accept: () => Effect.succeed(verdict) }, true);
+      Effect.gen(function* () {
+        const accept = () => Effect.succeed(verdict);
+        const job = yield* fetchWith(blank, [], address, { accept }, true).pipe(Effect.forkChild);
+        yield* TestClock.adjust("5 seconds");
+        return yield* Fiber.join(job);
+      });
     // regression: the finished file counted as one from before, so the blank tab decided.
     expect((yield* open("the-paper")).result).toEqual({ status: "saved", bytes: PDF });
     expect((yield* open("preview")).result).toMatchObject({ reason: "preview" });
@@ -317,5 +325,162 @@ it.effect("a publisher's own login on OpenAthens' managed proxy doesn't hold the
     expect(publisher.result).not.toHaveProperty("universityPrompt");
     const own = yield* at("https://login.openathens.net/auth/example.edu");
     expect(own.result).toMatchObject({ universityPrompt: university.accountId });
+  }),
+);
+
+/** One file a tab received, and when it finished. */
+interface Landed {
+  readonly path: string;
+  readonly at: number;
+  readonly holds: string;
+}
+
+/**
+ * Opens an address that sends files instead of a page, or a page whose own copy of the PDF fails,
+ * so its address is opened. What each file is, is the word in it.
+ */
+const fetchFiles = Effect.fn(function* (
+  files: ReadonlyArray<Landed>,
+  shows: "nothing" | "article" = "nothing",
+) {
+  const url = "https://journal.example.org/files/1";
+  const asked: Array<readonly [string, boolean]> = [];
+  let copied: string | undefined;
+  const urlOf = (path: string) => `https://files.example.org${path}`;
+  // The browser says so when a file takes longer than an open waits.
+  const slow = files.find(({ at }) => at > 10_000);
+  const holds = (path: string) => files.find((file) => file.path === path)!.holds;
+  const landed = Effect.gen(function* () {
+    const now = yield* Clock.currentTimeMillis;
+    return files.filter(({ at }) => at <= now).map(({ path }) => ({ path, url: urlOf(path) }));
+  });
+  const broker = PreviewAutomationBroker.of({
+    connect: () => Effect.succeed(Stream.empty),
+    focusHost: () => Effect.void,
+    respond: () => Effect.void,
+    invoke: <A>(request: { readonly operation: string; readonly input: unknown }) =>
+      Effect.gen(function* () {
+        const downloads = yield* landed;
+        const { expression } = request.input as { expression?: string };
+        const answer = (): unknown => {
+          if (request.operation === "open")
+            return {
+              tabId: "tab-1",
+              downloads,
+              ...(slow && { download: { state: "downloading", url: urlOf(slow.path) } }),
+            };
+          if (request.operation === "status") return { defaultProfileId: "main", downloads };
+          if (request.operation !== "evaluate") return undefined;
+          if (expression === paperPageScript)
+            return {
+              url: shows === "nothing" ? "about:blank" : url,
+              title: "",
+              status: 200,
+              pdf: false,
+              pdfUrl: shows === "nothing" ? null : "https://journal.example.org/files/1.pdf",
+              login: false,
+              challenge: false,
+              terms: false,
+              institutionUrl: null,
+              buy: false,
+            } satisfies PaperPage;
+          if (expression === "window.__scientPaper") return copied;
+          copied = "failed";
+          return true;
+        };
+        return answer() as A;
+      }),
+  });
+  const job = yield* fetchFromPage({
+    url,
+    profileId: "main",
+    caller: { kind: "paper", scope, requester: {} },
+    accept: (bytes, amongOthers) =>
+      Effect.sync(() => {
+        const text = new TextDecoder().decode(bytes);
+        asked.push([text.slice(6), amongOthers]);
+        if (text.includes("supplement")) return "supplement";
+        if (text.includes("short")) return "preview";
+        return text.includes("scan") && amongOthers ? "another-paper" : "the-paper";
+      }),
+  }).pipe(
+    Effect.provideService(PreviewAutomationBroker, broker),
+    Effect.provideService(BrowserTabNotes, new BrowserTabNoteBoard()),
+    Effect.provideService(AccountsService, fakeAccounts({ accounts: [] }).service),
+    Effect.provideService(AgentInvocationContext, {
+      ...scope,
+      environmentId: EnvironmentId.make("env-fixture"),
+      providerSessionId: "session-fixture",
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      capabilities: new Set(["preview"] as const),
+      issuedAt: 0,
+    }),
+    Effect.provide(
+      FileSystem.layerNoop({
+        readFile: (path) => Effect.succeed(new TextEncoder().encode(holds(path))),
+      }),
+    ),
+    Effect.forkChild,
+  );
+  yield* TestClock.adjust("2 minutes");
+  const result = yield* Fiber.join(job);
+  const saved = result.status === "saved" ? new TextDecoder().decode(result.bytes) : undefined;
+  return { saved, result, asked };
+});
+const pdf = (holds: string) => `%PDF- ${holds}`;
+
+it.effect("finds the paper among several files an address sends at once", () =>
+  Effect.gen(function* () {
+    const table = { path: "/downloads/data.csv", at: 0, holds: "a,b" };
+    const supplement = { path: "/downloads/s1.pdf", at: 0, holds: pdf("supplement") };
+    const short = { path: "/downloads/s2.pdf", at: 0, holds: pdf("short") };
+    const article = { path: "/downloads/main.pdf", at: 0, holds: pdf("article") };
+    for (const first of [table, supplement, short]) {
+      // regression: the first file decided, and the paper beside it was lost.
+      expect((yield* fetchFiles([first, article])).saved, first.path).toBe(article.holds);
+      expect((yield* fetchFiles([article, first])).saved, first.path).toBe(article.holds);
+      // The article is the larger file and often finishes after the others.
+      const later = yield* fetchFiles([first, { ...article, at: 2_000 }]);
+      expect(later.saved, first.path).toBe(article.holds);
+      const slow = yield* fetchFiles([first, { ...article, at: 40_000 }]);
+      expect(slow.saved, first.path).toBe(article.holds);
+      expect((yield* fetchFiles([first])).result).toMatchObject({
+        status: "no-access",
+        reason: first === short ? "preview" : "unclear",
+      });
+    }
+  }),
+);
+
+it.effect("never guesses which of several files is the paper", () =>
+  Effect.gen(function* () {
+    const table = { path: "/downloads/data.csv", at: 0, holds: "a,b" };
+    const scan = { path: "/downloads/scan.pdf", at: 0, holds: pdf("scan") };
+    // Alone, an unreadable scan is what the address was asked for.
+    expect((yield* fetchFiles([scan])).saved).toBe(scan.holds);
+    // Beside another file, its own text has to name the paper.
+    const among = yield* fetchFiles([table, scan]);
+    expect(among.asked).toEqual([["scan", true]]);
+    expect(among.saved).toBeUndefined();
+    expect((yield* fetchFiles([table, { ...scan, at: 2_000 }])).saved).toBeUndefined();
+    // A scan that lands while the file asked for is still on its way is another file.
+    const article40 = { path: "/downloads/late.pdf", at: 40_000, holds: pdf("article") };
+    expect((yield* fetchFiles([scan, article40])).saved).toBe(article40.holds);
+    // Two different files that both name the paper: an article and its correction, say.
+    const article = { path: "/downloads/main.pdf", at: 0, holds: pdf("article") };
+    const correction = { path: "/downloads/fix.pdf", at: 0, holds: pdf("correction") };
+    expect((yield* fetchFiles([article, correction])).saved).toBeUndefined();
+    // The same file twice is one answer.
+    expect((yield* fetchFiles([article, { ...article, path: "/downloads/2.pdf" }])).saved).toBe(
+      article.holds,
+    );
+  }),
+);
+
+it.effect("waits for the file an address sends after the page's own copy failed", () =>
+  Effect.gen(function* () {
+    // regression: a download leaves the page in place, whose failed copy ended the wait at once.
+    const slow = { path: "/downloads/main.pdf", at: 5_000, holds: pdf("article") };
+    expect((yield* fetchFiles([slow], "article")).saved).toBe(slow.holds);
   }),
 );

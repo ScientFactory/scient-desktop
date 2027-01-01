@@ -29,6 +29,8 @@ const MAX_STEPS = 6;
 const DOWNLOAD_WAIT_MS = 60_000;
 /** A file link either starts its download within this, or was a page after all. */
 const NAVIGATED_DOWNLOAD_WAIT_MS = 15_000;
+/** Files one address sends together finish apart: this long after one that isn't the paper. */
+const OTHER_FILES_WAIT_MS = 3_000;
 /** A bot check that passes by itself takes seconds; one still up after this wants a person. */
 const BOT_CHECK_WAIT_MS = 20_000;
 const SETTLE_MS = 2_000;
@@ -214,7 +216,11 @@ export interface PageRequest {
   readonly beforeSignIn?: Effect.Effect<void, AccountsError>;
   /** After a handoff, reacquire the publisher and recheck authority before touching the page. */
   readonly afterSignIn?: Effect.Effect<boolean, AccountsError, AccountsService>;
-  readonly accept: (bytes: Uint8Array) => Effect.Effect<ReturnType<typeof pdfVerdict>>;
+  /** What a file is; `amongOthers` when it isn't the only one, so its own text has to name it. */
+  readonly accept: (
+    bytes: Uint8Array,
+    amongOthers: boolean,
+  ) => Effect.Effect<ReturnType<typeof pdfVerdict>>;
 }
 
 /** The profile a page opens in when no university names one: the browser's default. */
@@ -318,26 +324,53 @@ export const fetchFromPage = Effect.fn("Papers.fetchFromPage")(function* (reques
     }
   });
   let preview = false;
-  /** The newest download's bytes, when it is the paper. */
-  const arrived = Effect.fn("Papers.fetchFromPage.arrived")(function* (waitMs: number) {
+  /**
+   * The paper's bytes, among the files the tab receives within `waitMs`. Several can come at once,
+   * such as a supplement beside the article. Two different ones that both pass are nobody's guess:
+   * neither is taken.
+   */
+  const arrived = Effect.fn("Papers.fetchFromPage.arrived")(function* (
+    waitMs: number,
+    from: {
+      /** The page is copying the PDF itself, and says how that goes. */
+      readonly copying?: true;
+      /** The address of a file known to be on its way. */
+      readonly pending?: string | undefined;
+    } = {},
+  ) {
     const deadline = (yield* Clock.currentTimeMillis) + waitMs;
+    let landed = 0;
+    let othersUntil = deadline;
     while ((yield* Clock.currentTimeMillis) < deadline) {
-      const current = yield* invoke<PreviewAutomationStatus>("status", {}, tab);
-      const fresh = current.downloads?.find((item) => !known.has(item.path));
-      if (fresh) {
-        known.add(fresh.path);
-        const bytes = yield* fs.readFile(fresh.path).pipe(Effect.orElseSucceed(() => undefined));
-        if (!bytes || !isPdf(bytes)) return undefined;
-        const verdict = yield* accept(bytes);
+      const { downloads = [] } = yield* invoke<PreviewAutomationStatus>("status", {}, tab);
+      const fresh = downloads.filter((item) => !known.has(item.path));
+      landed += fresh.length;
+      // Read only for the page's own copy: a later download leaves the page, and its old answer.
+      const copy = from.copying
+        ? yield* invoke<unknown>("evaluate", { expression: "window.__scientPaper" }, tab).pipe(
+            Effect.orElseSucceed(() => undefined),
+          )
+        : undefined;
+      /** The file asked for is still on its way, so any here is another one. */
+      const coming =
+        copy === "working" ||
+        (from.pending !== undefined && !downloads.some(({ url }) => url === from.pending));
+      const papers: Uint8Array[] = [];
+      for (const { path } of fresh) {
+        known.add(path);
+        const bytes = yield* fs.readFile(path).pipe(Effect.orElseSucceed(() => undefined));
+        if (!bytes || !isPdf(bytes)) continue;
+        const verdict = yield* accept(bytes, landed > 1 || coming);
         if (verdict === "preview") preview = true;
-        return verdict === "the-paper" ? bytes : undefined;
+        if (verdict === "the-paper") papers.push(bytes);
       }
-      const inPage = yield* invoke<unknown>(
-        "evaluate",
-        { expression: "window.__scientPaper" },
-        tab,
-      ).pipe(Effect.orElseSucceed(() => undefined));
-      if (inPage === "failed") return undefined;
+      const [paper, ...rest] = papers;
+      if (paper)
+        return rest.every((other) => Buffer.compare(other, paper) === 0) ? paper : undefined;
+      if (copy === "failed") return undefined;
+      const now = yield* Clock.currentTimeMillis;
+      if (fresh.length > 0) othersUntil = now + OTHER_FILES_WAIT_MS;
+      if (!coming && now >= othersUntil) return undefined;
       yield* Effect.sleep("1 second");
     }
     return undefined;
@@ -348,7 +381,7 @@ export const fetchFromPage = Effect.fn("Papers.fetchFromPage")(function* (reques
       { expression: downloadScript(address) },
       tab,
     );
-    return started === true ? yield* arrived(DOWNLOAD_WAIT_MS) : undefined;
+    return started === true ? yield* arrived(DOWNLOAD_WAIT_MS, { copying: true }) : undefined;
   });
   /** Same site: fetched in the page. Elsewhere, or if that fails: opened as a page of its own. */
   const tryAddress = Effect.fn("Papers.fetchFromPage.tryAddress")(function* (
@@ -386,7 +419,9 @@ export const fetchFromPage = Effect.fn("Papers.fetchFromPage")(function* (reques
   const run = Effect.gen(function* () {
     // The tab is new, so a file it already has is what this address sent instead of a page.
     if (opened.download?.state === "downloading" || opened.downloads?.length) {
-      const bytes = yield* arrived(DOWNLOAD_WAIT_MS);
+      const bytes = yield* arrived(DOWNLOAD_WAIT_MS, {
+        pending: opened.download?.state === "downloading" ? opened.download.url : undefined,
+      });
       if (bytes) return { status: "saved" as const, bytes };
       if (preview) return stopped("no-access", "preview", "The publisher provided only a preview.");
     }
