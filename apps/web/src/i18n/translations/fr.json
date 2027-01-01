@@ -6257,6 +6257,7 @@
   "c23bff417172c50d": ["L’agent de cette machine ne peut pas lire « ", ["title"], " ». Retirez-le, ou revenez à ", ["owner"], " pour envoyer."],
   "ea46833a09cc8dd7": "Retirez les pièces jointes et le contexte, puis renvoyez.",
   "d55b31cfbd775004": "Impossible de démarrer une discussion annexe.",
+  "24091b0471ef4721": "La réception n’est pas confirmée. Vérifiez la conversation et la file d’attente avant de changer le mode d’envoi de ce brouillon.",
   "5646c41fc4410bc4": "Non connecté : message non envoyé",
   "9bdfe3b2dfeb36f3": "Reconnexion à l’environnement. Réessayez une fois la connexion établie.",
   "1bd98f59414358a4": "Mettez à jour ce serveur avant de lancer plusieurs modèles.",

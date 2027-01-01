@@ -6408,6 +6408,7 @@
   "c23bff417172c50d": ["Der Agent dieses Rechners kann „", ["title"], "“ nicht lesen. Entferne es oder wechsle zum Senden zurück zu ", ["owner"], "."],
   "ea46833a09cc8dd7": "Entferne die Anhänge und den Kontext und sende dann erneut.",
   "d55b31cfbd775004": "Nebenchat konnte nicht gestartet werden.",
+  "24091b0471ef4721": "Die Zustellung ist unbestätigt. Prüfe den Chat und die Warteschlange, bevor du die Versandart für diesen Entwurf änderst.",
   "5646c41fc4410bc4": "Nicht verbunden: Nachricht nicht gesendet",
   "9bdfe3b2dfeb36f3": "Verbindung zur Umgebung wird wiederhergestellt. Versuche es erneut, sobald sie verbunden ist.",
   "1bd98f59414358a4": "Aktualisiere diesen Server, bevor du mehrere Modelle startest.",

@@ -128,6 +128,7 @@ it.effect("still records a send to a deleted thread as rejected", () =>
 
     const refused = yield* orchestrator.dispatch(send).pipe(Effect.flip);
     assert.equal(refused._tag, "OrchestratorDispatchError");
+    assert.equal(dispatchCommandRpcError(send, refused).commandDisposition, "rejected");
     const replayed = yield* orchestrator.dispatch(send).pipe(Effect.flip);
     assert.equal(replayed._tag, "OrchestratorCommandPreviouslyRejectedError");
   }).pipe(Effect.provide(layerTest)),

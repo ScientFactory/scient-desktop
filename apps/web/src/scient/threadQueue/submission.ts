@@ -66,6 +66,7 @@ export async function queueSubmissionId(
   targetKey: string,
   payload: unknown,
   expectedId?: string,
+  alreadyAdmitted?: (id: string) => boolean,
 ): Promise<string> {
   const fingerprint = await payloadFingerprint(payload);
   const key = `scient-queue-submission:${targetKey}`;
@@ -78,13 +79,16 @@ export async function queueSubmissionId(
       ),
     );
   }
-  if (journal[fingerprint]) return journal[fingerprint];
+  const saved = journal[fingerprint];
+  // An earlier window may have closed before its acknowledgement arrived. A newly
+  // composed message is distinct once we can prove admission of the previous one.
+  if (saved && (expectedId !== undefined || !alreadyAdmitted?.(saved))) return saved;
   const id = `qitem_${randomUUID()}`;
   localStorage.setItem(key, JSON.stringify({ ...journal, [fingerprint]: id }));
   return id;
 }
 
-const isDispatchCommandError = Schema.is(OrchestrationV2DispatchCommandError);
+export const isDispatchCommandError = Schema.is(OrchestrationV2DispatchCommandError);
 
 /**
  * A durable rejected receipt proves the server committed nothing under this command, and it

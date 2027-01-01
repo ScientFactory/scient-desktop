@@ -71,6 +71,13 @@ describe("queueSubmissionId", () => {
     expect(await queueSubmissionId(target, payload)).not.toBe(id);
   });
 
+  it("gives a newly composed message a fresh identity when a dismissed send is visible", async () => {
+    const first = await queueSubmissionId(target, payload);
+    const admitted = (id: string) => id === first;
+    expect(await queueSubmissionId(target, payload, first, admitted)).toBe(first);
+    expect(await queueSubmissionId(target, payload, undefined, admitted)).not.toBe(first);
+  });
+
   it("issues a new identity once the payload changes", async () => {
     const first = await queueSubmissionId(target, payload);
     expect(await queueSubmissionId(target, { ...payload, text: "hello again" })).not.toBe(first);

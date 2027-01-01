@@ -172,10 +172,19 @@ ordinary send clears its draft when its optimistic message appears, as upstream 
 returns the message to an empty composer or offers recovery once the composer is empty.
 
 When a dispatched message loses its reply, the composer checks the original thread for the
-message ID. If the outcome remains unknown, a warning offers to restore the draft without
-sending it. While the warning is open, a matching run, user message or steering item resolves it
-and retires the journal entry. Only the unchanged restored draft can clear. Later edits stay in
-the composer. This confirms admission only. New-thread and worktree launches use a separate RPC.
+message ID. If the outcome remains unknown, the composer restores the message without sending
+it. If a newer draft exists, the warning offers manual recovery once the composer is empty.
+A restored draft saves its original message ID, environment, thread and delivery mode. A content
+edit detaches that identity. Upload progress and saving an image preserve it.
+
+A matching run, user message or steering item confirms admission only. It retires the journal
+entry and clears only the unchanged restored draft. A mounted composer resumes this check after
+dismissal or reload. Before reusing a journal entry for a newly written message, the composer
+checks whether the thread already shows the earlier admission. An explicit change of delivery
+mode requires checking the original send first. New-thread and worktree launches use a separate RPC.
+
+The host marks a text message as rejected in the first reply only after recording the rejection.
+If an older host omits that proof, the warning includes its reason and the retry keeps the ID.
 
 Queue attachment ownership participates in existing revert pruning and removal
 cleanup. Bytes still referenced by a queued item or projected message are retained.

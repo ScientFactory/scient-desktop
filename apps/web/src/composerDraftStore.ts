@@ -37,7 +37,7 @@ import {
   ProviderInstanceId,
   ProviderDriverKind,
 } from "@t3tools/contracts/providerInstance";
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, MessageId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import {
@@ -122,6 +122,7 @@ import {
   threadContextReference,
   environmentContextReference,
 } from "./lib/composerContextRecords";
+import { composerSubmissionMatchesDraft } from "./scient/threadQueue/submission";
 import { create } from "zustand";
 import { persist, type PersistStorage, type StorageValue } from "zustand/middleware";
 import { useShallow } from "zustand/react/shallow";
@@ -418,7 +419,17 @@ export const PersistedTerminalContextDraft = Schema.Struct({
 });
 type PersistedTerminalContextDraft = typeof PersistedTerminalContextDraft.Type;
 
+// SCIENT-FORK:START — an unchanged restored draft retries only its original dispatch.
+const UnconfirmedSubmission = Schema.Struct({
+  target: Schema.String,
+  messageId: MessageId,
+  delivery: Schema.Literals(["auto", "queue", "steer", "restart"]),
+});
+export type UnconfirmedSubmission = typeof UnconfirmedSubmission.Type;
+// SCIENT-FORK:END
+
 const PersistedComposerThreadDraftState = Schema.Struct({
+  unconfirmedSend: Schema.optionalKey(UnconfirmedSubmission),
   prompt: Schema.String,
   attachments: Schema.Array(PersistedComposerImageAttachment),
   files: Schema.optionalKey(Schema.Array(PersistedComposerDraftFileAttachment)),
@@ -544,6 +555,7 @@ export type ComposerContextInsertionHandler = (
 const contextInsertionHandlers = new Map<string, ComposerContextInsertionHandler>();
 
 export interface ComposerThreadDraftState {
+  unconfirmedSend?: UnconfirmedSubmission;
   prompt: string;
   images: ComposerImageAttachment[];
   files: ComposerFileAttachment[];
@@ -2567,6 +2579,9 @@ function normalizePersistedDraftsByThreadId(
       ...(threadContexts.length > 0 ? { threadContexts } : {}),
       ...(environmentContexts.length > 0 ? { environmentContexts } : {}),
       ...(replyTo ? { replyTo: replyTo as Types.DeepMutable<ResponseContextRecord> } : {}),
+      ...(draftCandidate.unconfirmedSend
+        ? { unconfirmedSend: draftCandidate.unconfirmedSend }
+        : {}),
       ...(draftCandidate.agentOnly === true ? { agentOnly: true } : {}),
       ...(hasModelData
         ? {
@@ -2792,6 +2807,7 @@ export function partializeComposerDraftStoreState(
       ...(draft.replyTo
         ? { replyTo: { ...draft.replyTo } as Types.DeepMutable<ResponseContextRecord> }
         : {}),
+      ...(draft.unconfirmedSend ? { unconfirmedSend: draft.unconfirmedSend } : {}),
       ...(draft.agentOnly ? { agentOnly: true } : {}),
       ...(hasModelData
         ? {
@@ -3127,6 +3143,7 @@ function toHydratedThreadDraft(
     threadContexts: persistedDraft.threadContexts?.map((record) => ({ ...record })) ?? [],
     environmentContexts: persistedDraft.environmentContexts?.map((record) => ({ ...record })) ?? [],
     replyTo: persistedDraft.replyTo ?? null,
+    ...(persistedDraft.unconfirmedSend ? { unconfirmedSend: persistedDraft.unconfirmedSend } : {}),
     agentOnly: persistedDraft.agentOnly === true,
     modelSelectionByProvider,
     activeProvider,
@@ -3187,7 +3204,32 @@ function toHydratedDraftThreadState(
 const composerDraftStore = create<ComposerDraftStoreState>()(
   persist(
     (setBase, get) => {
-      const set = setBase;
+      // SCIENT-FORK:START — uploading or persisting an image replaces the draft object.
+      // Only a change to the submission itself detaches the restored identity.
+      const set: Parameters<typeof verifyPersistedAttachments>[1] = (update) =>
+        setBase((state) => {
+          const next = typeof update === "function" ? update(state) : update;
+          const drafts = next.draftsByThreadKey;
+          if (!drafts || drafts === state.draftsByThreadKey) return next;
+          for (const key in drafts) {
+            const draft = drafts[key]!;
+            if (!draft.unconfirmedSend) continue;
+            const previous = state.draftsByThreadKey[key];
+            if (previous === draft) continue;
+            if (
+              previous?.unconfirmedSend !== draft.unconfirmedSend ||
+              !composerSubmissionMatchesDraft(previous, draft) ||
+              !Equal.equals(previous.environmentContexts, draft.environmentContexts) ||
+              !Equal.equals(previous.replyTo, draft.replyTo) ||
+              previous.agentOnly !== draft.agentOnly
+            ) {
+              const { unconfirmedSend: _detached, ...edited } = draft;
+              drafts[key] = edited;
+            }
+          }
+          return next;
+        });
+      // SCIENT-FORK:END
 
       return {
         draftsByThreadKey: {},
@@ -5229,6 +5271,24 @@ export const useComposerDraftStore = composerDraftStore;
 
 // SCIENT-FORK:START — apply other app windows' draft writes.
 composerCrossWindowSync.attach(composerDraftStore, partializeComposerDraftStoreState);
+
+export function markUnconfirmedDraft(
+  target: ComposerThreadTarget,
+  identity: UnconfirmedSubmission,
+) {
+  composerDraftStore.setState((state) => {
+    const key = resolveComposerDraftKey(state, target);
+    const draft = key && state.draftsByThreadKey[key];
+    if (!key || !draft) return state;
+    return {
+      draftsByThreadKey: {
+        ...state.draftsByThreadKey,
+        [key]: { ...draft, unconfirmedSend: identity },
+      },
+    };
+  });
+  flushComposerDraftPersistence();
+}
 
 export function canRestoreFailedComposerDraft(target: ComposerThreadTarget): boolean {
   const state = composerDraftStore.getState();

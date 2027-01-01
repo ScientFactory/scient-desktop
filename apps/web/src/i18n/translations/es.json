@@ -6226,6 +6226,7 @@
   "c23bff417172c50d": ["El agente de esta máquina no puede leer \"", ["title"], "\". Quítalo o vuelve a ", ["owner"], " para enviar."],
   "ea46833a09cc8dd7": "Quita los adjuntos y el contexto, y vuelve a enviarlo.",
   "d55b31cfbd775004": "No se pudo iniciar un chat lateral.",
+  "24091b0471ef4721": "La entrega no está confirmada. Revisa la conversación y la cola antes de cambiar la forma de enviar este borrador.",
   "5646c41fc4410bc4": "Sin conexión: mensaje no enviado",
   "9bdfe3b2dfeb36f3": "Reconectando con el entorno. Vuelve a intentarlo cuando esté conectado.",
   "1bd98f59414358a4": "Actualiza este servidor antes de iniciar varios modelos.",

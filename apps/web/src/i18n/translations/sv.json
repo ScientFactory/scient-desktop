@@ -5966,6 +5966,7 @@
   "c23bff417172c50d": ["Den här datorns agent kan inte läsa ”", ["title"], "”. Ta bort den eller byt tillbaka till ", ["owner"], " för att skicka."],
   "ea46833a09cc8dd7": "Ta bort bilagorna och kontexten och skicka sedan igen.",
   "d55b31cfbd775004": "Kunde inte starta en sidochatt.",
+  "24091b0471ef4721": "Leveransen är inte bekräftad. Kontrollera konversationen och kön innan du ändrar hur utkastet ska skickas.",
   "5646c41fc4410bc4": "Inte ansluten: meddelandet skickades inte",
   "9bdfe3b2dfeb36f3": "Återansluter till miljön. Försök igen när den är ansluten.",
   "1bd98f59414358a4": "Uppdatera den här servern innan du startar flera modeller.",

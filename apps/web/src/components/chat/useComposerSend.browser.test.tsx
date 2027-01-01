@@ -20,7 +20,11 @@ import { useLayoutEffect } from "react";
 import { act, render } from "../../../test/render";
 import { describe, expect, it, vi } from "vite-plus/test";
 import type { StartThreadTurnInput } from "@t3tools/client-runtime/operations";
-import { useComposerDraftStore, composerTargetKey } from "../../composerDraftStore";
+import {
+  useComposerDraftStore,
+  composerTargetKey,
+  markUnconfirmedDraft,
+} from "../../composerDraftStore";
 import * as session from "../../state/session";
 import * as submission from "../../scient/threadQueue/submission";
 import type { ChatComposerHandle } from "./ChatComposer";
@@ -1311,6 +1315,25 @@ describe("mounted composer send admission owner", () => {
   });
 
   // SCIENT-FORK:START — private composer fixture.
+  it("refuses to silently change a restored queue operation into an explicit steer", async () => {
+    await using fixture = await setup();
+    const draft = fixture.input.composerDraftTarget;
+    markUnconfirmedDraft(draft, {
+      target: composerTargetKey(draft),
+      messageId: MessageId.make("restored-queue"),
+      delivery: "queue",
+    });
+    await fixture.send(undefined, "auto", "foreground", undefined, { steer: true });
+    expect(fixture.command).not.toHaveBeenCalled();
+    expect(fixture.input.setThreadError).toHaveBeenCalledWith(
+      fixture.input.activeThread?.id,
+      expect.stringContaining("Delivery is unconfirmed"),
+    );
+    expect(useComposerDraftStore.getState().getComposerDraft(draft)?.prompt).toBe(
+      fixture.context.prompt,
+    );
+  });
+
   it("keeps explicit steer identity on an unchanged retry and isolates ordinary sends", async () => {
     await using fixture = await setup();
     const failed = await settlePromise(async () => {

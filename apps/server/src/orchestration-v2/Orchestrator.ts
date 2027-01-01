@@ -485,6 +485,8 @@ function formatQuestionReplyText(
 export class OrchestratorDispatchError extends Schema.TaggedError<OrchestratorDispatchError>()(
   "OrchestratorDispatchError",
   {
+    // SCIENT-FORK: expose a durable refusal without changing the internal error tag.
+    commandDisposition: Schema.optionalKey(Schema.Literal("rejected")),
     commandId: CommandId,
     commandType: Schema.String,
     cause: Schema.optional(Schema.Defect()),
@@ -23657,6 +23659,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               cause: cause.cause,
             });
           }
+          // SCIENT-FORK:START — the first text-only reply has the same proof as a replay.
+          if (
+            command.type === "message.dispatch" &&
+            receipt.status === "rejected" &&
+            cause._tag === "OrchestratorDispatchError"
+          ) {
+            return yield* new OrchestratorDispatchError({
+              commandId: cause.commandId,
+              commandType: cause.commandType,
+              commandDisposition: "rejected",
+              cause: cause.cause,
+            });
+          }
+          // SCIENT-FORK:END
           return yield* cause;
         }),
       ),

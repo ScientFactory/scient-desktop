@@ -3,10 +3,12 @@ import type { CommandId } from "@t3tools/contracts/baseSchemas";
 import * as Schema from "effect/Schema";
 import {
   OrchestratorCommandRejectedError,
+  OrchestratorDispatchError,
   OrchestratorCommandPreviouslyRejectedError,
 } from "./Orchestrator.ts";
 import { dispatchErrorCode, userFacingDispatchErrorMessage } from "./UserFacingErrors.ts";
 
+const isDispatchError = Schema.is(OrchestratorDispatchError);
 const isRejected = Schema.is(OrchestratorCommandRejectedError);
 const isPreviouslyRejected = Schema.is(OrchestratorCommandPreviouslyRejectedError);
 
@@ -18,7 +20,9 @@ export function dispatchCommandRpcError(
   const detail = userFacingDispatchErrorMessage(cause);
   const code = dispatchErrorCode(detail);
   const rejected =
-    (isRejected(cause) || isPreviouslyRejected(cause)) &&
+    (isRejected(cause) ||
+      isPreviouslyRejected(cause) ||
+      (isDispatchError(cause) && cause.commandDisposition === "rejected")) &&
     cause.commandId === command.commandId &&
     cause.commandType === command.type;
   return new OrchestrationV2DispatchCommandError({

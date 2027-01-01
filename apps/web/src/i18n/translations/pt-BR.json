@@ -6189,6 +6189,7 @@
   "c23bff417172c50d": ["O agente desta máquina não consegue ler \"", ["title"], "\". Remova-a ou volte para ", ["owner"], " para enviar."],
   "ea46833a09cc8dd7": "Remova os anexos e o contexto e envie novamente.",
   "d55b31cfbd775004": "Não foi possível iniciar um chat paralelo.",
+  "24091b0471ef4721": "A entrega não foi confirmada. Confira a conversa e a fila antes de mudar a forma de envio deste rascunho.",
   "5646c41fc4410bc4": "Não conectado: mensagem não enviada",
   "9bdfe3b2dfeb36f3": "Reconectando ao ambiente. Tente novamente quando estiver conectado.",
   "1bd98f59414358a4": "Atualize este servidor antes de iniciar vários modelos.",
