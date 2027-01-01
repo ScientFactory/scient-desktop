@@ -83,6 +83,7 @@ import {
   type AttachmentAddition,
   insertInAddedOrder,
 } from "@t3tools/client-runtime/state/attachments";
+import { toastManager } from "./components/ui/toastManager";
 import { createDraftSaveReporter } from "@t3tools/client-runtime/state/saved-drafts";
 import { subscribeMovedThreadDrafts } from "@t3tools/client-runtime/state/peerLinks";
 import { waitForDraftHeroTransition } from "./components/chat/draftHeroTransition";
@@ -251,8 +252,7 @@ function serializeComposerDraftState(value: StorageValue<ComposerPersistState>):
 /** Set while a new picture is tried. If it does not fit, it is dropped and the text is saved alone. */
 let tryingNewPicture = false;
 const reportDraftSave = createDraftSaveReporter(() => {
-  // A static import closes a cycle through lib/utils that stops the app from starting.
-  void Promise.all([getMessages(), import("./components/ui/toast")]).then(([m, { toastManager }]) =>
+  void getMessages().then((m) =>
     toastManager.add({
       type: "error",
       title: m(msg("Draft not saved")),
