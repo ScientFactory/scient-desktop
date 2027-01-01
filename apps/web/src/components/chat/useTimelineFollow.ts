@@ -83,8 +83,6 @@ function createVisitScrollState(
       readonly offset: number;
     } | null,
     anchorScrollRestoreFrame: null as number | null,
-    /** The end the list last reported while following; the end control acts on crossings only. */
-    followingAtEnd: null as boolean | null,
   };
 }
 type VisitScrollState = ReturnType<typeof createVisitScrollState>;
@@ -642,23 +640,14 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     const offset = legendListRef.current?.getState().scroll;
     const listMoved = offset !== scroll.reportedOffset;
     scroll.reportedOffset = offset;
-    if (policy.endControlWhileFollowing && readFollow().mode === "following") {
-      // Reported on every frame while content streams; restarting the debounce would never show it.
-      if (scroll.followingAtEnd === isAtEnd) return;
-      scroll.followingAtEnd = isAtEnd;
-      if (isAtEnd) {
-        scroll.showScrollDebouncer.cancel();
-        setShowScrollToBottom(false);
-      } else {
-        scroll.showScrollDebouncer.maybeExecute();
-      }
-      return;
-    }
-    scroll.followingAtEnd = null;
     if (!isAtEnd && readFollow().mode === "following") {
       // A paused list lets a growing reply leave the reader short of the end. Offer the way
       // back without releasing follow, so closing Find resumes at the live end.
-      if (liveFollowPaused && timelineAnchorMessageId === null) {
+      // SCIENT-FORK: bounded reading can also stop short of the end outside Find.
+      if (
+        policy.endControlWhileFollowing ||
+        (liveFollowPaused && timelineAnchorMessageId === null)
+      ) {
         // A moving list restarts the delay, so its own scroll to the end shows nothing on the
         // way. Growth under a still list must not, or a steady stream would never show it.
         if (

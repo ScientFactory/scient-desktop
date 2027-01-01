@@ -2763,6 +2763,7 @@ describe("MessagesTimeline thread find", () => {
       timelineAnchorMessageId: null,
       setTimelineAnchor: () => {},
       liveFollowPaused: findOpen,
+      policy: { endControlWhileFollowing: true },
     });
     return (
       <div
