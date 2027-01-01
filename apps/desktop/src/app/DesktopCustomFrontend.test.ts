@@ -1,6 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -39,8 +40,12 @@ describe("DesktopCustomFrontend", () => {
       const timers = yield* Queue.unbounded<void>();
       const clock: Clock.Clock = {
         ...testClock,
+        // SCIENT-FORK: Scient's reload also starts a 10 second timer. Counting it let the clock
+        // move before the debounce was waiting, and the test then hung.
         sleep: (duration) =>
-          Queue.offer(timers, undefined).pipe(Effect.andThen(testClock.sleep(duration))),
+          (Duration.toMillis(duration) === 300 ? Queue.offer(timers, undefined) : Effect.void).pipe(
+            Effect.andThen(testClock.sleep(duration)),
+          ),
       };
       const layer = DesktopCustomFrontend.layer.pipe(
         Layer.provide(
