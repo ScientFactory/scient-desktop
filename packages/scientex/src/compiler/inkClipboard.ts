@@ -80,6 +80,29 @@ function latexEquationPasteSource(
   return result;
 }
 
+// An unresolved reference can be replaced only when the text selection
+// includes the entire command. Check the original endpoints, before any
+// expansion to style boundaries, and verify all other references byte for byte.
+function preservesUnselectedReferences(left: Entry, next: Entry, start: number, end: number) {
+  if (!left.references?.length || start > end || next.hasOpaqueChip) return false;
+  const delta = next.source.length - left.source.length;
+  let index = 0;
+  for (const range of left.references) {
+    if (range.from >= start && range.to <= end) continue;
+    if (range.from < end && range.to > start) return false;
+    const mapped = next.references?.[index++];
+    const shift = range.from >= end ? delta : 0;
+    if (
+      !mapped ||
+      mapped.from !== range.from + shift ||
+      mapped.to !== range.to + shift ||
+      left.source.slice(range.from, range.to) !== next.source.slice(mapped.from, mapped.to)
+    )
+      return false;
+  }
+  return index === (next.references?.length ?? 0);
+}
+
 // A protected child need not lock all its slide's siblings. Admit a
 // local paste only if recompilation finds exactly the old source spans,
 // shifted by the splice and with identical bytes. A newly opaque fragment
@@ -437,7 +460,7 @@ export function createClipboard(
     version: number,
     from: InkPoint,
     to: InkPoint,
-    mode: "read" | "copy" | "write",
+    mode: "read" | "copy" | "write" | "replace",
     unit?: InkSelection["unit"],
   ) {
     if (edit.stale || version !== edit.revision || !validPoint(from) || !validPoint(to))
@@ -451,7 +474,8 @@ export function createClipboard(
     // Reading visible text is safe even when hidden gaps cannot be spliced.
     if (mode === "read") return true;
     // Single-file hosts cannot publish a splice across several owners.
-    if (mode === "write" && !checkProjectOwnership(from.block, to.block)) return false;
+    const writing = mode !== "copy";
+    if (writing && !checkProjectOwnership(from.block, to.block)) return false;
     const left = blocks[from.block]!;
     if (left.slideCells && from.block === to.block && unit !== "block") {
       if (from.field !== to.field && crossesSlideCommand(left, from.field, to.field)) return false;
@@ -471,7 +495,7 @@ export function createClipboard(
           return !!editableSlideSpan(left, a, z);
       }
     }
-    if (typeof unit === "number" && (mode === "write" ? left.hasProtectedChip : left.hasOpaqueChip))
+    if (typeof unit === "number" && (writing ? left.hasProtectedChip : left.hasOpaqueChip))
       return false;
     if (unit === "block") {
       const entry = blocks[from.block]!;
@@ -505,11 +529,24 @@ export function createClipboard(
         (i !== to.block ||
           (to.field === entry.view.fields.length - 1 &&
             to.caret === entry.view.fields[to.field]!.text.length));
+      // Only the single-paragraph text replacement below verifies reference
+      // ranges against the recompiled result. Other writes stay conservative.
+      const verifyReferences =
+        mode === "replace" &&
+        unit === undefined &&
+        from.block === to.block &&
+        entry.block.node.type === "paragraph" &&
+        !!entry.references?.length &&
+        !entry.view.slide &&
+        !entry.view.table &&
+        !entry.view.fields[from.field]?.math &&
+        !entry.view.fields[to.field]?.math;
       if (
         (from.block !== to.block || from.field !== to.field) &&
-        ((mode === "copy" || entire ? entry.hasOpaqueChip : entry.hasProtectedChip) ||
-          (mode === "write" &&
-            entry.view.table?.cells.some((row) => row.some((cell) => cell.locked))) ||
+        ((mode === "copy" || entire || verifyReferences
+          ? entry.hasOpaqueChip
+          : entry.hasProtectedChip) ||
+          (writing && entry.view.table?.cells.some((row) => row.some((cell) => cell.locked))) ||
           entry.view.listing ||
           /(^|[^\\])(?:\\\\)*%/u.test(entry.source))
       )
@@ -1253,7 +1290,7 @@ export function createClipboard(
     text: string,
     unit?: InkSelection["unit"],
   ) {
-    if (text.length > 1000000 || !validRange(version, from, to, "write", unit)) return false;
+    if (text.length > 1000000 || !validRange(version, from, to, "replace", unit)) return false;
     const lines = text.split(/\r\n|\r|\n/u);
     if (lines.length > 4096 || lines.some((line) => unsafe.test(line))) return false;
     const left = blocks[from.block]!,
@@ -1368,6 +1405,20 @@ export function createClipboard(
               ))))
       )
         return false;
+      if (
+        left.hasProtectedChip &&
+        left.block.node.type === "paragraph" &&
+        from.field !== to.field
+      ) {
+        const start = pointByteOffset(left, from.field, from.caret);
+        const end = pointByteOffset(left, to.field, to.caret);
+        if (
+          start === null ||
+          end === null ||
+          !preservesUnselectedReferences(left, next, start, end)
+        )
+          return false;
+      }
       const targetOffset = group?.caret ?? before.length + (emptyMath ? 1 : text.length);
       let dest = caretAt(next, targetOffset);
       if (

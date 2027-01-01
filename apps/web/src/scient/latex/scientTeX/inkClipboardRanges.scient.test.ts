@@ -271,3 +271,37 @@ it("pastes an intact expression beside protected prose without flattening a diff
   ).toBe(false);
   expect(edit.source()).toBe(source(body));
 });
+
+it.each(["\\emph{blue}", "\\cite{inside}", "\\emph{blue} $x+1$ and \\cite{inside}"])(
+  "replaces exactly the selected prose across %s while preserving adjacent references",
+  (middle) => {
+    const selected = "first " + middle + " last";
+    const body = "See \\ref{before} Begin " + selected + " end \\cite[2]{after}.";
+    const edit = session(body);
+    const fields = edit.paper.block(0).fields;
+    const a = fields.findIndex((f) => f.text.includes("first"));
+    const b = fields.findIndex((f) => f.text.includes("last"));
+    const from = point(a, fields[a]!.text.indexOf("first"));
+    const to = point(b, fields[b]!.text.indexOf("last") + 4);
+    expect(edit.paper.replaceSelection!(0, from, to, "q")).toBe(true);
+    expect(edit.paper.replaceSelection!(0, from, to, "stale")).toBe(false);
+    verify(edit, body, body.replace(selected, "q"));
+  },
+);
+
+it("keeps unknown commands protected when a paragraph also contains a citation", () => {
+  const body = "Begin first \\unknown{hidden} last end \\cite{outside}.";
+  const edit = session(body);
+  const fields = edit.paper.block(0).fields;
+  const last = fields.findIndex((f) => f.text.includes("last"));
+  expect(last).toBeGreaterThan(0);
+  expect(
+    edit.paper.replaceSelection!(
+      0,
+      point(0, 6),
+      point(last, fields[last]!.text.indexOf("last") + 4),
+      "q",
+    ),
+  ).toBe(false);
+  expect(edit.source()).toBe(source(body));
+});
