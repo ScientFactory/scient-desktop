@@ -74,7 +74,7 @@ it("edits and scrolls a long Visual paper without changing adjacent source", asy
       [5, "wrapped with a note"],
     ] as const) {
       view.goToBlock(index);
-      const run = host.querySelector('[contenteditable="plaintext-only"]');
+      const run = host.querySelector('[contenteditable="true"]');
       expect(run).toBeTruthy();
       expect(document.activeElement).toBe(run);
       const count = 12;

@@ -123,16 +123,20 @@ it("undoes a burst next to a formula as one edit", async () => {
   expect(f.doc.source()).toBe(original);
 });
 
-it("keeps Home and End inside a single field beside math", async () => {
+it("extends a native line selection across inline math and replaces it in one transaction", async () => {
   using f = mounted("First $x$ last.");
-  await userEvent.keyboard("{End}");
-  expect(f.input.selectionStart).toBe("First ".length);
-  await userEvent.keyboard("{Shift>}{Home}{/Shift}");
-  expect(f.input.selectionDirection).toBe("backward");
-  expect(f.input.selectionStart).toBe(0);
-  expect(f.input.selectionEnd).toBe("First ".length);
-  await userEvent.keyboard("New ");
-  expect(f.doc.source()).toContain("New $x$ last.");
+  const host = activeParagraph(f.host);
+  const source = f.doc.source();
+  await userEvent.keyboard("{End}{Shift>}{Home}{/Shift}");
+  expect(activeParagraph(f.host)).toBe(host);
+  const sel = document.getSelection()!;
+  expect(sel.anchorNode?.textContent).toBe(" last.");
+  expect(sel.focusNode?.textContent).toBe("First ");
+  expect(f.view.readSelection().selectedText).toContain("last.");
+  await userEvent.keyboard("New");
+  expect(f.doc.source()).toBe(source.replace("First $x$ last.", "New"));
+  expect(f.view.history(false)).toBe(true);
+  expect(f.doc.source()).toBe(source);
 });
 
 it("uses the visible line boundary in a wrapped native paragraph", async () => {
@@ -152,16 +156,25 @@ it("retains only the focused mixed row outside the viewport and releases it on b
   scroll.dispatchEvent(new Event("scroll"));
   expect(first.isConnected).toBe(true);
   expect(f.host.querySelectorAll("[data-block]").length).toBeLessThan(100);
-  activeRun(f.host).blur();
+  activeParagraph(f.host).blur();
   scroll.dispatchEvent(new Event("scroll"));
   expect(first.isConnected).toBe(false);
 });
 
-function activeRun(host: HTMLElement) {
-  const run = host.querySelector<HTMLElement>('[contenteditable="plaintext-only"]');
+function activeParagraph(host: HTMLElement) {
+  const run = host.querySelector<HTMLElement>('[contenteditable="true"]');
   expect(run).toBeTruthy();
   expect(document.activeElement).toBe(run);
   return run!;
+}
+
+function activeRun(host: HTMLElement) {
+  const paragraph = activeParagraph(host);
+  const field = document
+    .getSelection()
+    ?.focusNode?.parentElement?.closest<HTMLElement>("[data-ink-field]");
+  expect(field && paragraph.contains(field)).toBe(true);
+  return field!;
 }
 
 it("keeps a native caret on each side of a formula without remounting during typing", async () => {
@@ -171,14 +184,15 @@ it("keeps a native caret on each side of a formula without remounting during typ
   await userEvent.keyboard("abc");
   expect(activeRun(f.host)).toBe(run);
   expect(document.getSelection()?.focusOffset).toBe(3);
-  await userEvent.keyboard("{End}{ArrowRight}");
+  document.getSelection()!.collapse(run.firstChild, run.textContent.length);
+  await userEvent.keyboard("{ArrowRight}");
   expect(document.activeElement).toBe(f.input);
   expect(f.input.value).toBe("x");
   await userEvent.keyboard("{Escape}");
   expect(activeRun(f.host).textContent).toBe(" last.");
   await userEvent.keyboard("!");
   expect(f.doc.source()).toContain("abcFirst $x$! last.");
-  expect(f.host.querySelectorAll("[contenteditable]")).toHaveLength(1);
+  expect(f.host.querySelectorAll('[contenteditable="true"]')).toHaveLength(1);
 });
 
 it("edits the text of emphasis and leaves citation markup untouched", async () => {
@@ -199,12 +213,12 @@ it("publishes mixed composition once and remaps the focused paragraph", () => {
   using f = mounted("Results $x$ here.");
   const run = activeRun(f.host);
   const start = f.doc.source();
-  run.dispatchEvent(new CompositionEvent("compositionstart"));
+  activeParagraph(f.host).dispatchEvent(new CompositionEvent("compositionstart"));
   run.firstChild!.textContent = "試験Results ";
   document.getSelection()?.collapse(run.firstChild, 2);
-  run.dispatchEvent(new InputEvent("input", { isComposing: true }));
+  activeParagraph(f.host).dispatchEvent(new InputEvent("input", { isComposing: true }));
   expect(f.doc.source()).toBe(start);
-  run.dispatchEvent(new CompositionEvent("compositionend"));
+  activeParagraph(f.host).dispatchEvent(new CompositionEvent("compositionend"));
   expect(f.doc.source()).toContain("試験Results $x$ here.");
   expect(f.view.history(false)).toBe(true);
   expect(f.doc.source()).toBe(start);
@@ -218,10 +232,14 @@ it("copies and cuts through the source-aware clipboard and honors read-only mode
   const run = activeRun(f.host);
   document.getSelection()!.setBaseAndExtent(run.firstChild!, 4, run.firstChild!, 1);
   const clipboardData = new DataTransfer();
-  run.dispatchEvent(new ClipboardEvent("cut", { clipboardData, cancelable: true }));
+  activeParagraph(f.host).dispatchEvent(
+    new ClipboardEvent("cut", { clipboardData, cancelable: true }),
+  );
   expect(clipboardData.getData("text/plain")).toBe("irs");
   expect(f.doc.source()).toContain("Ft $x$ last.");
-  activeRun(f.host).dispatchEvent(new ClipboardEvent("paste", { clipboardData, cancelable: true }));
+  activeParagraph(f.host).dispatchEvent(
+    new ClipboardEvent("paste", { clipboardData, cancelable: true }),
+  );
   expect(f.doc.source()).toContain("First $x$ last.");
   f.view.setReadOnly(true);
   expect(f.host.querySelector("[contenteditable]")).toBeNull();
@@ -232,11 +250,12 @@ it("copies and cuts through the source-aware clipboard and honors read-only mode
 
 it("routes a multiline paste through source editing without collapsing line breaks", () => {
   using f = mounted("First $x$ last.");
-  const run = activeRun(f.host);
   const clipboardData = new DataTransfer();
   clipboardData.setData("text/plain", "One.\r\n\r\nTwo. ");
   clipboardData.setData("text/html", "<b>Misleading</b>");
-  run.dispatchEvent(new ClipboardEvent("paste", { clipboardData, cancelable: true }));
+  activeParagraph(f.host).dispatchEvent(
+    new ClipboardEvent("paste", { clipboardData, cancelable: true }),
+  );
   expect(f.doc.source()).toContain("One.\n\nTwo. First $x$ last.");
 });
 
@@ -255,7 +274,8 @@ it("retains a mixed selection when the wrapping width changes", async () => {
 it("splits a paragraph beside math and restores the original with Undo", async () => {
   using f = mounted("First $x$ last.");
   const start = f.doc.source();
-  await userEvent.keyboard("{End}{Enter}");
+  document.getSelection()!.collapse(activeRun(f.host).firstChild, 6);
+  await userEvent.keyboard("{Enter}");
   expect(f.doc.source()).toMatch(/First *\n\n *\$x\$ last\./u);
   expect(f.view.history(false)).toBe(true);
   expect(f.doc.source()).toBe(start);
@@ -274,7 +294,9 @@ it("keeps inline markup intact when a paragraph paste cannot safely split a grou
   document.getSelection()!.collapse(run.firstChild, 2);
   const clipboardData = new DataTransfer();
   clipboardData.setData("text/plain", "A\n\nB");
-  run.dispatchEvent(new ClipboardEvent("paste", { clipboardData, cancelable: true }));
+  activeParagraph(f.host).dispatchEvent(
+    new ClipboardEvent("paste", { clipboardData, cancelable: true }),
+  );
   expect(f.doc.source()).toBe(original);
   expect(f.input.value).toBe("FiA\n\nBrst");
   expect(run.textContent).toBe("First");
@@ -321,13 +343,13 @@ it("crosses inline math by visual line for Down, Up and Shift+Down", async () =>
 it("finishes pending composition on focus transfer and stays editable after window blur", async () => {
   using f = mounted("First $x$ last.");
   const run = activeRun(f.host);
-  run.dispatchEvent(new FocusEvent("blur"));
+  activeParagraph(f.host).dispatchEvent(new FocusEvent("blur"));
   expect(activeRun(f.host)).toBe(run);
-  run.dispatchEvent(new CompositionEvent("compositionstart"));
+  activeParagraph(f.host).dispatchEvent(new CompositionEvent("compositionstart"));
   run.firstChild!.textContent = "字First ";
   document.getSelection()!.collapse(run.firstChild, 1);
-  run.dispatchEvent(new InputEvent("input", { isComposing: true }));
-  run.blur();
+  activeParagraph(f.host).dispatchEvent(new InputEvent("input", { isComposing: true }));
+  activeParagraph(f.host).blur();
   expect(f.view.state()).toBe("clean");
   expect(f.doc.source()).toContain("字First $x$ last.");
   expect(f.view.history(false)).toBe(true);
@@ -361,7 +383,9 @@ it("places recovery beside the current run on a later page", () => {
   document.getSelection()!.collapse(run.firstChild, 2);
   const clipboardData = new DataTransfer();
   clipboardData.setData("text/plain", "A\n\nB");
-  run.dispatchEvent(new ClipboardEvent("paste", { clipboardData, cancelable: true }));
+  activeParagraph(f.host).dispatchEvent(
+    new ClipboardEvent("paste", { clipboardData, cancelable: true }),
+  );
   const rect = f.input.getBoundingClientRect();
   expect(rect.top).toBeGreaterThanOrEqual(scroll.getBoundingClientRect().top);
   expect(rect.bottom).toBeLessThanOrEqual(scroll.getBoundingClientRect().bottom);
@@ -411,7 +435,9 @@ it("keeps the focused run through sparse citation refreshes and remeasures its h
   const prefix = "An additional measurement. ".repeat(8);
   run.firstChild!.textContent = prefix + run.textContent;
   document.getSelection()!.collapse(run.firstChild, prefix.length);
-  run.dispatchEvent(new InputEvent("input", { inputType: "insertText", data: prefix }));
+  activeParagraph(f.host).dispatchEvent(
+    new InputEvent("input", { inputType: "insertText", data: prefix }),
+  );
   expect(activeRun(f.host)).toBe(run);
   expect(row.offsetHeight).toBeGreaterThan(height);
   await userEvent.keyboard("Z");

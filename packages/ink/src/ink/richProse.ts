@@ -1,157 +1,219 @@
-import { proseField } from "./nativeProse";
-import type { InkBlock } from "@scientfactory/scientex/display";
+import type { InkBlock, InkPoint } from "@scientfactory/scientex/display";
+import { paragraphRange } from "./paragraphRange";
 
-// The active text run is the only editable DOM in a semantic paragraph.
-// The textarea mirrors its UTF-16 offsets for the existing Ink commands,
-// clipboard and source transactions. Never serialize a paragraph from HTML.
+// One native selection spans the active paragraph. The browser handles
+// navigation, shaping and composition. Source writes use the same checked
+// commands as other Ink objects, never a serialization of editable HTML.
 export function richProse(
   input: HTMLTextAreaElement,
   events: {
     start: () => void;
-    end: () => void;
+    end: (cancelled?: boolean) => void;
     blur: () => void;
     change: () => void;
     commit: (event: Event) => void;
+    select: (anchor: InkPoint, head: InkPoint) => boolean;
   },
 ) {
-  let host: HTMLSpanElement | undefined;
+  const doc = input.ownerDocument;
+  let live: ReturnType<typeof paragraphRange> | undefined;
   let lifetime: AbortController | undefined;
   let rendered: InkBlock | undefined;
-  let accepted = "";
+  let index = 0;
   let transferring = false;
-  const doc = input.ownerDocument;
+  let composing = false;
+  let across = false;
+  let compositionRange: { anchor: InkPoint; head: InkPoint } | undefined;
 
   function read() {
-    const selection = doc.getSelection();
+    if (!live || !rendered) return false;
+    if (composing) return true;
+    const sel = doc.getSelection();
+    if (!sel) return false;
+    const a = live.point(sel.anchorNode, sel.anchorOffset),
+      b = live.point(sel.focusNode, sel.focusOffset);
+    if (!a || !b) return false;
+    return mirror(a, b);
+  }
+  function mirror(a: InkPoint, b: InkPoint) {
+    if (!rendered || !events.select(a, b)) return false;
+    across = a.field !== b.field;
+    index = b.field;
+    if (across) return true;
+    const text = rendered.fields[index]!.text;
+    if (input.value !== text) input.value = text;
+    const lo = Math.min(a.caret, b.caret),
+      hi = Math.max(a.caret, b.caret);
+    const direction = a.caret > b.caret ? "backward" : "forward";
     if (
-      !host ||
-      !selection ||
-      !host.contains(selection.anchorNode) ||
-      !host.contains(selection.focusNode)
+      input.selectionStart !== lo ||
+      input.selectionEnd !== hi ||
+      (lo !== hi && input.selectionDirection !== direction)
     )
-      return false;
-    function offset(node: Node, at: number) {
-      if (node === host?.firstChild && node.nodeType === Node.TEXT_NODE) return at;
-      const range = doc.createRange();
-      range.selectNodeContents(host!);
-      range.setEnd(node, at);
-      return range.toString().length;
-    }
-    const a = offset(selection.anchorNode!, selection.anchorOffset);
-    const b = offset(selection.focusNode!, selection.focusOffset);
-    const direction = a > b ? "backward" : "forward";
-    if (
-      input.selectionStart !== Math.min(a, b) ||
-      input.selectionEnd !== Math.max(a, b) ||
-      (a !== b && input.selectionDirection !== direction)
-    )
-      input.setSelectionRange(Math.min(a, b), Math.max(a, b), direction);
+      input.setSelectionRange(lo, hi, direction);
     return true;
   }
-
   function release(restoreFocus = true) {
-    if (!host) return;
-    const element = host;
-    const focused = doc.activeElement === element;
+    if (!live) return;
+    const { row, fields, unlock } = live;
+    const field = fields.get(index);
+    const original = rendered?.fields[index]?.text;
     lifetime?.abort();
-    host = undefined;
+    live = undefined;
     rendered = undefined;
+    composing = false;
+    compositionRange = undefined;
     input.removeAttribute("aria-hidden");
     input.removeAttribute("tabindex");
-    if (focused && restoreFocus) {
+    if (doc.activeElement === row && restoreFocus) {
       transferring = true;
       input.focus({ preventScroll: true });
       transferring = false;
     }
-    element.removeAttribute("contenteditable");
-    element.removeAttribute("aria-label");
-    element.removeAttribute("role");
-    element.removeAttribute("spellcheck");
-    element.style.outline = "";
-    element.style.userSelect = "";
-    if (!element.style.length) element.removeAttribute("style");
-    if (element.textContent !== accepted || element.childElementCount)
-      element.textContent = accepted;
+    unlock();
+    for (const attr of ["contenteditable", "aria-label", "role", "aria-multiline", "spellcheck"])
+      row.removeAttribute(attr);
+    row.style.outline = "";
+    row.style.userSelect = "";
+    if (field && original !== undefined && field.textContent !== original)
+      field.textContent = original;
   }
-
-  function attach(element: HTMLSpanElement) {
-    host = element;
-
+  function replace(text: string, e: Event) {
+    input.setRangeText(text, input.selectionStart, input.selectionEnd, "end");
+    events.commit(e);
+  }
+  function before(e: InputEvent) {
+    if (composing || e.isComposing) return;
+    // Native deletion supplies the browser's grapheme/word range. Apply
+    // it to source before the browser can merge or remove styled elements.
+    if (!read()) {
+      e.preventDefault();
+      return;
+    }
+    input.onbeforeinput?.(e);
+    if (e.defaultPrevented || !e.cancelable || !live) return;
+    e.preventDefault();
+    if (e.inputType === "insertText" && e.data !== null) {
+      replace(e.data, e);
+    } else if (e.inputType.startsWith("delete") && e.inputType !== "deleteByDrag") {
+      if (!across && input.selectionStart === input.selectionEnd) {
+        const r = e.getTargetRanges()[0];
+        if (!r) return;
+        const a = live.point(r.startContainer, r.startOffset),
+          b = live.point(r.endContainer, r.endOffset);
+        if (!a || !b || !mirror(a, b)) return;
+      }
+      if (across || input.selectionStart !== input.selectionEnd) replace("", e);
+    } else if (e.inputType === "insertReplacementText") {
+      const r = e.getTargetRanges()[0];
+      const text = e.dataTransfer?.getData("text/plain") ?? e.data;
+      if (!r || text === null) return;
+      const a = live.point(r.startContainer, r.startOffset),
+        b = live.point(r.endContainer, r.endOffset);
+      if (a && b && mirror(a, b)) replace(text, e);
+    }
+  }
+  function draft() {
+    const field = live?.fields.get(index);
+    if (!field) return;
+    if (compositionRange) return;
+    input.value = field.textContent;
+    const sel = doc.getSelection();
+    if (sel?.focusNode === field.firstChild)
+      input.setSelectionRange(sel.focusOffset, sel.focusOffset);
+  }
+  function attach(range: ReturnType<typeof paragraphRange>) {
+    live = range;
+    const { row } = range;
+    range.lock();
     lifetime = new AbortController();
     const options = { signal: lifetime.signal };
-    element.contentEditable = "plaintext-only";
-    element.spellcheck = false;
-    element.setAttribute("role", "textbox");
-    element.setAttribute("aria-label", input.getAttribute("aria-label")!);
-    element.style.outline = "none";
-    element.style.userSelect = "text";
-    element.addEventListener(
+    row.contentEditable = "true";
+    row.spellcheck = false;
+    row.setAttribute("role", "textbox");
+    row.setAttribute("aria-multiline", "true");
+    row.setAttribute("aria-label", input.getAttribute("aria-label")!);
+    row.style.outline = "none";
+    row.style.userSelect = "text";
+    row.addEventListener(
       "keydown",
       (e) => {
         if (read()) input.onkeydown?.(e);
       },
       options,
     );
-    element.addEventListener(
-      "beforeinput",
-      (e) => {
-        if (
-          !read() ||
-          ["insertParagraph", "insertLineBreak", "insertFromDrop", "deleteByDrag"].includes(
-            e.inputType,
-          )
-        ) {
-          e.preventDefault();
-          return;
-        }
-        input.onbeforeinput?.(e);
-      },
-      options,
-    );
+    row.addEventListener("beforeinput", before, options);
+    row.addEventListener("drop", (e) => e.preventDefault(), options);
     for (const name of ["copy", "cut", "paste"] as const) {
-      element.addEventListener(
+      row.addEventListener(
         name,
         (e) => {
-          if (!read()) e.preventDefault();
-          else if (name === "copy") input.oncopy?.(e);
+          if (!read() || composing) {
+            e.preventDefault();
+            return;
+          }
+          if (name === "copy") input.oncopy?.(e);
           else if (name === "cut") input.oncut?.(e);
           else {
             input.onpaste?.(e);
-            // Browser line wrapping can represent a newline as a <br> or a
-            // separate block. Pass multiline text directly to the source editor.
             const plain = e.clipboardData?.getData("text/plain");
-            if (!e.defaultPrevented && plain && /[\r\n]/u.test(plain)) {
-              e.preventDefault();
-              input.setRangeText(
-                plain.replace(/\r\n?/gu, "\n"),
-                input.selectionStart,
-                input.selectionEnd,
-                "end",
-              );
-              events.commit(e);
-            }
+            if (!e.defaultPrevented && plain) replace(plain.replace(/\r\n?/gu, "\n"), e);
           }
+          if (name !== "copy") e.preventDefault();
         },
         options,
       );
     }
-    function draft() {
-      input.value = element.textContent;
-      read();
-    }
-    element.addEventListener(
+    row.addEventListener(
       "input",
       (e) => {
-        draft();
+        if (compositionRange) input.value = e.data ?? "";
+        else draft();
         events.commit(e);
       },
       options,
     );
-    element.addEventListener("compositionstart", events.start, options);
-    element.addEventListener(
-      "compositionend",
+    row.addEventListener(
+      "compositionstart",
       () => {
-        draft();
+        if (!read()) return;
+        // Keep native IME drafts within one text node. Expanding composition
+        // over protected markup would let the browser delete those objects
+        // before Scientex can validate the replacement.
+        const sel = doc.getSelection();
+        if (across && sel) {
+          const anchor = range.point(sel.anchorNode, sel.anchorOffset);
+          const head = range.point(sel.focusNode, sel.focusOffset);
+          if (!anchor || !head) return;
+          compositionRange = { anchor, head };
+          const start = anchor.field < head.field ? anchor : head;
+          index = start.field;
+          range.show(start, start);
+          input.value = "";
+        }
+        composing = true;
+        events.start();
+      },
+      options,
+    );
+    row.addEventListener(
+      "compositionend",
+      (e) => {
+        if (!composing) return;
+        composing = false;
+        if (compositionRange) {
+          const { anchor, head } = compositionRange;
+          compositionRange = undefined;
+          const field = range.fields.get(index)!;
+          field.textContent = rendered!.fields[index]!.text;
+          if (!e.data) {
+            range.show(anchor, head);
+            events.end(true);
+            read();
+            return;
+          }
+          input.value = e.data;
+        } else draft();
         events.end();
       },
       options,
@@ -159,112 +221,92 @@ export function richProse(
     doc.addEventListener(
       "selectionchange",
       () => {
-        if (read()) events.change();
+        if (!composing && read()) events.change();
       },
       options,
     );
-    element.addEventListener(
+    row.addEventListener(
       "blur",
       () => {
-        // Window deactivation blurs the active element without changing
-        // document focus. Preserve the live composition and resume in place.
-        if (doc.activeElement === element) return;
+        if (doc.activeElement === row) return;
+        if (compositionRange && !input.value) events.end(true);
+        else if (composing) draft();
         release(false);
         events.blur();
       },
       options,
     );
     transferring = true;
-    element.focus({ preventScroll: true });
-    if (doc.activeElement === element) {
+    row.focus({ preventScroll: true });
+    if (doc.activeElement === row) {
       input.setAttribute("aria-hidden", "true");
       input.tabIndex = -1;
     }
     transferring = false;
   }
-
-  function place(row: HTMLElement, block: InkBlock, index: number) {
-    if (!proseField(block, index)) return false;
-    const field = row.querySelector('[data-ink-field="' + index + '"]');
-    const text = field?.firstChild;
+  function place(row: HTMLElement, block: InkBlock, field: number) {
+    if (live?.row !== row) {
+      release();
+      const range = paragraphRange(row, block);
+      if (!range.fields.has(field)) return false;
+      attach(range);
+    }
     if (
-      !(field instanceof HTMLSpanElement) ||
-      field.closest("a,button,math,[data-ink-destination]") ||
-      !(text instanceof Text) ||
-      text.nextSibling ||
-      text.data !== input.value
+      !live ||
+      doc.activeElement !== row ||
+      !live.fields.has(field) ||
+      block.fields[field]?.text !== input.value
     )
       return false;
-    if (host !== field) {
-      release();
-      attach(field);
-      if (doc.activeElement !== field) {
-        release();
-        return false;
-      }
-    }
-    accepted = text.data;
     rendered = block;
-    const selection = doc.getSelection();
-    const backwards = input.selectionDirection === "backward";
-    const a = backwards ? input.selectionEnd : input.selectionStart;
-    const b = backwards ? input.selectionStart : input.selectionEnd;
-    if (
-      selection &&
-      (selection.anchorNode !== text ||
-        selection.focusNode !== text ||
-        selection.anchorOffset !== a ||
-        selection.focusOffset !== b)
-    )
-      selection.setBaseAndExtent(text, a, text, b);
-    return true;
+    index = field;
+    across = false;
+    const point = { block: Number(row.dataset.block), field };
+    const a = { ...point, caret: input.selectionStart },
+      b = { ...point, caret: input.selectionEnd };
+    return input.selectionDirection === "backward" ? live.show(b, a) : live.show(a, b);
   }
-
   function caret() {
     const selection = doc.getSelection();
-    if (!host || !selection?.focusNode || !host.contains(selection.focusNode)) return;
+    if (!live || !selection?.focusNode || !live.row.contains(selection.focusNode)) return;
     const range = doc.createRange();
     range.setStart(selection.focusNode, selection.focusOffset);
     range.collapse(true);
     const rect = range.getBoundingClientRect();
     return rect.height ? rect : undefined;
   }
-
-  // Pagination, portals and notes mutate the live DOM. Only compare the
-  // compiler's immutable display values when deciding to keep a focused run.
   function retain(row: HTMLElement, block: InkBlock) {
+    if (!live || row !== live.row || !rendered || across) return false;
+    const prior = rendered.fields[index],
+      field = block.fields[index],
+      node = live.fields.get(index)?.firstChild;
     if (
-      !host ||
-      !rendered ||
-      !row.contains(host) ||
-      host.childNodes.length !== 1 ||
-      !(host.firstChild instanceof Text)
-    )
-      return false;
-    const index = Number(host.dataset.inkField);
-    const prior = rendered.fields[index];
-    const field = block.fields[index];
-    if (
+      !(node instanceof Text) ||
+      node.nextSibling ||
       !prior ||
       !field ||
-      field.text !== host.textContent ||
-      !proseField(block, index) ||
+      !field.text ||
       !sameProseLayout(rendered, block, prior.from, prior.text, field.text)
     )
       return false;
-    accepted = field.text;
+    if (node.data !== field.text) node.data = field.text;
     rendered = block;
     return true;
   }
-
   return {
     read,
     caret,
     release,
     place,
     retain,
+    select(a: InkPoint, b: InkPoint) {
+      if (!live?.show(a, b)) return false;
+      across = a.field !== b.field;
+      index = b.field;
+      return true;
+    },
     get active() {
-      return !!host;
+      return !!live;
     },
     get transferring() {
       return transferring;
@@ -318,35 +360,4 @@ function sameProseLayout(
     return true;
   }
   return equal(before, after);
-}
-
-// A native selection cannot move beyond its editing host. Locate the
-// adjacent line of prose across inline objects, retaining the preferred x.
-export function verticalProse(row: HTMLElement, origin: DOMRect, up: boolean, preferred?: number) {
-  const x = preferred ?? origin.left;
-  const center = (origin.top + origin.bottom) / 2;
-  let target: { field: number; box: DOMRect; distance: number; gap: number } | undefined;
-  for (const el of row.querySelectorAll<HTMLSpanElement>("span[data-ink-field]")) {
-    if (el.closest("math,button,a,[data-ink-notes]")) continue;
-    for (const box of el.getClientRects()) {
-      const y = (box.top + box.bottom) / 2;
-      const distance = up ? center - y : y - center;
-      if (distance < origin.height * 0.6 || !box.width) continue;
-      const gap = Math.max(0, box.left - x, x - box.right);
-      if (
-        !target ||
-        distance < target.distance - origin.height / 2 ||
-        (Math.abs(distance - target.distance) <= origin.height / 2 && gap < target.gap)
-      )
-        target = { field: Number(el.dataset.inkField), box, distance, gap };
-    }
-  }
-  if (!target) return;
-  const { box, field } = target;
-  return {
-    field,
-    x,
-    clientX: Math.min(box.right - 0.5, Math.max(box.left + 0.5, x)),
-    clientY: (box.top + box.bottom) / 2,
-  };
 }

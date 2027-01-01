@@ -97,10 +97,17 @@ it("keeps ordinary prose full width and opens a preview for inline math", async 
       .toContain("predicted");
     await userEvent.keyboard("{Escape}");
     async function selectRun(start: number, end: number) {
-      const run = root.querySelector('[contenteditable="plaintext-only"]');
+      const run = root.querySelector('[contenteditable="true"]');
       expect(run).toBeTruthy();
       expect(document.activeElement).toBe(run);
-      document.getSelection()!.setBaseAndExtent(run!.firstChild!, start, run!.firstChild!, end);
+      document
+        .getSelection()!
+        .setBaseAndExtent(
+          run!.querySelector('[data-ink-field="0"]')!.firstChild!,
+          start,
+          run!.querySelector('[data-ink-field="0"]')!.firstChild!,
+          end,
+        );
       await expect
         .poll(() => [input()!.selectionStart, input()!.selectionEnd])
         .toEqual([start, end]);

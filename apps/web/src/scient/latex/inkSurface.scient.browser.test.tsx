@@ -1601,9 +1601,9 @@ it("opens only the clicked Library source without moving the editing caret", asy
     );
     const input = root.querySelector<HTMLTextAreaElement>("[data-scient-ink] textarea")!;
     input.focus();
-    const run = root.querySelector('[contenteditable="plaintext-only"]');
+    const run = root.querySelector('[contenteditable="true"]');
     expect(document.activeElement).toBe(run);
-    document.getSelection()!.collapse(run!.firstChild, 2);
+    document.getSelection()!.collapse(run!.querySelector('[data-ink-field="0"]')!.firstChild, 2);
     await expect.poll(() => input.selectionStart).toBe(2);
     const modified = {
       modifiers: [isMacPlatform(navigator.platform) ? ("Meta" as const) : ("Control" as const)],
