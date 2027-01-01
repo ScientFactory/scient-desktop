@@ -825,9 +825,14 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
         return yield* new PreviewAutomationRequestQueueClosedError(requestContext);
       }
       // The browser timer starts on delivery; allow its timeout response before evicting the host.
-      const responseTimeoutMs =
-        input.updateCurrentTab === false ? timeoutMs : timeoutMs + HOST_RESPONSE_GRACE_MS;
-      const result = yield* Deferred.await(deferred).pipe(Effect.timeoutOption(responseTimeoutMs));
+      // SCIENT-FORK:START — The grace is its own timer. macOS counts sleep, so after one a single
+      // timer is overdue together with the browser's, and would end the call before the browser
+      // could answer.
+      const response = Deferred.await(deferred);
+      let result = yield* response.pipe(Effect.timeoutOption(timeoutMs));
+      if (Option.isNone(result) && input.updateCurrentTab !== false)
+        result = yield* response.pipe(Effect.timeoutOption(HOST_RESPONSE_GRACE_MS));
+      // SCIENT-FORK:END
       return yield* Option.match(result, {
         // The enclosing operation owns the span for this inline handler.
         onNone: Effect.fnUntraced(function* () {
