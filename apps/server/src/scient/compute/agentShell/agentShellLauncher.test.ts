@@ -14,27 +14,32 @@ import {
   agentShellLayout,
   agentShellRoutesFile,
   agentShellShimFiles,
+  agentShellSupported,
   type AgentShellLayout,
 } from "./agentShellFiles.ts";
 
-const WINDOWS = NodeProcess.platform === "win32";
 const decodeRun = Schema.decodeUnknownSync(AgentShellRun);
 
-/** SCIENT_TEST_PYTHON, else a real python3/python on PATH (never the Microsoft Store alias). */
+/** SCIENT_TEST_PYTHON, else a real python3 on PATH. */
 const findPython = (): string | null => {
+  if (!agentShellSupported(NodeProcess.platform)) return null;
   const configured = NodeProcess.env.SCIENT_TEST_PYTHON;
   if (configured) return configured;
   for (const folder of (NodeProcess.env.PATH ?? "").split(NodePath.delimiter)) {
-    if (!folder || /WindowsApps/iu.test(folder)) continue;
-    for (const name of WINDOWS ? ["python.exe"] : ["python3", "python"]) {
-      const candidate = NodePath.join(folder, name);
-      if (NodeFS.existsSync(candidate)) return candidate;
-    }
+    const candidate = NodePath.join(folder, "python3");
+    if (folder && NodeFS.existsSync(candidate)) return candidate;
   }
   return null;
 };
 
 const PYTHON = findPython();
+/** How that interpreter names itself when run directly; a framework build on a Mac differs. */
+const ITSELF =
+  PYTHON === null
+    ? ""
+    : NodeChildProcess.spawnSync(PYTHON, ["-c", "import sys; print(sys.executable)"], {
+        encoding: "utf8",
+      }).stdout.trim();
 
 describe.runIf(PYTHON !== null)("agent shell launcher with a real interpreter", () => {
   let root: string;
@@ -44,7 +49,11 @@ describe.runIf(PYTHON !== null)("agent shell launcher with a real interpreter", 
   let onPath: string;
   let journal: string;
 
-  const writeRoutes = (input: { enabled?: boolean; projectPython?: string | null }) =>
+  const writeRoutes = (input: {
+    enabled?: boolean;
+    projectPython?: string | null;
+    projectRoot?: string;
+  }) =>
     NodeFS.writeFileSync(
       layout.routes,
       agentShellRoutesFile({
@@ -53,18 +62,17 @@ describe.runIf(PYTHON !== null)("agent shell launcher with a real interpreter", 
         projects: [
           {
             projectId: "project-1",
-            root: project,
+            root: input.projectRoot ?? project,
             python: input.projectPython === undefined ? PYTHON : input.projectPython,
           },
         ],
         layout,
-        platform: NodeProcess.platform,
       }),
     );
 
   beforeEach(() => {
     root = NodeFS.realpathSync(NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "agent-shell-")));
-    layout = agentShellLayout(NodePath.join(root, "compute"), NodeProcess.platform);
+    layout = agentShellLayout(NodePath.join(root, "compute state"));
     project = NodePath.join(root, "project");
     elsewhere = NodePath.join(root, "elsewhere");
     onPath = NodePath.join(root, "path-python");
@@ -72,57 +80,48 @@ describe.runIf(PYTHON !== null)("agent shell launcher with a real interpreter", 
     for (const folder of [layout.bin, project, elsewhere, onPath])
       NodeFS.mkdirSync(folder, { recursive: true });
     NodeFS.writeFileSync(layout.launcher, agentShellLauncherSource);
-    for (const file of agentShellShimFiles(layout, NodeProcess.platform))
+    for (const file of agentShellShimFiles(layout))
       NodeFS.writeFileSync(NodePath.join(layout.bin, file.name), file.contents, {
         mode: file.executable ? 0o755 : 0o644,
       });
     NodeFS.writeFileSync(layout.bootstrap, PYTHON!);
     writeRoutes({});
-    // The interpreter the shell would find without the shim folder.
-    if (WINDOWS)
-      NodeFS.writeFileSync(NodePath.join(onPath, "python3.cmd"), "@echo PATH-PYTHON %*\r\n");
-    else
-      NodeFS.writeFileSync(NodePath.join(onPath, "python3"), '#!/bin/sh\necho PATH-PYTHON "$@"\n', {
-        mode: 0o755,
-      });
+    // The interpreter the shell would find without the shim folder. There is no `python`.
+    NodeFS.writeFileSync(NodePath.join(onPath, "python3"), '#!/bin/sh\necho PATH-PYTHON "$@"\n', {
+      mode: 0o755,
+    });
   });
 
   afterEach(() => {
     NodeFS.rmSync(root, { recursive: true, force: true });
   });
 
-  const run = (
-    args: ReadonlyArray<string>,
-    options: { cwd?: string; input?: string; env?: NodeJS.ProcessEnv } = {},
-  ) => {
+  const environment = (extra: NodeJS.ProcessEnv = {}) => {
     const env: NodeJS.ProcessEnv = {};
     for (const [name, value] of Object.entries(NodeProcess.env))
-      if (!/^(PATH|T3CODE_THREAD_ID|SCIENT_SHELL_PYTHON_RUN|VIRTUAL_ENV)$/iu.test(name))
+      if (!/^(PATH|T3CODE_THREAD_ID|SCIENT_SHELL_PYTHON_RUN|VIRTUAL_ENV)$/u.test(name))
         env[name] = value;
-    const system = WINDOWS
-      ? [NodePath.join(NodeProcess.env.SystemRoot ?? "C:\\Windows", "System32")]
-      : ["/usr/bin", "/bin"];
-    env.PATH = [layout.bin, onPath, ...system].join(NodePath.delimiter);
+    // No system folders, which hold a `python` on some machines and not on others.
+    env.PATH = [layout.bin, onPath].join(NodePath.delimiter);
     env.T3CODE_THREAD_ID = "thread-1";
-    Object.assign(env, options.env);
-    const spawnOptions = {
+    return Object.assign(env, extra);
+  };
+
+  /** Runs one command line in bash, as agents do. */
+  const shell = (command: string, options: { cwd?: string; env?: NodeJS.ProcessEnv } = {}) => {
+    const result = NodeChildProcess.spawnSync("/bin/bash", ["-c", command], {
       cwd: options.cwd ?? project,
-      env,
-      encoding: "utf8" as const,
-      timeout: 60_000,
-      ...(options.input === undefined
-        ? { stdio: ["ignore", "pipe", "pipe"] as Array<"ignore" | "pipe"> }
-        : { input: options.input }),
+      env: environment(options.env),
+      encoding: "utf8",
+      timeout: 30_000,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    return {
+      status: result.status,
+      signal: result.signal,
+      stdout: result.stdout.trim(),
+      stderr: result.stderr.trim(),
     };
-    // Through cmd.exe as PowerShell would, so the .cmd shim is what runs.
-    const result = WINDOWS
-      ? NodeChildProcess.spawnSync(
-          "cmd.exe",
-          ["/d", "/s", "/c", `"python3 ${args.map((arg) => `"${arg}"`).join(" ")}"`],
-          { ...spawnOptions, windowsVerbatimArguments: true },
-        )
-      : NodeChildProcess.spawnSync(NodePath.join(layout.bin, "python3"), args, spawnOptions);
-    return { status: result.status, stdout: result.stdout.trim(), stderr: result.stderr.trim() };
   };
 
   const runs = () =>
@@ -134,62 +133,106 @@ describe.runIf(PYTHON !== null)("agent shell launcher with a real interpreter", 
           )
       : [];
 
-  const ROUTED =
-    "import os; print('routed' if os.environ.get('SCIENT_SHELL_PYTHON_RUN') else 'not routed')";
-
-  it("runs a program from stdin in the project's interpreter and notes it", () => {
-    const code = `${ROUTED}\nprint(6 * 7)\n`;
-    const result = run(["-"], { input: code });
-    expect(result).toMatchObject({ status: 0, stdout: expect.stringMatching(/^routed\r?\n42$/u) });
-    const [noted, ...rest] = runs();
-    expect(rest).toEqual([]);
-    expect(noted).toMatchObject({
-      kind: "stdin",
-      route: "project",
-      code,
-      codeTruncated: false,
-      threadId: "thread-1",
-      exitCode: 0,
-      invokedAs: "python3",
-    });
+  it("runs a heredoc in the project's interpreter and notes it", () => {
+    const code = "import sys\nprint(sys.executable)\nprint(6 * 7, repr(sys.stdin.read()))\n";
+    const result = shell(`python3 - one <<'EOF'\n${code}EOF`);
+    expect(result).toMatchObject({ status: 0, stdout: `${ITSELF}\n42 ''` });
+    expect(runs()).toMatchObject([
+      {
+        kind: "stdin",
+        code,
+        codeTruncated: false,
+        arguments: ["-", "one"],
+        threadId: "thread-1",
+        invokedAs: "python3",
+        interpreter: PYTHON,
+      },
+    ]);
+    // Code can hold pasted secrets.
+    const [name] = NodeFS.readdirSync(journal);
+    expect(NodeFS.statSync(NodePath.join(journal, name!)).mode & 0o077).toBe(0);
   });
 
-  it("keeps the exit status and notes -c code", () => {
-    const result = run(["-c", "import sys; sys.exit(7)"]);
-    expect(result.status).toBe(7);
+  it("runs a piped program longer than both the pipe and the note", () => {
+    NodeFS.writeFileSync(
+      NodePath.join(project, "long.py"),
+      `${"# padding\n".repeat(20_000)}print('end')\n`,
+    );
+    expect(
+      shell('while IFS= read -r line; do echo "$line"; done < long.py | python3'),
+    ).toMatchObject({ status: 0, stdout: "end" });
+    expect(runs()).toMatchObject([{ kind: "stdin", codeTruncated: true }]);
+  });
+
+  it("keeps the exit status and notes -c code and project scripts", () => {
+    NodeFS.writeFileSync(NodePath.join(project, "job.py"), "import sys\nprint(sys.argv[1:])\n");
+    expect(shell("python -c 'import sys; sys.exit(7)'").status).toBe(7);
+    expect(shell("python3 job.py --n 'a b'").stdout).toBe("['--n', 'a b']");
     expect(runs()).toMatchObject([
-      { kind: "command", code: "import sys; sys.exit(7)", exitCode: 7 },
+      { kind: "command", code: "import sys; sys.exit(7)" },
+      { kind: "script", script: NodePath.join(project, "job.py") },
     ]);
+  });
+
+  it("is the interpreter itself, so a kill reaches it and inherited files stay open", () => {
+    const killed = shell(
+      "python3 -c 'import os, sys, time; print(os.getpid(), flush=True); time.sleep(60)' > pid & job=$!; until [ -s pid ]; do :; done; echo $job; kill -9 $job; wait $job; echo $?",
+    );
+    const pid = NodeFS.readFileSync(NodePath.join(project, "pid"), "utf8").trim();
+    expect(killed.stdout.split("\n")).toEqual([pid, "137"]);
+    expect(
+      shell("python3 -c 'import sys; print(open(sys.argv[1]).read())' <(echo inner)"),
+    ).toMatchObject({ status: 0, stdout: "inner" });
   });
 
   it("routes runs a routed run starts without noting them again", () => {
-    const result = run([
-      "-c",
-      "import subprocess; print(subprocess.run('python3 -c pass', shell=True).returncode)",
-    ]);
-    expect(result).toMatchObject({ status: 0, stdout: "0" });
+    const result = shell(
+      `python3 -c 'import subprocess; print(subprocess.run(["python3", "-c", "import sys; print(sys.executable)"], capture_output=True, text=True).stdout)'`,
+    );
+    expect(result).toMatchObject({ status: 0, stdout: ITSELF });
     expect(runs()).toHaveLength(1);
   });
 
-  it("leaves modules, other folders, an activated environment and the off switch to PATH", () => {
-    expect(run(["-m", "json.tool"]).stdout).toBe("PATH-PYTHON -m json.tool");
-    expect(run(["-c", "pass"], { cwd: elsewhere }).stdout).toBe("PATH-PYTHON -c pass");
-    expect(run(["-c", "pass"], { env: { VIRTUAL_ENV: elsewhere } }).stdout).toBe(
+  it("follows a project folder registered through a link", () => {
+    const link = NodePath.join(root, "link");
+    NodeFS.symlinkSync(project, link);
+    writeRoutes({ projectRoot: link });
+    expect(shell("python3 -c 'print(1)'", { cwd: link }).stdout).toBe("1");
+    expect(runs()).toHaveLength(1);
+  });
+
+  it("leaves modules, prompts, other folders, an activated environment and the off switch to PATH", () => {
+    expect(shell("python3 -m json.tool").stdout).toBe("PATH-PYTHON -m json.tool");
+    expect(shell("python3 -i -q").stdout).toBe("PATH-PYTHON -i -q");
+    expect(shell("python3 -c pass", { cwd: elsewhere }).stdout).toBe("PATH-PYTHON -c pass");
+    expect(shell("python3 -c pass", { env: { VIRTUAL_ENV: elsewhere } }).stdout).toBe(
       "PATH-PYTHON -c pass",
     );
     writeRoutes({ enabled: false });
-    expect(run(["-c", "pass"]).stdout).toBe("PATH-PYTHON -c pass");
+    expect(shell("python3 -c pass").stdout).toBe("PATH-PYTHON -c pass");
     writeRoutes({ projectPython: null });
-    expect(run(["-c", "pass"]).stdout).toBe("PATH-PYTHON -c pass");
+    expect(shell("python3 -c pass").stdout).toBe("PATH-PYTHON -c pass");
     expect(runs()).toEqual([]);
   });
 
-  it("steps aside without a bootstrap interpreter", () => {
+  it("says when pip installs where this project's code does not run", () => {
+    const result = shell("python3 -m pip install pandas");
+    expect(result.stdout).toBe("PATH-PYTHON -m pip install pandas");
+    expect(result.stderr).toContain(`installs into ${NodePath.join(onPath, "python3")}`);
+    expect(shell("python3 -m pip list").stderr).toBe("");
+  });
+
+  it("runs python3 for python where PATH has no python", () => {
+    expect(shell("python -m json.tool").stdout).toBe("PATH-PYTHON -m json.tool");
     NodeFS.rmSync(layout.bootstrap);
-    const result = run(["-c", "pass"]);
-    // cmd.exe searches PATH for python3.exe only, so the fake .cmd interpreter is not found there.
-    if (WINDOWS) expect(result.status).toBe(9009);
-    else expect(result.stdout).toBe("PATH-PYTHON -c pass");
+    expect(shell("python -c pass").stdout).toBe("PATH-PYTHON -c pass");
+  });
+
+  it("steps aside without a bootstrap interpreter or with unreadable routes", () => {
+    NodeFS.writeFileSync(layout.routes, "{");
+    expect(shell("python3 -c pass").stdout).toBe("PATH-PYTHON -c pass");
+    NodeFS.rmSync(layout.bootstrap);
+    expect(shell("python3 -c pass").stdout).toBe("PATH-PYTHON -c pass");
     expect(runs()).toEqual([]);
   });
 });

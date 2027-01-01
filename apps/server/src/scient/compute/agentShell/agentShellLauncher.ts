@@ -1,6 +1,8 @@
 /**
  * The Python half of the agent shell route, run with `-I -S` (standard library only). It must
  * never fail a command that works without it: whatever it cannot decide runs the PATH interpreter.
+ * It replaces itself with the interpreter (`exec`), so signals, exit status, process ids and open
+ * file descriptors are exactly the interpreter's own.
  * Kept free of backticks and `${` so it can live in a raw template literal.
  */
 export const agentShellLauncherSource = String.raw`# Scient agent shell Python. Scient writes this file and replaces any edit.
@@ -11,30 +13,27 @@ export const agentShellLauncherSource = String.raw`# Scient agent shell Python. 
 # decide runs the interpreter PATH would have found without this folder.
 import json
 import os
-import subprocess
+import signal
 import sys
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 MARKER = ".scient-shell-python"
-WINDOWS = os.name == "nt"
 TEXT_LIMIT = 64 * 1024
 # Set for the interpreter this starts, so the runs it starts in turn are routed but not noted.
 PARENT_RUN = "SCIENT_SHELL_PYTHON_RUN"
 
 
-def canonical(path):
-    return os.path.normcase(os.path.normpath(os.path.abspath(path)))
-
-
 def inside(path, root):
-    path, root = canonical(path), canonical(root)
+    # The working directory arrives with links resolved; a registered project may be one.
+    path, root = os.path.realpath(path), os.path.realpath(root)
     return path == root or path.startswith(root.rstrip(os.sep) + os.sep)
 
 
 def program(args):
     """What CPython would run for these arguments, as (kind, value)."""
     i = 0
+    interactive = False
     while i < len(args):
         arg = args[i]
         if arg == "--":
@@ -61,197 +60,178 @@ def program(args):
                 break
             if flag in "hV?":
                 return "info", None
+            if flag == "i":
+                interactive = True
             j += 1
         else:
             i += 1
-    if i >= len(args):
-        try:
-            interactive = sys.stdin is None or sys.stdin.isatty()
-        except Exception:
-            interactive = True
-        return ("interactive", None) if interactive else ("stdin", None)
-    return ("stdin", None) if args[i] == "-" else ("script", args[i])
+    if i < len(args) and args[i] != "-":
+        return "script", args[i]
+    # A prompt, or a caller that feeds -i line by line: reading ahead would hang it.
+    return ("interactive", None) if interactive or os.isatty(0) else ("stdin", None)
 
 
 def on_path(name):
     """The interpreter the shell would have found without this folder."""
-    names = [name + ext for ext in (".exe", ".bat", ".cmd")] if WINDOWS else [name]
+    found = find(name)
+    # Many Macs have no python, so a tool that looked for it first went on to python3.
+    return find("python3") if found is None and name == "python" else found
+
+
+def find(name):
     for folder in os.environ.get("PATH", "").split(os.pathsep):
         if not folder or os.path.isfile(os.path.join(folder, MARKER)):
             continue
-        for candidate in names:
-            full = os.path.join(folder, candidate)
-            if os.path.isfile(full) and (WINDOWS or os.access(full, os.X_OK)):
-                return full
+        full = os.path.join(folder, name)
+        if os.path.isfile(full) and os.access(full, os.X_OK):
+            return full
     return None
 
 
-def choose(args, cwd):
-    """(python or None, project or None, kind, value, reason)."""
-    kind, value = program(args)
+def route_for(cwd):
+    """(python, project or None) Compute would use here; (None, None) when routing is off."""
     with open(os.path.join(HERE, "routes.json"), encoding="utf-8") as handle:
         routes = json.load(handle)
     if not isinstance(routes, dict) or routes.get("version") != 1 or routes.get("enabled") is not True:
-        return None, None, kind, value, "off"
+        return None, None
     # An environment activated in this shell, or before Scient started, is the person's choice.
     if os.environ.get("VIRTUAL_ENV"):
-        return None, None, kind, value, "activated-environment"
-    if kind not in ("command", "stdin", "script") or (value is None and kind != "stdin"):
-        return None, None, kind, value, "not-code"
+        return None, None
     project = None
     for candidate in routes.get("projects") or []:
         root = candidate.get("root") if isinstance(candidate, dict) else None
         if isinstance(root, str) and inside(cwd, root):
             if project is None or len(root) > len(project["root"]):
                 project = candidate
-    if kind == "script" and (project is None or not inside(os.path.join(cwd, value), project["root"])):
-        return None, None, kind, value, "script-outside-project"
     route = project if project is not None else routes.get("default")
     python = route.get("python") if isinstance(route, dict) else None
-    if not isinstance(python, str) or not os.path.isfile(python):
-        return None, None, kind, value, "no-runtime"
-    return python, project, kind, value, "project" if project is not None else "default"
+    if not isinstance(python, str) or not os.path.isfile(python) or not os.access(python, os.X_OK):
+        return None, None
+    return python, project
 
 
-def text(data):
-    if data is None:
-        return None, False
-    if isinstance(data, str):
-        data = data.encode("utf-8", "surrogateescape")
+def decode(data):
     return data[:TEXT_LIMIT].decode("utf-8", "replace"), len(data) > TEXT_LIMIT
 
 
-def script_text(path):
+def stdin_source():
+    """The program on stdin, left there for the interpreter to read."""
     try:
-        with open(path, "rb") as handle:
-            return text(handle.read(TEXT_LIMIT + 1))
-    except Exception:
-        return None, False
+        start = os.lseek(0, 0, os.SEEK_CUR)
+    except OSError:
+        start = None
+    if start is not None:
+        with os.fdopen(os.dup(0), "rb") as handle:
+            data = handle.read(TEXT_LIMIT + 1)
+        os.lseek(0, start, os.SEEK_SET)
+        return decode(data)
+    # A pipe can be read once, so its contents move to an unnamed file the interpreter reads.
+    import tempfile
+
+    head = b""
+    with tempfile.TemporaryFile() as copy:
+        while True:
+            chunk = os.read(0, 65536)
+            if not chunk:
+                break
+            copy.write(chunk)
+            if len(head) <= TEXT_LIMIT:
+                head += chunk
+        copy.flush()
+        copy.seek(0)
+        os.dup2(copy.fileno(), 0)
+    return decode(head)
+
+
+def source_of(kind, value, cwd):
+    if kind == "stdin":
+        return stdin_source()
+    if kind == "command":
+        return decode(value.encode("utf-8", "surrogateescape"))
+    with open(os.path.join(cwd, value), "rb") as handle:
+        return decode(handle.read(TEXT_LIMIT + 1))
 
 
 def note(project, entry):
-    journal = project.get("journal")
-    if not isinstance(journal, str):
-        return
-    os.makedirs(journal, exist_ok=True)
+    journal = project["journal"]
+    # Code can hold pasted secrets: readable by this person only.
+    os.makedirs(journal, mode=0o700, exist_ok=True)
     name = "%013d-%s.json" % (entry["startedAtMs"], entry["runId"])
     temporary = os.path.join(journal, "." + name + ".tmp")
-    with open(temporary, "w", encoding="utf-8") as handle:
-        json.dump(entry, handle, ensure_ascii=False)
+    descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+        json.dump(entry, handle)
     os.replace(temporary, os.path.join(journal, name))
 
 
-def forward(child):
-    if WINDOWS:
-        return
-    import signal
-
-    def send(signum, _frame):
-        try:
-            child.send_signal(signum)
-        except Exception:
-            pass
-
-    for name in ("SIGTERM", "SIGHUP", "SIGQUIT"):
-        signum = getattr(signal, name, None)
-        if signum is not None:
-            try:
-                signal.signal(signum, send)
-            except Exception:
-                pass
+def replace_with(python, args):
+    # Python ignores these at startup, and an ignored signal stays ignored across exec.
+    for name in ("SIGPIPE", "SIGXFSZ"):
+        if hasattr(signal, name):
+            signal.signal(getattr(signal, name), signal.SIG_DFL)
+    os.execv(python, [python] + args)
 
 
 def main():
     invoked, args = sys.argv[1], sys.argv[2:]
     started = time.time()
+    fallback = on_path(invoked)
     try:
         cwd = os.getcwd()
-        python, project, kind, value, reason = choose(args, cwd)
+        kind, value = program(args)
+        python, project = route_for(cwd)
+        if python is not None and kind == "module" and value == "pip" and "install" in args:
+            if fallback is not None and os.path.realpath(fallback) != os.path.realpath(python):
+                sys.stderr.write(
+                    "Scient: this installs into %s, but code run with %s here uses %s and will not"
+                    " see it. Run that code with %s, or install into the other Python.\n"
+                    % (fallback, invoked, python, fallback)
+                )
+                sys.stderr.flush()
+        if kind not in ("command", "stdin", "script") or (value is None and kind != "stdin"):
+            python = None
+        elif kind == "script" and (
+            project is None or not inside(os.path.join(cwd, value), project["root"])
+        ):
+            python = None
     except Exception:
-        cwd, python, project, kind, value, reason = None, None, None, "unknown", None, "error"
-    if project is not None and os.environ.get(PARENT_RUN):
-        project = None
-    run_id = os.urandom(8).hex()
-    source = None
-    if python is not None and project is not None and kind == "stdin":
-        try:
-            source = sys.stdin.buffer.read()
-        except Exception:
-            python, project = None, None
-    child = None
+        python = None
     if python is not None:
-        env = None
-        if project is not None:
-            env = dict(os.environ)
-            env[PARENT_RUN] = run_id
+        if project is not None and not os.environ.get(PARENT_RUN):
+            try:
+                run_id = os.urandom(8).hex()
+                code, truncated = source_of(kind, value, cwd)
+                if code:
+                    note(
+                        project,
+                        {
+                            "schemaVersion": 1,
+                            "runId": run_id,
+                            "startedAtMs": int(started * 1000),
+                            "cwd": cwd,
+                            "invokedAs": invoked,
+                            "interpreter": python,
+                            "kind": kind,
+                            "arguments": None if kind == "command" else args,
+                            "script": os.path.join(cwd, value) if kind == "script" else None,
+                            "code": code,
+                            "codeTruncated": truncated,
+                            "threadId": os.environ.get("T3CODE_THREAD_ID") or None,
+                        },
+                    )
+                    os.environ[PARENT_RUN] = run_id
+            except Exception:
+                pass
         try:
-            stdin = subprocess.PIPE if source is not None else None
-            child = subprocess.Popen([python] + args, stdin=stdin, env=env)
-        except Exception:
-            if source is not None:
-                # Code already read from stdin cannot be handed to another interpreter.
-                sys.stderr.write("%s: could not start %s\n" % (invoked, python))
-                return 1
-    if child is None:
-        project = None
-        python = on_path(invoked)
-        if python is None:
-            sys.stderr.write("%s: command not found\n" % invoked)
-            return 9009 if WINDOWS else 127
-        child = subprocess.Popen([python] + args)
-    forward(child)
-    pending = source
-    while True:
-        try:
-            if pending is not None:
-                pending = None
-                child.communicate(source)
-            status = child.wait()
-            break
-        except KeyboardInterrupt:
-            # The console sent Ctrl+C to the interpreter as well; it decides what happens.
-            continue
-    if project is not None:
-        try:
-            script = os.path.join(cwd, value) if kind == "script" else None
-            if kind == "command":
-                code, truncated = text(value)
-            elif kind == "stdin":
-                code, truncated = text(source)
-            else:
-                code, truncated = script_text(script)
-            note(
-                project,
-                {
-                    "schemaVersion": 1,
-                    "runId": run_id,
-                    "startedAtMs": int(started * 1000),
-                    "durationMs": int((time.time() - started) * 1000),
-                    "cwd": cwd,
-                    "invokedAs": invoked,
-                    "interpreter": python,
-                    "route": reason,
-                    "kind": kind,
-                    "arguments": None if kind == "command" else args,
-                    "script": script,
-                    "code": code,
-                    "codeTruncated": truncated,
-                    "threadId": os.environ.get("T3CODE_THREAD_ID") or None,
-                    "exitCode": status,
-                },
-            )
-        except Exception:
+            replace_with(python, args)
+        except OSError:
             pass
-    return status
+    if fallback is None:
+        sys.stderr.write("%s: command not found\n" % invoked)
+        return 127
+    replace_with(fallback, args)
 
 
 if __name__ == "__main__":
-    status = main()
-    if status < 0 and not WINDOWS:
-        import signal
-
-        # Die of the same signal, so the shell reports what it would have without this launcher.
-        signal.signal(-status, signal.SIG_DFL)
-        os.kill(os.getpid(), -status)
-    sys.exit(status)
+    sys.exit(main())
 `;

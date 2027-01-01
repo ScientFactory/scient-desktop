@@ -20,6 +20,7 @@ import {
   agentShellBootstrap,
   agentShellLayout,
   agentShellRoutesFile,
+  agentShellSupported,
   isAgentShellRunFile,
   type AgentShellProjectRoute,
 } from "./agentShellFiles.ts";
@@ -43,13 +44,13 @@ const selectedPython = (
  */
 export const layerRoutes = Layer.effectDiscard(
   Effect.gen(function* () {
+    if (!agentShellSupported(yield* HostProcess.Platform)) return;
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const settings = yield* ServerSettingsService;
     const projects = yield* ProjectStoreV2;
     const { computeGateway } = yield* ScientificRunServices;
-    const platform = yield* HostProcess.Platform;
-    const layout = agentShellLayout((yield* ServerConfig).computeDir, platform);
+    const layout = agentShellLayout((yield* ServerConfig).computeDir);
 
     const inspect = (cwd: string | null) =>
       computeGateway.inspectRuntimes({ cwd, refresh: false, languageIds: [PYTHON] }).pipe(
@@ -83,12 +84,11 @@ export const layerRoutes = Layer.effectDiscard(
             defaultPython: null,
             projects: [],
             layout,
-            platform,
           }),
         });
         return;
       }
-      yield* materialize(layout, platform);
+      yield* materialize(layout);
       const defaultPython = yield* inspect(null);
       const shells = yield* projects.listShells();
       const routes: ReadonlyArray<AgentShellProjectRoute> = yield* Effect.forEach(
@@ -110,12 +110,10 @@ export const layerRoutes = Layer.effectDiscard(
           defaultPython,
           projects: routes,
           layout,
-          platform,
         }),
       });
       const bootstrap = agentShellBootstrap(defaultPython, routes);
       if (bootstrap === null) yield* fs.remove(layout.bootstrap).pipe(Effect.ignore);
-      // No trailing newline: cmd.exe's `set /p` keeps it otherwise.
       else yield* writeIfChanged(layout.bootstrap, bootstrap, 0o644);
       yield* prune();
     });

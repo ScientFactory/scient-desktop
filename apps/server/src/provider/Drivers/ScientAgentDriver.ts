@@ -156,6 +156,7 @@ export const ScientAgentDriver: ScientProviderDriver<
       .makeDirectory(root, { recursive: true, mode: 0o700 })
       .pipe(Effect.mapError(failure("Could not create the Scient Agent state directory.")));
     const processEnv = scientAgentProcessEnvironment({
+      baseEnv: hostEnvironment,
       instanceEnvironment: environment,
       root,
       platform,

@@ -3,9 +3,11 @@ import { describe, expect, it } from "@effect/vitest";
 import {
   AGENT_SHELL_MARKER,
   agentShellBootstrap,
+  agentShellCodexArgs,
   agentShellLayout,
   agentShellRoutesFile,
   agentShellShimFiles,
+  agentShellSupported,
   isAgentShellRunFile,
   withAgentShellPath,
 } from "./agentShellFiles.ts";
@@ -14,7 +16,7 @@ describe("agent shell files", () => {
   describe("PATH", () => {
     it("puts the shim folder first once, and reads the host PATH on every access", () => {
       const host: NodeJS.ProcessEnv = { PATH: "/opt/bin:/shims/bin/:/usr/bin", HOME: "/home/a" };
-      const env = withAgentShellPath(host, "/shims/bin", "linux");
+      const env = withAgentShellPath(host, "/shims/bin");
       expect(env.PATH).toBe("/shims/bin:/opt/bin:/usr/bin");
       expect(env.HOME).toBe("/home/a");
       // The provider host environment refreshes PATH after launch; drivers keep this object.
@@ -23,68 +25,45 @@ describe("agent shell files", () => {
       expect({ ...env }.PATH).toBe("/shims/bin:/login/bin:/usr/bin");
     });
 
-    it("keeps the Windows spelling of Path and compares folders without case", () => {
-      const env = withAgentShellPath(
-        { Path: String.raw`C:\Tools;c:\state\compute\agent-shell\BIN\;C:\Windows` },
-        String.raw`C:\State\compute\agent-shell\bin`,
-        "win32",
-      );
-      expect(Object.keys(env)).toEqual(["Path"]);
-      expect(env.Path).toBe(String.raw`C:\State\compute\agent-shell\bin;C:\Tools;C:\Windows`);
-    });
-
     it("lets a spawner overwrite PATH", () => {
-      const env = withAgentShellPath({ PATH: "/usr/bin" }, "/shims/bin", "darwin");
+      const env = withAgentShellPath({ PATH: "/usr/bin" }, "/shims/bin");
       env.PATH = "/only";
       expect(env.PATH).toBe("/only");
     });
   });
 
+  it("keeps Codex out of a login shell only when its PATH has the shims", () => {
+    const { bin } = agentShellLayout("/Users/a b/compute");
+    expect(agentShellCodexArgs(withAgentShellPath({ PATH: "/usr/bin" }, bin))).toEqual([
+      "-c",
+      "allow_login_shell=false",
+    ]);
+    expect(agentShellCodexArgs({ PATH: "/usr/bin:/bin" })).toEqual([]);
+    expect(agentShellCodexArgs({})).toEqual([]);
+  });
+
   describe("shims", () => {
-    it("writes sh shims on macOS and Linux, and a .cmd beside each on Windows", () => {
-      const posix = agentShellShimFiles(agentShellLayout("/state/compute", "darwin"), "darwin");
-      expect(posix.map((file) => file.name)).toEqual([AGENT_SHELL_MARKER, "python", "python3"]);
-      const windows = agentShellShimFiles(
-        agentShellLayout(String.raw`C:\Users\A B\state\compute`, "win32"),
-        "win32",
-      );
-      expect(windows.map((file) => file.name)).toEqual([
-        AGENT_SHELL_MARKER,
-        "python",
-        "python.cmd",
-        "python3",
-        "python3.cmd",
-      ]);
+    it("supports macOS and Linux only", () => {
+      expect(
+        ["darwin", "linux", "win32"].map((name) => agentShellSupported(name as never)),
+      ).toEqual([true, true, false]);
     });
 
-    it("quotes paths for sh and cmd.exe", () => {
-      const posix = agentShellShimFiles(
-        agentShellLayout("/Users/o'neil/compute", "darwin"),
-        "darwin",
-      );
-      const sh = posix.find((file) => file.name === "python3")!.contents;
+    it("writes one quoted sh shim per command", () => {
+      const files = agentShellShimFiles(agentShellLayout("/Users/o'neil/compute"));
+      expect(files.map((file) => file.name)).toEqual([AGENT_SHELL_MARKER, "python", "python3"]);
+      const sh = files.find((file) => file.name === "python3")!.contents;
       expect(sh).toContain(
         String.raw`'/Users/o'\''neil/compute/agent-shell/scient_shell_python.py' python3 "$@"`,
       );
       // Stepping aside skips the shim folder by its marker, however PATH spells it.
       expect(sh).toContain(`[ -f "$dir/${AGENT_SHELL_MARKER}" ] && continue`);
-
-      const layout = agentShellLayout(String.raw`C:\Users\100%\compute`, "win32");
-      const windows = agentShellShimFiles(layout, "win32");
-      const cmd = windows.find((file) => file.name === "python.cmd")!.contents;
-      expect(cmd).toContain(
-        String.raw`"C:\Users\100%%\compute\agent-shell\scient_shell_python.py" python %*`,
-      );
-      expect(cmd).toContain("\r\n");
-      // Git Bash reads forward slashes.
-      const gitBash = windows.find((file) => file.name === "python")!.contents;
-      expect(gitBash).toContain("'C:/Users/100%/compute/agent-shell/bootstrap'");
     });
   });
 
   describe("routes", () => {
     it("names a journal per project and picks a bootstrap interpreter", () => {
-      const layout = agentShellLayout("/state/compute", "linux");
+      const layout = agentShellLayout("/state/compute");
       const projects = [
         { projectId: "p1", root: "/work/a", python: null },
         { projectId: "p2", root: "/work/b", python: "/work/b/.venv/bin/python" },
@@ -95,7 +74,6 @@ describe("agent shell files", () => {
           defaultPython: null,
           projects,
           layout,
-          platform: "linux",
         }),
       );
       expect(routes).toEqual({

@@ -10,6 +10,7 @@ import { agentShellLauncherSource } from "./agentShellLauncher.ts";
 import {
   agentShellLayout,
   agentShellShimFiles,
+  agentShellSupported,
   withAgentShellPath,
   type AgentShellLayout,
 } from "./agentShellFiles.ts";
@@ -28,11 +29,10 @@ export const writeIfChanged = Effect.fn("AgentShellPython.writeIfChanged")(funct
 
 export const materialize = Effect.fn("AgentShellPython.materialize")(function* (
   layout: AgentShellLayout,
-  platform: NodeJS.Platform,
 ) {
   const path = yield* Path.Path;
   yield* writeIfChanged(layout.launcher, agentShellLauncherSource, 0o644);
-  for (const file of agentShellShimFiles(layout, platform))
+  for (const file of agentShellShimFiles(layout))
     yield* writeIfChanged(
       path.join(layout.bin, file.name),
       file.contents,
@@ -46,13 +46,13 @@ export const materialize = Effect.fn("AgentShellPython.materialize")(function* (
  */
 export const agentShellHostEnvironment = Effect.fn("AgentShellPython.hostEnvironment")(
   function* (environment: NodeJS.ProcessEnv) {
+    if (!agentShellSupported(yield* HostProcess.Platform)) return environment;
     const settings = yield* ServerSettingsService;
     const current = yield* settings.getSettings;
     if (current.scientificComputing.agentShellPython !== true) return environment;
-    const platform = yield* HostProcess.Platform;
-    const layout = agentShellLayout((yield* ServerConfig).computeDir, platform);
-    yield* materialize(layout, platform);
-    return withAgentShellPath(environment, layout.bin, platform);
+    const layout = agentShellLayout((yield* ServerConfig).computeDir);
+    yield* materialize(layout);
+    return withAgentShellPath(environment, layout.bin);
   },
   (effect, environment) =>
     effect.pipe(

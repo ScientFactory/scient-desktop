@@ -34,7 +34,7 @@ export const ScientificComputingSettings = Schema.Struct({
   /**
    * Puts Scient's `python`/`python3` first on the PATH of agent processes started afterwards, so
    * code agents run in their own shell uses the interpreter Compute chose for the project and is
-   * noted in the project's shell-run journal. Absent means off, until the owner decides the rollout.
+   * noted in the project's shell-run journal. macOS and Linux only. Absent means off.
    */
   agentShellPython: Schema.optionalKey(Schema.Boolean),
 }).pipe(Schema.withDecodingDefault(Effect.succeed({})));
