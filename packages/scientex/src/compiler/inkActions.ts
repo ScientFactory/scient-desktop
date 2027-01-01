@@ -47,6 +47,10 @@ function unwrapStyleAt(
   return null;
 }
 
+function rawProse(entry: Entry) {
+  return entry.block.node.type === "latexRawBlock" && entry.view.richParagraph;
+}
+
 function canJoinParagraphs(left: Entry | undefined, right: Entry | undefined) {
   if (!left || !right || !/^[ \r\n\t]*\n[ \t]*\r?\n[ \t]*$/u.test(left.gap)) return false;
   const last = left.view.fields.at(-1);
@@ -56,10 +60,8 @@ function canJoinParagraphs(left: Entry | undefined, right: Entry | undefined) {
   // The paragraph may contain objects away from the join. Only
   // remove a gap between two literal runs at the exact source edges.
   return (
-    left.block.node.type === "paragraph" &&
-    right.block.node.type === "paragraph" &&
-    !left.hasOpaqueChip &&
-    !right.hasOpaqueChip &&
+    (left.block.node.type === "paragraph" || rawProse(left)) &&
+    (right.block.node.type === "paragraph" || rawProse(right)) &&
     !left.view.generatedInvocation &&
     !right.view.generatedInvocation &&
     last.text.length > 0 &&
@@ -153,7 +155,7 @@ export function createActions(edit: EditContext) {
       a.push("split");
     }
     if ((item.view.paragraph && !f.math) || canSplitRawProse(item, p)) a.push("split");
-    if (isPara && !f.math) {
+    if ((isPara || rawProse(item)) && !f.math) {
       if (
         item.ranges[p.field] === 0 &&
         p.caret === 0 &&
@@ -264,6 +266,8 @@ export function createActions(edit: EditContext) {
       const at = action === "joinPrevious" ? i - 1 : i;
       const left = blocks[at]!,
         right = blocks[at + 1]!;
+      if (rawProse(left) || rawProse(right) || left.hasOpaqueChip || right.hasOpaqueChip)
+        return edit.joinRawProse(at);
       const next = compile(
         left,
         left.source + right.source,

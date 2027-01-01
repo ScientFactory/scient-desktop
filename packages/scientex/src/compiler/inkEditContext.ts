@@ -91,6 +91,7 @@ export function canSplitRawProse(item: Entry, p: InkPoint) {
 }
 
 export interface EditContext {
+  joinRawProse(index: number): boolean;
   splitRawProse(point: InkPoint): boolean;
   readonly blocks: Entry[];
   readonly doc: LatexVisualDocument;

@@ -881,6 +881,43 @@ export function createInkSession(
     insertBlocksAt,
     // Opaque blocks depend on surrounding TeX definitions. Compiling the
     // halves in isolation can give a different view after reopening.
+    joinRawProse(index) {
+      const left = blocks[index]!,
+        right = blocks[index + 1]!;
+      for (const entry of [left, right]) {
+        if (
+          macroOrigins.has(entry.block) ||
+          loopOffsets.has(entry.block) ||
+          !isBalancedLatexSlice(entry.source) ||
+          /(^|[^\\])(?:\\\\)*%/u.test(entry.source)
+        )
+          return false;
+      }
+      const at = start(index);
+      if (
+        !snapshot.source.startsWith(left.source + left.gap + right.source, at) ||
+        !left.source.endsWith(left.view.fields.at(-1)!.text) ||
+        !right.source.startsWith(right.view.fields[0]!.text)
+      )
+        return false;
+      const startOffset = at + left.source.length;
+      const end = startOffset + left.gap.length;
+      // The gap and both adjacent characters must belong to a single file.
+      if (
+        owner.read &&
+        !owner
+          .read()
+          ?.map({ snapshotId: snapshot.id, assembled: { from: startOffset - 1, to: end + 1 } })
+      )
+        return false;
+      return writeSource(
+        {
+          source: snapshot.source,
+          patches: [{ start: startOffset, end, expected: left.gap, replacement: "" }],
+        },
+        "edit",
+      );
+    },
     splitRawProse(point) {
       const entry = blocks[point.block]!;
       if (macroOrigins.has(entry.block) || loopOffsets.has(entry.block)) return false;

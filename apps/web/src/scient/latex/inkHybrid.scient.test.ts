@@ -205,7 +205,11 @@ it("keeps ties in math outside editable runs through edits and undo", () => {
 });
 
 it("does not join a paragraph inside a group or across an opaque command", () => {
-  for (const left of ["See \\emph{this}", "One \\unknowncmd{k} here."]) {
+  for (const left of [
+    "See \\emph{this}",
+    "One \\unknowncmd{k}",
+    "One \\unknowncmd{k} % trailing comment",
+  ]) {
     const doc = open(left + "\n\nNext sentence.");
     const before = doc.source();
     expect(doc.paper.transform!(0, { block: 1, field: 0, caret: 0 }, 0, "joinPrevious")).toBe(
@@ -252,5 +256,25 @@ it("types literal TeX punctuation into prose without changing the following math
     before.replace("after", "\\textasciicircum{}\\{\\}\\textasciitilde{}after"),
   );
   for (let i = 0; i < 4; i++) expect(p.eraseSymbol!(p.revision, point, true)).toBe(true);
+  expect(doc.source()).toBe(before);
+});
+
+it("joins across literal edges in opaque prose and undoes without losing either command", () => {
+  const doc = open("First \\unknown{one} end.\n\nNext \\unknown{two} line.");
+  const p = doc.paper,
+    original = doc.source();
+  const point = { block: 1, field: 0, caret: 0 };
+  expect(p.transform!(p.revision, point, 0, "joinPrevious")).toBe(true);
+  expect(doc.source()).toBe(original.replace("end.\n\nNext", "end.Next"));
+  expect(p.history(false)).toBe(true);
+  expect(doc.source()).toBe(original);
+});
+
+it("keeps an opaque command when joining at a distant literal edge", () => {
+  const doc = open("One \\unknowncmd{k} here.\n\nNext sentence.");
+  const before = doc.source();
+  expect(doc.paper.transform!(0, { block: 1, field: 0, caret: 0 }, 0, "joinPrevious")).toBe(true);
+  expect(doc.source()).toBe(before.replace("here.\n\nNext", "here.Next"));
+  expect(doc.paper.history(false)).toBe(true);
   expect(doc.source()).toBe(before);
 });
