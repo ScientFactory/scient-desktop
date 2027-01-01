@@ -583,6 +583,52 @@ it.effect(
     }).pipe(Effect.scoped, Effect.provide(layerStores)),
 );
 
+it.effect("lets a turn start while only the conversation is being rewound", () =>
+  Effect.gen(function* () {
+    const folders = yield* makeFolders();
+    const opening = yield* Deferred.make<void>();
+    const opened = yield* Deferred.make<void>();
+    const world = yield* makeRewind(folders, {
+      onOpen: Deferred.succeed(opening, undefined).pipe(Effect.andThen(Deferred.await(opened))),
+    });
+    const rewind = yield* world.rewind(1, false).pipe(Effect.forkChild({ startImmediately: true }));
+    yield* Deferred.await(opening);
+    let started = false;
+    const start = yield* withTurnStartReservation(
+      FileSystem.makeNoop({ realPath: (target) => Effect.succeed(target) }),
+      yield* Path.Path,
+      folders.worktreePath,
+      Effect.sync(() => {
+        started = true;
+      }),
+    ).pipe(Effect.forkChild({ startImmediately: true }));
+    assert.isTrue(started);
+    yield* Deferred.succeed(opened, undefined);
+    yield* Fiber.join(start);
+    yield* Fiber.join(rewind);
+  }).pipe(Effect.scoped, Effect.provide(layerStores)),
+);
+
+it.effect("refuses to rewind a thread with a run still going", () =>
+  Effect.gen(function* () {
+    const world = yield* makeRewind(yield* makeFolders());
+    yield* seed([
+      {
+        type: "run.created",
+        payload: makeRun(threadId, runId(5), at, {
+          ordinal: 5,
+          status: "running",
+          providerThreadId,
+        }),
+      },
+    ]);
+    const error = yield* Effect.flip(world.rewind(1));
+    assert.equal("reason" in error ? error.reason : undefined, "rollback-target-invalid");
+    assert.deepEqual(world.calls, ["read"]);
+    assert.deepEqual(yield* world.runs, [...kept, "running"]);
+  }).pipe(Effect.scoped, Effect.provide(layerStores)),
+);
+
 it.effect("rewinds past stored rows this version cannot read, when they are not its own", () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
