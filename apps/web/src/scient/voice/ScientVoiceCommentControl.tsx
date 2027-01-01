@@ -18,7 +18,6 @@ export function ScientVoiceCommentControl({
   onBusyChange,
   onTranscript,
   className,
-  levels,
   finishRef,
 }: {
   readonly disabled?: boolean;
@@ -28,8 +27,6 @@ export function ScientVoiceCommentControl({
   readonly onBusyChange?: (busy: boolean, ownerKey: string) => void;
   readonly onTranscript: (text: string) => void;
   readonly className?: string;
-  /** False while the comment is empty and shows the microphone's levels itself. */
-  readonly levels?: boolean;
   /** Ends the recording and inserts it, for a button of the comment that needs its words. */
   readonly finishRef?: Ref<() => void>;
 }): ReactNode {
@@ -49,7 +46,6 @@ export function ScientVoiceCommentControl({
       onTranscript={onTranscript}
       presentation="compact"
       modelReady={ready}
-      levels={levels ?? true}
       {...(finishRef ? { finishRef } : {})}
     />
   );

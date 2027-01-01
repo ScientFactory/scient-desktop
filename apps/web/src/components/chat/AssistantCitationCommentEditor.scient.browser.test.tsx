@@ -20,15 +20,14 @@ import { AssistantCitationCommentEditor } from "./AssistantCitationCommentEditor
 
 const save = page.getByRole("button", { name: "Save", exact: true });
 
-async function openEditor() {
+async function openEditor(comment = "Check") {
   resetTestDictation();
   const onSubmit = vi.fn((_comment: string) => true);
   const onCancel = vi.fn();
   const screen = await render(
     <AssistantCitationCommentEditor
-      citation={{ environmentId: EnvironmentId.make("local"), comment: "Check" }}
+      citation={{ environmentId: EnvironmentId.make("local"), comment }}
       mode="edit"
-
       onSubmit={onSubmit}
       onCancel={onCancel}
     />,
@@ -47,6 +46,17 @@ async function openEditor() {
     },
   };
 }
+
+it("keeps the waveform beside the recording controls as the comment changes", async () => {
+  await using _view = await openEditor("");
+  const field = page.getByRole("textbox");
+  for (const text of ["", "Check", ""]) {
+    await userEvent.fill(field, text);
+    const meters = document.querySelectorAll("[data-scient-voice-waveform]");
+    expect(meters).toHaveLength(1);
+    expect(meters[0]!.closest("[data-scient-voice-surface]")).not.toBeNull();
+  }
+});
 
 it("saves a quote's comment with the words being dictated when Save is pressed", async () => {
   await using view = await openEditor();
