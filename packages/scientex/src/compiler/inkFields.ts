@@ -242,6 +242,8 @@ export function registerCell(
         if (n.delimiterSize || (n.kind === "symbol" && (n.space || /^[â€–âˆ£âˆ¥]$/u.test(n.text))))
           state.requiresMathLayout = true;
         const from = n.from;
+        if (n.kind === "symbol" && n.chip && state.node.type === "paragraph")
+          (state.protectedRanges ??= []).push({ from: base + from, to: base + n.to });
         if (n.kind === "symbol" && n.reference)
           (state.references ??= []).push({ from: base + from, to: base + n.to });
         n.from = state.offset;

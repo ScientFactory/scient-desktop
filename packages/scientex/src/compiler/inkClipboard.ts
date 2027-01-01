@@ -98,25 +98,26 @@ function proseReplacement(prefix: string, text: string, suffix: string) {
 // An unresolved reference can be replaced only when the text selection
 // includes the entire command. Check the original endpoints, before any
 // expansion to style boundaries, and verify all other references byte for byte.
-function preservesUnselectedReferences(
+function preservesUnselectedRanges(
   left: Entry,
   start: number,
   right: Entry,
   end: number,
   items: readonly Entry[],
+  ranges: "references" | "protectedRanges",
 ) {
-  if ((left === right && start > end) || items.some((item) => item.hasOpaqueChip)) return false;
+  if (left === right && start > end) return false;
   // The prefix stays at its original offset. Suffix offsets are relative to
   // the end of the last output paragraph, even when the two edges join.
   const first = items[0],
     last = items.at(-1);
   const expected = [];
-  for (const ref of left.references ?? []) {
+  for (const ref of left[ranges] ?? []) {
     if (ref.from >= start) continue;
     if (ref.to > start) return false;
     expected.push({ item: first, from: ref.from, text: left.source.slice(ref.from, ref.to) });
   }
-  for (const ref of right.references ?? []) {
+  for (const ref of right[ranges] ?? []) {
     if (ref.to <= end) continue;
     if (ref.from < end || !last) return false;
     expected.push({
@@ -127,7 +128,7 @@ function preservesUnselectedReferences(
   }
   let index = 0;
   for (const item of items) {
-    for (const ref of item.references ?? []) {
+    for (const ref of item[ranges] ?? []) {
       const match = expected[index++];
       if (
         match?.item !== item ||
@@ -1465,7 +1466,8 @@ export function createClipboard(
         if (
           start === null ||
           end === null ||
-          !preservesUnselectedReferences(left, start, left, end, [next])
+          next.hasOpaqueChip ||
+          !preservesUnselectedRanges(left, start, left, end, [next], "references")
         )
           return false;
       }
@@ -1575,9 +1577,24 @@ export function createClipboard(
       if (
         start === null ||
         end === null ||
-        !preservesUnselectedReferences(left, start, right, end, items)
+        !preservesUnselectedRanges(left, start, right, end, items, "references")
       )
         return false;
+      // Enter inside a literal run preserves both halves verbatim. An
+      // unrelated protected command may stay on either side, but must
+      // reappear at the same source span after recompilation.
+      if (left.hasOpaqueChip || items.some((item) => item.hasOpaqueChip)) {
+        if (
+          left !== right ||
+          start !== end ||
+          !left.protectedRanges?.length ||
+          items.length !== 2 ||
+          items[0]!.source !== left.source.slice(0, start) ||
+          items[1]!.source !== left.source.slice(end) ||
+          !preservesUnselectedRanges(left, start, right, end, items, "protectedRanges")
+        )
+          return false;
+      }
     }
     const focusBlock = items.length
       ? from.block + items.length - 1

@@ -503,3 +503,21 @@ it.each([
     expect(doc.source()).toBe(before);
   },
 );
+
+it("splits literal prose while preserving opaque commands and references on both sides", () => {
+  const lead = "See \\ref{a} and \\cref{left} before ";
+  const tail = "after $\\frac{a}$ and \\cite{b}.";
+  const doc = open(lead + tail);
+  const before = doc.source();
+  const p = doc.paper;
+  const field = p.block(0).fields.findIndex((f) => f.text.includes("before after"));
+  expect(field).toBeGreaterThanOrEqual(0);
+  const point = { block: 0, field, caret: p.block(0).fields[field]!.text.indexOf("after") };
+  expect(p.replaceSelection!(p.revision, point, point, "\n\n")).toBe(true);
+  expect(doc.source()).toBe(before.replace(lead + tail, lead + "\n\n" + tail));
+  const fresh = createScientexSession(doc.source()).paper;
+  expect(p.length).toBe(2);
+  for (let i = 0; i < p.length; i++) expect(p.block(i)).toEqual(fresh.block(i));
+  expect(p.history(false)).toBe(true);
+  expect(doc.source()).toBe(before);
+});
