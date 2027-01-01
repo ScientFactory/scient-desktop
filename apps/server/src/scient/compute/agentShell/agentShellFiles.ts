@@ -1,5 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off -- shims are POSIX only, whatever host builds or tests them.
-import * as NodePath from "node:path/posix";
+// oxlint-disable effecttsgo/node-builtin-import -- shims are POSIX only, whatever host builds or tests them.
+import * as NodePathPosix from "node:path/posix";
 
 import * as Schema from "effect/Schema";
 
@@ -26,14 +26,14 @@ export interface AgentShellLayout {
 }
 
 export const agentShellLayout = (computeDir: string): AgentShellLayout => {
-  const root = NodePath.join(computeDir, AGENT_SHELL_FOLDER);
+  const root = NodePathPosix.join(computeDir, AGENT_SHELL_FOLDER);
   return {
     root,
-    bin: NodePath.join(root, "bin"),
-    launcher: NodePath.join(root, "scient_shell_python.py"),
-    bootstrap: NodePath.join(root, "bootstrap"),
-    routes: NodePath.join(root, "routes.json"),
-    runs: NodePath.join(root, "runs"),
+    bin: NodePathPosix.join(root, "bin"),
+    launcher: NodePathPosix.join(root, "scient_shell_python.py"),
+    bootstrap: NodePathPosix.join(root, "bootstrap"),
+    routes: NodePathPosix.join(root, "routes.json"),
+    runs: NodePathPosix.join(root, "runs"),
   };
 };
 
@@ -146,7 +146,7 @@ export const agentShellRoutesFile = (input: {
       projects: input.projects.map((project) => ({
         root: project.root,
         python: project.python,
-        journal: NodePath.join(input.layout.runs, project.projectId),
+        journal: NodePathPosix.join(input.layout.runs, project.projectId),
       })),
     },
     null,

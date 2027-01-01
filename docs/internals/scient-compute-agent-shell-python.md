@@ -62,8 +62,10 @@ keeps the newest 2,000 runs per project; nothing in the app reads it yet.
 - **Many Macs have `python3` and no `python`.** The `python` shim makes tools find one, so when it
   steps aside it falls back to `python3`.
 - **`pip` stays where it was**, by decision: `python3 -m pip` uses the PATH interpreter. When code
-  here runs in another one, the launcher says so on stderr before pip starts, because the package
-  would not be found. A bare `pip` is not intercepted.
+  here runs in another environment, the launcher says so on stderr before pip starts and names
+  `scient_compute_setup`, which adds to a project's own `.venv`. Without that notice an agent in a
+  live test tried `--break-system-packages` on Homebrew Python. Compare environments, not resolved
+  paths: a `.venv` python links to the one it was made from. A bare `pip` is not intercepted.
 - **Privacy.** Code can hold pasted secrets. Notes are readable by this person only and must stay
   out of cloud sync, conversation export and results unless the owner decides otherwise.
 - **Windows is out.** PowerShell and cmd.exe need a `.cmd` beside each shim, and cmd.exe expands
@@ -80,10 +82,14 @@ keeps the newest 2,000 runs per project; nothing in the app reads it yet.
 | OMP, Droid, Cursor, OpenCode v2      | No             | Read from source: start from the server's own `process.env` or outside the registry |
 | User terminal                        | No             | Deliberately: the person's own terminal                                             |
 
+Starting through the shims added about 30 ms to each run on a Mac.
+
 ## Known gaps
 
 - A thread in a worktree runs outside the project folder, so it gets the machine's choice and is
   not noted.
+- A script outside the project keeps PATH Python, including one an agent writes to `/tmp`.
+- Scient Agent's shell has no `T3CODE_THREAD_ID`, so its notes name no thread.
 - Packages added through `PythonLibraries` are on a Compute kernel's path, not the shell's.
 - A project `.venv` without a package that Homebrew Python had now fails where it used to work.
   That matches Compute.

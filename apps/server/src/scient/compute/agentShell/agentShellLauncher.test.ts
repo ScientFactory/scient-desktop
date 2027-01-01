@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- runs the generated shims and launcher as real processes.
+// oxlint-disable effecttsgo/node-builtin-import -- runs the generated shims and launcher as real processes.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -218,8 +218,19 @@ describe.runIf(PYTHON !== null)("agent shell launcher with a real interpreter", 
   it("says when pip installs where this project's code does not run", () => {
     const result = shell("python3 -m pip install pandas");
     expect(result.stdout).toBe("PATH-PYTHON -m pip install pandas");
-    expect(result.stderr).toContain(`installs into ${NodePath.join(onPath, "python3")}`);
+    expect(result.stderr).toContain(`this pip belongs to ${NodePath.join(onPath, "python3")}`);
     expect(shell("python3 -m pip list").stderr).toBe("");
+    writeRoutes({ projectPython: NodePath.join(onPath, "python3") });
+    expect(shell("python3 -m pip install pandas").stderr).toBe("");
+  });
+
+  it("tells a virtual environment from the Python it was made from and links to", () => {
+    const venv = NodePath.join(project, ".venv");
+    NodeFS.mkdirSync(NodePath.join(venv, "bin"), { recursive: true });
+    NodeFS.writeFileSync(NodePath.join(venv, "pyvenv.cfg"), "");
+    NodeFS.symlinkSync(NodePath.join(onPath, "python3"), NodePath.join(venv, "bin", "python3"));
+    writeRoutes({ projectPython: NodePath.join(venv, "bin", "python3") });
+    expect(shell("python3 -m pip install pandas").stderr).toContain("scient_compute_setup");
   });
 
   it("runs python3 for python where PATH has no python", () => {

@@ -1,9 +1,6 @@
 /**
- * The Python half of the agent shell route, run with `-I -S` (standard library only). It must
- * never fail a command that works without it: whatever it cannot decide runs the PATH interpreter.
- * It replaces itself with the interpreter (`exec`), so signals, exit status, process ids and open
- * file descriptors are exactly the interpreter's own.
- * Kept free of backticks and `${` so it can live in a raw template literal.
+ * Must never fail a command that works without it: what it cannot decide runs the PATH interpreter.
+ * It replaces itself (`exec`), so signals, exit status and open files are the interpreter's own.
  */
 export const agentShellLauncherSource = String.raw`# Scient agent shell Python. Scient writes this file and replaces any edit.
 #
@@ -86,6 +83,14 @@ def find(name):
         if os.path.isfile(full) and os.access(full, os.X_OK):
             return full
     return None
+
+
+def environment_of(python):
+    """Where its packages go: a virtual environment's python links to the one it was made from."""
+    folder = os.path.dirname(os.path.dirname(os.path.abspath(python)))
+    if os.path.isfile(os.path.join(folder, "pyvenv.cfg")):
+        return os.path.realpath(folder)
+    return os.path.realpath(python)
 
 
 def route_for(cwd):
@@ -181,11 +186,12 @@ def main():
         kind, value = program(args)
         python, project = route_for(cwd)
         if python is not None and kind == "module" and value == "pip" and "install" in args:
-            if fallback is not None and os.path.realpath(fallback) != os.path.realpath(python):
+            if fallback is not None and environment_of(fallback) != environment_of(python):
                 sys.stderr.write(
-                    "Scient: this installs into %s, but code run with %s here uses %s and will not"
-                    " see it. Run that code with %s, or install into the other Python.\n"
-                    % (fallback, invoked, python, fallback)
+                    "Scient: this pip belongs to %s, but code run with %s here uses %s and will"
+                    " not see what it installs. Add the package with the scient_compute_setup"
+                    " tool and run the code with scient_compute_run instead.\n"
+                    % (fallback, invoked, python)
                 )
                 sys.stderr.flush()
         if kind not in ("command", "stdin", "script") or (value is None and kind != "stdin"):
