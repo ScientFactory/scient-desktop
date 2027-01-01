@@ -8,19 +8,23 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
+import { makeSqlStatementCounter } from "../../benchmarks/SqlStatementCounter.integration.ts";
 import * as ProjectionMaintenance from "../orchestration-v2/ProjectionMaintenance.ts";
 import * as ServerConfig from "../config.ts";
 import * as DatabaseStorage from "./DatabaseStorage.ts";
 import * as Sqlite from "./Sqlite.ts";
 
-const layer = DatabaseStorage.layer.pipe(
-  Layer.provide(ProjectionMaintenance.layer),
-  Layer.provide(ServerSettings.layerTest()),
-  Layer.provideMerge(Sqlite.layerConfig),
-  Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "history-pause-" })),
-  Layer.provide(NodeServices.layer),
-);
+const storageLayer = (database: "file" | "memory") =>
+  DatabaseStorage.layer.pipe(
+    Layer.provide(ProjectionMaintenance.layer),
+    Layer.provide(ServerSettings.layerTest()),
+    Layer.provideMerge(database === "memory" ? Sqlite.layerMemory : Sqlite.layerConfig),
+    Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "history-pause-" })),
+    Layer.provide(NodeServices.layer),
+  );
+const layer = storageLayer("file");
 
 it.live("honors a persisted pause and resumes cleanup through the existing storage service", () =>
   Effect.gen(function* () {
@@ -123,7 +127,7 @@ it.live("keeps a reserve in automatic mode and returns the remaining pages on a 
   }).pipe(Effect.provide(layer)),
 );
 
-const withPower = (thermalState: "fair" | "serious") => {
+const withPower = (thermalState: "fair" | "serious", storage = layer) => {
   const host = Layer.effect(
     HostPowerMonitor.HostPowerMonitor,
     HostPowerMonitor.make({
@@ -143,8 +147,42 @@ const withPower = (thermalState: "fair" | "serious") => {
     Layer.provideMerge(host),
     Layer.provide(ServerSettings.layerTest({})),
   );
-  return layer.pipe(Layer.provideMerge(policy));
+  return storage.pipe(Layer.provideMerge(policy));
 };
+
+it.effect("skips SQLite reads on blocked power checks and resumes on the next cool tick", () => {
+  const counter = makeSqlStatementCounter();
+  return Effect.gen(function* () {
+    const service = yield* DatabaseStorage.DatabaseStorage;
+    const monitor = yield* HostPowerMonitor.HostPowerMonitor;
+    yield* service.optimizeHistory("boost");
+    yield* service.status.pipe(
+      Stream.filter((s) => s?.history?.pacing?.blocked === true),
+      Stream.runHead,
+    );
+    // Allow the initial status publication to finish before counting idle ticks.
+    yield* TestClock.adjust("1 second");
+    const blocked = counter.count();
+    assert.isAbove(blocked, 0);
+    yield* TestClock.adjust("20 seconds");
+    assert.equal(counter.count() - blocked, 0);
+    yield* monitor.report({
+      ...(yield* monitor.snapshot),
+      thermalState: "nominal",
+      updatedAt: yield* DateTime.now,
+    });
+    yield* TestClock.adjust("5 seconds");
+    yield* service.status.pipe(
+      Stream.filter((s) => s?.history?.pacing?.blocked === false),
+      Stream.runHead,
+    );
+    assert.isAbove(counter.count(), blocked);
+  }).pipe(
+    Effect.provide(withPower("serious", storageLayer("memory"))),
+    Effect.withTracer(counter.tracer),
+    Effect.withTracerEnabled(true),
+  );
+});
 
 it.live("blocks a boost on a hot host and refreshes power status on resume", () => {
   return Effect.gen(function* () {
