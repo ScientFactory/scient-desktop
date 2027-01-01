@@ -2416,7 +2416,13 @@ describe("CodexAdapter post-settle continuation (Persistence and media)", () => 
         const contexts = yield* Ref.get(delivered);
         assert.lengthOf(contexts, 1);
         const context = contexts[0]!.additionalContext;
-        const awareness = context.scient_awareness?.value ?? "";
+        // Codex delivers awareness in key order across entries capped at 4,000 bytes each.
+        const awareness = Object.entries(context)
+          .filter(([key]) => key.startsWith("scient_awareness"))
+          .sort(([left], [right]) => left.localeCompare(right))
+          .map(([, entry]) => entry.value)
+          .join("\n\n");
+        assert.equal(awareness, buildScientAwareness(capabilities));
         for (const tool of [
           "preview_status",
           "preview_open",
