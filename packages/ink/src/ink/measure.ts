@@ -239,7 +239,9 @@ export function measureDocument(
   function estimateBlockHeight(i: number, prevHeight?: number, prevWidth?: number): number {
     const block = paper.block(i);
     if (block.pageBreak) return 0;
-    if (!nativeLayout(block, browserProse) && !runInWidth(i - 1)) {
+    // Reuse Ink's text advances as an estimate for newly browser-shaped
+    // paragraphs. The DOM still supplies the final height during hydration.
+    if (!nativeLayout(block) && !runInWidth(i - 1)) {
       return block.tree
         ? layout.measureHeight(block.tree, width, size, block.display, paragraphLayout(i))
         : 36;

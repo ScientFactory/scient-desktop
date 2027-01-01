@@ -144,3 +144,16 @@ it("uses the visible line boundary in a wrapped native paragraph", async () => {
   await userEvent.keyboard("{Home}");
   expect(f.input.selectionStart).toBe(0);
 });
+
+it("retains only the focused mixed row outside the viewport and releases it on blur", () => {
+  using f = mounted("First $x$ here.\n\n" + "Body paragraph.\n\n".repeat(500));
+  const scroll = f.host.querySelector<HTMLElement>("[data-scient-ink]")!;
+  const first = f.host.querySelector('[data-block="0"]')!;
+  scroll.scrollTop = scroll.scrollHeight;
+  scroll.dispatchEvent(new Event("scroll"));
+  expect(first.isConnected).toBe(true);
+  expect(f.host.querySelectorAll("[data-block]").length).toBeLessThan(100);
+  f.input.blur();
+  scroll.dispatchEvent(new Event("scroll"));
+  expect(first.isConnected).toBe(false);
+});

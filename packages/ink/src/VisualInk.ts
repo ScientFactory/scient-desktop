@@ -1063,7 +1063,10 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
     let paintedChanged = false;
     for (const [i, row] of painted) {
       if (i < left || tops[i]! > high) {
-        if (prose.active && active?.block === i) continue;
+        // A background measurement may temporarily move the focused row
+        // outside the window. Keep its caret geometry until focus moves.
+        if (controls.browserProse && active?.block === i && document.activeElement === input)
+          continue;
         row.element.remove();
         painted.delete(i);
         paintedChanged = true;
