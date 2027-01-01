@@ -8,6 +8,9 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as NodeEvents from "node:events";
+// SCIENT-FORK: Compare native download paths on Windows too.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- The host uses node:path on the shared disk.
+import * as NodePath from "node:path";
 import { vi } from "vite-plus/test";
 
 import * as DesktopBrowserHost from "./DesktopBrowserHost.ts";
@@ -1106,7 +1109,8 @@ describe("DesktopBrowserHost", () => {
       debuggee.emit("Page.downloadWillBegin", { guid: "guid-1", suggestedFilename: "r.csv" });
       expect(host.placeDownload(makeDebuggee().tab.webContents, item)).toBe(false);
       expect(host.placeDownload(debuggee.tab.webContents, item)).toBe(true);
-      expect(paths).toEqual(["/srv/downloads/guid-1"]);
+      // SCIENT-FORK: The browser saves to a native path.
+      expect(paths).toEqual([NodePath.normalize("/srv/downloads/guid-1")]);
       expect(host.placeDownload(debuggee.tab.webContents, item)).toBe(false);
     }),
   );
@@ -1137,7 +1141,8 @@ describe("DesktopBrowserHost", () => {
             debuggee.tab.webContents,
             item as unknown as Electron.DownloadItem,
             (source, name) => {
-              expect([source, name]).toEqual(["/srv/downloads/human", "r.csv"]);
+              // SCIENT-FORK: The browser saves to a native path.
+              expect([source, name]).toEqual([NodePath.normalize("/srv/downloads/human"), "r.csv"]);
               return Deferred.await(copied);
             },
           ),
