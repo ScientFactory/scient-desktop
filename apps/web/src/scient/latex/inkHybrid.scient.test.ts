@@ -369,3 +369,39 @@ it("retains the typing position after punctuation before a line break or tie", (
     expect(doc.source()).toBe(before);
   }
 });
+
+it("replaces across paragraphs without moving or dropping references outside the selection", () => {
+  const selected = "beta gamma.\n\ndelta eps";
+  const doc = open("See \\cite{k} alpha " + selected + " zeta \\ref{r}.");
+  const before = doc.source();
+  const p = doc.paper;
+  const from = { block: 0, field: 1, caret: 7 };
+  const to = { block: 1, field: 0, caret: 9 };
+  for (const [input, expected] of [
+    ["", ""],
+    ["Z", "Z"],
+    ["50%\r\nnext_a", "50\\%\n\nnext\\_a"],
+  ] as const) {
+    expect(p.replaceSelection!(p.revision, from, to, input)).toBe(true);
+    expect(doc.source()).toBe(before.replace(selected, expected));
+    const fresh = createScientexSession(doc.source()).paper;
+    expect(p.length).toBe(fresh.length);
+    for (let i = 0; i < p.length; i++) expect(p.block(i)).toEqual(fresh.block(i));
+    expect(p.history(false)).toBe(true);
+    expect(doc.source()).toBe(before);
+  }
+});
+
+it("keeps opaque commands protected during cross-paragraph replacement", () => {
+  const doc = open("First \\unknown{keep} alpha.\n\nSecond paragraph.");
+  const before = doc.source();
+  expect(
+    doc.paper.replaceSelection!(
+      0,
+      { block: 0, field: 0, caret: 3 },
+      { block: 1, field: 0, caret: 3 },
+      "50%",
+    ),
+  ).toBe(false);
+  expect(doc.source()).toBe(before);
+});

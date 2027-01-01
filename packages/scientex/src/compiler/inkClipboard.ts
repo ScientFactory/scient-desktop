@@ -84,24 +84,46 @@ function latexEquationPasteSource(
 // An unresolved reference can be replaced only when the text selection
 // includes the entire command. Check the original endpoints, before any
 // expansion to style boundaries, and verify all other references byte for byte.
-function preservesUnselectedReferences(left: Entry, next: Entry, start: number, end: number) {
-  if (!left.references?.length || start > end || next.hasOpaqueChip) return false;
-  const delta = next.source.length - left.source.length;
-  let index = 0;
-  for (const range of left.references) {
-    if (range.from >= start && range.to <= end) continue;
-    if (range.from < end && range.to > start) return false;
-    const mapped = next.references?.[index++];
-    const shift = range.from >= end ? delta : 0;
-    if (
-      !mapped ||
-      mapped.from !== range.from + shift ||
-      mapped.to !== range.to + shift ||
-      left.source.slice(range.from, range.to) !== next.source.slice(mapped.from, mapped.to)
-    )
-      return false;
+function preservesUnselectedReferences(
+  left: Entry,
+  start: number,
+  right: Entry,
+  end: number,
+  items: readonly Entry[],
+) {
+  if ((left === right && start > end) || items.some((item) => item.hasOpaqueChip)) return false;
+  // The prefix stays at its original offset. Suffix offsets are relative to
+  // the end of the last output paragraph, even when the two edges join.
+  const first = items[0],
+    last = items.at(-1);
+  const expected = [];
+  for (const ref of left.references ?? []) {
+    if (ref.from >= start) continue;
+    if (ref.to > start) return false;
+    expected.push({ item: first, from: ref.from, text: left.source.slice(ref.from, ref.to) });
   }
-  return index === (next.references?.length ?? 0);
+  for (const ref of right.references ?? []) {
+    if (ref.to <= end) continue;
+    if (ref.from < end || !last) return false;
+    expected.push({
+      item: last,
+      from: last.source.length - (right.source.length - ref.from),
+      text: right.source.slice(ref.from, ref.to),
+    });
+  }
+  let index = 0;
+  for (const item of items) {
+    for (const ref of item.references ?? []) {
+      const match = expected[index++];
+      if (
+        match?.item !== item ||
+        match.from !== ref.from ||
+        match.text !== item.source.slice(ref.from, ref.to)
+      )
+        return false;
+    }
+  }
+  return index === expected.length;
 }
 
 // A protected child need not lock all its slide's siblings. Admit a
@@ -530,18 +552,18 @@ export function createClipboard(
         (i !== to.block ||
           (to.field === entry.view.fields.length - 1 &&
             to.caret === entry.view.fields[to.field]!.text.length));
-      // Only the single-paragraph text replacement below verifies reference
-      // ranges against the recompiled result. Other writes stay conservative.
+      // Literal replacement verifies surviving references on both edges
+      // after recompilation. Rich clipboard payloads cannot use this path.
       const verifyReferences =
         mode === "replace" &&
         unit === undefined &&
-        from.block === to.block &&
+        (i === from.block || i === to.block) &&
         entry.block.node.type === "paragraph" &&
         !!entry.references?.length &&
         !entry.view.slide &&
         !entry.view.table &&
-        !entry.view.fields[from.field]?.math &&
-        !entry.view.fields[to.field]?.math;
+        !left.view.fields[from.field]?.math &&
+        !blocks[to.block]!.view.fields[to.field]?.math;
       if (
         (from.block !== to.block || from.field !== to.field) &&
         ((mode === "copy" || entire || verifyReferences
@@ -1293,30 +1315,30 @@ export function createClipboard(
     typingGroup?: object,
   ) {
     if (text.length > 1000000 || !validRange(version, from, to, "replace", unit)) return false;
-    // Plain clipboard text and replacement typing are literal prose.
-    // Give TeX punctuation the same quoting as a single typed character.
-    // Structural input, math and rich clipboard payloads have their own paths.
-    if (unit === undefined && from.block === to.block && /[%&_#${}^~]/u.test(text)) {
-      const block = blocks[from.block]!;
-      const markup = text.replace(/[%&_#${}^~]/gu, (char) => escapeText(char));
-      if (
-        block.block.node.type === "paragraph" &&
-        !block.view.fields[from.field]?.math &&
-        !block.view.fields[to.field]?.math &&
-        !unsafe.test(text.replace(/[%&_#${}^~]/gu, ""))
-      )
-        return paste(version, from, to, { plain: text, markup });
-    }
-    const lines = text.split(/\r\n|\r|\n/u);
-    if (lines.length > 4096 || lines.some((line) => unsafe.test(line))) return false;
     const left = blocks[from.block]!,
       right = blocks[to.block]!;
+    // Quote only literal prose. Keep command input, math and rich clipboard
+    // payloads separate. Quoted lines must be parsed, even in plain text.
+    const quote =
+      unit === undefined &&
+      left.block.node.type === "paragraph" &&
+      right.block.node.type === "paragraph" &&
+      !left.view.fields[from.field]?.math &&
+      !right.view.fields[to.field]?.math &&
+      /[%&_#${}^~]/u.test(text);
+    const lines = text.split(/\r\n|\r|\n/u);
+    if (
+      lines.length > 4096 ||
+      lines.some((line) => unsafe.test(quote ? line.replace(/[%&_#${}^~]/gu, "") : line))
+    )
+      return false;
+    if (quote) text = text.replace(/[%&_#${}^~]/gu, (char) => escapeText(char));
     const selected = selectedSource(left, from, to, unit);
     if (unit !== undefined && !selected) return false;
     if (unit === "block") {
       return paste(version, from, to, { plain: text, markup: text || "\\par" }, unit);
     }
-    if (isPlainRange(from, to)) {
+    if (!quote && isPlainRange(from, to)) {
       const prefix = left.source.slice(0, from.caret),
         suffix = right.source.slice(to.caret);
       // A clipboard paragraph separator is one break. Keep extra blank lines.
@@ -1381,8 +1403,7 @@ export function createClipboard(
       !unit &&
       left.block.node.type === "paragraph" &&
       !left.view.fields[from.field]?.math &&
-      !left.view.fields[to.field]?.math &&
-      (from.field === to.field || !left.hasProtectedChip)
+      !left.view.fields[to.field]?.math
     ) {
       const a = pointByteOffset(left, from.field, from.caret);
       const z = pointByteOffset(left, to.field, to.caret);
@@ -1441,7 +1462,7 @@ export function createClipboard(
         if (
           start === null ||
           end === null ||
-          !preservesUnselectedReferences(left, next, start, end)
+          !preservesUnselectedReferences(left, start, left, end, [next])
         )
           return false;
       }
@@ -1541,6 +1562,18 @@ export function createClipboard(
         if (!compiled) return false;
         items.push(compiled);
       }
+    }
+    const left = blocks[from.block]!,
+      right = blocks[to.block]!;
+    if (left.references?.length || right.references?.length) {
+      const start = pointByteOffset(left, from.field, from.caret);
+      const end = pointByteOffset(right, to.field, to.caret);
+      if (
+        start === null ||
+        end === null ||
+        !preservesUnselectedReferences(left, start, right, end, items)
+      )
+        return false;
     }
     const focusBlock = items.length
       ? from.block + items.length - 1
