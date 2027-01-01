@@ -294,8 +294,25 @@ jobs:
           enableCrossOsArchive: true
           path: native/resource-monitor/target/x86_64-pc-windows-msvc/release/scient-resource-monitor.exe
           key: resource-monitor-x86_64-pc-windows-msvc-${{ hashFiles('.cargo/config.toml', 'native/resource-monitor/Cargo.lock', 'native/resource-monitor/Cargo.toml', 'native/resource-monitor/build.rs', 'native/resource-monitor/src/**') }}
-      # The stable update launcher is built even on a resource monitor cache hit.
+      # The update launcher the same way. Installing Rust and compiling it took about 25 s of every
+      # run. Runs with WSL (nightly and manual CI) compile it even when it is here, so a Rust
+      # release that breaks it shows there. Git's IDs cover file names, which hashFiles leaves
+      # out, so a rename compiles too; the script holds the cargo command.
+      - name: Identify the update launcher's sources
+        id: launcher_sources
+        shell: bash
+        run: |
+          id="$(git rev-parse HEAD:native/windows-launcher HEAD:.cargo HEAD:scripts/stage-windows-update-tools.ts | git hash-object --stdin)"
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+      - name: Restore the update launcher
+        id: launcher_cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: native/windows-launcher/target/x86_64-pc-windows-msvc/release/scient-win-launcher.exe
+          key: windows-launcher-v1-x86_64-pc-windows-msvc-${{ steps.launcher_sources.outputs.id }}
+      # Only these two need Rust; reused binaries need no toolchain.
       - uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable
+        if: ${{ inputs.wsl || steps.resource_monitor_cache.outputs.cache-hit != 'true' || steps.launcher_cache.outputs.cache-hit != 'true' }}
         with:
           targets: x86_64-pc-windows-msvc
       - name: Finish installing Spectre-mitigated MSVC libraries
@@ -377,6 +394,8 @@ jobs:
         env:
           QUALIFICATION_TIER: ${{ inputs.tier }}
           WEB_CLIENT_DOWNLOAD: ${{ steps.web_client_download.outcome }}
+          # Empty compiles the launcher.
+          SCIENT_WINDOWS_LAUNCHER_PATH: ${{ !inputs.wsl && steps.launcher_cache.outputs.cache-hit == 'true' && format('{0}/native/windows-launcher/target/x86_64-pc-windows-msvc/release/scient-win-launcher.exe', github.workspace) || '' }}
           T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR: ${{ steps.resource_monitor_cache.outputs.cache-hit == 'true' }}
         run: |
           set -euo pipefail
@@ -698,6 +717,12 @@ jobs:
           enableCrossOsArchive: true
           path: native/resource-monitor/target/x86_64-pc-windows-msvc/release/scient-resource-monitor.exe
           key: ${{ steps.resource_monitor_cache.outputs.cache-primary-key }}
+      - name: Save the update launcher
+        if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && steps.launcher_cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: native/windows-launcher/target/x86_64-pc-windows-msvc/release/scient-win-launcher.exe
+          key: ${{ steps.launcher_cache.outputs.cache-primary-key }}
       - name: Save Electron downloads
         if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && steps.electron_cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6

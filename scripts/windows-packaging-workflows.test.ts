@@ -1,6 +1,8 @@
 // oxlint-disable effecttsgo/node-builtin-import -- qualification graph tests read checked-in workflows.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
 import { expect, it } from "@effect/vitest";
 import * as YAML from "yaml";
 
@@ -21,11 +23,79 @@ const windows = jobsOf("windows-packaging");
 const release = jobsOf("release").jobs;
 const installer: Step[] = windows.jobs.package_windows.steps;
 
-it("builds the updater launcher even on a resource monitor cache hit", () => {
+it("compiles the updater launcher again after any change to its files or build script", () => {
+  const identify = installer.find((step) => step.id === "launcher_sources")!;
+  const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "launcher-sources-"));
+  try {
+    const git = (...args: string[]) =>
+      NodeChildProcess.execFileSync(
+        "git",
+        ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args],
+        { cwd: root, encoding: "utf8" },
+      );
+    const write = (file: string, text: string) => {
+      NodeFS.mkdirSync(NodePath.dirname(NodePath.join(root, file)), { recursive: true });
+      NodeFS.writeFileSync(NodePath.join(root, file), text);
+    };
+    // The ID the workflow's own script reports once the change is committed.
+    const idAfter = (change: () => unknown) => {
+      change();
+      git("add", "-A");
+      git("-c", "commit.gpgsign=false", "commit", "-qm", "change");
+      const output = NodePath.join(root, ".git", "step-output");
+      NodeFS.rmSync(output, { force: true });
+      NodeChildProcess.execFileSync("bash", ["-eo", "pipefail", "-c", identify.run!], {
+        cwd: root,
+        env: { PATH: process.env.PATH, GITHUB_OUTPUT: output },
+      });
+      return NodeFS.readFileSync(output, "utf8");
+    };
+    git("init", "-q");
+    const first = idAfter(() => {
+      write("native/windows-launcher/Cargo.toml", "[package]");
+      write("native/windows-launcher/src/lib.rs", "pub fn a() {}");
+      write(".cargo/config.toml", "[target]");
+      write("scripts/stage-windows-update-tools.ts", "cargo build --release");
+    });
+    expect(first).toMatch(/^id=[0-9a-f]{40}\n$/);
+    expect(idAfter(() => write("README.md", "unrelated"))).toBe(first);
+    const ids = [
+      first,
+      idAfter(() => write("native/windows-launcher/src/lib.rs", "pub fn b() {}")),
+      idAfter(() =>
+        git("mv", "native/windows-launcher/src/lib.rs", "native/windows-launcher/src/library.rs"),
+      ),
+      idAfter(() => write("native/windows-launcher/build.rs", "fn main() {}")),
+      idAfter(() => write(".cargo/config.toml", "[build]")),
+      idAfter(() => write("scripts/stage-windows-update-tools.ts", "cargo build")),
+    ];
+    expect(new Set(ids).size).toBe(ids.length);
+  } finally {
+    NodeFS.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it("reuses the updater launcher only on an exact match and never on a WSL run", () => {
   const rust = (steps: Step[]) =>
     steps.find((step) => step.uses?.startsWith("dtolnay/rust-toolchain@"));
+  const named = (name: string) => installer.find((step) => step.name === name)!;
+  const restore = named("Restore the update launcher");
+  const save = named("Save the update launcher");
+  expect(restore.with?.key).toContain("${{ steps.launcher_sources.outputs.id }}");
+  expect(restore.with?.["restore-keys"]).toBeUndefined();
+  expect(save.if).toContain("github.ref == 'refs/heads/main'");
+  expect(save.with?.path).toBe(restore.with?.path);
+
+  const reused = named("Build and validate the real NSIS installer").env
+    ?.SCIENT_WINDOWS_LAUNCHER_PATH;
+  expect(reused).toMatch(
+    /^\$\{\{ !inputs\.wsl && steps\.launcher_cache\.outputs\.cache-hit == 'true' && .* \|\| '' \}\}$/,
+  );
+  expect(reused).toContain(restore.with?.path);
   expect(rust(installer)?.with?.targets).toBe("x86_64-pc-windows-msvc");
-  expect(rust(installer)?.if).toBeUndefined();
+  expect(rust(installer)?.if).toBe(
+    "${{ inputs.wsl || steps.resource_monitor_cache.outputs.cache-hit != 'true' || steps.launcher_cache.outputs.cache-hit != 'true' }}",
+  );
   expect(rust(release.build_desktop.steps)?.if).toContain("matrix.platform == 'win' ||");
 });
 
