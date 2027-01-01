@@ -26,7 +26,11 @@ can redirect from `/welcome` to `/getting-started`. Use the thread load for a sh
 opens `/` and waits for the editable composer in the seeded project.
 
 The summary flags possible regressions. Download the `performance` artifact for the raw
-samples, revisions and machine load. Missing rounds and skipped cases fail the job.
+samples, revisions and machine load. For each page, the first cold sample of each run
+includes `scriptAssetBytes`, the decoded bytes received per local JavaScript asset.
+Compare the names and sizes to distinguish a split into many small files from a new
+large dependency. Script totals also include requests outside the local asset directory.
+Missing rounds and skipped cases fail the job.
 Repeat noisy results with more rounds before drawing conclusions. These runs do not
 measure packaged Electron memory, paid model latency or long-running leaks.
 

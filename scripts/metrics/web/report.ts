@@ -98,9 +98,16 @@ const Panel = Schema.Struct({
 });
 export type Panel = typeof Panel.Type;
 
+// SCIENT-FORK: save only built asset names. Exclude external URLs, pairing data and route IDs.
+export function scriptAssetName(assetRoot: string, url: string) {
+  if (!url.startsWith(assetRoot)) return undefined;
+  return /^([\w.-]+\.m?js)(?:[?#]|$)/.exec(url.slice(assetRoot.length))?.[1];
+}
+
 const Load = Schema.Struct({
   page: Schema.Literals(["thread", "welcome", "home"]),
   landingPath: Schema.optional(Schema.String),
+  scriptAssetBytes: Schema.optional(Schema.Record(Schema.String, Schema.Number)),
   cache: Schema.Literals(["cold", "cached"]),
   readyMs: Schema.Number,
   blockedMs: Schema.Number,

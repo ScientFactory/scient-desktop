@@ -44,6 +44,7 @@ import {
   isSwitchCase,
   noiseReport,
   parseCases,
+  scriptAssetName,
   summaryTable,
   PROBE_KEYS,
   WORKLOAD_KEYS,
@@ -603,6 +604,7 @@ const sampleLoad = Effect.fn("clientMetrics.sampleLoad")(function* (
   url: string,
   selector: string,
   cache: Load["cache"],
+  recordAssets: boolean,
 ) {
   const cdp = yield* Effect.acquireRelease(
     browserPromise("CDP session", () => page.context().newCDPSession(page)),
@@ -622,22 +624,30 @@ const sampleLoad = Effect.fn("clientMetrics.sampleLoad")(function* (
         for (const task of list.getEntries()) load.long.push([task.startTime, task.duration]);
       }).observe({ type: 'longtask', buffered: true });
     })()`);
-    const pending = new Set<string>();
+    // SCIENT-FORK: attribute the first cold load with the same CDP events as the totals.
+    const assetRoot = new URL("/assets/", url).href;
+    const scriptAssetBytes: Record<string, number> | undefined = recordAssets ? {} : undefined;
+    const pending = new Map<string, string | undefined>();
     let requests = 0;
     let scripts = 0;
     let bytes = 0;
     let failure: string | undefined;
     let lastRequest = performance.now();
-    cdp.on("Network.requestWillBeSent", ({ requestId, type }) => {
+    cdp.on("Network.requestWillBeSent", ({ requestId, type, request }) => {
       requests++;
       lastRequest = performance.now();
       if (type === "Script") {
         scripts++;
-        pending.add(requestId);
+        pending.set(requestId, recordAssets ? scriptAssetName(assetRoot, request.url) : undefined);
       }
     });
     cdp.on("Network.dataReceived", ({ requestId, dataLength }) => {
-      if (pending.has(requestId)) bytes += dataLength;
+      if (!pending.has(requestId)) return;
+      bytes += dataLength;
+      const asset = pending.get(requestId);
+      if (scriptAssetBytes && asset) {
+        scriptAssetBytes[asset] = (scriptAssetBytes[asset] ?? 0) + dataLength;
+      }
     });
     cdp.on("Network.loadingFinished", ({ requestId }) => pending.delete(requestId));
     cdp.on("Network.loadingFailed", ({ requestId, errorText }) => {
@@ -671,7 +681,7 @@ const sampleLoad = Effect.fn("clientMetrics.sampleLoad")(function* (
         (sum, [start, duration]) => sum + Math.max(0, Math.min(duration, ready - start) - 50), 0);
       return { readyMs: Math.round(ready), blockedMs: Math.round(blocked) };
     })()`);
-    return { ...timing, ...network };
+    return { ...timing, ...network, ...(scriptAssetBytes ? { scriptAssetBytes } : {}) };
   });
 }, Effect.scoped);
 
@@ -693,7 +703,13 @@ export const measureLoads = Effect.fn("clientMetrics.measureLoads")(function* (
     }[name];
     for (let round = 0; round < rounds; round++) {
       for (const cache of ["cold", "cached"] as const) {
-        const reading = yield* sampleLoad(page, seeded.origin + path, selector, cache);
+        const reading = yield* sampleLoad(
+          page,
+          seeded.origin + path,
+          selector,
+          cache,
+          round === 0 && cache === "cold",
+        );
         // SCIENT-FORK: authenticated setup may redirect. Omit pairing data and synthetic thread IDs.
         const landingPath = name === "welcome" ? new URL(page.url()).pathname : undefined;
         loads.push({ page: name, cache, ...reading, ...(landingPath ? { landingPath } : {}) });

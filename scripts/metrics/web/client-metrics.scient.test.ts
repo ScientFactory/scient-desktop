@@ -1,5 +1,18 @@
 import { describe, expect, it } from "vite-plus/test";
+import { scriptAssetName } from "./report.ts";
 import { combineSoak, soakFailure } from "./scient-soak.ts";
+
+it("keeps only local build filenames in the load breakdown", () => {
+  const root = "http://localhost:4231/assets/";
+  expect(scriptAssetName(root, root + "_chat.index-Ab_1.js?v=1#section")).toBe(
+    "_chat.index-Ab_1.js",
+  );
+  expect(scriptAssetName(root, root + "entry.mjs")).toBe("entry.mjs");
+  expect(scriptAssetName(root, root + "entry.js.map")).toBeUndefined();
+  expect(scriptAssetName(root, root + "nested/entry.js")).toBeUndefined();
+  expect(scriptAssetName(root, "https://other.invalid/assets/entry.js")).toBeUndefined();
+  expect(scriptAssetName(root, "http://localhost:4231/pair?next=/assets/entry.js")).toBeUndefined();
+});
 
 const soak = [0, 2, 4, 6, 8, 10, 12, 13].map((iteration) => ({
   iteration,
