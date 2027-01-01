@@ -979,6 +979,14 @@ export function createInkSession(
     );
     return { next, point: { ...point, caret } };
   });
+  // Raw fallbacks and document-level columns can lose their enclosing
+  // structure when compiled alone. Reproject literal edits in that context.
+  function needsWrapper(current: Entry) {
+    return (
+      current.block.node.type === "latexRawBlock" ||
+      current.block.node.attrs?.layout?.kind === "sourceColumns"
+    );
+  }
   function changeField(
     current: Entry,
     k: number,
@@ -1040,13 +1048,7 @@ export function createInkSession(
       )
     )
       return null;
-    // A raw fallback or a group created by document-level column mode
-    // cannot be reconstructed by compiling its text as a standalone fragment.
-    // Reproject its source under the same wrapper, then check every field below.
-    const wrapper =
-      current.block.node.type === "latexRawBlock" ||
-      current.block.node.attrs?.layout?.kind === "sourceColumns";
-    const next = compile(current, value, plain(current) || wrapper);
+    const next = compile(current, value, plain(current) || needsWrapper(current));
     if (!next) return null;
     const dest = next.view.fields[k];
     const exit = next.view.fields[k + 1];
@@ -1529,6 +1531,7 @@ export function createInkSession(
       const next = compile(
         current,
         current.source.slice(0, from) + escaped + current.source.slice(from),
+        needsWrapper(current),
       );
       if (!next) return false;
       const target = next.ranges.indexOf(from + escaped.length);
@@ -1576,6 +1579,7 @@ export function createInkSession(
       const next = compile(
         current,
         current.source.slice(0, from) + current.source.slice(to + separator),
+        !left.math && needsWrapper(current),
       );
       if (
         !next ||

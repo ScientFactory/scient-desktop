@@ -259,6 +259,25 @@ it("types literal TeX punctuation into prose without changing the following math
   expect(doc.source()).toBe(before);
 });
 
+it("preserves the column layout when escaping and erasing a symbol inside a paragraph", () => {
+  const source =
+    "\\documentclass[twocolumn]{article}\n\\begin{document}\n\\section{Intro}\n\nFirst paragraph.\n\nEnd.\n\\end{document}";
+  const doc = createScientexSession(source);
+  const p = doc.paper;
+  let point = { block: 0, field: 1, caret: 5 };
+  p.subscribe((next) => {
+    point = next;
+  });
+  expect(p.typeText!(p.revision, point, "%")).toBe("inserted");
+  const edited = source.replace("First", "First\\%");
+  expect(doc.source()).toBe(edited);
+  expect(p.block(0)).toEqual(createScientexSession(edited).paper.block(0));
+  expect(p.eraseSymbol!(p.revision, point, true)).toBe(true);
+  expect(doc.source()).toBe(source);
+  expect(p.history(false)).toBe(true);
+  expect(doc.source()).toBe(edited);
+});
+
 it("joins across literal edges in opaque prose and undoes without losing either command", () => {
   const doc = open("First \\unknown{one} end.\n\nNext \\unknown{two} line.");
   const p = doc.paper,
