@@ -1,3 +1,4 @@
+import { projectionLimit } from "./model";
 import { guidanceText } from "../latexGuidanceText";
 import { latexDirectionOpening } from "../latexLanguage";
 import { latexLengthInches } from "../latexVisualLayout";
@@ -182,7 +183,7 @@ function readRaw(state: BlockState): InkNode | null | undefined {
   if (
     state.node.type === "latexRawBlock" &&
     !state.node.attrs?.lockedSource &&
-    state.source.length <= 24000
+    state.source.length <= projectionLimit
   ) {
     if (/^\\keywords(?![A-Za-z@])/u.test(state.source)) {
       const body = latexSourceArgument(state.source, "\\keywords".length);
@@ -326,7 +327,7 @@ function readRaw(state: BlockState): InkNode | null | undefined {
   if (
     state.node.attrs?.kind === "description" &&
     !state.node.attrs?.lockedSource &&
-    state.source.length <= 24000
+    state.source.length <= projectionLimit
   ) {
     const desc = applyEmbedded(state, readDescriptionBlock(state, state.source, 0));
     if (desc) return desc;
@@ -334,7 +335,7 @@ function readRaw(state: BlockState): InkNode | null | undefined {
   if (
     state.node.type === "paragraph" &&
     !state.node.attrs?.lockedSource &&
-    state.source.length <= 24000
+    state.source.length <= projectionLimit
   ) {
     if (state.source.trim() === "\\par") {
       const guide = guidanceText(state.gapBefore);
@@ -359,7 +360,11 @@ function readRaw(state: BlockState): InkNode | null | undefined {
 }
 
 function readDisplay(state: BlockState): InkNode | null | undefined {
-  if (!state.block.editable || state.node.attrs?.lockedSource || state.source.length > 24000)
+  if (
+    !state.block.editable ||
+    state.node.attrs?.lockedSource ||
+    state.source.length > projectionLimit
+  )
     return null;
   const scientificLayoutKind =
     state.node.type === "latexScientific"
