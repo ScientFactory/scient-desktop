@@ -64,9 +64,8 @@
         "verify-windows-desktop-artifact.ts",
         // release-smoke.ts runs it by path to check the branded nightly release name.
         "resolve-nightly-release.ts",
-        // Documented advisory inventory CLI and its independent Node regressions.
+        // Documented advisory inventory CLI.
         "scient-divergence-inventory.mjs",
-        "scient-divergence-inventory.node-test.mjs",
         // Documented manual TeX-to-SVG math-symbol atlas generator.
         "generate-math-symbol-glyphs.mjs",
         "setup-document-lab.mjs",
@@ -111,6 +110,8 @@
         "scripts/update-test-shard-weights.ts",
         "scripts/verify-background-live.ts",
         "src/provider/testFixtures/*.mjs",
+        // The Vite config names it only in Linux CI shards, which Knip does not see.
+        "src/testUtils/skippedOnLinux.setup.ts",
         // Typecheck-only Library parity table (docs/internals/scient-sources.md): its exhaustive
         // records fail typecheck when a Library command or read endpoint lacks an agent entry.
         "src/mcp/toolkits/sources/libraryParity.ts",
@@ -194,9 +195,6 @@
         "src/components/wrapped/mobileWrappedUtilsShim.ts!",
         "scripts/warm-dep-cache.ts",
         "test/fixtures/**/*.mjs",
-        // Documented standalone Chromium selection qualification configuration.
-        "latexSelection.vitest.config.ts",
-        "latexPaging.vitest.config.ts",
         // The standalone PDF print page is loaded by scient-document.html.
         "src/scient/documentPage/main.tsx!",
         "src/epubPreviewMain.tsx!",

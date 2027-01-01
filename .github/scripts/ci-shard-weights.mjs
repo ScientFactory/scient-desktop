@@ -40,10 +40,12 @@ export function matrixShards(workflow) {
 /**
  * Groups each suite's complete runs, newest first: one successful report per shard, from that
  * shard's latest successful attempt. A run is used for a suite only when its own workflow
- * (`run.shards`, from matrixShards) had today's shard count and no shard is missing.
+ * (`run.shards`, from matrixShards) had today's shard count and no shard is missing. A run that
+ * reused another one republishes its reports, so each measurement counts once.
  */
 export function collectReports(runs) {
   const bySuite = Object.fromEntries(SUITES.map((suite) => [suite, []]));
+  const seen = new Set();
   for (const run of runs) {
     for (const suite of SUITES) {
       if (run.shards?.[suite] !== SHARDS[suite]) continue;
@@ -56,8 +58,12 @@ export function collectReports(runs) {
       const complete = Array.from({ length: SHARDS[suite] }, (_, i) => i + 1).every((shard) =>
         byShard.has(shard),
       );
-      if (complete && byShard.size === SHARDS[suite] && bySuite[suite].length < RUNS_PER_SUITE)
-        bySuite[suite].push([...byShard.values()].map((entry) => entry.report));
+      if (!complete || byShard.size !== SHARDS[suite]) continue;
+      // A report holds each file's start in milliseconds, so only a copy repeats one.
+      const measurement = JSON.stringify(byShard.get(1).report);
+      if (seen.has(measurement) || bySuite[suite].length === RUNS_PER_SUITE) continue;
+      seen.add(measurement);
+      bySuite[suite].push([...byShard.values()].map((entry) => entry.report));
     }
   }
   return bySuite;
@@ -212,12 +218,11 @@ if (
       "ci.yml",
       "--branch",
       "main",
-      "--event",
-      "push",
       "--status",
       "completed",
+      // Pushes mostly republish one queue or PR run's reports; the nightly run measures its own.
       "--limit",
-      "8",
+      "12",
       "--json",
       "databaseId",
     ]),

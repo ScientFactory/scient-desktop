@@ -374,7 +374,7 @@ test("the receipt passes only as a consequence of quarantined jobs", () => {
 test("a quarantined failure that skipped a later check blocks", () => {
   const google = {
     id: "google",
-    job: "Test 6",
+    job: "Test 3",
     step: "Explain Google's sign-in refusal in Electron's browser",
     test: null,
     signature: "Error: Failed during Google refusing that site's Continue with Google",
@@ -384,7 +384,7 @@ test("a quarantined failure that skipped a later check blocks", () => {
   };
   const googleLog = log(google.signature, "##[error]Process completed with exit code 1.");
   const testJob = (later) =>
-    job(4, "Test 6", [step("Test"), step(google.step, "failure", at(9), at(11)), ...later]);
+    job(4, "Test 3", [step("Test"), step(google.step, "failure", at(9), at(11)), ...later]);
   const decide = (later) =>
     evaluate({
       jobs: [testJob(later)],

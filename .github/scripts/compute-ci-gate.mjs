@@ -27,9 +27,13 @@ export function computeQualificationSuites(paths, context = null) {
     "apps/server/src/scient/compute/PythonComputeService.integration.test.ts",
     "apps/server/src/scient/compute/FreshCompute.integration.test.ts",
   ]);
-  // The product case runs in the Linux 3.12 leg of the kernel job, which every real-kernel
-  // run includes; changing only it needs only that leg.
-  const productOnly = "apps/server/src/scient/compute/ComputeProduct.integration.test.ts";
+  // The product and agent cases run in the Linux 3.12 leg of the kernel job, which every
+  // real-kernel run includes; changing only them, or the agent's tools, needs only that leg.
+  const productOnly = new Set([
+    "apps/server/src/scient/compute/ComputeProduct.integration.test.ts",
+    "apps/server/src/mcp/toolkits/compute/agentCompute.integration.test.ts",
+    "apps/server/src/mcp/toolkits/compute/handlers.ts",
+  ]);
   const managedLock = "apps/server/src/scient/compute/managed-python/uv.lock";
   const managedOnly = new Set([
     "apps/server/src/scient/compute/ManagedPythonProduct.live.test.ts",
@@ -101,7 +105,7 @@ export function computeQualificationSuites(paths, context = null) {
       continue;
     }
     if (
-      path === productOnly ||
+      productOnly.has(path) ||
       path === "packages/shared/src/savedDataView.ts" ||
       (path.startsWith("apps/server/src/scient/data/") && !path.endsWith(".scale.live.test.ts"))
     ) {

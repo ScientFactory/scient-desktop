@@ -109,18 +109,20 @@ jobs:
       ghostty: ${{ steps.detect.outputs.ghostty }}
       mobile_native: ${{ steps.detect.outputs.mobile_native }}
       # SCIENT-FORK:START — native selectors share this immutable-diff checkout.
-      notes_only: ${{ steps.notes.outcome == 'success' && steps.notes.outputs.notes_only == 'true' }}
-      compute_changed: ${{ (github.event_name != 'pull_request' && github.event_name != 'merge_group') && 'true' || steps.compute.outputs.changed }}
-      real_kernel: ${{ (github.event_name != 'pull_request' && github.event_name != 'merge_group') && 'true' || steps.compute.outputs.real_kernel }}
-      managed_python: ${{ (github.event_name != 'pull_request' && github.event_name != 'merge_group') && 'true' || steps.compute.outputs.managed_python }}
-      python_product: ${{ (github.event_name != 'pull_request' && github.event_name != 'merge_group') && 'true' || steps.compute.outputs.python_product }}
-      compute_platforms: ${{ (github.event_name != 'pull_request' && github.event_name != 'merge_group') && 'all' || steps.compute.outputs.platforms }}
-      windows_tier: ${{ steps.packaging.outputs.tier }}
-      windows_changed: ${{ (github.event_name != 'pull_request' && github.event_name != 'merge_group') && 'true' || steps.packaging.outputs.changed }}
-      remote_server_changed: ${{ (github.event_name != 'pull_request' && github.event_name != 'merge_group') && 'true' || steps.packaging.outputs.remote_server_changed }}
-      linux_changed: ${{ (github.event_name != 'pull_request' && github.event_name != 'merge_group') && 'true' || steps.packaging.outputs.linux_changed }}
-      windows_overleaf: ${{ (github.event_name != 'pull_request' && github.event_name != 'merge_group') && 'true' || steps.windows_overleaf.outputs.changed }}
-      macos_overleaf: ${{ (github.event_name != 'pull_request' || steps.macos_overleaf.outcome != 'success') && 'true' || steps.macos_overleaf.outputs.changed }}
+      notes_only: ${{ steps.gates.outputs.notes_notes_only == 'true' }}
+      compute_changed: ${{ (github.event_name != 'pull_request' && github.event_name != 'merge_group') && 'true' || steps.gates.outputs.compute_changed }}
+      real_kernel: ${{ (github.event_name != 'pull_request' && github.event_name != 'merge_group') && 'true' || steps.gates.outputs.compute_real_kernel }}
+      managed_python: ${{ (github.event_name != 'pull_request' && github.event_name != 'merge_group') && 'true' || steps.gates.outputs.compute_managed_python }}
+      python_product: ${{ (github.event_name != 'pull_request' && github.event_name != 'merge_group') && 'true' || steps.gates.outputs.compute_python_product }}
+      compute_platforms: ${{ (github.event_name != 'pull_request' && github.event_name != 'merge_group') && 'all' || steps.gates.outputs.compute_platforms }}
+      windows_tier: ${{ steps.gates.outputs.packaging_tier }}
+      windows_changed: ${{ (github.event_name != 'pull_request' && github.event_name != 'merge_group') && 'true' || steps.gates.outputs.packaging_changed }}
+      remote_server_changed: ${{ (github.event_name != 'pull_request' && github.event_name != 'merge_group') && 'true' || steps.gates.outputs.packaging_remote_server_changed }}
+      linux_changed: ${{ (github.event_name != 'pull_request' && github.event_name != 'merge_group') && 'true' || steps.gates.outputs.packaging_linux_changed }}
+      windows_overleaf: ${{ (github.event_name != 'pull_request' && github.event_name != 'merge_group') && 'true' || steps.gates.outputs.windows_overleaf_changed }}
+      # Advisory gates cannot fail Changes, so for them a missing output must read as `true`.
+      macos_overleaf: ${{ steps.gates.outputs.macos_overleaf_changed || 'true' }}
+      mobile_compiler: ${{ steps.gates.outputs.mobile_compiler_changed || 'true' }}
       # SCIENT-FORK:END
     steps:
       # Only the package manifests the script reads to build the dependency graph.
@@ -144,50 +146,12 @@ jobs:
         id: detect
         uses: ./.github/actions/ci-changes
 
-  # SCIENT-FORK:START — preserve packaging/Compute classifiers and their tests.
-      # Each gate runs independently after another gate fails. A gate whose
-      # tests fail leaves its outputs unknown, retaining fail-open execution.
-      - name: Test Compute qualification gate
-        id: compute_gate
+  # SCIENT-FORK:START — the packaging, Compute, Overleaf, mobile compiler and release notes gates.
+      # Every test job waits for this one, so they run at the same time.
+      - name: Detect packaging, Compute, Overleaf and release note changes
+        id: gates
         if: ${{ !cancelled() }}
-        run: node --test .github/scripts/compute-ci-gate.test.mjs
-      - name: Detect Compute changes
-        id: compute
-        if: ${{ !cancelled() && steps.compute_gate.outcome == 'success' }}
-        run: node .github/scripts/compute-ci-gate.mjs detect
-      - name: Test desktop packaging qualification gate
-        id: packaging_gate
-        if: ${{ !cancelled() }}
-        run: node --test .github/scripts/windows-packaging-ci-gate.test.mjs
-      - name: Detect desktop packaging changes
-        id: packaging
-        if: ${{ !cancelled() && steps.packaging_gate.outcome == 'success' }}
-        run: node .github/scripts/windows-packaging-ci-gate.mjs detect
-      - name: Test Overleaf Windows gate
-        id: windows_overleaf_gate
-        if: ${{ !cancelled() }}
-        run: node --test .github/scripts/overleaf-windows-ci-gate.test.mjs
-      - name: Detect Overleaf Windows changes
-        id: windows_overleaf
-        if: ${{ !cancelled() && steps.windows_overleaf_gate.outcome == 'success' }}
-        run: node .github/scripts/overleaf-windows-ci-gate.mjs detect
-      # Advisory: neither step can fail Changes. Without a `false` from a passing gate, Overleaf
-      # macOS runs.
-      - name: Test Overleaf macOS gate
-        id: macos_overleaf_gate
-        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
-        continue-on-error: true
-        run: node --test .github/scripts/overleaf-macos-ci-gate.test.mjs
-      - name: Detect Overleaf macOS changes
-        id: macos_overleaf
-        if: ${{ !cancelled() && steps.macos_overleaf_gate.outcome == 'success' }}
-        continue-on-error: true
-        run: node .github/scripts/overleaf-macos-ci-gate.mjs
-      - name: Check for a literal release catalog edit
-        id: notes
-        if: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
-        continue-on-error: true
-        run: node .github/scripts/ci-release-notes.cjs
+        run: node .github/scripts/ci-gates.mjs
   # SCIENT-FORK:END
 
   # Always runs, and only reads: a fork archive ships only when the fork's own CI built it.
@@ -253,15 +217,64 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
+      # SCIENT-FORK:START — GitHub takes about 20 s to prepare these files for a job that has none.
+      # Main saves a copy of its own (main_git), and the checkout then fetches only what differs.
+      - &restore_git
+        name: Restore main's files
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        continue-on-error: true
+        with:
+          path: .git
+          # Never a whole key: the newest copy is taken.
+          key: git-main-v1-${{ github.run_id }}
+          restore-keys: git-main-v1-
+      # Reads every object of the copy offline. A missing, damaged or unexpected one is deleted,
+      # and the checkout starts from nothing.
+      - &check_git
+        name: Check main's files
+        id: git_copy
+        run: |
+          set -uo pipefail
+          test -e .git || { echo "No copy to check."; exit 0; }
+          usable() {
+            local settings='^(core\.(repositoryformatversion|filemode|bare|logallrefupdates|sparsecheckout|sparsecheckoutcone)|remote\.origin\.(url|fetch|promisor|partialclonefilter)|extensions\.(partialclone|worktreeconfig))$'
+            # Any other setting, and any hook, could run a command.
+            local others
+            others=$(cat .git/config .git/config.worktree 2>/dev/null |
+              git config --file - --list --name-only | grep -vE "$settings")
+            test -z "$others" &&
+              test -z "$(find .git/hooks -type f ! -name '*.sample' 2>/dev/null)" &&
+              test "$(git config --file .git/config remote.origin.url)" = "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" &&
+              git fsck --connectivity-only --no-dangling --no-progress &&
+              git -c remote.origin.url=/nonexistent reset --quiet --hard HEAD
+          }
+          if usable > "$RUNNER_TEMP/git-copy.log" 2>&1; then
+            echo "usable=true" >> "$GITHUB_OUTPUT"
+          else
+            tail -5 "$RUNNER_TEMP/git-copy.log"
+            echo "::warning title=Plain checkout::The saved copy of main's files is not usable."
+            find . -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+          fi
+      # SCIENT-FORK:END
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         env: *checkout_env
         with:
+          # Beside a copy, fetch only the changed files; without one, the whole commit at once: asked
+          # for by name afterwards, GitHub takes 25 s instead of 10 s. No file is that large.
+          filter: &checkout_filter ${{ steps.git_copy.outputs.usable != 'true' && 'blob:limit=1g' || '' }}
           sparse-checkout: |
             /*
             !/.repos/
             !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
           sparse-checkout-cone-mode: false
+
+      # SCIENT-FORK: nothing below may run on other files than the tested commit's.
+      - &tested_commit
+        name: Require the tested commit
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git diff-index --quiet HEAD --
 
 
       - name: Reject repository-owned PR assets
@@ -368,22 +381,28 @@ jobs:
 
   build:
     name: Build and Typecheck
-    needs: [queue_ci, changes]
+    # SCIENT-FORK: it reads nothing from `changes`, so it does not wait for it.
+    needs: [queue_ci]
     if: ${{ !cancelled() && needs.queue_ci.outputs.reused != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       # SCIENT-FORK:START — this job also typechecks every package, so it needs their sources; T3
       # leaves out the apps its desktop build does not read.
+      - *restore_git
+      - *check_git
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         env: *checkout_env
         with:
+          filter: *checkout_filter
           sparse-checkout: |
             /*
             !/.repos/
             !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
           sparse-checkout-cone-mode: false
+
+      - *tested_commit
       # SCIENT-FORK:END
 
       - uses: ./.github/actions/setup-apt-mirrors
@@ -463,7 +482,7 @@ jobs:
         run: node apps/web/scripts/verify-eager-chunks.ts
 
   test:
-    # SCIENT-FORK:START — six runners. Part 1 keeps the required `Test` name and runs every
+    # SCIENT-FORK:START — three runners. Part 1 keeps the required `Test` name and runs every
     # package the other parts don't name, so a new package always runs.
     name: ${{ matrix.part == 1 && 'Test' || format('Test {0}', matrix.part) }}
     # SCIENT-FORK:END
@@ -479,35 +498,54 @@ jobs:
           - part: 1
             packages: >-
               --filter '!t3' --filter '!@t3tools/monorepo' --filter '!@t3tools/web'
-              --filter '!@t3tools/mobile' --filter '!@t3tools/oxlint-plugin-t3code'
-              --filter '!@t3tools/client-runtime' --filter '!@t3tools/scripts'
-              --filter '!@scientfactory/provider-runtime' --filter '!@t3tools/shared'
-              --filter '!@t3tools/desktop' --filter '!@t3tools/ssh'
+              --filter '!@t3tools/client-runtime' --filter '!@t3tools/shared'
+              --filter '!@t3tools/desktop' --filter '!@t3tools/scripts'
+              --filter '!@scientfactory/provider-runtime' --filter '!t3code-relay'
+              --filter '!@t3tools/ssh' --filter '!@t3tools/provider-opencode'
+              --filter '!@t3tools/provider-pi' --filter '!@t3tools/provider-cursor'
+              --filter '!@t3tools/mobile' --filter '!@t3tools/mobile-nitro'
+              --filter '!@scientfactory/scient-sources' --filter '!@scientfactory/scient-markdown'
+              --filter '!@scientfactory/scient-office' --filter '!@scientfactory/scient-sheets'
+          # Mobile follows in steps of its own.
           - part: 2
-            packages: --filter @t3tools/mobile
-            args: --shard 1/2
+            packages: >-
+              --filter @t3tools/client-runtime --filter @t3tools/shared
+              --filter @t3tools/mobile-nitro --filter @scientfactory/scient-sources
+              --filter @scientfactory/scient-markdown --filter @scientfactory/scient-office
+              --filter @scientfactory/scient-sheets
+            install: >-
+              --filter=@t3tools/client-runtime... --filter=@t3tools/shared...
+              --filter=@t3tools/mobile... --filter=@t3tools/mobile-nitro...
+              --filter=@scientfactory/scient-sources... --filter=@scientfactory/scient-markdown...
+              --filter=@scientfactory/scient-office... --filter=@scientfactory/scient-sheets...
+          # The scripts tests load server and desktop sources.
           - part: 3
             packages: >-
-              --filter @t3tools/client-runtime --filter @t3tools/scripts
-              --filter @scientfactory/provider-runtime --filter @t3tools/shared
-          - part: 4
-            packages: --filter @t3tools/mobile
-            args: --shard 2/2
-          - part: 5
-            packages: --filter @t3tools/oxlint-plugin-t3code --filter @t3tools/ssh
-          - part: 6
-            packages: --filter @t3tools/desktop
+              --filter @t3tools/desktop --filter @t3tools/scripts
+              --filter @scientfactory/provider-runtime --filter t3code-relay
+              --filter @t3tools/ssh --filter @t3tools/provider-opencode
+              --filter @t3tools/provider-pi --filter @t3tools/provider-cursor
+            install: >-
+              --filter=t3... --filter=@t3tools/desktop... --filter=@t3tools/scripts...
+              --filter=@scientfactory/provider-runtime... --filter=t3code-relay...
+              --filter=@t3tools/ssh... --filter=@t3tools/provider-opencode...
+              --filter=@t3tools/provider-pi... --filter=@t3tools/provider-cursor...
     # SCIENT-FORK:END
     steps:
+      - *restore_git
+      - *check_git
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         env: *checkout_env
         with:
+          filter: *checkout_filter
           sparse-checkout: |
             /*
             !/.repos/
             !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
           sparse-checkout-cone-mode: false
+
+      - *tested_commit
 
       # The Ubuntu runner image usually includes gcc,
       # but ACP process-tree live tests compile a small pthread fixture with `cc`
@@ -517,7 +555,7 @@ jobs:
       # desktop's libsecret install below is usually its only apt transaction.
       - name: Check C toolchain for process-tree fixtures
         id: toolchain
-        if: ${{ matrix.part == 1 || matrix.part == 6 }}
+        if: ${{ matrix.part == 1 || matrix.part == 3 }}
         run: |
           if bash .github/scripts/pthread-cc.sh; then
             echo "ready=true" >> "$GITHUB_OUTPUT"
@@ -527,7 +565,7 @@ jobs:
       # SCIENT-FORK:END
       - name: Install C toolchain for process-tree fixtures
         # SCIENT-FORK:START — Scient's own runner for desktop.
-        if: ${{ (matrix.part == 1 || matrix.part == 6) && steps.toolchain.outputs.ready != 'true' }}
+        if: ${{ (matrix.part == 1 || matrix.part == 3) && steps.toolchain.outputs.ready != 'true' }}
         # SCIENT-FORK:END
         run: |
           sudo apt-get update
@@ -535,20 +573,20 @@ jobs:
           command -v cc
       # SCIENT-FORK:START — the fixtures soft-skip without it, so its absence fails here.
       - name: Require C toolchain for process-tree fixtures
-        if: ${{ matrix.part == 1 || matrix.part == 6 }}
+        if: ${{ matrix.part == 1 || matrix.part == 3 }}
         run: bash .github/scripts/pthread-cc.sh
       # SCIENT-FORK:END
 
       - uses: ./.github/actions/setup-apt-mirrors
         # SCIENT-FORK:START — Scient's own runner for desktop.
-        if: ${{ matrix.part == 1 || matrix.part == 6 }}
+        if: ${{ matrix.part == 1 || matrix.part == 3 }}
         # SCIENT-FORK:END
 
       # The desktop tests compile the browser secret helper. The install runs in
       # the background while Vite+ installs; the step before the tests waits for it.
       - name: Start installing browser secret helper build libraries
         # SCIENT-FORK:START — Scient's own runner for desktop.
-        if: ${{ matrix.part == 6 }}
+        if: ${{ matrix.part == 3 }}
         # SCIENT-FORK:END
         run: |
           # Fetch only the indexes these main and universe packages need. The full set is ~42 MB,
@@ -575,16 +613,20 @@ jobs:
             echo "$?" > "$RUNNER_TEMP/apt-status"
           ) > "$RUNNER_TEMP/apt.log" 2>&1 < /dev/null &
 
+      # SCIENT-FORK:START — downloading what two parts need beats unpacking the whole store.
       - name: Setup Vite+
         uses: ./.github/actions/setup-ci-deps
         with:
           save-pnpm-store: "false"
+          restore-pnpm-store: ${{ matrix.install && 'false' || 'true' }}
+          install-args: ${{ matrix.install }}
+      # SCIENT-FORK:END
 
       # electron's install.js (run by ensure:electron) reads this cache before it
       # downloads from GitHub. The key changes only with the Electron version.
       - name: Restore Electron download
         # SCIENT-FORK:START — Scient's own runner for desktop.
-        if: ${{ matrix.part == 6 }}
+        if: ${{ matrix.part == 3 }}
         # SCIENT-FORK:END
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -593,7 +635,7 @@ jobs:
 
       - name: Ensure Electron runtime is installed
         # SCIENT-FORK:START — Scient's own runner for desktop.
-        if: ${{ matrix.part == 6 }}
+        if: ${{ matrix.part == 3 }}
         # SCIENT-FORK:END
         run: vp run --filter @t3tools/desktop ensure:electron
 
@@ -601,13 +643,10 @@ jobs:
         if: ${{ matrix.part == 1 }}
         run: python3 -B .github/scripts/stage-preview-bundle.test.py
 
-      - name: Test release checks
-        if: ${{ matrix.part == 1 }}
-        run: node --test .github/scripts/asc-next-build-number.test.mjs .github/scripts/vercel-deployment-output.test.cjs .github/scripts/workflow-credentials.test.cjs
-
+      # SCIENT-FORK: Lint runs T3's release checks with every other .github/scripts test.
       - name: Finish installing browser secret helper build libraries
         # SCIENT-FORK:START — Scient's own runner for desktop.
-        if: ${{ matrix.part == 6 }}
+        if: ${{ matrix.part == 3 }}
         # SCIENT-FORK:END
         timeout-minutes: 5
         run: |
@@ -624,15 +663,19 @@ jobs:
           mode: restore
           suite: packages-${{ matrix.part }}
 
+      # Each package's Vitest starts a worker per core, so two at once already fill the runner; more
+      # only make every test slower. One failing package does not hide the results of the others.
       - name: Test
-        run: |
-          set -o pipefail
-          # The runner's trace writer can crash on surrogate pairs in test output.
-          vp run --parallel --concurrency-limit 4 ${{ matrix.packages }} test ${{ matrix.args }} 2>&1 | python3 -u -c '
-          import sys
-          for line in sys.stdin:
-              sys.stdout.write(line.encode("ascii", "backslashreplace").decode("ascii"))
-          '
+        run: bash .github/scripts/ascii-output.sh vp run --parallel --concurrency-limit 2 --no-bail ${{ matrix.packages }} test
+
+      - name: Test mobile
+        if: ${{ !cancelled() && matrix.part == 2 }}
+        run: bash .github/scripts/ascii-output.sh vp run --filter @t3tools/mobile test:runtime
+
+      # Compiles every mobile source file, so it runs only when those or its tools may have changed.
+      - name: Check mobile React Compiler coverage
+        if: ${{ !cancelled() && matrix.part == 2 && needs.changes.outputs.mobile_compiler != 'false' }}
+        run: bash .github/scripts/ascii-output.sh vp run --filter @t3tools/mobile test:compiler
       # SCIENT-FORK:END
 
       - name: Save fork test results
@@ -645,16 +688,16 @@ jobs:
       # After the package tests, and each runs whatever the others did: a quarantined smoke
       # failure (docs/operations/ci-flakes.md) must not skip the tests beside it.
       - name: Verify SVG and PNG exports in Chromium
-        if: ${{ !cancelled() && matrix.part == 6 }}
+        if: ${{ !cancelled() && matrix.part == 3 }}
         run: xvfb-run --auto-servernum node apps/desktop/scripts/svg-export-smoke.mjs
       - name: Explain Google's sign-in refusal in Electron's browser
-        if: ${{ !cancelled() && matrix.part == 6 }}
+        if: ${{ !cancelled() && matrix.part == 3 }}
         run: xvfb-run --auto-servernum node apps/desktop/scripts/google-sign-in-smoke.mjs
       - name: Show a password's eye in Electron's browser
-        if: ${{ !cancelled() && matrix.part == 6 }}
+        if: ${{ !cancelled() && matrix.part == 3 }}
         run: xvfb-run --auto-servernum node apps/desktop/scripts/password-reveal-smoke.mjs
       - name: Save a download in Electron's browser
-        if: ${{ !cancelled() && matrix.part == 6 }}
+        if: ${{ !cancelled() && matrix.part == 3 }}
         run: xvfb-run --auto-servernum node apps/desktop/scripts/browser-download-smoke.mjs
       # SCIENT-FORK:END
 
@@ -662,7 +705,7 @@ jobs:
       # uncached whenever client-runtime is in scope so `Check` always gets its artifact.
       # It also runs after a failed suite: a budget regression must still publish its numbers.
       - name: Measure client wire benchmark
-        if: ${{ !cancelled() && matrix.part == 3 }}
+        if: ${{ !cancelled() && matrix.part == 2 }}
         working-directory: packages/client-runtime
         env:
           T3CODE_CLIENT_WIRE_BENCHMARK_REPORT_PATH: ${{ runner.temp }}/t3code-client-wire-benchmark.md
@@ -705,15 +748,20 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
+      - *restore_git
+      - *check_git
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         env: *checkout_env
         with:
+          filter: *checkout_filter
           sparse-checkout: |
             /*
             !/.repos/
             !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
           sparse-checkout-cone-mode: false
+
+      - *tested_commit
 
       - name: Setup Vite+
         uses: ./.github/actions/setup-ci-deps
@@ -747,23 +795,29 @@ jobs:
       matrix:
         shard: [1, 2, 3, 4, 5, 6, 7]
     steps:
+      - *restore_git
+      - *check_git
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         env: *checkout_env
         with:
-          # Fetch file contents with the commit: asked for by name afterwards, as a sparse checkout
-          # does, GitHub takes 25 s instead of 10 s to prepare them. No file is that large.
-          filter: blob:limit=1g
+          filter: *checkout_filter
           sparse-checkout: |
             /*
             !/.repos/
             !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
           sparse-checkout-cone-mode: false
 
+      - *tested_commit
+
       - name: Setup Vite+
         uses: ./.github/actions/setup-ci-deps
         with:
-          save-pnpm-store: "false"
+          # What the web suite loads, and the server and desktop packages that the last shard's web
+          # build lists licenses for. One filter for every shard, so all can use one copy of the
+          # prepared browser dependencies below.
+          install-args: &web_install --filter=@t3tools/desktop... --filter=t3... --filter=@t3tools/scripts...
+          restore-pnpm-store: "false"
 
       # The browser project runs React tests in headless Chromium. Same cache key as
       # test_server, so both jobs share one downloaded browser.
@@ -818,6 +872,17 @@ jobs:
         run: rm -rf apps/web/dist apps/web/node_modules/.vite node_modules/.vite node_modules/.vitest-cache
       # SCIENT-FORK:END
 
+      # Before its first test, each shard bundled the same browser dependencies. Vite uses this copy
+      # only if its record of the installed lockfile and its own configuration match, and bundles
+      # them again otherwise. Restored after the performance checks, which clear the folder.
+      - name: Restore prepared browser dependencies
+        id: browser_deps
+        if: ${{ !cancelled() }}
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: apps/web/node_modules/.vite/vitest/*/deps
+          key: &browser_deps_key vite-deps-web-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'apps/web/vite.config.ts') }}
+
       - name: Restore fork test results
         uses: ./.github/actions/fork-test-results
         with:
@@ -829,9 +894,7 @@ jobs:
         env:
           TEST_REPORT: ${{ runner.temp }}/vitest-web-${{ matrix.shard }}.json
           # SCIENT-FORK:START — attribute browser socket loss to lifecycle, heartbeat or Chromium exit.
-          # Vite's client reloads the page when its server socket drops or a dependency
-          # re-optimizes, which ends the shard; vite:hmr and vite:deps say which happened.
-          DEBUG: "vitest:browser*,pw:browser,vite:hmr,vite:deps,vite:optimize-deps"
+          # The web `test` task passes these on (untrackedEnv in apps/web/vite.config.ts).
           # Page, browser and browser-API socket lifecycle, redacted (apps/web/src/testUtils).
           SCIENT_BROWSER_LIFECYCLE_DIAGNOSTICS: "1"
           SCIENT_BROWSER_LIFECYCLE_REPORT: ${{ runner.temp }}/browser-lifecycle-${{ matrix.shard }}.json
@@ -849,6 +912,15 @@ jobs:
           mode: save
           suite: web-${{ matrix.shard }}
 
+      - name: Save prepared browser dependencies
+        # Only main's copy is readable by every branch. `Browser test dependencies` saves it first
+        # when a push changes the key.
+        if: (github.event_name == 'push' || github.event_name == 'schedule') && matrix.shard == 1 && steps.browser_deps.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: apps/web/node_modules/.vite/vitest/*/deps
+          key: *browser_deps_key
+
       # SCIENT-FORK:START — retain resource evidence after a browser transport failure.
       - name: Report browser runner resources
         if: failure()
@@ -862,7 +934,8 @@ jobs:
             fi
           done
       - name: Upload browser lifecycle diagnostics
-        if: failure()
+        # A page that never returns ends at the job's time limit, which cancels it.
+        if: failure() || cancelled()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: browser-lifecycle-${{ matrix.shard }}-attempt-${{ github.run_attempt }}
@@ -906,27 +979,37 @@ jobs:
       matrix:
         shard: [1, 2, 3, 4, 5, 6]
     steps:
+      - *restore_git
+      - *check_git
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         env: *checkout_env
         with:
-          fetch-depth: 0
+          filter: *checkout_filter
           sparse-checkout: |
             /*
             !/.repos/
             !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
           sparse-checkout-cone-mode: false
 
+      - *tested_commit
+
       - name: Setup Vite+
         uses: ./.github/actions/setup-ci-deps
         with:
-          save-pnpm-store: "false"
+          # SCIENT-FORK: what the server suite loads. T3's own server shards install these too.
+          install-args: --filter=t3... --filter=@t3tools/scripts...
+          restore-pnpm-store: "false"
 
       # No Electron setup here: `t3` (apps/server) has no Electron dependency
       # and none of its tests touch the runtime. Only the non-server `test`
       # job, which covers @t3tools/desktop, needs the download.
       - name: Seal Compute candidate metadata
-        run: node apps/server/scripts/compute-recipes.ts seal
+        # Only a changed recipe needs history: the time of the last commit that touched its files.
+        # No test reads the checkout's history (checkoutIsolation.setup.ts).
+        run: |
+          seal() { node apps/server/scripts/compute-recipes.ts seal; }
+          seal || { git fetch --quiet --unshallow --filter=blob:none origin "$GITHUB_SHA" && seal; }
 
       # Cache the pinned browser and skip apt unless shared libraries are missing.
       - name: Resolve Playwright version
@@ -1282,20 +1365,26 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
+      - *restore_git
+      - *check_git
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         env: *checkout_env
         with:
+          filter: *checkout_filter
           sparse-checkout: |
             /*
             !/.repos/
             !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
           sparse-checkout-cone-mode: false
 
+      - *tested_commit
+
       - name: Setup Vite+
         uses: ./.github/actions/setup-ci-deps
         with:
-          save-pnpm-store: "false"
+          restore-pnpm-store: "false"
+          install-args: --filter=@t3tools/scripts...
 
       - name: Exercise release-only workflow steps
         run: |
@@ -1538,6 +1627,110 @@ jobs:
           key: ${{ steps.windows_monitor.outputs.cache-primary-key }}
   # SCIENT-FORK:END
 
+  # SCIENT-FORK:START — the copy of main's files that the checkouts above start from. Built by plain
+  # Git, never by actions/checkout, so it has no credential, and with one commit, so it stays about
+  # 110 MB. A new one every six hours at most; only the newest two are kept.
+  main_git:
+    name: Main files for checkouts
+    if: ${{ !cancelled() && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'schedule') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # To delete older copies. Nothing from the repository runs here.
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Name this period's copy
+        id: period
+        run: echo "key=git-main-v1-$(date -u +%Y%m%d)-$((10#$(date -u +%H) / 6))" >> "$GITHUB_OUTPUT"
+      - name: Look it up
+        id: saved
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .git
+          key: ${{ steps.period.outputs.key }}
+          lookup-only: true
+      - name: Copy main's files
+        if: steps.saved.outputs.cache-hit != 'true'
+        env: *checkout_env
+        run: |
+          set -euo pipefail
+          git init --quiet .
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          git config remote.origin.promisor true
+          git config remote.origin.partialclonefilter blob:none
+          # The paths the jobs above check out.
+          git sparse-checkout set --no-cone '/*' '!/.repos/' '!/apps/mobile/modules/t3-terminal/Vendor/**/*.a'
+          git fetch --quiet --no-tags --filter=blob:none --depth=1 origin "$GITHUB_SHA"
+          git checkout --quiet --detach FETCH_HEAD
+          du -sh .git
+      - name: Save main's files
+        if: steps.saved.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .git
+          key: ${{ steps.period.outputs.key }}
+      - name: Delete all but the newest two copies
+        if: steps.saved.outputs.cache-hit != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          caches="repos/$GITHUB_REPOSITORY/actions/caches"
+          gh api "$caches?key=git-main-v1-&ref=refs/heads/main&sort=created_at&direction=desc&per_page=100" \
+            --jq '.actions_caches[2:][].id' |
+            while read -r id; do gh api --method DELETE "$caches/$id"; done
+  # SCIENT-FORK:END
+
+  # SCIENT-FORK:START — the web shards' browser dependencies, bundled as soon as a push to main
+  # changes them instead of at the next nightly run. Nothing waits for it.
+  main_browser_deps:
+    name: Browser test dependencies
+    needs: [queue_ci]
+    if: ${{ !cancelled() && github.event_name == 'push' && needs.queue_ci.outputs.reused == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        env: *checkout_env
+        with:
+          filter: blob:limit=1g
+          sparse-checkout: |
+            /*
+            !/.repos/
+            !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
+          sparse-checkout-cone-mode: false
+      - name: Look up this commit's copy
+        id: browser_deps
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: apps/web/node_modules/.vite/vitest/*/deps
+          key: *browser_deps_key
+          lookup-only: true
+      # The web shards' own filter: Vite compares the installed lockfile, which the filter changes.
+      - name: Setup Vite+
+        if: steps.browser_deps.outputs.cache-hit != 'true'
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: *web_install
+          restore-pnpm-store: "false"
+      - name: Install Chromium
+        if: steps.browser_deps.outputs.cache-hit != 'true'
+        run: node apps/web/node_modules/playwright/cli.js install --with-deps --only-shell chromium
+      # Any browser test makes Vite bundle them; this one is small.
+      - name: Bundle the browser dependencies
+        if: steps.browser_deps.outputs.cache-hit != 'true'
+        working-directory: apps/web
+        run: vp test run --project browser src/components/chat/AddSecretDialog.browser.test.tsx
+      - name: Save prepared browser dependencies
+        if: steps.browser_deps.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: apps/web/node_modules/.vite/vitest/*/deps
+          key: *browser_deps_key
+  # SCIENT-FORK:END
+
   # SCIENT-FORK:START — native qualification stays under the same required gate.
   compute_native:
     needs: [queue_ci, changes]
@@ -1621,8 +1814,31 @@ jobs:
           printf 'See applicable checks in [exact-content CI](%s).\n' "$SOURCE_URL" >> "$GITHUB_STEP_SUMMARY"
   # SCIENT-FORK:END
 
-  # Fails when the change adds more Scient tests, or more test time, than its limit. It waits for
-  # the shards to read their timings; after an exception, rerunning it does not rerun them.
+  # Fails when the change adds more Scient tests than its limit. It needs only Git, so it says so
+  # within a minute. After an exception, rerun the failed jobs; the tests do not run again.
+  test_growth_cases:
+    name: Test growth (cases)
+    if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        env: *checkout_env
+        with:
+          # T3's own tree says which tests are Scient's.
+          fetch-depth: 0
+          sparse-checkout: .github/scripts
+      - name: Compare with the limit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: node .github/scripts/test-growth.mjs cases
+
+  # The same for added test time. It waits for the shards to read their timings.
   test_growth:
     name: Test growth
     needs: [queue_ci, test_web, test_server]
@@ -1646,18 +1862,18 @@ jobs:
         with:
           pattern: vitest-*
           path: ${{ runner.temp }}/vitest
-      - name: Compare with the limits
+      - name: Compare with the limit
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           REPORTS: ${{ runner.temp }}/vitest
           WEB: ${{ needs.test_web.result }}
           SERVER: ${{ needs.test_server.result }}
-        run: node .github/scripts/test-growth.mjs
+        run: node .github/scripts/test-growth.mjs time
 
   qualification:
     name: Qualification receipt
-    needs: [queue_ci, changes, fork_archives, ghostty, lint, build, release_notes, test, test_web, test_server, test_growth, overleaf_windows, rust, mobile_native_static_analysis, release_smoke, compute_native, windows_packaging, remote_server_packaging, linux_packaging, test_web_reused, test_server_reused, stable_contexts_reused]
+    needs: [queue_ci, changes, fork_archives, ghostty, lint, build, release_notes, test, test_web, test_server, test_growth_cases, test_growth, overleaf_windows, rust, mobile_native_static_analysis, release_smoke, compute_native, windows_packaging, remote_server_packaging, linux_packaging, test_web_reused, test_server_reused, stable_contexts_reused]
     if: ${{ !cancelled() && (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.head.repo.full_name == github.repository)) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -1693,7 +1909,7 @@ jobs:
   check:
     name: Check
     if: ${{ always() }}
-    needs: [queue_ci, changes, fork_archives, ghostty, lint, build, release_notes, test, test_web, test_server, test_growth, overleaf_windows, rust, mobile_native_static_analysis, release_smoke, compute_native, windows_packaging, remote_server_packaging, linux_packaging, test_web_reused, test_server_reused, stable_contexts_reused, qualification]
+    needs: [queue_ci, changes, fork_archives, ghostty, lint, build, release_notes, test, test_web, test_server, test_growth_cases, test_growth, overleaf_windows, rust, mobile_native_static_analysis, release_smoke, compute_native, windows_packaging, remote_server_packaging, linux_packaging, test_web_reused, test_server_reused, stable_contexts_reused, qualification]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     # SCIENT-FORK:START — the quarantine reads failed jobs' logs.

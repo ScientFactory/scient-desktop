@@ -324,7 +324,6 @@ NodeTest.test(
       "apps/server/testkit/fixtures/shared.ts",
       "packages/effect-omp-rpc/test/fixtures/v18.3.1/live-turn.jsonl",
       "apps/desktop/src/__snapshots__/main.test.ts.snap",
-      "apps/web/latexPaging.vitest.config.ts",
       "scripts/build-desktop-artifact.test.ts",
       "scripts/lib/scient-synctex-build.test.ts",
     ];

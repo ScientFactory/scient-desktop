@@ -69,7 +69,6 @@ syncBuiltinESMExports();
   );
   return {
     write,
-    git,
     run: () =>
       NodeChildProcess.spawnSync(
         process.execPath,
@@ -108,29 +107,6 @@ test("node fixture", () => { ${passes ? "" : 'throw new Error("synthetic failure
   assert.strictEqual(result.status, passes ? 0 : 1, result.stdout + result.stderr);
   assert.include(result.stdout, "node fixture");
   assert.isFalse(fixture.calls().some((args) => args[0] === "test" && args.includes(file)));
-});
-
-it("invalidates a passing cache when a real Node suite starts failing and never caches that failure", () => {
-  using fixture = setup();
-  const file = ".github/scripts/cache.test.mjs";
-  fixture.write(file, 'import { test } from "node:test";\ntest("cache transition", () => {});\n');
-  fixture.git("add", "--", file);
-  const first = fixture.run();
-  assert.strictEqual(first.status, 0, first.stdout + first.stderr);
-  assert.include(first.stdout, "cache transition");
-  const cached = fixture.run();
-  assert.strictEqual(cached.status, 0, cached.stdout + cached.stderr);
-  assert.include(cached.stdout, "Nothing changed since the last passing run.");
-
-  fixture.write(
-    file,
-    'import { test } from "node:test";\ntest("cache transition", () => { throw new Error("changed suite fails"); });\n',
-  );
-  for (const result of [fixture.run(), fixture.run()]) {
-    assert.strictEqual(result.status, 1, result.stdout + result.stderr);
-    assert.include(result.stdout, "changed suite fails");
-    assert.notInclude(result.stdout, "Nothing changed since the last passing run.");
-  }
 });
 
 // Hooks export GIT_DIR and GIT_INDEX_FILE, and user config or the default

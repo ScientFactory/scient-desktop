@@ -11,7 +11,9 @@
   ],
   "ownedFiles": [
     "apps/server/src/testUtils/pureUnitFiles.json",
+    "apps/server/src/testUtils/skippedOnLinux.json",
     "apps/web/src/testUtils/pureUnitFiles.json",
+    "packages/contracts/pureUnitFiles.json",
     "apps/web/src/testUtils/shardWeights.json",
     "apps/server/src/mcp/toolkits/documents/handlers.ts",
     "apps/server/src/mcp/toolkits/documents/latexHandler.ts",
@@ -31,8 +33,6 @@
     "apps/server/src/scient/ScientServerLayers.ts",
     "apps/web/src/scient/fileSurfaces/latexSurfaceImports.ts",
     "apps/web/src/scient/fileSurfaces/scientLazyFileSurfaces.tsx",
-    "apps/web/latexSelection.vitest.config.ts",
-    "apps/web/latexPaging.vitest.config.ts",
     "apps/web/scripts/render-template-previews.ts",
     "apps/web/src/scient/documents/DocumentsSettings.tsx",
     "apps/web/src/scient/documents/latexInstallationModel.ts",
@@ -67,7 +67,7 @@
     },
     {
       "path": "apps/server/src/testUtils/weightedShardSequencer.ts",
-      "anchor": "recordedSeconds[key] ?? UNRECORDED_FILE_SECONDS",
+      "anchor": "recordedSeconds[key] ?? estimatedSeconds(key, spec.moduleId)",
       "purpose": "Assign every discovered server test to one shard, including Scient tests absent from the retained official scheduling estimates. The timing table controls balance, not test inclusion or correctness evidence."
     },
     {
