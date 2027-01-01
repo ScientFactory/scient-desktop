@@ -9,7 +9,7 @@ import { latexLabelInventory, renameLatexLabel } from "../latexLabelAuthoring";
 import { latexTableSourceShape } from "../latexTableAuthoring";
 import { latexTableSelectionBounds } from "./tables";
 import { compileScientex, latexVisualTableCellsClipboard } from "../latexVisualDocument";
-import { latexCommentRanges } from "./syntax";
+import { isBalancedLatexSlice, latexCommentRanges } from "./syntax";
 import { rawCellRange } from "./inkFloats";
 import { unsafe } from "./inkFields";
 import { type Entry, describe } from "./inkProjection";
@@ -172,25 +172,6 @@ function crossesSlideCommand(entry: Entry, first: number, last: number) {
     previousEnd = cell.to;
   }
   return false;
-}
-
-export function isBalancedLatexSlice(slice: string): boolean {
-  let depth = 0;
-  let inMath = false;
-  for (let i = 0; i < slice.length; i++) {
-    const ch = slice[i]!;
-    if (ch === "\\" && i + 1 < slice.length) {
-      i++;
-      continue;
-    }
-    if (ch === "$") inMath = !inMath;
-    else if (ch === "{") depth++;
-    else if (ch === "}") {
-      depth--;
-      if (depth < 0) return false;
-    }
-  }
-  return depth === 0 && !inMath;
 }
 
 // Decide the receiving mode from the actual splice. A multi-run selection

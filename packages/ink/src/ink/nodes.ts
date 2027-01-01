@@ -516,6 +516,9 @@ export function createNodeRenderer(
       chip.title = protectedContent;
       chip.style.cssText =
         "display:inline-block;padding:0 5px;margin:0 2px;border:1px solid #cbd5e1;border-radius:3px;font:12px/1.3 system-ui,-apple-system,sans-serif;background:#f8fafc;color:#475569;vertical-align:baseline;cursor:pointer";
+      chip.style.maxWidth = "100%";
+      chip.style.overflowWrap = "anywhere";
+      chip.dir = "ltr";
       chip.textContent = n.text;
       if (inMath) {
         const wrap = math("mtext");

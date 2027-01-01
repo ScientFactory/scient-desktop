@@ -405,3 +405,24 @@ it("keeps opaque commands protected during cross-paragraph replacement", () => {
   ).toBe(false);
   expect(doc.source()).toBe(before);
 });
+
+it("keeps incomplete inline math visible while editing only the surrounding text", () => {
+  for (const expression of ["$\\frac{x}$", "\\(x_\\)"]) {
+    const doc = open("Before " + expression + " after.");
+    const p = doc.paper;
+    const source = doc.source();
+    expect(p.block(0).fields.map((field) => field.text)).toEqual(["Before ", " after."]);
+    expect(p.block(0).tree).toMatchObject({
+      kind: "row",
+      items: [{ kind: "run" }, { kind: "symbol", chip: true, text: expression }, { kind: "run" }],
+    });
+    const start = { block: 0, field: 0, caret: 1 };
+    const end = { block: 0, field: 1, caret: 2 };
+    expect(p.replaceSelection!(p.revision, start, end, "Z")).toBe(false);
+    expect(p.replace(p.revision, end, " next.")).toBe(true);
+    expect(doc.source()).toBe(source.replace(" after.", " next."));
+    expect(p.history(false)).toBe(true);
+    expect(doc.source()).toBe(source);
+  }
+  expect(open("Before $\\frac{x$ after.").paper.block(0).protectedBlock).toBeDefined();
+});

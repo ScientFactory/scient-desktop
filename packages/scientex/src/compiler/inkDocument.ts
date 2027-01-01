@@ -1,3 +1,4 @@
+import { isBalancedLatexSlice } from "./syntax";
 import { escapeText } from "./tokens";
 import { sourceContext } from "./inkSourceContext";
 import { macroOrigins, projectBlockMacros } from "./inkBlockMacros";
@@ -52,12 +53,7 @@ import {
 import { editableFragmentLimit, projectionLimit } from "./model";
 import { createActions } from "./inkActions";
 import { createCommand } from "./inkCommands";
-import {
-  isBalancedLatexSlice,
-  pointByteOffset,
-  createClipboard,
-  localClipboardSource,
-} from "./inkClipboard";
+import { pointByteOffset, createClipboard, localClipboardSource } from "./inkClipboard";
 
 export type { Owner, VisualProjectSource } from "./inkEditContext";
 // Keep history with the live source owner. No callbacks or DOM survive a remount.

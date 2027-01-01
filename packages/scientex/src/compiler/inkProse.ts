@@ -1,3 +1,4 @@
+import { isBalancedLatexSlice } from "./syntax";
 import { latexDocumentCommand } from "../latexDocumentStructure";
 import {
   latexListOverlayShown,
@@ -915,7 +916,22 @@ export function inkProse(
       context.setup?.math.macros ?? {},
       slideMathOptions(context, options),
     );
-    if (!math) return false;
+    if (!math) {
+      // Keep a complete but unsupported inline expression visible verbatim.
+      // Ambiguous delimiters or comments could turn the following prose into
+      // part of the expression, so leave the whole block protected then.
+      if (display || !options?.allowProtectedChips) return false;
+      const body = text.slice(from, last);
+      if (
+        /[%$]|\\(?:[()[\]]|begin\b|end\b|verb\b)|\\$/u.test(body) ||
+        text[last + close.length] === "$" ||
+        !isBalancedLatexSlice(body)
+      )
+        return false;
+      options.onProtectedChip?.();
+      fixed(text.slice(at, last + close.length), last + close.length, { chip: true });
+      return true;
+    }
     items.push({
       kind: "row",
       presentation: display ? "display" : "math",
