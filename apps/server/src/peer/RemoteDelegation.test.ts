@@ -2357,7 +2357,7 @@ it.effect.each([
       const unrelated = ThreadId.make("thread:box-unrelated");
       yield* Ref.set(thread.launched, unrelated);
       yield* Ref.set(thread.laterTaskId, taskId);
-      const sent = yield* a.call("t3_thread_send", {
+      const sent = yield* a.call("scient_thread_send", {
         environmentId: box.environmentId,
         threadId: unrelated,
         message: "PINEAPPLE-42",
