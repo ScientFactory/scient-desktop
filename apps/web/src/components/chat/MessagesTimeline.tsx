@@ -1316,6 +1316,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
         !anchorMessageId &&
         timelineEndBandCoversScrollRange(list.getState())
       ) {
+        // Reposition after sync without covering a thread the reader has already seen.
+        setOpeningShownKey(threadKey);
         setShortOpening(threadKey);
       }
       setPositionedThreadKey(threadKey);

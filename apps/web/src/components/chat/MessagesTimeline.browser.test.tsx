@@ -3082,6 +3082,52 @@ describe("MessagesTimeline reopened thread", () => {
     expect(positioned).toHaveBeenLastCalledWith(key);
     expect(screen.container.textContent).toContain("Offline prompt");
   });
+
+  it.each([
+    { grows: false, navigates: false },
+    { grows: true, navigates: false },
+    { grows: true, navigates: true },
+  ])(
+    "keeps a short thread visible through sync (growth: $grows, reader input: $navigates)",
+    async ({ grows, navigates }) => {
+      setup();
+      using _timers = fakeTimers();
+      const key = `environment-local:short-copy-${grows}-${navigates}`;
+      const prompt = message("Cached prompt", {}, "cached-prompt");
+      const cached = [prompt];
+      const timeline = (entries: Entry[], syncing: boolean) => (
+        <ReopenTimeline
+          entries={entries}
+          routeThreadKey={key}
+          isWorking={false}
+          syncing={syncing}
+        />
+      );
+      await using screen = await renderElement(timeline(cached, true));
+      const viewport = screen.container.querySelector<HTMLElement>(".messages-timeline-scroll")!;
+      const cover = () => screen.container.querySelector("[data-timeline-opening-cover]");
+      await act(() => vi.advanceTimersByTimeAsync(300));
+      expect(cover()).toBeNull();
+      if (navigates) {
+        await act(() => viewport.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })));
+      }
+      const reply = message(
+        "A long paragraph of the answer.\n\n".repeat(140),
+        { role: "assistant" },
+        "cached-reply",
+      );
+      await screen.rerender(timeline(grows ? [prompt, reply] : cached, false));
+      for (let frame = 0; frame < 12; frame++) {
+        expect(cover()).toBeNull();
+        await act(() => vi.advanceTimersByTimeAsync(16));
+      }
+      if (grows) {
+        const end = viewport.scrollHeight - viewport.clientHeight;
+        expect(end).toBeGreaterThan(1000);
+        expect(Math.abs(viewport.scrollTop - (navigates ? 0 : end))).toBeLessThanOrEqual(16);
+      }
+    },
+  );
   // SCIENT-FORK:END
 
   it("follows live growth smoothly after a sync that brought nothing new", async () => {
