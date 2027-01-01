@@ -27,7 +27,7 @@ Run from the worktree root with the default root Vite Plus configuration:
 
 ```sh
 ./node_modules/.bin/vp test run apps/server/src/server.test.ts --maxWorkers 1 --testTimeout 10000 --bail 8
-./node_modules/.bin/vp test run apps/server/src/serverRuntimeStartup.test.ts apps/server/src/bin.test.ts apps/server/src/orchestration-v2/runtimeLayer.test.ts --maxWorkers 1 --testTimeout 10000
+./node_modules/.bin/vp test run apps/server/src/serverRuntimeStartup.test.ts apps/server/src/bin.scient.test.ts apps/server/src/orchestration-v2/runtimeLayer.test.ts --maxWorkers 1 --testTimeout 10000
 ```
 
 The final complete server run supplied `T3CODE_TRANSFER_BUDGET_REPORT_PATH`

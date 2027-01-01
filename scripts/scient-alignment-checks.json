@@ -131,7 +131,6 @@
           "src/orchestration-v2/NativeStopConjunctions.integration.test.ts",
           "src/orchestration-v2/StopDuringPreparation.integration.test.ts",
           "src/orchestration-v2/scient-fork/PendingStartPreparation.test.ts",
-          "src/orchestration-v2/RunExecutionService.test.ts",
           "src/orchestration-v2/RunExecutionService.scient.test.ts",
           "src/mcp/TaskCancelNativeSubagent.integration.test.ts"
         ],
