@@ -168,6 +168,13 @@ once ([above](#when-the-queue-drops-a-pull-request)).
 
 ### January 1, 2027
 
+- Test Web › Test › `LatexVisualEditor.activation.browser.test.tsx` › Insert › Table › Insert table with 1 column × 1 row.
+  The focus was on the 3 × 3 size in one [PR run](https://github.com/ScientFactory/scient-desktop/pull/1799), and twice
+  around December 29. The fault was in the test. The size picker sends its first focus to 3 × 3, and the test moved to 1 × 1
+  before the menu had taken that focus. Acting the moment the menu appears failed the same way, for the matrix picker too.
+  The test now waits for the menu's own focus.
+- `CommandBlock`, `DiffFilePathCopyButton` and `AuthorizedClientsSettings` `.browser.test.tsx` had the `MarkdownCopy` fault
+  below, though none is recorded as failing: “Copied” lasts 1 to 2 s, and a slow click can return after that.
 - Test Web 6 › Test › `WordCards.browser.test.tsx` › does not quote on the third click after a slightly moving double click.
   “Ask in chat” never appeared in one [probe run](https://github.com/ScientFactory/scient-desktop/actions/runs/53179507785).
   The fault was in the test: the editor counts clicks within 500 ms, and a busy runner sent the second one later. A 600 ms
@@ -186,8 +193,8 @@ once ([above](#when-the-queue-drops-a-pull-request)).
   The fault was in the test. It found the equation by text that the next drawing replaced. It now waits for the drawing
   of the current TeX.
 - Test Web 4 › Test › `MarkdownCopy.browser.test.tsx`, both cases. The label reverts before a slow click returns
-  (1,711 ms in the [queue run for #1745](https://github.com/ScientFactory/scient-desktop/actions/runs/52688832046/job/163060653481)).
-  The test now watches for it during the click.
+  (1,711 ms in the [queue run for #1745](https://github.com/ScientFactory/scient-desktop/actions/runs/52688832046/job/163060653481); 1,560 ms on a branch
+  of [#1800](https://github.com/ScientFactory/scient-desktop/pull/1800) cut before the fix). The test now watches for it during the click.
 - Test Server 5 › Test › `TaskFolders.scient.test.ts` › keeps a thread's own files beside Windows links.
   [One PR run](https://github.com/ScientFactory/scient-desktop/actions/runs/52970518761/job/164005446343). The failing command was
   `git worktree remove`, not the fixture's setup: the driver refreshes a new checkout's index about a second later, and

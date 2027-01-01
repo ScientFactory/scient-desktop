@@ -249,6 +249,10 @@ const itemsOf = (menu: HTMLElement) =>
     (item) => item.closest("[role=menu]") === menu,
   );
 
+/** The pointer opens a menu on itself, and a key opens a submenu on one of its items. */
+const hasOpeningFocus = (menu: HTMLElement | undefined, onItem: boolean) =>
+  menu?.contains(document.activeElement) === true && !(onItem && document.activeElement === menu);
+
 /** A pointer action that fails its case instead of waiting out the test. */
 const ACTION = { timeout: 5_000 };
 
@@ -280,10 +284,16 @@ async function walkMenu(
           const submenu = openMenus()[path.length];
           expect(submenu).toBeDefined();
           expect(submenu).not.toBe(previous);
+          // One without items, such as Document settings, leaves the focus where it was.
+          if (itemsOf(submenu!).length) expect(hasOpeningFocus(submenu, true)).toBe(true);
         });
         await walk([...path, name]);
         await userEvent.keyboard("{Escape}");
-        await vi.waitFor(() => expect(openMenus().length).toBe(path.length));
+        await vi.waitFor(() => {
+          expect(openMenus().length).toBe(path.length);
+          // Closing returns the focus to the item that opened it.
+          expect(document.activeElement).toBe(item);
+        });
         continue;
       }
       // The items of a radio group choose one value for one command: one stands for all.
@@ -360,7 +370,10 @@ async function reachMenuItem(
   await open();
   const steps = path.slice(1);
   for (const [index, name] of steps.entries()) {
-    await vi.waitFor(() => expect(openMenus().length).toBeGreaterThan(index), { interval: 5 });
+    // A menu takes the focus once it is open, and a size picker sends that focus on to its default.
+    await vi.waitFor(() => expect(hasOpeningFocus(openMenus()[index], index > 0)).toBe(true), {
+      interval: 5,
+    });
     const item = itemsOf(openMenus()[index]!).find((candidate) => nameOf(candidate) === name)!;
     item.focus();
     if (index + 1 < steps.length) await batch(ARROW_RIGHT);
