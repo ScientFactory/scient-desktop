@@ -6,6 +6,24 @@ import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
 import { decodeTurnItemRow } from "./projectionRowJson.ts";
 
+type TurnItemUpdated = Extract<OrchestrationV2DomainEvent, { type: "turn-item.updated" }>;
+type QuestionItem = Extract<TurnItemUpdated["payload"], { type: "user_input_request" }>;
+type NativeQuestionSettlement = TurnItemUpdated & {
+  readonly payload: QuestionItem & {
+    readonly nativeItemRef: NonNullable<QuestionItem["nativeItemRef"]>;
+  };
+};
+
+/** Only these events read the committed row, so only they need the write transaction. */
+export const mayRestoreCommittedAnswer = (
+  event: OrchestrationV2DomainEvent,
+): event is NativeQuestionSettlement =>
+  event.type === "turn-item.updated" &&
+  event.payload.type === "user_input_request" &&
+  event.payload.status === "completed" &&
+  event.payload.questionAnswer === undefined &&
+  event.payload.nativeItemRef !== null;
+
 /** Restore a committed answer onto a completed question that arrives without it. */
 export const retainCommittedQuestionAnswers = (
   sql: SqlClient.SqlClient,
@@ -15,17 +33,9 @@ export const retainCommittedQuestionAnswers = (
     events,
     (event) =>
       Effect.gen(function* () {
-        if (
-          event.type !== "turn-item.updated" ||
-          event.payload.type !== "user_input_request" ||
-          event.payload.status !== "completed" ||
-          event.payload.questionAnswer !== undefined ||
-          event.payload.nativeItemRef === null
-        )
-          return event;
+        if (!mayRestoreCommittedAnswer(event)) return event;
         const incoming = event.payload;
         const incomingRef = incoming.nativeItemRef;
-        if (incomingRef === null) return event;
         const [row] = yield* sql<{ payload_json: string }>`
             SELECT payload_json FROM orchestration_v2_projection_turn_items
             WHERE thread_id = ${event.threadId} AND turn_item_id = ${incoming.id}`;
