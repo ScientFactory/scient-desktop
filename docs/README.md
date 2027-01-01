@@ -174,7 +174,6 @@ Most code changes do not need an internal documentation update; follow the
 - [Historical PDF export and rendering plan](./internals/scient-pdf-export-rendering-plan.md)
 - [Scient analysis runtime foundation](./internals/scient-analysis-runtime-foundation.md)
 - [Scient Compute: sessions, runtimes, agents and notebooks](./internals/scient-compute.md)
-  - [Agent shell Python (experimental)](./internals/scient-compute-agent-shell-python.md)
 - [Scient universal file opening](./internals/scient-universal-file-opening.md)
 - [Scient document system and ownership map](./internals/scient-documents.md)
 - [Saving workspace files](./internals/scient-file-saving.md)

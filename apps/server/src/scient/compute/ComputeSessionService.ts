@@ -308,7 +308,8 @@ export interface ComputeRuntimeInspectionRequest {
   readonly configuredExecutables: Readonly<Record<string, string | null>>;
   /** Languages whose configured executable was chosen for this project, not this machine. */
   readonly chosenForProject?: ReadonlySet<string>;
-  readonly refresh: boolean;
+  /** "snapshot" reads fresh discovery files without clearing interpreter probes for other projects. */
+  readonly refresh: boolean | "snapshot";
   /** Absent means every language. */
   readonly languageIds?: ReadonlySet<string>;
 }
@@ -1096,9 +1097,9 @@ const make = Effect.gen(function* () {
             workingDirectory,
             configuredExecutable,
             chosenForProject: input.chosenForProject?.has(languageId) === true,
-            refresh: input.refresh,
+            refresh: input.refresh === true,
           }),
-          input.refresh,
+          input.refresh !== false,
         );
       },
       { concurrency: "unbounded" },

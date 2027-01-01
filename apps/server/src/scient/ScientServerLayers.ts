@@ -22,7 +22,6 @@ import * as ProviderModelFreshness from "./providerLifecycle/ProviderModelFreshn
 import * as ScientAgentBackgroundRuntime from "./providerLifecycle/ScientAgentBackgroundRuntime.ts";
 import * as NameLookupFallback from "./nameLookup/NameLookupFallback.ts";
 import * as ToolDiscovery from "./compute/ToolDiscovery.ts";
-import * as AgentShellPython from "./compute/agentShell/AgentShellPython.ts";
 import * as AnalysisService from "./analysis/AnalysisService.ts";
 import * as ScientificRunServices from "./analysis/ScientificRunServices.ts";
 import * as LocalAnalysisStore from "./analysis/LocalAnalysisStore.ts";
@@ -260,10 +259,6 @@ export function makeScientRouteServices<
       Layer.provide(WordFileExportLive),
       Layer.provide(
         ComputeMcpGatewayLive.pipe(
-          // Agent shell Python routes follow the same Compute choices the gateway serves.
-          Layer.merge(
-            AgentShellPython.layerRoutes.pipe(Layer.provide(WorkspaceAuthorityProjection.layer)),
-          ),
           Layer.provideMerge(
             ScientificRunServices.layer.pipe(Layer.provide(LocalExecutionProcess.layer)),
           ),

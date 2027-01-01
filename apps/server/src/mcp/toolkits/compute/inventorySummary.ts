@@ -56,8 +56,8 @@ function defaultRuntime(
   language: ComputeLanguageRuntimeInventory,
   inspected: ComputeRuntimeInspection["languages"][number] | undefined,
 ): string | null {
-  const chosen = inspected?.selection?.executable;
-  if (inspected?.failure || inspected?.selection) return chosen ?? null;
+  if (inspected?.failure || inspected?.selection?.problem) return null;
+  if (inspected?.selection) return inspected.selection.executable;
   const preference = { executable: language.configuredExecutable ?? "" };
   return (
     defaultComputeInstallation(language, preference, language.managedRuntime)?.executable ?? null
@@ -77,7 +77,7 @@ function summarize(
   return {
     language: language.descriptor.languageId,
     name: language.descriptor.displayName,
-    status: status.detail,
+    status: inspected?.failure ?? inspected?.selection?.problem ?? status.detail,
     use: runnable
       ? "scient_compute_run"
       : COMPUTE_RUN_TABLE.some((route) => route.languageId === language.descriptor.languageId)
@@ -110,6 +110,24 @@ export function inventorySummary(
   return { languages, notFound, ...(incomplete ? { incomplete } : {}) };
 }
 
+type Shell = NonNullable<ComputeToolLanguage["shell"]>;
+
+const guidance = {
+  project: "Project environment selected. Imports have not been tested.",
+  machine: "Machine Python selected. No checkout environment confirmed.",
+  configured: "Configured Python selected. Check that it belongs to this checkout.",
+  scient: "Scient-managed Python selected. Shell commands cannot see Compute-only additions.",
+  none: "No Python selected.",
+};
+
+function packageAdvice(environment: Shell["environment"], origin: string | undefined) {
+  if (environment !== "project")
+    return "Restore or create the checkout's environment from its dependency files before relying on project packages. Do not install into this default.";
+  if (origin === ".conda" || origin?.startsWith("pixi:"))
+    return "Use the project's conda or pixi command and dependency files. Check imports in that environment.";
+  return "Use the project's dependency files. For a matching Compute session, setup with into: environment targets a project-owned venv. Additions into Scient are visible only in Compute. Retry the original import.";
+}
+
 /** Inspect just this checkout on demand. A failed project choice must not become a machine default. */
 export function pythonInventory(
   inspection: ComputeRuntimeInspection,
@@ -124,12 +142,20 @@ export function pythonInventory(
       ? null
       : "No Python selected. Check the project's environment or set one up.");
   const executable = problem === null ? (selected?.executable ?? null) : null;
+  const profile = python?.runtimes.find((row) => row.profile.executable === executable)?.profile;
+  const environment: Shell["environment"] = !executable
+    ? "none"
+    : profile?.source === "managed"
+      ? "scient"
+      : profile?.source === "project" || profile?.source === "configured"
+        ? profile.source
+        : "machine";
   return {
     languages: [
       {
         language: "python",
         name: "Python",
-        status: problem ?? "Selected for new sessions. Imports have not been tested.",
+        status: problem ?? guidance[environment],
         use: "scient_compute_run",
         default: executable,
         runtimes: (python?.runtimes ?? []).map(({ profile, verification }) =>
@@ -142,12 +168,13 @@ export function pythonInventory(
         ),
         shell: {
           cwd,
+          environment,
           selection: selected?.mode ?? "unknown",
           problem,
           packages:
             cwd === null
               ? "Machine inventory only. Check the working folder before installing anything."
-              : "For shell imports use this checkout's own environment. Restore from its lockfile when needed. For a matching Compute session, setup with into: environment targets only a project-owned venv. Additions into Scient are visible only in Compute. Verify the import where it failed.",
+              : packageAdvice(environment, profile?.origin),
         },
       },
     ],

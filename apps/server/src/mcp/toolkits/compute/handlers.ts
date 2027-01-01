@@ -59,7 +59,10 @@ import { inventorySummary, pythonInventory } from "./inventorySummary.ts";
 import { missingModuleInText, missingPackage } from "./missingPackage.ts";
 import { pythonSetupAdvice, withPythonSetupAdvice } from "./pythonSetup.ts";
 import { type CallWait, callWait, isFull, startWhenRoom } from "./sessionRoom.ts";
-import { consumeAgentWorkspace } from "../../../scient/operations/AgentWorkspaceScope.ts";
+import {
+  AgentWorkspaceError,
+  consumeAgentWorkspace,
+} from "../../../scient/operations/AgentWorkspaceScope.ts";
 import {
   materializeScientDataView,
   saveScientDataView,
@@ -1575,6 +1578,8 @@ const setupScientCompute = Effect.fn("ScientComputeToolkit.setup")(function* (in
   return setupSummary(status);
 }, Effect.mapError(computeFailed));
 
+const isWorkspaceError = Schema.is(AgentWorkspaceError);
+
 const readInventory = Effect.fn("ScientComputeToolkit.inventory")(
   function* (request: { readonly pythonOnly?: boolean | undefined }) {
     yield* atComputeStep("operation");
@@ -1589,7 +1594,7 @@ const readInventory = Effect.fn("ScientComputeToolkit.inventory")(
     if (request.pythonOnly) {
       const inspection = yield* gateway.inspectRuntimes({
         cwd,
-        refresh: true,
+        refresh: "snapshot",
         languageIds: [PYTHON],
       });
       return pythonInventory(inspection, cwd);
@@ -1599,10 +1604,12 @@ const readInventory = Effect.fn("ScientComputeToolkit.inventory")(
     return inventorySummary(inventory, inspection);
   },
   Effect.mapError((error) =>
-    computeFailed({
-      message: "The Scient Compute runtime inventory could not be read.",
-      cause: error,
-    }),
+    isWorkspaceError(error)
+      ? toolError(error.code, error.message)
+      : computeFailed({
+          message: "The Scient Compute runtime inventory could not be read.",
+          cause: error,
+        }),
   ),
 );
 

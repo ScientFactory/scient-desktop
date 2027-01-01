@@ -483,6 +483,7 @@ export const ComputeToolLanguage = Schema.Struct({
   shell: Schema.optional(
     Schema.Struct({
       cwd: Schema.NullOr(Schema.String),
+      environment: Schema.Literals(["project", "machine", "scient", "configured", "none"]),
       selection: Schema.Literals(["automatic", "explicit", "project", "unknown"]),
       problem: Schema.NullOr(Schema.String),
       packages: Schema.String,
@@ -503,7 +504,7 @@ export type ComputeToolInventory = typeof ComputeToolInventory.Type;
 
 const ScientComputeInventoryTool = Tool.make("scient_compute_inventory", {
   description:
-    "List installed runtimes, tools and project environments. For shell Python, pass pythonOnly: true to refresh just this checkout's Python. Use default as a single executable path, including for -m. If null, check shell.problem. Starts nothing.",
+    "List runtimes and tools. For shell Python, pythonOnly: true refreshes this checkout. Check shell.cwd, shell.packages and shell.problem before using default. Starts nothing.",
   parameters: Schema.Struct({
     pythonOnly: Schema.optional(Schema.Boolean),
   }),

@@ -328,7 +328,9 @@ export function makeComputeRpcGateway(input: {
   });
 
   const inspectRuntimes = Effect.fn("ComputeRpcGateway.inspectRuntimes")(function* (
-    request: ComputeInspectRuntimesInput,
+    request: Omit<ComputeInspectRuntimesInput, "refresh"> & {
+      readonly refresh: boolean | "snapshot";
+    },
   ) {
     const settings = yield* readSettings("inspect");
     const project = request.cwd === null ? null : yield* projectFor("inspect", request.cwd);

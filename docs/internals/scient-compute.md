@@ -207,13 +207,22 @@ The `compute` grant gives every provider session these MCP tools
 | `scient_compute_variables` | Lists a session's variables without running code.                                                                                                                                                                                            |
 | `scient_compute_control`   | Interrupts, restarts or stops a session.                                                                                                                                                                                                     |
 | `scient_compute_setup`     | Installs Scient-managed Python or adds Toolkits.                                                                                                                                                                                             |
-| `scient_compute_inventory` | Lists languages, runtimes and Toolkits.                                                                                                                                                                                                      |
+| `scient_compute_inventory` | Lists languages, runtimes and Toolkits. Set `pythonOnly` for shell Python guidance.                                                                                                                                                          |
 | `scient_notebook_read`     | Reads headings, parameter defaults, cells, and saved alternatives.                                                                                                                                                                           |
 | `scient_notebook_edit`     | Edits and folds cells, tags a parameters cell, or clears outputs.                                                                                                                                                                            |
 | `scient_notebook_run`      | Runs cells in the live session, or the whole notebook in a fresh kernel; that run publishes a linked revision when it writes to `SCIENT_RESULTS_DIR`.                                                                                        |
 | `scient_notebook_stop`     | Stops a fresh notebook run or sweep by path and run ID; completed sweep settings stay saved.                                                                                                                                                 |
 
 Both execution tools are exposed before discovery on providers that defer tools.
+
+For shell Python, follow the user's choice or a documented project command such as `uv run`.
+Otherwise `scient_compute_inventory` with `pythonOnly: true` reads Python discovery files again
+for the thread's verified checkout. It starts no interpreter and preserves cached interpreter
+checks. Use the returned executable only in `shell.cwd`. Check `shell.environment` before relying
+on packages. A machine fallback can run a plain script without having the project's dependencies.
+A broken project choice returns no default and explains the problem. Restore dependencies with
+the project's own tools and check the original import again. Packages added only to Compute
+are unavailable to ordinary shell commands. This guidance changes neither PATH nor shell startup.
 
 Agents get one rule for Compute against their shell, in `ScientAwareness.ts` and repeated by the
 tool descriptions and the user guide: analysis whose results the user relies on runs in Compute;
@@ -236,9 +245,6 @@ A clean run never closes a session to get room, since that would lose variables.
 agent's clean run may use one slot of its own (`ComputeHostCapacity`, `oneRun`), so a computer
 with room for one session runs scripts while the chat's session stays open. Further clean runs
 wait their turn for up to `waitSeconds`; the error after that names the chat's own session.
-
-Code agents run in their own shell can be routed to the same interpreter and noted per project;
-see [Agent shell Python](./scient-compute-agent-shell-python.md) (off by default).
 
 Figures return to the model as MCP image content (`scientToolImages.ts`). Session runs record the
 agent actor independently of the session owner. One-shot runs store the invoking thread on their
