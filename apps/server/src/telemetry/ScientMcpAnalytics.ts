@@ -6,6 +6,10 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import { ANALYTICS_TEXT_INPUT_LIMIT, type FailureOwner } from "@scientfactory/analytics";
+import {
+  PreviewAutomationOperation,
+  SERVER_BROWSER_AUTOMATION_CLIENT_ID,
+} from "@t3tools/contracts/previewAutomation";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { browserSite } from "@t3tools/shared/scientBrowserSite";
 
@@ -87,6 +91,17 @@ export type BrowserCallFacts = {
   site?: string;
   action?: string;
   pendingStage?: string;
+  browserOperation?: string;
+  browserRoute?: "server" | "chrome" | "client";
+  browserTimeoutMs?: number;
+  browserStage?:
+    | "host_response"
+    | "host_wait"
+    | "routing"
+    | "access"
+    | "validation"
+    | "cancelled"
+    | "unknown";
 };
 
 const isInvalidParams = Schema.is(McpSchema.InvalidParams);
@@ -147,8 +162,9 @@ function browserPendingStage(error: unknown): string | undefined {
 }
 
 const CLASS_OWNERS: Readonly<Record<string, FailureOwner>> = {
-  page_not_ready: "external",
-  host_overrun: "scient",
+  // A response locates the timeout, but neither deadline establishes what caused it.
+  page_not_ready: "unknown",
+  host_overrun: "unknown",
   control_human_control: "external",
   control_agent_mismatch: "input",
   control_unclaimed_tab: "input",
@@ -276,8 +292,40 @@ export const noteToolFailure = Effect.fn("ScientMcpAnalytics.noteToolFailure")(f
   if (failureOwner !== undefined) note.failureOwner = failureOwner;
   const compute = typeof error === "object" && error !== null ? notedCompute.get(error) : undefined;
   if (compute !== undefined) note.compute = { ...note.compute, ...compute };
-  const pendingStage = browserPendingStage(error);
-  if (pendingStage !== undefined) note.browser = { ...note.browser, pendingStage };
+  if (tag?.startsWith("PreviewAutomation")) {
+    const operation = stringOf(error, "operation");
+    const client = stringOf(error, "clientId");
+    const timeout = fieldsOf(error).timeoutMs;
+    const pendingStage = browserPendingStage(error);
+    note.browser = {
+      ...(Schema.is(PreviewAutomationOperation)(operation) ? { browserOperation: operation } : {}),
+      ...(client === undefined
+        ? {}
+        : {
+            browserRoute:
+              client === SERVER_BROWSER_AUTOMATION_CLIENT_ID
+                ? "server"
+                : client === "chrome"
+                  ? "chrome"
+                  : "client",
+          }),
+      ...(typeof timeout === "number" &&
+      Number.isSafeInteger(timeout) &&
+      timeout > 0 &&
+      timeout <= 600_000
+        ? { browserTimeoutMs: timeout }
+        : {}),
+      ...(pendingStage === undefined ? {} : { pendingStage }),
+      browserStage:
+        stringOf(error, "remoteTag") !== undefined
+          ? "host_response"
+          : failureClass === "host_overrun"
+            ? "host_wait"
+            : tag === "PreviewAutomationNoAvailableHostError"
+              ? "routing"
+              : "unknown",
+    };
+  }
 });
 
 /** Keeps a failure's own closed reason where a handler folds it into a broader code. */
@@ -395,6 +443,8 @@ const MAX_CALLS_PER_THREAD = 10_000;
 /** One browser tool call as the turn summary counts it: closed values and times only. */
 export interface BrowserCall {
   readonly at: number;
+  /** In memory only. Never serialize target identifiers into summaries. */
+  readonly plainSnapshot?: { tabId: string; startedAt: number; returnedPage: boolean };
   readonly tool: string;
   readonly durationMs: number;
   readonly failed: boolean;
@@ -522,6 +572,8 @@ export function browserTurnSummary(
   const groups: Record<string, number> = {};
   const buckets: Record<string, Array<number>> = {};
   let recoveredFailures = 0;
+  let snapshotRepeats = 0;
+  let snapshotPages = 0;
   let streak = 0;
   let longestFailureStreak = 0;
   // A failure counts as recovered when the same tool succeeds later in the turn.
@@ -530,6 +582,17 @@ export function browserTurnSummary(
     if (!entry.failed) lastSuccess.set(entry.tool, index);
   });
   entries.forEach((entry, index) => {
+    const previous = entries[index - 1];
+    const read = entry.plainSnapshot;
+    if (
+      read &&
+      previous?.failed &&
+      previous.plainSnapshot?.tabId === read.tabId &&
+      read.startedAt > previous.at
+    ) {
+      snapshotRepeats += 1;
+      if (read.returnedPage) snapshotPages += 1;
+    }
     const group = SUMMARY_TOOLS[entry.tool] ?? "other";
     groups[`${group}Calls`] = (groups[`${group}Calls`] ?? 0) + 1;
     groups[`${group}Ms`] = (groups[`${group}Ms`] ?? 0) + entry.durationMs;
@@ -562,6 +625,7 @@ export function browserTurnSummary(
     calls: entries.length,
     failures: failures.length,
     recoveredFailures,
+    snapshotRetries: [snapshotRepeats, snapshotPages],
     longestFailureStreak,
     endedOnFailure: entries.at(-1)?.failed === true,
     totalMs: durations.reduce((sum, value) => sum + value, 0),
@@ -641,6 +705,14 @@ export function recordBrowserCall(
   const loadErrorCode = fieldsOf(content.loadError).code;
   if (outcome.outcome !== "ok")
     call.failure.browser = {
+      browserStage:
+        outcome.errorCode === "accounts" || outcome.errorCode === "preview_account_check_timeout"
+          ? "access"
+          : outcome.errorCode === "invalid_params" || outcome.errorCode === "invalid_request"
+            ? "validation"
+            : outcome.errorCode === "cancelled"
+              ? "cancelled"
+              : "unknown",
       ...call.failure.browser,
       ...(site === undefined ? {} : { site }),
       ...(action === undefined ? {} : { action }),
@@ -649,6 +721,25 @@ export function recordBrowserCall(
     threadId,
     {
       at: call.endedAt,
+      // Count the exact same plain read only. Queries, optional flags, implicitly selected
+      // tabs and overlapping calls have no reliable match. Never retain query or page text.
+      ...(call.tool === "preview_snapshot" &&
+      typeof args.tabId === "string" &&
+      args.tabId.length > 0 &&
+      args.tabId.length <= 256 &&
+      Object.keys(args).length === 1
+        ? {
+            plainSnapshot: {
+              tabId: args.tabId,
+              startedAt: call.startedAt,
+              returnedPage:
+                outcome.outcome === "ok" &&
+                content.loadError === undefined &&
+                content.accessibilityTree !== undefined &&
+                typeof content.url === "string",
+            },
+          }
+        : {}),
       tool: call.tool,
       durationMs: Math.max(0, call.endedAt - call.startedAt),
       failed: outcome.outcome !== "ok",

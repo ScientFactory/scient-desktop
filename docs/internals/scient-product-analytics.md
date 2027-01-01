@@ -978,6 +978,11 @@ for tabs people and agents drive:
 - `browser.page.blocked`: a page that stopped a feature, as the feature's own page check names
   it (`sign_in`, `bot_check`, `paywall`, `terms`, `institution`, `refused`), only when that check
   ended the fetch, with the page it stopped on. Paper fetching is the only reporter today.
+- `browser.download.started` records a server-browser download before waiting for the file.
+  A fresh random `downloadRef` pairs this observation with its finish on one installation.
+  It is independent of the file id and carries no address or name. An unmatched start can
+  reflect a transfer still in progress, an observation outside the window or lost telemetry.
+  Older clients send only the finish.
 - `browser.download.finished`: how a server-browser download ended (`saved`, `failed`,
   `too_large`, `discarded` when its tab was closing) with a `downloadSize` bucket. Its `site` is
   the file's host, or the page's when the file has no web address (a paper fetched inside the
@@ -988,7 +993,7 @@ code writes without waiting.
 
 `browser.turn.summary` ([`ScientMcpAnalytics.ts`](../../apps/server/src/telemetry/ScientMcpAnalytics.ts))
 is one per agent turn that called `preview_*` tools, from the per-thread call ledger: calls,
-failures, failures a later call of the same tool got past (`recoveredFailures`), the longest
+failures, failures followed by any success of that tool (`recoveredFailures`), the longest
 failure streak, whether the turn ended on a failure, total/p50/p95/max call time and, per tool
 group, `<group>Calls`/`<group>Failures`/`<group>Ms` and `<group>MsBuckets`: call counts under
 250 ms, 1 s, 3 s, 10 s, 30 s, 60 s and slower. `sites` (most frequent first, at most 16) has
@@ -1000,6 +1005,13 @@ minus failures. It also lists failed sites, error codes, the failures' own class
 account. Error codes alone said `timeout` for both a page that was not ready and a host that
 overran, and `control_interrupted` for every way control was lost. With every tool group and the longest host names it stays within the
 wire limits of 64 fields and 16 KiB.
+
+A successful call to the same tool can target another page. `snapshotRetries` has two
+counts. The first counts immediate repeats of a failed snapshot with just the same explicit
+tab id, when the repeat started after the previous call ended. The second counts those
+repeats that returned a page tree and URL without a load error. Both counts stay in one
+turn. Only the counts leave the process. The page can change between reads. Neither
+measure establishes that a task or a write completed.
 
 From the desktop renderer, `browser.site.viewed`
 ([`browserVisibleTime.ts`](../../apps/web/src/scient/analytics/browserVisibleTime.ts)) gives one
@@ -1015,7 +1027,15 @@ and operation outcomes. Only the desktop app's hosted tabs report it.
 Successful tool calls are still not recorded one by one; `mcp.turn.summary` counts other tools' calls. A failed `preview_*` call's
 `mcp.tool.invoked` also carries its `site`, its `preview_act` `action`, a snapshot timeout's
 first `pendingStage`, and failure classes for lost control (`control_<reason>`) and refused
-elements (`stale_ref`, `bad_locator`, `bad_selector`).
+elements (`stale_ref`, `bad_locator`, `bad_selector`). A typed browser error can identify the
+underlying `browserOperation`, `browserRoute` (server, client or Chrome), `browserStage` and
+`browserTimeoutMs`. This timeout is the effective operation budget from the error, possibly
+shorter than the full call including queueing, transport and other stages. A host that did
+not answer in time (`host_overrun`) and one reporting its own timeout (`page_not_ready`)
+both leave the cause unknown. Older versions assigned these to Scient and external
+respectively. Human control and account denials have their own classes. Tab closure
+(`scient_preview_close`) stays in the ordinary tool summary even when its failure is
+included in browser diagnostics.
 
 ### Accounts saves and fills
 

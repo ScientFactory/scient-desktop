@@ -125,6 +125,7 @@ export const ANALYTICS_EVENT_NAMES = [
   "browser.page.loaded",
   "browser.tab.closed",
   "browser.page.blocked",
+  "browser.download.started",
   "browser.download.finished",
   "browser.site.viewed",
   "browser.turn.summary",
@@ -1972,6 +1973,7 @@ export const BROWSER_ERROR_CODES: ReadonlySet<string> = new Set([
   "thread_credential_required",
   "target_required",
   "invalid_params",
+  "not_found",
   "cancelled",
   "exception",
   "unknown",
@@ -2133,6 +2135,53 @@ function optionalList<A extends string | number>(
   return items.length === 0 ? {} : { [key]: items.slice(0, MAX_BROWSER_LIST_ITEMS) };
 }
 
+/** Browser failure diagnostics are closed even on the open MCP event. */
+function browserFailureProperties(input: Readonly<Record<string, unknown>>) {
+  const tool = property(input, "tool");
+  if (typeof tool !== "string" || (!tool.startsWith("preview_") && tool !== "scient_preview_close"))
+    return {};
+  const timeout = property(input, "browserTimeoutMs");
+  return {
+    ...optionalSite(input),
+    ...listedProperties(input, { action: BROWSER_ACT_ACTIONS }),
+    ...optionalClosed(input, "pendingStage", [
+      "metrics",
+      "frames",
+      "page_state",
+      "screenshot",
+      "accessibility_tree",
+    ]),
+    ...optionalClosed(input, "browserRoute", ["client", "server", "chrome"]),
+    ...optionalClosed(input, "browserStage", [
+      "host_response",
+      "host_wait",
+      "routing",
+      "access",
+      "validation",
+      "cancelled",
+      "unknown",
+    ]),
+    ...optionalClosed(input, "browserOperation", [
+      "open",
+      "navigate",
+      "snapshot",
+      "status",
+      "evaluate",
+      "waitFor",
+      "recordingStart",
+      "recordingStop",
+      "resize",
+      "setColorScheme",
+      "dialog",
+      "close",
+      "networkList",
+      "networkRequest",
+      ...BROWSER_ACT_ACTIONS,
+    ]),
+    ...(isCount(timeout) && timeout > 0 && timeout <= 600_000 ? { browserTimeoutMs: timeout } : {}),
+  };
+}
+
 /** One agent turn's browser work: counts, times and closed values, per tool group and site. */
 function browserTurnSummaryProperties(input: Readonly<Record<string, unknown>>) {
   closedEvent(input);
@@ -2159,6 +2208,15 @@ function browserTurnSummaryProperties(input: Readonly<Record<string, unknown>>) 
     modelKey: modelKey(property(input, "modelKey")),
     ...(typeof runRef === "string" && /^[0-9a-f]{16}$/u.test(runRef) ? { runRef } : {}),
     ...listedProperties(input, { turnOutcome: TURN_OUTCOMES }),
+    ...whenPresent(input, "snapshotRetries", (value) =>
+      Array.isArray(value) &&
+      value.length === 2 &&
+      isCount(value[0]) &&
+      isCount(value[1]) &&
+      value[1] <= value[0]
+        ? { snapshotRetries: value }
+        : {},
+    ),
     ...optionalProperties(input, {
       calls: "count",
       failures: "count",
@@ -3967,6 +4025,7 @@ function normalizeEvent(
         ...optionalClosed(input, "answer", TOOL_ANSWERS),
         ...optionalClosed(input, "accountKind", TOOL_ACCOUNT_KINDS),
         ...computeCallProperties(input),
+        ...browserFailureProperties(input),
         // The skill a skill tool loaded or saved, and a saved skill's description, guarded.
         ...guardedNames(input, ["skillName"]),
         ...guardedNames(input, ["skillDescription"], MAX_DESCRIPTION_LENGTH),
@@ -4666,14 +4725,22 @@ function normalizeEvent(
         ...optionalSite(input),
         block: listedValue(property(input, "block"), BROWSER_BLOCKS) ?? "unknown",
       });
-    case "browser.download.finished":
+    case "browser.download.started":
+    case "browser.download.finished": {
       closedEvent(input);
+      const ref = property(input, "downloadRef");
+      const download =
+        typeof ref === "string" && /^[a-f0-9]{16}$/u.test(ref) ? { downloadRef: ref } : {};
+      if (name === "browser.download.started")
+        return event(name, "product", "core", { ...download, runtime: "server" });
       return event(name, "product", "core", {
+        ...download,
         ...browserTabProperties(input),
         ...optionalSite(input),
         outcome: listedValue(property(input, "outcome"), BROWSER_DOWNLOAD_OUTCOMES) ?? "unknown",
         ...optionalBucket(input, "sizeBytes", "downloadSize", byteBucket),
       });
+    }
     case "browser.site.viewed":
       closedEvent(input);
       return event(name, "product", "core", {

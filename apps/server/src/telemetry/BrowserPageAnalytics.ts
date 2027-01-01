@@ -67,6 +67,7 @@ export interface BrowserPageObservation {
     | "browser.page.loaded"
     | "browser.tab.closed"
     | "browser.page.blocked"
+    | "browser.download.started"
     | "browser.download.finished";
   readonly properties: Readonly<Record<string, string | number | boolean>>;
 }
@@ -213,6 +214,13 @@ export function createBrowserPageMapper() {
           },
         ];
       }
+      case "download-started":
+        return [
+          {
+            name: "browser.download.started",
+            properties: { runtime: "server", downloadRef: note.downloadRef },
+          },
+        ];
       case "download": {
         const state = tabs.get(note.tabId);
         const fileSite = browserSite(note.url);
@@ -225,6 +233,7 @@ export function createBrowserPageMapper() {
               ...(state === undefined ? {} : common(state)),
               ...(state?.openedFor === undefined ? {} : { openedFor: state.openedFor }),
               ...(site === undefined ? {} : { site }),
+              downloadRef: note.downloadRef,
               outcome: note.outcome,
               ...(note.sizeBytes === undefined ? {} : { sizeBytes: note.sizeBytes }),
             },

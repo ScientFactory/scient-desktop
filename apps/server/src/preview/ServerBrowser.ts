@@ -2483,6 +2483,9 @@ const make = Effect.gen(function* () {
     });
     // SCIENT-FORK:END
     // SCIENT-FORK:START — Scient analytics: how the download ended.
+    // Unrelated to the file's id. This pair can be counted even if the tab closes first.
+    const downloadRef = NodeCrypto.randomBytes(8).toString("hex");
+    tabNotes.note({ type: "download-started", tabId: tab.tabId, downloadRef });
     let ended: BrowserDownloadOutcome = "failed";
     let endedBytes: number | undefined;
     // SCIENT-FORK:END
@@ -2542,6 +2545,7 @@ const make = Effect.gen(function* () {
       // SCIENT-FORK:START — Scient analytics: how the download ended.
       tabNotes.note({
         type: "download",
+        downloadRef,
         tabId: tab.tabId,
         url: download.url(),
         pageUrl: tab.page.url(),

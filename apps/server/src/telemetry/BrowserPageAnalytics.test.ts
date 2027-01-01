@@ -195,11 +195,16 @@ describe("createBrowserPageMapper", () => {
         },
       },
     ]);
+    const downloadRef = "0123456789abcdef";
+    expect(mapper.observeNote({ type: "download-started", tabId: "tab", downloadRef }, 25)).toEqual(
+      [{ name: "browser.download.started", properties: { downloadRef, runtime: "server" } }],
+    );
     // A paper fetched in the page arrives as a blob address: the page's site counts it.
     expect(
       mapper.observeNote(
         {
           type: "download",
+          downloadRef,
           tabId: "tab",
           url: "blob:https://journals.example.org/0f1e",
           pageUrl: page.url,
@@ -212,6 +217,7 @@ describe("createBrowserPageMapper", () => {
       {
         name: "browser.download.finished",
         properties: {
+          downloadRef,
           owner: "agent",
           runtime: "server",
           headless: false,

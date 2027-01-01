@@ -1,0 +1,110 @@
+import { describe, expect, it } from "vite-plus/test";
+import { normalizeInheritedEvent } from "@scientfactory/analytics";
+import * as McpSchema from "effect/ai/McpSchema";
+import * as Effect from "effect/Effect";
+import {
+  BrowserToolCallLedger,
+  browserTurnSummary,
+  noteToolFailure,
+  recordBrowserCall,
+  scientToolOutcome,
+  ToolFailureNote,
+  type ToolFailureFacts,
+} from "./ScientMcpAnalytics.ts";
+
+const context = { appVersion: "1.0.0", buildChannel: "stable" } as const;
+const failed = new McpSchema.CallToolResult({ isError: true, content: [] });
+const normalized = (properties: object) =>
+  normalizeInheritedEvent("mcp.tool.invoked", { tool: "preview_snapshot", ...properties }, context)
+    ?.properties;
+
+describe("browser evidence", () => {
+  it("distinguishes an unanswered request from an answered timeout without guessing a cause", () => {
+    for (const answered of [false, true]) {
+      const failure: ToolFailureFacts = {};
+      Effect.runSync(
+        noteToolFailure({
+          _tag: "PreviewAutomationTimeoutError",
+          operation: "snapshot",
+          clientId: "server-browser",
+          timeoutMs: 15000,
+          reason: "private",
+          steps: ["private"],
+          ...(answered
+            ? { remoteTag: "PreviewAutomationTimeoutError", pendingStages: ["page state"] }
+            : {}),
+        }).pipe(Effect.provideService(ToolFailureNote, failure)),
+      );
+      const row = normalized(scientToolOutcome(failed, failure));
+      expect(row).toMatchObject({
+        browserOperation: "snapshot",
+        browserRoute: "server",
+        browserTimeoutMs: 15000,
+        browserStage: answered ? "host_response" : "host_wait",
+        failureOwner: "unknown",
+        ...(answered ? { pendingStage: "page_state" } : {}),
+      });
+      expect(JSON.stringify(row)).not.toContain("private");
+    }
+  });
+
+  it("rejects unexpected diagnostic values in the open event format", () => {
+    const row = normalized({
+      outcome: "error",
+      action: "private",
+      browserStage: "private",
+      pendingStage: "private",
+      browserOperation: "private",
+      browserRoute: "private",
+      browserTimeoutMs: 1e14,
+    });
+    expect(JSON.stringify(row)).not.toContain("private");
+    expect(row).not.toHaveProperty("browserTimeoutMs");
+  });
+
+  it("counts only consecutive, non-overlapping repeats of the same plain snapshot in one turn", () => {
+    const ledger = new BrowserToolCallLedger();
+    const call = (startedAt: number, args: object, ok: boolean, extra = {}) =>
+      recordBrowserCall(ledger, "t", {
+        tool: "preview_snapshot",
+        args,
+        failure: {},
+        startedAt,
+        endedAt: startedAt + 5,
+        result: ok
+          ? new McpSchema.CallToolResult({
+              content: [],
+              structuredContent: {
+                url: "https://example.com/private",
+                accessibilityTree: [],
+                ...extra,
+              },
+            })
+          : failed,
+      });
+    const a = { tabId: "private-tab" };
+    call(0, a, false);
+    call(1, a, true);
+    call(10, a, false);
+    call(20, { tabId: "other" }, true);
+    call(30, a, false);
+    call(40, { ...a, query: "private" }, true);
+    call(50, a, false);
+    call(60, a, false);
+    call(70, a, true, { loadError: { code: -102 } });
+    call(80, a, false);
+    call(90, a, true);
+    call(100, a, false);
+    call(110, a, true);
+    const summary = (until: number) =>
+      normalizeInheritedEvent(
+        "browser.turn.summary",
+        browserTurnSummary(ledger.take("t", until).entries),
+        context,
+      )?.properties;
+    const first = summary(105);
+    expect(first?.snapshotRetries).toEqual([3, 1]);
+    expect(JSON.stringify(first)).not.toContain("private");
+    expect(summary(120)?.snapshotRetries).toEqual([0, 0]);
+  });
+});
