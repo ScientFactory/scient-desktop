@@ -53,12 +53,39 @@ function readSubmissionJournal(key: string): Record<string, string> {
 }
 
 /** Keep the same SHA-256 identity on HTTPS, localhost, and plain HTTP. */
-async function payloadFingerprint(payload: unknown): Promise<string> {
+export async function payloadFingerprint(payload: unknown): Promise<string> {
   const bytes = new TextEncoder().encode(JSON.stringify(payload));
   const digest = globalThis.crypto?.subtle
     ? new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))
     : sha256(bytes);
   return Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function requirePendingSubmission(saved: string | undefined, expected: string) {
+  if (saved !== expected) {
+    throw translatableError(
+      msg(
+        "The restored message changed or was already confirmed. Check the conversation before sending again.",
+      ),
+    );
+  }
+  return expected;
+}
+
+/** Persisted uploads have no local bytes. Require both the unchanged draft fingerprint
+ * and its exact outstanding ID in this thread, without writing a second journal entry. */
+export function restoredUploadSubmissionId(
+  targetKey: string,
+  original: { messageId: string; uploadedFileFingerprint?: string },
+  fingerprint: string,
+) {
+  const journal = readSubmissionJournal(`scient-queue-submission:${targetKey}`);
+  return requirePendingSubmission(
+    original.uploadedFileFingerprint === fingerprint
+      ? Object.values(journal).find((id) => id === original.messageId)
+      : undefined,
+    original.messageId,
+  );
 }
 
 /** Lost responses retain every outstanding intent, even while newer drafts are sent. */
@@ -72,17 +99,11 @@ export async function queueSubmissionId(
   const key = `scient-queue-submission:${targetKey}`;
   const journal = readSubmissionJournal(key);
   // Another window or a late projection can retire this draft while Send is preparing it.
-  if (expectedId !== undefined && journal[fingerprint] !== expectedId) {
-    throw translatableError(
-      msg(
-        "The restored message changed or was already confirmed. Check the conversation before sending again.",
-      ),
-    );
-  }
+  if (expectedId !== undefined) return requirePendingSubmission(journal[fingerprint], expectedId);
   const saved = journal[fingerprint];
   // An earlier window may have closed before its acknowledgement arrived. A newly
   // composed message is distinct once we can prove admission of the previous one.
-  if (saved && (expectedId !== undefined || !alreadyAdmitted?.(saved))) return saved;
+  if (saved && !alreadyAdmitted?.(saved)) return saved;
   const id = `qitem_${randomUUID()}`;
   localStorage.setItem(key, JSON.stringify({ ...journal, [fingerprint]: id }));
   return id;

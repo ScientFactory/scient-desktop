@@ -175,7 +175,15 @@ When a dispatched message loses its reply, the composer checks the original thre
 message ID. If the outcome remains unknown, the composer restores the message without sending
 it. If a newer draft exists, the warning offers manual recovery once the composer is empty.
 A restored draft saves its original message ID, environment, thread and delivery mode. A content
-edit detaches that identity. Upload progress and saving an image preserve it.
+edit detaches that identity. Upload progress and saving an image preserve it. After reload,
+an uploaded file may have no local bytes. A retry then checks the saved file IDs and metadata,
+message text, context and settings against a second fingerprint. The original ID must still
+be pending in the same thread. Rehydration keeps the submitted text intact.
+
+Plain Enter retains the original delivery mode even if the thread has since started or
+finished a run. Resolve any visible approval separately before retrying. A retry cannot
+decline an approval or use the restored prompt as approval feedback. Losing the connection
+during a retry leaves the first attempt unconfirmed.
 
 A matching run, user message or steering item confirms admission only. It retires the journal
 entry and clears only the unchanged restored draft. A mounted composer resumes this check after

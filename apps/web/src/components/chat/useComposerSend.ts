@@ -25,6 +25,8 @@ import { stripInlineContextReferences } from "@t3tools/client-runtime/composer-e
 import { collectSelectedScientSkillNames } from "~/scient/skills/selectedSkillNames";
 import {
   queueSubmissionId,
+  payloadFingerprint,
+  restoredUploadSubmissionId,
   acknowledgeQueueSubmission,
   isRejectedSubmission,
   isDispatchCommandError,
@@ -1043,7 +1045,9 @@ export function useComposerSend(input: ComposerSendInput) {
         : undefined;
     if (
       originalSubmission &&
-      ((options?.steer === true && originalSubmission.delivery !== "steer") ||
+      // A retry of an old operation must never answer or decline a new approval.
+      (sendCtx.shownPendingApprovalIds.length > 0 ||
+        (options?.steer === true && originalSubmission.delivery !== "steer") ||
         (submissionIntent === "alternate" && dispatchMode !== originalSubmission.delivery) ||
         sendCtx?.multipleModelSelections != null)
     ) {
@@ -1840,33 +1844,62 @@ export function useComposerSend(input: ComposerSendInput) {
           const delivery =
             originalSubmission?.delivery ??
             (steerRequested || directAnnotation ? "steer" : turnDispatchMode);
+          let uploadedFileFingerprint: string | undefined;
           const submissionIdentityResult = await settlePromise(async () => {
             if (multipleModelSelections !== null) return undefined;
+            const payload = {
+              threadId: threadIdForSend,
+              text: outgoingMessageText,
+              context: outgoingMessageContext,
+              modelSelection: ctxSelectedModelSelection,
+              runtimeMode,
+              interactionMode: DEFAULT_INTERACTION_MODE,
+              selectedScientSkillNames,
+              // Queue and auto can alternate as the thread becomes idle. Preserve their existing
+              // journal key. An explicit change of intent must not consume a different operation.
+              ...(delivery === "steer" || delivery === "restart" ? { delivery } : {}),
+              ...(freshArm === undefined ? {} : { freshContext: true }),
+              attachments: await Promise.all(
+                composerAttachmentsSnapshot.map(async (attachment) => ({
+                  type: attachment.type,
+                  id: attachment.id,
+                  name: attachment.name,
+                  mimeType: attachment.mimeType,
+                  data: attachment.file ? await readFileAsDataUrl(attachment.file) : attachment,
+                  source: attachment.source,
+                })),
+              ),
+            };
+            if (composerFilesSnapshot.length > 0) {
+              // Persisted files keep their local ID and metadata but lose their bytes.
+              // The upload queue verifies the host copy before dispatch.
+              uploadedFileFingerprint = await payloadFingerprint({
+                ...payload,
+                attachments: payload.attachments.map((attachment, index) =>
+                  attachment.type === "file"
+                    ? { ...attachment, data: composerAttachmentsSnapshot[index]!.sizeBytes }
+                    : attachment,
+                ),
+              });
+              if (
+                originalSubmission &&
+                composerFilesSnapshot.some((file) => file.file === null) &&
+                composerFilesSnapshot.every(
+                  (file) =>
+                    file.file ||
+                    (file.uploadEnvironmentId === environmentId && file.uploadedAttachmentId),
+                )
+              ) {
+                return restoredUploadSubmissionId(
+                  submissionTargetKey,
+                  originalSubmission,
+                  uploadedFileFingerprint,
+                );
+              }
+            }
             return queueSubmissionId(
               submissionTargetKey,
-              {
-                threadId: threadIdForSend,
-                text: outgoingMessageText,
-                context: outgoingMessageContext,
-                modelSelection: ctxSelectedModelSelection,
-                runtimeMode,
-                interactionMode: DEFAULT_INTERACTION_MODE,
-                selectedScientSkillNames,
-                // Queue and auto can alternate as the thread becomes idle. Preserve their existing
-                // journal key. An explicit change of intent must not consume a different operation.
-                ...(delivery === "steer" || delivery === "restart" ? { delivery } : {}),
-                ...(freshArm === undefined ? {} : { freshContext: true }),
-                attachments: await Promise.all(
-                  composerAttachmentsSnapshot.map(async (attachment) => ({
-                    type: attachment.type,
-                    id: attachment.id,
-                    name: attachment.name,
-                    mimeType: attachment.mimeType,
-                    data: attachment.file ? await readFileAsDataUrl(attachment.file) : attachment,
-                    source: attachment.source,
-                  })),
-                ),
-              },
+              payload,
               originalSubmission?.messageId,
               (id) =>
                 !!readStreamedAdmission(
@@ -2001,9 +2034,10 @@ export function useComposerSend(input: ComposerSendInput) {
               const recoveryToastId = toastManager.add(
                 stackedThreadToast({
                   type: "error",
-                  title: interrupted
-                    ? m(msg("Message may not have been sent"))
-                    : m(msg("Message not sent")),
+                  title:
+                    interrupted || recoveryIdentity
+                      ? m(msg("Message may not have been sent"))
+                      : m(msg("Message not sent")),
                   description: m(
                     msg(
                       "Your new draft was kept. Restore the failed message to that conversation once the draft is sent or cleared.",
@@ -2440,12 +2474,14 @@ export function useComposerSend(input: ComposerSendInput) {
             setOptimisticUserMessages((existing) =>
               existing.filter((message) => message.id !== messageIdForSend),
             );
-            if (unconfirmed) {
+            // A disconnected retry says nothing about the first dispatch.
+            if (unconfirmed || recoveryIdentity) {
               if (draftClearedForSend) optimisticBlobPreviews.release(optimisticMessage);
               recoveryIdentity = {
                 target: submissionTargetKey,
                 messageId: messageIdForSend,
                 delivery,
+                ...(uploadedFileFingerprint ? { uploadedFileFingerprint } : {}),
               };
               const error = squashAtomCommandFailure(failure);
               showUnconfirmedSend({
@@ -2454,9 +2490,10 @@ export function useComposerSend(input: ComposerSendInput) {
                 m,
                 recover: unadmittedDraft.recover,
                 restored: unadmittedDraft.recover?.(true) ?? false,
-                detail: isDispatchCommandError(error)
-                  ? (thrownErrorMessage(error, m) ?? undefined)
-                  : undefined,
+                detail:
+                  originalSubmission || isDispatchCommandError(error)
+                    ? (thrownErrorMessage(error, m) ?? undefined)
+                    : undefined,
                 clearRestored: () => {
                   const composer = composerRef.current;
                   if (
@@ -2478,7 +2515,7 @@ export function useComposerSend(input: ComposerSendInput) {
             } else unadmittedDraft.restore?.(isAtomCommandInterrupted(failure));
             unadmittedDraft.restore = null;
             // SCIENT-FORK:END
-            if (!unconfirmed && !isAtomCommandInterrupted(failure)) {
+            if (!recoveryIdentity && !isAtomCommandInterrupted(failure)) {
               const error = squashAtomCommandFailure(failure);
               if (
                 resolvedSubmissionIntent !== "background" &&

@@ -5,6 +5,7 @@ import { OrchestrationV2DispatchCommandError } from "@t3tools/contracts/orchestr
 import {
   acknowledgeQueueSubmission,
   queueSubmissionId,
+  restoredUploadSubmissionId,
   composerSubmissionMatchesDraft,
   retireRejectedQueueSubmission,
 } from "./submission";
@@ -69,6 +70,17 @@ describe("queueSubmissionId", () => {
     await expect(queueSubmissionId(target, payload, id)).rejects.toThrow();
     expect(localStorage.length).toBe(0);
     expect(await queueSubmissionId(target, payload)).not.toBe(id);
+  });
+
+  it("allows only an unchanged uploaded file retry in its original outstanding thread", async () => {
+    const messageId = await queueSubmissionId(target, payload);
+    const original = { messageId, uploadedFileFingerprint: "saved" };
+    expect(restoredUploadSubmissionId(target, original, "saved")).toBe(messageId);
+    expect(() => restoredUploadSubmissionId(target, original, "changed")).toThrow();
+    expect(() => restoredUploadSubmissionId("other", original, "saved")).toThrow();
+    acknowledgeQueueSubmission(target, messageId);
+    expect(() => restoredUploadSubmissionId(target, original, "saved")).toThrow();
+    expect(localStorage.length).toBe(0);
   });
 
   it("gives a newly composed message a fresh identity when a dismissed send is visible", async () => {

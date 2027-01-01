@@ -3340,8 +3340,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         activeTurnDefault: followUpBehavior,
         canSteer,
       });
+    // Enter retries the restored operation even if the thread started or ended a run.
+    // An explicit shortcut still goes through the conflict check in useComposerSend.
+    const restored = getComposerDraft(composerDraftTarget)?.unconfirmedSend;
+    const retry = restored?.target === composerDraftTargetKey && submissionIntent !== "alternate";
     const effectiveSteer =
       options?.steer ??
+      (retry ? restored.delivery === "steer" : undefined) ??
       (routeKind === "server" &&
         resolveComposerSteerRequested({
           threadBusy: phase === "running",

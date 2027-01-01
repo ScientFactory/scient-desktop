@@ -32,6 +32,7 @@ import { AppRoot } from "~/AppRoot";
 import { draftSendState } from "./chat/chatViewSend";
 import {
   COMPOSER_DRAFT_STORAGE_KEY,
+  flushComposerDraftPersistence,
   DraftId,
   composerTargetKey,
   readComposerDraftPrompt,
@@ -472,6 +473,7 @@ it.each(["rejected", undefined] as const)(
 );
 
 function loseFirstReceipt(failRetry = false) {
+  const retryReply = Promise.withResolvers<void>();
   const commands: OrchestrationV2Command[] = [];
   const reply = Promise.withResolvers<void>();
   const transport = answerRpc(
@@ -480,11 +482,15 @@ function loseFirstReceipt(failRetry = false) {
       if (command.type !== "message.dispatch") return Effect.succeed({ sequence: 1 });
       commands.push(command);
       if (failRetry && commands.length === 2)
-        return Effect.fail(
-          new EnvironmentRpcUnavailableError({
-            environmentId: ENVIRONMENT_ID,
-            message: "Retry could not connect.",
-          }),
+        return Effect.promise(() => retryReply.promise).pipe(
+          Effect.andThen(
+            Effect.fail(
+              new EnvironmentRpcUnavailableError({
+                environmentId: ENVIRONMENT_ID,
+                message: "Retry could not connect.",
+              }),
+            ),
+          ),
         );
       if (commands.length > 1) return Effect.succeed({ sequence: 2 });
       return Effect.promise(() => reply.promise).pipe(
@@ -500,7 +506,7 @@ function loseFirstReceipt(failRetry = false) {
       );
     },
   );
-  return { commands, reply, [Symbol.dispose]: () => transport[Symbol.dispose]() };
+  return { commands, reply, retryReply, [Symbol.dispose]: () => transport[Symbol.dispose]() };
 }
 
 it("reconciles a send when the thread catches up after the timeout without losing later typing", async () => {
@@ -554,6 +560,10 @@ it.each([
   "file",
   "image retry",
   "file retry",
+  "file reloaded retry",
+  "file inline reloaded retry",
+  "image reloaded retry",
+  "newer draft during failed retry",
 ] as const)("handles a late steer after restoring a draft (%s)", async (state) => {
   const name = `steering-${state}`;
   await using _app = await openThread(name, "codex", "gpt-5.4", [CODEX_PROVIDER], {
@@ -563,7 +573,7 @@ it.each([
   const thread = threadWithHistory(name, 2);
   const ref = scopeThreadRef(ENVIRONMENT_ID, thread.id);
   const journal = `scient-queue-submission:${composerTargetKey(ref)}`;
-  using transport = loseFirstReceipt(state === "failed retry");
+  using transport = loseFirstReceipt(state.endsWith("failed retry"));
   const withImage = state.startsWith("image");
   const withFile = state.startsWith("file");
   using _uploads = withImage || withFile ? syntheticUploads() : undefined;
@@ -591,7 +601,10 @@ it.each([
     const store = useComposerDraftStore.getState();
     if (withImage)
       store.addImage(ref, { ...attachment, type: "image", previewUrl: URL.createObjectURL(file) });
-    else store.addFiles(ref, [{ ...attachment, type: "file" }], { appendReference: false });
+    else
+      store.addFiles(ref, [{ ...attachment, type: "file" }], {
+        appendReference: state.includes("inline"),
+      });
     await vi.waitFor(() =>
       expect(composer.ref?.current?.getSendContext()[withImage ? "images" : "files"]).toHaveLength(
         1,
@@ -611,7 +624,9 @@ it.each([
     await vi.waitFor(() => expect(readComposerDraftPrompt(ref)).toBe(""));
     await page.getByRole("button", { name: "Restore draft", exact: true }).click({ timeout: 5000 });
   }
-  await expect.element(editor).toHaveTextContent(text);
+  await expect
+    .element(editor)
+    .toHaveTextContent(state.includes("inline") ? `${text} notes.txt` : text);
   expect(commands).toHaveLength(1);
   const first = commands[0]!;
   if (first.type !== "message.dispatch") throw new Error("Expected dispatch");
@@ -638,6 +653,14 @@ it.each([
       .getState()
       .setFileUpload(ref, "attachment-1", ENVIRONMENT_ID, "saved-file");
   }
+  if (state.includes("reloaded")) {
+    flushComposerDraftPersistence();
+    await useComposerDraftStore.persist.rehydrate();
+    if (withFile)
+      await vi.waitFor(() =>
+        expect(composer.ref?.current?.getSendContext().files[0]?.file).toBeNull(),
+      );
+  }
   const retry = state === "retried" || state.endsWith(" retry");
   if (retry) {
     if (state !== "retried") {
@@ -646,12 +669,25 @@ it.each([
         expect(readThreadProjection(ref)?.projection.runs[0]?.completedAt).not.toBeNull(),
       );
     }
-    await send();
+    const retrying = send();
+    if (state === "newer draft during failed retry") {
+      await vi.waitFor(() => expect(commands).toHaveLength(2));
+      await editor.fill("A different question");
+    }
+    transport.retryReply.resolve();
+    await retrying;
     expect(commands[1]).toMatchObject({
+      text: first.text,
       commandId: first.commandId,
       messageId: first.messageId,
       deliveryIntent: "steer",
     });
+  }
+  if (state === "newer draft during failed retry") {
+    await expect
+      .element(page.getByText("Message not sent", { exact: true }))
+      .not.toBeInTheDocument();
+    await expect.element(page.getByText("Delivery unconfirmed", { exact: true })).toBeVisible();
   }
   if (state === "failed retry") {
     await expect.element(editor).toHaveTextContent(text);
@@ -675,7 +711,11 @@ it.each([
   });
   await vi.waitFor(() => expect(localStorage.getItem(journal)).toBeNull());
   await vi.waitFor(() =>
-    expect(editor.element().textContent).toBe(state === "edited" ? "A different question" : ""),
+    expect(editor.element().textContent).toBe(
+      state === "edited" || state === "newer draft during failed retry"
+        ? "A different question"
+        : "",
+    ),
   );
   expect(commands).toHaveLength(retry ? 2 : 1);
   if (state === "untouched" || state === "dismissed" || state === "rehydrated") {
@@ -684,6 +724,41 @@ it.each([
     expect(commands).toHaveLength(2);
     expect(commands[1]?.commandId).not.toBe(first.commandId);
   }
+});
+
+it("keeps an ordinary retry on plain Enter when a new run now defaults to steer", async () => {
+  const name = "ordinary-retry";
+  await using _app = await openThread(name, "codex", "gpt-5.4", [CODEX_PROVIDER], {
+    followUpBehavior: "steer",
+  });
+  using transport = loseFirstReceipt();
+  const thread = threadWithHistory(name, 2);
+  const ref = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  await editor.fill("Check the sample size");
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(transport.commands).toHaveLength(1));
+  transport.reply.resolve();
+  await expect.element(page.getByText("Delivery unconfirmed", { exact: true })).toBeVisible();
+  await emitThreadEvent(thread.id, {
+    type: "run.created",
+    payload: { ...thread.runs[1]!, status: "running", completedAt: null },
+  });
+  await vi.waitFor(() =>
+    expect(readThreadProjection(ref)?.projection.runs.at(-1)?.status).toBe("running"),
+  );
+  await editor.click();
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() =>
+    expect(draftSendState(scopedThreadKey(ref)).sendInFlight.current).toBe(false),
+  );
+  const first = transport.commands[0]!;
+  if (first.type !== "message.dispatch") throw new Error("Expected dispatch");
+  expect(first.deliveryIntent).not.toBe("steer");
+  expect(transport.commands[1]).toMatchObject({
+    commandId: first.commandId,
+    messageId: first.messageId,
+    deliveryIntent: first.deliveryIntent,
+  });
 });
 
 it.each(["running", "ended"] as const)(

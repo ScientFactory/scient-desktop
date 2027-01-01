@@ -424,6 +424,7 @@ const UnconfirmedSubmission = Schema.Struct({
   target: Schema.String,
   messageId: MessageId,
   delivery: Schema.Literals(["auto", "queue", "steer", "restart"]),
+  uploadedFileFingerprint: Schema.optionalKey(Schema.String),
 });
 export type UnconfirmedSubmission = typeof UnconfirmedSubmission.Type;
 // SCIENT-FORK:END
@@ -3124,7 +3125,8 @@ function toHydratedThreadDraft(
       ...(persistedDraft.previewAnnotations ?? []).map(previewAnnotationContextReference),
       ...(persistedDraft.threadContexts ?? []).map(threadContextReference),
       ...(persistedDraft.environmentContexts ?? []).map(environmentContextReference),
-      ...files.map(fileContextReference),
+      // SCIENT-FORK: Rehydration must not insert chips into an already submitted prompt.
+      ...(persistedDraft.unconfirmedSend ? [] : files.map(fileContextReference)),
     ]),
     images,
     files,

@@ -1315,6 +1315,39 @@ describe("mounted composer send admission owner", () => {
   });
 
   // SCIENT-FORK:START — private composer fixture.
+  it.each([false, true])(
+    "never consumes an approval on a blocked retry (feedback %s)",
+    async (supportsFeedback) => {
+      const requestId = RuntimeRequestId.make("retry-approval");
+      const respond = vi.fn(async () => AsyncResult.success(undefined));
+      await using fixture = await setup({
+        pendingApprovals: [
+          {
+            requestId,
+            requestKind: "command",
+            createdAt: "2026-10-24T00:00:00Z",
+            responseCapability: "live",
+            supportsFeedback,
+          },
+        ],
+        onRespondToApproval: respond,
+      });
+      fixture.context = { ...fixture.context, shownPendingApprovalIds: [requestId] };
+      const draft = fixture.input.composerDraftTarget;
+      markUnconfirmedDraft(draft, {
+        target: composerTargetKey(draft),
+        messageId: MessageId.make("missing-id"),
+        delivery: "auto",
+      });
+      await fixture.send();
+      expect(respond).not.toHaveBeenCalled();
+      expect(fixture.command).not.toHaveBeenCalled();
+      expect(useComposerDraftStore.getState().getComposerDraft(draft)?.prompt).toBe(
+        fixture.context.prompt,
+      );
+    },
+  );
+
   it("refuses to silently change a restored queue operation into an explicit steer", async () => {
     await using fixture = await setup();
     const draft = fixture.input.composerDraftTarget;
