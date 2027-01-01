@@ -231,6 +231,76 @@ export function untrackedInTheWay(worktree, target) {
   return [...found].sort();
 }
 
+const releaseWorkflow = ".github/workflows/release.yml";
+
+// AUTO_MERGE holds ort's original conflict text, before rerere or any hand edits.
+// Only replace complete, ordinary text conflicts. Keep Git's index unmerged for review.
+export function prepareOwnedConflicts(root) {
+  const prepared = [];
+  const manual = [];
+  const candidates = nulPaths(
+    git(root, ["diff", "--name-only", "--diff-filter=U", "-z", "--", "docs/user/", releaseWorkflow])
+      .stdout,
+  );
+  for (const path of candidates) {
+    const file = NodePath.join(root, path);
+    const object = (spec) => {
+      const result = git(root, ["rev-parse", "-q", "--verify", spec], { allowConflict: true });
+      return result.status === 0 ? result.stdout.trim() : null;
+    };
+    const stages = nulPaths(git(root, ["ls-files", "-u", "-z", "--", `:(literal)${path}`]).stdout);
+    const [base, ours, theirs] = [1, 2, 3].map((stage) => object(`:${stage}:${path}`));
+    const original = object(`AUTO_MERGE:${path}`);
+    const stat = NodeFS.lstatSync(file, { throwIfNoEntry: false });
+    if (
+      !base ||
+      !ours ||
+      !theirs ||
+      !original ||
+      !stat?.isFile() ||
+      stat.nlink !== 1 ||
+      NodeFS.realpathSync(file) !== NodePath.join(NodeFS.realpathSync(root), path) ||
+      !stages.every((entry) => entry.startsWith("100644 ")) ||
+      ours !== object(`HEAD:${path}`) ||
+      theirs !== object(`MERGE_HEAD:${path}`) ||
+      base !== object(output(root, ["merge-base", "HEAD", "MERGE_HEAD"]) + ":" + path) ||
+      original !== output(root, ["hash-object", "--no-filters", "--", path])
+    ) {
+      manual.push(path);
+      continue;
+    }
+    // Use only the marker regions. Re-merging whole blobs could lose clean hunks
+    // produced by the user's merge strategy, attributes or diff algorithm.
+    const source = NodeFS.readFileSync(file);
+    const text = source.toString("utf8");
+    const target = output(root, ["rev-parse", "MERGE_HEAD"]);
+    const markers = text.match(/^(?:<{7}|>{7}|={7}|[|]{7}).*$/gmu) ?? [];
+    const expected = ["<<<<<<< HEAD", "=======", ">>>>>>> " + target];
+    if (
+      !markers.length ||
+      markers.length % 3 ||
+      markers.some((m, i) => m !== expected[i % 3]) ||
+      !Buffer.from(text).equals(source) ||
+      text.includes("\0") ||
+      text.includes("\r")
+    ) {
+      manual.push(path);
+      continue;
+    }
+    const proposed = text.replace(
+      /^<<<<<<< HEAD\n([\s\S]*?)^=======\n[\s\S]*?^>>>>>>> [^\n]*\n/gmu,
+      (_, owned) => owned,
+    );
+    if (proposed.includes("<<<<<<< HEAD")) {
+      manual.push(path);
+      continue;
+    }
+    NodeFS.writeFileSync(file, proposed);
+    prepared.push(path);
+  }
+  return { prepared, manual };
+}
+
 /**
  * Runs the upstream merge of `target` in `worktree` with the translation-catalog driver enabled for
  * this one command, then keeps replaced T3 files deleted and reports catalogs that need a person.
@@ -282,6 +352,7 @@ function upstreamMerge(worktree, target, { from = "HEAD" } = {}) {
     throw new Error("Merge failed without unresolved paths");
   }
   const replaced = resolveReplacedPaths(worktree);
+  const ownedConflicts = prepareOwnedConflicts(worktree);
   const catalogs = reportCatalogs(worktree);
   const unmergedPaths = unmerged();
   return {
@@ -290,6 +361,7 @@ function upstreamMerge(worktree, target, { from = "HEAD" } = {}) {
         ? "awaiting-review"
         : "needs-resolution",
     unmergedPaths,
+    ownedConflicts,
     keptDeleted: replaced.removed,
     replacedKept: replaced.kept,
     replacedUnclassified: replaced.unclassified,
@@ -600,6 +672,16 @@ export function inspectAlignment(argv, { cwd = process.cwd() } = {}) {
     replacedUnclassified: unclassifiedPaths(officialPaths),
     replacedChanges: replacedPathCommits(root, previous, target),
     helpChanges: helpPageChanges(root, base, previous, target),
+    releaseChanges: output(root, [
+      "log",
+      "--reverse",
+      "--format=%h %s",
+      `${previous}..${target}`,
+      "--",
+      releaseWorkflow,
+    ])
+      .split("\n")
+      .filter(Boolean),
     catalogMergeLog: conflicts.catalogLog,
     worktree: args["--worktree"],
     branch: args["--branch"],
@@ -823,6 +905,23 @@ function printPlan(plan, result) {
         .join(", ");
       process.stdout.write(`  - ${change.commit}: ${pages} — \n`);
     }
+  }
+  if (plan.releaseChanges.length)
+    process.stdout.write(
+      "Incoming release workflow changes (review each, including clean edits):\n",
+    );
+  for (const commit of plan.releaseChanges) {
+    process.stdout.write(
+      `  - ${commit}: ${releaseWorkflow} — review build and publication safeguards, record decision\n`,
+    );
+  }
+  if (result) {
+    for (const path of result.ownedConflicts.prepared)
+      process.stdout.write(
+        `Prepared Scient conflict hunks, still unmerged. Review discarded text before staging:\n  git diff AUTO_MERGE -- '${path.replaceAll("'", "'\\''")}'\n`,
+      );
+    for (const path of result.ownedConflicts.manual)
+      process.stdout.write(`Manual review required, left untouched: ${path}\n`);
   }
   const review = catalogReview(plan.catalogMergeLog);
   process.stdout.write(
