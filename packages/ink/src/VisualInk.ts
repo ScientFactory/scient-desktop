@@ -1789,8 +1789,37 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
     }
     return null;
   }
+  // Inline math reads left to right inside right-to-left prose. Enter at
+  // the visually adjacent end. Leave through the opposite prose boundary.
+  function horizontalNeighbor(
+    point: InkPoint,
+    direction: number,
+    next = adjacent(point, direction),
+  ) {
+    const block = paper.block(point.block);
+    const inMath = block.fields[point.field]!.math;
+    const nextIsMath = next?.block === point.block && block.fields[next.field]!.math;
+    if (
+      inMath === nextIsMath ||
+      (!block.paragraph && !block.richParagraph) ||
+      !painted.get(point.block)?.element.matches(":dir(rtl)")
+    )
+      return next;
+    const step = inMath ? -direction : direction;
+    let edge = point.field;
+    while (block.fields[edge + step]?.math) edge += step;
+    if (inMath) return adjacent({ ...point, field: edge }, step);
+    return {
+      block: point.block,
+      field: edge,
+      caret: step > 0 ? block.fields[edge]!.text.length : 0,
+    };
+  }
   function move(direction: number, horizontal = false) {
-    let target = adjacent(active ?? { block: 0, field: -direction, caret: 0 }, direction);
+    let target =
+      horizontal && active
+        ? horizontalNeighbor(active, direction)
+        : adjacent(active ?? { block: 0, field: -direction, caret: 0 }, direction);
     // Tab and initial focus visit arguments. Horizontal arrows also
     // visit the containing row immediately before and after each atom.
     while (target && !horizontal && paper.block(target.block).fields[target.field]?.cellBoundary)
@@ -2014,7 +2043,7 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
           (neighbor.block !== active.block ||
             paper.block(neighbor.block).fields[neighbor.field]?.math)
         ) {
-          choose(neighbor);
+          choose(horizontalNeighbor(active, backward ? -1 : 1, neighbor) ?? neighbor);
           e.preventDefault();
           return;
         }

@@ -691,3 +691,26 @@ it("keeps a selection that moved on before the hidden input reported its last ch
   expect(sel.focusNode).toBe(after);
   expect(f.view.readSelection().selectedText).toBe("ב x ");
 });
+
+it("traverses an inline formula in both visual directions inside Hebrew prose", async () => {
+  using f = mounted("לפני $xy$ אחרי.");
+  const first = activeRun(f.host).firstChild!;
+  document.getSelection()!.collapse(first, first.textContent!.length);
+  const at = () => {
+    const { active, selectionStart } = f.view.readSelection();
+    return [active?.field, selectionStart];
+  };
+  for (const caret of [2, 1, 0]) {
+    await userEvent.keyboard("{ArrowLeft}");
+    expect(at()).toEqual([1, caret]);
+  }
+  await userEvent.keyboard("{ArrowLeft}");
+  expect(at()).toEqual([2, 0]);
+  for (const caret of [0, 1, 2]) {
+    await userEvent.keyboard("{ArrowRight}");
+    expect(at()).toEqual([1, caret]);
+  }
+  await userEvent.keyboard("{ArrowRight}");
+  expect(at()).toEqual([0, "לפני ".length]);
+  expect(f.doc.paper.canUndo).toBe(false);
+});
