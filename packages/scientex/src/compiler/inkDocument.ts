@@ -49,7 +49,7 @@ import {
   insertMathStructure,
   mathTemplates,
 } from "./inkMathInput";
-import { editableFragmentLimit } from "./model";
+import { editableFragmentLimit, projectionLimit } from "./model";
 import { createActions } from "./inkActions";
 import { createCommand } from "./inkCommands";
 import {
@@ -794,6 +794,13 @@ export function createInkSession(
     record(step, group);
     return publishEdit(step.after.point, step.at, step.before.items, step.after.items);
   }
+  // Replacing one field passes the whole resulting string. A paragraph
+  // already visible in the editor can be larger than a fresh fragment.
+  function editLimit(current: Entry) {
+    return current.view.paragraph || current.view.richParagraph
+      ? Math.min(projectionLimit, current.source.length + editableFragmentLimit)
+      : editableFragmentLimit;
+  }
   function compile(
     current: Entry,
     value: string,
@@ -802,7 +809,7 @@ export function createInkSession(
     allowTypeChange = false,
   ) {
     if (
-      value.length > editableFragmentLimit &&
+      value.length > editLimit(current) &&
       (!current.view.table || value.length > current.source.length + editableFragmentLimit)
     )
       return null;
@@ -1243,7 +1250,7 @@ export function createInkSession(
             ? /\\end\s*\{\s*verbatim\s*\}/u.test(text)
             : /\\end\s*\{\s*lstlisting\s*\}/u.test(text))
         : unsafe.test(text)) ||
-      text.length > editableFragmentLimit ||
+      text.length > editLimit(current) ||
       !Number.isInteger(point.caret) ||
       point.caret < 0 ||
       point.caret > text.length ||

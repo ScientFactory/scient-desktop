@@ -259,6 +259,27 @@ it("types literal TeX punctuation into prose without changing the following math
   expect(doc.source()).toBe(before);
 });
 
+it("keeps existing long prose editable without allowing unbounded single edits", () => {
+  const text = "word ".repeat(3200) + "end";
+  for (const tail of ["", " $x$.", " \\unknown{protected}."]) {
+    const doc = open(text + tail);
+    const p = doc.paper;
+    const before = doc.source();
+    const point = { block: 0, field: 0, caret: 1 };
+    const field = p.block(0).fields[0]!.text;
+    expect(p.replace(p.revision, point, "!" + field)).toBe(true);
+    expect(doc.source()).toBe(before.replace(text, "!" + text));
+    expect(p.typeText!(p.revision, point, "%")).toBe("inserted");
+    expect(doc.source()).toBe(before.replace(text, "!\\%" + text));
+    expect(p.block(0)).toEqual(createScientexSession(doc.source()).paper.block(0));
+    expect(p.history(false)).toBe(true);
+    expect(p.history(false)).toBe(true);
+    expect(doc.source()).toBe(before);
+    expect(p.replace(p.revision, point, "a".repeat(25000))).toBe(false);
+    expect(doc.source()).toBe(before);
+  }
+});
+
 it("preserves the column layout when escaping and erasing a symbol inside a paragraph", () => {
   const source =
     "\\documentclass[twocolumn]{article}\n\\begin{document}\n\\section{Intro}\n\nFirst paragraph.\n\nEnd.\n\\end{document}";
