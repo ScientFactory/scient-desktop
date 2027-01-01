@@ -1,5 +1,6 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- observes the children the launcher spawns with Node built-ins.
 import type * as NodeChildProcess from "node:child_process";
+import * as NodeSqlite from "node:sqlite";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, expect, it } from "@effect/vitest";
@@ -7,8 +8,8 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import { vi } from "vite-plus/test";
-import { SERVICE_ENV_FILE } from "./cloud/serviceProtocol.ts";
-import { main } from "./serviceLauncher.ts";
+import { SERVICE_ENV_FILE, SERVICE_LAUNCHER_PROTOCOL } from "./cloud/serviceProtocol.ts";
+import { Launcher, main, writeServiceState } from "./serviceLauncher.ts";
 
 const spawnedChildren = vi.hoisted((): Array<NodeChildProcess.ChildProcess> => []);
 
@@ -165,6 +166,68 @@ process.exit(0);
       ).pipe(Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())));
 
       assert.equal(yield* fs.readFileString(path.join(path.dirname(entryPath), "home")), root);
+    }),
+  );
+
+  // The other launcher tests shorten these two waits.
+  it.effect("waits two seconds for an update's reply and five for a database another holds", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "scient-service-launcher-waits-" });
+      const statePath = path.join(root, "runtime", "service-state.json");
+      const dbPath = path.join(root, "userdata", "statev2.sqlite");
+      yield* fs.makeDirectory(path.dirname(dbPath), { recursive: true });
+      using holder = new NodeSqlite.DatabaseSync(dbPath);
+      holder.exec("CREATE TABLE events (payload TEXT); INSERT INTO events VALUES ('kept')");
+      holder.exec("BEGIN; SELECT * FROM events");
+      for (const version of ["1.0.0", "1.1.0"]) {
+        yield* writeFakeRuntime(
+          fs,
+          path,
+          path.join(root, "runtime", "versions", version),
+          `const { update } = JSON.parse(process.env.T3_SERVICE_LAUNCHER_CONTEXT);
+if (update === undefined) {
+  process.send({ type: "request-update", targetVersion: "1.1.0", dbPath: ${JSON.stringify(dbPath)} });
+  setInterval(() => {}, 1_000);
+} else process.exit(update.status === "pending" ? 1 : 0);
+`,
+        );
+      }
+      const state = { protocol: SERVICE_LAUNCHER_PROTOCOL, activeVersion: "1.0.0" } as const;
+      yield* Effect.promise(() => writeServiceState(statePath, state));
+
+      // These two waits pass at once, and the clock the launcher reads moves with them.
+      const waits: Array<number> = [];
+      const { setTimeout, performance } = globalThis;
+      const now = performance.now.bind(performance);
+      const timers = vi.spyOn(globalThis, "setTimeout").mockImplementation(((
+        run: () => void,
+        ms: number,
+      ) => {
+        if (ms !== 2_000 && ms !== 100) return setTimeout(run, ms);
+        waits.push(ms);
+        return setTimeout(run, 0);
+      }) as typeof setTimeout);
+      const clock = vi
+        .spyOn(performance, "now")
+        .mockImplementation(() => now() + waits.reduce((total, ms) => total + ms, 0));
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          timers.mockRestore();
+          clock.mockRestore();
+        }),
+      );
+      yield* Effect.promise(() =>
+        expect(new Launcher(root, state).run()).rejects.toThrow("exited unexpectedly (0)"),
+      );
+
+      assert.equal(waits[0], 2_000);
+      const held = waits.slice(1);
+      assert.isTrue(held.every((ms) => ms === 100));
+      // Real time passes too, so a slow machine needs fewer looks.
+      assert.isAbove(held.length, 25);
+      assert.isAtMost(held.length, 50);
     }),
   );
 });

@@ -1253,7 +1253,7 @@ it("sends a key from the accounts world only for the very field, button and chal
     };
     const withButton = `<form ${answers}>${label}<input id="code" autocomplete="one-time-code"><button id="go">Verify</button></form>`;
     const noButton = `<form ${answers}>${label}<input id="code" autocomplete="one-time-code"></form>`;
-    expect(await send(withButton)).toMatchObject({ outcome: "sent", sent: 1 });
+    expect(await send(withButton, "", 250)).toMatchObject({ outcome: "sent", sent: 1 });
     // A key goes only by the person's own press: an enabled native submitter its field's form owns.
     // regression: an authenticator's box was sent through a button another form owns. Its form owns
     // none, so nothing is sent, and the other form never submits.
@@ -1310,7 +1310,7 @@ it("sends a key from the accounts world only for the very field, button and chal
     // The page's one plain box, by a saved key (AMENDMENTS 63a): sent while nothing on the page
     // speaks of a delivered code, and never as an authenticator's.
     const plainBox = `<form ${answers}><p id="say">Enter the 6-digit code.</p><input id="code" autocomplete="one-time-code" inputmode="numeric"><button id="go">Verify</button></form>`;
-    expect(await send(plainBox, "", undefined, undefined, "generic")).toMatchObject({
+    expect(await send(plainBox, "", 250, undefined, "generic")).toMatchObject({
       outcome: "sent",
       sent: 1,
     });
@@ -1341,7 +1341,7 @@ it("sends a key from the accounts world only for the very field, button and chal
       outcome: expect.stringMatching(/changed/),
       sent: 0,
     });
-    expect(await send(plainBox, unsaid, undefined, undefined, "generic", true)).toMatchObject({
+    expect(await send(plainBox, unsaid, 250, undefined, "generic", true)).toMatchObject({
       outcome: "sent",
       sent: 1,
     });
@@ -1382,10 +1382,10 @@ it("sends a key from the accounts world only for the very field, button and chal
     // for, and nothing is sent again.
     const posting = (to: string) =>
       `<form onsubmit="event.preventDefault(); fetch('${to}', { method: 'POST', body: document.getElementById('code').value });">${label}<input id="code" autocomplete="one-time-code"><button id="go">Verify</button></form>`;
-    // The site answers after 4 s, past the look for an answer: the send returns only with it.
+    // The site answers after 1 s, past the look for an answer: the send returns only with it.
     const answeredLate = async (html: string) => {
-      const sending = send(html);
-      await page.waitForTimeout(4_000);
+      const sending = send(html, "", 500);
+      await page.waitForTimeout(1_000);
       await answerHeld();
       return sending;
     };

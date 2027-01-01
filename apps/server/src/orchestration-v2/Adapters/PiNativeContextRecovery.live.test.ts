@@ -105,7 +105,6 @@ it.layer(layer, { excludeTestServices: true })("real Pi native V2 context recove
               "c".repeat(outcome === "still-full" ? 50000 : 32000) +
                 (outcome === "success" ? " Unique recovered pending task pi-native-success." : ""),
             ];
-            if (outcome === "success") inputs.push("/compact");
             for (const [index, input] of inputs.entries()) {
               const offset = c.events.length;
               yield* h.send(runtime, thread, index + 1, input);

@@ -22,10 +22,8 @@ import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { layer as OrchestrationEventStoreLive } from "../persistence/OrchestrationEventStore.ts";
-import {
-  layerFromPath as makeSqlitePersistenceLive,
-  layerMemory as SqlitePersistenceMemory,
-} from "../persistence/Sqlite.ts";
+import { layerMemory as SqlitePersistenceMemory } from "../persistence/Sqlite.ts";
+import { layerFromMigratedPath as makeSqlitePersistenceLive } from "../testUtils/migratedDatabaseFile.ts";
 import { OrchestrationEventStore } from "../persistence/OrchestrationEventStore.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";

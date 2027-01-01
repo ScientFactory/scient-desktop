@@ -35,10 +35,8 @@ import { ServerConfig } from "../../config.ts";
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
 import * as GitWorkflow from "../../git/GitWorkflowService.ts";
 import * as GitManager from "../../git/GitManager.ts";
-import {
-  layerFromPath as makeSqlitePersistenceLive,
-  layerMemory as SqlitePersistenceMemory,
-} from "../../persistence/Sqlite.ts";
+import { layerMemory as SqlitePersistenceMemory } from "../../persistence/Sqlite.ts";
+import { layerFromMigratedPath as makeSqlitePersistenceLive } from "../../testUtils/migratedDatabaseFile.ts";
 import { ConversationImporter } from "../../scient/conversationImport/ConversationImporter.ts";
 import {
   createNativeProjects,

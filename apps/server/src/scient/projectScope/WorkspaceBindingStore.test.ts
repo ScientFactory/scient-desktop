@@ -10,10 +10,8 @@ import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
-import {
-  layerFromPath as makeSqlitePersistenceLive,
-  layerMemory as SqlitePersistenceMemory,
-} from "../../persistence/Sqlite.ts";
+import { layerMemory as SqlitePersistenceMemory } from "../../persistence/Sqlite.ts";
+import { layerFromMigratedPath as makeSqlitePersistenceLive } from "../../testUtils/migratedDatabaseFile.ts";
 import {
   type ObservedWorkspaceEvidence,
   WorkspaceAuthorityGeneration,

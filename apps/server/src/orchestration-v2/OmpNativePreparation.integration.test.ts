@@ -17,7 +17,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as SqlClient from "effect/sql/SqlClient";
 import { persistChatAttachments } from "../AttachmentPersistence.ts";
 import * as ServerConfig from "../config.ts";
-import { layerFromPath as makeSqlitePersistenceLive } from "../persistence/Sqlite.ts";
+import { layerFromMigratedPath as makeSqlitePersistenceLive } from "../testUtils/migratedDatabaseFile.ts";
 import { ompTarget } from "../provider/omp/OmpTarget.ts";
 import { scriptedOmpRpc } from "../provider/testUtils/scriptedOmpRpc.ts";
 import { makeOmpAdapterV2 } from "./Adapters/OmpAdapterV2.ts";

@@ -39,7 +39,7 @@ import {
   resolveAttachmentPath,
 } from "../attachmentStore.ts";
 import { ServerConfig } from "../config.ts";
-import { layerFromPath as makeSqlitePersistenceLive } from "../persistence/Sqlite.ts";
+import { layerFromMigratedPath as makeSqlitePersistenceLive } from "../testUtils/migratedDatabaseFile.ts";
 import { ProjectCloneTracker } from "../project/ProjectCloneTracker.ts";
 import { claimPendingAttachments } from "./AttachmentClaims.ts";
 import {

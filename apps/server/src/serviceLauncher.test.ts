@@ -23,7 +23,7 @@ import {
 import {
   countExtents,
   databaseBackupBlocker,
-  Launcher,
+  Launcher as ProductionLauncher,
   main,
   readServiceEnvironment,
   readServiceState,
@@ -41,6 +41,15 @@ import {
   SERVICE_LAUNCHER_PROTOCOL,
   SERVICE_STOP_MARKER_FILE,
 } from "./cloud/serviceProtocol.ts";
+
+// SCIENT-FORK:START — these tests need the order of an update's steps, not production's waits for
+// the reply to arrive and for another process to close the database.
+class Launcher extends ProductionLauncher {
+  constructor(...[baseDir, state, options]: ConstructorParameters<typeof ProductionLauncher>) {
+    super(baseDir, state, { handoffDelayMs: 20, databaseLockWaitMs: 250, ...options });
+  }
+}
+// SCIENT-FORK:END
 
 const writeSparseFile = (filePath: string, size: number) =>
   Effect.gen(function* () {

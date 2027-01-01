@@ -332,7 +332,17 @@ export const layerFromPath = makeLayerFromPath((_dbPath, filesystemPaths, writeM
   makeLayerSetup(runMigrations(), filesystemPaths, { writeMigrationGuard }),
 );
 
-export const layerMemory = NodeSqliteClient.layerMemory(layerSetup);
+// SCIENT-FORK:START — in a test run the first database is migrated once for every process
+// (testUtils/databaseImage.globalSetup.ts). Tests of the migrations themselves use the second one.
+// It has its own setup: a setup layer both used would run for one of two databases built together.
+export const layerMemory = NodeSqliteClient.layerMemory(
+  layerSetup,
+  () => process.env.SCIENT_TEST_DATABASE_IMAGE,
+);
+export const layerMemoryMigratedHere = NodeSqliteClient.layerMemory(
+  makeLayerSetup(runMigrations()),
+);
+// SCIENT-FORK:END
 
 const makeLayerConfig = <E, R>(
   fromPath: (dbPath: string) => Layer.Layer<SqlClient.SqlClient, E, R>,

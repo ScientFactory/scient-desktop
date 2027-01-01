@@ -16,7 +16,9 @@ import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/provi
 import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as ChildProcess from "effect/process/ChildProcess";
@@ -26,14 +28,22 @@ import * as ProviderInstances from "../provider/ProviderInstanceRegistry.ts";
 import { CheckpointStore } from "../checkpointing/CheckpointStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
+import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
+import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
-import { OrchestratorV2, type OrchestratorV2Error } from "./Orchestrator.ts";
+import {
+  OrchestratorProviderWorkDeferredError,
+  OrchestratorV2,
+  type OrchestratorV2Error,
+} from "./Orchestrator.ts";
 import { OrchestrationEffectWorkerV2 } from "./EffectWorker.ts";
+import { EventSinkV2 } from "./EventSink.ts";
+import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import {
@@ -86,6 +96,13 @@ const withInitiatedWork = <A, E, R>(
     closes: () => number;
     loads: () => number;
     markNativeRunning: Effect.Effect<void>;
+    /** The manager has asked the native session to stop admitting work. */
+    closeRequested: Effect.Effect<void, Cause.TimeoutError>;
+    /** Parks the next checkpoint capture just before it writes its Git ref. */
+    holdCapture: Effect.Effect<{
+      readonly entered: Effect.Effect<void, Cause.TimeoutError>;
+      readonly release: Effect.Effect<void>;
+    }>;
     waitFor: (
       predicate: (p: OrchestrationV2ThreadProjection) => boolean,
     ) => Effect.Effect<OrchestrationV2ThreadProjection, OrchestratorV2Error>;
@@ -94,6 +111,7 @@ const withInitiatedWork = <A, E, R>(
     manualWorker?: boolean;
     restricted?: boolean;
     unknownNativeCwd?: boolean;
+    withoutAdmission?: boolean;
   } = {},
 ) =>
   Effect.scoped(
@@ -140,6 +158,33 @@ const withInitiatedWork = <A, E, R>(
         yield* Queue.offer(dropReceipts, workId);
       });
       let loads = 0;
+      const closeRequested = yield* Deferred.make<void>();
+      let parkCapture: Effect.Effect<void> = Effect.void;
+      const holdCapture = Effect.gen(function* () {
+        const entered = yield* Deferred.make<void>();
+        const released = yield* Deferred.make<void>();
+        parkCapture = Effect.suspend(() => {
+          parkCapture = Effect.void;
+          return Deferred.succeed(entered, undefined).pipe(
+            Effect.andThen(Deferred.await(released)),
+          );
+        });
+        return {
+          entered: Deferred.await(entered).pipe(Effect.timeout("10 seconds")),
+          release: Effect.asVoid(Deferred.succeed(released, undefined)),
+        };
+      });
+      const vcsProcessLayer = Layer.effect(
+        VcsProcess.VcsProcess,
+        Effect.map(VcsProcess.VcsProcess, (process) => ({
+          run: (input: VcsProcess.VcsProcessInput) =>
+            (input.operation === VcsProcess.CHECKPOINT_CAPTURE_OPERATION &&
+            input.args.includes("update-ref")
+              ? Effect.suspend(() => parkCapture)
+              : Effect.void
+            ).pipe(Effect.andThen(process.run(input))),
+        })),
+      ).pipe(Layer.provide(VcsProcess.layer), Layer.provide(NodeServices.layer));
       let markNativeRunning: Effect.Effect<void> = Effect.die("Native session must be open");
       let emitWork: (workId: string, overrides?: WorkOverrides) => Effect.Effect<void> = () =>
         Effect.die("Native session must be open");
@@ -246,27 +291,36 @@ const withInitiatedWork = <A, E, R>(
                   providerSessionId: input.providerSessionId,
                   mcpSessionInjection: true,
                   providerSession: nativeSession,
-                  withInitiatedWorkAdmission: (identity, commit) =>
-                    Effect.gen(function* () {
-                      if (
-                        !live ||
-                        !buffered.has(identity.workId) ||
-                        identity.threadId !== threadId ||
-                        identity.providerThreadId !== nativeThread.id ||
-                        identity.providerSessionId !== input.providerSessionId ||
-                        identity.providerInstanceId !== instanceId ||
-                        identity.driver !== driver
-                      )
-                        return Option.none();
-                      return Option.some(yield* commit);
-                    }).pipe(generationFence.withPermits(1)),
+                  ...(options.withoutAdmission
+                    ? {}
+                    : {
+                        withInitiatedWorkAdmission: <A, E, R>(
+                          identity: ProviderAdapter.ProviderAdapterV2InitiatedWorkIdentity,
+                          commit: Effect.Effect<A, E, R>,
+                        ) =>
+                          Effect.gen(function* () {
+                            if (
+                              !live ||
+                              !buffered.has(identity.workId) ||
+                              identity.threadId !== threadId ||
+                              identity.providerThreadId !== nativeThread.id ||
+                              identity.providerSessionId !== input.providerSessionId ||
+                              identity.providerInstanceId !== instanceId ||
+                              identity.driver !== driver
+                            )
+                              return Option.none<A>();
+                            return Option.some(yield* commit);
+                          }).pipe(generationFence.withPermits(1)),
+                      }),
                   invalidateInitiatedWork: (reserve = Effect.succeed(true)) =>
                     Effect.gen(function* () {
                       if (!(yield* reserve)) return false;
                       live = false;
                       buffered.clear();
                       return true;
-                    }).pipe(generationFence.withPermits(1)),
+                    }).pipe(generationFence.withPermits(1), (invalidated) =>
+                      Deferred.succeed(closeRequested, undefined).pipe(Effect.andThen(invalidated)),
+                    ),
                   events: Stream.fromQueue(events),
                   ensureThread: (thread) =>
                     Effect.sync(() => {
@@ -375,6 +429,7 @@ const withInitiatedWork = <A, E, R>(
           databaseLayer: database,
           runtimePolicyLayer,
           configureMcp: true,
+          vcsProcessLayer,
           runEffectWorker: !options.manualWorker,
         },
       );
@@ -470,6 +525,8 @@ const withInitiatedWork = <A, E, R>(
           loads: () => loads,
           markNativeRunning: Effect.suspend(() => markNativeRunning),
           dropped: () => dropped,
+          closeRequested: Deferred.await(closeRequested).pipe(Effect.timeout("10 seconds")),
+          holdCapture,
           waitFor,
         });
       }).pipe(Effect.provide(layer.pipe(Layer.provideMerge(runtimePolicyLayer))));
@@ -787,5 +844,215 @@ it.live("refuses unknown captured cwd without assigning the relocated project wo
         assert.equal(closes(), 0);
       }),
     { unknownNativeCwd: true },
+  ),
+);
+
+const isDeferred = Schema.is(OrchestratorProviderWorkDeferredError);
+
+/** A second user turn has ended and its checkpoint is not saved, with native work offered twice. */
+const withWorkHeldForCheckpoint = <A, E, R>(
+  run: (
+    h: Parameters<Parameters<typeof withInitiatedWork>[0]>[0] & {
+      readonly saveCheckpoint: Effect.Effect<void>;
+    },
+  ) => Effect.Effect<A, E, R>,
+) =>
+  withInitiatedWork((h) =>
+    Effect.gen(function* () {
+      const capture = yield* h.holdCapture;
+      yield* h.orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("second:initiated"),
+        threadId,
+        messageId: MessageId.make("second-message:initiated"),
+        text: "Second user message",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* (yield* h.takeOffer).finish;
+      yield* capture.entered;
+      const waiting = yield* Queue.unbounded<void>();
+      yield* h.emitWork("held-work", {
+        dispatchIfCurrent: (dispatch) =>
+          dispatch.pipe(
+            Effect.tapError((error) =>
+              isDeferred(error) ? Queue.offer(waiting, undefined) : Effect.void,
+            ),
+            Effect.asSome,
+          ),
+      });
+      yield* Queue.take(waiting).pipe(Effect.timeout("10 seconds"));
+      yield* Queue.take(waiting).pipe(Effect.timeout("10 seconds"));
+      const held = yield* h.orchestrator.getThreadProjection(threadId);
+      assert.lengthOf(held.runs, 2);
+      assert.equal(held.runs[1]?.status, "completed");
+      assert.isNull(held.runs[1]?.checkpointId);
+      assert.deepEqual(h.adopted, []);
+      assert.equal(h.dropped(), 0);
+      return yield* run({ ...h, saveCheckpoint: capture.release });
+    }),
+  );
+
+it.live("holds native work until the turn before it has its checkpoint, then runs it once", () =>
+  withWorkHeldForCheckpoint(
+    ({ saveCheckpoint, takeOffer, waitFor, workspaceA, adopted, dropped, prompts, closes }) =>
+      Effect.gen(function* () {
+        yield* saveCheckpoint;
+        const work = yield* takeOffer;
+        const source = work.input.message.notification?.source;
+        assert.equal(source?.kind === "provider_work" ? source.workId : undefined, "held-work");
+        const started = yield* waitFor((p) => p.runs.length === 3);
+        const before = started.checkpoints.find((row) => row.id === started.runs[1]?.checkpointId);
+        assert.equal(before?.status, "ready");
+        assert.isTrue(
+          yield* (yield* CheckpointStore).hasCheckpointRef({
+            cwd: workspaceA,
+            checkpointRef: before!.ref,
+          }),
+        );
+        assert.equal(started.runs[2]?.id, work.input.runId);
+        yield* work.finish;
+        const settled = yield* waitFor((p) => captured(p.runs[2]));
+        assert.lengthOf(settled.runs, 3);
+        assert.lengthOf(
+          settled.messages.filter((m) => m.notification?.source.kind === "provider_work"),
+          1,
+        );
+        assert.deepEqual(adopted, ["held-work"]);
+        assert.equal(dropped(), 0);
+        assert.deepEqual(prompts, [
+          expectedNativePrompt("First user message"),
+          expectedNativePrompt("Second user message"),
+        ]);
+        assert.equal(closes(), 0);
+      }),
+  ),
+);
+
+it.live.each(["its session closes", "another native thread takes over"] as const)(
+  "drops held native work once when %s",
+  (loss) =>
+    withWorkHeldForCheckpoint(
+      ({ orchestrator, saveCheckpoint, takeDropped, waitFor, adopted, dropped }) =>
+        Effect.gen(function* () {
+          const { thread, providerThreads } = yield* orchestrator.getThreadProjection(threadId);
+          if (loss === "its session closes")
+            yield* (yield* ProviderSessionManagerV2).close(providerThreads[0]!.providerSessionId!);
+          else
+            yield* (yield* EventSinkV2).write({
+              events: [
+                {
+                  id: EventId.make("initiated:other-owner"),
+                  type: "thread.metadata-updated",
+                  threadId,
+                  occurredAt: yield* DateTime.now,
+                  payload: {
+                    ...thread,
+                    activeProviderThreadId: ProviderThreadId.make("initiated:other-owner"),
+                    updatedAt: yield* DateTime.now,
+                  },
+                },
+              ],
+            });
+          assert.equal(yield* takeDropped.pipe(Effect.timeout("10 seconds")), "held-work");
+          yield* saveCheckpoint;
+          const settled = yield* waitFor((p) => captured(p.runs[1]));
+          assert.lengthOf(settled.runs, 2);
+          assert.isFalse(
+            settled.messages.some((m) => m.notification?.source.kind === "provider_work"),
+          );
+          assert.deepEqual(adopted, []);
+          assert.equal(dropped(), 1);
+        }),
+    ),
+);
+
+it.live("refuses native work from a session that cannot guard its admission", () =>
+  withInitiatedWork(
+    ({ orchestrator, emitWork, takeDropped, adopted }) =>
+      Effect.gen(function* () {
+        yield* emitWork("unguarded-work");
+        assert.equal(yield* takeDropped.pipe(Effect.timeout("10 seconds")), "unguarded-work");
+        assert.lengthOf((yield* orchestrator.getThreadProjection(threadId)).runs, 1);
+        assert.deepEqual(adopted, []);
+      }),
+    { withoutAdmission: true },
+  ),
+);
+
+it.live("admits native work only for its live session, which closes after the commit", () =>
+  withInitiatedWork(({ orchestrator, emitWork, closes, closeRequested }) =>
+    Effect.gen(function* () {
+      const manager = yield* ProviderSessionManagerV2;
+      const offered = yield* Deferred.make<void>();
+      // The work stays with the provider, so this test alone decides when it is admitted.
+      yield* emitWork("guarded-work", {
+        dispatchIfCurrent: () =>
+          Deferred.succeed(offered, undefined).pipe(Effect.andThen(Effect.succeedNone)),
+      });
+      yield* Deferred.await(offered).pipe(Effect.timeout("10 seconds"));
+      const projection = yield* orchestrator.getThreadProjection(threadId);
+      const { id: providerThreadId, providerSessionId } = projection.providerThreads[0]!;
+      const identity: ProviderAdapter.ProviderAdapterV2InitiatedWorkIdentity = {
+        threadId,
+        providerThreadId,
+        driver,
+        providerInstanceId: instanceId,
+        providerSessionId: providerSessionId!,
+        workId: "guarded-work",
+        modelSelection: selection,
+        runtimePolicy: {
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: projection.providerSessions[0]!.cwd,
+        },
+      };
+      const session = Option.getOrThrow(yield* manager.get(identity.providerSessionId));
+      const refused = Effect.die("Refused native work was committed");
+      for (const other of [
+        { threadId: ThreadId.make("thread:other") },
+        { driver: ProviderDriverKind.make("codex") },
+        { providerInstanceId: ProviderInstanceId.make("other-instance") },
+        { providerSessionId: ProviderSessionId.make("other-session") },
+      ])
+        assert.isTrue(
+          Option.isNone(
+            yield* manager.withProviderWorkAdmission({ ...identity, ...other }, session, refused),
+          ),
+        );
+      assert.isTrue(
+        Option.isNone(yield* manager.withProviderWorkAdmission(identity, { ...session }, refused)),
+      );
+
+      const committing = yield* Deferred.make<void>();
+      const commit = yield* Deferred.make<void>();
+      const admitting = yield* manager
+        .withProviderWorkAdmission(
+          identity,
+          session,
+          Deferred.succeed(committing, undefined).pipe(
+            Effect.andThen(Deferred.await(commit)),
+            Effect.as("committed"),
+          ),
+        )
+        .pipe(Effect.forkScoped);
+      yield* Deferred.await(committing).pipe(Effect.timeout("10 seconds"));
+      const closing = yield* manager
+        .close(identity.providerSessionId)
+        .pipe(Effect.forkScoped({ startImmediately: true }));
+      yield* closeRequested;
+      assert.isUndefined(closing.pollUnsafe());
+      assert.isTrue(Option.isSome(yield* manager.get(identity.providerSessionId)));
+      assert.equal(closes(), 0);
+      yield* Deferred.succeed(commit, undefined);
+      assert.deepEqual(yield* Fiber.join(admitting), Option.some("committed"));
+      yield* Fiber.join(closing);
+      assert.equal(closes(), 1);
+      assert.isTrue(
+        Option.isNone(yield* manager.withProviderWorkAdmission(identity, session, refused)),
+      );
+    }),
   ),
 );

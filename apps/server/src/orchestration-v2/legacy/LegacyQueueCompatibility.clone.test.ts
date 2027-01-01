@@ -12,7 +12,7 @@ import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { ServerConfig } from "../../config.ts";
-import { layerMemory as SqlitePersistenceMemory } from "../../persistence/Sqlite.ts";
+import { layerMemoryMigratedHere as SqlitePersistenceMemory } from "../../persistence/Sqlite.ts";
 import * as ProjectCloneTracker from "../../project/ProjectCloneTracker.ts";
 import { SourceControlRepositoryService } from "../../sourceControl/SourceControlRepositoryService.ts";
 import { CodexProviderCapabilities } from "../Adapters/CodexAdapterSupport.ts";

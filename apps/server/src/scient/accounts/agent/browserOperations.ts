@@ -839,6 +839,7 @@ export async function typeAccountValue(
   recording = false,
   dialog: DialogText = () => null,
   assertCurrent?: () => void,
+  timeoutMs = 10_000,
 ) {
   const decoded = decodeType(input);
   if (decoded.secret && decoded.text && browserDebugging())
@@ -935,7 +936,7 @@ export async function typeAccountValue(
       field.dispatchEvent(new Event("change", { bubbles: true }));
       return true;
     })(${encodeType(values)}, ${JSON.stringify(unmasked)})`,
-        10_000,
+        timeoutMs,
         check,
       );
     // A plain box: focused first, then Chromium's names read again, the classifier run again with

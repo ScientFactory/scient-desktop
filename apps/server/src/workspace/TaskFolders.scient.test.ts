@@ -315,7 +315,8 @@ const withSymlinksRefused = <A, E>(
 
 /** A plain folder of repositories beside the agents' own folders and guidance. */
 const multiRepositoryFolder = Effect.gen(function* () {
-  const { fileSystem, path, tmp, run, repository } = yield* fixture;
+  const { removeWorktree } = yield* GitVcsDriver.GitVcsDriver;
+  const { fileSystem, path, tmp, repository } = yield* fixture;
   const shop = path.join(tmp, "shop");
   const api = yield* repository("shop/api");
   const web = yield* repository("shop/web");
@@ -338,10 +339,13 @@ const multiRepositoryFolder = Effect.gen(function* () {
     readonly repositoryPath: string;
     readonly worktreePath: string;
   }) =>
-    run(checkout.repositoryPath, "worktree", "remove", "--force", checkout.worktreePath).pipe(
-      Effect.as(null),
-      Effect.orDie,
-    );
+    // The driver first stops the index refresh it started for the new checkout. Git alone can fail on
+    // the files that refresh is still writing.
+    removeWorktree({
+      cwd: checkout.repositoryPath,
+      path: checkout.worktreePath,
+      force: true,
+    }).pipe(Effect.as(null), Effect.orDie);
   return { fileSystem, path, shop, api, web, originalsIntact, removeCheckout };
 });
 

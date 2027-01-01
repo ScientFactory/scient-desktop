@@ -34,7 +34,7 @@ import {
 } from "../legacy/HistoricalSystemMessage.ts";
 import * as LegacyImporter from "../legacy/LegacyV1ThreadImporter.ts";
 import { layerWithRegistry as makeOrchestratorV2ReplayLayerWithRegistry } from "../../../testkit/ProviderReplayHarness.ts";
-import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
+import { plainWorkspace } from "../../../testkit/PlainWorkspace.ts";
 import { forkConversation } from "../../../testkit/ConversationForkCommand.ts";
 
 const instanceId = ProviderInstanceId.make("codex");
@@ -87,7 +87,7 @@ it.live(
   () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const cwd = yield* checkpointWorkspace("fork-system-attachments");
+        const cwd = yield* plainWorkspace("fork-system-attachments");
         const sql = yield* SqlClient.SqlClient;
         const fs = yield* FileSystem.FileSystem;
         const { attachmentsDir } = yield* ServerConfig;

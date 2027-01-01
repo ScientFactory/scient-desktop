@@ -85,7 +85,12 @@ it.layer(layer, { excludeTestServices: true })("native Pi unpublished startup ow
                             (cause) => new PiRpcError({ operation: "get_state", cause }),
                           ),
                           Effect.andThen(witnessNativePid),
-                          Effect.andThen(Deferred.succeed(entered, String(input.args.at(-1)))),
+                          Effect.andThen(
+                            Deferred.succeed(
+                              entered,
+                              String(input.args[input.args.indexOf("--session") + 1]),
+                            ),
+                          ),
                           Effect.andThen(
                             leg === "startup"
                               ? Effect.never
@@ -108,7 +113,10 @@ it.layer(layer, { excludeTestServices: true })("native Pi unpublished startup ow
                                 (result) =>
                                   witnessNativePid.pipe(
                                     Effect.andThen(
-                                      Deferred.succeed(entered, String(input.args.at(-1))),
+                                      Deferred.succeed(
+                                        entered,
+                                        String(input.args[input.args.indexOf("--session") + 1]),
+                                      ),
                                     ),
                                     Effect.andThen(
                                       leg === "binding-failure"

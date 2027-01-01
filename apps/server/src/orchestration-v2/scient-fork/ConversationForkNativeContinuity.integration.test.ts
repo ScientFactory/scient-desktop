@@ -47,7 +47,7 @@ import {
 } from "../../../testkit/fixtures/shared.ts";
 import { CheckpointStore } from "../../checkpointing/CheckpointStore.ts";
 import { withTurnStartLease } from "../../workspace/workspaceLease.ts";
-import { layerFromPath as makeSqlitePersistenceLive } from "../../persistence/Sqlite.ts";
+import { layerFromMigratedPath as makeSqlitePersistenceLive } from "../../testUtils/migratedDatabaseFile.ts";
 import { forkConversation } from "../../../testkit/ConversationForkCommand.ts";
 import {
   liveCodexThreadSetup,
