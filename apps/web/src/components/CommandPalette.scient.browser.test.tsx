@@ -44,8 +44,14 @@ vi.mock("../hooks/useHandleNewThread", () => ({
 }));
 vi.mock("../hooks/useOpenPanelPullRequestUrl", () => ({ useOpenPanelPullRequestUrl: () => null }));
 vi.mock("../connection/useDesktopLocalBootstraps", () => ({ useDesktopLocalBootstraps: () => [] }));
+const dispatch = vi.hoisted(() =>
+  vi.fn(async () => ({
+    _tag: "Success",
+    value: { projectId: "cloned" },
+  })),
+);
 vi.mock("../state/use-atom-command", () => ({
-  useAtomCommand: () => async () => ({ _tag: "Success", value: undefined }),
+  useAtomCommand: () => dispatch,
 }));
 vi.mock("../state/use-atom-query-runner", () => ({
   useAtomQueryRunner: () => async () => ({
@@ -146,4 +152,28 @@ it("keeps Backspace in the clone path and exposes the Back button to the keyboar
   await userEvent.keyboard("{Enter}");
   await expect.element(page.getByText("Git URL", { exact: true })).toBeVisible();
   await expect.element(input).toHaveFocus();
+});
+
+it("waits for a fresh Enter before cloning into the proposed folder", async () => {
+  await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+  await act(() => openCommandPalette({ open: "add-project" }));
+  await page.getByText("Git URL", { exact: true }).click();
+  const input = page.getByRole("combobox");
+  await input.fill("https://example.com/team/project.git");
+  await userEvent.keyboard("{Enter}");
+  await expect.element(page.getByText("Create & Clone")).toBeVisible();
+  await expect.element(input).toHaveFocus();
+  dispatch.mockClear();
+  for (const flags of [{ isComposing: true }, { repeat: true }]) {
+    await act(() => {
+      input
+        .element()
+        .dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true, ...flags }),
+        );
+    });
+    expect(dispatch).not.toHaveBeenCalled();
+  }
+  await userEvent.keyboard("{Enter}");
+  expect(dispatch).toHaveBeenCalledTimes(1);
 });
