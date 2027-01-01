@@ -30,7 +30,8 @@ jobs:
       - name: Checkout candidate
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          # Use the PR merge commit so both sides contain the same base changes.
+          ref: ${{ github.sha }}
           path: candidate
           persist-credentials: false
           sparse-checkout: &sources |
@@ -95,7 +96,7 @@ jobs:
           GIT_CONFIG_VALUE_0: HTTP/1.1
         run: |
           bash candidate/.github/scripts/measure-performance.sh web \
-            scripts/metrics/web/client-metrics.ts --skip-build --switch-rounds 2 \
+            scripts/metrics/web/client-metrics.ts --skip-build --loads thread,welcome,home --switch-rounds 2 \
             --cases short,long,type-short,type-long,scroll-long,palette
 
       - name: Keep raw measurements, including partial runs

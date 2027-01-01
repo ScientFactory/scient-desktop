@@ -99,7 +99,7 @@ const Panel = Schema.Struct({
 export type Panel = typeof Panel.Type;
 
 const Load = Schema.Struct({
-  page: Schema.Literals(["thread", "welcome"]),
+  page: Schema.Literals(["thread", "welcome", "home"]),
   landingPath: Schema.optional(Schema.String),
   cache: Schema.Literals(["cold", "cached"]),
   readyMs: Schema.Number,

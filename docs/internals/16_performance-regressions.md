@@ -18,10 +18,12 @@ For a manual run, choose the reference branch `main` or the T3 commit recorded i
 candidate's `upstream-state.json`. Ordinary PRs and the merge queue run no extra benchmarks.
 
 One Linux runner measures both revisions in A, B, B, A order. A is the reference.
+On PRs, B is GitHub’s test merge with that base.
 The server uses synthetic state without provider turns. Chromium loads production builds,
 switches short and long threads, types, scrolls and opens the command palette.
 Check the setup landing paths before comparing page loads. An authenticated client
-can redirect from `/welcome` to `/getting-started`. Use the thread load for a shared task.
+can redirect from `/welcome` to `/getting-started`. Use the thread load for a shared task. The home load
+opens `/` and waits for the editable composer in the seeded project.
 
 The summary flags possible regressions. Download the `performance` artifact for the raw
 samples, revisions and machine load. Missing rounds and skipped cases fail the job.

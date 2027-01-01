@@ -683,14 +683,19 @@ export const measureLoads = Effect.fn("clientMetrics.measureLoads")(function* (
 ) {
   const loads: Load[] = [];
   for (const name of pages) {
-    const thread = name === "thread";
-    const path = thread ? `/${seeded.environmentId}/${seeded.threads.medium}` : "/welcome";
-    const selector = thread ? "[data-timeline-row-id]" : "#root h1";
+    const { path, selector } = {
+      thread: {
+        path: `/${seeded.environmentId}/${seeded.threads.medium}`,
+        selector: "[data-timeline-row-id]",
+      },
+      welcome: { path: "/welcome", selector: "#root h1" },
+      home: { path: "/", selector: '.ProseMirror[contenteditable="true"]' },
+    }[name];
     for (let round = 0; round < rounds; round++) {
       for (const cache of ["cold", "cached"] as const) {
         const reading = yield* sampleLoad(page, seeded.origin + path, selector, cache);
         // SCIENT-FORK: authenticated setup may redirect. Omit pairing data and synthetic thread IDs.
-        const landingPath = thread ? undefined : new URL(page.url()).pathname;
+        const landingPath = name === "welcome" ? new URL(page.url()).pathname : undefined;
         loads.push({ page: name, cache, ...reading, ...(landingPath ? { landingPath } : {}) });
       }
     }
@@ -1793,7 +1798,7 @@ const measureFlags = {
   loads: Flag.String("loads").pipe(
     Flag.withDefault("thread,welcome"),
     Flag.mapTryCatch((list) => {
-      const pages = ["thread", "welcome"] as const;
+      const pages = ["thread", "welcome", "home"] as const;
       const names = list
         .split(",")
         .map((name) => name.trim())
@@ -2157,6 +2162,7 @@ const clientMetricsCommand = Command.make("client-metrics").pipe(
 Page loads (--loads; each from a blank tab, with an empty HTTP cache and then from the cache):
   thread          A thread's URL: time until its timeline is there, requests, scripts, script bytes.
   welcome         The setup page.
+  home            Open / with a seeded project and wait for the editable composer.
 
 Thread switches (each its own thread, switched to from a small hub thread by a sidebar click):
   short, long     Panel closed; one turn, and many heavy turns: the timeline's cost.

@@ -2,6 +2,7 @@ import { RecordingCapture } from "../scient/recordings/RecordingCapture";
 import { VoiceRecordingIndicator } from "../scient/voice/VoiceRecordingIndicator"; // SCIENT-FORK
 import { Outlet, createFileRoute, redirect } from "@tanstack/react-router";
 
+import { ChatLoadingState } from "../components/ChatLoadingState";
 import { lazyPanel } from "../lib/lazyPanel";
 import { isAppModalPage } from "../components/sidebar/mainAppLocation";
 import { SidebarInset } from "../components/ui/sidebar";
@@ -11,10 +12,9 @@ import { ThreadLinkPrompt } from "../components/promptLinks/ThreadLinkPrompt";
 import { useShownThreadRouteTarget } from "../hooks/useShownThreadRouteTarget";
 
 // SCIENT-FORK:START — setup and settings share this layout without needing the chat renderer.
-const ThreadRouteView = lazyPanel(() =>
-  import("../components/ThreadRouteView").then(({ ThreadRouteView }) => ({
-    default: ThreadRouteView,
-  })),
+const ThreadRouteView = lazyPanel(
+  async () => ({ default: (await import("../components/ThreadRouteView")).ThreadRouteView }),
+  <ChatLoadingState />,
 );
 // SCIENT-FORK:END
 
@@ -49,7 +49,8 @@ export const Route = createFileRoute("/_chat")({
     ) {
       throw redirect({ to: "/pair", replace: true });
     }
-    if (resolveThreadRouteTarget(params)) ThreadRouteView.preload();
+    // Desktop opens at / and selects its draft after project discovery. Load chat in parallel.
+    if (location.pathname === "/" || resolveThreadRouteTarget(params)) ThreadRouteView.preload();
     return { appModalPage: isAppModalPage(location.pathname) };
   },
   component: ChatRouteLayout,
