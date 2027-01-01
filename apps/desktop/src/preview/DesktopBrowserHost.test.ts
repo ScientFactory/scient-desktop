@@ -1281,6 +1281,45 @@ describe("DesktopBrowserHost", () => {
       }),
   );
 
+  it.effect.each([
+    { method: "Input.dispatchMouseEvent", type: "mousePressed" },
+    { method: "Input.dispatchKeyEvent", type: "keyDown" },
+  ])("a refused $method leaves a slow download with the person", ({ method, type }) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const host = yield* makeDrawnHost;
+        const dispatched: string[] = [];
+        const debuggee = makeDebuggee({
+          answer: (name) => {
+            if (name.startsWith("Input.")) dispatched.push(name);
+            return {};
+          },
+        });
+        host.attach(key, debuggee.tab);
+        const replies = yield* watchReplies(host);
+        const page = debuggee.tab.webContents;
+        // A focused guest receives both keyboard and mouse commands via the debugger.
+        Object.assign(page, { focusedFrame: {} });
+        host.personInput(page);
+        yield* agentCommand(host, 1, method, { type });
+        yield* settle;
+        page.emit("did-start-navigation", {
+          isMainFrame: true,
+          isSameDocument: false,
+          url: "https://example.test/next",
+        });
+        yield* TestClock.adjust("1 second");
+        expect(yield* Queue.take(replies)).toBe(1);
+        expect(dispatched).toEqual([]);
+        expect(host.humanStartedDownload(page, linkDownload)).toBe(true);
+        yield* agentCommand(host, 2, method, { type });
+        expect(yield* Queue.take(replies)).toBe(2);
+        expect(dispatched).toEqual([method]);
+        expect(host.humanStartedDownload(page, linkDownload)).toBe(false);
+      }),
+    ),
+  );
+
   it.effect("never makes the person's click the agent's because the agent read the page", () =>
     Effect.gen(function* () {
       const host = yield* makeDrawnHost;

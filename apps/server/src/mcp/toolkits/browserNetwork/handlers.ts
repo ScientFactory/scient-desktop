@@ -1,13 +1,15 @@
 import * as Effect from "effect/Effect";
 
 import { AccountSessionFiles } from "../../../scient/accounts/agent/sessionFiles.ts";
-import type { NetworkDetail, NetworkListItem } from "../../../scient/browser/NetworkStudy.ts";
+import {
+  NETWORK_LIST_LIMIT,
+  type NetworkDetail,
+  type NetworkListItem,
+} from "../../../scient/browser/NetworkStudy.ts";
 import { AgentInvocationContext } from "../../../scient/operations/AgentInvocationContext.ts";
 import { noteToolFailure } from "../../../telemetry/ScientMcpAnalytics.ts";
 import { PreviewAutomationBroker } from "../../PreviewAutomationBroker.ts";
 import { ScientBrowserNetworkError, ScientBrowserNetworkToolkit } from "./tools.ts";
-
-const LIST_LIMIT = 60;
 
 const unavailable = (message: string) =>
   new ScientBrowserNetworkError({ code: "unavailable", message });
@@ -35,7 +37,7 @@ export const ScientBrowserNetworkToolkitHandlersLive = ScientBrowserNetworkToolk
           "networkList",
           input.filter === undefined ? {} : { filter: input.filter },
         );
-        return { requests: listed.slice(-LIST_LIMIT) };
+        return { requests: listed.slice(-NETWORK_LIST_LIMIT) };
       }
       const detail = yield* invoke<NetworkDetail | undefined>("networkRequest", {
         requestId: input.requestId,

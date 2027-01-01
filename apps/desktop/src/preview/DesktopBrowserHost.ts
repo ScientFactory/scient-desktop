@@ -940,14 +940,15 @@ export const make = Effect.gen(function* () {
       let pressSent = false;
       const beforeDispatch = () => {
         checkInput();
+        // SCIENT-FORK: A held input can be refused after navigation. Only dispatched
+        // agent input changes who owns a download that arrives afterwards.
+        if (lease && !POINTER_TRAVEL.has(params["type"])) tab.agentActedAt = now();
         if (pressSent || !method.startsWith("Input.") || !RELAYED_PRESS.has(params["type"])) return;
         pressSent = true;
         tab.relayedPresses += 1;
       };
-      // Pointer input can wait its turn, and a person's press until then is still theirs.
-      if (method === "Input.dispatchMouseEvent" || method === "Input.dispatchTouchEvent")
-        checkInput();
-      else beforeDispatch();
+      // Input can wait its turn or be refused, and a person's press until then is still theirs.
+      checkInput();
       if (sessionId === undefined) {
         const blocked = tab.leave?.state === "blocked" ? tab.leave : null;
         if (blocked && method === "Page.handleJavaScriptDialog") {
@@ -1075,13 +1076,7 @@ export const make = Effect.gen(function* () {
               const change = tab.focusChange;
               return change === null ? run() : change.then(run);
             };
-            return admitted
-              ? admitted.then(() => {
-                  // Held while the person acts, the press counts once it reaches the page.
-                  if (!POINTER_TRAVEL.has(params["type"])) tab.agentActedAt = now();
-                  return countAgentInput(tab, go);
-                })
-              : go();
+            return admitted ? admitted.then(() => countAgentInput(tab, go)) : go();
             // SCIENT-FORK:END
           };
           // SCIENT-FORK:START

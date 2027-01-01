@@ -756,6 +756,9 @@ const READ_OPERATIONS: ReadonlySet<PreviewAutomationRequest["operation"]> = new 
   "status",
   "snapshot",
   "waitFor",
+  // SCIENT-FORK: inspecting recorded requests must not take control from a person.
+  "networkList",
+  "networkRequest",
 ]);
 
 const AGENT_TAB_LIMIT = 8;
@@ -921,6 +924,9 @@ const make = Effect.gen(function* () {
   const trialOpens = new WeakMap<PreviewAutomationRequest, PreviewSessionSnapshot["tabId"]>();
   // SCIENT-FORK:END
   const closedSessions = new Set<string>();
+  // SCIENT-FORK: The temporary files belong to a tab, including while its desktop
+  // connection is down. Keep only the saved file metadata during that interval.
+  const detachedDownloads = new Map<string, ServerDownload[]>();
   // SCIENT-FORK: tabs still on a page someone typed into from another device, open or lost.
   const guestTabs = new Set<string>();
   let hostConnectionId: string | null = null;
@@ -1648,7 +1654,13 @@ const make = Effect.gen(function* () {
     // SCIENT-FORK:START — Retire this tab's capture and its private sign-in watcher together.
     if (tab.recording) void retireRecording(tab, tab.recording);
     // SCIENT-FORK:END
-    void NodeFSP.rm(downloadDir(tab), { recursive: true, force: true }).catch(Function.constVoid);
+    // SCIENT-FORK:START
+    if (end === "reconnect" && tab.desktop && tab.downloads.length > 0) {
+      detachedDownloads.set(key, tab.downloads);
+    } else {
+      removeDownloads(tab);
+    }
+    // SCIENT-FORK:END
     reportLiveTabs();
     // SCIENT-FORK:START — Scient Browser: a task's signed-in browsing stays in one persistent store.
     // A window that closes leaves the session open: its next page takes the key's server store.
@@ -1953,7 +1965,7 @@ const make = Effect.gen(function* () {
       openerTabId:
         adopted?.openerTabId ?? (popupId === undefined ? undefined : snapshot.openerTabId),
       // SCIENT-FORK:END
-      downloads: [],
+      downloads: detachedDownloads.get(tabKey(snapshot.threadId, snapshot.tabId)) ?? [], // SCIENT-FORK
       fileChooser: null,
       dialog: null,
       authWaiters: new Set(),
@@ -2341,6 +2353,7 @@ const make = Effect.gen(function* () {
     // SCIENT-FORK: a pop-up's window closes with its session from here on.
     if (popupId !== undefined || operation) popupWindows.add(key);
     tabs.set(key, tab);
+    detachedDownloads.delete(key); // SCIENT-FORK: the live tab owns the list again.
     reportLiveTabs();
     // Desktop pages and popups navigate on their own and can finish loading before these listeners attach.
     if (desktop || adopted) {
@@ -2410,7 +2423,13 @@ const make = Effect.gen(function* () {
     ),
   );
   // Tab ids are opaque server strings; hashing keeps them out of the path.
-  const downloadDir = (tab: ServerTab) =>
+  // SCIENT-FORK:START — a detached tab can close with no live Playwright page.
+  const removeDownloads = (tab: { threadId: string; tabId: string }) => {
+    detachedDownloads.delete(tabKey(tab.threadId, tab.tabId));
+    void NodeFSP.rm(downloadDir(tab), { recursive: true, force: true }).catch(Function.constVoid);
+  };
+  // SCIENT-FORK:END
+  const downloadDir = (tab: { threadId: string; tabId: string }) =>
     NodePath.join(
       downloadsRoot,
       NodeCrypto.createHash("sha256").update(tabKey(tab.threadId, tab.tabId)).digest("hex"),
@@ -5280,6 +5299,8 @@ const make = Effect.gen(function* () {
         runFork(desktopChannel.closeWindow({ threadId: event.threadId, tabId: event.tabId }));
       // SCIENT-FORK:END
       if (event.type === "closed" && !tab && pendingTabs.has(key)) closedPendingTabs.add(key);
+      // SCIENT-FORK
+      if (event.type === "closed" && !tab && detachedDownloads.has(key)) removeDownloads(event);
       if (!tab) return;
       if (event.type === "closed") {
         closedSessions.add(key);

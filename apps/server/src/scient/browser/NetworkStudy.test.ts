@@ -143,6 +143,30 @@ const accountsCdp = {
 } as unknown as CDPSession;
 
 describe("the network study", () => {
+  it("does not resolve a previous page's request id on another page", async () => {
+    const a = networkStudyOf(fakePage());
+    const b = networkStudyOf(fakePage());
+    a.onRequest(fakeRequest("https://app.test/a"));
+    b.onRequest(fakeRequest("https://app.test/b"));
+    const id = (await a.list())[0]!.id;
+    expect(id).toMatch(/^[a-zA-Z0-9_-]{1,32}$/u);
+    expect(await b.detail(id)).toBeUndefined();
+    expect((await b.list())[0]?.id).not.toBe(id);
+  });
+
+  it("keeps filtered results readable during new traffic and releases them on the next list", async () => {
+    const study = networkStudyOf(fakePage());
+    const add = (n: number) => study.onRequest(fakeRequest("https://app.test/" + n));
+    for (let i = 0; i < 200; i++) add(i);
+    const id = (await study.list("/0"))[0]!.id;
+    add(200);
+    expect((await study.detail(id))?.url).toBe("https://app.test/0");
+    const recent = await study.list();
+    expect(recent).toHaveLength(60);
+    expect(recent.at(-1)?.url).toBe("https://app.test/200");
+    add(201);
+    expect(await study.detail(id)).toBeUndefined();
+  });
   it("hides every known secret from listed URLs and errors, in any encoding", async () => {
     const page = fakePage();
     const study = networkStudyOf(page);

@@ -991,7 +991,9 @@ for tabs people and agents drive:
   The gateway expires failed transfers after 60 days. Match the starts and finishes within
   that window to avoid counting expired failures as missing finishes. Its `site` is
   the file's host, or the page's when the file has no web address (a paper fetched inside the
-  page). Desktop-browser downloads report only their start, as a `download` page outcome.
+  page). These events cover copies to the server's temporary storage, including copies from
+  a desktop tab relayed to the server. They do not confirm that someone saved a file through
+  the desktop's own download dialog.
 
 Takeovers, features and downloads reach the analytics through `BrowserTabNotes`, which browser
 code writes without waiting.

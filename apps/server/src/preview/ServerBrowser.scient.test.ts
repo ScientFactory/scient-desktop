@@ -1593,6 +1593,11 @@ it.live(
         });
         expect(status.control).toMatchObject({ owner: "human", ownedByCaller: true });
         expect(status.control?.intervention).toBe("waiting");
+        expect(yield* askBrowser("networkList", tabId)).toEqual([]);
+        expect(
+          yield* askBrowser("networkRequest", tabId, { requestId: "missing" }),
+        ).toBeUndefined();
+        expect((yield* askBrowser("status", tabId)).control).toEqual(status.control);
         const snapshot = yield* broker.invoke<PreviewAutomationSnapshot>({
           scope,
           tabId,
@@ -2401,6 +2406,10 @@ it.live.each(["box", "prompt"])(
           }),
         );
         privateSignIns.endCard(card.handoffId);
+        for (const operation of ["networkList", "networkRequest"] as const) {
+          const denied = yield* Effect.flip(askBrowser(operation, tabId, { requestId: "missing" }));
+          expect(denied.message).toContain("another device");
+        }
         // Answered, and followed by its redirect, only after the sign-in is over.
         respond(typed);
         page.emit("request", request("555666", typed));
@@ -2866,6 +2875,8 @@ it.live(
         const marked = yield* mark(theirs);
         yield* mark(owned);
         const [ownedPage, page] = context.pages();
+        expect(yield* agent(theirs, "networkList")).toEqual(refused);
+        expect(yield* agent(owned, "networkRequest", { requestId: "missing" })).toEqual(refused);
 
         // A read, an existing tab's open (with or without an address) and a recording's stop are refused.
         expect(
@@ -3881,6 +3892,19 @@ it.effect(
         expect(opened.downloads).toEqual([
           expect.objectContaining({ fileName: "Budget.csv", sizeBytes: 8, mimeType: "text/csv" }),
         ]);
+        const tabId = PreviewTabId.make(opened.tabId!);
+        yield* windowCloses(tabId);
+        desktopTabs.add(tabId);
+        const after = yield* askBrowser("status", tabId);
+        expect(after.downloads).toEqual(opened.downloads);
+        const saved = opened.download!.path!;
+        expect(yield* Effect.promise(() => NodeFSP.readFile(saved, "utf8"))).toBe("a,b\n1,2\n");
+        desktopReleased = Promise.withResolvers<void>();
+        yield* windowCloses(tabId);
+        yield* (yield* Manager.PreviewManager).close({ threadId: scope.threadId, tabId });
+        yield* Effect.promise(() =>
+          vi.waitFor(() => expect(NodeFSP.stat(saved)).rejects.toMatchObject({ code: "ENOENT" })),
+        );
       }),
     ).pipe(Effect.provide(layer)),
 );
