@@ -1,4 +1,4 @@
-import { richProse } from "./ink/richProse";
+import { richProse, verticalProse } from "./ink/richProse";
 import { moveToLineBoundary } from "./ink/lineBoundary";
 import { literalParagraph, nativeProse, survivingParagraph } from "./ink/nativeProse";
 import { observePortals } from "./ink/portals";
@@ -43,6 +43,7 @@ export interface InkPageMetrics {
 
 export interface InkControls {
   readonly browserProse?: boolean;
+  readonly onUnavailable?: () => void;
   readonly renderMath?: MathRenderer;
   /** Optional shared worker port for session-only clipboard transfers across windows. */
   readonly clipboardPort?: MessagePort | undefined;
@@ -236,7 +237,10 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
     start: startComposition,
     end: endComposition,
     change: selectionChanged,
-    blur: leaveEditor,
+    blur() {
+      if (composing) endComposition();
+      leaveEditor();
+    },
     commit,
   });
   function focused() {
@@ -697,10 +701,14 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
     ) {
       prose.reset();
       if (rich.place(row.element, paper.block(i), k)) {
-        if (reveal && (tops[i]! < viewport.top || tops[i]! + heights[i]! > viewport.bottom))
-          row.element
-            .querySelector("[contenteditable]")
-            ?.scrollIntoView({ block: "nearest", inline: "nearest" });
+        if (reveal && (tops[i]! < viewport.top || tops[i]! + heights[i]! > viewport.bottom)) {
+          const edge = rich.caret();
+          if (edge) {
+            const box = scroll.getBoundingClientRect();
+            if (edge.top < box.top) scroll.scrollTop += edge.top - box.top;
+            else if (edge.bottom > box.bottom) scroll.scrollTop += edge.bottom - box.bottom;
+          }
+        }
         return;
       }
     }
@@ -1894,6 +1902,47 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
     }
     if (key.startsWith("arrow") || key === "home" || key === "end" || key === "tab")
       enteredContent = true;
+    if (
+      (key === "arrowup" || key === "arrowdown") &&
+      !e.metaKey &&
+      !e.altKey &&
+      !e.ctrlKey &&
+      controls.browserProse &&
+      (e.shiftKey || input.selectionStart === input.selectionEnd)
+    ) {
+      const point = selection?.head ?? active;
+      const row = painted.get(point.block);
+      const block = paper.block(point.block);
+      if (
+        row &&
+        !row.plan &&
+        (block.paragraph || block.richParagraph) &&
+        !literalParagraph(block)
+      ) {
+        const field = row.element.querySelector('[data-ink-field="' + point.field + '"]');
+        const caret = selection?.head.caret ?? input.selectionEnd;
+        const edge =
+          rich.caret() ?? (field && fieldRange(field, caret, caret)?.getBoundingClientRect());
+        const mathNeighbor =
+          field?.closest("math") && edge
+            ? verticalMathField(field, key === "arrowup", edge.left)
+            : null;
+        const target =
+          mathNeighbor === null &&
+          edge &&
+          verticalProse(row.element, edge, key === "arrowup", verticalColumn);
+        if (target && (selection || target.field !== point.field || verticalColumn !== undefined)) {
+          const next = hitAt(target.clientX, target.clientY, row.element)?.point;
+          if (next && next.field === target.field && !block.fields[next.field]?.math) {
+            if (e.shiftKey) select(anchor(), next);
+            else choose(next);
+            verticalColumn = target.x;
+            e.preventDefault();
+            return;
+          }
+        }
+      }
+    }
     if ((prose.active || rich.active) && !e.metaKey && !e.altKey && !e.ctrlKey) {
       if (e.shiftKey && key.startsWith("arrow")) {
         const head =
@@ -2104,6 +2153,16 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
       apply(action);
       return;
     }
+    if (action === "split" && rich.active) {
+      e.preventDefault();
+      const from = { ...active, caret: input.selectionStart };
+      const to = { ...active, caret: input.selectionEnd };
+      if (!paper.replaceSelection?.(version, from, to, "\n\n")) {
+        status.textContent = controls.labels?.failed ?? controls.refused;
+        controls.onUnavailable?.();
+      }
+      return;
+    }
     if (!isReadOnly && (e.ctrlKey || e.metaKey) && (key === "z" || key === "y")) {
       e.preventDefault();
       paper.history(key === "y" || e.shiftKey);
@@ -2181,9 +2240,23 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
     recovered = controls.hold(input.value);
     notice.replaceChildren(dismiss, recovered ? controls.refused : controls.unstored);
   }
-  function showRecovery() {
+  function parkAtCaret() {
+    const caret = rich.caret();
+    const edge = caret ?? (prose.active ? input.getBoundingClientRect() : undefined);
     rich.release();
     prose.reset();
+    if (!edge) return;
+    const box = layer.getBoundingClientRect();
+    const scale = currentScale(box);
+    const height = caret ? edge.height / scale : size;
+    input.style.left = (edge.left - box.left) / scale + "px";
+    input.style.top =
+      Math.max(viewport.top, Math.min((edge.top - box.top) / scale, viewport.bottom - height)) +
+      "px";
+    input.style.height = height + "px";
+  }
+  function showRecovery() {
+    parkAtCaret();
     hold();
     notice.hidden = false;
     // Keep the original focused input so IME, selection and copying continue
@@ -2257,7 +2330,7 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
         }
         if (result) {
           refused = true;
-          rich.release();
+          parkAtCaret();
           pending.textContent = result.preview;
           if (!commandPopup.isConnected) layer.append(commandPopup);
           showChoices(result.choices ?? []);
@@ -2589,8 +2662,10 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
             literalParagraph(paper.block(i)) &&
             row.element.getAttribute("aria-hidden") === "true" &&
             row.element.querySelector('[data-ink-field="0"]');
-          const candidate = literal ? row.element : createBlockElement(i, null);
-          const nextEl = rich.retain(row.element, candidate) ? row.element : candidate;
+          const nextEl =
+            literal || rich.retain(row.element, paper.block(i))
+              ? row.element
+              : createBlockElement(i, null);
           if (literal) {
             literal.textContent = paper.block(i).fields[0]!.text || "\u200b";
           } else if (nextEl !== row.element) {

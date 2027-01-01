@@ -16,7 +16,7 @@ export function richProse(
 ) {
   let host: HTMLSpanElement | undefined;
   let lifetime: AbortController | undefined;
-  let original: Node | undefined;
+  let rendered: InkBlock | undefined;
   let accepted = "";
   let transferring = false;
   const doc = input.ownerDocument;
@@ -55,6 +55,7 @@ export function richProse(
     const focused = doc.activeElement === element;
     lifetime?.abort();
     host = undefined;
+    rendered = undefined;
     input.removeAttribute("aria-hidden");
     input.removeAttribute("tabindex");
     if (focused && restoreFocus) {
@@ -75,7 +76,7 @@ export function richProse(
 
   function attach(element: HTMLSpanElement) {
     host = element;
-    original = element.cloneNode(false);
+
     lifetime = new AbortController();
     const options = { signal: lifetime.signal };
     element.contentEditable = "plaintext-only";
@@ -165,6 +166,9 @@ export function richProse(
     element.addEventListener(
       "blur",
       () => {
+        // Window deactivation blurs the active element without changing
+        // document focus. Preserve the live composition and resume in place.
+        if (doc.activeElement === element) return;
         release(false);
         events.blur();
       },
@@ -200,6 +204,7 @@ export function richProse(
       }
     }
     accepted = text.data;
+    rendered = block;
     const selection = doc.getSelection();
     const backwards = input.selectionDirection === "backward";
     const a = backwards ? input.selectionEnd : input.selectionStart;
@@ -215,32 +220,46 @@ export function richProse(
     return true;
   }
 
-  // Compare against a fresh rendering, ignoring only the temporary editor
-  // attributes. Refuse reuse if any sibling, style or source mapping changed.
-  function retain(row: HTMLElement, next: HTMLElement) {
-    if (!host || !row.contains(host) || row.childNodes.length !== next.childNodes.length)
-      return false;
-    const field = next.querySelector('[data-ink-field="' + host.dataset.inkField + '"]');
+  function caret() {
+    const selection = doc.getSelection();
+    if (!host || !selection?.focusNode || !host.contains(selection.focusNode)) return;
+    const range = doc.createRange();
+    range.setStart(selection.focusNode, selection.focusOffset);
+    range.collapse(true);
+    const rect = range.getBoundingClientRect();
+    return rect.height ? rect : undefined;
+  }
+
+  // Pagination, portals and notes mutate the live DOM. Only compare the
+  // compiler's immutable display values when deciding to keep a focused run.
+  function retain(row: HTMLElement, block: InkBlock) {
     if (
-      !(field instanceof HTMLSpanElement) ||
-      field.textContent !== host.textContent ||
-      !original?.isEqualNode(field.cloneNode(false)) ||
+      !host ||
+      !rendered ||
+      !row.contains(host) ||
       host.childNodes.length !== 1 ||
       !(host.firstChild instanceof Text)
     )
       return false;
-    const copy = host.cloneNode(true) as HTMLSpanElement;
-    field.replaceWith(copy);
-    if (!Array.from(row.childNodes).every((node, i) => node.isEqualNode(next.childNodes[i]!))) {
-      copy.replaceWith(field);
+    const index = Number(host.dataset.inkField);
+    const prior = rendered.fields[index];
+    const field = block.fields[index];
+    if (
+      !prior ||
+      !field ||
+      field.text !== host.textContent ||
+      !proseField(block, index) ||
+      !sameProseLayout(rendered, block, prior.from, prior.text, field.text)
+    )
       return false;
-    }
-    accepted = host.textContent;
+    accepted = field.text;
+    rendered = block;
     return true;
   }
 
   return {
     read,
+    caret,
     release,
     place,
     retain,
@@ -250,5 +269,84 @@ export function richProse(
     get transferring() {
       return transferring;
     },
+  };
+}
+
+// A literal edit changes exactly one run, its matching field and the
+// subsequent display offsets. Any other difference requires a new rendering.
+function sameProseLayout(
+  before: InkBlock,
+  after: InkBlock,
+  start: number,
+  previous: string,
+  next: string,
+) {
+  const delta = next.length - previous.length;
+  function equal(a: unknown, b: unknown): boolean {
+    if (a === b) return true;
+    if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;
+    if (Array.isArray(a))
+      return Array.isArray(b) && a.length === b.length && a.every((v, i) => equal(v, b[i]));
+    if (
+      Object.getPrototypeOf(a) !== Object.prototype ||
+      Object.getPrototypeOf(b) !== Object.prototype
+    )
+      return false;
+    const left = a as Record<string, unknown>;
+    const right = b as Record<string, unknown>;
+    const keys = Object.keys(left);
+    if (keys.length !== Object.keys(right).length) return false;
+    const atom =
+      left.kind === "run" ||
+      left.kind === "symbol" ||
+      (left.kind === undefined && typeof left.math === "boolean");
+    for (const key of keys) {
+      if (!Object.hasOwn(right, key)) return false;
+      const value = left[key];
+      if (atom && (key === "from" || key === "to") && typeof value === "number" && value > start) {
+        if (right[key] !== value + delta) return false;
+      } else if (
+        atom &&
+        left.math === false &&
+        left.from === start &&
+        key === "text" &&
+        value === previous
+      ) {
+        if (right[key] !== next) return false;
+      } else if (!equal(value, right[key])) return false;
+    }
+    return true;
+  }
+  return equal(before, after);
+}
+
+// A native selection cannot move beyond its editing host. Locate the
+// adjacent line of prose across inline objects, retaining the preferred x.
+export function verticalProse(row: HTMLElement, origin: DOMRect, up: boolean, preferred?: number) {
+  const x = preferred ?? origin.left;
+  const center = (origin.top + origin.bottom) / 2;
+  let target: { field: number; box: DOMRect; distance: number; gap: number } | undefined;
+  for (const el of row.querySelectorAll<HTMLSpanElement>("span[data-ink-field]")) {
+    if (el.closest("math,button,a,[data-ink-notes]")) continue;
+    for (const box of el.getClientRects()) {
+      const y = (box.top + box.bottom) / 2;
+      const distance = up ? center - y : y - center;
+      if (distance < origin.height * 0.6 || !box.width) continue;
+      const gap = Math.max(0, box.left - x, x - box.right);
+      if (
+        !target ||
+        distance < target.distance - origin.height / 2 ||
+        (Math.abs(distance - target.distance) <= origin.height / 2 && gap < target.gap)
+      )
+        target = { field: Number(el.dataset.inkField), box, distance, gap };
+    }
+  }
+  if (!target) return;
+  const { box, field } = target;
+  return {
+    field,
+    x,
+    clientX: Math.min(box.right - 0.5, Math.max(box.left + 0.5, x)),
+    clientY: (box.top + box.bottom) / 2,
   };
 }

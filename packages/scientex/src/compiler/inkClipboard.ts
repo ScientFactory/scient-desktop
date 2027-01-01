@@ -1327,7 +1327,13 @@ export function createClipboard(
       const prefix = left.source.slice(0, a);
       const suffix = left.source.slice(z);
       if (!isBalancedLatexSlice(prefix) || !isBalancedLatexSlice(suffix)) return false;
-      return spliceParagraphs(from, to, text, prefix, suffix, right.gap);
+      const at = start(from.block);
+      const owner = edit.owner.read?.()?.map({
+        snapshotId: edit.snapshot.id,
+        assembled: { from: at, to: at + left.source.length },
+      })?.physical;
+      const separator = owner?.normalizeInsertion?.(eol + eol) ?? eol + eol;
+      return spliceParagraphs(from, to, text, prefix, suffix, right.gap, separator);
     }
     // Rich single-block multi-field replacement (e.g. across bold/italic/math in one paragraph)
     if (from.block === to.block) {
@@ -1422,26 +1428,28 @@ export function createClipboard(
     prefix: string,
     suffix: string,
     gap: string,
+    separator = eol + eol,
   ) {
     const rawValues = text.replace(/\r\n?/gu, "\n").split(/\n\n?/u);
     rawValues[0] = prefix + rawValues[0]!;
     const lastIdx = rawValues.length - 1;
     rawValues[lastIdx] = rawValues[lastIdx]! + suffix;
-    const nonEmpty = rawValues.filter((v) => v.length > 0);
+    // A break at either edge of one paragraph creates an empty editable
+    // paragraph. Cross-block deletion still removes the selected blocks.
+    const values = from.block === to.block ? rawValues : rawValues.filter((v) => v.length > 0);
     const items: Entry[] = [];
-    if (!nonEmpty.length) {
+    if (!values.length) {
       if (from.block === 0 && to.block === blocks.length - 1) {
         const empty = compileFresh("\\par", gap, "clear");
         if (!empty) return false;
         items.push(empty);
       }
     } else {
-      for (const [idx, val] of nonEmpty.entries()) {
-        const compiled = compileFresh(
-          val,
-          idx === nonEmpty.length - 1 ? gap : eol + eol,
-          `sel-${idx}`,
-        );
+      for (const [idx, val] of values.entries()) {
+        const after = idx === values.length - 1 ? gap : separator;
+        const compiled = val.trim()
+          ? compileFresh(val, after, `sel-${idx}`)
+          : compile(blocks[from.block]!, val, true, after);
         if (!compiled) return false;
         items.push(compiled);
       }

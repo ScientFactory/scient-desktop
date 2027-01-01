@@ -305,3 +305,95 @@ it("maps a click in the first-line indent to the first run, even above a closer 
   await userEvent.keyboard("Z");
   expect(f.doc.source()).toContain("ZFirst line");
 });
+
+it("crosses inline math by visual line for Down, Up and Shift+Down", async () => {
+  using f = mounted("Short $x$ " + "scientific prose ".repeat(30) + "\n\nEnd.");
+  document.getSelection()!.collapse(activeRun(f.host).firstChild, 2);
+  await userEvent.keyboard("{ArrowDown}");
+  expect(activeRun(f.host).textContent).toContain("scientific");
+  expect(f.view.readSelection().selectionStart).toBeGreaterThan(10);
+  await userEvent.keyboard("{ArrowUp}");
+  expect(activeRun(f.host).textContent).toBe("Short ");
+  await userEvent.keyboard("{Shift>}{ArrowDown}{/Shift}");
+  expect(f.view.readSelection().selectionRange?.to.block).toBe(0);
+  expect(f.view.readSelection().selectedText).toContain("scientific");
+});
+
+it("finishes pending composition on focus transfer and stays editable after window blur", async () => {
+  using f = mounted("First $x$ last.");
+  const run = activeRun(f.host);
+  run.dispatchEvent(new FocusEvent("blur"));
+  expect(activeRun(f.host)).toBe(run);
+  run.dispatchEvent(new CompositionEvent("compositionstart"));
+  run.firstChild!.textContent = "字First ";
+  document.getSelection()!.collapse(run.firstChild, 1);
+  run.dispatchEvent(new InputEvent("input", { isComposing: true }));
+  run.blur();
+  expect(f.view.state()).toBe("clean");
+  expect(f.doc.source()).toContain("字First $x$ last.");
+  expect(f.view.history(false)).toBe(true);
+  expect(f.doc.source()).toContain("First $x$ last.");
+});
+
+it("splits mixed prose before a citation without swallowing the command", async () => {
+  using f = mounted("Read this. Then \\cite{key} here.");
+  document.getSelection()!.collapse(activeRun(f.host).firstChild, 10);
+  await userEvent.keyboard("{Enter}");
+  expect(f.doc.source()).toContain("Read this.\n\n Then \\cite{key} here.");
+});
+
+it("keeps the same text host beside a footnote and a page reference", async () => {
+  using f = mounted(
+    "First \\footnote{A note.} See \\pageref{result}.\n\n\\section{Results}\\label{result}",
+  );
+  const run = activeRun(f.host);
+  await userEvent.keyboard("abc");
+  expect(f.doc.source()).toContain("abcFirst \\footnote{A note.} See \\pageref{result}.");
+  expect(activeRun(f.host)).toBe(run);
+});
+
+it("places recovery beside the current run on a later page", () => {
+  using f = mounted("Some text.\n\n".repeat(160) + "\\emph{First} $x$ last.");
+  f.view.goToBlock(160);
+  const run = activeRun(f.host);
+  const scroll = f.host.querySelector<HTMLElement>("[data-scient-ink]")!;
+  const top = scroll.scrollTop;
+  expect(top).toBeGreaterThan(500);
+  document.getSelection()!.collapse(run.firstChild, 2);
+  const clipboardData = new DataTransfer();
+  clipboardData.setData("text/plain", "A\n\nB");
+  run.dispatchEvent(new ClipboardEvent("paste", { clipboardData, cancelable: true }));
+  const rect = f.input.getBoundingClientRect();
+  expect(rect.top).toBeGreaterThanOrEqual(scroll.getBoundingClientRect().top);
+  expect(rect.bottom).toBeLessThanOrEqual(scroll.getBoundingClientRect().bottom);
+  expect(scroll.scrollTop).toBe(top);
+});
+
+it("retains an empty paragraph when splitting at the leading edge of mixed prose", async () => {
+  using f = mounted("Read \\emph{this} here.");
+  const original = f.doc.source();
+  await userEvent.keyboard("{Enter}");
+  expect(f.doc.source()).toBe(original.replace("Read ", "\n\nRead "));
+  await userEvent.keyboard("More ");
+  expect(f.doc.source()).toContain("More Read \\emph{this} here.");
+});
+
+it("keeps a partially visible paragraph still when a visible line is edited", async () => {
+  using f = mounted("Long passage. ".repeat(700) + "with $x$ here.");
+  const scroll = f.host.querySelector<HTMLElement>("[data-scient-ink]")!;
+  scroll.scrollTop = 300;
+  scroll.dispatchEvent(new Event("scroll"));
+  const rect = scroll.getBoundingClientRect();
+  const run = activeRun(f.host);
+  const top = scroll.scrollTop;
+  run.dispatchEvent(
+    new PointerEvent("pointerdown", {
+      bubbles: true,
+      clientX: rect.left + 180,
+      clientY: rect.top + 80,
+    }),
+  );
+  await userEvent.keyboard("Z");
+  expect(f.doc.source()).toContain("Z");
+  expect(scroll.scrollTop).toBe(top);
+});

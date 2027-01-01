@@ -332,6 +332,7 @@ export function useInkViewport(options: InkDocumentOptions) {
 
   // An in-place rename changes the recovery key without replacing the
   // document. Keep the live selection, composition and scroll container.
+  const onUnavailable = useStableCallback(() => setNotice(labels.failed));
   const recoveryKey = useStableCallback(() => draftKey);
   const initialSessionRef = useRef(session);
   const mountedSessionRef = useRef<typeof session | null>(null);
@@ -347,6 +348,7 @@ export function useInkViewport(options: InkDocumentOptions) {
     const view = mountInk(paperHostRef.current, initialSession.paper, {
       toolbar: false,
       browserProse: true,
+      onUnavailable,
       renderMath: createMathRenderer(),
       clipboardPort: inkClipboardPort(),
       scrollContainer: visualScroll.current,
@@ -407,6 +409,7 @@ export function useInkViewport(options: InkDocumentOptions) {
     watchPosition,
     canOpen,
     recoveryKey,
+    onUnavailable,
     editing,
     draft,
     opened,
