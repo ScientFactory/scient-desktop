@@ -504,20 +504,15 @@ jobs:
               --filter '!@t3tools/ssh' --filter '!@t3tools/provider-opencode'
               --filter '!@t3tools/provider-pi' --filter '!@t3tools/provider-cursor'
               --filter '!@t3tools/mobile' --filter '!@t3tools/mobile-nitro'
-              --filter '!@scientfactory/scient-sources' --filter '!@scientfactory/scient-markdown'
-              --filter '!@scientfactory/scient-office' --filter '!@scientfactory/scient-sheets'
+              --filter '!@scientfactory/scient-sources' --filter '!@scientfactory/scient-sheets'
           # Mobile follows in steps of its own.
           - part: 2
             packages: >-
               --filter @t3tools/client-runtime --filter @t3tools/shared
-              --filter @t3tools/mobile-nitro --filter @scientfactory/scient-sources
-              --filter @scientfactory/scient-markdown --filter @scientfactory/scient-office
-              --filter @scientfactory/scient-sheets
+              --filter @t3tools/mobile-nitro
             install: >-
               --filter=@t3tools/client-runtime... --filter=@t3tools/shared...
               --filter=@t3tools/mobile... --filter=@t3tools/mobile-nitro...
-              --filter=@scientfactory/scient-sources... --filter=@scientfactory/scient-markdown...
-              --filter=@scientfactory/scient-office... --filter=@scientfactory/scient-sheets...
           # The scripts tests load server and desktop sources.
           - part: 3
             packages: >-
@@ -525,11 +520,13 @@ jobs:
               --filter @scientfactory/provider-runtime --filter t3code-relay
               --filter @t3tools/ssh --filter @t3tools/provider-opencode
               --filter @t3tools/provider-pi --filter @t3tools/provider-cursor
+              --filter @scientfactory/scient-sources --filter @scientfactory/scient-sheets
             install: >-
               --filter=t3... --filter=@t3tools/desktop... --filter=@t3tools/scripts...
               --filter=@scientfactory/provider-runtime... --filter=t3code-relay...
               --filter=@t3tools/ssh... --filter=@t3tools/provider-opencode...
               --filter=@t3tools/provider-pi... --filter=@t3tools/provider-cursor...
+              --filter=@scientfactory/scient-sources... --filter=@scientfactory/scient-sheets...
     # SCIENT-FORK:END
     steps:
       - *restore_git

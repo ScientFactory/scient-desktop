@@ -46,9 +46,12 @@ gates (a queue candidate or main push may reuse an exact earlier qualification, 
   bought idle runner time. Two packages at once already fill a runner, as each starts a worker per
   core, and a failing package does not stop the others. Three runners share it: `Test` runs every
   package the others don't name, so a new package always runs; `Test 2` runs client-runtime, shared,
-  both mobile apps, Library sources, Markdown, Office and sheets, and the client wire benchmark; and
-  `Test 3` runs desktop, scripts, provider-runtime, the relay, SSH and the OpenCode, Pi and Cursor
+  both mobile apps and the client wire benchmark; and `Test 3` runs desktop, scripts,
+  provider-runtime, the relay, SSH, Library sources, sheets and the OpenCode, Pi and Cursor
   providers, with desktop's Electron runtime, browser secret helper libraries and export smokes.
+  They are balanced for a run that includes mobile's React Compiler check, described next. Identical
+  work takes up to 1.5 times longer on a slow hosted runner, so compare several runs, or a step that
+  did not change, before moving packages.
   Mobile's React Compiler check compiles every mobile source file. On pull requests and in the
   queue it runs only when `.github/scripts/mobile-compiler-ci-gate.mjs` finds a change to those
   files or the tools that compile them, or when that cannot be told. Nightly, manual and fresh main
