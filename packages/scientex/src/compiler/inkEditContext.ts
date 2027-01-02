@@ -8,6 +8,7 @@ import {
 } from "../latexSourceEditPlan";
 import { type LatexVisualDocument } from "../latexVisualDocument";
 import { type Entry } from "./inkProjection";
+import type { BoundChange } from "./inkStructuralHistory";
 
 export interface SourceOwner {
   documentId: string;
@@ -61,15 +62,20 @@ export type Owner = {
   write: (request: LatexVisualEditRequest) => LatexVisualEditOutcome;
   reveal: (offset: number) => void;
 };
-export type Slice = { items: Entry[]; point: InkPoint };
+export type Slice = {
+  items: Entry[];
+  point: InkPoint;
+  /** Newly authored prefix of the final gap. The rest can belong to another file. */
+  trailing?: string;
+};
 export type Step = {
   at: number;
   before: Slice;
   after: Slice;
   // Surviving edges of an explicit selection, before diff minimization.
   selection?: { prefix: number; suffix: number };
-  // Deleted content has no range left to map across an include boundary.
-  restore?: LatexSourceEdit["physical"];
+  // The host supplies a new inverse on each accepted edit, undo and redo.
+  inverse?: BoundChange | undefined;
   fieldRange?: { from: number; beforeEnd: number; afterEnd: number };
 };
 export function plain(item: Entry) {
@@ -96,7 +102,8 @@ export interface EditContext {
   splitRawProse(point: InkPoint): boolean;
   readonly blocks: Entry[];
   readonly doc: LatexVisualDocument;
-  readonly eol: string;
+  lineEnd(index: number): string;
+  normalizeInsertion(index: number, text: string): string;
   readonly owner: Owner;
   readonly snapshot: LatexEditorSourceSnapshot;
   readonly revision: number;

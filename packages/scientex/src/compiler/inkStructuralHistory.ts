@@ -8,7 +8,7 @@ import type { Entry } from "./inkProjection";
 
 export type Delta = { start: number; removed: string; inserted: string };
 export type FileDelta = Delta & { path: string };
-type BoundChange = FileDelta & { documentId: string };
+export type BoundChange = FileDelta & { documentId: string };
 export type StructuralStep = {
   // A live transaction always replays the owner's exact inverse, including
   // physical files that disappeared from the assembled view after deletion.
@@ -60,6 +60,9 @@ export function replayEdit(
         !file ||
         file.truncated ||
         file.owner?.documentId !== documentId ||
+        !Number.isSafeInteger(start) ||
+        start < 0 ||
+        start > file.contents.length ||
         !file.contents.startsWith(removed, start)
       )
         return null;

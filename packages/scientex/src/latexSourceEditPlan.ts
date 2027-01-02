@@ -3,6 +3,16 @@ import {
   type DocumentSourcePatch,
 } from "@scientfactory/scient-document/patches";
 
+/**
+ * New text with the line end of the file it goes into. The writer reads the assembled paper, which
+ * looks like CRLF as soon as one of its files is.
+ */
+export function withFileLineEnds(contents: string, text: string): string {
+  return contents.includes("\n") && !contents.includes("\r\n")
+    ? text.replaceAll("\r\n", "\n")
+    : text;
+}
+
 /** Boundary inserts name the side they own; synthetic project text has no owner. */
 export interface LatexOwnedSourcePatch extends DocumentSourcePatch {
   readonly insertionAffinity?: "before" | "after";

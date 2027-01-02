@@ -20,6 +20,166 @@ function open(f: ReturnType<typeof multiOwnerFixture>) {
   });
 }
 
+// Feed the next key to the caret the editor actually published. A correct
+// assembled string alone cannot prove the key went to the intended file.
+const root = "Start.\n\n\\input{chapter}\n\nEnd.";
+it.each([
+  [root.replaceAll("\n", "\r\n"), "First.\n\nBody.\n", 2, 5, 2, "First.\n\nBody.\n\n\n\nZ\n"],
+  [root, "Body.\r\n", 0, 6, 2, "Body.\r\n"],
+  [
+    root.replaceAll("\n", "\r\n"),
+    "\\section{Intro}\n\nBody.",
+    1,
+    5,
+    1,
+    "\\section{Intro}\n\nZ\n\nBody.",
+  ],
+  [root.replaceAll("\n", "\r\n"), "\\section{Intro}\n", 1, 5, 1, "\\section{Intro}\n\nZ\n"],
+] as const)(
+  "keeps Enter and typing in the intended file with %j and %j",
+  (main, chapter, block, at, count, expected) => {
+    using f = multiOwnerFixture(main, chapter);
+    const session = open(f);
+    const { paper } = session;
+    let caret = point(block, at);
+    paper.subscribe((next) => {
+      caret = next;
+    });
+    for (let i = 0; i < count; i++)
+      expect(paper.transform!(paper.revision, caret, caret.caret, "split")).toBe(true);
+    expect(paper.block(caret.block).fields[caret.field]?.text).toBe("");
+    expect(paper.replace(paper.revision, { ...caret, caret: 1 }, "Z")).toBe(true);
+    const verify = () => {
+      expect(f.root.getSnapshot().draftSource).toBe(
+        block === 0 ? main.replace("Start.", "Start.\n\n\n\nZ") : main,
+      );
+      expect(f.chapter.getSnapshot().draftSource).toBe(expected);
+      expect(session.current()).toBe(f.read().editorSnapshot);
+    };
+    verify();
+    for (let i = 0; i <= count; i++) expect(paper.history(false)).toBe(true);
+    expect(f.root.getSnapshot().draftSource).toBe(main);
+    expect(f.chapter.getSnapshot().draftSource).toBe(chapter);
+    for (let i = 0; i <= count; i++) expect(paper.history(true)).toBe(true);
+    verify();
+  },
+);
+
+it("replays a deletion at an inline include boundary in its original file", () => {
+  for (const tail of ["", "\n"]) {
+    const main = "Start.\n\nP. \\input{chapter}\n\nEnd.";
+    using f = multiOwnerFixture(main, "C" + tail);
+    const { paper } = open(f);
+    expect(paper.replace(0, point(0, 7), "Start.!")).toBe(true);
+    const field = paper.block(1).fields.findIndex(({ text }) => text.includes("C"));
+    const text = paper.block(1).fields[field]!.text;
+    expect(
+      paper.replace(
+        paper.revision,
+        { block: 1, field, caret: text.indexOf("C") },
+        text.replace("C", ""),
+      ),
+    ).toBe(true);
+    for (const redo of [false, true, false]) {
+      expect(paper.history(redo)).toBe(true);
+      expect(f.chapter.getSnapshot().draftSource).toBe(redo ? tail : "C" + tail);
+      expect(f.root.getSnapshot().draftSource).toBe(main.replace("Start.", "Start.!"));
+    }
+    expect(paper.history(false)).toBe(true);
+    expect(f.root.getSnapshot().draftSource).toBe(main);
+  }
+});
+
+it("restores the original mixed line endings without invalidating earlier steps", () => {
+  const chapter = "First\nline.\r\n\r\nSecond.";
+  using f = multiOwnerFixture(root, chapter);
+  const { paper } = open(f);
+  expect(paper.replace(0, point(3, 3), "End!")).toBe(true);
+  expect(paper.transform!(paper.revision, point(2, 0), 0, "joinPrevious")).toBe(true);
+  expect(f.chapter.getSnapshot().draftSource).toBe("First\nline.Second.");
+  expect(paper.history(false)).toBe(true);
+  expect(f.chapter.getSnapshot().draftSource).toBe(chapter);
+  expect(paper.history(false)).toBe(true);
+  expect(f.root.getSnapshot().draftSource).toBe(root);
+});
+
+it("types before the first word of a chapter after splitting at its start", () => {
+  using f = multiOwnerFixture(root, "Body.");
+  const { paper } = open(f);
+  expect(paper.transform!(0, point(1, 0), 0, "split")).toBe(true);
+  expect(paper.replace(paper.revision, point(1, 1), "Z")).toBe(true);
+  expect(f.root.getSnapshot().draftSource).toBe(root);
+  expect(f.chapter.getSnapshot().draftSource).toBe("Z\n\nBody.");
+});
+
+it("keeps a new paragraph after a heading separate from the next chapter on reopen", () => {
+  for (const line of ["\n", "\r\n"]) {
+    const main = "\\section{H}" + line + "\\input{chapter}";
+    using f = multiOwnerFixture(main, line === "\n" ? "Body." : "% Chapter\nBody.");
+    const { paper } = open(f);
+    expect(paper.transform!(0, point(0, 1), 1, "split")).toBe(true);
+    expect(paper.replace(paper.revision, point(1, 1), "Z")).toBe(true);
+    const check = () => {
+      expect(f.root.getSnapshot().draftSource).toBe(
+        "\\section{H}" + line.repeat(2) + "Z" + line.repeat(2) + "\\input{chapter}",
+      );
+      const reopened = open(f).paper;
+      expect(reopened.block(1).fields[0]!.text).toBe("Z");
+      expect(reopened.block(2).fields[0]!.text).toBe("Body.");
+    };
+    check();
+    expect(paper.history(false)).toBe(true);
+    expect(paper.history(false)).toBe(true);
+    expect(f.root.getSnapshot().draftSource).toBe(main);
+    expect(paper.history(true)).toBe(true);
+    expect(paper.history(true)).toBe(true);
+    check();
+  }
+});
+
+it("retains the blank chapter's owner through Undo of a join in the parent", () => {
+  using f = multiOwnerFixture(root, "X");
+  const { paper } = open(f);
+  expect(paper.replace(0, point(1, 0), "")).toBe(true);
+  expect(paper.transform!(paper.revision, point(2, 0), 0, "joinPrevious")).toBe(true);
+  expect(paper.history(false)).toBe(true);
+  expect(paper.replace(paper.revision, point(2, 5), "ZEnd.")).toBe(true);
+  expect(paper.replace(paper.revision, point(1, 1), "Q")).toBe(true);
+  expect(f.root.getSnapshot().draftSource).toBe(root.replace("End.", "ZEnd."));
+  expect(f.chapter.getSnapshot().draftSource).toBe("Q");
+});
+
+it("rebinds the blank before an empty input to the same side after a later edit", () => {
+  const main = "\\documentclass{article}\n\\begin{document}\n" + root + "\n\\end{document}";
+  using f = multiOwnerFixture(main, "X");
+  const { paper } = open(f);
+  expect(paper.replace(0, point(1, 0), "")).toBe(true);
+  expect(paper.transform!(paper.revision, point(1, 0), 0, "joinPrevious")).toBe(true);
+  expect(paper.replace(paper.revision, point(0, 0), "")).toBe(true);
+  expect(paper.transform!(paper.revision, point(1, 4), 4, "split")).toBe(true);
+  expect(paper.replace(paper.revision, point(0, 1), "Q")).toBe(true);
+  expect(f.root.getSnapshot().draftSource).toContain("\nQ\\input{chapter}");
+  expect(f.chapter.getSnapshot().draftSource).toBe("");
+  for (let i = 0; i < 5; i++) expect(paper.history(false)).toBe(true);
+  expect(f.root.getSnapshot().draftSource).toBe(main);
+  expect(f.chapter.getSnapshot().draftSource).toBe("X");
+});
+
+it("remembers a blank inside the chapter even when no editable byte remains", () => {
+  for (const chapter of [
+    "X\\endinput",
+    "\\documentclass[main]{subfiles}\\begin{document}X\\end{document}",
+  ]) {
+    const main = chapter.includes("subfiles") ? root.replace("\\input", "\\subfile") : root;
+    using f = multiOwnerFixture(main, chapter);
+    const { paper } = open(f);
+    expect(paper.replace(0, point(1, 0), "")).toBe(true);
+    expect(paper.replace(paper.revision, point(1, 1), "Z")).toBe(true);
+    expect(f.chapter.getSnapshot().draftSource).toBe(chapter.replace("X", "Z"));
+    expect(f.root.getSnapshot().draftSource).toBe(main);
+  }
+});
+
 it.each(["", "\n", "\r\n"])(
   "keeps the caret in its chapter after Enter at EOF with final newline %j",
   (tail) => {

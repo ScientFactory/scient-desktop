@@ -72,7 +72,7 @@ function canJoinParagraphs(left: Entry | undefined, right: Entry | undefined) {
 }
 
 export function createActions(edit: EditContext) {
-  const { blocks, eol, compile, compileFresh, insertBlocksAt, commit } = edit;
+  const { blocks, compile, compileFresh, insertBlocksAt, commit } = edit;
   function actions(p: InkPoint): InkAction[] {
     const item = blocks[p.block];
     const f = item?.view.fields[p.field];
@@ -221,6 +221,7 @@ export function createActions(edit: EditContext) {
 
   function changeStructure(targetEdit: EditTarget, action: InkAction): boolean | undefined {
     const { i, k, current, field, p, end, before } = targetEdit;
+    const eol = edit.lineEnd(i);
     const text = field.text;
     if (
       (current.view.list || current.view.slide) &&
@@ -239,15 +240,7 @@ export function createActions(edit: EditContext) {
       const pos = current.ranges[k]!;
       const a = current.source.slice(0, pos + p.caret),
         b = current.source.slice(pos + end);
-      const start = edit.start(i);
-      const project = edit.owner.read?.();
-      const owner = project?.map({
-        snapshotId: edit.snapshot.id,
-        assembled: { from: start, to: start + current.source.length },
-      })?.physical;
-      // The host only converts CRLF to LF when the destination requires it.
-      const gap = eol + eol;
-      const separator = owner?.normalizeInsertion?.(gap) ?? gap;
+      const separator = eol + eol;
       const left = compile(current, a, !a.trim() || plain(current), separator);
       const right = compile(current, b, !b.trim() || plain(current));
       if (!right?.view.fields.length) return false;
@@ -369,6 +362,7 @@ export function createActions(edit: EditContext) {
 
   function changeHeading(targetEdit: EditTarget, action: InkAction): boolean | undefined {
     const { i, current, p, before } = targetEdit;
+    const eol = edit.lineEnd(i);
     if (action === "paragraph") {
       if (current.view.callout || current.view.alignment) {
         const envMatch = /^\\begin\{([A-Za-z]+)\}\r?\n?([\s\S]*?)\r?\n?\\end\{\1\}$/u.exec(
@@ -472,6 +466,7 @@ export function createActions(edit: EditContext) {
 
   function changeContainer(targetEdit: EditTarget, action: InkAction): boolean | undefined {
     const { i, k, current, p, before } = targetEdit;
+    const eol = edit.lineEnd(i);
     if (
       action === "quote" ||
       action === "quotation" ||

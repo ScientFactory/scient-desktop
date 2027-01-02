@@ -5,7 +5,11 @@ import {
   type DocumentSourcePatch,
 } from "@scientfactory/scient-document";
 import { scanLatexLiterals } from "@scientfactory/scient-document/latex";
-import type { LatexSourceEdit, LatexVisualEditRequest } from "./latexSourceEditPlan";
+import {
+  withFileLineEnds,
+  type LatexSourceEdit,
+  type LatexVisualEditRequest,
+} from "./latexSourceEditPlan";
 import {
   bindProjectSpan,
   insertionSpan,
@@ -922,16 +926,6 @@ function equivalentRange(
     end,
     to: right === SLIDE_LIMIT ? source.length : end + right,
   };
-}
-
-/**
- * New text with the line end of the file it goes into. The writer reads the assembled paper, which
- * looks like CRLF as soon as one of its files is.
- */
-export function withFileLineEnds(contents: string, text: string): string {
-  return contents.includes("\n") && !contents.includes("\r\n")
-    ? text.replaceAll("\r\n", "\n")
-    : text;
 }
 
 /** Keep the exact ordered include tree, even when deleting all text in a chapter.

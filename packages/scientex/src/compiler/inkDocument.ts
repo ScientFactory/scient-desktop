@@ -1,5 +1,5 @@
 import { withBodyMathNames } from "./inkMathExpansion";
-import { isBalancedLatexSlice } from "./syntax";
+import { isBalancedLatexSlice, withoutVisualComments } from "./syntax";
 import { escapeText } from "./tokens";
 import { sourceContext } from "./inkSourceContext";
 import { macroOrigins, projectBlockMacros } from "./inkBlockMacros";
@@ -28,7 +28,14 @@ import {
   type LatexVisualDocument,
 } from "../latexVisualDocument";
 import { openFrontMatter, plainTitle, splitsFrontMatter } from "./inkTitle";
-import { localRequest, rememberBlank, samePatchedSource, reconcileGap } from "./inkLocalEdit";
+import {
+  localInverse,
+  localRequest,
+  normalizeLocalInsertion,
+  rememberBlanks,
+  samePatchedSource,
+  reconcileGap,
+} from "./inkLocalEdit";
 import { mathSymbol, symbolChoices } from "./inkParse";
 import {
   hasTypedSpaces,
@@ -289,6 +296,20 @@ export function createInkSession(
   let merged: { delta: Delta; prefix: string } | undefined;
   function follows(previous: HistoryStep, step: HistoryStep) {
     if ("replay" in previous || "replay" in step) return "replay" in previous && "replay" in step;
+    const a = previous.inverse;
+    const b = step.inverse;
+    // Adjacency in the assembled paper need not mean adjacency on disk.
+    if (a || b) {
+      if (
+        !a ||
+        !b ||
+        a.path !== b.path ||
+        a.documentId !== b.documentId ||
+        b.inserted ||
+        a.start + a.removed.length !== b.start
+      )
+        return false;
+    }
     return (
       previous.at === step.at &&
       previous.after.items[0] === step.before.items[0] &&
@@ -320,6 +341,11 @@ export function createInkSession(
         if ("replay" in previous || "replay" in step) combined = { ...previous, replay: delta };
         else {
           combined = { at: step.at, before: previous.before, after: step.after };
+          if (previous.inverse && step.inverse)
+            combined.inverse = {
+              ...previous.inverse,
+              removed: previous.inverse.removed + step.inverse.removed,
+            };
           if (
             previous.fieldRange &&
             step.fieldRange &&
@@ -365,8 +391,8 @@ export function createInkSession(
     const restoredGap = !before.items.length ? (after.items.at(-1)?.gap ?? "") : "";
     const at = start(i) - restoredGap.length,
       old = snapshot.source;
-    const original = joined(before.items),
-      value = joined(after.items);
+    const original = joined(before.items) + (before.trailing ?? ""),
+      value = joined(after.items) + (after.trailing ?? "");
     if (at < 0 || old.slice(at, at + original.length) !== original) return false;
     if (restoredGap && !old.startsWith(restoredGap, at)) return false;
     const patch = range
@@ -396,8 +422,9 @@ export function createInkSession(
             action,
           );
       }
-      if (forward && !value.length) step.restore = result.inverseEdit.physical;
-      rememberBlank(tail, result.inverseEdit);
+      step.inverse = localInverse(result.inverseEdit);
+      if (step.inverse && after.items.some((item) => !item.source))
+        rememberBlanks(after.items, step.inverse, at, patch.start, owner.read?.());
       snapshot = next;
       change(old, patch);
       if (before.items.length === 1 && after.items.length === 1) {
@@ -1120,14 +1147,25 @@ export function createInkSession(
         },
       });
     }
-    const kept: Entry = { ...current, gap: eol + eol };
+    const newline = edit.lineEnd(i);
+    const kept: Entry = { ...current, gap: newline.repeat(2) };
     const last = inserted.at(-1)!;
-    if (last.gap !== current.gap) inserted[inserted.length - 1] = { ...last, gap: current.gap };
+    // A heading ends a paragraph by itself. Text typed on the new line
+    // needs an empty line of its own before the following paragraph.
+    let trailing = "";
+    if (current.view.heading && !last.source && blocks[i + 1]) {
+      const space = withoutVisualComments(current.gap);
+      if (!/\n[ \t]*\r?\n/u.test(space))
+        trailing = space.includes("\n") ? newline : newline.repeat(2);
+    }
+    const gap = trailing + current.gap;
+    if (last.gap !== gap) inserted[inserted.length - 1] = { ...last, gap };
     return commit({
       at: i,
       before: { point: { ...p }, items: [current] },
       after: {
         items: [kept, ...inserted],
+        trailing,
         point: { block: i + 1 + focusBlockOffset, field: focusField, caret: 0 },
       },
     });
@@ -1139,7 +1177,13 @@ export function createInkSession(
     get doc() {
       return doc;
     },
-    eol,
+    lineEnd(i) {
+      return edit.normalizeInsertion(i, eol);
+    },
+    normalizeInsertion(i, text) {
+      if (!owner.read || !text.includes("\r\n")) return text;
+      return normalizeLocalInsertion(owner.read(), blocks[i]!, start(i), text);
+    },
     owner,
     start,
     compile,
@@ -1276,7 +1320,7 @@ export function createInkSession(
           : !isPar && current.source.slice(pr.from, pr.from + 2) === "\r\n"
             ? "\r\n"
             : "";
-      const trailNl = !isPar && current.source[pr.to - 1] === "\n" ? eol : "";
+      const trailNl = isPar ? "" : (/\r?\n$/u.exec(current.source.slice(0, pr.to))?.[0] ?? "");
       const replacement = `${leadNl}${text}${trailNl}`;
       const value = current.source.slice(0, pr.from) + replacement + current.source.slice(pr.to);
       const next = compile(current, value, false, current.gap, true);
@@ -1813,6 +1857,7 @@ export function createInkSession(
         const prefix = current.source.slice(0, from);
         if (!/^(?:[-+*>]|1\.|(?:\\#){1,3})$/u.test(prefix)) return false;
         const rest = current.source.slice(from);
+        const lineEnd = edit.lineEnd(i);
         const env = prefix === ">" ? "quote" : prefix === "1." ? "enumerate" : "itemize";
         const heading = ["", "section", "subsection", "subsubsection"][prefix.length / 2];
         const value = prefix.startsWith("\\#")
@@ -1820,10 +1865,10 @@ export function createInkSession(
           : "\\begin{" +
             env +
             "}" +
-            eol +
+            lineEnd +
             (env === "quote" ? "" : "\\item ") +
             rest +
-            eol +
+            lineEnd +
             "\\end{" +
             env +
             "}";

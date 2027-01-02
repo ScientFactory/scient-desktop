@@ -1,45 +1,115 @@
 import type { Entry } from "./inkProjection";
 import type { Step, VisualProjectSource } from "./inkEditContext";
-import type {
-  LatexEditorSourceSnapshot,
-  LatexOwnedSourcePatch,
-  LatexSourceEdit,
-  LatexVisualEditRequest,
+import {
+  type LatexEditorSourceSnapshot,
+  type LatexOwnedSourcePatch,
+  type LatexSourceEdit,
+  type LatexVisualEditRequest,
+  withFileLineEnds,
 } from "../latexSourceEditPlan";
-import { structuralTarget } from "./inkStructuralHistory";
+import { replayEdit, type BoundChange } from "./inkStructuralHistory";
 
 // A freshly created empty paragraph can sit on an include boundary. Only
 // the accepted physical edit tells us which file the user was editing.
-const blanks = new WeakMap<Entry, { path: string; documentId: string }>();
+type Neighbor = "left" | "right";
+type Blank = Pick<BoundChange, "path" | "documentId" | "start"> & {
+  version: number;
+  neighbor?: Neighbor;
+};
+const blanks = new WeakMap<Entry, Blank>();
 
-export function rememberBlank(entry: Entry | undefined, inverse: LatexSourceEdit) {
-  if (entry?.source !== "" || inverse.physical?.length !== 1) return;
-  const { path, documentId } = inverse.physical[0]!;
-  blanks.set(entry, { path, documentId });
+/** Two adjacent characters can belong to different sides of an empty include. */
+function boundaryOffset(project: VisualProjectSource, at: number, owner: Blank, side: Neighbor) {
+  const from = side === "left" ? at - 1 : at;
+  const snapshot = project.editorSnapshot;
+  if (from < 0 || from >= snapshot.source.length) return;
+  const span = project.map({
+    snapshotId: snapshot.id,
+    assembled: { from, to: from + 1 },
+  })?.physical;
+  if (span?.path !== owner.path || span.owner?.documentId !== owner.documentId) return;
+  return span.from + (at - from);
+}
+
+// Keep the physical delta, never the whole file returned with the receipt.
+// One local write always has a single replacement in one owner.
+export function localInverse(inverse: LatexSourceEdit): BoundChange | undefined {
+  if (inverse.physical?.length !== 1) return;
+  const file = inverse.physical[0]!;
+  if (file.patches.length !== 1) return;
+  const patch = file.patches[0]!;
+  return {
+    path: file.path,
+    documentId: file.documentId,
+    start: patch.start,
+    removed: file.source.slice(patch.start, patch.end),
+    inserted: patch.replacement,
+  };
+}
+
+export function rememberBlanks(
+  entries: readonly Entry[],
+  change: BoundChange,
+  at: number,
+  patchStart: number,
+  project: VisualProjectSource | null | undefined,
+) {
+  const { path, documentId } = change;
+  if (!project) return;
+  const owner = project.files?.get(path)?.owner;
+  if (owner?.documentId !== documentId) return;
+  // A minimized splice can begin in the middle of the first paragraph.
+  for (const entry of entries) {
+    // Undoing a join can restore an empty include next to a change
+    // owned by its parent. That change cannot transfer ownership.
+    if (!entry.source && (!blanks.has(entry) || blanks.get(entry)?.documentId === documentId)) {
+      const start = change.start + (at - patchStart);
+      const blank: Blank = { path, documentId, version: owner.editVersion, start };
+      if (boundaryOffset(project, at, blank, "left") === start) blank.neighbor = "left";
+      else if (boundaryOffset(project, at, blank, "right") === start) blank.neighbor = "right";
+      blanks.set(entry, blank);
+    }
+    at += entry.source.length + entry.gap.length;
+  }
+}
+
+/** New content must have its final line endings before computing fields and gaps. */
+export function normalizeLocalInsertion(
+  project: VisualProjectSource | null | undefined,
+  entry: Entry,
+  at: number,
+  text: string,
+): string {
+  if (!project) return text;
+  const blank = blanks.get(entry);
+  const contents = blank && project.files?.get(blank.path)?.contents;
+  if (contents !== undefined) return withFileLineEnds(contents, text);
+  const { id, source } = project.editorSnapshot;
+  const assembled = entry.source.length
+    ? { from: at, to: at + entry.source.length }
+    : { from: Math.max(0, at - 1), to: Math.min(source.length, at + 1) };
+  return project.map({ snapshotId: id, assembled })?.physical.normalizeInsertion?.(text) ?? text;
 }
 
 function writeBlank(
   project: VisualProjectSource,
   patch: LatexOwnedSourcePatch,
-  owner: { path: string; documentId: string },
+  owner: Blank,
 ): LatexVisualEditRequest | null {
   const snapshot = project.editorSnapshot;
   const file = project.files?.get(owner.path);
   if (file?.truncated || file?.owner?.documentId !== owner.documentId) return null;
-  if (!file.contents) {
-    // No adjacent byte exists. The prior unique owner and the exact empty
-    // file are both checked again by the physical edit planner.
-    const insert = { start: 0, end: 0, expected: "", replacement: patch.replacement };
-    const physical = [{ ...owner, source: "", patches: [insert] }];
-    return { snapshot, edit: { source: snapshot.source, patches: [], physical } };
+  const { path, documentId, neighbor } = owner;
+  let start = owner.start;
+  if (!file.contents) start = 0;
+  else if (file.owner.editVersion !== owner.version) {
+    const moved = neighbor && boundaryOffset(project, patch.start, owner, neighbor);
+    if (moved === undefined) return null;
+    start = moved;
   }
-  for (const insertionAffinity of ["before", "after"] as const) {
-    const edit = { source: snapshot.source, patches: [{ ...patch, insertionAffinity }] };
-    const target = structuralTarget(project, edit);
-    if (target?.path === owner.path && target.documentId === owner.documentId)
-      return { snapshot, edit, expectedTarget: target };
-  }
-  return null;
+  const change = { path, documentId, start, removed: "", inserted: patch.replacement };
+  const edit = replayEdit(snapshot.source, { changes: [change] }, project);
+  return edit && { snapshot, edit };
 }
 
 /** Bind a local edit to its physical owner before handing it to the host. */
@@ -54,8 +124,10 @@ export function localRequest(
 ): LatexVisualEditRequest | null {
   const before = forward ? step.before : step.after;
   const after = forward ? step.after : step.before;
-  if (!forward && step.restore?.length)
-    return { snapshot, edit: { source: snapshot.source, patches: [], physical: step.restore } };
+  if (step.inverse) {
+    const edit = replayEdit(snapshot.source, { changes: [step.inverse] }, project);
+    return edit && { snapshot, edit };
+  }
   const blank = !length && before.items[0] && blanks.get(before.items[0]);
   if (blank && project?.files) return writeBlank(project, patch, blank);
   let expectedTarget: LatexVisualEditRequest["expectedTarget"];

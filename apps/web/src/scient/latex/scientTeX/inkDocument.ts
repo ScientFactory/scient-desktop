@@ -1,6 +1,6 @@
 import { bindScientex } from "@scientfactory/scientex-integration";
 import { mapVisualProjectRange, type VisualProjectSource } from "../latexProjectRanges";
-import { withFileLineEnds } from "../latexProjectVisual";
+import { withFileLineEnds } from "../latexSourceEditPlan";
 
 export const createInkSession = bindScientex<VisualProjectSource>(
   (project, range) => {

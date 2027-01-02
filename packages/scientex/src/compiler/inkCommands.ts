@@ -9,7 +9,7 @@ const insertsBlock = (cmd: InkCommand) =>
   ("display" in cmd && !!cmd.display);
 
 export function createCommand(edit: EditContext, transform: NonNullable<InkDocument["transform"]>) {
-  const { blocks, eol, compile, compileFresh, insertBlocksAt, commit } = edit;
+  const { blocks, compile, compileFresh, insertBlocksAt, commit } = edit;
   function command(version: number, p: InkPoint, end: number, cmd: InkCommand) {
     if (version !== edit.revision) return false;
 
@@ -39,6 +39,7 @@ export function createCommand(edit: EditContext, transform: NonNullable<InkDocum
 
   function insertStructure(targetEdit: EditTarget, cmd: InkCommand): boolean | undefined {
     const { i, current, p, end, before } = targetEdit;
+    const eol = edit.lineEnd(i);
     if (cmd.kind === "insertTable") {
       const rows = Math.max(1, Math.min(20, Math.floor(cmd.rows)));
       const cols = Math.max(1, Math.min(10, Math.floor(cmd.columns)));
@@ -226,6 +227,7 @@ export function createCommand(edit: EditContext, transform: NonNullable<InkDocum
 
   function editObject(targetEdit: EditTarget, cmd: InkCommand): boolean | undefined {
     const { i, k, current, p, before } = targetEdit;
+    const eol = edit.lineEnd(i);
     if (cmd.kind === "insertFigure") {
       if (!cmd.path || /[{}%\\\r\n]/u.test(cmd.path)) return false;
       const width = cmd.width ? `[width=${cmd.width}]` : "";
@@ -368,6 +370,7 @@ export function createCommand(edit: EditContext, transform: NonNullable<InkDocum
 
   function insertMath(targetEdit: EditTarget, cmd: InkCommand): boolean | undefined {
     const { i, k, current, field, p, end, before } = targetEdit;
+    const eol = edit.lineEnd(i);
     if (cmd.kind === "insertMatrix") {
       const rows = Math.max(1, Math.min(10, Math.floor(cmd.rows)));
       const cols = Math.max(1, Math.min(10, Math.floor(cmd.columns)));

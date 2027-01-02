@@ -227,7 +227,7 @@ export function createClipboard(
     deleting: boolean,
   ) => { next: Entry; point: InkPoint } | undefined,
 ) {
-  const { blocks, eol, owner, start, compile, compileFresh, commit } = edit;
+  const { blocks, owner, start, compile, compileFresh, commit } = edit;
   function checkProjectOwnership(fromBlock: number, toBlock: number): boolean {
     if (!owner.read || fromBlock === toBlock) return true;
     const project = owner.read();
@@ -1275,7 +1275,12 @@ export function createClipboard(
       values[last] += suffix;
       const items: Entry[] = [];
       for (const [i, value] of values.entries()) {
-        const item = compile(left, value, true, i === last ? right.gap : eol + eol);
+        const item = compile(
+          left,
+          value,
+          true,
+          i === last ? right.gap : edit.lineEnd(from.block).repeat(2),
+        );
         if (!item?.view.tree) return false;
         items.push(item);
       }
@@ -1337,13 +1342,7 @@ export function createClipboard(
       const prefix = left.source.slice(0, a);
       const suffix = left.source.slice(z);
       if (!isBalancedLatexSlice(prefix) || !isBalancedLatexSlice(suffix)) return false;
-      const at = start(from.block);
-      const owner = edit.owner.read?.()?.map({
-        snapshotId: edit.snapshot.id,
-        assembled: { from: at, to: at + left.source.length },
-      })?.physical;
-      const separator = owner?.normalizeInsertion?.(eol + eol) ?? eol + eol;
-      return spliceParagraphs(from, to, text, prefix, suffix, right.gap, separator);
+      return spliceParagraphs(from, to, text, prefix, suffix, right.gap);
     }
     // Rich single-block multi-field replacement (e.g. across bold/italic/math in one paragraph)
     if (from.block === to.block) {
@@ -1476,8 +1475,9 @@ export function createClipboard(
     prefix: string,
     suffix: string,
     gap: string,
-    separator = eol + eol,
   ) {
+    const eol = edit.lineEnd(from.block);
+    const separator = eol + eol;
     const rawValues = text.replace(/\r\n?/gu, "\n").split(/\n\n?/u);
     rawValues[0] =
       prefix + proseReplacement(prefix, rawValues[0]!, rawValues.length === 1 ? suffix : "");
@@ -1595,16 +1595,8 @@ export function createClipboard(
     }
     // Compile the same line endings the destination file will store. Otherwise
     // the accepted edit immediately invalidates all subsequent offsets.
-    if (markup.includes("\r\n") && owner.read) {
-      const at = start(from.block);
-      const target = owner.read()?.map({
-        snapshotId: edit.snapshot.id,
-        assembled: left.source.length
-          ? { from: at, to: at + left.source.length }
-          : { from: Math.max(0, at - 1), to: Math.min(edit.snapshot.source.length, at + 1) },
-      });
-      markup = target?.physical.normalizeInsertion?.(markup) ?? markup;
-    }
+    markup = edit.normalizeInsertion(from.block, markup);
+    const eol = edit.lineEnd(from.block);
     const right = blocks[to.block]!;
     const a = selected?.from ?? edgeOffset(from, to, true);
     const z = selected?.to ?? edgeOffset(to, from, false);

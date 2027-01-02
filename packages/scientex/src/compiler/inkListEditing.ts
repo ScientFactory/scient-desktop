@@ -98,7 +98,8 @@ export function editList(edit: EditContext, target: EditTarget, action: InkActio
   const { items, index, base, parent, close } = here;
   const item = items[index]!;
   const { source, gap } = current;
-  const { eol, compile, compileFresh, commit } = edit;
+  const { compile, compileFresh, commit } = edit;
+  const eol = edit.lineEnd(i);
   const indent = (pos: number) =>
     /^[\t ]*$/u.test(source.slice(source.lastIndexOf("\n", pos - 1) + 1, pos))
       ? source.slice(source.lastIndexOf("\n", pos - 1) + 1, pos)
