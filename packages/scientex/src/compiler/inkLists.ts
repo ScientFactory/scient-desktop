@@ -58,7 +58,7 @@ function listMarkers(
   if (!options || options.resume) return null;
   const ordered = list.type === "orderedList";
   const items = list.content ?? [];
-  if (state.block.uncertainList)
+  if (state.block.listAccess === "items")
     return {
       labels: items.map((item) => itemMarker(String(item.attrs?.sourceMeta?.itemSource ?? ""))),
       style: "normal",
@@ -119,6 +119,7 @@ export function readListBlock(
   readEmbedded: typeof readSubBlock,
 ): InkEmbeddedBlock | null {
   const list = listNode(block);
+  if (state.block.listAccess === "source" || block.listAccess === "source") return null;
   const meta = list?.attrs?.sourceMeta;
   if (!list || !meta?.items || meta.raw !== block.source || block.node.attrs?.lockedSource)
     return null;

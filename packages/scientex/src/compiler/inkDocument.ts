@@ -1171,7 +1171,9 @@ export function createInkSession(
       ...block,
       id: current.block.id,
       source: value,
-      ...(current.block.uncertainList ? { uncertainList: true as const } : {}),
+      ...(current.block.listAccess && block.listAccess !== "source"
+        ? { listAccess: current.block.listAccess }
+        : {}),
     };
     if (typed) rememberTyped(updated, typed);
     const next = describe(updated, gap, context);

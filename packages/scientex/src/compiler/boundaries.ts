@@ -498,6 +498,29 @@ function callMask(raw: string): string {
   return masked;
 }
 
+/** The saved opener forwards the built-in list, but its spacing commands
+ * intervene before an optional argument and change what would consume it. */
+function forwardedList(names: LatexDocumentNames, name: string, source: string, end: number) {
+  return names.forwardsList(name) && source[latexSpacesEnd(source, end)] !== "[";
+}
+
+/** Raw containers are read again as prose, outside the document's name scope.
+ * Carry the proof for their list delimiters with them. */
+export function unprovedListSyntax(raw: string, block: number | null): boolean {
+  const names = latexDocumentNamesInForce();
+  if (!names) return false;
+  const masked = callMask(raw);
+  const listCommand = /\\(item(?![A-Za-z@])|(?:begin|end)\s*\{(itemize|enumerate)\})/gu;
+  for (const match of masked.matchAll(listCommand)) {
+    const opener = match[1]!.startsWith("begin");
+    const name = match[2] ? (opener ? "" : "end") + match[2] : "item";
+    const at = block === null ? null : block + match.index;
+    if (names.meaning(name, at, raw).kind === "builtin") continue;
+    if (!opener || !forwardedList(names, name, masked, match.index + match[0].length)) return true;
+  }
+  return false;
+}
+
 /**
  * The block's masked source without what its node keeps as written, or draws from the
  * document's own proved definition: source pieces, raw blocks, formulas, definitions, and the
@@ -542,9 +565,9 @@ function unaccountedSource(
     // it. A containing slide or minipage may also contain an unrelated list.
     if (item.type === "bulletList" || item.type === "orderedList") {
       const env = attrs.sourceMeta?.environment;
-      if (typeof env === "string" && names.forwardsList(env)) {
+      if (typeof env === "string") {
         const opener = `\\begin{${env}}`;
-        blank(opener, (at) => masked[latexSpacesEnd(masked, at + opener.length)] !== "[");
+        blank(opener, (at) => forwardedList(names, env, masked, at + opener.length));
       }
     }
     if (item.type === "latexInlineCommand" && name === LATEX_SOURCE_PIECE) return blank(itemRaw);

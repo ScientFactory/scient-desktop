@@ -134,6 +134,37 @@ describe("one part the page cannot read", () => {
       }
     }
   });
+  it.each(["quote", "theorem", "proof"])("uses the same list proof inside a %s", (env) => {
+    const setup = "\\newtheorem{theorem}{Theorem}\n";
+    const body = list(env, "Intro", itemize("\\item First 100% sure", "\\item Last"), "After");
+    for (const [definitions, before, allowed] of [
+      ["", "", true],
+      [
+        "\\let\\saved\\itemize\\renewcommand{\\itemize}{\\saved\\setlength{\\itemsep}{1pt}}",
+        "",
+        true,
+      ],
+      ["\\let\\saved\\itemize\\renewcommand{\\itemize}{\\saved Other}", "", false],
+      ["\\renewcommand{\\item}{Other}", "", false],
+      ["", "\\catcode37=12 ", false],
+      ["\\newcommand{\\change}{\\catcode37=12 }", "\\change", false],
+      ["", "\\input{missing}", true],
+    ] as const) {
+      const source = doc(before + "\n\n" + body, setup + definitions + "\n");
+      const session = createScientexSession(source);
+      const { paper } = session;
+      const block = paper.length - 1;
+      const view = paper.block(block);
+      const field = view.fields.findIndex((f) => f.text.trim() === "Last");
+      expect(field >= 0, source).toBe(allowed);
+      if (allowed) {
+        expect(paper.replace(paper.revision, { block, field, caret: 3 }, "End")).toBe(true);
+        expect(session.source()).toBe(source.replace("Last", "End"));
+        expect(paper.history(false)).toBe(true);
+      }
+      expect(session.source()).toBe(source);
+    }
+  });
   it("does not treat a later stored definition as an earlier list opener", () => {
     const list = itemize("\\item First", "\\item Last");
     const change = "\\newcommand{\\change}{\\def\\item{Other}}";

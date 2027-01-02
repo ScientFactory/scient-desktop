@@ -43,6 +43,7 @@ import {
   READER_INTERNALS,
   visualInterpretsCommand,
   readsUnprovedName,
+  unprovedListSyntax,
   nextBlockEnd,
   opaqueUsesInPieces,
   isLatexBodyDefinition,
@@ -699,12 +700,15 @@ export function createScientexCompiler(
       // separate from the proof of their markers. A syntax change that reaches
       // it or a redefinition of the list itself still closes the whole list.
       const listEnvironment = environment === "itemize" || environment === "enumerate";
-      const syntaxChanged =
-        otherPreamble ||
-        (listEnvironment && unread?.syntax.some(([start, end]) => start < rawEnd && cursor < end));
+      const containsList = listEnvironment || /\\begin\{(?:itemize|enumerate)\}/u.test(raw);
+      const protectList =
+        containsList &&
+        (otherPreamble ||
+          unread?.syntax.some(([start, end]) => start < rawEnd && cursor < end) ||
+          unprovedListSyntax(raw, place));
       if (
         dynamicSyntax &&
-        !syntaxChanged &&
+        !protectList &&
         conditional === null &&
         listEnvironment &&
         !usesOpaqueName(raw, blockSetup) &&
@@ -715,7 +719,7 @@ export function createScientexCompiler(
       }
       if (
         partialList &&
-        (syntaxChanged ||
+        (protectList ||
           opaqueUse ||
           (environment && setup.declarations.unsupported.has(environment)) ||
           !supportedColors(partialList) ||
@@ -779,7 +783,11 @@ export function createScientexCompiler(
         to,
         node,
         source: raw,
-        ...(partialList && unbounded ? { uncertainList: true } : {}),
+        ...(protectList
+          ? { listAccess: "source" }
+          : containsList && unbounded
+            ? { listAccess: "items" }
+            : {}),
         editable: classified !== null || preview?.attrs?.editable === true || container !== null,
       });
       cursor = rawEnd;

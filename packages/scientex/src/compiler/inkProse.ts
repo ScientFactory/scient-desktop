@@ -84,6 +84,7 @@ export interface CustomEnvironmentStyle {
 }
 
 export type InkContext = {
+  readonly listAccess?: LatexVisualSourceBlock["listAccess"];
   preamble: string;
   fontScales: Readonly<Record<string, number>>;
   fontSizePt: number;
@@ -1158,7 +1159,15 @@ export function inkProse(
     if (shorthand !== undefined) return shorthand;
     // Nested itemize / enumerate lists inside statements or proofs stay natively editable.
     const envList = /^\\begin\{(itemize|enumerate)\}(?:\[[^\]]*\])?/u.exec(tail);
-    if (envList) return readList(envList) ?? readWord(tail);
+    if (envList) {
+      if (context.listAccess === "source") {
+        const finish = matchingEnvironmentEnd(text, at);
+        if (!finish || finish > end) return false;
+        fixed("\u2b1a " + envList[1], finish, { chip: true });
+        return true;
+      }
+      return readList(envList) ?? readWord(tail);
+    }
     // Inline TikZ / figure / center / tabular environments inside proofs stay protected as inline chips.
     const envChip =
       /^\\begin\{(tikzpicture|tikzcd|(?:figure|table|tabular|algorithm)\*?|center|array|tabularx|longtable|wrapfigure|algorithmic|lstlisting|minted|prooftree)\}(?:\[[^\]]*\])?/u.exec(
@@ -1325,6 +1334,13 @@ export function inkProse(
       } else return false;
     }
     if (listItems.length) {
+      if (context.listAccess === "items") {
+        // An unread input can change the marker. Keep the text separated.
+        for (const item of listItems)
+          items.push({ kind: "row", presentation: "paragraph", items: [item] });
+        at = closeEnd;
+        return true;
+      }
       items.push({
         kind: "row",
         presentation: listEnv === "enumerate" ? "orderedList" : "list",

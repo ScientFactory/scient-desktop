@@ -84,7 +84,7 @@ export class BlockState {
   readonly gapBefore: string;
   constructor(block: LatexVisualSourceBlock, context: InkContext, gapBefore: string) {
     this.block = block;
-    this.context = context;
+    this.context = block.listAccess ? { ...context, listAccess: block.listAccess } : context;
     this.gapBefore = gapBefore;
     this.node = block.node;
     this.source = block.source;
