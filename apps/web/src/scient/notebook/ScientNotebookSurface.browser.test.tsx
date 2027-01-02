@@ -19,9 +19,10 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { expect, it, vi } from "vite-plus/test";
-import { cdp, page, userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import { act, render } from "../../../test/render";
+import { emulateTouch } from "../../../test/scientTouch";
 import { computeEnvironment } from "~/state/compute";
 import { computeFileContextId, useComputeContextStore } from "../compute/computeContextStore";
 import ScientNotebookSurface from "./ScientNotebookSurface";
@@ -673,11 +674,6 @@ it("opens Copy table's menu in a text cell, clear of the scrollbar and shown on 
   (document.activeElement as HTMLElement | null)?.blur();
   await userEvent.hover(screen.getByText("Before heading.", { exact: true }));
   await vi.waitFor(() => expect(getComputedStyle(copy).opacity).toBe("0"));
-  await cdp().send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 });
-  await using _touch = {
-    [Symbol.asyncDispose]: async () => {
-      await cdp().send("Emulation.setTouchEmulationEnabled", { enabled: false, maxTouchPoints: 1 });
-    },
-  };
+  await using _touch = await emulateTouch();
   await vi.waitFor(() => expect(getComputedStyle(copy).opacity).toBe("1"));
 });
