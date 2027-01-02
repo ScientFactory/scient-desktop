@@ -227,7 +227,16 @@ describe("IssueDetailPanel", () => {
     const button = page.getByRole("button", { name: edit });
     // SCIENT-FORK:START — check the live control while the pointer is still over its heading.
     const target = page.getByText(heading, { exact: true });
-    const opacity = () => getComputedStyle(button.element().parentElement!).opacity;
+    const opacity = () => {
+      const wrapper = button.element().parentElement!;
+      // Test the hover rule even if Chromium stalls the fade between frames.
+      for (const animation of wrapper.getAnimations()) {
+        if (animation instanceof CSSTransition && animation.transitionProperty === "opacity") {
+          animation.finish();
+        }
+      }
+      return getComputedStyle(wrapper).opacity;
+    };
     await expect.poll(opacity).toBe("0");
     await expect
       .poll(async () => {
