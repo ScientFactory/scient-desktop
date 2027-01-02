@@ -1,0 +1,73 @@
+name: Pinned Scient and T3 diagnostics
+on:
+  push:
+    branches: [perf/diagnostic-0102]
+permissions:
+  contents: read
+jobs:
+  diagnostics:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      GIT_CONFIG_COUNT: "1"
+      GIT_CONFIG_KEY_0: http.version
+      GIT_CONFIG_VALUE_0: HTTP/1.1
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          path: probes
+          sparse-checkout: .github/diagnostics
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          path: candidate
+          ref: b47af495066574a9a36f4652d8ef4be40fc6163a
+          persist-credentials: false
+          sparse-checkout: &sources |
+            /*
+            !/.repos/
+            !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          path: reference
+          ref: ff787d1fedbdee3a9a6ffdf13bff893941e2c8b0
+          persist-credentials: false
+          sparse-checkout: *sources
+          sparse-checkout-cone-mode: false
+      - uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb
+        with:
+          node-version-file: candidate/package.json
+          cache: false
+          run-install: false
+      - name: Build locked production renderers
+        id: builds
+        env:
+          NODE_OPTIONS: --max-old-space-size=5120
+          RAYON_NUM_THREADS: "2"
+        run: |
+          mkdir -p measurements
+          for tree in reference candidate; do
+            git -C "$tree" rev-parse HEAD | tee -a "$GITHUB_STEP_SUMMARY"
+            (cd "$tree" && vp install --frozen-lockfile --filter=. --filter=t3... --filter=@t3tools/web... --filter=@t3tools/scripts...)
+            (cd "$tree/apps/web" && ./node_modules/.bin/vp build)
+          done
+          node candidate/scripts/node_modules/playwright-core/cli.js install --with-deps --only-shell chromium
+      - name: Profile full gestures, conversation switches and navigation phases
+        run: |
+          cp probes/.github/diagnostics/phase-probe.mjs candidate/scripts/metrics/web/
+          node probes/.github/diagnostics/instrument.mjs candidate/scripts/metrics/web/client-metrics.ts
+          bash probes/.github/diagnostics/pair.sh profile
+      - name: Record React work separately from profiling
+        if: "!cancelled() && steps.builds.outcome == 'success'"
+        run: bash probes/.github/diagnostics/pair.sh renders
+      - name: Time panels and streaming thread without instrumentation
+        if: "!cancelled() && steps.builds.outcome == 'success'"
+        run: bash probes/.github/diagnostics/pair.sh panels
+      - name: Retain only numeric reports and mapped source summaries
+        if: "!cancelled()"
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: paired-diagnostics
+          path: measurements/*.json
+          retention-days: 14
