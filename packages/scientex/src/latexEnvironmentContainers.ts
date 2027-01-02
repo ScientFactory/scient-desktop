@@ -205,6 +205,13 @@ const DEFINITIONS: Readonly<
   surroundwithmdframed: "opaque",
 };
 
+/** The commands that `latexEnvironmentContainerDefinitions` reads a definition from. */
+export const LATEX_ENVIRONMENT_DEFINERS: ReadonlySet<string> = new Set([
+  ...Object.keys(DEFINITIONS),
+  "newassociation",
+  "Newassociation",
+]);
+
 /** Standard wrappers whose body is ordinary prose, though Visual gives them their own rules. */
 const PROSE_WRAPPERS = new Set([
   "quote",

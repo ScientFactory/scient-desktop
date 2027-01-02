@@ -2,6 +2,7 @@ import { hasTableGrid } from "../latexTableAuthoring";
 import { projectionLimit } from "./model";
 import { matchingEnvironmentEnd } from "./syntax";
 import { guidanceText } from "../latexGuidanceText";
+import { readEnclosedAbstract } from "./inkAbstract";
 import { latexDirectionOpening } from "../latexLanguage";
 import { latexLengthInches } from "../latexVisualLayout";
 import { macroOrigins } from "./inkBlockMacros";
@@ -1097,8 +1098,12 @@ export function describe(
   context: InkContext,
   gapBefore = "",
 ): Entry {
-  const state = new BlockState(block, context, gapBefore);
-  const tree = read(state);
+  let state = new BlockState(block, context, gapBefore);
+  let tree = read(state);
+  if (!tree || state.invalid || !state.fields.length || state.table) {
+    const enclosed = readEnclosedAbstract(block, context, gapBefore);
+    if (enclosed) ({ state, tree } = enclosed);
+  }
   const titleImages = context.title?.printId === block.id ? context.title.artwork : undefined;
   if (titleImages?.length) {
     state.panelArtworks = new Map();

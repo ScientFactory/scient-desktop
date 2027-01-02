@@ -1,3 +1,4 @@
+import { abstractScope } from "./abstractScope";
 import { textSymbol, textAccent } from "./tokens";
 import { isBalancedLatexSlice, matchingEnvironmentEnd } from "./syntax";
 import { latexDocumentCommand } from "../latexDocumentStructure";
@@ -90,6 +91,7 @@ export interface CustomEnvironmentStyle {
 export type InkContext = {
   readonly listAccess?: LatexVisualSourceBlock["listAccess"];
   preamble: string;
+  abstractScope: ReturnType<typeof abstractScope>;
   skipped: ReadonlySet<string>;
   fontScales: Readonly<Record<string, number>>;
   fontSizePt: number;
@@ -597,6 +599,7 @@ export function inkContext(
     });
   }
   return {
+    abstractScope: abstractScope(blocks, preamble, setup?.math.packages.loaded),
     skipped,
     numbers,
     labelTypes,
