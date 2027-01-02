@@ -501,7 +501,7 @@ it.each(["burst"] as const)(
 // Re-check R25-R28 and R40: a wrapper stays a place while it is empty; typing or pasting over a
 // selection deletes it, then enters the text. Every case compares the whole source. How text
 // enters is the same for every wrapper, so every way runs on one here, and the keys on the
-// others in "keeps every other wrapper a place, and its edges" below.
+// others in "keeps %s %s a place, and its edges" below.
 const WRAPPER = "\\colorbox{red}";
 const TABLE_PLACES = {
   inline: (wrapper: string) => `A  ${wrapper}{AX}   tail`,
@@ -566,55 +566,43 @@ it.each(PLACES)("types over a selection across an edge of a wrapper %s", async (
     }
 });
 
-// The other marks and spellings on one page, as opening a page is most of a case's time: each
-// edit starts from the same source, as the one before it is undone. Inline takes every edit; the
-// other places those that read what stands beside the wrapper.
+// The other marks and spellings, each in every place. Opening a page is most of a case's time, so
+// a wrapper's edits share one: each starts from the same source, as the one before it is undone.
 // `\uncover<+->` reads and writes as `\only<+->` does.
-it.each(PLACES)("keeps every other wrapper a place, and its edges, %s", async (place) => {
-  const wrappers = ["\\colorbox {red}  ", "\\textcolor{red}", "\\only<+->", "\\alert"];
-  const bodies = wrappers.map(TABLE_PLACES[place]);
-  const deck = (at: number, body: string) => overlayDeck(bodies.with(at, body).join("\n\n"));
-  const input = overlayDeck(bodies.join("\n\n"));
+it.each(
+  ["\\colorbox {red}  ", "\\textcolor{red}", "\\only<+->", "\\alert"].flatMap((wrapper) =>
+    PLACES.map((place) => [wrapper, place] as const),
+  ),
+)("keeps %s %s a place, and its edges", async (wrapper, place) => {
+  const input = overlayDeck(TABLE_PLACES[place](wrapper));
   await using visual = await mount(input);
   const { editor } = visual;
-  const word = (at: number) => {
-    const found: number[] = [];
-    editor.state.doc.descendants((node, position) => {
-      if (node.isText && node.text === "AX") found.push(position);
-    });
-    return { from: found[at]!, to: found[at]! + 2 };
-  };
   const outside = place === "alone" ? 3 : 1;
-  for (const [at, wrapper] of wrappers.entries()) {
-    const body = bodies[at]!;
-    const typed = body.replace("{AX}", "{Z}");
-    const edits: [name: string, before: number, after: number, steps: string[], saved: string][] = [
-      ["Backspace saved, then type", 0, 0, ["{Backspace}", SAVE, "Z"], typed],
-      ["left edge", outside, -1, ["Z"], EDGE_SAVED[place].left(wrapper)],
-      ["right edge", -1, outside, ["Z"], EDGE_SAVED[place].right(wrapper)],
-    ];
-    if (place === "inline") {
-      const saved = ["{Backspace}", SAVE, "Z"];
-      edits.push(
-        ["type over all", 0, 0, ["Z"], typed],
-        ["move away", 0, 0, ["{Backspace}", "{ArrowRight}"], body.replace(wrapper + "{AX}", "")],
-        ["left edge, Backspace saved", outside, -1, saved, EDGE_SAVED[place].left(wrapper)],
-        ["right edge, Backspace saved", -1, outside, saved, EDGE_SAVED[place].right(wrapper)],
-      );
-    }
-    for (const [name, before, after, steps, saved] of edits) {
-      const { from, to } = word(at);
-      await select(editor, { from: from - before, to: to + after });
-      await pressKeys(visual, steps);
-      await expectSource(visual, deck(at, saved), `${wrapper} ${name}`);
-      await act(() => {
-        for (let step = 0; step < 9 && visual.source !== input; step++) {
-          editor.commands.undo();
-          typingPaused();
-        }
-      });
-      await expectSource(visual, input, `${wrapper} ${name}, undone`);
-    }
+  const typed = input.replace("{AX}", "{Z}");
+  const left = overlayDeck(EDGE_SAVED[place].left(wrapper));
+  const right = overlayDeck(EDGE_SAVED[place].right(wrapper));
+  const later = ["{Backspace}", SAVE, "Z"];
+  const edits: [name: string, before: number, after: number, steps: string[], saved: string][] = [
+    ["type over all", 0, 0, ["Z"], typed],
+    ["Backspace saved, then type", 0, 0, later, typed],
+    ["move away", 0, 0, ["{Backspace}", "{ArrowRight}"], input.replace(wrapper + "{AX}", "")],
+    ["left edge", outside, -1, ["Z"], left],
+    ["left edge, Backspace saved", outside, -1, later, left],
+    ["right edge", -1, outside, ["Z"], right],
+    ["right edge, Backspace saved", -1, outside, later, right],
+  ];
+  for (const [name, before, after, steps, saved] of edits) {
+    const { from, to } = textRange(editor, "AX");
+    await select(editor, { from: from - before, to: to + after });
+    await pressKeys(visual, steps);
+    await expectSource(visual, saved, name);
+    await act(() => {
+      for (let step = 0; step < 9 && visual.source !== input; step++) {
+        editor.commands.undo();
+        typingPaused();
+      }
+    });
+    await expectSource(visual, input, `${name}, undone`);
   }
 });
 

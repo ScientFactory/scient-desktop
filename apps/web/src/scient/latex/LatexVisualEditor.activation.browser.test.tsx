@@ -506,9 +506,9 @@ async function activate(
   return { kind, opened, left, source, states: keys.states };
 }
 
-// Every command gets the letter burst, including an arrow, an astral edit and Escape. Once the
-// command has moved focus the browser delivers any first input alike, so an astral key and an
-// IME commit also come first on one command for each kind of place that takes them.
+// Every writing input gets the letter burst, including an arrow, astral edit and
+// Escape. Also start with an astral key and an IME commit on each input path.
+// Keep the source-specific checks in activate and the distinct exit targets.
 const MENU_INPUTS = new Set([
   // Document caret, gap cursor, structured text, nested editor and dialogs.
   "Insert › Figure",
@@ -516,14 +516,23 @@ const MENU_INPUTS = new Set([
   "Insert › Page break",
   "Insert › Table › Insert table with 1 column × 1 row",
   "Insert › Code block",
-  "Insert › Document blocks › Verse",
+  "Insert › Literal text",
   "Insert › References › Citation",
+  "Insert › References › Link",
   "Insert › References › Footnote",
+  "Insert › Document blocks › Bibliography",
+  "Insert › Document blocks › Verse",
+  "Insert › Part",
   "Document › Title & authors › Add a title",
+  "Document › Title & authors › Edit authors",
+  "Document › References",
   "Document › Find & Replace",
   "Math › Inline math",
   "Math › Display math",
+  "Math › Aligned equations",
   "Math › Matrix › Insert matrix with 1 column × 1 row",
+  "Math › Brackets › Insert",
+  "Math › Cases",
   "Math › Symbols & structures",
 ]);
 
@@ -531,8 +540,12 @@ const TOOL_INPUTS = new Set([
   // Tool commands restore the page, replace the table, or open a field.
   "Figure appearance › Alignment › Left",
   "Rows & columns › Delete table",
+  "Appearance › Header row",
   "Rows & columns › Rows › Insert below",
+  "Rows & columns › Columns › Move right",
   "Add figure caption",
+  "Edit table caption",
+  "Add algorithm caption",
   "Add code caption",
   "Edit text",
 ]);
@@ -556,30 +569,41 @@ const FIELD_INPUTS = new Map([
   ["title › Document author › Enter", "Visual LaTeX document editor"],
 ]);
 
-// The moves into each kind of field, for the first inputs above.
-const FIELD_FIRST_INPUTS = new Set([
-  "table › Table row 1 column 1 › Tab",
-  "table › Table row 1 column 1 › Shift+Tab",
-  "table › Table row 2 column 2 › Enter",
-  "description list › Description item 1 body › Enter",
-  "bibliography › a › Tab",
-  "title › Document title › Tab",
-]);
+// The other moves: where the next text goes, and the source with "qMid" typed there.
+const EDITOR = "Visual LaTeX document editor";
+const TO_ROW_2 = "Table row 2 column 2";
+const MOVES: Readonly<Record<string, readonly [place: string, from: string, to: string]>> = {
+  "table › Table row 1 column 2 › ArrowLeft": ["Table row 1 column 1", "a &", "aqMid &"],
+  "table › Table row 2 column 1 › ArrowRight": [TO_ROW_2, "& d", "& dqMid"],
+  "table › Table row 2 column 1 › Tab": [TO_ROW_2, "& d", "& dqMid"],
+  "table › Table row 2 column 2 › Shift+Tab": ["Table row 2 column 1", "c &", "cqMid &"],
+  "one-column table › Table row 1 column 1 › Shift+Tab": [
+    EDITOR,
+    "\\begin{tabular}",
+    "qMid\n\n\\begin{tabular}",
+  ],
+  "one-column table › Table row 1 column 1 › ArrowLeft": [
+    EDITOR,
+    "\\begin{tabular}",
+    "qMid\n\n\\begin{tabular}",
+  ],
+  "one-column table › Table row 1 column 1 › ArrowRight": [
+    "Table row 2 column 1",
+    "a\n",
+    "a\\\\\nqMid\\\\\n",
+  ],
+  "bibliography › a › ArrowLeft": [EDITOR, "Text.", "Text.qMid"],
+  "bibliography › b › ArrowRight": [
+    EDITOR,
+    "\\end{thebibliography}",
+    "\\end{thebibliography}\n\nqMid",
+  ],
+  "bibliography › b › Shift+Tab": ["a", "First.", "First.qMid"],
+};
 
-// Moves that land as another move in their list does: the next or previous cell of a row, out of
-// the first or last field, and between two bibliography entries. Where each lands is in "commands like another".
-const LIKE_ANOTHER_MOVE = new Set([
-  "table › Table row 1 column 2 › ArrowLeft",
-  "table › Table row 2 column 1 › ArrowRight",
-  "table › Table row 2 column 1 › Tab",
-  "table › Table row 2 column 2 › Shift+Tab",
-  "one-column table › Table row 1 column 1 › Shift+Tab",
-  "one-column table › Table row 1 column 1 › ArrowLeft",
-  "one-column table › Table row 1 column 1 › ArrowRight",
-  "bibliography › a › ArrowLeft",
-  "bibliography › b › ArrowRight",
-  "bibliography › b › Shift+Tab",
-]);
+/** `source` with `text` typed below its last object. */
+const atEnd = (source: string, text: string) =>
+  source.replace("\n\\end{document}", `\n\n${text}\n\\end{document}`);
 
 // Each command gets the normal test budget. Discover enabled actions on the real menus
 // during collection, so a new item also has to place the very next input.
@@ -594,6 +618,17 @@ function check(
   it(name, async () => {
     const focused = await activate(fixture, command, FIRST[0]!, false, key);
     if (expected) expect(focused.kind).toBe(expected);
+    const move = MOVES[name];
+    if (move) {
+      const [place, from, to] = move;
+      expect(focused.opened.split("|")[0]).toBe(place);
+      // "Mid" follows the astral edit in the document, or goes below the object it left.
+      expect(focused.source).toBe(
+        place === EDITOR
+          ? fixture.source.replace(from, to.replace("qMid", "qMi𝛼Midd"))
+          : atEnd(fixture.source.replace(from, to.replace("qMid", "qMi𝛼d")), "Mid"),
+      );
+    }
     expect(await activate(fixture, command, FIRST[0]!, true, key)).toEqual(focused);
     if (checkFirstInputs) {
       for (const first of FIRST.slice(1)) {
@@ -648,8 +683,7 @@ describe("writing menu commands", async () => {
         const name = command.path.join(" › ");
         if (seen.has(name)) continue;
         seen.add(name);
-        // Left- and right-aligned text are one menu entry with two environments.
-        if (LIKE_THEOREM.has(name) || name === "Insert › Right-aligned text") continue;
+        if (LIKE_THEOREM.has(name)) continue;
         check(
           { source, prepare: atCaret, reach: (found) => reachMenuItem(found.path) },
           command,
@@ -759,21 +793,6 @@ const TOOL_CARET = new Set([
   "Appearance › Layout › Multipage",
 ]);
 
-// Each calls the handler of another item in its menu, with another argument: the table's
-// `onProperties` or `onAddRow`/`onAddColumn`, or the figure's `onAppearance`. What each does is
-// in "commands like another".
-const LIKE_ANOTHER_TOOL = new Set([
-  "Figure appearance › Caption position › Above",
-  "Figure appearance › Placement › Automatic",
-  "Rows & columns › Rows › Insert above",
-  "Rows & columns › Columns › Insert left",
-  "Appearance › Borders › Add above",
-  "Appearance › Borders › Add below",
-  "Appearance › Borders › Remove above",
-  "Appearance › Layout › Caption position › Below",
-  "Appearance › Layout › Placement › Automatic",
-]);
-
 describe("object tools", async () => {
   const seen = new Set<string>();
   for (const { object, source, prepare } of TOOL_FIXTURES) {
@@ -786,7 +805,6 @@ describe("object tools", async () => {
       const path = command.path.join(" › ");
       if (seen.has(path)) continue;
       seen.add(path);
-      if (LIKE_ANOTHER_TOOL.has(path)) continue;
       const noField = TOOL_CARET.has(path);
       check(
         { source, prepare, reach: reachTool },
@@ -797,9 +815,7 @@ describe("object tools", async () => {
       );
     }
   }
-  expect(
-    [...TOOL_CARET, ...TOOL_INPUTS, ...LIKE_ANOTHER_TOOL].filter((name) => !seen.has(name)),
-  ).toEqual([]);
+  expect([...TOOL_CARET, ...TOOL_INPUTS].filter((name) => !seen.has(name))).toEqual([]);
 });
 
 /** The text fields of the page's objects, in document order. */
@@ -884,40 +900,31 @@ describe("moving between fields", async () => {
         // the browser does, which differs by place, so arrows run in every field too.
         if (bindings === "inline" && name === "Enter" && !FIELD_INPUTS.has(path)) continue;
         seen.add(path);
-        if (LIKE_ANOTHER_MOVE.has(path)) continue;
         check(
           { source, prepare: (editor) => caretAtEnd(editor, index, name === "ArrowLeft") },
           command,
           path,
           undefined,
-          FIELD_FIRST_INPUTS.has(path),
+          FIELD_INPUTS.has(path),
           FIELD_KEYS[name]!,
         );
       }
     }
   }
-  const named = [...FIELD_INPUTS.keys(), ...FIELD_FIRST_INPUTS, ...LIKE_ANOTHER_MOVE];
+  const named = [...FIELD_INPUTS.keys(), ...Object.keys(MOVES)];
   expect(named.filter((path) => !seen.has(path))).toEqual([]);
 });
 
-/**
- * Commands that share a handler with one that has cases of its own: each runs once, for what it
- * does and where it types. The handler's timing and other first inputs are in those cases.
- */
-describe("commands like another", () => {
-  const EDITOR = "Visual LaTeX document editor";
-
+// What commands that only land like another one save: a wrong argument to a shared handler
+// would still place the next text as the cases above ask.
+describe("what a command saves", () => {
   /** Types "qMid" at once after the command, then Escape and "Mid". */
-  async function once(
-    source: string,
-    reach: (editor: Editor) => Promise<unknown>,
-    key: readonly CdpInput[] = ENTER,
-  ) {
+  async function once(source: string, reach: (editor: Editor) => Promise<unknown>) {
     using _fonts = { [Symbol.dispose]: stubLatexReadingFonts() };
     await using mounted = await mount(source);
     await reach(mounted.editor);
     using keys = recordKeys();
-    await batch([...key, ...typing("q"), ...MID]);
+    await batch([...ENTER, ...typing("q"), ...MID]);
     const typed = keys.states.at(-1)!;
     expect(typed.split("qMid"), typed).toHaveLength(2);
     const kind = placeKind();
@@ -933,9 +940,6 @@ describe("commands like another", () => {
     return { kind, place: typed.split("|")[0]!, source: mounted.shown.source };
   }
 
-  /** `source` with `text` typed below its last object. */
-  const atEnd = (source: string, text: string) =>
-    source.replace("\n\\end{document}", `\n\n${text}\n\\end{document}`);
   const FIGURE = document_(
     "\\usepackage{graphicx}\n",
     "Before.\n\n\\begin{figure}[t]\n\\centering\n\\includegraphics[width=0.5\\linewidth]{f}\n\\caption{Cap}\n\\end{figure}",
@@ -980,39 +984,6 @@ describe("commands like another", () => {
     ],
     "Appearance › Layout › Placement › Automatic": [TABLE, "{table}[t]", "{table}[htbp]"],
   };
-  const TO_ROW_2 = "Table row 2 column 2";
-  const LANDS: Readonly<Record<string, readonly [place: string, from: string, to: string]>> = {
-    "table › Table row 1 column 2 › ArrowLeft": ["Table row 1 column 1", "a &", "aqMid &"],
-    "table › Table row 2 column 1 › ArrowRight": [TO_ROW_2, "& d", "& dqMid"],
-    "table › Table row 2 column 1 › Tab": [TO_ROW_2, "& d", "& dqMid"],
-    "table › Table row 2 column 2 › Shift+Tab": ["Table row 2 column 1", "c &", "cqMid &"],
-    "one-column table › Table row 1 column 1 › Shift+Tab": [
-      EDITOR,
-      "\\begin{tabular}",
-      "qMid\n\n\\begin{tabular}",
-    ],
-    "one-column table › Table row 1 column 1 › ArrowLeft": [
-      EDITOR,
-      "\\begin{tabular}",
-      "qMid\n\n\\begin{tabular}",
-    ],
-    "one-column table › Table row 1 column 1 › ArrowRight": [
-      "Table row 2 column 1",
-      "a\n",
-      "a\\\\\nqMid\\\\\n",
-    ],
-    "bibliography › a › ArrowLeft": [EDITOR, "Text.", "Text.qMid"],
-    "bibliography › b › ArrowRight": [
-      EDITOR,
-      "\\end{thebibliography}",
-      "\\end{thebibliography}\n\nqMid",
-    ],
-    "bibliography › b › Shift+Tab": ["a", "First.", "First.qMid"],
-  };
-  it("covers every tool and move left out above", () => {
-    expect(Object.keys(TOOLS).toSorted()).toEqual([...LIKE_ANOTHER_TOOL].toSorted());
-    expect(Object.keys(LANDS).toSorted()).toEqual([...LIKE_ANOTHER_MOVE].toSorted());
-  });
   it.for(Object.entries(TOOLS))("%s", async ([name, [source, from, to, place]]) => {
     const path = name.split(" › ");
     const result = await once(source, async (editor) => {
@@ -1023,26 +994,6 @@ describe("commands like another", () => {
       kind: place ? "field" : "caret",
       place: place ?? EDITOR,
       source: atEnd(source.replace(from, to), place ? "Mid" : "qMidMid"),
-    });
-  });
-  it.for(Object.entries(LANDS))("%s", async ([name, [place, from, to]]) => {
-    const [object, label, key] = name.split(" › ") as [string, string, string];
-    const { source } = KEY_FIXTURES.find((fixture) => fixture.object === object)!;
-    const result = await once(
-      source,
-      (editor) => {
-        const index = objectFields().findIndex((field) => field.ariaLabel === label);
-        return caretAtEnd(editor, index, key === "ArrowLeft");
-      },
-      FIELD_KEYS[key]!,
-    );
-    expect(result).toEqual({
-      kind: place === EDITOR ? "caret" : "field",
-      place,
-      source:
-        place === EDITOR
-          ? source.replace(from, to.replace("qMid", "qMidMid"))
-          : atEnd(source.replace(from, to), "Mid"),
     });
   });
   it("Insert › Right-aligned text", async () => {

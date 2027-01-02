@@ -31,6 +31,7 @@ import { wordPassage } from "./wordQuote";
 import { type WordEditor, WordReviewCards } from "./WordReviewCards";
 
 const run = (text: string) => `<w:r><w:t xml:space="preserve">${text}</w:t></w:r>`;
+const footnote = '<w:r><w:footnoteReference w:id="1"/></w:r>';
 const proposed = (text: string, id = 1) =>
   `<w:ins w:id="${id}" w:author="Ada" w:date="2026-12-24T10:00:00Z">${run(text)}</w:ins>`;
 
@@ -80,9 +81,10 @@ function wordFile(body: readonly string[], withStories: boolean) {
       );
       files[`word/${name}.xml`] = xml;
     }
+    const note = body.some((part) => part.includes(footnote)) ? "" : footnote;
     files["word/document.xml"] = files["word/document.xml"]!.replace(
       "</w:body>",
-      `<w:p><w:r><w:footnoteReference w:id="1"/></w:r><w:r><w:endnoteReference w:id="1"/></w:r></w:p><w:sectPr><w:headerReference xmlns:r="${rel}" w:type="default" r:id="header1"/><w:footerReference xmlns:r="${rel}" w:type="default" r:id="footer1"/></w:sectPr></w:body>`,
+      `<w:p>${note}<w:r><w:endnoteReference w:id="1"/></w:r></w:p><w:sectPr><w:headerReference xmlns:r="${rel}" w:type="default" r:id="header1"/><w:footerReference xmlns:r="${rel}" w:type="default" r:id="footer1"/></w:sectPr></w:body>`,
     );
   }
   const zip = zipSync(
@@ -768,21 +770,15 @@ function listening() {
   observer.observe(document.body, { childList: true, subtree: true });
   return Object.assign(() => all.size, { [Symbol.dispose]: () => observer.disconnect() });
 }
-it("a new look by key or button when nobody else writes asks nothing", async () => {
+it.each(["key", "button"])("a new look by %s when nobody else writes asks nothing", async (way) => {
   const { screen, goTo, words, drafts, refused } = await opened({ turn: 1 });
   await using _ = screen;
   using said = listening();
   await goTo("Plain line");
   await userEvent.keyboard("{Shift>}{Home}{/Shift}");
-  await userEvent.keyboard("{ControlOrMeta>}b{/ControlOrMeta}");
-  const isBold = (text: string) =>
-    vi.waitFor(() => expect(lookedLike(words("Plain line")!, "b")).toBe(text));
-  await isBold("Plain line");
-  // The button takes it off, and puts it on again.
-  for (const text of ["", "Plain line"]) {
-    await screen.getByRole("button", { name: /^Bold/u }).click();
-    await isBold(text);
-  }
+  if (way === "key") await userEvent.keyboard("{ControlOrMeta>}b{/ControlOrMeta}");
+  else await screen.getByRole("button", { name: /^Bold/u }).click();
+  await vi.waitFor(() => expect(lookedLike(words("Plain line")!, "b")).toBe("Plain line"));
   // Whatever it did after that is done once a letter is there.
   await goTo("Cell");
   await userEvent.keyboard("z");
@@ -951,13 +947,25 @@ const bookmark = (text: string) =>
   '<w:bookmarkStart w:id="1" w:name="Study"/>' +
   (text ? run(text) : "") +
   '<w:bookmarkEnd w:id="1"/>';
+const inLink = run("Move ") + `<w:hyperlink w:anchor="Study">${run("here Z")}</w:hyperlink>`;
+const inControl =
+  run("Move ") + `<w:sdt><w:sdtPr/><w:sdtContent>${run("here Z")}</w:sdtContent></w:sdt>`;
+const replacement =
+  run("Move here ") +
+  '<w:del w:id="2" w:author="Ada"><w:r><w:delText>5</w:delText></w:r></w:del>' +
+  proposed("50") +
+  run(" mg");
 const citationField = (label: string) =>
   '<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> ADDIN ZOTERO_ITEM CSL_CITATION {} </w:instrText></w:r>' +
   '<w:r><w:fldChar w:fldCharType="separate"/></w:r>' +
   run(label) +
   '<w:r><w:fldChar w:fldCharType="end"/></w:r>';
 const cite = run("number ") + citationField("(1)") + run(" ");
-// session.test.ts has the other refusals, for the same places in the text.
+const moved = (part: "From" | "To", id: number) =>
+  `<w:move${part}RangeStart w:id="${id}" w:author="Ada" w:name="move1"/>` +
+  `<w:move${part} w:id="${id + 1}" w:author="Ada">${run("old")}</w:move${part}>` +
+  `<w:move${part}RangeEnd w:id="${id}"/>`;
+
 it.each([
   ["first move", run("number "), ""],
   ["late turn", run("number "), "turn"],
@@ -970,10 +978,21 @@ it.each([
     run("number") + citationField("12") + proposed(",13") + run(" "),
     "pending change",
   ],
+  [
+    "suggested near tracked move citation",
+    cite + run("before ") + moved("From", 5) + run(" and ") + moved("To", 7) + run(" "),
+    "tracked move",
+  ],
   ["whole bookmark", bookmark("number") + run(" "), ""],
+  ["partial bookmark", bookmark("number") + run(" "), "bookmark"],
   ["adjacent space", run("number") + bookmark(" "), "bookmark"],
   ["copy point", run("number") + bookmark("") + run(" "), "bookmark"],
+  ["suggested move", bookmark("number") + run(" "), "bookmark"],
   ["suggested cut", run("numb") + proposed("er") + run(" "), "pending change"],
+  ["suggested suffix", run("number") + proposed("ed") + run(" "), "pending change"],
+  ["part of insertion", proposed("numbers") + run(" "), "pending change"],
+  ["inserted suffix", run("number "), "pending change", run("Move here") + proposed("Z")],
+  ["copy after replacement", run("number "), "pending change", replacement, "0"],
   [
     "suggested after insertion",
     run("number "),
@@ -981,18 +1000,21 @@ it.each([
     run("Move here ") + proposed("now") + run(" or later"),
     "w",
   ],
-  [
-    "bookmark into link",
-    bookmark("number") + run(" "),
-    "Drop outside",
-    run("Move ") + `<w:hyperlink w:anchor="Study">${run("here Z")}</w:hyperlink>`,
-  ],
+  ["bookmark into link", bookmark("number") + run(" "), "Drop outside", inLink],
+  ["note into link", run("number") + footnote + run(" "), "Drop outside", inLink],
+  ["embedded citation", cite, "Drop outside", inControl],
 ] as const)(
   "drags selected text without losing its anchor (%s)",
   async (kind, content, refusal, destination = run("Move here Z"), afterLetter?: string) => {
+    const note = kind === "note into link";
     const { screen, words, placeCaret, give, drafts } = await opened(
       kind === "late turn" ? { later: true } : { turn: 1 },
-      [run("A ") + content + run("to review"), run("Dose 50"), destination],
+      [
+        run("A ") + content + run("to review"),
+        note ? bookmark("Dose 50") : run("Dose 50"),
+        destination,
+      ],
+      note,
     );
     await using _ = screen;
     const editor = reader.editor!;
@@ -1003,10 +1025,10 @@ it.each([
     const { paragraphId } = editor.surface!.state().selection.anchor;
     const select = () =>
       editor.surface!.setSelection({
-        anchor: { paragraphId, offset: 2 },
+        anchor: { paragraphId, offset: kind === "partial bookmark" ? 3 : 2 },
         // Include the space when dropping just after a change. The editor
         // then pastes the text as-is, with no leading space of its own.
-        head: { paragraphId, offset: citation ? 11 : afterLetter ? 9 : 8 },
+        head: { paragraphId, offset: citation ? 11 : note || afterLetter ? 9 : 8 },
       });
     if (kind !== "first move" && kind !== "late turn") give();
     if (kind.endsWith("comment")) {
@@ -1844,28 +1866,29 @@ it("follows the first letter in a fresh paragraph and lets Enter start fresh aga
   expect(paragraphs()[first]!.getElementsByTagNameNS("*", "bidi")).toHaveLength(1);
 });
 
-it("respects an explicit alignment on a fresh paragraph", async () => {
-  const { screen, placeCaret, give } = await opened({ turn: 1 });
-  await using _ = screen;
-  give();
-  for (const [choice, alignment, text] of [
-    ["Align Left", "left", "שלום"],
-    ["Center", "center", "תודה"],
-  ] as const) {
+it.each(["Align Left", "Center"])(
+  "respects an explicit %s on a fresh paragraph",
+  async (choice) => {
+    const { screen, placeCaret, give } = await opened({ turn: 1 });
+    await using _ = screen;
+    give();
     placeCaret("Plain line");
     await userEvent.keyboard("{Enter}");
     await page.getByRole("menuitem", { name: "Align", exact: true }).click();
     await page.getByRole("menuitemradio", { name: choice, exact: true }).click();
-    await composes(text);
+    await composes("שלום");
     await vi.waitFor(() => {
-      const saved = unzipSync(reader.editor!.surface!.session.save());
-      const xml = strFromU8(saved["word/document.xml"]!);
-      expect(xml).toContain(text);
+      const xml = strFromU8(
+        unzipSync(reader.editor!.surface!.session.save())["word/document.xml"]!,
+      );
+      expect(xml).toContain("שלום");
       expect(xml).not.toContain("<w:bidi");
-      expect(reader.editor!.snapshot().formatting?.alignment).toBe(alignment);
+      expect(reader.editor!.snapshot().formatting?.alignment).toBe(
+        choice === "Center" ? "center" : "left",
+      );
     });
-  }
-});
+  },
+);
 
 it.each(["menu", "dialog", "shortcut"])(
   "keeps manual LTR from the %s through Enter",

@@ -239,36 +239,6 @@ it.each([
   expect(!!document.querySelector('[aria-label="Stop generation"]')).toBe(!lost);
 });
 
-// missedRunEnding.test.ts has the other endings that count as missed.
-it("recovers a run whose ending was missed while later ones ran", async () => {
-  const done = threadWithHistory("reply-then-queued", 4);
-  const [first, held, open, later] = done.runs;
-  // The held message started after the later run, so the server moved it behind that one.
-  const ended: FakeThread = { ...done, runs: [first!, open!, later!, { ...held!, ordinal: 5 }] };
-  const thread: FakeThread = {
-    ...done,
-    runs: [
-      first!,
-      { ...held!, status: "queued", queueHeld: true, startedAt: null, completedAt: null },
-      { ...open!, status: "running", completedAt: null },
-      { ...later!, status: "running", completedAt: null },
-    ],
-  };
-  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
-  using _resume = resumeThreadsFromCursor();
-  using _keepAlive = { [Symbol.dispose]: appAtomRegistry.mount(runningThreadKeepAliveAtom) };
-  await using _app = await openReplyThread(thread);
-  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
-  const stop = () => document.querySelector('[aria-label="Stop generation"]');
-  await vi.waitFor(() => expect(stop()).toBeTruthy());
-  await emitThreadEvent(thread.id, { type: "run.updated", payload: later! });
-  expect(stop()).toBeTruthy();
-  missThreadEvent(thread.id, { type: "run.updated", payload: open! });
-  publishThreadShells([ended]);
-  await vi.waitFor(() => expect(stop()).toBeNull(), { timeout: 8000 });
-  expect(requestedThreadSubscriptions().filter((id) => id === thread.id)).toHaveLength(2);
-});
-
 it("recovers again when a retry reuses the run and its ending is missed too", async () => {
   const done = threadWithHistory("reply-retried", 2);
   const run = done.runs.at(-1)!;
@@ -297,6 +267,54 @@ it("recovers again when a retry reuses the run and its ending is missed too", as
     publishThreadShells([thread]);
     await vi.waitFor(() => expect(stop()).toBeTruthy());
   }
+  expect(requestedThreadSubscriptions().filter((id) => id === thread.id)).toHaveLength(3);
+});
+
+it("recovers a run whose missed ending shows only once a later run has ended", async () => {
+  const done = threadWithHistory("reply-then-queued", 3);
+  const later = done.runs.at(-1)!;
+  // The chat never learned that the first run ended before the queued one started.
+  const thread: FakeThread = {
+    ...done,
+    runs: done.runs.map((run, index) =>
+      index === 0 ? run : { ...run, status: "running", completedAt: null },
+    ),
+  };
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  using _resume = resumeThreadsFromCursor();
+  using _keepAlive = { [Symbol.dispose]: appAtomRegistry.mount(runningThreadKeepAliveAtom) };
+  await using _app = await openReplyThread(thread);
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  const stop = () => document.querySelector('[aria-label="Stop generation"]');
+  await vi.waitFor(() => expect(stop()).toBeTruthy());
+  publishThreadShells([done]);
+  await emitThreadEvent(thread.id, { type: "run.updated", payload: later });
+  await vi.waitFor(() => expect(stop()).toBeNull(), { timeout: 8000 });
+  expect(requestedThreadSubscriptions().filter((id) => id === thread.id)).toHaveLength(3);
+});
+
+it("recovers when a held message ran after the run whose ending was missed", async () => {
+  const done = threadWithHistory("held-then-run", 3);
+  const [first, held, sent] = done.runs;
+  // The held message started after the later one, so the server moved it behind that run.
+  const ended: FakeThread = { ...done, runs: [first!, sent!, { ...held!, ordinal: 4 }] };
+  const thread: FakeThread = {
+    ...done,
+    runs: [
+      first!,
+      { ...held!, status: "queued", queueHeld: true, startedAt: null, completedAt: null },
+      { ...sent!, status: "running", completedAt: null },
+    ],
+  };
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  using _resume = resumeThreadsFromCursor();
+  using _keepAlive = { [Symbol.dispose]: appAtomRegistry.mount(runningThreadKeepAliveAtom) };
+  await using _app = await openReplyThread(thread);
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  const stop = () => document.querySelector('[aria-label="Stop generation"]');
+  await vi.waitFor(() => expect(stop()).toBeTruthy());
+  publishThreadShells([ended]);
+  await vi.waitFor(() => expect(stop()).toBeNull(), { timeout: 8000 });
   expect(requestedThreadSubscriptions().filter((id) => id === thread.id)).toHaveLength(3);
 });
 

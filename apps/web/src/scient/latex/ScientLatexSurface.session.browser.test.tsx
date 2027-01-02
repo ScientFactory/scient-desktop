@@ -16,7 +16,7 @@ import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import { useRef, useSyncExternalStore } from "react";
 
 import { describe, expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { page, userEvent, type Locator } from "vite-plus/test/browser";
 import { latexOwnedSourcePatch } from "./latexSourceEditPlan";
 import type { LatexProjectVisualEditor } from "./LatexProjectVisualEditor";
 
@@ -1301,6 +1301,52 @@ describe("the LaTeX surface on a document session", () => {
       await save();
     },
   );
+
+  // A press that opens a menu selects the word; typing after the next click must not replace it.
+  it.each([
+    [
+      "a right click",
+      (text: Locator) => text.click({ button: "right", position: { x: 72, y: 5 } }),
+    ],
+    [
+      "a Control click",
+      (text: Locator) => text.click({ modifiers: ["Control"], position: { x: 72, y: 5 } }),
+    ],
+  ])("types where the next click lands after %s on a revealed line", async (_press, press) => {
+    sourcePane.real = true;
+    await using stack = new AsyncDisposableStack();
+    stack.defer(() => {
+      sourcePane.real = false;
+    });
+    const screen = stack.use(await setup(undefined, "chapter"));
+    vi.useRealTimers();
+    await mount(screen, "visual");
+    await mount(screen, "split");
+    const textbox = page.getByRole("textbox").last();
+    await expect.element(textbox).toHaveAttribute("contenteditable", "true");
+    await expect.poll(() => sourcePane.editor?.getFile()?.contents).toBe(BASE);
+    const from = BASE.indexOf("Base");
+    await act(() =>
+      visual.props!.onRevealSource!({
+        path: relativePath,
+        source: BASE,
+        baselineSource: BASE,
+        rootRelativePath: relativePath,
+        from,
+        to: from + "Base".length,
+      }),
+    );
+    await expect
+      .poll(() => sourcePane.editor?.getViewState().selections?.at(-1)?.start)
+      .toMatchObject({ line: 2 });
+    await press(textbox);
+    await userEvent.click(textbox, { position: { x: 72, y: 5 } });
+    await userEvent.keyboard("z");
+    await expect.poll(() => lease.getSnapshot().draftSource).toContain("z");
+    expect(lease.getSnapshot().draftSource.split("\n")[0]).toContain("z");
+    expect(lease.getSnapshot().draftSource.replace("z", "")).toBe(BASE);
+    await save();
+  });
 
   it.each(["remount", "chapter"] as const)(
     "keeps native Undo for Source input before Visual takes over in %s",

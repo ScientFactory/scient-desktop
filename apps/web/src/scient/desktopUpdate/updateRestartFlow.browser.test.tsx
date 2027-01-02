@@ -353,7 +353,7 @@ describe("update restart flow", () => {
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
     await _setupFixture0(_fixture);
     await mount(_fixture);
-    const failed = { status: "error", message: "Failed" } as const;
+    const failed = { status: "error", message: "Failed", canRetry: true } as const;
     for (const [state, label, icons] of [
       [downloaded(), "Update", []],
       [{ ...downloaded(), ...failed, errorContext: "install" }, "Retry", ["rotate-cw"]],

@@ -1356,7 +1356,6 @@
   "src/scient/markdownEditor/prosemirror/nestedFieldSource.test.ts": 0.031,
   "src/scient/markdownEditor/prosemirror/parseContext.test.ts": 10.066,
   "src/scient/markdownEditor/prosemirror/persistence.test.ts": 0.09,
-  "src/scient/markdownEditor/prosemirror/popupTarget.test.ts": 0.228,
   "src/scient/markdownEditor/prosemirror/projection.test.ts": 1.254,
   "src/scient/markdownEditor/prosemirror/referenceLinks.test.ts": 0.388,
   "src/scient/markdownEditor/prosemirror/replaceBlocksStep.test.ts": 0.27,

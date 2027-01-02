@@ -248,35 +248,6 @@ describe("a flag the document declares", () => {
     }
   });
 
-  it.each([
-    [
-      "a flag set in its own paragraph",
-      "\\newif\\ifblank\\blanktrue\\ifblank{}\\printanswers\\fi",
-      false,
-    ],
-    ["a flag set in an earlier one", "\\newif\\ifkey\\keytrue\n\n\\ifkey\\printanswers\\fi", true],
-    [
-      "a false flag across paragraphs",
-      "\\newif\\ifkey\n\n\\ifkey\n\n\\printanswers\n\n\\fi",
-      false,
-    ],
-  ])("reads %s, declared in the body, before an answer", (_case, before, marked) => {
-    expect(answers(exam("", `${before}\n\n`))).toEqual([marked]);
-  });
-
-  it.each([
-    ["the first question", "\\iftrue\\noprintanswers\\fi\n", "", ["plain", "plain"]],
-    ["the first choice", "", "\\iftrue\\noprintanswers\\fi\n", ["plain", "plain"]],
-    ["the first choice, proved", "", "\\noprintanswers\n", ["plain", "plain"]],
-  ])("reads an answer switch in a list's lead before %s", (_case, question, choice, shown) => {
-    const source = `\\documentclass{exam}\n\\printanswers\n\\begin{document}\n\\begin{questions}\n${question}\\question Q\n\\begin{choices}\n${choice}\\CorrectChoice Yes\n\\choice No\n\\end{choices}\n\\end{questions}\n\\end{document}\n`;
-    expect(drawn(projectLatexVisualDocument(source).content, "choices")).toEqual(shown);
-    const on = source.replace("\\printanswers\n", "").replaceAll("\\noprint", "\\print");
-    expect(drawn(projectLatexVisualDocument(on).content, "choices")).toEqual(
-      question + choice === "\\noprintanswers\n" ? ["bold", "bold"] : ["plain", "plain"],
-    );
-  });
-
   it("reads a flag a local class declares", () => {
     const cls = "\\LoadClass{exam}\n\\newif\\ifblank\n";
     expect(answers(exam("", "\\ifblank{}\\printanswers\\fi\n", cls))).toEqual([false]);

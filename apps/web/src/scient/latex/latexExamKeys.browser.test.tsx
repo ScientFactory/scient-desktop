@@ -800,26 +800,27 @@ it("draws exam labels and withheld numbers inside a question, not enumerate leve
 
 const ARTICLE_COUNTERS = ["enumi", "enumii", "enumiii", "enumiv"];
 
-it("draws no number the reader withholds in a list at any depth", async () => {
-  let body = "";
-  for (const counter of ARTICLE_COUNTERS.toReversed())
-    body = `\\begin{enumerate}\n\\item A \\iftrue\\stepcounter{${counter}}\\fi\n\\item B\n${body}\\end{enumerate}\n`;
-  await using visual = await mount(
-    `\\documentclass{article}\n\\begin{document}\n${body}\\end{document}\n`,
-  );
-  const items = await waitFor(() => {
-    const found = [...visual.editor.view.dom.querySelectorAll("li")].filter(
-      (li) => li.querySelector(":scope > p")?.textContent === "B",
+it.each([1, 2, 3, 4])(
+  "draws no number the reader withholds in a list at depth %i",
+  async (depth) => {
+    const inner = `\\begin{enumerate}\n\\item A \\iftrue\\stepcounter{${ARTICLE_COUNTERS[depth - 1]}}\\fi\n\\item B\n\\end{enumerate}`;
+    let body = inner;
+    for (let level = depth - 1; level > 0; level--)
+      body = `\\begin{enumerate}\n\\item Outer${level}\n${body}\n\\end{enumerate}`;
+    await using visual = await mount(
+      `\\documentclass{article}\n\\begin{document}\n${body}\n\\end{document}\n`,
     );
-    expect(found.map((li) => li.getAttribute("data-latex-item-numbers"))).toEqual(
-      ARTICLE_COUNTERS.map(() => "unknown"),
-    );
-    return found;
-  });
-  expect(items.map((item) => getComputedStyle(item, "::marker").content)).toEqual(
-    ARTICLE_COUNTERS.map(() => '""'),
-  );
-});
+    const { editor } = visual;
+    const item = await waitFor(() => {
+      const found = [...editor.view.dom.querySelectorAll("li")].find(
+        (li) => li.querySelector(":scope > p")?.textContent === "B",
+      );
+      expect(found?.getAttribute("data-latex-item-numbers")).toBe("unknown");
+      return found!;
+    });
+    expect(getComputedStyle(item, "::marker").content).toBe('""');
+  },
+);
 
 it.each(
   [
@@ -896,6 +897,83 @@ it.each(["A", "C"])("keeps the sole nested lead when lifting %s leaves one list"
   await waitFor(() => expect(visual.source).toContain(`\\question ${word}`));
   expect(visual.source.split(lead)).toHaveLength(2);
   expect(visual.source).toContain(list(word === "A" ? "\\part B\n\\part C" : "\\part A\n\\part B"));
+});
+
+it.each([
+  [
+    "before the first question",
+    "\\printanswers\n",
+    "\\iftrue\\noprintanswers\\fi\n\\question Q\n\\begin{choices}\n\\CorrectChoice Yes\n\\choice No\n\\end{choices}",
+    "400",
+  ],
+  [
+    "before the first choice",
+    "\\printanswers\n",
+    "\\question Q\n\\begin{choices}\n\\iftrue\\noprintanswers\\fi\n\\CorrectChoice Yes\n\\choice No\n\\end{choices}",
+    "400",
+  ],
+  [
+    "proved, before the first choice",
+    "\\printanswers\n",
+    "\\question Q\n\\begin{choices}\n\\noprintanswers\n\\CorrectChoice Yes\n\\choice No\n\\end{choices}",
+    "400",
+  ],
+  [
+    "proved, turning answers on before the first choice",
+    "",
+    "\\question Q\n\\begin{choices}\n\\printanswers\n\\CorrectChoice Yes\n\\choice No\n\\end{choices}",
+    "700",
+  ],
+])("reads an answer switch in a list's lead %s", async (_case, preamble, body, weight) => {
+  await using visual = await mount(examWith(preamble, body));
+  const { editor } = visual;
+  await waitFor(async () => expect((await drawn(editor, "Yes")).weight).toBe(weight));
+  const correct = editor.view.dom.querySelector("[data-latex-exam-correct]")!;
+  const other = correct.nextElementSibling!;
+  expect(
+    getComputedStyle(correct, "::marker").color === getComputedStyle(other, "::marker").color,
+  ).toBe(weight === "400");
+});
+
+// `\unless`, with and without `\else`, on one line and across paragraphs, is read in
+// latexExamSettingsOrder.test.ts ("negates only the prefixed flag"); the first test here draws it.
+it.each([
+  [
+    "a false flag's branch across paragraphs",
+    "\\newif\\ifblank\n",
+    "\\ifblank{}\n\n\\printanswers\n\n\\fi",
+    "400",
+  ],
+  [
+    "a false \\ifdraft across paragraphs",
+    "\\newif\\ifdraft\n",
+    "\\ifdraft\n\n\\printanswers\n\n\\fi",
+    "400",
+  ],
+  [
+    "a true flag's branch across paragraphs",
+    "\\newif\\ifkey\n\\keytrue\n",
+    "\\ifkey\n\n\\printanswers\n\n\\fi",
+    "700",
+  ],
+  [
+    "a flag declared in the same paragraph",
+    "",
+    "\\newif\\ifblank\\blanktrue\\ifblank{}\\printanswers\\fi",
+    "400",
+  ],
+  [
+    "a flag declared in an earlier paragraph",
+    "",
+    "\\newif\\ifkey\\keytrue\n\n\\ifkey\\printanswers\\fi",
+    "700",
+  ],
+])("reads %s before an answer", async (_case, preamble, before, weight) => {
+  await using visual = await mount(
+    `\\documentclass{exam}\n${preamble}\\begin{document}\n${before}\n\n\\begin{questions}\n\\question Q\n\\begin{choices}\n\\CorrectChoice Yes\n\\choice No\n\\end{choices}\n\\end{questions}\n\\end{document}\n`,
+  );
+  const { editor } = visual;
+  await waitFor(async () => expect((await drawn(editor, "Yes")).weight).toBe(weight));
 });
 
 it("numbers again from a readable \\setcounter after a conditional lead", async () => {
