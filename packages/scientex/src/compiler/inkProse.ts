@@ -1,3 +1,4 @@
+import { counterBlocks, type NumberedBlock } from "./inkCounterBlocks";
 import { numberDisplay } from "./inkEquationNumbers";
 import { abstractScope } from "./abstractScope";
 import { textSymbol, textAccent } from "./tokens";
@@ -21,13 +22,7 @@ import {
   type InkBibliography,
 } from "./inkCitations";
 import { crossReferenceText } from "./inkCrossReference";
-import {
-  DocumentCounters,
-  numberingInput,
-  numberingParts,
-  numberingShorthands,
-  type DisplayShorthands,
-} from "./inkCounters";
+import { DocumentCounters, numberingInput, type DisplayShorthands } from "./inkCounters";
 import { sampleParagraphs } from "./inkSampleText";
 import { macroOrigins } from "./inkBlockMacros";
 import { expandMathMacro, type MacroArgument } from "./inkMathExpansion";
@@ -110,6 +105,7 @@ export type InkContext = {
   labelTypes: Map<string, string>;
   /** Commands that stand for `\\begin` or `\\end` of a display, with its environment. */
   displayShorthands: DisplayShorthands;
+  tracksEquationReferences: boolean;
   subfigures: Map<string, string>;
   tableNumbers: Map<string, string>;
   noteStarts: Map<string, number>;
@@ -223,17 +219,7 @@ export function inkContext(
     blocks.some((block) => block.source.trimStart().startsWith("\\chapter")),
   );
   const shorthands = displayShorthands(input.preamble);
-  const numbering = numberingShorthands(input.preamble, shorthands);
-  // mathtools' showonlyrefs numbers only the equations that `\eqref` points to.
-  const shownEquations = /\\mathtoolsset\s*\{[^{}]*\bshowonlyrefs\b(?!\s*=\s*false)/u.test(
-    latexWithoutComments(preamble),
-  )
-    ? new Set(
-        blocks.flatMap(({ source }) =>
-          Array.from(source.matchAll(/\\(?:eqref|refeq)\s*\{([^{}]*)\}/gu), (match) => match[1]!),
-        ),
-      )
-    : undefined;
+  const numbered = counterBlocks(blocks, input, shorthands);
   let tableCounter = 0;
   const noteStarts = new Map<string, number>();
   const pageLeads = new Set<string>();
@@ -266,7 +252,6 @@ export function inkContext(
   /** What a `\label` names where it stands. Undefined where a list or float has its own number. */
   type Place = { number: string; kind: string; type?: string } | undefined;
   let place: Place = { number: "", kind: "heading" };
-  let unclosed = "";
   const recordPlace = (key: string, at: Place) => {
     if (at) record(key, at.number, at.kind, at.type);
   };
@@ -294,16 +279,12 @@ export function inkContext(
    * Follows everything in one block that changes, prints or labels a number, in source order.
    * Returns the numbers of the heading it is and of the statement that wraps it.
    */
-  function scan(text: string, blockId: string, whole: boolean) {
+  function scan({ parts, continued }: NumberedBlock, blockId: string, whole: boolean) {
     const nested: string[] = [];
-    // An author's own `\be … \ee` can run across several blocks.
-    const source = unclosed ? unclosed + "\n" + text : text;
-    let continued = !!unclosed;
-    unclosed = "";
     const open: { env: string; outer: Place }[] = [];
     let heading = "";
     let statement: string | undefined;
-    for (const part of numberingParts(source, numbering)) {
+    for (const part of parts) {
       if (part.kind === "change") {
         const { change } = part;
         counters.apply(change);
@@ -326,11 +307,9 @@ export function inkContext(
       else if (part.kind === "heading") heading = numberHeading(part.command, part.labels);
       else if (part.kind === "label") recordPlace(part.key, place);
       else if (part.kind === "uncounted") counters.forget("equation");
-      else if (part.kind === "unclosed") unclosed = source.slice(part.at);
       else if (part.kind === "display") {
         const rows = numberDisplay(part, {
           counters,
-          shown: shownEquations,
           label: equationLabel,
         });
         if (whole && rows.some(Boolean)) equationRows.set(blockId, rows);
@@ -371,21 +350,14 @@ export function inkContext(
         });
       for (const [name, value] of prologue.counters) counters.set(name, value);
     }
-    const source = input.read(b.source);
+    const block = numbered.read(destination);
+    const { source } = block;
     // LaTeX never reads this block.
     if (source !== b.source && !source.trim()) {
       skipped.add(b.id);
       continue;
     }
-    // Nothing but text and formulas can stand inside a display.
-    if (
-      unclosed &&
-      (unclosed.length > 20_000 || (b.node.type !== "paragraph" && b.node.type !== "latexRawBlock"))
-    ) {
-      counters.forget("equation");
-      unclosed = "";
-    }
-    const scanned = scan(source, b.id, b.node.type === "latexDisplayMath");
+    const scanned = scan(block, b.id, b.node.type === "latexDisplayMath");
     if (startsPage) pageLeads.add(b.id);
     startsPage = /^\s*\\(?:newpage|clearpage)\s*$/u.test(b.source);
     if (b.source.includes("\\footnote") && b.node.attrs?.environment !== "lstlisting") {
@@ -575,6 +547,7 @@ export function inkContext(
     numbers,
     labelTypes,
     displayShorthands: shorthands,
+    tracksEquationReferences: numbered.tracksReferences,
     destinations,
     equationTargets,
     ...(bibliography ? { bibliography } : {}),
@@ -1998,7 +1971,7 @@ export function inkProse(
       at = arg.end;
       return true;
     }
-    if (name === "index" || name === "label" || name === "nocite") {
+    if (name === "index" || name === "label" || name === "nocite" || name === "noeqref") {
       fixed("", arg.end);
       return true;
     }
@@ -2006,26 +1979,14 @@ export function inkProse(
       fixed("", arg.end);
       return true;
     }
-    if (name === "ref") {
+    if (name === "ref" || name === "eqref" || name === "refeq") {
       const number = context.numbers.get(arg.value);
       if (!number) {
         if (!options?.allowProtectedChips) return false;
         options.onProtectedChip?.("reference");
       }
-      fixed(number || "?", arg.end, {
-        reference: true,
-        destination: context.destinations.get(arg.value),
-        equationTarget: context.equationTargets.get(arg.value),
-      });
-      return true;
-    }
-    if (name === "eqref") {
-      const number = context.numbers.get(arg.value);
-      if (!number) {
-        if (!options?.allowProtectedChips) return false;
-        options.onProtectedChip?.("reference");
-      }
-      fixed("(" + (number || "?") + ")", arg.end, {
+      const value = number || "?";
+      fixed(name === "eqref" ? "(" + value + ")" : value, arg.end, {
         reference: true,
         destination: context.destinations.get(arg.value),
         equationTarget: context.equationTargets.get(arg.value),

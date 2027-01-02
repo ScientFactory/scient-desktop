@@ -5,7 +5,6 @@ import type { DocumentCounters } from "./inkCounters";
 
 interface EquationContext {
   readonly counters: DocumentCounters;
-  readonly shown?: ReadonlySet<string> | undefined;
   /** An unreferenced mathtools equation leaves the surrounding reference in effect. */
   readonly label: (key: string, value?: string, target?: string) => void;
 }
@@ -63,7 +62,7 @@ function* numberedRows({ env, body }: NumberedDisplay) {
 /** The display and its references share the same count. A blank still occupies its row. */
 export function numberDisplay(
   display: NumberedDisplay,
-  { counters, shown, label }: EquationContext,
+  { counters, label }: EquationContext,
 ): string[] {
   const printed: string[] = [];
   let pending: string[] = [];
@@ -71,7 +70,9 @@ export function numberDisplay(
     pending.push(...row.labels);
     const { tag } = row;
     const automatic = !tag && !display.env.endsWith("*") && !row.suppressed;
-    const show = automatic && (!shown || pending.some((key) => shown.has(key)));
+    const { filter } = display;
+    const requested = !filter || pending.some((key) => filter.referenced.has(key));
+    const show = automatic && requested;
     // An equation steps on entry. An align row steps after reading its contents.
     const early = show && (display.env === "equation" || display.env === "dmath");
     let value = early ? (counters.step("equation") ?? "") : "";
@@ -85,7 +86,7 @@ export function numberDisplay(
       const number = early && row.changes.length ? counters.tagText("\\theequation") : value;
       if (number) target = "(" + number + ")";
     }
-    printed.push(target);
+    printed.push(tag && !requested && !filter?.manual ? "" : target);
     // A label without a number goes to the next numbered row, even across a \notag.
     if (!tag && !automatic) continue;
     for (const key of pending) label(key, show || tag ? value : undefined, target);

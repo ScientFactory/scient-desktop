@@ -882,7 +882,12 @@ export function createInkSession(
         const { node, id } = entry.block;
         if (next.block.id !== id || node.type !== next.block.node.type) return false;
         if (node.type === "latexDisplayMath") {
-          const sensitive = (source: string) => mayCite(source) || /\\footnote\b/u.test(source);
+          const sensitive = (source: string) =>
+            context.tracksEquationReferences ||
+            mayCite(source) ||
+            /\\(?:footnote|mathtoolsset|tag|nonumber|notag|(?:set|addto|step|refstep)counter)\b/u.test(
+              source,
+            );
           if (sensitive(entry.source) || sensitive(next.source)) return false;
           const equation = /^\s*\\begin\{equation\}/u;
           if (equation.test(entry.source) && equation.test(next.source)) {
@@ -918,6 +923,8 @@ export function createInkSession(
       );
     const contributes = ({ block: { node, source } }: Entry) =>
       (checkCitations && mayCite(source)) ||
+      (context.tracksEquationReferences && source.includes("\\")) ||
+      source.includes("\\mathtoolsset") ||
       node.type === "heading" ||
       node.type === "latexScientific" ||
       node.attrs?.kind === "figure" ||
@@ -998,7 +1005,7 @@ export function createInkSession(
           countersChanged &&
           (view.referenceList ||
             mayCite(entry.source) ||
-            /\\(?:ref|[cC]ref|autoref|eqref|pageref|subref)\b/u.test(entry.source))
+            /\\(?:ref|[cC]ref|autoref|eqref|refeq|pageref|subref)\b/u.test(entry.source))
         ) &&
         !(view.heading && view.heading.number !== (context.headings.get(id) ?? "")) &&
         view.statement?.label === context.statements.get(id)?.label &&

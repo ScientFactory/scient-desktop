@@ -12,7 +12,7 @@ import type { CounterChange } from "./inkCounterCommands";
 import type { LatexVisualSetup } from "./model";
 
 export { numberingInput } from "./inkCounterConditions";
-export { numberingParts, numberingShorthands, type DisplayShorthands } from "./inkCounterSource";
+export type { DisplayShorthands } from "./inkCounterSource";
 
 function roman(value: number): string {
   let rest = value;

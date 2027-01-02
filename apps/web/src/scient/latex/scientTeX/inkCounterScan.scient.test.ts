@@ -393,6 +393,36 @@ describe("the author's own commands", () => {
 });
 
 describe("displays", () => {
+  const only = raw`\usepackage{mathtools}\mathtoolsset{showonlyrefs}`;
+  check({
+    "only active references request numbers, including aliases and forced lists": [
+      {
+        preamble: only + raw`\newcommand{\see}[1]{\eqref{#1}}`,
+        body: [
+          ...Array.from("abcdefg", equation),
+          raw`% \eqref{a}
+\verb|\eqref{b}| \iffalse \eqref{c} \fi
+\newcommand{\unused}{\eqref{c}}
+See \see{d} and \refeq{e}. \noeqref{f,g}`,
+        ],
+      },
+      "a=? b=? c=? d=1 e=2 f=3 g=4",
+    ],
+    "the setting may change within a paper and within a group": [
+      {
+        body: [
+          equation("a"),
+          raw`\mathtoolsset{showonlyrefs}`,
+          equation("b"),
+          raw`{\mathtoolsset{showonlyrefs=false}${equation("c")}}`,
+          equation("d"),
+          raw`\mathtoolsset{showonlyrefs=false}`,
+          equation("z"),
+        ],
+      },
+      "a=1 b=? c=2 d=? z=3",
+    ],
+  });
   const subequations = (body: string) =>
     raw`\begin{subequations}\label{s}${body}\end{subequations}`;
   check({

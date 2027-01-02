@@ -3,16 +3,18 @@ import { latexSourceArgument, maskLatexSource } from "../latexSourceSyntax";
 import { classDefinitions, declaredClass, HEADING_LEVELS } from "./inkCounterClasses";
 import { COPIED } from "./inkCounterConditions";
 import { expandMathMacro } from "./inkMathExpansion";
+import type { EquationFilter, EquationReferences } from "./inkEquationReferences";
 import { COUNTER_COMMANDS, counterCommandAt, type CounterChange } from "./inkCounterCommands";
 
 export interface NumberedDisplay {
+  readonly filter?: EquationFilter | undefined;
   readonly env: string;
   /** What stands between the delimiters, with comments blanked. */
   readonly body: string;
 }
 
 /** What bears on numbers in a source, in the order LaTeX meets it. */
-type NumberingPart =
+export type NumberingPart =
   | { readonly kind: "change"; readonly change: CounterChange }
   | { readonly kind: "appendix"; readonly command: string; readonly starred: boolean }
   | { readonly kind: "matter"; readonly main: boolean }
@@ -21,9 +23,7 @@ type NumberingPart =
   | ({ readonly kind: "display" } & NumberedDisplay)
   | { readonly kind: "label"; readonly key: string }
   /** A numbered display Visual does not count. */
-  | { readonly kind: "uncounted" }
-  /** A display that opens here and closes in a later block. Nothing follows it. */
-  | { readonly kind: "unclosed"; readonly at: number };
+  | { readonly kind: "uncounted" };
 
 export interface DisplayShorthands {
   readonly open: ReadonlyMap<string, string>;
@@ -49,6 +49,7 @@ interface OwnEnvironment {
 
 /** What the document has defined so far. Reading its source in order adds to it. */
 interface NumberingShorthands extends DisplayShorthands {
+  readonly references?: EquationReferences | undefined;
   readonly preamble: string;
   readonly commands: Map<string, Meaning>;
   readonly environments: Map<string, OwnEnvironment>;
@@ -71,9 +72,10 @@ const noShorthands = (preamble = ""): NumberingShorthands => ({
 export function numberingShorthands(
   preamble: string,
   shorthands: DisplayShorthands,
+  references?: EquationReferences,
 ): NumberingShorthands {
   const source = text(preamble);
-  const own: NumberingShorthands = { ...noShorthands(source), ...shorthands };
+  const own: NumberingShorthands = { ...noShorthands(source), ...shorthands, references };
   // Reading the preamble installs its definitions. Its counters belong to `DocumentCounters`.
   for (const _part of numberingParts(classDefinitions(declaredClass(source).name) + source, own));
   own.unclosed = undefined;
@@ -145,8 +147,9 @@ const text = (source: string) => maskLatexSource(source, { literals: true });
 const endsDisplay = (env: string) =>
   new RegExp(`\\\\end\\s*\\{\\s*${env.replace("*", "\\*")}\\s*\\}`, "u");
 
-const isRead = (name: string) =>
+const isRead = (name: string, own: NumberingShorthands) =>
   READ.has(name) ||
+  (!!own.references && /^(?:mathtoolsset|eqref|refeq|noeqref)$/u.test(name)) ||
   DEFINERS.has(name) ||
   COPIERS.has(name) ||
   ARGUMENT_BRANCHES.test(name) ||
@@ -164,12 +167,12 @@ function bearsOnNumbers(name: string, own: NumberingShorthands): boolean {
     seen.add(word);
     const meaning = own.commands.get(word);
     if (meaning?.kind === "builtin") {
-      if (isRead(meaning.name)) return true;
+      if (isRead(meaning.name, own)) return true;
       continue;
     }
     if (own.hidden.has("\\" + word)) return true;
     if (!meaning) {
-      if (isRead(word)) return true;
+      if (isRead(word, own)) return true;
       continue;
     }
     for (const [token, child] of meaning.body.matchAll(/\\(?:([A-Za-z@]+)|[^])/gu)) {
@@ -218,7 +221,7 @@ function displayBody(body: string, own: NumberingShorthands): string | undefined
       }
       continue;
     }
-    const affects = isRead(name) || bearsOnNumbers(name, own);
+    const affects = isRead(name, own) || bearsOnNumbers(name, own);
     if (!affects && (meaning.kind !== "macro" || !meaning.parameters.length)) continue;
     if (meaning.kind === "opaque") return;
     const copy = meaning.kind === "builtin";
@@ -374,6 +377,7 @@ function* uncertainParts(body: string): Generator<NumberingPart> {
 const UNCOUNTED: NumberingPart = { kind: "uncounted" };
 
 interface Group {
+  equationSettings?: EquationReferences["settings"];
   /** What closes it: `{`, `begingroup` or the environment's name. */
   readonly of: string;
   /** Whether it is an argument of a command that may not typeset it. */
@@ -397,7 +401,11 @@ interface Group {
 export function* numberingParts(
   value: string,
   own: NumberingShorthands = noShorthands(value),
+  continued = false,
 ): Generator<NumberingPart> {
+  const { unclosed } = own;
+  own.unclosed = undefined;
+  if (unclosed && continued) value = unclosed.text + "\n" + value;
   let source = text(value);
   const { length } = source;
   const token = /\\(begin|end)\s*\{([^{}]*)\}|\\([A-Za-z@]+)|\\[^]|[{}]/gu;
@@ -455,8 +463,10 @@ export function* numberingParts(
     const group = groups[at];
     if (group ? group.of !== of : groups.length) return;
     const ended = group ? groups.splice(at).toReversed() : [];
-    for (const { definitions } of ended)
+    for (const { definitions, equationSettings } of ended) {
+      if (own.references && equationSettings) own.references.settings = equationSettings;
       for (const [name, meaning] of definitions ?? []) define(name, meaning);
+    }
     if (!group || group.told) yield change({ kind: "scope", open: false, of, grouped: false });
     return group;
   }
@@ -530,28 +540,22 @@ export function* numberingParts(
     }
     return undefined;
   };
-  const leaveOpen = (env: string, at: number): NumberingPart => {
-    own.unclosed = { env, text: value.slice(at) };
-    return { kind: "unclosed", at };
-  };
-  const { unclosed } = own;
-  own.unclosed = undefined;
-  const end = unclosed && closing(unclosed.env, 0);
+  const abandoned = unclosed && !continued;
+  if (abandoned) yield UNCOUNTED;
+  const end = abandoned ? closing(unclosed.env, 0) : undefined;
   const inside = source.slice(0, end);
   // The display was not read again with what follows it, so this is its inside, and its labels name
   // rows that were not counted. A heading or another display shows that it was never closed.
   if (
-    unclosed &&
-    !value.startsWith(unclosed.text) &&
+    abandoned &&
     !HEADING.test(inside) &&
     (unclosed.env === "subequations" ||
       !Array.from(inside.matchAll(/\\begin\s*\{([^{}]*)\}/gu)).some(([, env]) =>
         NUMBERED.test(env!),
       ))
   ) {
-    yield UNCOUNTED;
     if (end === undefined) {
-      own.unclosed = unclosed;
+      own.unclosed = { env: unclosed.env, text: "" };
       return;
     }
     token.lastIndex = end;
@@ -594,7 +598,8 @@ export function* numberingParts(
       }
       if (!/\\tag(?![A-Za-z])/u.test(body)) continue;
       token.lastIndex = last + 2;
-      yield { kind: "display", env: "equation*", body };
+      own.references?.readInside(body);
+      yield { kind: "display", env: "equation*", body, filter: own.references?.filter };
       continue;
     }
 
@@ -616,7 +621,7 @@ export function* numberingParts(
       owner = "";
       if (env === "subequations" && closing(env, end) === undefined) {
         yield* tell();
-        yield leaveOpen(env, position(at));
+        own.unclosed = { env, text: value.slice(position(at)) };
         return;
       }
       const hidden = own.hidden.has("{" + env);
@@ -641,7 +646,7 @@ export function* numberingParts(
         const ending = displayEnd(env, from);
         if (!ending) {
           yield* tell();
-          yield leaveOpen(env, start);
+          own.unclosed = { env, text: value.slice(start) };
           return;
         }
         token.lastIndex = ending.to;
@@ -651,6 +656,7 @@ export function* numberingParts(
           yield UNCOUNTED;
           continue;
         }
+        own.references?.readInside(body);
         if (split) {
           open("subequations");
           yield* tell();
@@ -670,6 +676,7 @@ export function* numberingParts(
           // not draw goes by another name that numbers alike.
           yield {
             kind: "display",
+            filter: own.references?.filter,
             env: !drawn && display === "equation" ? "dmath" : display,
             body,
           };
@@ -751,6 +758,20 @@ export function* numberingParts(
       continue;
     }
     const name = word;
+
+    if (own.references) {
+      if (name === "mathtoolsset") {
+        const options = latexSourceArgument(source, end);
+        if (!options) continue;
+        const group = groups.at(-1);
+        if (group) group.equationSettings ??= own.references.settings;
+        own.references.configure(options.value);
+        token.lastIndex = options.end;
+        owner = "";
+        continue;
+      }
+      own.references.read(name, source, end);
+    }
 
     if (DEFINERS.has(name)) {
       const definition = definitionAt(source, end, name);
@@ -949,6 +970,7 @@ export function* numberingParts(
       if (!title || !/^(?:\{|\\[A-Za-z])/u.test(source.slice(short?.end ?? from).trimStart()))
         continue;
       token.lastIndex = title.end;
+      own.references?.readInside(title.value);
       owner = "";
       if (argument()) yield change({ kind: "uncertain", name: command, grouped: true });
       else yield { kind: "heading", command, labels: labelsIn(title.value) };

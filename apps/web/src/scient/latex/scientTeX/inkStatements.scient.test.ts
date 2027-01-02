@@ -146,6 +146,48 @@ describe("numbers LaTeX prints", () => {
   const statement = "\\begin{theorem}\\label{t}X\\end{theorem}";
   const equation = (label: string) => `\\begin{equation}\\label{${label}}x\\end{equation}\n\n`;
 
+  it("updates earlier equations and later references on insert and undo", () => {
+    const source = paper(
+      "\\usepackage{mathtools}\\mathtoolsset{showonlyrefs}",
+      equation("a") + equation("b") + "Here is an example. See \\refeq{b}.",
+    );
+    const { session } = open(source);
+    const p = session.paper;
+    const read = () => [
+      p.block(0).equationNumber,
+      p.block(1).equationNumber,
+      printed(p.block(2).tree),
+    ];
+    const before = [undefined, "(1)", "Here is an example. See 1."];
+    expect(read()).toEqual(before);
+    expect(
+      p.command!(p.revision, { block: 2, field: 0, caret: 4 }, 4, {
+        kind: "insertReference",
+        command: "eqref",
+        key: "a",
+      }),
+    ).toBe(true);
+    expect(read()).toEqual(["(1)", "(2)", "Here(1) is an example. See 2."]);
+    expect(p.history(false)).toBe(true);
+    expect(read()).toEqual(before);
+    expect(session.source()).toBe(source);
+  });
+
+  it("hides unreferenced manual tags unless explicitly requested, preserving their labels", () => {
+    const body =
+      ["a", "b"]
+        .map((key) => `\\begin{equation}x\\tag{${key}}\\label{${key}}\\end{equation}`)
+        .join("\n\n") + "\n\nSee \\ref{a}, \\refeq{b}.";
+    for (const manual of [false, true]) {
+      const { blocks } = open(
+        paper(`\\usepackage{mathtools}\\mathtoolsset{showonlyrefs,showmanualtags=${manual}}`, body),
+      );
+      expect(blocks[0]!.equationNumber).toBe(manual ? "(a)" : undefined);
+      expect(blocks[1]!.equationNumber).toBe("(b)");
+      expect(printed(blocks[2]!.tree)).toBe("See a, b.");
+    }
+  });
+
   it("leaves front matter chapters out of the count", () => {
     const body = `\\frontmatter\n\n\\chapter{Preface}\\label{p}\n\n\\mainmatter\n\n\\chapter{One}\\label{o}\n\n${statement}\n\nSee \\ref{p}, \\ref{o}, \\ref{t}.`;
     expect(text(paper(chapterTheorem, body, "book"))).toMatchObject({
