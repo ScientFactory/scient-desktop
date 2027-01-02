@@ -18,6 +18,8 @@ import { DEFAULT_SIGNAL_EXPORT } from "@t3tools/shared/observability";
 import * as OtelEnvironment from "@t3tools/shared/otelEnvironment";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Layer from "effect/Layer";
 import * as HttpRouter from "effect/http/HttpRouter";
@@ -346,6 +348,69 @@ describe("Restored bin.test.ts", () => {
     });
 
   it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("bin cli parsing", (it) => {
+    it.effect("exposes the background service lifecycle but not T3's standalone install", () =>
+      Effect.gen(function* () {
+        const registered = new Set(
+          (yield* makeCli()).subcommands
+            .flatMap((group) => group.commands)
+            .map((command) => command.name),
+        );
+        for (const command of [
+          "service",
+          "up",
+          "status",
+          "update",
+          "__service-preflight",
+          "__service-launcher",
+        ]) {
+          assert.isTrue(registered.has(command), command);
+        }
+        const { output } = yield* captureStdout(runCli(["service", "--help"]));
+        for (const subcommand of ["install", "status", "uninstall"]) {
+          assert.match(output, new RegExp(`\\b${subcommand}\\b`), subcommand);
+        }
+        const connect = yield* captureStdout(runConnectCli(["connect", "--help"]));
+        assert.include(connect.output, "Same as `scient up --connect`.");
+
+        for (const command of ["install", "uninstall"]) {
+          assert.isFalse(registered.has(command), command);
+          // The root accepts a positional cwd, so an unknown name alone is a
+          // directory argument. --help exercises parsing without starting a server.
+          const help = yield* captureStdout(
+            runCli([command, "--help"], makeCli({ cloudEnabled: false })),
+          );
+          assert.include(help.output, "Run the Scient server.", command);
+        }
+      }),
+    );
+
+    it.effect("answers a staged update's service preflight as this Scient release", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "scient-service-preflight-" });
+        const preflight = (launcherProtocol: number) =>
+          captureStdout(
+            runCli([
+              "__service-preflight",
+              "--database-path",
+              path.join(baseDir, "statev2.sqlite"),
+              "--launcher-protocol",
+              String(launcherProtocol),
+            ]),
+          ).pipe(Effect.map(({ output }) => JSON.parse(output) as Record<string, unknown>));
+
+        assert.deepEqual(yield* preflight(SERVICE_LAUNCHER_PROTOCOL), {
+          status: "ready",
+          version: packageJson.version,
+          launcherProtocol: SERVICE_LAUNCHER_PROTOCOL,
+        });
+        const blocked = yield* preflight(0);
+        assert.equal(blocked.status, "blocked");
+        assert.include(String(blocked.reason), `Scient ${packageJson.version} requires protocol`);
+      }).pipe(Effect.scoped),
+    );
+
     // regression: 22f9f3058b [codex] Rebrand T3 Cloud as T3 Connect (#3011)
 
     it.effect("logs out of headless connect and removes the stored CLI authorization", () =>

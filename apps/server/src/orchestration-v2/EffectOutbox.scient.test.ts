@@ -1,5 +1,7 @@
 import { assert, it } from "@effect/vitest";
 import {
+  CheckpointId,
+  CheckpointScopeId,
   CommandId,
   ProviderSessionId,
   ProviderThreadId,
@@ -15,8 +17,10 @@ import * as TestClock from "effect/testing/TestClock";
 
 import {
   makeProviderThread,
+  makeRun,
   makeThread,
   providerThreadUpdatedEvent,
+  runEvent,
   threadCreatedEvent,
 } from "../../testkit/PersistenceFixtures.ts";
 import { makePersistenceLayers } from "../../testkit/PersistenceLayers.ts";
@@ -102,6 +106,97 @@ it.effect("Stop passes a held interrupt except for the same session", () =>
     assert.equal(claimed.attemptCount, 2, "waiting for a receipt uses no attempt");
     assert.isTrue(yield* outbox.succeed({ effectId: parent.id, workerId: "parent" }));
     assert.equal(yield* claim("other"), "later-parent");
+  }).pipe(Effect.provide(makePersistenceLayers().layerEffectOutbox)),
+);
+
+// A launch can take minutes and confirm its turn before it returns: one session, one call at a time.
+it.effect("Stop passes a running launch except for the launching session", () =>
+  Effect.gen(function* () {
+    const outbox = yield* EffectOutboxV2;
+    const sink = yield* EventSinkV2;
+    const now = yield* DateTime.now;
+    const threadId = ThreadId.make("thread:launch");
+    const runId = RunId.make("launch");
+    const launching = makeProviderThread(threadId, ProviderThreadId.make("launching"), now, {
+      providerSessionId: ProviderSessionId.make("launching"),
+    });
+    yield* sink.write({
+      events: [
+        threadCreatedEvent("created", makeThread(threadId, now)),
+        providerThreadUpdatedEvent("selected", launching),
+        runEvent(
+          "launched",
+          "run.created",
+          makeRun(threadId, runId, now, { status: "running", providerThreadId: launching.id }),
+        ),
+      ],
+    });
+    const stop = { threadId, commandId: CommandId.make("stop") };
+    const interrupt = (session: string) => ({
+      ...stop,
+      id: session,
+      request: {
+        type: "provider-turn.interrupt" as const,
+        providerSessionId: ProviderSessionId.make(session),
+        providerThreadId: ProviderThreadId.make(session),
+        providerTurnId: ProviderTurnId.make(session),
+      },
+    });
+    const claim = (lane: "turns" | "control") =>
+      outbox
+        .claimNext({ workerId: "worker", lane })
+        .pipe(Effect.map((row) => Option.getOrUndefined(row)?.id));
+    yield* outbox.enqueue([
+      {
+        id: "launch",
+        threadId,
+        commandId: CommandId.make("send"),
+        request: { type: "provider-turn.start", runId },
+      },
+    ]);
+    assert.equal(yield* claim("turns"), "launch");
+    yield* outbox.enqueue([interrupt("launching"), interrupt("earlier")]);
+    assert.equal(yield* claim("control"), "earlier");
+    yield* outbox.succeed({ effectId: "earlier", workerId: "worker" });
+    assert.isUndefined(yield* claim("control"));
+    yield* outbox.succeed({ effectId: "launch", workerId: "worker" });
+    assert.equal(yield* claim("control"), "launching");
+  }).pipe(Effect.provide(makePersistenceLayers().layerAll)),
+);
+
+// An older request says nothing about files. It may restore them, so it must not overlap a capture.
+it.effect("a rewind that does not say it keeps the files waits for a running capture", () =>
+  Effect.gen(function* () {
+    const outbox = yield* EffectOutboxV2;
+    const threadId = ThreadId.make("thread:rewind");
+    const commandId = CommandId.make("rewind");
+    const scopeId = CheckpointScopeId.make("scope");
+    yield* outbox.enqueue([
+      {
+        id: "capture",
+        threadId,
+        commandId,
+        request: { type: "checkpoint.capture", runId: RunId.make("run"), scopeId },
+      },
+      {
+        id: "rewind",
+        threadId,
+        commandId,
+        request: {
+          type: "provider-thread.rollback",
+          providerThreadId: ProviderThreadId.make("provider-thread"),
+          checkpointId: CheckpointId.make("checkpoint"),
+          scopeId,
+        },
+      },
+    ]);
+    const claim = (workerId: string) =>
+      outbox.claimNext({ workerId }).pipe(Effect.map((row) => Option.getOrUndefined(row)?.id));
+    assert.equal(yield* claim("capturing"), "capture");
+    assert.isUndefined(yield* claim("other"));
+    assert.equal(Option.getOrThrow(yield* outbox.get("rewind")).status, "pending");
+    yield* outbox.succeed({ effectId: "capture", workerId: "capturing" });
+    assert.equal(yield* claim("other"), "rewind");
   }).pipe(Effect.provide(makePersistenceLayers().layerEffectOutbox)),
 );
 

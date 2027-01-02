@@ -188,6 +188,11 @@ These block. A run that fails only on them may be rerun once
 
 ### January 2, 2027
 
+- Test › `packages/provider-cursor` `adapter.test.ts` › reports the goal the SDK saves and continues it only when allowed.
+  The second “continue?” report was missing in [this PR run](https://github.com/ScientFactory/scient-desktop/actions/runs/53226686822/job/164831714947).
+  The fault was in the test's fake backend. Earlier cases close a session with its run still open, and the SDK retries
+  that run seconds later. The next case counted the retry as its own request, so it stopped the goal one turn early.
+  A forced late retry failed the same way. The fake backend now refuses retries.
 - Test Web 6 › Test › `IssueDetailPanel.browser.test.tsx` › shows Edit title / Edit description while the pointer is over its heading.
   Opacity stayed 0 for 30 s in both rows, in [this PR run](https://github.com/ScientFactory/scient-desktop/actions/runs/53223982273/job/164821189588)
   and [run 53212273212](https://github.com/ScientFactory/scient-desktop/actions/runs/53212273212/job/164783756583). By their timings, only

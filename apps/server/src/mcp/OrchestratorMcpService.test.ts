@@ -1356,7 +1356,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService", (it) => {
                   stopDelegatedTasks: () => Effect.void,
                   cancelDelegatedTask: ({ command }) =>
                     Ref.update(dispatched, (commands) => [...commands, command]),
-                  // The orchestrator's subagent.stop repair is covered in ThreadStop.test.ts.
+                  // The orchestrator's subagent.stop repair is covered in NativeSubagentStop.scient.test.ts.
                   dispatch: (command) =>
                     Ref.update(dispatched, (commands) => [...commands, command]).pipe(
                       Effect.andThen(

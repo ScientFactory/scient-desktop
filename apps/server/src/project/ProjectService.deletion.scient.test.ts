@@ -30,6 +30,7 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ProjectSettingsOverrideSweep from "../provider/ProjectSettingsOverrideSweep.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import * as ProjectEnrichmentService from "./ProjectEnrichmentService.ts";
@@ -137,6 +138,32 @@ function nativeThreadCreated(projectId: ProjectId, threadId: ThreadId) {
     payload,
   };
 }
+
+// A merged null reset keeps title instructions for released clients, so the sweep removes the entry.
+it.effect("the startup sweep removes a missing project's title instructions with its entry", () =>
+  Effect.gen(function* () {
+    const live = ProjectId.make("project:sweep-live");
+    const missing = ProjectId.make("project:sweep-missing");
+    yield* seedProject(live);
+    yield* Effect.gen(function* () {
+      const settings = yield* ServerSettings.ServerSettingsService;
+      yield* settings.updateSettings({
+        projectSettingsOverrides: {
+          [live]: { threadTitleInstructions: "" },
+          [missing]: {
+            defaultAutoPull: true,
+            threadTitleInstructions: "Use ticket ids",
+            providerInstances: { [ProviderInstanceId.make("codex_work")]: { enabled: true } },
+          },
+        },
+      });
+      yield* ProjectSettingsOverrideSweep.sweep;
+      assert.deepEqual((yield* settings.getSettings).projectSettingsOverrides, {
+        [live]: { threadTitleInstructions: "" },
+      });
+    }).pipe(Effect.provide(layerServices));
+  }).pipe(Effect.provide(layerDatabase)),
+);
 
 // Deleting a project stops its clone and releases shared files only once the deletion commits.
 it.effect("shared V2 deletion stops a real pending clone only after deletion commits", () =>

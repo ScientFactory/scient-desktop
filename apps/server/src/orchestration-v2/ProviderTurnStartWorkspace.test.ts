@@ -389,6 +389,8 @@ it.effect(
       yield* Effect.gen(function* () {
         const restarted = yield* WorktreeRestore.ThreadWorktreeRestore;
         assert.equal((yield* restarted.pendingSetup(thread))?.worktreePath, worktreePath);
+        // SCIENT-FORK: reading the marker leaves it, so setup cut off by a second restart runs again.
+        assert.equal((yield* restarted.pendingSetup(thread))?.worktreePath, worktreePath);
         yield* restarted.setupDone(worktreePath);
         assert.isUndefined(yield* restore.pendingSetup(thread));
       }).pipe(Effect.provide(Layer.fresh(layerRestore)));
