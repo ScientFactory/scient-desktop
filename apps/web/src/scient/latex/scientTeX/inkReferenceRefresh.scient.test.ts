@@ -72,3 +72,27 @@ it.each([
   expect(paper.history(true)).toBe(true);
   check(source.replace(from, to));
 });
+
+it("retains the document reading while typing beside nested formatting macros", () => {
+  const source = [
+    "\\documentclass{article}",
+    "\\newcommand{\\en}[1]{\\innerword{#1}}",
+    "\\newcommand{\\innerword}[1]{\\textit{#1}}",
+    "\\begin{document}",
+    "פסקה עם \\en{term} ו-$x$ ומילים.",
+    "\\section{After}\\label{after}",
+    "\\end{document}",
+  ].join("\n\n");
+  using f = historyFixture(source);
+  const { session } = f;
+  const { paper } = session;
+  // A recount creates a new label list even if every printed number agrees.
+  const labels = session.labels();
+  expect(labels.length).toBe(1);
+  const text = "א" + paper.block(0).fields[0]!.text;
+  expect(paper.replace(paper.revision, { block: 0, field: 0, caret: 1 }, text)).toBe(true);
+  expect(f.root.getSnapshot().draftSource).toBe(source.replace("פסקה", "אפסקה"));
+  expect(session.labels()).toBe(labels);
+  expect(paper.history(false)).toBe(true);
+  expect(session.labels()).toBe(labels);
+});

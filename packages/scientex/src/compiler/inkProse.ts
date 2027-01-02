@@ -115,7 +115,7 @@ export type InkContext = {
   /** Commands that stand for `\\begin` or `\\end` of a display, with its environment. */
   displayShorthands: DisplayShorthands;
   tracksEquationReferences: boolean;
-  numberingCommands: ReadonlySet<string>;
+  contextCommands: ReadonlySet<string>;
   noteStarts: Map<string, number>;
   /** What a block prints before its caption, such as `Figure 2.1`. */
   captionNumbers: Map<string, string>;
@@ -481,7 +481,7 @@ export function inkContext(
     displayShorthands: shorthands,
     chapters: counters.chapters,
     tracksEquationReferences: numbered.tracksReferences,
-    numberingCommands: numbered.defined,
+    contextCommands: numbered.contextCommands(),
     ...(bibliography ? { bibliography } : {}),
     noteStarts,
     captionNumbers,

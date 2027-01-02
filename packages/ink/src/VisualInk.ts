@@ -2036,7 +2036,9 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
         choose(
           key === "escape"
             ? range.anchor
-            : key === "arrowleft" || key === "arrowup" || key === "home"
+            : (range.rtl ? key === "arrowright" : key === "arrowleft") ||
+                key === "arrowup" ||
+                key === "home"
               ? range.from
               : range.to,
         );

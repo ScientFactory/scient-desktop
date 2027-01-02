@@ -69,8 +69,8 @@ interface NumberingShorthands extends DisplayShorthands {
   readonly references?: EquationReferences | undefined;
   readonly preamble: string;
   readonly commands: Map<string, Meaning>;
-  /** Include local names even after the group defining them has closed. */
-  readonly defined: Set<string>;
+  /** Final definitions alone cannot describe names that changed during the reading. */
+  readonly redefined: Set<string>;
   readonly environments: Map<string, OwnEnvironment>;
   /** Names known to have no effect on numbering, including their dependencies. */
   readonly inert: Set<string>;
@@ -83,7 +83,7 @@ const noShorthands = (preamble = ""): NumberingShorthands => ({
   hidden: new Set(),
   preamble,
   commands: new Map(),
-  defined: new Set(),
+  redefined: new Set(),
   environments: new Map(),
   inert: new Set(),
 });
@@ -175,18 +175,54 @@ const isRead = (name: string, references: boolean) =>
   ARGUMENT_BRANCHES.test(name) ||
   /^(?:if|scient@)/u.test(name);
 
-/** A local edit may introduce a call as well as remove one. Use the scanner's
- * own inventory, including declarations encountered anywhere in the reading.
- * Overestimating a dependency here costs a recount. Missing one leaves stale links. */
-export function mayAffectNumbering(
+// These are inputs to the wider context as well as to the counter scanner.
+const affectsContext = (name: string, references: boolean) =>
+  isRead(name, references) ||
+  /^(?:footnote.*|clearpage|newpage|mathtoolsset|[A-Za-z]*caption[A-Za-z]*)$/u.test(name);
+
+/** Which document commands could change the next reading? Walk from effects
+ * back to callers once, after all forward declarations. A scoped or replaced
+ * definition stays suspect even if the last definition is harmless. Cycles
+ * and shared callees cost at most one visit per edge. Discard the edges. */
+export function contextCommands(own: NumberingShorthands): ReadonlySet<string> {
+  const affected = own.redefined;
+  const callers = new Map<string, string[]>();
+  for (const [name, meaning] of own.commands) {
+    if (
+      meaning.kind === "opaque" ||
+      own.hidden.has("\\" + name) ||
+      own.open.has(name) ||
+      own.close.has(name)
+    ) {
+      affected.add(name);
+      continue;
+    }
+    const body = meaning.kind === "builtin" ? "\\" + meaning.name : meaning.body;
+    for (const [token, child] of body.matchAll(/\\(?:([A-Za-z@]+)|[^])/gu)) {
+      if (token === "\\\\" || (child && affectsContext(child, !!own.references))) {
+        affected.add(name);
+        break;
+      }
+      if (!child || (!own.commands.has(child) && !affected.has(child))) continue;
+      const list = callers.get(child);
+      if (list) list.push(name);
+      else callers.set(child, [name]);
+    }
+  }
+  // Set iteration visits newly added callers and stops at a fixed point.
+  for (const name of affected) for (const caller of callers.get(name) ?? []) affected.add(caller);
+  return affected;
+}
+
+export function mayAffectContext(
   source: string,
-  defined: ReadonlySet<string>,
+  commands: ReadonlySet<string>,
   references: boolean,
 ) {
   if (source.includes("showonlyrefs")) return true;
   if (!source.includes("\\")) return false;
   for (const [, name] of source.matchAll(/\\(?:([A-Za-z@]+)|[^])/gu)) {
-    if (name && (defined.has(name) || isRead(name, references))) return true;
+    if (name && (commands.has(name) || affectsContext(name, references))) return true;
   }
   return false;
 }
@@ -519,6 +555,7 @@ export function* numberingParts(
     return group;
   }
   function define(name: string, meaning: Meaning | undefined) {
+    if (own.commands.has(name)) own.redefined.add(name);
     if (meaning) own.commands.set(name, meaning);
     else own.commands.delete(name);
     // An unrelated local definition need not invalidate all other commands.
@@ -527,7 +564,6 @@ export function* numberingParts(
   }
   /** Installs a definition, for as long as its group lasts. */
   function install(name: string, meaning: Meaning, global: boolean) {
-    own.defined.add(name);
     const before = own.commands.get(name);
     const group = groups.at(-1);
     if (global) for (const { definitions } of groups) definitions?.delete(name);

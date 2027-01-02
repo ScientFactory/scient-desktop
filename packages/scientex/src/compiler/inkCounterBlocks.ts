@@ -2,6 +2,7 @@ import { standaloneHeading } from "../latexHeadingSource";
 import type { LatexVisualSourceBlock } from "../latexVisualDocument";
 import type { numberingInput } from "./inkCounterConditions";
 import {
+  contextCommands,
   numberingParts,
   numberingShorthands,
   type DisplayShorthands,
@@ -64,7 +65,7 @@ export function counterBlocks(
   const prepared = references && blocks.map(read);
   return {
     tracksReferences,
-    defined: numbering.defined,
+    contextCommands: () => contextCommands(numbering),
     read: (at: number) => prepared?.[at] ?? read(blocks[at]!, at),
   };
 }

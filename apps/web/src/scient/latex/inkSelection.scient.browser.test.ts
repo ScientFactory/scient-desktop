@@ -596,6 +596,10 @@ it("keeps one horizontal direction while a Hebrew selection crosses English and 
   }
   // Left moves forward in Hebrew, whatever the moving end passes over.
   expect(await reach("ArrowLeft")).toEqual([2, 4]);
+  await userEvent.keyboard("{ArrowLeft}");
+  expect(f.view.readSelection().active?.block).toBe(4);
   expect(await reach("ArrowRight")).toEqual([0, 2]);
+  await userEvent.keyboard("{ArrowRight}");
+  expect(f.view.readSelection().active?.block).toBe(0);
   expect(f.source()).toBe(f.initial);
 });

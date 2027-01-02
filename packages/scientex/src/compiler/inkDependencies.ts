@@ -1,5 +1,5 @@
 import { sameCitations } from "./inkCitations";
-import { mayAffectNumbering } from "./inkCounterSource";
+import { mayAffectContext } from "./inkCounterSource";
 import { sameDisplayTags, type DisplayTags } from "./inkDisplayTags";
 import { changedOnlyWords } from "./inkLocalEdit";
 import type { Entry } from "./inkProjection";
@@ -11,10 +11,7 @@ type ContextChange =
   | { kind: "recount"; citationsChanged: boolean };
 
 function contributes(source: string, context: InkContext) {
-  return (
-    mayAffectNumbering(source, context.numberingCommands, context.tracksEquationReferences) ||
-    /\\(?:footnote|clearpage|newpage|mathtoolsset|[A-Za-z]*caption[A-Za-z]*)\b/u.test(source)
-  );
+  return mayAffectContext(source, context.contextCommands, context.tracksEquationReferences);
 }
 
 // Strip only an identical, complete outer environment. Its body may still
