@@ -201,7 +201,12 @@ Withhold unsupported printed forms instead of repeating a default number.
 **A correction to this decision.** The first strict reader dropped even the
 standard class spelling `\@arabic\c@figure`. Saved build evidence showed
 that we had lost correct figure numbers. Normalize a recognized register
-only in the setup copy and validate the complete expression. A conditional
+only in the setup copy and validate the complete expression. A class can
+also print a count register with `\number\c@equation` or `\the\c@equation`.
+Resolve the declaration once, after locating nested imports at their original
+offsets. Both emission and the evidence for the counter use that normalized
+statement. Never infer the result of a computed expression such as
+`\number\numexpr...` from the first register it mentions. A conditional
 `\setcounter` inside a heading can still make the suffix unknowable. The
 editor must preserve neighboring operations in that case. A reference used
 as the whole term of a [description list](../../apps/web/src/scient/latex/scientTeX/inkAbstract.scient.test.ts)

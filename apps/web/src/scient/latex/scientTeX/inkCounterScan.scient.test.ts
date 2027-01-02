@@ -1024,6 +1024,18 @@ describe("only a declaration the counter reader receives can establish a number"
         local(reset + raw`\renewcommand{\theequation}{\thesection.\@arabic\c@equation}`),
         load ? unknown : numbered,
       ],
+      "reads a primitive decimal register in a printed equation number": [
+        local(reset + raw`\def\theequation{\thesection.\number\c@equation}`),
+        load ? unknown : numbered,
+      ],
+      "reads the value of a count register in a printed equation number": [
+        local(reset + raw`\renewcommand{\theequation}{\thesection.\the \c@equation}`),
+        load ? unknown : numbered,
+      ],
+      "withholds a computed register whose extent cannot be established": [
+        local(reset + raw`\def\theequation{\thesection.\number\numexpr\c@equation+1\relax}`),
+        unknown,
+      ],
       "does not mistake a longer internal name for a register": [
         local(reset + raw`\renewcommand{\theequation}{\thesection.\@arabic\c@equation@alt}`),
         unknown,

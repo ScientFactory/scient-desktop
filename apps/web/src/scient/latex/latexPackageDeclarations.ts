@@ -372,6 +372,45 @@ function readableDeclaration(name: string, command: string, statement: string): 
   return true;
 }
 
+// A class may read a count register directly. Only normalize the setup
+// copy. A longer private control word must never match a known register.
+const REGISTER = /\\(?:@(arabic|[Rr]oman|[Aa]lph)|number|the)\s*\\c@([A-Za-z]+)(?![A-Za-z@])/gu;
+
+// Interpret once, after nested loads have been located in the original text.
+// A package can supply positive evidence only for the exact declaration
+// emitted to the reader. The author's source already reaches it verbatim.
+function readDeclaration(
+  name: string,
+  command: string,
+  raw: string,
+  touched: readonly string[],
+  certain: boolean,
+  own: boolean,
+) {
+  const format = DEFINES.test(name) ? touched.find(numberedCounter) : undefined;
+  const statement =
+    !own && format
+      ? raw.replace(
+          REGISTER,
+          (_, style: string | undefined, counter: string) =>
+            "\\" + (style ?? "arabic") + "{" + counter + "}",
+        )
+      : raw;
+  const emit =
+    certain &&
+    (format
+      ? numberingDeclaration(statement)
+      : PACKAGE_DECLARATIONS.has(name) && readableDeclaration(name, command, statement));
+  return {
+    name,
+    statement,
+    touched,
+    emit,
+    certain: own ? certain : emit,
+    unresolved: !own && !emit ? format : undefined,
+  };
+}
+
 /**
  * What a class option declaration tells the exam setup: `\DeclareOption{name}{}` for an option
  * the class handles itself, `\PassOptionsToClass{\CurrentOption}{exam}` for a class passing
@@ -544,7 +583,7 @@ export class ProjectDeclarations {
   }
 
   /** Follows what a statement does to numbers, whether or not it is read as data. */
-  private number(name: string, statement: string, touched: readonly string[], certain: boolean) {
+  private number({ name, statement, touched, certain }: ReturnType<typeof readDeclaration>) {
     if (name === "providecommand") return;
     for (const key of touched) {
       const counter = numberedCounter(key);
@@ -781,20 +820,13 @@ export class ProjectDeclarations {
       }
       end = definitionEnd ?? end;
       tokens.lastIndex = Math.max(tokens.lastIndex, end);
-      const format = touched.find(numberedCounter);
       const raw = clean.slice(token.index, end);
-      // Class files spell e.g. `\arabic{figure}` using the underlying register.
-      // Normalize only in the setup copy, then validate the entire definition.
-      const statement =
-        !own && format && DEFINES.test(name)
-          ? raw.replace(/\\@(arabic|[Rr]oman|[Aa]lph)\s*\\c@([A-Za-z]+)(?![A-Za-z@])/gu, "\\$1{$2}")
-          : raw;
       // An exam setting such as `\printanswers` takes no argument.
       const certain =
         !maybe && depth === 0 && conditional === 0 && (groups > 0 || EXAM_SETTINGS.includes(name));
       // Loads and inputs in its arguments, such as a definition's body, run only maybe.
       if (!(name === "DeclareOption" && certain && classOptions && !examItself && !star))
-        for (const inner of statement.slice(token[0].length).matchAll(INNER_LOAD)) {
+        for (const inner of raw.slice(token[0].length).matchAll(INNER_LOAD)) {
           const command = inner[1]!;
           if (!INPUTS.has(command) && !LOADS.has(command)) continue;
           const argument = loadArgument(
@@ -810,17 +842,12 @@ export class ProjectDeclarations {
             cursor = end;
           } else if (inserted) kept.push(inserted.replace(/\n$/u, ""));
         }
-      const emit =
-        certain &&
-        (format && DEFINES.test(name)
-          ? numberingDeclaration(statement)
-          : PACKAGE_DECLARATIONS.has(name) && readableDeclaration(name, token[0], statement));
-      // A declaration can only settle the format when that same declaration
-      // reaches the reader. Own source passes through verbatim.
-      if (!option) this.number(name, statement, touched, own ? certain : emit);
-      if (!own && !option && format && DEFINES.test(name) && !emit) {
-        declared.add(format);
-        kept.push(unknownDeclaration(format));
+      const declaration = readDeclaration(name, token[0], raw, touched, certain, !!own);
+      const { statement, emit, unresolved } = declaration;
+      if (!option) this.number(declaration);
+      if (!option && unresolved) {
+        declared.add(unresolved);
+        kept.push(unknownDeclaration(unresolved));
         continue;
       }
       if (emit) {
