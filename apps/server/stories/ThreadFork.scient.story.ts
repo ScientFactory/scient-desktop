@@ -172,6 +172,7 @@ describe("Spec: where a fork starts", () => {
     const source = Thread.ref("cursor-source");
     const fork = Thread.ref("cursor-fork");
     const turns: Array<StoryTurn> = [];
+    const rewoundTo: Array<unknown> = [];
     const cursor = {
       driver: ProviderDriverKind.make("claudeAgent"),
       nativeId: "kept-message",
@@ -185,8 +186,13 @@ describe("Spec: where a fork starts", () => {
           capabilities: ClaudeProviderCapabilities,
           adapt: adaptSession((session) => ({
             ...recordsTurns(turns, session),
-            rollbackThread: (input) =>
-              session.rollbackThread(input).pipe(
+            rollbackThread: (input) => {
+              const { target } = input;
+              rewoundTo.push([
+                target.appRunOrdinal,
+                target.type === "provider_turn" ? target.providerTurn.runAttemptId : target.type,
+              ]);
+              return session.rollbackThread(input).pipe(
                 Effect.map((snapshot) => ({
                   ...snapshot,
                   providerThread: {
@@ -194,7 +200,8 @@ describe("Spec: where a fork starts", () => {
                     nativeConversationHeadRef: cursor,
                   },
                 })),
-              ),
+              );
+            },
           })),
         },
       },
@@ -219,6 +226,7 @@ describe("Spec: where a fork starts", () => {
           turns.map(({ providerThread }) => providerThread.nativeConversationHeadRef),
           [null, null, null, cursor],
         );
+        assert.deepEqual(rewoundTo, [[1, turns[1]?.attemptId]]);
         const native = sentTo(turns[1]);
         assert.isString(native);
         assert.notEqual(native, sentTo(turns[0]));
