@@ -558,7 +558,7 @@ function fontRow(face: MathFont, items: InkNode[]): Extract<InkNode, { kind: "ro
 // Size changes and vertical spacing outside the formula's own structure.
 const layoutOnly = new Set(
   (
-    "notag nonumber middle hline toprule midrule bottomrule xspace relax null strut mathstrut " +
+    "notag nonumber middle hline toprule midrule bottomrule xspace relax protect null strut mathstrut " +
     "allowbreak nobreak smallskip medskip bigskip tiny scriptsize footnotesize small normalsize " +
     "large Large LARGE huge Huge"
   ).split(" "),

@@ -1,4 +1,5 @@
 /** How document classes number. Each rule was read from the class file. */
+import { LATEX_HEADING_COMMANDS } from "../latexHeadingSource";
 
 /** A counter's printed form, or how the class computes it from where the document stands. */
 export type NumberFormat =
@@ -13,12 +14,7 @@ type Formats = Readonly<Record<string, NumberFormat>>;
 /** Sectioning commands by level. `\part` stands beside `\chapter` or above it. */
 export const HEADING_LEVELS: ReadonlyMap<string, number> = new Map([
   ["part", -1],
-  ["chapter", 0],
-  ["section", 1],
-  ["subsection", 2],
-  ["subsubsection", 3],
-  ["paragraph", 4],
-  ["subparagraph", 5],
+  ...LATEX_HEADING_COMMANDS.map((name, level) => [name, level] as const),
 ]);
 
 export interface ClassNumbering {

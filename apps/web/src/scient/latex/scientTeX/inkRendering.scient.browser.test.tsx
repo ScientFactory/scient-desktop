@@ -24,6 +24,24 @@ it("keeps the custom Beamer title components in template order", () => {
   expect(semanticRow(frame, 624, "Protected", 16).textContent).toMatch(/Sam.*Research.*Details/u);
 });
 
+it("draws a chapter as the largest heading", () => {
+  const { paper } = createScientexSession(
+    "\\documentclass{book}\n\\begin{document}\n\\chapter{One}\n\n\\section{Two}\n\\end{document}\n",
+  );
+  const [chapter, section] = [0, 1].map((index) =>
+    semanticRow(paper.block(index), 624, "Protected", 16),
+  );
+  document.body.append(chapter!, section!);
+  try {
+    expect(chapter!.getAttribute("aria-level")).toBe("1");
+    const size = (row: HTMLElement) => parseFloat(getComputedStyle(row).fontSize);
+    expect(size(chapter!)).toBeGreaterThan(size(section!));
+  } finally {
+    chapter!.remove();
+    section!.remove();
+  }
+});
+
 it("only paints a drawing on request, using its portal width, and cancels on unmount", async () => {
   const target = document.createElement("div");
   target.dataset.inkArtwork = "panel";

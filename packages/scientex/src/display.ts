@@ -216,12 +216,7 @@ export type InkAction =
   | "strike"
   | "clearFormatting"
   | "paragraph"
-  | "heading1"
-  | "heading2"
-  | "heading3"
-  | "heading1Unnumbered"
-  | "heading2Unnumbered"
-  | "heading3Unnumbered"
+  | `heading${0 | 1 | 2 | 3 | 4 | 5}${"" | "Unnumbered"}`
   | "toggleHeadingNumbered"
   | "quote"
   | "quotation"
@@ -452,6 +447,7 @@ export interface InkBlock {
   readonly noteStart?: number;
   readonly noIndent?: boolean;
   readonly heading?: {
+    /** 0 for a chapter, 1 for a section, and so on. */
     level: number;
     number: string;
     numbered?: boolean;

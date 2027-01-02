@@ -304,6 +304,22 @@ it("connects Visual toolbar, shortcuts, outline, search, zoom and table tools to
     undoBtn.click();
     await expect.poll(() => f.read().document.source).toBe(f.initial);
 
+    // The deeper heading levels in the Text menu must be actual commands.
+    input.focus();
+    await userEvent.click(root.querySelector<HTMLButtonElement>('button[aria-label="Text"]')!);
+    const menuItem = (role: string, label: string) =>
+      [...document.querySelectorAll<HTMLElement>(`[role="${role}"]`)].find(
+        (el) => el.textContent?.trim() === label,
+      );
+    await expect.poll(() => menuItem("menuitem", "Paragraph style")).toBeTruthy();
+    await userEvent.hover(menuItem("menuitem", "Paragraph style")!);
+    await expect.poll(() => menuItem("menuitemradio", "Paragraph heading")).toBeTruthy();
+    expect(menuItem("menuitemradio", "Chapter")).toBeUndefined();
+    await userEvent.click(menuItem("menuitemradio", "Paragraph heading")!);
+    await expect.poll(() => f.read().document.source).toContain("\\paragraph{Hello world}");
+    undoBtn.click();
+    await expect.poll(() => f.read().document.source).toBe(f.initial);
+
     // Outline toggle in Visual's reader controls opens DocumentOutline with the section heading.
     const outlineBtn = root.querySelector<HTMLButtonElement>(
       'button[aria-label="Show Document sidebar"]',

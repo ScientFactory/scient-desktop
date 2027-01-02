@@ -550,9 +550,9 @@ function drawPresentation(n: Extract<InkNode, { kind: "row" }>, draw: DrawNode, 
     const h = document.createElement("div");
     const lvl = n.level ?? 2;
     h.setAttribute("role", "heading");
-    h.setAttribute("aria-level", String(lvl));
+    h.setAttribute("aria-level", String(Math.max(1, lvl)));
     h.style.fontWeight = "bold";
-    h.style.fontSize = (lvl === 1 ? 1.35 : lvl === 2 ? 1.15 : 1.05) + "em";
+    h.style.fontSize = (lvl === 0 ? 1.7 : lvl === 1 ? 1.35 : lvl === 2 ? 1.15 : 1.05) + "em";
     h.style.marginBlock = ".4em .54em";
     for (const item of n.items) h.append(draw(item));
     return h;

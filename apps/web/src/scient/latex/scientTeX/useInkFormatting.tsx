@@ -111,7 +111,7 @@ export function useInkFormatting(
             const actionName = (
               headingNumbered ? `heading${level}` : `heading${level}Unnumbered`
             ) as InkAction;
-            const supported = level >= 1 && level <= 3 && hasAction(actionName);
+            const supported = hasAction(actionName);
             return (
               <DockCommandRadioItem
                 key={level}

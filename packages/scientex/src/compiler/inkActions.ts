@@ -1,6 +1,10 @@
 import { listActions, listConversion, editList } from "./inkListEditing";
 import { insertMathStructure } from "./inkMathInput";
-import { latexHeadingSource } from "../latexHeadingSource";
+import {
+  LATEX_HEADING_COMMANDS,
+  latexHeadingSource,
+  patchLatexHeadingSource,
+} from "../latexHeadingSource";
 import { editTable, tableActions } from "./inkTableEditing";
 import { type InkAction, type InkPoint, type InkStyle } from "../display";
 import { type Entry } from "./inkProjection";
@@ -11,6 +15,12 @@ import {
   type EditContext,
   type EditTarget,
 } from "./inkEditContext";
+
+const headingActions = LATEX_HEADING_COMMANDS.map((command, level) => ({
+  command,
+  numbered: `heading${level}` as InkAction,
+  unnumbered: `heading${level}Unnumbered` as InkAction,
+}));
 
 const styleCommandMap: Readonly<Record<InkStyle, string>> = {
   bold: "textbf",
@@ -100,14 +110,17 @@ export function createActions(edit: EditContext) {
     } else if (f.math && !item.view.table) {
       a.push("aligned", "cases");
     }
-    if (isPara && !item.source.includes("\n")) {
+    const singleParagraph = isPara && !item.source.includes("\n");
+    const heading = item.view.heading && latexHeadingSource(item.source);
+    if (singleParagraph || heading) {
+      for (const style of headingActions) {
+        if (style.command === "chapter" && !edit.context.chapters) continue;
+        a.push(style.numbered);
+        if (!heading?.shortTitle) a.push(style.unnumbered);
+      }
+    }
+    if (singleParagraph)
       a.push(
-        "heading1",
-        "heading2",
-        "heading3",
-        "heading1Unnumbered",
-        "heading2Unnumbered",
-        "heading3Unnumbered",
         "bulletList",
         "orderedList",
         "quote",
@@ -117,23 +130,13 @@ export function createActions(edit: EditContext) {
         "flushright",
         "center",
       );
-    }
     if (item.view.callout || item.view.alignment) {
       a.push("paragraph", "quote", "quotation", "verse", "flushleft", "flushright", "center");
     }
-    if (item.view.heading) {
-      const h = latexHeadingSource(item.source);
-      if (h && !h.label) a.push("paragraph");
-      if (h && !f.math && item.ranges[p.field]! + p.caret === h.title.to) a.push("split");
-      a.push(
-        "heading1",
-        "heading2",
-        "heading3",
-        "heading1Unnumbered",
-        "heading2Unnumbered",
-        "heading3Unnumbered",
-        "toggleHeadingNumbered",
-      );
+    if (heading) {
+      if (!heading.label && !heading.shortTitle) a.push("paragraph");
+      if (!f.math && item.ranges[p.field]! + p.caret === heading.title.to) a.push("split");
+      if (!heading.shortTitle) a.push("toggleHeadingNumbered");
     }
     const conversion = item.view.list && listConversion(item);
     if (conversion) {
@@ -376,56 +379,28 @@ export function createActions(edit: EditContext) {
       }
       return false;
     }
-    if (
-      action === "heading1" ||
-      action === "heading2" ||
-      action === "heading3" ||
-      action === "heading1Unnumbered" ||
-      action === "heading2Unnumbered" ||
-      action === "heading3Unnumbered" ||
-      action === "toggleHeadingNumbered"
-    ) {
-      const cmdNames = ["section", "subsection", "subsubsection"] as const;
-      let value: string;
-      let titleOffset = 0;
-      if (current.view.heading) {
-        const h = latexHeadingSource(current.source);
-        if (!h) return false;
-        const cmd =
-          action === "toggleHeadingNumbered"
-            ? h.command
-            : cmdNames[Number(action.slice(7, 8)) - 1]!;
-        const star =
-          action === "toggleHeadingNumbered" ? !h.starred : action.endsWith("Unnumbered");
-        const prefix = "\\" + cmd + (star ? "*" : "") + "{";
-        const rest = current.source.slice(h.title.from);
-        value = prefix + rest;
-        titleOffset = prefix.length;
-      } else {
-        if (action === "toggleHeadingNumbered") return false;
-        const cmd = cmdNames[Number(action.slice(7, 8)) - 1]!;
-        const star = action.endsWith("Unnumbered");
-        const prefix = "\\" + cmd + (star ? "*" : "") + "{";
-        value = prefix + current.source + "}";
-        titleOffset = prefix.length;
-      }
-      const next = compile(current, value, false, current.gap, true);
-      if (!next?.view.fields.length) return false;
-      const target = Math.max(0, next.ranges.indexOf(titleOffset));
-      return commit({
-        at: i,
-        before,
-        after: {
-          items: [next],
-          point: {
-            block: i,
-            field: target,
-            caret: Math.min(p.caret, next.view.fields[target]!.text.length),
-          },
-        },
+    const style = headingActions.find((h) => h.numbered === action || h.unnumbered === action);
+    if (!style && action !== "toggleHeadingNumbered") return undefined;
+    let value: string | null;
+    if (current.view.heading) {
+      const h = latexHeadingSource(current.source);
+      if (!h) return false;
+      value = patchLatexHeadingSource(current.source, h, {
+        command: style?.command ?? h.command,
+        starred: style ? style.unnumbered === action : !h.starred,
+        label: h.label?.value ?? null,
       });
-    }
-    return undefined;
+    } else if (style) {
+      value = `\\${style.command}${style.unnumbered === action ? "*" : ""}{${current.source}}`;
+    } else return false;
+
+    if (!value || value === current.source) return false;
+    const next = compile(current, value, false, current.gap, true);
+    if (!next?.view.heading || !next.view.fields.length) return false;
+    const shift = value.length - current.source.length - (current.view.heading ? 0 : 1);
+    const field = Math.max(0, next.ranges.indexOf(current.ranges[p.field]! + shift));
+    const caret = Math.min(p.caret, next.view.fields[field]!.text.length);
+    return commit({ at: i, before, after: { items: [next], point: { block: i, field, caret } } });
   }
 
   function changeContainer(targetEdit: EditTarget, action: InkAction): boolean | undefined {

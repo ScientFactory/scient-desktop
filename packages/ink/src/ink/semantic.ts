@@ -493,20 +493,25 @@ export function semanticRow(
   }
   if (b.heading) {
     el.setAttribute("role", "heading");
-    el.setAttribute("aria-level", String(b.heading.level));
+    el.setAttribute("aria-level", String(Math.max(1, b.heading.level)));
+    const chapter = b.heading.level === 0;
     const section = b.heading.level === 1;
     if (b.heading.level <= 2) el.style.fontFamily = "var(--ink-heading-font,inherit)";
     const key = section ? "section" : b.heading.level === 2 ? "subsection" : "subsubsection";
     const fallback = size * (section ? 1.32 : b.heading.level === 2 ? 1.1 : 1);
-    el.style.fontSize = "var(--scient-latex-" + key + "-size," + fallback + "px)";
+    el.style.fontSize = chapter
+      ? size * 2.07 + "px"
+      : "var(--scient-latex-" + key + "-size," + fallback + "px)";
     el.style.fontWeight = "bold";
     el.style.textAlign = "start";
     el.style.lineHeight = b.heading.startsPage ? "1.07" : "1.18";
     const before = (level: number) =>
-      level === 1
-        ? "var(--scient-latex-section-before, calc(3.5 * var(--scient-latex-normal-ex, .325em)))"
-        : "calc(3.25 * var(--scient-latex-normal-ex, .39em))";
-    const after = section ? "var(--scient-latex-section-after,.56em)" : ".59em";
+      level === 0
+        ? "2em"
+        : level === 1
+          ? "var(--scient-latex-section-before, calc(3.5 * var(--scient-latex-normal-ex, .325em)))"
+          : "calc(3.25 * var(--scient-latex-normal-ex, .39em))";
+    const after = chapter ? "1.6em" : section ? "var(--scient-latex-section-after,.56em)" : ".59em";
     el.style.paddingBlockStart = b.heading.startsPage ? "0" : before(b.heading.level);
     // Consecutive headings share the larger skip. The next heading owns
     // its leading space so pagination can still remove it at a page top.

@@ -1,7 +1,7 @@
 import { hasTableGrid } from "../latexTableAuthoring";
 import { latexSourceArgument, maskLatexSource } from "../latexSourceSyntax";
 import { latexFrontMatterText } from "../latexFrontMatter";
-import { latexHeadingSource } from "../latexHeadingSource";
+import { latexHeadingLevel, latexHeadingSource } from "../latexHeadingSource";
 import { existingStatementStyle, placesProofEnd, statementBody, statementStyle } from "./inkProse";
 import { algorithmKeywords, algorithmLineLayout, parseLatexAlgorithm } from "../latexAlgorithm";
 import { latexColorBoxOpening, latexColorBoxSplit, latexColorCss } from "../latexColorBoxes";
@@ -932,7 +932,7 @@ export function readSubBlock(
     return {
       kind: "row",
       presentation: "heading",
-      level: Number(a?.level ?? 2),
+      level: latexHeadingLevel(h.command),
       items: [
         cell(state, s.slice(h.title.from, h.title.to), absBase + h.title.from, true, false, true),
       ],

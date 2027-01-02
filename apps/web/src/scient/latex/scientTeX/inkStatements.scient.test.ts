@@ -98,8 +98,8 @@ describe("statement numbers", () => {
         statements[0]!.statement!.label,
       ];
     };
-    expect(read("book")).toEqual(["1.1", "2.1", "Theorem 2.1.1"]);
-    expect(read("amsbook")).toEqual(["1", "1", "Theorem 1.1"]);
+    expect(read("book")).toEqual(["1", "1.1", "2", "2.1", "Theorem 2.1.1"]);
+    expect(read("amsbook")).toEqual(["1", "1", "2", "1", "Theorem 1.1"]);
   });
 
   it("follows appendix letters and \\numberwithin in an article", () => {
@@ -201,14 +201,14 @@ describe("numbers LaTeX prints", () => {
     const body = `\\chapter{One}\\label{c}\n\n\\section{S}\\label{s}\n\n${statement}\n\nSee \\ref{c}, \\ref{s}, \\ref{t}.`;
     expect(text(paper(chapterTheorem, `\\setcounter{chapter}{2}\n\n${body}`, "book"))).toEqual({
       last: "See 3, 3.1, 3.1.",
-      headings: ["3.1"],
+      headings: ["3", "3.1"],
       labels: ["Theorem 3.1"],
     });
     expect(
       text(
         paper(`${chapterTheorem}\n\\renewcommand{\\thechapter}{\\Roman{chapter}}`, body, "book"),
       ),
-    ).toEqual({ last: "See I, I.1, I.1.", headings: ["I.1"], labels: ["Theorem I.1"] });
+    ).toEqual({ last: "See I, I.1, I.1.", headings: ["I", "I.1"], labels: ["Theorem I.1"] });
   });
 
   it("shows no number when the count cannot be read", () => {
@@ -230,7 +230,7 @@ describe("numbers LaTeX prints", () => {
     );
     expect(result).toEqual({
       last: "See 1, 2.",
-      headings: ["1", "1"],
+      headings: ["1", "1", "2", "1"],
       labels: ["Theorem 1.1", "Theorem 1.1"],
     });
   });

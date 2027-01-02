@@ -9,7 +9,7 @@ import { macroOrigins } from "./inkBlockMacros";
 import { latexListingDefaults } from "../latexLiteral";
 import { latexDocumentCommand } from "../latexDocumentStructure";
 import { latexSourceArgument, latexSourceCommands } from "../latexSourceSyntax";
-import { latexHeadingSource } from "../latexHeadingSource";
+import { latexHeadingLevel, latexHeadingSource } from "../latexHeadingSource";
 import {
   counterCommands,
   inkProse,
@@ -108,22 +108,9 @@ function applyEmbedded(state: BlockState, embedded: InkEmbeddedBlock | null): In
 
 function readHeading(state: BlockState): InkNode | null {
   const h = latexHeadingSource(state.source);
-  if (
-    !h ||
-    state.source.slice(h.end).trim() ||
-    !["section", "subsection", "subsubsection", "paragraph", "subparagraph"].includes(h.command)
-  )
-    return null;
+  if (!h || state.source.slice(h.end).trim()) return null;
   state.heading = {
-    level:
-      h.command === "paragraph"
-        ? 4
-        : h.command === "subparagraph"
-          ? 5
-          : Number(
-              state.node.attrs?.level ??
-                (h.command === "section" ? 1 : h.command === "subsection" ? 2 : 3),
-            ),
+    level: latexHeadingLevel(h.command),
     number: state.context.headings.get(state.block.id) ?? "",
     numbered: !h.starred,
     ...(state.context.headingSuccessors.get(state.block.id)

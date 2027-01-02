@@ -254,7 +254,10 @@ export function InkObjectTools({
       role="toolbar"
       aria-label={gt`Heading tools`}
       data-context-name={gt`Heading`}
-      data-context-position={gt`Heading ${{ level: inkState.heading.level }}`}
+      // Without a position the editor names the paragraph style, here "Chapter".
+      data-context-position={
+        inkState.heading.level ? gt`Heading ${{ level: inkState.heading.level }}` : undefined
+      }
       onClick={(event) => event.stopPropagation()}
     >
       <DockButton

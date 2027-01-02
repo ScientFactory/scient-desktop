@@ -48,7 +48,7 @@ import {
 import { SCIENTIFIC_ENVIRONMENTS } from "./rich";
 import { latexDocumentColors } from "../latexColorBoxes";
 import { plainTitle } from "./inkTitle";
-import { latexHeadingSource } from "../latexHeadingSource";
+import { latexHeadingLevel, latexHeadingSource } from "../latexHeadingSource";
 import type { DocumentMathMacro } from "../latexDocumentMacros";
 import { inlineLatexLiteral, latexInlineLiteralLocked } from "../latexLiteral";
 import {
@@ -116,6 +116,7 @@ export type InkContext = {
   figureNumbers: Map<string, string>;
   displayTags: Map<string, DisplayTags>;
   headings: Map<string, string>;
+  readonly chapters: boolean;
   headingsList: readonly {
     readonly level: number;
     readonly number: string;
@@ -518,24 +519,15 @@ export function inkContext(
     const next = blocks[destination + 1]?.node;
     const nextHeading =
       next?.type === "heading" ? latexHeadingSource(blocks[destination + 1]!.source) : undefined;
-    const levelAfter =
-      nextHeading?.command === "paragraph"
-        ? 4
-        : nextHeading?.command === "subparagraph"
-          ? 5
-          : next?.type === "heading"
-            ? Number(next.attrs?.level)
-            : 0;
-    headingSuccessors.set(b.id, levelAfter >= 1 && levelAfter <= 5 ? levelAfter : 0);
+    headingSuccessors.set(b.id, nextHeading ? latexHeadingLevel(nextHeading.command) : 0);
     const info = latexHeadingSource(b.source);
     if (!info || info.starred) continue;
-    const level = ["section", "subsection", "subsubsection"].indexOf(info.command);
-    if (level < 0 && info.command !== "chapter") continue;
-    if (level < 0) continue;
+    const level = latexHeadingLevel(info.command);
+    if (level > 3) continue;
     const number = scanned.heading;
     if (number) headings.set(b.id, number);
     headingsList.push({
-      level: level + 1,
+      level,
       number,
       label: b.source.slice(info.title.from, info.title.to).trim(),
     });
@@ -546,6 +538,7 @@ export function inkContext(
     numbers,
     labelTypes,
     displayShorthands: shorthands,
+    chapters: counters.chapters,
     tracksEquationReferences: numbered.tracksReferences,
     destinations,
     equationTargets,
