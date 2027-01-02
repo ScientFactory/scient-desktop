@@ -1,6 +1,7 @@
 import { expect, it, vi } from "vite-plus/test";
 import { mountInk } from "@scientfactory/ink";
 import { createInkSession } from "./scientTeX/inkDocument";
+import { mathBaseline } from "./inkBaseline.testkit";
 import { rangeFixture } from "./scientTeXRangeFixture";
 import "./scient-latex.css";
 import "katex/dist/katex-swap.min.css";
@@ -49,16 +50,18 @@ async function formula(body: string, preamble = "") {
   await Promise.all([...document.fonts].map((face) => face.load().catch(() => undefined)));
   const em = parseFloat(getComputedStyle(math).fontSize);
   const atoms = [...math.querySelectorAll("mi,mn,mo,mtext")];
-  const rect = (text: string) => {
-    const atom = atoms.find((item) => item.textContent === text);
-    if (!atom) throw new Error(`No ${text} in ${math.textContent}`);
-    return atom.getBoundingClientRect();
+  const atom = (text: string) => {
+    const found = atoms.find((item) => item.textContent === text);
+    if (!found) throw new Error(`No ${text} in ${math.textContent}`);
+    return found;
   };
+  const rect = (text: string) => atom(text).getBoundingClientRect();
   return {
     host,
     math,
     em,
     rect,
+    baseline: (text: string) => mathBaseline(atom(text)),
     /** From the left edge of one atom to the left edge of another, in em. */
     across: (from: string, to: string) => (rect(to).left - rect(from).left) / em,
     size: (text: string) =>
@@ -133,7 +136,7 @@ it("moves a box by its own lengths and keeps it inside the display", async () =>
 
 it("places a box whose contents have a style of their own", async () => {
   using raised = await formula(raw`x\raise 1em\hbox{\bf k}z`);
-  expect((raised.rect("x").bottom - raised.rect("k").bottom) / raised.em).toBeCloseTo(1, 1);
+  expect((raised.baseline("x") - raised.baseline("k")) / raised.em).toBeCloseTo(1, 1);
   using over = await formula(raw`x\rlap{$\mathbf{k}$}z`);
   expect(over.across("k", "z")).toBeCloseTo(0, 1);
 });

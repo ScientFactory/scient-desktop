@@ -1,6 +1,7 @@
 import { expect, it } from "vite-plus/test";
 import { semanticRow } from "@scientfactory/ink/ink/semantic";
 import { createInkSession } from "./scientTeX/inkDocument";
+import { mathBaseline, textBaseline } from "./inkBaseline.testkit";
 import { rangeFixture } from "./scientTeXRangeFixture";
 import "./scient-latex.css";
 import "katex/dist/katex-swap.min.css";
@@ -89,14 +90,8 @@ it.each([
         expect(box.right).toBeCloseTo(right, 0);
         expect(box.right).toBeCloseTo(frame.getBoundingClientRect().right, 0);
         expect(box.left).toBeGreaterThanOrEqual(formula.right - 1);
-        // No first letter here has a descender, so its ink ends on the baseline.
-        const strut = document.createElement("span");
-        strut.style.display = "inline-block";
-        tag.prepend(strut);
-        const baseline = strut.getBoundingClientRect().bottom;
-        strut.remove();
-        const letter = numbered[i]!.querySelector("mi")!.getBoundingClientRect();
-        expect(Math.abs(baseline - letter.bottom)).toBeLessThan(1);
+        const letter = numbered[i]!.querySelector("mi")!;
+        expect(Math.abs(textBaseline(tag) - mathBaseline(letter))).toBeLessThan(1);
       }
     }
     // The suppressed number leaves no space for a tag.

@@ -1,6 +1,7 @@
 import { expect, it, vi } from "vite-plus/test";
 import { semanticRow } from "@scientfactory/ink/ink/semantic";
 import { createInkSession } from "./scientTeX/inkDocument";
+import { mathBaseline, textBaseline } from "./inkBaseline.testkit";
 import { rangeFixture } from "./scientTeXRangeFixture";
 import "./scient-latex.css";
 import "katex/dist/katex-swap.min.css";
@@ -49,17 +50,11 @@ function expectClearTags({ display, scroller, tags }: Awaited<ReturnType<typeof 
   }
 }
 
-/** The first letter of each row has no descender, so its ink ends on the baseline. */
 function expectSharedBaselines({ tags, rows }: Awaited<ReturnType<typeof equation>>) {
   expect(tags).toHaveLength(rows.length);
   for (const [i, tag] of tags.entries()) {
-    const strut = document.createElement("span");
-    strut.style.display = "inline-block";
-    tag.prepend(strut);
-    const baseline = strut.getBoundingClientRect().bottom;
-    strut.remove();
-    const letter = rows[i]!.querySelector("mi")!.getBoundingClientRect();
-    expect(Math.abs(baseline - letter.bottom)).toBeLessThan(1);
+    const letter = rows[i]!.querySelector("mi")!;
+    expect(Math.abs(textBaseline(tag) - mathBaseline(letter))).toBeLessThan(1);
   }
 }
 
@@ -86,10 +81,13 @@ it.each([320, 700])("keeps every tag beside one long row on a %ipx line", async 
 it.each([1, 1.5])("gives tall, ragged and wrapped rows one baseline at zoom %f", async (zoom) => {
   using f = await equation(
     String.raw`\begin{align}a&=b&c&=d\tag{${longTag}}\\x&=${tall}\tag{${longTag}}\\` +
-      String.raw`e&=\begin{pmatrix}1\\2\\3\end{pmatrix}\\u&=v\end{align}`,
+      String.raw`g&=\begin{pmatrix}1\\2\\3\end{pmatrix}\\u&=v\end{align}`,
     480,
     { zoom },
   );
+  // A descender proves that the glyph box cannot stand in for its baseline.
+  const g = f.rows[2]!.querySelector("mi")!;
+  expect(g.getBoundingClientRect().bottom - mathBaseline(g)).toBeGreaterThan(2);
   expect(f.tags[1]!.clientHeight).toBeGreaterThan(f.tags[3]!.clientHeight);
   expectClearTags(f);
   expectSharedBaselines(f);
