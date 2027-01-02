@@ -9,7 +9,7 @@ import {
 } from "./fields";
 import { latexLengthInches } from "../latexVisualLayout";
 import { isLatexTikz, latexTikzEnd } from "../latexTikz";
-import { type LatexVisualSetup } from "./model";
+import { structuredBlockLimit, type LatexVisualSetup } from "./model";
 import {
   trimSourceRange,
   requiredArgument,
@@ -225,7 +225,7 @@ export function parseFigureLayout(
   { sourceCaptions = false }: { sourceCaptions?: boolean } = {},
 ): JSONContent | null {
   const opening = /^\\begin\{(figure\*?)\}(?:\[[^\]]*\])?/u.exec(source);
-  if (!opening || source.length > 100_000) return null;
+  if (!opening || source.length > structuredBlockLimit) return null;
   const ending = `\\end{${opening[1]}}`;
   const end = source.lastIndexOf(ending);
   if (end < opening[0].length || source.slice(end + ending.length).trim()) return null;

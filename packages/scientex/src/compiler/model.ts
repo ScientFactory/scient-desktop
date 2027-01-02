@@ -14,6 +14,9 @@ import { type LatexLetterValues } from "../latexLetterValues";
 /** Maximum source size for a projected prose block, including existing markup. */
 export const projectionLimit = 24_000;
 
+/** Tables, figures and lists project independent cells or entries within a block. */
+export const structuredBlockLimit = 100_000;
+
 /** Limit for fresh fragments and the growth of an existing block in one edit. */
 export const editableFragmentLimit = 16_000;
 

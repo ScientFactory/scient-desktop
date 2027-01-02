@@ -72,7 +72,7 @@ import {
   insertMathStructure,
   mathTemplates,
 } from "./inkMathInput";
-import { editableFragmentLimit, projectionLimit } from "./model";
+import { editableFragmentLimit } from "./model";
 import { createActions } from "./inkActions";
 import { createCommand } from "./inkCommands";
 import { pointByteOffset, createClipboard, localClipboardSource } from "./inkClipboard";
@@ -1134,13 +1134,6 @@ export function createInkSession(
     }
     return write(step, "edit", range, group);
   }
-  // Replacing one field passes the whole resulting string. A paragraph
-  // already visible in the editor can be larger than a fresh fragment.
-  function editLimit(current: Entry) {
-    return current.view.paragraph || current.view.richParagraph
-      ? Math.min(projectionLimit, current.source.length + editableFragmentLimit)
-      : editableFragmentLimit;
-  }
   function compile(
     current: Entry,
     value: string,
@@ -1159,11 +1152,9 @@ export function createInkSession(
       const next = describe(current.block, gap, { ...context, title });
       return next.title ? { ...next, source: value } : null;
     }
-    if (
-      value.length > editLimit(current) &&
-      (!current.view.table || value.length > current.source.length + editableFragmentLimit)
-    )
-      return null;
+    // Replacing a field can recompile a much larger block. Projection checks
+    // the total size, and the per-edit limit bounds growth in a single step.
+    if (value.length - current.source.length > editableFragmentLimit) return null;
     if (!typed && hasTypedSpaces(current.block)) {
       const patch = latexOwnedSourcePatch(current.source, 0, current.source.length, value);
       typed = typedRangesAfter(current.block, {
@@ -1721,7 +1712,7 @@ export function createInkSession(
             ? /\\end\s*\{\s*verbatim\s*\}/u.test(text)
             : /\\end\s*\{\s*lstlisting\s*\}/u.test(text))
         : unsafeFieldText(field, text)) ||
-      text.length > editLimit(current) ||
+      text.length - field.text.length > editableFragmentLimit ||
       !Number.isInteger(point.caret) ||
       point.caret < 0 ||
       point.caret > text.length ||

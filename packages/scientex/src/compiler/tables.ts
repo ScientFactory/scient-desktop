@@ -18,7 +18,7 @@ import {
   latexTableHasUnclosedLiteral,
   latexTableCaptionSlot,
 } from "../latexTableAuthoring";
-import { type LatexVisualSetup } from "./model";
+import { structuredBlockLimit, type LatexVisualSetup } from "./model";
 import { type JSONContent } from "../nodes";
 import { latexLengthInches } from "../latexVisualLayout";
 import {
@@ -683,7 +683,7 @@ export function parseDeluxeTable(source: string, setup: LatexVisualSetup): JSONC
     /^\\begin\{floattable\}\s*\\begin\{deluxetable\}\{([lcr]{1,20})\}\s*\\tablecaption/u.exec(
       source,
     );
-  if (!open || source.length > 100_000) return null;
+  if (!open || source.length > structuredBlockLimit) return null;
   const title = latexSourceArgument(source, open[0].length);
   if (!title) return null;
   const label = /\\label\{[^{}\\\s]+\}\s*$/u.exec(title.value);
@@ -754,7 +754,7 @@ export function parseTablePreview(
   )
     return null;
   const body = preparedBody ?? tabularBody(source, setup.tableColumnTypes);
-  if (body === null || body.source.length > 100_000) return null;
+  if (body === null || body.source.length > structuredBlockLimit) return null;
   // An unclosed literal changes how TeX reads the rest of the grid.
   if (latexTableHasUnclosedLiteral(body.source)) return null;
   // A table grid owns the floats, centering, boxes and declarations around it,

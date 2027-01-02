@@ -1,5 +1,5 @@
 import { hasTableGrid } from "../latexTableAuthoring";
-import { projectionLimit } from "./model";
+import { projectionLimit, structuredBlockLimit } from "./model";
 import { matchingEnvironmentEnd } from "./syntax";
 import { guidanceText } from "../latexGuidanceText";
 import { readEnclosedAbstract } from "./inkAbstract";
@@ -169,12 +169,23 @@ function framedRules(state: BlockState): InkNode | undefined {
   return { kind: "row", items: [caption] };
 }
 
+function withinProjectionLimit({ node, source }: BlockState): boolean {
+  if (source.length <= projectionLimit) return true;
+  if (source.length > structuredBlockLimit) return false;
+  return (
+    node.type === "orderedList" ||
+    node.type === "bulletList" ||
+    !!node.attrs?.sourceMeta?.partialList ||
+    !!node.attrs?.sourceMeta?.bibliographySource
+  );
+}
+
 function readRaw(state: BlockState): InkNode | null | undefined {
   // Handle raw-block theorems/proofs, TikZ figures, and wrapped tables cleanly before fallback.
   if (
     state.node.type === "latexRawBlock" &&
     !state.node.attrs?.lockedSource &&
-    state.source.length <= projectionLimit
+    withinProjectionLimit(state)
   ) {
     if (/^\\keywords(?![A-Za-z@])/u.test(state.source)) {
       const body = latexSourceArgument(state.source, "\\keywords".length);
@@ -343,11 +354,7 @@ function readRaw(state: BlockState): InkNode | null | undefined {
 }
 
 function readDisplay(state: BlockState): InkNode | null | undefined {
-  if (
-    !state.block.editable ||
-    state.node.attrs?.lockedSource ||
-    state.source.length > projectionLimit
-  )
+  if (!state.block.editable || state.node.attrs?.lockedSource || !withinProjectionLimit(state))
     return null;
   const scientificLayoutKind =
     state.node.type === "latexScientific"
