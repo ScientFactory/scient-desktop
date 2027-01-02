@@ -93,6 +93,9 @@ function open(body: string, declarations = "") {
       Array.from({ length: live.paper.length }, (_, i) => ({
         range: live.blockSource(i),
         fields: live.paper.block(i).fields.map((field) => field.text),
+        heading: live.paper.block(i).heading,
+        statement: live.paper.block(i).statement?.label,
+        separated: !!live.paper.block(i).paragraphBreak,
         generated: live.paper.block(i).generatedInvocation,
       }));
     expect(inspect(session)).toEqual(inspect(fresh));
@@ -215,7 +218,74 @@ it("keeps ordinary edits on both sides of a structural replacement undoable in o
   expect(f.writes).toHaveLength(9);
 });
 
-it("replays the earlier edit if the host normalizes the last paragraph break during undo", () => {
+it("restores a mixed line ending exactly before inserting deleted text at an older offset", () => {
+  const f = rangeFixture("Alpha.\r\n\r\nBeta.\n\nGamma delta epsilon.\n\nLast.");
+  const initial = f.initial.replaceAll("\r\n", "\n").replace("Alpha.\n\n", "Alpha.\r\n\r\n");
+  f.editSource(0, f.initial.length, initial);
+  const snap = f.read().editorSnapshot;
+  const session = createInkSession(compileScientTeX(initial), snap, {
+    read: f.read,
+    reveal: () => {},
+    write: f.write,
+  });
+  const p = session.paper;
+  const at = { block: 2, field: 0, caret: 6 };
+  expect(p.replaceSelection!(p.revision, at, { ...at, caret: 12 }, "")).toBe(true);
+  const first = initial.replace("delta ", "");
+  expect(session.current().source).toBe(first);
+  expect(
+    p.replaceSelection!(
+      p.revision,
+      { ...at, block: 0, caret: 3 },
+      { ...at, block: 1, caret: 2 },
+      "",
+    ),
+  ).toBe(true);
+  const second = session.current().source;
+  expect(second).not.toContain("\r");
+  for (const [redo, expected] of [
+    [false, first],
+    [false, initial],
+    [true, first],
+    [true, second],
+  ] as const) {
+    expect(p.history(redo)).toBe(true);
+    expect(session.current().source).toBe(expected);
+  }
+});
+
+it("does not reuse old block IDs when undo restores a deletion after a source rebuild", () => {
+  const f = open(["One", "Two", "Three"].map((t) => `\\section{${t}}`).join(gap) + gap + "End.");
+  const { paper } = f.session;
+  expect(paper.command!(0, { block: 1, field: 0, caret: 0 }, 0, { kind: "deleteBlock" })).toBe(
+    true,
+  );
+  const removed = f.session.current().source;
+  expect(f.edit("End.", "End." + gap + "More.")).toBe(true);
+  expect(paper.history(false)).toBe(true);
+  f.check(removed);
+  expect(paper.history(false)).toBe(true);
+  f.check(f.initial);
+  expect(paper.history(true)).toBe(true);
+  f.check(removed);
+});
+
+it("accepts a pending bibliography when the last keystroke has been published", () => {
+  const f = open("Intro." + gap + "See \\cite{k}." + gap + "\\bibliography{refs}");
+  const { paper } = f.session;
+  let applied = false;
+  const cancel = paper.subscribe(() => {
+    cancel();
+    applied = f.session.setBibliography({ records: [{ key: "k", label: "77", body: "Ref." }] });
+  });
+  expect(paper.replace(0, { block: 0, field: 0, caret: 1 }, "XIntro.")).toBe(true);
+  expect(applied).toBe(true);
+  expect(JSON.stringify(paper.block(1).tree)).toContain("77");
+  expect(paper.history(false)).toBe(true);
+  expect(f.session.current().source).toBe(f.initial);
+});
+
+function normalizingHost(before: string) {
   const f = rangeFixture("One." + gap + "Two.");
   const session = createInkSession(f.doc, f.read().editorSnapshot, {
     read: f.read,
@@ -223,7 +293,8 @@ it("replays the earlier edit if the host normalizes the last paragraph break dur
     write(request) {
       const result = f.write(request);
       if (!result.accepted || f.writes.length !== 3) return result;
-      const end = result.snapshot.source.indexOf("\\end{document}");
+      const end = result.snapshot.source.indexOf(before);
+      expect(end).toBeGreaterThanOrEqual(0);
       f.editSource(end, end, "\r\n");
       const snapshot = f.read().editorSnapshot;
       const { source } = snapshot;
@@ -231,12 +302,29 @@ it("replays the earlier edit if the host normalizes the last paragraph break dur
       return { accepted: true, snapshot, inverseEdit: { source, patches: [inverse] } };
     },
   });
-  const p = session.paper;
+  return { session, p: session.paper, initial: f.initial };
+}
+
+it("refuses a saved insertion when the host shifts its offset during an earlier undo", () => {
+  const { session, p, initial } = normalizingHost("ne.");
+  expect(p.replace(0, { block: 0, field: 0, caret: 0 }, "ne.")).toBe(true);
+  expect(p.replace(1, { block: 1, field: 0, caret: 1 }, "YTwo.")).toBe(true);
+  const edited = session.current().source;
+  expect(p.history(false)).toBe(true);
+  expect(p.canUndo).toBe(false);
+  expect(p.history(false)).toBe(false);
+  expect(session.current().source).toBe(initial.replace("One.", "\r\nne."));
+  expect(p.history(true)).toBe(true);
+  expect(session.current().source).toBe(edited);
+});
+
+it("replays the earlier edit if the host normalizes the last paragraph break during undo", () => {
+  const { session, p, initial } = normalizingHost("\\end{document}");
   expect(p.replace(0, { block: 0, field: 0, caret: 1 }, "XOne.")).toBe(true);
   expect(p.replace(1, { block: 1, field: 0, caret: 1 }, "YTwo.")).toBe(true);
   const edited = session.current().source;
   expect(p.history(false)).toBe(true);
-  const normalized = f.initial.replace("Two.", "Two.\r\n");
+  const normalized = initial.replace("Two.", "Two.\r\n");
   expect(session.current().source).toBe(normalized.replace("One.", "XOne."));
   expect(p.history(false)).toBe(true);
   expect(session.current().source).toBe(normalized);

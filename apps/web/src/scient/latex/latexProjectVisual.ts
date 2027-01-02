@@ -1109,7 +1109,9 @@ export function planVisualProjectEdit(
       )
         return refused("The live selection no longer matches this edit.");
       const expected = document.source.slice(patch.start, patch.end);
-      const replacement = withFileLineEnds(file.contents, patch.replacement);
+      const replacement = edit.preserveLineEndings
+        ? patch.replacement
+        : withFileLineEnds(file.contents, patch.replacement);
       append(span.path, { start, end, replacement, expected });
       const byAppearance = appearances.get(span.path) ?? new Map<number, string[]>();
       byAppearance.set(span.occurrence, [

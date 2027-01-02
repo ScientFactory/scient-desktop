@@ -179,7 +179,7 @@ export function bindEdit(
   acceptsProjection?: LatexVisualEditRequest["acceptsProjection"],
 ): LatexVisualEditRequest | null {
   if (local && !edit.physical && !edit.root && edit.patches.length === 1) {
-    return localRequest(project, snapshot, local, edit.patches[0]!);
+    return localRequest(project, snapshot, local, edit);
   }
   const expectedTarget = structuralTarget(project, edit);
   return {
@@ -195,8 +195,9 @@ function localRequest(
   project: VisualProjectSource | null | undefined,
   snapshot: LatexEditorSourceSnapshot,
   { fieldRange, before, after, at, original }: LocalChange,
-  patch: LatexOwnedSourcePatch,
+  edit: LatexSourceEdit,
 ): LatexVisualEditRequest | null {
+  const patch = edit.patches[0]!;
   const length = original.length;
   const blank = !length && before.items[0] && blanks.get(before.items[0]);
   if (blank && project?.files) return writeBlank(project, patch, blank);
@@ -254,7 +255,7 @@ function localRequest(
     });
   return {
     snapshot,
-    edit: { source: snapshot.source, patches: [patch] },
+    edit,
     ...(expectedTarget ? { expectedTarget } : {}),
     // Hint only. The project writer still checks the exact patch, active
     // owner, unique span, setup and paragraph boundaries.

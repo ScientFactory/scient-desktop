@@ -30,6 +30,7 @@ import {
   type LatexSourceEdit,
   type LatexOwnedSourcePatch,
   type LatexVisualEditRequest,
+  type LatexVisualEditOutcome,
 } from "../latexSourceEditPlan";
 import { compileScientex, type LatexVisualDocument } from "../latexVisualDocument";
 import { openFrontMatter, plainTitle, splitsFrontMatter } from "./inkTitle";
@@ -583,6 +584,7 @@ export function createInkSession(
       const patch = latexOwnedSourcePatch(snapshot.source, 0, snapshot.source.length, next.source);
       if (patch) lastDelta = patchDelta(snapshot.source, patch);
     }
+    journal.rebuilt(action, snapshot.source, next.source);
     journal.accept(action, inverse, lastDelta, { caretTail });
     doc = nextDoc;
     snapshot = next;
@@ -637,39 +639,42 @@ export function createInkSession(
     if (owner.read && project?.editorSnapshot !== snapshot) return false;
     const request = bindEdit(project, snapshot, edit, local, acceptsProjection);
     if (!request) return false;
+    // Only the host write is reentrant. Once installed, the new revision
+    // must be available to observers flushing pending bibliography changes.
+    let result: LatexVisualEditOutcome;
     writing = true;
     try {
-      const result = owner.write(request);
-      if (!result.accepted) return false;
-      const { snapshot: next, inverseEdit } = result;
-      if (next === snapshot) return action === "edit" && !local;
-      if (owner.history) retained.delete(owner.history);
-      const old = snapshot.source;
-      if (local && delta) {
-        const { at, original, value, before, after, step } = local;
-        if (
-          (samePatchedSource(next.source, old, at, original.length, value) ||
-            (owner.read &&
-              reconcileGap(old, next.source, at, original.length, value, before, after))) &&
-          !joinsNeighbor(blocks, step.at, before, after)
-        ) {
-          return installLocal(next, local, delta, inverseEdit, action, group);
-        }
-      }
-      const [patch] = request.edit.patches;
-      const exact = delta ?? (typing && patch && patchDelta(old, patch));
-      if (exact && installTitle(next, exact, inverseEdit, action, typing)) return true;
-      return installSource(
-        next,
-        compileScientex(next.source, 0, next.setupSource),
-        inverseEdit,
-        action,
-        exact,
-        caretTail,
-      );
+      result = owner.write(request);
     } finally {
       writing = false;
     }
+    if (!result.accepted) return false;
+    const { snapshot: next, inverseEdit } = result;
+    if (next === snapshot) return action === "edit" && !local;
+    if (owner.history) retained.delete(owner.history);
+    const old = snapshot.source;
+    if (local && delta) {
+      const { at, original, value, before, after, step } = local;
+      if (
+        (samePatchedSource(next.source, old, at, original.length, value) ||
+          (owner.read &&
+            reconcileGap(old, next.source, at, original.length, value, before, after))) &&
+        !joinsNeighbor(blocks, step.at, before, after)
+      ) {
+        return installLocal(next, local, delta, inverseEdit, action, group);
+      }
+    }
+    const [patch] = request.edit.patches;
+    const exact = delta ?? (typing && patch && patchDelta(old, patch));
+    if (exact && installTitle(next, exact, inverseEdit, action, typing)) return true;
+    return installSource(
+      next,
+      compileScientex(next.source, 0, next.setupSource),
+      inverseEdit,
+      action,
+      exact,
+      caretTail,
+    );
   }
 
   function publish(
@@ -689,7 +694,11 @@ export function createInkSession(
     replay = false,
   ) {
     let derived = refreshContextIfStructural(before, after);
-    if (before.length !== after.length || before.at(-1)?.gap !== after.at(-1)?.gap) {
+    if (
+      before.length !== after.length ||
+      before.at(-1)?.gap !== after.at(-1)?.gap ||
+      at + after.length === blocks.length
+    ) {
       after.forEach((entry, i) => refreshParagraphBreak(entry, at + i === blocks.length - 1));
       const prev = blocks[at - 1];
       if (prev && refreshParagraphBreak(prev, at === blocks.length)) {

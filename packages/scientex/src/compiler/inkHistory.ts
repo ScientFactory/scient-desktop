@@ -160,8 +160,44 @@ export function createHistory(previous?: HistoryState) {
     return true;
   }
 
+  // After a full compile, the same IDs can refer to entirely different blocks.
+  // An insertion in particular has no previous entry to check by identity.
+  function rebuilt(action: HistoryAction, before: string, after: string) {
+    for (const stack of [undo, redo]) {
+      for (const [i, step] of stack.entries()) {
+        if (!step.local) continue;
+        const { local: _, ...receipt } = step;
+        stack[i] = receipt;
+      }
+    }
+    burst = undefined;
+    if (action === "edit") return;
+    const stack = action === "undo" ? undo : redo;
+    const replay = stack.at(-1)?.replay;
+    if (!replay || "changes" in replay) return;
+    const edit = replayEdit(before, replay);
+    if (!edit || edit.root || edit.physical) return;
+    const expected = applyDocumentSourcePatches(before, edit.patches);
+    if (after === expected) return;
+
+    // A host can return a normalized document. An insertion inverse has
+    // no expected text, so checking its bytes alone would allow a stale
+    // offset. Retain only the chain proved to lie in the unchanged prefix.
+    let end = 0;
+    while (end < after.length && after[end] === expected[end]) end++;
+    for (let i = stack.length - 2; i >= 0; i--) {
+      const delta = assembledDelta(stack[i]!);
+      if (!delta || delta.start + delta.removed.length >= end) {
+        stack.splice(0, i + 1);
+        break;
+      }
+      end += delta.inserted.length - delta.removed.length;
+    }
+  }
+
   return {
     accept,
+    rebuilt,
     peek: (forward: boolean) => (forward ? redo : undo).at(-1),
     state: (): HistoryState => ({ undo, redo }),
     restore(source: string, back: readonly Delta[], ahead: readonly Delta[]) {
@@ -225,7 +261,8 @@ export function replayEdit(
     }
     return { source, patches: [], physical };
   }
-  if ("source" in replay) return replay.source === source ? replay : null;
+  if ("source" in replay)
+    return replay.source === source ? { ...replay, preserveLineEndings: true } : null;
   const { start, removed, inserted } = replay;
   if (
     !Number.isSafeInteger(start) ||
@@ -238,6 +275,7 @@ export function replayEdit(
     return null;
   return {
     source,
+    preserveLineEndings: true,
     patches: [
       {
         start,

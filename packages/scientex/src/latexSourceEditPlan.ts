@@ -22,6 +22,8 @@ export interface LatexOwnedSourcePatch extends DocumentSourcePatch {
 export interface LatexSourceEdit {
   readonly source: string;
   readonly patches: readonly LatexOwnedSourcePatch[];
+  /** A replay restores the file's exact prior bytes, including mixed line endings. */
+  readonly preserveLineEndings?: true;
   /** One explicit, untrimmed selection. Insert at its leading physical byte and
    * delete the remaining selected bytes without deleting include directives. */
   readonly projectSelection?: true;
