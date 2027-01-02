@@ -53,6 +53,25 @@ describe("a chapter", () => {
     expect(blocks().some((block) => block.protectedBlock)).toBe(false);
   });
 
+  it("keeps its number where the document styles its own headings", () => {
+    const style = String.raw`\makeatletter
+\renewcommand{\section}{\@startsection{section}{1}{\z@}{-2ex}{1ex}{\large\bf}}
+\makeatother
+`;
+    const { headings } = open(
+      book(
+        "\\chapter{One}\n\n\\section{Setup}\n\nText.\n\n\\section*{Aside}\n\n\\section{Again}",
+        style,
+      ),
+    );
+    expect(headings()).toEqual([
+      [0, "1", "One"],
+      [1, "1.1", "Setup"],
+      [1, "", "Aside"],
+      [1, "1.2", "Again"],
+    ]);
+  });
+
   it("keeps its command, short title and label while its title is edited", () => {
     const { session, paper, find } = open(source);
     const point = find("First ");

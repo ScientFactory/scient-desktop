@@ -22,8 +22,10 @@ import {
   latexFileSpelling,
   latexLoopEnd,
   latexPreambleEnd,
+  latexSourceArgument,
   latexSourceCommands,
   latexSpacesEnd,
+  latexStandardSectionStyle,
   maskLatexSource,
 } from "./latexSourceSyntax";
 
@@ -338,8 +340,34 @@ function unknownDeclaration(key: string): string {
   return `\\let\\${name}\\relax`;
 }
 
+// A package reads @ as a letter. Keep the section primitive intact for the
+// counter reader and hide other internal names from ordinary command lookup.
+function packageDeclarations(text: string) {
+  return text.replace(/\\[A-Za-z@]*@[A-Za-z@]*/gu, (name) =>
+    name === "\\@startsection" ? name : name.replaceAll("@", "atZ"),
+  );
+}
+
+/** A local class can reset counters on entry to a heading, including a
+ * starred heading. Only admit a literal prefix and the standard six
+ * arguments. The counter reader owns execution order and numbering. */
+function numberingDeclaration(statement: string): boolean {
+  const head = /^\\renewcommand\*?\s*(?:\{\s*\\([A-Za-z]+)\s*\}|\\([A-Za-z]+))/u.exec(statement);
+  if (!head) return false;
+  const body = latexSourceArgument(statement, head[0].length);
+  if (!body || body.end !== statement.length) return false;
+  const command = head[1] ?? head[2]!;
+  if (/^the(?:equation|figure|table)$/u.test(command))
+    return /^(?:[ .()-]|\\the(?:chapter|section|subsection)|\\(?:arabic|[Aa]lph|[Rr]oman)\{[A-Za-z]+\})+$/u.test(
+      body.value,
+    );
+  const template = body.value.replace(/^(?:\s*\\setcounter\s*\{[A-Za-z]+\}\s*\{-?\d+\})+/u, "");
+  return latexStandardSectionStyle(command, template.trim());
+}
+
 /** Whether a package statement made for certain is one Visual reads as data. */
 function readableDeclaration(name: string, command: string, statement: string): boolean {
+  if (name === "renewcommand" && numberingDeclaration(statement)) return true;
   // A package's internal commands, and commands that run TeX code, are its own business.
   if (
     ["newcommand", "providecommand", "renewcommand", "def", "DeclareMathOperator"].includes(name) &&
@@ -929,18 +957,18 @@ export function visualProjectContext(
         register(files.get(path)!.contents);
         // A package TeX loads for certain may be saved with the document; a file it inputs not.
         if (!uncertain && owner && certain && !input) owned.add(path);
-        // A package is read with `@` as a letter: `\th@plain` is one name, `\if@draft` a
-        // condition and `\@ifnextchar` a macro taking arguments, not `\th` or `\if`.
-        inserted += readDeclarations(
-          files.get(path)!.contents,
-          declared,
-          false,
-          project,
-          loadIn(owner && certain && !input),
-          !certain || uncertain,
-          deferIn(false),
-          classOptions,
-        ).replace(/\\[A-Za-z@]*@[A-Za-z@]*/gu, (name) => name.replaceAll("@", "atZ"));
+        inserted += packageDeclarations(
+          readDeclarations(
+            files.get(path)!.contents,
+            declared,
+            false,
+            project,
+            loadIn(owner && certain && !input),
+            !certain || uncertain,
+            deferIn(false),
+            classOptions,
+          ),
+        );
         active.delete(path);
         if (!inserted.endsWith("\n")) inserted += "\n";
       }
@@ -1010,9 +1038,7 @@ export function visualProjectContext(
       hook.maybe,
       deferIn(hook.own),
     );
-    begin += hook.own
-      ? `${read}\n`
-      : read.replace(/\\[A-Za-z@]*@[A-Za-z@]*/gu, (name) => name.replaceAll("@", "atZ"));
+    begin += hook.own ? `${read}\n` : packageDeclarations(read);
   }
   // An unknown file can change even declarations made later, at begin-document.
   if (uncertain) begin += "\n" + [...declared].map(unknownDeclaration).join("\n") + "\n";

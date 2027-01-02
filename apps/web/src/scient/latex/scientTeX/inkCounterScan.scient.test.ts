@@ -4,6 +4,7 @@ import {
   createLatexEditorSourceSnapshot,
 } from "@scientfactory/scientex";
 import { describe, expect, it } from "vite-plus/test";
+import { assembleLatexProject } from "../latexProjectContext";
 
 const raw = String.raw;
 
@@ -11,21 +12,35 @@ interface Paper {
   /** `article` unless given, with its options as in `IEEEtran[compsoc]`. */
   readonly class?: string;
   readonly preamble?: string;
+  /** Packages beside the paper, by file name. */
+  readonly packages?: Readonly<Record<string, string>>;
   /** One entry for each block. */
   readonly body: readonly string[];
 }
 
 /** What `\ref` gives for each key, as `a=1 b=2.1`, and `?` where Visual cannot know. */
-function references({ class: declared = "article", preamble = "", body }: Paper, expected: string) {
+function references(
+  { class: declared = "article", preamble = "", packages = {}, body }: Paper,
+  expected: string,
+) {
   const [, name, options = ""] = /^([^[]+)(?:\[(.*)\])?$/u.exec(declared)!;
   const source = [
     `\\documentclass[${options}]{${name}}\n\\usepackage{amsmath}\n${preamble}\n\\begin{document}`,
     ...body,
     "\\end{document}",
   ].join("\n\n");
+  const files = new Map(
+    Object.entries({ "main.tex": source, ...packages }).map(([path, contents]) => [
+      path,
+      { contents, revision: "r", truncated: false },
+    ]),
+  );
+  const { setupSource } = assembleLatexProject("main.tex", files, {
+    absent: { has: (path) => !files.has(path) },
+  }).context;
   const session = createHostedSession(
-    compileScientex(source),
-    createLatexEditorSourceSnapshot(source),
+    compileScientex(source, 0, setupSource),
+    createLatexEditorSourceSnapshot(source, null, setupSource),
     { reveal: () => {}, write: () => ({ accepted: false, reason: "These papers are only read." }) },
   );
   const numbers = new Map(session.labels().map(({ key, number }) => [key, number]));
@@ -698,6 +713,75 @@ X ${equation("b")}
         ],
       },
       "a=1 b=? c=?",
+    ],
+  });
+});
+
+describe("a package beside the paper", () => {
+  const numbered = [
+    heading("section", "s"),
+    raw`\section*{Title}`,
+    heading("subsection", "t"),
+    raw`\begin{theorem}\label{a}X\end{theorem}`,
+    equation("b"),
+  ];
+  const theorems = raw`\newtheorem{theorem}{Theorem}[section]`;
+  check({
+    "a reset before the heading also runs for an unnumbered heading": [
+      {
+        preamble: raw`\usepackage{local}`,
+        packages: {
+          "local.sty": raw`\renewcommand{\section}{\setcounter{equation}{0}%
+% \setcounter{figure}{0}
+  \@startsection {section}{1}{\z@}%
+  {-6.0ex \@plus -1ex \@minus -.2ex}%
+  {2.3ex \@plus.2ex}{\reset@font\large\bfseries}}
+\renewcommand{\theequation}{\thesection.\arabic{equation}}`,
+        },
+        body: [
+          heading("section", "s"),
+          equation("a"),
+          equation("b"),
+          raw`\section*{Title}`,
+          equation("c"),
+          heading("section", "t"),
+          equation("d"),
+        ],
+      },
+      "s=1 a=1.1 b=1.2 c=1.1 t=2 d=2.1",
+    ],
+    "the spelling of the author's own command survives package loading": [
+      {
+        preamble: raw`\usepackage{local}\newcommand{\catZoom}{\stepcounter{equation}}`,
+        packages: { "local.sty": raw`\renewcommand{\theequation}{\arabic{equation}}` },
+        body: [raw`\catZoom`, equation("a")],
+      },
+      "a=2",
+    ],
+    "headings it styles with LaTeX's internal command": [
+      {
+        preamble: raw`\usepackage{local}${theorems}`,
+        packages: {
+          "local.sty": raw`\providecommand{\section}{}
+\renewcommand{\section}{%
+  \@startsection{section}{1}{\z@}%
+    {-2.0ex \@plus -0.5ex \@minus -0.2ex}{1.5ex \@plus 0.3ex}%
+    {\large\bf\raggedright}%
+}
+\providecommand{\subsection}{}
+\renewcommand{\subsection}{\@startsection{subsection}{2}{\z@}{-1.8ex}{0.8ex}{\bf}}`,
+        },
+        body: numbered,
+      },
+      "s=1 t=1.1 a=1.1 b=1",
+    ],
+    "equations it numbers within sections": [
+      {
+        preamble: raw`\usepackage{local}${theorems}`,
+        packages: { "local.sty": raw`\numberwithin{equation}{section}` },
+        body: numbered,
+      },
+      "s=1 t=1.1 a=1.1 b=1.1",
     ],
   });
 });

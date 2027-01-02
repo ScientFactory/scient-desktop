@@ -172,3 +172,22 @@ export function latexNeedsArgumentSeparator(before: string, text: string, suffix
   const args = readLatexSignature(prefix, color + "\\rowcolor".length, "omoo");
   return !!args?.open.length && args.end === prefix.trimEnd().length;
 }
+
+/** A section formatter that leaves the heading command and its depth
+ * intact. A layout argument containing other commands can have effects
+ * of its own, so a count of six groups alone is insufficient. */
+export function latexStandardSectionStyle(name: string, template: string) {
+  const start =
+    /^\\@startsection\s*\{([a-z]+)\}\s*\{(\d)\}\s*\{\\z@\}\s*\{([^{}]+)\}\s*\{([^{}]+)\}\s*\{(?:\s*\\(?:raggedright|normalfont|reset@font|normalsize|[lL]arge|LARGE|bfseries|bf|itshape|sffamily))+\s*\}$/u.exec(
+      template,
+    );
+  if (!start || start[1] !== name) return false;
+  const level = ["section", "subsection", "subsubsection", "paragraph", "subparagraph"].indexOf(
+    name,
+  );
+  const glue =
+    /^-?(?:\d+(?:\.\d+)?|\.\d+)ex(?:\s*\\@plus\s*-?[\d.]+ex)?(?:\s*\\@minus\s*-?[\d.]+ex)?$/u;
+  return (
+    level >= 0 && Number(start[2]) === level + 1 && glue.test(start[3]!) && glue.test(start[4]!)
+  );
+}

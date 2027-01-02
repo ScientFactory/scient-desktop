@@ -1,6 +1,10 @@
 import { latexAliasedDefinitions, latexDefinerAliases } from "@scientfactory/scient-document/latex";
 import { latexBodyDefinitionRun, type LatexBodyDefinition } from "./latexDocumentMacros";
-import { latexSourceArgument, maskLatexSource } from "./latexSourceSyntax";
+import {
+  latexSourceArgument,
+  latexStandardSectionStyle,
+  maskLatexSource,
+} from "./latexSourceSyntax";
 
 // Forms that define or change the control word after them, braced or not.
 const NAMED_FORMS =
@@ -698,21 +702,9 @@ export function latexDocumentNames(preamble: string, body: string): LatexDocumen
         .exec(text)?.[1]
         ?.trim();
       if (!template) return false;
-      const start =
-        /^\\@startsection\s*\{([a-z]+)\}\s*\{(\d)\}\s*\{\\z@\}\s*\{([^{}]+)\}\s*\{([^{}]+)\}\s*\{((?:\s*\\(?:raggedright|normalfont|[lL]arge|LARGE|bfseries|itshape|sffamily))+\s*)\}$/u.exec(
-          template,
-        );
-      if (start) {
-        const glue =
-          /^-?(?:\d+(?:\.\d+)?|\.\d+)ex(?:\s*\\@plus\s*-?[\d.]+ex)?(?:\s*\\@minus\s*-?[\d.]+ex)?$/u;
-        return (
-          start[1] === name &&
-          Number(start[2]) === ["section", "subsection", "subsubsection"].indexOf(name) + 1 &&
-          glue.test(start[3]!) &&
-          glue.test(start[4]!) &&
-          [...template.matchAll(/\\([A-Za-z@]+)/gu)].every(
-            (m) => stable(m[1]!) && !names.has(m[1]!),
-          )
+      if (latexStandardSectionStyle(name, template)) {
+        return [...template.matchAll(/\\([A-Za-z@]+)/gu)].every(
+          (m) => stable(m[1]!) && !names.has(m[1]!),
         );
       }
       const dispatch = /^\\@ifstar\s*\{\\([A-Za-z@]+)\}\s*\{\\([A-Za-z@]+)\}$/u.exec(template);
