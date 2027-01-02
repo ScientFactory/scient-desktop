@@ -446,7 +446,7 @@ describe("Compute CI suite selection", () => {
     });
   });
 
-  it("runs the Intel Mac nightly and on fresh main pushes, and unless a change is known not to need it", () => {
+  it("runs the Intel Mac nightly and by hand, never on a main push, and on pull requests that may need it", () => {
     const { jobs: ci } = workflow("ci.yml") as {
       jobs: {
         changes: { outputs: { compute_platforms: string } };
@@ -455,6 +455,7 @@ describe("Compute CI suite selection", () => {
     };
     const platformsFor = (event: string, detected: string) =>
       evaluate(ci.compute_native.with.platforms, {
+        github: { event_name: event },
         needs: {
           changes: {
             outputs: {
@@ -467,10 +468,10 @@ describe("Compute CI suite selection", () => {
         },
       }) as string;
     for (const detected of ["all", "no-intel", "linux", ""]) {
-      for (const event of ["schedule", "push", "workflow_dispatch"])
+      expect(platformsFor("push", detected), `push ${detected}`).toBe("no-intel");
+      for (const event of ["schedule", "workflow_dispatch"])
         expect(platformsFor(event, detected), `${event} ${detected}`).toBe("all");
-      for (const event of ["pull_request", "merge_group"])
-        expect(platformsFor(event, detected), `${event} ${detected}`).toBe(detected || "all");
+      expect(platformsFor("pull_request", detected), detected).toBe(detected || "all");
     }
   });
 

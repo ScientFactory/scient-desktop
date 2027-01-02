@@ -2,14 +2,13 @@ name: Documentation
 
 on:
   pull_request:
-  merge_group:
-    types: [checks_requested]
   push:
     branches:
       - main
 
 concurrency:
-  group: documentation-${{ github.ref }}
+  # Each main commit keeps its own result: release/stable requires this check on the promoted one.
+  group: documentation-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: true
 
 permissions:
@@ -34,7 +33,7 @@ jobs:
 
       - name: Check documentation
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
           EVENT_NAME: ${{ github.event_name }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         shell: bash
@@ -43,9 +42,6 @@ jobs:
 
           if [[ "$EVENT_NAME" == "pull_request" ]]; then
             START_SHA="$(git merge-base "$BASE_SHA" "$HEAD_SHA")"
-          elif [[ "$EVENT_NAME" == "merge_group" ]]; then
-            git cat-file -e "$BASE_SHA^{commit}"
-            START_SHA="$BASE_SHA"
           elif git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null; then
             START_SHA="$BASE_SHA"
           else

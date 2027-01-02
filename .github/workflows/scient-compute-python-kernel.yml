@@ -49,8 +49,8 @@ permissions:
   contents: read
 
 concurrency:
-  # A Beta and a stable candidate can start from one commit; neither may wait for the other.
-  group: scient-compute-python-kernel-${{ github.event.pull_request.number || github.sha }}${{ inputs.platforms == 'intel' && format('-release-{0}', github.run_id) || '' }}
+  # Each run is its own group: a push, a nightly run, a Beta and a stable candidate can share a commit.
+  group: scient-compute-python-kernel-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -114,7 +114,7 @@ jobs:
             args:
               - --filter=t3...
       - name: Save lockfile verification
-        if: ${{ github.event_name != 'merge_group' && steps.pnpm_verified.outputs.cache-hit != 'true' }}
+        if: ${{ steps.pnpm_verified.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/pnpm-metadata/lockfile-verified.jsonl
@@ -186,7 +186,7 @@ jobs:
             args:
               - --filter=t3...
       - name: Save lockfile verification
-        if: ${{ github.event_name != 'merge_group' && steps.pnpm_verified.outputs.cache-hit != 'true' }}
+        if: ${{ steps.pnpm_verified.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/pnpm-metadata/lockfile-verified.jsonl
@@ -248,7 +248,7 @@ jobs:
             args:
               - --filter=t3...
       - name: Save lockfile verification
-        if: ${{ github.event_name != 'merge_group' && steps.pnpm_verified.outputs.cache-hit != 'true' }}
+        if: ${{ steps.pnpm_verified.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/pnpm-metadata/lockfile-verified.jsonl
@@ -417,7 +417,7 @@ jobs:
             args:
               - --filter=t3...
       - name: Save lockfile verification
-        if: ${{ github.event_name != 'merge_group' && steps.pnpm_verified.outputs.cache-hit != 'true' }}
+        if: ${{ steps.pnpm_verified.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/pnpm-metadata/lockfile-verified.jsonl
@@ -584,7 +584,7 @@ jobs:
             args:
               - --filter=t3...
       - name: Save lockfile verification
-        if: ${{ github.event_name != 'merge_group' && steps.pnpm_verified.outputs.cache-hit != 'true' }}
+        if: ${{ steps.pnpm_verified.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/pnpm-metadata/lockfile-verified.jsonl

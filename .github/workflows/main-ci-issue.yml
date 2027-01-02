@@ -1,0 +1,40 @@
+name: Main CI issue
+
+# Keeps one open issue while main's newest commits or full run fail or are untested.
+on:
+  workflow_run:
+    # The required workflows, as main-ci.cjs lists them.
+    workflows: [CI, Documentation, Scient Upstream Provenance]
+    types: [completed]
+    branches: [main]
+  # A push whose runs never started completes nothing.
+  schedule:
+    - cron: "23 * * * *"
+
+permissions: {}
+
+# Each run reads main's current state, so only the newest waiting one matters.
+concurrency:
+  group: main-ci-issue
+  cancel-in-progress: false
+
+jobs:
+  report:
+    name: Report main's CI
+    # A pull request's source branch can be called main too.
+    if: github.event_name == 'schedule' || github.event.workflow_run.event != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+    steps:
+      # Both events check out the default branch, never the tested change.
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: .github/scripts
+      - uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
+        with:
+          script: |
+            await require('./.github/scripts/main-ci-issue.cjs').report({ github, context, core });

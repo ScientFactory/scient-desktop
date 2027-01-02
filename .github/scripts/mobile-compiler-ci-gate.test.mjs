@@ -77,21 +77,19 @@ NodeTest.test("a run skips it only for a change that was fully seen", () => {
       NodeAssert.equal(result.status, 0, result.stderr);
       return NodeFS.readFileSync(output, "utf8");
     };
-    const queue = (head, base) =>
-      gate("merge_group", head, { merge_group: { head_sha: head, base_sha: base } });
     git("init", "-q");
     const main = commit("README.md");
     const web = commit("apps/web/src/a.ts", main);
     const merge = commit("apps/web/src/a.ts", main, web);
     const pull = { pull_request: { head: { sha: web }, base: { sha: main } } };
     NodeAssert.equal(gate("pull_request", merge, pull), "changed=false\n");
-    NodeAssert.equal(queue(web, main), "changed=false\n");
     // Main, nightly and manual runs are what catches an input this list misses.
     for (const eventName of ["push", "schedule", "workflow_dispatch"])
       NodeAssert.equal(gate(eventName, web, { before: main }), "changed=true\n", eventName);
     const mobile = commit("apps/mobile/src/b.tsx", main);
-    NodeAssert.equal(queue(mobile, main), "changed=true\n");
-    NodeAssert.equal(queue(web, "0".repeat(40)), "changed=true\n");
+    const mobileMerge = commit("apps/mobile/src/b.tsx", main, mobile);
+    const mobilePull = { pull_request: { head: { sha: mobile }, base: { sha: main } } };
+    NodeAssert.equal(gate("pull_request", mobileMerge, mobilePull), "changed=true\n");
     NodeAssert.equal(gate("pull_request", merge, {}), "changed=true\n");
   } finally {
     NodeFS.rmSync(cwd, { recursive: true, force: true });

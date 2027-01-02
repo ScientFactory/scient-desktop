@@ -5,7 +5,7 @@ A test that failed CI on content that also passed it, with no fix merged yet.
 ## Quarantine
 
 A failure that exactly matches an open quarantine row does not fail the required
-`Check`. It does not remove a pull request from the merge queue, and it does not
+`Check`. It does not stop a pull request from merging, and it does not
 fail main's required check.
 
 - **Exact match.** A match needs the job, the failed step, the test id and the
@@ -25,7 +25,7 @@ fail main's required check.
   job that failed outside its row's step, and anything in setup, build, typecheck,
   format/lint, documentation or provenance. Those are never quarantinable.
 - **Read from the base branch.** `Check` reads the rows from the base branch
-  (main, or the queue's base), never from the tested change. So a change cannot
+  (main), never from the tested change. So a change cannot
   quarantine its own failure: add a row in its own pull request first.
 - **Releases.** Releases still need a CI run with no failed job, so a quarantined
   failure needs a clean rerun before that commit ships.
@@ -40,17 +40,35 @@ appears. The daily CI care task adds every occurrence of a row to its line below
 date, run link and running count. Rows that are near expiry or frequent go first
 for a fix.
 
-## When the queue drops a pull request
+## When a pull request fails on a listed flake
 
-After a removal for `failed_checks` on an unchanged authorized head, read its timeline
-and match every failure against the rows below.
+Match every failure of the run against the rows below.
 
-- **Re-add once.** If this is that head's first removal and every failure matches a
-  listed, unquarantined signature, re-add it right away. If it was removed before, stop
-  and tell the user.
-- **Never re-add** a typecheck, build, provenance or unknown failure. Investigate a
-  failure that matches no row, and list a newly confirmed flake with an owner before
-  trying to deliver again.
+- **Rerun once.** If every failure matches a listed, unquarantined signature, rerun the
+  failed jobs once on the same head. If they fail again, stop and tell the user.
+- **Never rerun** a typecheck, build, provenance or unknown failure to get a pass.
+  Investigate a failure that matches no row, and list a newly confirmed flake with an
+  owner before trying to deliver again.
+
+## When main is red
+
+Nothing stops a pull request from merging while main is red. No release can start from a
+commit whose run failed; an earlier commit that passed, and a Beta already accepted from
+one, stay eligible. The issue "CI on main needs attention" names the run, its failed jobs
+and every pull request landed since the last green commit. They are candidates, not proven
+causes. The issue updates itself, and closes when the newest main commit and the newest
+finished full run, nightly or manual, have passed.
+
+- **A listed flake.** If every failure matches a row below, rerun the failed jobs of that run.
+  Nothing else clears that commit, not even another green run of it.
+- **Only the nightly failed.** If the same commit's push run passed, look first for a flaky
+  test or something that changed outside the repository.
+- **Anything else** belongs to whoever landed the cause. Fix it at once, or revert the
+  pull request and fix it without hurry. Say in the issue who is on it.
+- **A fix or revert** is a normal pull request. Its own run fails too if it does not
+  repair main.
+- **The newest commit has no result.** Rerun a cancelled run. If only CI has no run, start it
+  with `gh workflow run ci.yml --ref main`. Otherwise land another commit.
 
 Outside an admin merge, only a quarantine row waives a failure.
 
@@ -65,17 +83,15 @@ merge.
   aggregate qualifies only when accepted flakes alone caused it). Never bypass unknown,
   build/typecheck, format/lint, documentation or provenance failures. Recheck head,
   checks and main immediately before merging; a head pin does not lock main. If the
-  conditions can't hold, return to the queue.
-- **Procedure.** Inspect the `Main merge queue` ruleset and record its pre-state, dequeue
-  the PR, temporarily add the `Repository admin` role as bypass actor, merge the pinned
+  conditions can't hold, stop.
+- **Procedure.** Inspect the `Main` ruleset and record its pre-state, temporarily add the `Repository admin` role as bypass actor, merge the pinned
   head with a merge commit, then remove that bypass at once in `finally`, on success or
   failure, and verify restoration. The bypass is repository-wide while present. This
   assumes no standing bypass actors; if live controls differ, stop and report rather
   than disabling protection or substituting another actor. Preserve unrelated fields and
   concurrent edits; don't restore a stale full snapshot. Report unexpected state or
   unverified restoration immediately.
-- **After.** Verify the merge is on main, tell the user that already-queued runs
-  restart, and give the main-push CI link. This is not permission to release or monitor.
+- **After.** Verify the merge is on main, and give the main-push CI link. This is not permission to release or monitor.
 
 ## Quarantined rows
 
@@ -83,8 +99,8 @@ None.
 
 ## Listed, not quarantined
 
-These block. A first removal from the queue on an unchanged head may be re-added
-once ([above](#when-the-queue-drops-a-pull-request)).
+These block. A run that fails only on them may be rerun once
+([above](#when-a-pull-request-fails-on-a-listed-flake)).
 
 | Test                                                                                                                                                             | Signature                                                                                                                                   | First seen                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     | Status                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

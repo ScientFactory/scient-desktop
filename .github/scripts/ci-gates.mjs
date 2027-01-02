@@ -47,7 +47,7 @@ export const GATES = [
     name: "notes",
     title: "Literal release catalog edit",
     detect: ["ci-release-notes.cjs"],
-    events: ["pull_request", "merge_group"],
+    events: ["pull_request"],
     advisory: true,
   },
 ];

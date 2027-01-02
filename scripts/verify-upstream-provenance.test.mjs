@@ -123,16 +123,12 @@ describe("upstream provenance merge-parent guard", () => {
   });
 
   // regression: fd3907ff8a fix(ci): accept batched merge-queue commits on main
-  // Both allowances open the same queue-chain branch, so only acceptance runs for each.
-  it.each([{ allowQueueMerges: true }, { allowOwnedHeadMerge: true }])(
-    "accepts every integration merge in a batch with %j",
-    (allowance) => {
-      expect(validateIntroducedMergeParents({ ...batch, ...allowance })).toEqual([]);
-    },
-  );
+  it("accepts every integration merge in a batch", () => {
+    expect(validateIntroducedMergeParents({ ...batch, allowOwnedHeadMerge: true })).toEqual([]);
+  });
 
   describe("trusted integration batch", () => {
-    const allowance = { allowQueueMerges: true };
+    const allowance = { allowOwnedHeadMerge: true };
 
     it("still rejects a donor merge nested in a PR history", () => {
       expect(
@@ -175,7 +171,7 @@ describe("upstream provenance merge-parent guard", () => {
         merges: [batch.merges[0], { commit: "first-platform-merge", parents }],
       });
       expect(failures).toHaveLength(1);
-      expect(failures[0]).toMatch(/^Unexpected merge queue topology at /);
+      expect(failures[0]).toMatch(/^Unexpected integration merge topology at /);
     });
   });
 });

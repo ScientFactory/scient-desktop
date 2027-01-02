@@ -82,12 +82,11 @@ runs:
       run: vp pm cache dir
 
     - name: Save Vite+
-      # SCIENT-FORK:START — every pull request and queue entry saved its own 155 MB Windows copy,
+      # SCIENT-FORK:START — every pull request saved its own 155 MB Windows copy,
       # which only its reruns can read, and evicted main's caches.
       if: >-
         steps.vp.outputs.version != '' && steps.vp_cache.outputs.cache-hit != 'true' &&
-        (runner.os != 'Windows' ||
-          (github.event_name != 'pull_request' && github.event_name != 'merge_group'))
+        (runner.os != 'Windows' || github.event_name != 'pull_request')
       # SCIENT-FORK:END
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
@@ -157,11 +156,7 @@ runs:
         vp install $INSTALL_ARGS
 
     - name: Save lockfile verification
-      # SCIENT-FORK:START — a merge-queue ref's caches serve only reruns of that entry.
-      if: >-
-        inputs.install == 'true' && github.event_name != 'merge_group' &&
-        steps.pnpm_verified.outputs.cache-hit != 'true'
-      # SCIENT-FORK:END
+      if: inputs.install == 'true' && steps.pnpm_verified.outputs.cache-hit != 'true'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ steps.pnpm_store.outputs.verified }}
@@ -174,11 +169,11 @@ runs:
     # Concurrent jobs with the same install args reserve one key, so the losers
     # compress the store for nothing; all but one pass save-pnpm-store: false.
     - name: Save pnpm store
-      # SCIENT-FORK:START — merge-queue runs never save the store.
+      # SCIENT-FORK:START — a job that did not restore the store has only part of it.
       if: >-
         inputs.install == 'true' && inputs.save-pnpm-store == 'true' &&
         inputs.restore-pnpm-store == 'true' && runner.os != 'Windows' &&
-        github.event_name != 'merge_group' && github.event_name != 'pull_request' &&
+        github.event_name != 'pull_request' &&
         steps.pnpm_cache.outputs.cache-hit != 'true' &&
         (steps.pnpm_store.outputs.namespace == 'full' ||
           steps.pnpm_cache.outputs.cache-matched-key != format('pnpm-full-v1-{0}-{1}-{2}', runner.os, runner.arch, hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'package.json')))

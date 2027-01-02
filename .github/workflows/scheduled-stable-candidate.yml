@@ -177,30 +177,20 @@ jobs:
         run: |
           set -euo pipefail
           for attempt in $(seq 1 60); do
-            runs="$(gh run list \
-              --repo "$GITHUB_REPOSITORY" \
-              --workflow ci.yml \
-              --commit "$SOURCE_SHA" \
-              --limit 20 \
-              --json headSha,status,conclusion,url)"
-            if jq -e --arg sha "$SOURCE_SHA" \
-              'any(.[]; .headSha == $sha and .status == "completed" and .conclusion == "success")' \
-              <<<"$runs" >/dev/null; then
-              exit 0
-            fi
-            if jq -e --arg sha "$SOURCE_SHA" \
-              'any(.[]; .headSha == $sha and .status != "completed")' \
-              <<<"$runs" >/dev/null; then
-              sleep 60
-              continue
-            fi
-            if [[ "$attempt" -le 5 && "$(jq 'length' <<<"$runs")" -eq 0 ]]; then
-              sleep 60
-              continue
-            fi
-            echo "No successful or still-running CI workflow exists for exact current main $SOURCE_SHA." >&2
-            jq -r '.[] | "- \(.status) / \(.conclusion // "none"): \(.url)"' <<<"$runs" >&2
-            exit 1
+            verdict="$(node .github/scripts/main-ci.cjs "$SOURCE_SHA" || true)"
+            case "$verdict" in
+              green) exit 0 ;;
+              pending) ;;
+              none)
+                # A push made moments ago may have no runs yet. Later, a newer push replaced its CI run.
+                if [[ "$attempt" -gt 5 ]]; then
+                  echo "$SOURCE_SHA has no result. If main moved on, rerun this on the new head." >&2
+                  exit 1
+                fi
+                ;;
+              *) exit 1 ;;
+            esac
+            sleep 60
           done
           echo "Timed out waiting for exact-main CI on $SOURCE_SHA." >&2
           exit 1

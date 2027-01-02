@@ -5,7 +5,6 @@ const test = require("node:test");
 const {
   ADVISORY_JOBS,
   AFTER_FAILURE,
-  CONSEQUENCES,
   WITNESSES,
   ONLY_IN_JOB,
   RUN_DOWNSTREAM,
@@ -110,7 +109,6 @@ test("build, typecheck, lint, documentation, provenance and gate jobs are never 
     { step: "Format" },
     { job: "Scient upstream provenance" },
     { job: "Check" },
-    { job: "Qualification receipt" },
   ])
     assert.ok(
       validateRegister(register({ ...ROWS.sources, ...change })).length,
@@ -298,9 +296,7 @@ test("vitest failures in a script row's step block", () => {
   assert.doesNotMatch(result.blocked.join("\n"), /quarantined only beside/);
 });
 
-test("the receipt passes only as a consequence of quarantined jobs", () => {
-  const [receiptRule] = CONSEQUENCES;
-  const receipt = job(9, receiptRule.job, [step(receiptRule.step, "failure")]);
+test("a waived installer failure still needs its WSL payload exercised", () => {
   const installer = job(3, ROWS.voice.job, [step(ROWS.voice.step, "failure", at(9), at(11))]);
   const logs = {
     1: SOURCES_LOG,
@@ -308,7 +304,6 @@ test("the receipt passes only as a consequence of quarantined jobs", () => {
       "Offline voice transcription timed out.",
       "##[error]Process completed with exit code 1.",
     ),
-    9: log("Error: CI qualification is missing: test_web: failure, windows_packaging: failure"),
   };
   const registered = register(ROWS.sources, ROWS.voice);
   const decide = (jobs, override = {}) =>
@@ -321,18 +316,18 @@ test("the receipt passes only as a consequence of quarantined jobs", () => {
     step(ROWS.voice.step, "failure", at(9), at(11)),
     step(wslRule.payload, "success", at(12), at(13)),
   ]);
-  const pass = decide([webJob(), uploading, wsl("success"), receipt]);
+  const pass = decide([webJob(), uploading, wsl("success")]);
   assert.equal(pass.ok, true, pass.blocked.join("\n"));
   // The waived installer failure needs its WSL payload exercised: a skipped, cancelled, failed
   // or absent WSL job blocks.
   for (const jobs of [
-    [webJob(), uploading, wsl("skipped"), receipt],
-    [webJob(), uploading, wsl("cancelled"), receipt],
-    [webJob(), uploading, wsl("success", "skipped"), receipt],
-    [webJob(), uploading, receipt],
+    [webJob(), uploading, wsl("skipped")],
+    [webJob(), uploading, wsl("cancelled")],
+    [webJob(), uploading, wsl("success", "skipped")],
+    [webJob(), uploading],
     // Without an upload the WSL job must still have been skipped, not cancelled or absent.
-    [webJob(), installer, wsl("cancelled"), receipt],
-    [webJob(), installer, receipt],
+    [webJob(), installer, wsl("cancelled")],
+    [webJob(), installer],
   ])
     assert.equal(decide(jobs).ok, false);
   // A pull request's run builds no WSL payload and skips the WSL job: nothing to exercise.
@@ -341,32 +336,16 @@ test("the receipt passes only as a consequence of quarantined jobs", () => {
     step(wslRule.payload, "skipped", at(12), at(12)),
   ]);
   for (const installed of [installer, slim]) {
-    const result = decide([webJob(), installed, wsl("skipped"), receipt]);
+    const result = decide([webJob(), installed, wsl("skipped")]);
     assert.equal(result.ok, true, result.blocked.join("\n"));
   }
-  // Alone, the receipt's failure explains nothing.
-  assert.equal(decide([receipt]).ok, false);
-  // The receipt refusing anything but failed needs blocks.
-  assert.equal(
-    decide([webJob(), receipt], { 9: log("Error: CI qualification is missing: lint: cancelled") })
-      .ok,
-    false,
-  );
-  assert.equal(
-    decide([webJob(), receipt], { 9: log("Error: Invalid queue comparison") }).ok,
-    false,
-  );
-  // The receipt failing in another step blocks.
-  const other = job(9, receipt.name, [step("Download evidence", "failure")]);
-  assert.equal(decide([webJob(), other]).ok, false);
-  // A WSL qualification that failed, here because the installer reported no payload, is not a
-  // consequence: it blocks even when the installer's own failure is quarantined.
+  // A WSL qualification that failed, here because the installer reported no payload, blocks even when the installer's own failure is quarantined.
   const noPayload = job(8, wslRule.witness, [
     step("Require the installer's own WSL payload", "failure"),
     step(wslRule.step, "skipped"),
   ]);
   assert.equal(
-    decide([webJob(), installer, noPayload, receipt], {
+    decide([webJob(), installer, noPayload], {
       8: log("The installer job reported no WSL payload."),
     }).ok,
     false,
@@ -631,18 +610,6 @@ test("the witness jobs and steps exist under these names", () => {
     for (const each of [name, witness])
       assert.ok(workflow.includes(`name: ${each.split(" / ").slice(1).join(" / ")}`), each);
     for (const each of [payload, s]) assert.ok(workflow.includes(`- name: ${each}`), each);
-  }
-});
-
-test("the consequence jobs and steps exist under these names", () => {
-  const workflows = [".github/workflows/ci.yml", ".github/workflows/windows-packaging.yml"]
-    .map((file) => fs.readFileSync(path.join(ROOT, file), "utf8"))
-    .join("\n");
-  for (const { job: name, step: s } of CONSEQUENCES) {
-    // A reusable workflow's jobs are named `<caller job id> / <its own name>`.
-    const own = name.includes(" / ") ? name.split(" / ").slice(1).join(" / ") : name;
-    assert.ok(workflows.includes(`name: ${own}`), name);
-    assert.ok(workflows.includes(`- name: ${s}`), s);
   }
 });
 

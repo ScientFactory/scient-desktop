@@ -10,20 +10,9 @@ const DAY = 24 * 60 * 60 * 1000;
 // Never quarantinable, by job or step name (AGENTS.md: build, typecheck, format/lint,
 // documentation and provenance failures always block).
 const NEVER = /\b(build|typecheck|type check|lint|format|provenance|documentation)\b/i;
-// These fail only because other failed jobs did. Each is accepted only when every other failed
-// job of the run was itself fully quarantined, only in this one step, only with this output, and
-// only when every one of its earlier steps passed.
-const CONSEQUENCES = [
-  {
-    job: "Qualification receipt",
-    step: "Record complete qualification",
-    // The strict receipt check refused only failed needs (ci-queue-reuse.cjs writeReceipt).
-    evidence: /^Error: CI qualification is missing: ([a-z_]+: failure)(, [a-z_]+: failure)*$/m,
-  },
-];
 // A quarantined failure in `job` is accepted only beside a successful `witness` job whose `step`
 // passed, so a waived late installer failure cannot hide an unexercised WSL payload. A run that
-// skipped the `payload` step and the witness job (no WSL build: pull requests, queue, main) has
+// skipped the `payload` step and the witness job (no WSL build: pull requests, main) has
 // nothing to exercise.
 const WITNESSES = [
   {
@@ -72,12 +61,7 @@ const RUN_DOWNSTREAM = {
 };
 const GATE = "Check";
 // ci-check.cjs ADVISORY jobs: evidence and upkeep beside the gate, which never block.
-const ADVISORY_JOBS = [
-  "Overleaf macOS",
-  "Main dependency store",
-  "Browser test dependencies",
-  "Main files for checkouts",
-];
+const ADVISORY_JOBS = ["Overleaf macOS", "Main files for checkouts"];
 
 const ROW_KEYS = ["id", "job", "step", "test", "signature", "owner", "quarantined", "expires"];
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -112,8 +96,7 @@ function validateRegister(register) {
     }
     if (NEVER.test(row?.job ?? "") || NEVER.test(row?.step ?? ""))
       errors.push(`${name}: build, typecheck, lint, documentation and provenance never quarantine`);
-    if (row?.job === GATE || CONSEQUENCES.some((c) => c.job === row?.job))
-      errors.push(`${name}: ${row.job} is a gate, not a test`);
+    if (row?.job === GATE) errors.push(`${name}: ${row.job} is a gate, not a test`);
   }
   return errors;
 }
@@ -365,15 +348,9 @@ function evaluate({ jobs, logs, register, now = new Date() }) {
   );
   const blocked = [];
   const matched = [];
-  const consequences = [];
   for (const job of failed) {
     if (job.conclusion !== "failure") {
       blocked.push(`${job.name}: ${job.conclusion ?? job.status}`);
-      continue;
-    }
-    const consequence = CONSEQUENCES.find((c) => c.job === job.name);
-    if (consequence) {
-      consequences.push({ job, consequence });
       continue;
     }
     const result = explainJob(job, logs[job.id], open, jobs);
@@ -385,27 +362,6 @@ function evaluate({ jobs, logs, register, now = new Date() }) {
     } else matched.push(...result.matched);
   }
   const explained = new Set(matched.map((m) => m.job));
-  for (const { job, consequence } of consequences) {
-    const steps = (job.steps ?? []).filter((step) => step.conclusion === "failure");
-    const waited = [...explained];
-    const text = steps.length === 1 ? stepLog(logs[job.id] ?? "", steps[0]) : null;
-    const all = job.steps ?? [];
-    const earlier = all.slice(
-      0,
-      all.findIndex((step) => step.conclusion === "failure"),
-    );
-    if (
-      steps.length !== 1 ||
-      steps[0].name !== consequence.step ||
-      // Its own checks all ran and passed: only the wait for the other job failed.
-      earlier.some((step) => step.conclusion !== "success") ||
-      unrunSteps(job, jobs).length ||
-      !consequence.evidence.test((text ?? "").split(/\r?\n/).map(strip).join("\n")) ||
-      waited.length === 0 ||
-      !waited.every((name) => explained.has(name))
-    )
-      blocked.push(`${job.name}: not only a consequence of quarantined failures`);
-  }
   for (const { job: name, payload, witness, step: witnessStep } of WITNESSES) {
     if (!explained.has(name)) continue;
     const proof = jobs.find((job) => job.name === witness);
@@ -490,7 +446,6 @@ async function run({ github, context, core, registerText }) {
 module.exports = {
   ADVISORY_JOBS,
   AFTER_FAILURE,
-  CONSEQUENCES,
   WITNESSES,
   ONLY_IN_JOB,
   RUN_DOWNSTREAM,

@@ -322,7 +322,6 @@ NodeTest.test("detector handles PRs, pushes, deletions/renames and unresolved co
     // A comparison that can't be resolved runs everything, the product case and Intel Mac included.
     const failOpen = { ...runtime, python_product: "true", platforms: "all" };
     NodeAssert.deepEqual(detect({ pull_request: { base: { sha: base } } }, head), runtime);
-    NodeAssert.deepEqual(detect({ merge_group: { base_sha: base } }, head), runtime);
     NodeAssert.deepEqual(detect({ before: base }, head), runtime);
     NodeAssert.deepEqual(detect({ before: "0".repeat(40) }, head), failOpen);
     NodeAssert.deepEqual(detect({}, head), failOpen);

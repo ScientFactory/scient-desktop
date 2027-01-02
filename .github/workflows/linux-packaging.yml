@@ -8,7 +8,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: linux-packaging-${{ github.event.pull_request.number || github.ref }}
+  group: linux-packaging-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -97,7 +97,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/linux-clean-extracted"
           cd "$RUNNER_TEMP/linux-clean-extracted"
           "${images[0]}" --appimage-extract > /dev/null
-      # 700 MB, so only main saves it, below: a copy per pull request or queue entry fills the
+      # 700 MB, so only main saves it, below: a copy per pull request fills the
       # repository's 10 GB cache and evicts main's entries. A miss downloads the model once.
       - name: Restore verified speech probe inputs
         id: speech_cache

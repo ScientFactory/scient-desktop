@@ -6,10 +6,8 @@ import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 import { createVitest } from "vite-plus/test/node";
 
-import ciQueueReuse from "./ci-queue-reuse.cjs";
+import { SHARDS } from "./ci-shard-weights.mjs";
 import { LISTS } from "./shared-test-files.mjs";
-
-const { SHARDS } = ciQueueReuse;
 
 const root = NodeURL.fileURLToPath(new URL("../../", import.meta.url));
 const summary = {};

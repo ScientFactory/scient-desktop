@@ -63,13 +63,12 @@ jobs:
               exit 1
             }
           fi
-          result="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --commit "$SOURCE_SHA" --limit 20 --json headSha,status,conclusion)"
-          jq -e --arg sha "$SOURCE_SHA" \
-            'any(.[]; .headSha == $sha and .status == "completed" and .conclusion == "success")' \
-            <<<"$result" >/dev/null || {
-              echo "No successful CI workflow was found for $SOURCE_SHA." >&2
-              exit 1
-            }
+          # release.yml runs as it is in the promoted commit, with that commit's own CI check.
+          git cat-file -e "$SOURCE_SHA:.github/scripts/main-ci.cjs" 2>/dev/null || {
+            echo "$SOURCE_SHA predates the current release check. Publish and accept a new Beta from main, then promote that." >&2
+            exit 1
+          }
+          node .github/scripts/main-ci.cjs "$SOURCE_SHA"
       - name: Fast-forward release/stable to the exact main commit
         shell: bash
         env:
