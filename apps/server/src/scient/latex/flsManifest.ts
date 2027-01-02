@@ -105,11 +105,6 @@ function relativeInside(root: string, target: string): string | null {
   return contained ? target.slice(base.length) : null;
 }
 
-/** Where a recorded file sits in the workspace by its path, or `null` when it is outside. */
-export function recordedWorkspacePath(workspaceRoot: string, file: string): string | null {
-  return relativeInside(normalizePosixPath(workspaceRoot), normalizePosixPath(file));
-}
-
 export function parseLatexRecorderManifest(input: {
   readonly contents: string;
   /** Absolute workspace root; only files under it are the user's own inputs. */
@@ -240,43 +235,19 @@ export function parseTectonicMakefileRules(input: {
   return boundedManifest(dependencies, inputs, input.rootRelativePath, sawRule);
 }
 
-/** One file a latexmk rule depends on, as the database last recorded it. */
-export interface LatexmkSource {
-  /** Absolute, with `..` kept as latexmk wrote it. */
-  readonly file: string;
-  /** Inside the run's own output folder, relative to it. `null` for everything else. */
-  readonly generatedPath: string | null;
-  /** Inside the workspace and not generated, relative to it. */
-  readonly workspacePath: string | null;
-  readonly byteLength: string;
-  readonly md5: string;
-}
-
-export interface LatexmkRule {
-  readonly name: string;
-  /** `0` when the rule's last run succeeded. */
-  readonly lastResult: string;
-  readonly sources: ReadonlyArray<LatexmkSource>;
-  /** Generated files the rule read only after writing them, relative to the output folder. */
-  readonly rewrittenBeforeRead: ReadonlySet<string>;
-}
-
-interface LatexmkDatabaseInput {
+/**
+ * latexmk's own database (`.fdb_latexmk`) of what each step read. The recorder covers the engine
+ * alone, so only this names the bibliographies and styles BibTeX or Biber read. Source lines are
+ * indented, quoted and followed by a time; the files a step made have no time. What this run
+ * wrote and read back is left out, as above.
+ */
+export function parseLatexmkSources(input: {
   readonly workspaceRoot: string;
   readonly rootRelativePath: string;
   readonly contents: string;
   readonly compileDirectory: string;
   readonly workDirectory: string;
-}
-
-/**
- * latexmk's own database (`.fdb_latexmk`) of what each step read. Source lines are indented,
- * quoted and followed by a time, size, MD5 and maker; the files a step made have none of those.
- * `null` unless the whole record is there and names the root.
- */
-export function parseLatexmkDatabase(
-  input: LatexmkDatabaseInput,
-): ReadonlyArray<LatexmkRule> | null {
+}): ReadonlyArray<string> | null {
   const workDirectory = normalizePosixPath(input.workDirectory);
   const workspace = normalizePosixPath(input.workspaceRoot);
   const lines = input.contents.split(/\r?\n/u);
@@ -284,100 +255,26 @@ export function parseLatexmkDatabase(
   // latexmk's rdb_write ends every rule with both output sections, even
   // when empty. Never treat a partial record as proof of no outside reads.
   let section: "start" | "sources" | "generated" | "rewritten" = "start";
-  const rules: LatexmkRule[] = [];
-  let sources: LatexmkSource[] = [];
-  let rewritten = new Set<string>();
+  const files: string[] = [];
   let sawRoot = false;
   for (const line of lines) {
     if (!line) continue;
-    const rule = /^\["([^"]+)"\] \S+ "[^"]*" "[^"]*" "[^"]*" \S+ (\S+)$/u.exec(line);
-    if (rule) {
+    if (/^\["[^"]+"\] \S+ "[^"]*" "[^"]*" "[^"]*" \S+ \S+$/u.test(line)) {
       if (section !== "start" && section !== "rewritten") return null;
       section = "sources";
-      sources = [];
-      rewritten = new Set();
-      rules.push({
-        name: rule[1]!,
-        lastResult: rule[2]!,
-        sources,
-        rewrittenBeforeRead: rewritten,
-      });
     } else if (section === "sources" && line.trim() === "(generated)") {
       section = "generated";
     } else if (section === "generated" && line.trim() === "(rewritten before read)") {
       section = "rewritten";
     } else if (section === "sources") {
-      const source = /^\s+"([^"]+)"\s+\S+\s+(\S+)\s+(\S+)\s+"[^"]*"\s*$/u.exec(line);
+      const source = /^\s+"([^"]+)"\s+\S+\s+\S+\s+\S+\s+"[^"]*"\s*$/u.exec(line);
       if (!source) return null;
       const file = absoluteFrom(input.compileDirectory, source[1]!);
       const normalized = normalizePosixPath(file);
-      const workspacePath = relativeInside(workspace, normalized);
-      if (workspacePath === input.rootRelativePath) sawRoot = true;
-      const generatedPath = relativeInside(workDirectory, normalized);
-      sources.push({
-        file,
-        generatedPath,
-        workspacePath: generatedPath === null ? workspacePath : null,
-        byteLength: source[2]!,
-        md5: source[3]!,
-      });
-    } else {
-      const file = section === "start" ? null : /^\s+"([^"]+)"\s*$/u.exec(line);
-      if (!file) return null;
-      if (section !== "rewritten") continue;
-      const normalized = normalizePosixPath(absoluteFrom(input.compileDirectory, file[1]!));
-      const generatedPath = relativeInside(workDirectory, normalized);
-      if (generatedPath !== null) rewritten.add(generatedPath);
-    }
+      if (relativeInside(workspace, normalized) === input.rootRelativePath) sawRoot = true;
+      if (relativeInside(workDirectory, normalized) === null) files.push(file);
+    } else if (section === "start" || !/^\s+"[^"]+"\s*$/u.test(line)) return null;
   }
   // A database cut off after BibTeX can end at a valid rule boundary.
-  return section === "rewritten" && sawRoot ? rules : null;
-}
-
-/**
- * The recorder covers the engine alone, so only latexmk's database names the bibliographies and
- * styles BibTeX or Biber read. What this run wrote and read back is left out, as above.
- */
-export function parseLatexmkSources(input: LatexmkDatabaseInput): ReadonlyArray<string> | null {
-  const rules = parseLatexmkDatabase(input);
-  return rules === null
-    ? null
-    : rules.flatMap((rule) =>
-        rule.sources.filter((source) => source.generatedPath === null).map((source) => source.file),
-      );
-}
-
-/**
- * What the last engine pass did with the run's own output folder, relative to it. The recorder is
- * rewritten by every pass, so this describes the pass that made the PDF and no earlier one.
- */
-export function parseLatexPassOutputs(input: {
-  readonly contents: string;
-  readonly compileDirectory: string;
-  readonly workDirectory: string;
-}): {
-  /** Read before this pass wrote them, if it did: these bytes came from the pass before. */
-  readonly readFirst: ReadonlySet<string>;
-  readonly written: ReadonlySet<string>;
-} {
-  const workDirectory = normalizePosixPath(input.workDirectory);
-  let pwd = input.compileDirectory;
-  const readFirst = new Set<string>();
-  const written = new Set<string>();
-  for (const rawLine of input.contents.split(/\r?\n/u)) {
-    const line = rawLine.trim();
-    const pwdLine = PWD_LINE_PATTERN.exec(line);
-    if (pwdLine?.[1] !== undefined) {
-      pwd = pwdLine[1];
-      continue;
-    }
-    const output = OUTPUT_LINE_PATTERN.exec(line)?.[1];
-    const file = output ?? INPUT_LINE_PATTERN.exec(line)?.[1];
-    if (file === undefined) continue;
-    const generated = relativeInside(workDirectory, normalizePosixPath(absoluteFrom(pwd, file)));
-    if (generated === null) continue;
-    if (output !== undefined) written.add(generated);
-    else if (!written.has(generated)) readFirst.add(generated);
-  }
-  return { readFirst, written };
+  return section === "rewritten" && sawRoot ? files : null;
 }

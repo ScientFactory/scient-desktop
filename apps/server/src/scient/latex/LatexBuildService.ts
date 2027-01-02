@@ -92,11 +92,6 @@ import {
 } from "./latexLog.ts";
 import { missingLatexPackageInputs } from "./latexMissingPackages.ts";
 import { latexPreambleIncludes, latexPreamblePackages } from "./latexPreamble.ts";
-import {
-  captureLatexPrintedPages,
-  latexPrintedPagesFor,
-  type LatexPrintedPages,
-} from "./latexPrintedPages.ts";
 import { makeLatexProcessRetirementMarkers } from "./latexProcessRetirement.ts";
 import { isLatexSourcePath, resolveLatexRoot } from "./latexRoot.ts";
 
@@ -338,8 +333,6 @@ type CancellationClaim =
  */
 interface LatexEvidenceCacheEntry {
   readonly compiledBibliography?: string | undefined;
-  /** Shadow evidence: kept with the revision, never put in a snapshot. */
-  readonly printedPages?: LatexPrintedPages | undefined;
   readonly mutationEpoch?: string | undefined;
   readonly sourceRevisions?: Readonly<Record<string, string>> | undefined;
   /** Exact immutable PDF revision this evidence is allowed to vouch for. */
@@ -940,7 +933,6 @@ export const make = Effect.gen(function* () {
     readonly evidence: LatexBuildEvidence;
     readonly visualSourceRevisions: Readonly<Record<string, string>>;
     readonly mutationEpoch: string;
-    readonly printedPages: LatexPrintedPages;
   }) {
     const bytes = yield* fileSystem.readFile(input.pdfPath);
     // Keep generated presentation with the PDF revision, not beside editable project files.
@@ -1041,7 +1033,6 @@ export const make = Effect.gen(function* () {
               mutationEpoch: input.mutationEpoch,
               sourceRevisions: input.visualSourceRevisions,
               compiledBibliography,
-              printedPages: input.printedPages,
             });
             // Evidence persistence is outside the document-store lock. A
             // producer may have claimed the binding while it ran, so verify
@@ -1240,7 +1231,6 @@ export const make = Effect.gen(function* () {
           : { artifactId: published.artifactId, revisionId: published.revisionId },
       evidence: published?.evidence ?? null,
       compiledBibliography: published?.compiledBibliography,
-      printedPages: latexPrintedPagesFor(key, published?.printedPages),
       mutationEpoch: published?.mutationEpoch,
       sourceRevisions: published?.sourceRevisions,
       marks: EMPTY_EVIDENCE_MARKS,
@@ -1396,7 +1386,6 @@ export const make = Effect.gen(function* () {
     readonly evidence: LatexBuildEvidence;
     readonly mutationEpoch: string;
     readonly compiledBibliography?: string | undefined;
-    readonly printedPages?: LatexPrintedPages | undefined;
     readonly sourceRevisions?: Readonly<Record<string, string>> | undefined;
     readonly expectedEvidence?: LatexEvidenceCacheEntry;
   }) =>
@@ -1417,7 +1406,6 @@ export const make = Effect.gen(function* () {
           evidence: input.evidence,
           mutationEpoch: input.mutationEpoch,
           compiledBibliography: input.compiledBibliography,
-          printedPages: input.printedPages,
           ...(input.sourceRevisions === undefined
             ? {}
             : { sourceRevisions: input.sourceRevisions }),
@@ -1448,7 +1436,6 @@ export const make = Effect.gen(function* () {
               revision: { artifactId: input.artifactId, revisionId: input.revisionId },
               evidence: input.evidence,
               compiledBibliography: input.compiledBibliography,
-              printedPages: input.printedPages,
               sourceRevisions: input.sourceRevisions,
               mutationEpoch: input.mutationEpoch,
               marks: current?.marks ?? EMPTY_EVIDENCE_MARKS,
@@ -1488,7 +1475,6 @@ export const make = Effect.gen(function* () {
         evidence: cached.evidence,
         mutationEpoch: input.publicationEpoch,
         compiledBibliography: cached.compiledBibliography,
-        printedPages: cached.printedPages,
         sourceRevisions: cached.sourceRevisions,
         expectedEvidence: cached,
       });
@@ -1954,24 +1940,6 @@ export const make = Effect.gen(function* () {
           yield* fail("sources_changed", SOURCES_CHANGED_DURING_BUILD_SUMMARY, diagnostics);
           return;
         }
-        // Shadow only. The auxiliary files it reads go with this attempt's folder.
-        const printedPages = yield* withPlatform(
-          captureLatexPrintedPages({
-            documentKey: key,
-            runId: production.operationId,
-            engine: compiler.engine,
-            toolchain: { kind: toolchain.kind, version: toolchain.version },
-            invocation,
-            workspaceRoot: entry.workspaceRoot,
-            rootRelativePath: entry.rootRelativePath,
-            compileDirectory,
-            workDirectory,
-            before: beforeCompile.evidence,
-            after: evidence,
-            read,
-          }),
-        );
-        if (yield* isSuperseded(key, generation)) return;
         yield* publish({
           key,
           generation,
@@ -1987,7 +1955,6 @@ export const make = Effect.gen(function* () {
           evidence,
           mutationEpoch,
           visualSourceRevisions: latexVisualSourceRevisions(beforeCompile.evidence, evidence),
-          printedPages,
         });
         return;
       }

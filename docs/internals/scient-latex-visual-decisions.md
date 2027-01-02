@@ -151,6 +151,16 @@ expensive recounts. To reuse a suffix, demonstrate identical incoming scopes,
 definitions, counters and global reference inputs, compare against fresh reads
 and measure retained memory. Equal printed numbers alone cannot prove equality.
 
+A word edit inside a list, quote or labeled paragraph can leave numbering
+unchanged even though the containing block has structure. Check the exact
+field replacement before inspecting that structure. Keep headings on the
+structural path. A changed set of body definitions has wider reach still.
+It can shadow a preamble command anywhere, so both local writes and external
+adoption must abandon the old setup. Recounting with that setup would leave
+stale math. [Regression cases](../../apps/web/src/scient/latex/scientTeX/inkReferenceRefresh.scient.test.ts)
+compare edit, undo and redo with fresh opens and check that plain words retain
+the existing label list.
+
 ### 4. Preserve native text behavior while giving ranges one owner
 
 **Accepted.** A native field handles selection offsets within that field.
@@ -213,24 +223,26 @@ and compare project inputs before attributing a discrepancy to numbering.
 
 ### 6. Real LaTeX supplies evidence about a particular output
 
-**Experimental, server only.** Consume existing build records. Typing requests
-no additional TeX runs. A printed page label can be Roman, restart in a chapter
-or be unrelated to the viewport sheet. A reference can name a surrounding
-remark even though an equation prints no number. A label record alone cannot
-supply an equation tag, edit permission or a physical source range.
+**Deferred until there is a consumer.** A printed page label can be Roman,
+restart in a chapter or be unrelated to the viewport sheet. A reference can
+name a surrounding remark even though an equation prints no number. A label
+record alone cannot supply an equation tag, edit permission or a physical
+source range. Typing must never request an extra TeX run.
 
-[Printed page capture](../../apps/server/src/scient/latex/latexPrintedPages.ts)
-checks a narrow subset of settled builds. Missing inputs, ambiguous records,
-resource limits and unsupported engines must be able to withhold evidence
-without breaking the build. Even matching auxiliary files cannot prove a
-package left `\pageref` unchanged.
+The [capture experiment](https://github.com/ScientFactory/scient-desktop/blob/6bdcfade3a517fc820b9c47a5a8134d59dc3abec/apps/server/src/scient/latex/latexPrintedPages.ts)
+and [its tests](https://github.com/ScientFactory/scient-desktop/blob/6bdcfade3a517fc820b9c47a5a8134d59dc3abec/apps/server/src/scient/latex/LatexBuildService.test.ts)
+remain available at commits `5058bfba9ef` and `6bdcfade3a5`. It accepted a
+narrow subset of settled builds, but no editor feature consumed the record.
+It added file reads at build time and made SyncTeX decode additional data
+during navigation. Even matching auxiliary files cannot prove a package
+left `\pageref` unchanged. Keep the experiment out of the build path until
+a reader can use the evidence safely.
 
-SyncTeX consults the same receipt during navigation. A count limit alone
-allowed megabytes of long keys to follow every lookup. Limit the candidate to
-128 KiB of serialized data, including tool inputs. This is a provisional cost
-budget. Change it with lookup measurements or move large evidence to separately
-loaded storage. [Build tests](../../apps/server/src/scient/latex/LatexBuildService.test.ts)
-require an oversized record to leave PDF publication intact.
+**Conditions for reintroduction.** Missing inputs, ambiguous records, resource
+limits and unsupported engines must withhold evidence without breaking PDF
+publication. Measure navigation latency. A count limit allowed megabytes of
+long keys per lookup in the prototype. Its 128 KiB serialized limit, including
+tool inputs, is provisional. Prefer lazy loading if a larger record is needed.
 
 **Before display**, identify outside inputs and revalidate auxiliary tool inputs
 such as `.bib` and `.bst` files. A count of unidentified inputs cannot prove

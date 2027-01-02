@@ -67,11 +67,6 @@ export const PublishedLatexBuildEvidence = Schema.Struct({
   compiledBibliography: Schema.optional(Schema.String.check(Schema.isMaxLength(1_000_000))),
   /** Pre/post-compile-qualified source identities; absence cannot authorize source navigation. */
   sourceRevisions: Schema.optional(Schema.Record(Schema.String, Schema.String)),
-  /**
-   * Shadow evidence, checked on its own by `latexPrintedPagesFor`. Left opaque here so a record
-   * this version cannot read never costs the PDF its freshness, which would force a rebuild.
-   */
-  printedPages: Schema.optional(Schema.Unknown),
 });
 export type PublishedLatexBuildEvidence = typeof PublishedLatexBuildEvidence.Type;
 
@@ -87,16 +82,6 @@ function hashedSourceRevisions(evidence: LatexBuildEvidence): Readonly<Record<st
     evidence.dependencies
       .filter((item) => isLatexBuildSourcePath(item.path))
       .map((item) => [item.path, `sha256:${item.sha256}`]),
-  );
-}
-
-/** Every workspace input the recorder named is known, and had the same bytes on both sides. */
-export function latexEvidenceIdentifiesInputs(
-  before: LatexBuildEvidence,
-  after: LatexBuildEvidence,
-): boolean {
-  return (
-    !after.truncated && after.dependencies.every(isHashed) && latexEvidenceMatches(before, after)
   );
 }
 
