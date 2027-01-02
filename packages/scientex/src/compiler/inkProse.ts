@@ -234,7 +234,6 @@ export function inkContext(
         ),
       )
     : undefined;
-  let eqPrefix: string | undefined;
   let tableCounter = 0;
   const noteStarts = new Map<string, number>();
   const pageLeads = new Set<string>();
@@ -264,12 +263,6 @@ export function inkContext(
     labelsList.push({ key, number: value, kind });
   };
 
-  const nextEquation = () => {
-    const printed = counters.step("equation");
-    // A project macro can install its own prefix before its section.
-    const value = counters.value("equation");
-    return (eqPrefix === undefined || value === undefined ? printed : eqPrefix + value) ?? "";
-  };
   /** What a `\label` names where it stands. Undefined where a list or float has its own number. */
   type Place = { number: string; kind: string; type?: string } | undefined;
   let place: Place = { number: "", kind: "heading" };
@@ -307,7 +300,7 @@ export function inkContext(
     const source = unclosed ? unclosed + "\n" + text : text;
     let continued = !!unclosed;
     unclosed = "";
-    const open: { env: string; outer: Place; next?: () => string }[] = [];
+    const open: { env: string; outer: Place }[] = [];
     let heading = "";
     let statement: string | undefined;
     for (const part of numberingParts(source, numbering)) {
@@ -337,7 +330,6 @@ export function inkContext(
       else if (part.kind === "display") {
         const rows = numberDisplay(part, {
           counters,
-          next: open.findLast(({ next }) => next)?.next ?? nextEquation,
           shown: shownEquations,
           label: equationLabel,
         });
@@ -348,21 +340,14 @@ export function inkContext(
         const { env } = part;
         const outer = place;
         if (env === "subequations") {
-          const base = nextEquation();
-          place = { number: base, kind: "equation" };
-          let letter = 0;
-          const next = () => {
-            const sub = letter++;
-            return base && sub < 26 ? base + String.fromCharCode(97 + sub) : "";
-          };
-          open.push({ env, outer, next });
+          place = { number: counters.startSubequations(), kind: "equation" };
         } else {
           const number = counters.stepStatement(env, setup);
           if (!open.length) statement ??= number ?? "";
           if (number !== undefined) place = { number, kind: "theorem", type: env };
           else if (!UNNUMBERED_ENVIRONMENT.test(env)) place = undefined;
-          open.push({ env, outer });
         }
+        open.push({ env, outer });
       } else {
         const at = open.findLastIndex(({ env }) => env === part.env);
         if (at >= 0) place = open.splice(at)[0]!.outer;
@@ -376,7 +361,14 @@ export function inkContext(
     destination++;
     const prologue = macroOrigins.get(b)?.prologue;
     if (prologue) {
-      eqPrefix = prologue.prefix ?? eqPrefix;
+      if (prologue.prefix !== undefined)
+        counters.apply({
+          kind: "format",
+          name: "equation",
+          value: prologue.prefix + "\\arabic{equation}",
+          global: false,
+          grouped: false,
+        });
       for (const [name, value] of prologue.counters) counters.set(name, value);
     }
     const source = input.read(b.source);

@@ -644,6 +644,8 @@ export function* numberingParts(
           continue;
         }
         if (split) {
+          open("subequations");
+          yield* tell();
           yield { kind: "open", env: "subequations" };
           for (const key of labelsIn(split.value)) yield { kind: "label", key };
         }
@@ -663,7 +665,10 @@ export function* numberingParts(
             env: !drawn && display === "equation" ? "dmath" : display,
             body,
           };
-        if (split) yield { kind: "close", env: "subequations" };
+        if (split) {
+          yield* close("subequations");
+          yield { kind: "close", env: "subequations" };
+        }
         continue;
       }
       // `\begin{restatable}[title]{theorem}{key}` is the theorem, and defines `\key` to repeat it.
@@ -691,6 +696,7 @@ export function* numberingParts(
         }
       }
       open(env);
+      if (env === "subequations") yield* tell();
       if (APPENDIX.has(env)) {
         yield* tell();
         yield { kind: "appendix", command: "appendices", starred: false };

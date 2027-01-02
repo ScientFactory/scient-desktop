@@ -5,7 +5,6 @@ import type { DocumentCounters } from "./inkCounters";
 
 interface EquationContext {
   readonly counters: DocumentCounters;
-  readonly next: () => string;
   readonly shown?: ReadonlySet<string> | undefined;
   /** An unreferenced mathtools equation leaves the surrounding reference in effect. */
   readonly label: (key: string, value?: string, target?: string) => void;
@@ -24,7 +23,7 @@ function applyRowChange(counters: DocumentCounters, row: string) {
 /** The display and its references share the same count. A blank still occupies its row. */
 export function numberDisplay(
   display: NumberedDisplay,
-  { counters, next, shown, label }: EquationContext,
+  { counters, shown, label }: EquationContext,
 ): string[] {
   const rows = numberedRows(display);
   const printed: string[] = [];
@@ -37,7 +36,7 @@ export function numberDisplay(
     const show = automatic && (!shown || pending.some((key) => shown.has(key)));
     // An equation steps on entry. An align row steps after reading its contents.
     const early = show && (display.env === "equation" || display.env === "dmath");
-    let value = early ? next() : "";
+    let value = early ? (counters.step("equation") ?? "") : "";
     const changed = applyRowChange(counters, row);
     let target = "";
     if (tag) {
@@ -45,7 +44,7 @@ export function numberDisplay(
       value = argument ? (counters.tagText(argument.value) ?? "") : "";
       target = tag[1] || !value ? value : "(" + value + ")";
     } else if (show) {
-      if (!early) value = next();
+      if (!early) value = counters.step("equation") ?? "";
       const number = early && changed ? counters.tagText("\\theequation") : value;
       if (number) target = "(" + number + ")";
     }

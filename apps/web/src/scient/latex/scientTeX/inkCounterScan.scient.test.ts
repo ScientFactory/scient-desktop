@@ -393,6 +393,55 @@ describe("the author's own commands", () => {
 });
 
 describe("displays", () => {
+  const subequations = (body: string) =>
+    raw`\begin{subequations}\label{s}${body}\end{subequations}`;
+  check({
+    "subequations sharing a theorem counter": [
+      {
+        preamble: raw`\newtheorem{theorem}[equation]{Theorem}`,
+        body: [
+          subequations(equation("a") + raw`\begin{theorem}\label{t}X\end{theorem}`),
+          equation("z"),
+        ],
+      },
+      "s=1 a=1a t=1b z=2",
+    ],
+    "an explicit subequation format stays local": [
+      {
+        body: [
+          subequations(
+            raw`\renewcommand{\theequation}{\theparentequation.\arabic{equation}}` +
+              equation("a") +
+              equation("b"),
+          ),
+          equation("z"),
+        ],
+      },
+      "s=1 a=1.1 b=1.2 z=2",
+    ],
+    "an explicit step advances the subequations only": [
+      {
+        body: [
+          subequations(equation("a") + raw`\addtocounter{equation}{1}` + equation("b")),
+          equation("z"),
+        ],
+      },
+      "s=1 a=1a b=1c z=2",
+    ],
+    "manual tags in a starred alignment share the subequation sequence": [
+      {
+        preamble: raw`\newcommand\numberthis{\refstepcounter{equation}\tag{\theequation}}`,
+        body: [
+          subequations(
+            raw`\begin{align*}a&=b\numberthis\label{a}\\c&=d\numberthis\label{b}\end{align*}`,
+          ),
+          equation("z"),
+        ],
+      },
+      "s=1 a=1a b=1b z=2",
+    ],
+  });
+
   check({
     "a display whose label is an argument": [
       {

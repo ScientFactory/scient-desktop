@@ -46,7 +46,7 @@ interface Scope {
   readonly of: string;
   /** The formats it replaced. */
   readonly formats: Map<string, NumberFormat | undefined>;
-  /** The heading count that resumes after an `appendices` environment. */
+  /** The heading or equation count that resumes when this environment ends. */
   resumes?: { readonly name: string; readonly value: number | undefined };
 }
 
@@ -201,7 +201,7 @@ export class DocumentCounters {
         else formats.set(name, format);
       if (!scope.resumes) continue;
       values.set(scope.resumes.name, scope.resumes.value);
-      this.state.appendix = false;
+      if (scope.of === "appendices") this.state.appendix = false;
     }
   }
 
@@ -322,6 +322,30 @@ export class DocumentCounters {
       this.set(child, 0);
       this.reset(child, seen);
     }
+  }
+
+  /** AMS saves the parent number, then reuses the equation counter. Explicit
+   * changes and statements sharing that counter must see the same value. */
+  startSubequations(): string {
+    const parent = this.step("equation");
+    const { values, scopes } = this.state;
+    const scope = scopes.at(-1);
+    if (scope?.of !== "subequations") {
+      this.forget("equation");
+      return "";
+    }
+    const value = values.get("equation");
+    scope.resumes = { name: "equation", value };
+    values.set("parentequation", value);
+    values.set("equation", 0);
+    this.setFormats(
+      {
+        parentequation: parent ?? UNREADABLE,
+        equation: "\\theparentequation\\alph{equation}",
+      },
+      true,
+    );
+    return parent ?? "";
   }
 
   /** Advances a counter and returns its printed value. */
