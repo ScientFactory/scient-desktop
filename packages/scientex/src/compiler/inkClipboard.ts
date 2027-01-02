@@ -129,7 +129,7 @@ function preservesSlideSource(left: Entry, next: Entry, from: number, to: number
 function editableSlideSpan(entry: Entry, from: number, to: number) {
   return (
     from <= to &&
-    entry.slideCells?.some((cell) => cell.from <= from && to <= cell.to) &&
+    entry.sourceCells?.some((cell) => cell.from <= from && to <= cell.to) &&
     !entry.protectedRanges?.some((range) => range.from < to && range.to > from) &&
     !latexCommentRanges(entry.source.slice(from, to)).length
   );
@@ -139,7 +139,7 @@ function editableSlideSpan(entry: Entry, from: number, to: number) {
 // or a list marker between them. Only whitespace is a paragraph seam.
 function crossesSlideCommand(entry: Entry, first: number, last: number) {
   let previousEnd: number | undefined;
-  for (const cell of entry.slideCells ?? []) {
+  for (const cell of entry.sourceCells ?? []) {
     if (cell.first > last) break;
     if (cell.last < first || cell.last < cell.first) continue;
     if (
@@ -161,7 +161,7 @@ function insideMath(entry: Entry, from: InkPoint, to: InkPoint, start: number, e
     return false;
   return (
     from.field === to.field ||
-    entry.slideCells?.some(
+    entry.sourceCells?.some(
       (cell) =>
         cell.from < start &&
         end < cell.to &&
@@ -305,8 +305,8 @@ export function createClipboard(
           break;
       }
     }
-    if (entry.slideCells) {
-      for (const cell of entry.slideCells) {
+    if (entry.sourceCells) {
+      for (const cell of entry.sourceCells) {
         if (cell.first > end) break;
         field = cell.first;
         if (cell.last >= start) visit(cell.tree);
@@ -433,7 +433,7 @@ export function createClipboard(
     const writing = mode !== "copy";
     if (writing && !checkProjectOwnership(from.block, to.block)) return false;
     const left = blocks[from.block]!;
-    if (left.slideCells && from.block === to.block && unit !== "block") {
+    if (left.sourceCells && from.block === to.block && unit !== "block") {
       if (from.field !== to.field && crossesSlideCommand(left, from.field, to.field)) return false;
       // A formula can be selected by dragging or by expanding to a named
       // scope. Check its own bytes even when a sibling is opaque.
@@ -544,7 +544,7 @@ export function createClipboard(
         // Dragging across its arguments selects the fraction. Only an
         // explicit outer selection should replace the slide's delimiters.
         if (
-          entry.slideCells &&
+          entry.sourceCells &&
           result &&
           (entry.source[scope.from] === "$" || entry.source.startsWith("\\(", scope.from))
         )
@@ -1043,7 +1043,7 @@ export function createClipboard(
             : undefined;
         // Expanding even one visible field to a whole formula can include
         // a hidden alternate. Validate the expanded bytes before copying.
-        if (scope && b.slideCells && !editableSlideSpan(b, scope.from, scope.to)) return fallback;
+        if (scope && b.sourceCells && !editableSlideSpan(b, scope.from, scope.to)) return fallback;
         const candidate = scope ? b.source.slice(scope.from, scope.to) : expanded.fragment;
         if (isBalancedLatexSlice(candidate)) {
           const formula =

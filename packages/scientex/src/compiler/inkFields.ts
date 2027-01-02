@@ -155,7 +155,7 @@ export class BlockState {
   hasOpaqueChip = false;
   // Slide displays keep their children outside view.tree. Record the
   // registered roots in field order for selection and clipboard traversal.
-  slideCells?: { tree: InkNode; first: number; last: number; from: number; to: number }[];
+  sourceCells?: { tree: InkNode; first: number; last: number; from: number; to: number }[];
   protectedRanges?: { from: number; to: number }[];
   protect(from: number, to: number) {
     this.hasProtectedChip = this.hasOpaqueChip = true;
@@ -164,6 +164,55 @@ export class BlockState {
   offset = 0;
   nestedDisplay = 0;
   invalid = false;
+  /** Roll back registrations made by a reader that declined a child or cell. */
+  mark(): () => void {
+    const fields = this.fields.length;
+    const scopes = this.scopes.length;
+    const owners = this.owners.length;
+    const references = this.references?.length ?? 0;
+    const sourceCells = this.sourceCells;
+    const cells = sourceCells?.length ?? 0;
+    const ranges = this.protectedRanges?.length ?? 0;
+    const artworks = this.panelArtworks?.size ?? 0;
+    const {
+      offset,
+      nestedDisplay,
+      requiresMathLayout,
+      hasProtectedChip,
+      hasOpaqueChip,
+      rich,
+      invalid,
+    } = this;
+    return () => {
+      for (let i = fields; i < this.ranges.length; i++) {
+        const start = this.ranges[i]!;
+        this.singleTokenRanges?.delete(start);
+        this.textArgumentRanges?.delete(start);
+      }
+      this.fields.length = this.ranges.length = fields;
+      this.scopes.length = scopes;
+      this.owners.length = owners;
+      if (this.references) this.references.length = references;
+      if (sourceCells) {
+        this.sourceCells = sourceCells;
+        sourceCells.length = cells;
+      } else delete this.sourceCells;
+      if (this.protectedRanges) this.protectedRanges.length = ranges;
+      if (this.panelArtworks && this.panelArtworks.size > artworks) {
+        for (const key of [...this.panelArtworks.keys()].slice(artworks))
+          this.panelArtworks.delete(key);
+      }
+      Object.assign(this, {
+        offset,
+        nestedDisplay,
+        requiresMathLayout,
+        hasProtectedChip,
+        hasOpaqueChip,
+        rich,
+        invalid,
+      });
+    };
+  }
 }
 
 export const unsafe = /[\\{}^_$%&#~\r\n\t\u200e\u200f\u202a-\u202e\u2066-\u2069]/u;
@@ -455,7 +504,7 @@ export function registerCell(
   const first = state.fields.length;
   visit(tree);
   if (state.node.attrs?.layout?.kind === "slide") {
-    (state.slideCells ??= []).push({
+    (state.sourceCells ??= []).push({
       tree,
       first,
       last: state.fields.length - 1,

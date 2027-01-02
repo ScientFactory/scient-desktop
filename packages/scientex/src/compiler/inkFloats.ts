@@ -428,20 +428,18 @@ export function readRawTabular(
         }
       }
       const start = state.fields.length;
-      const saved = state.offset;
       const prior = state.invalid;
-      state.invalid = false;
       let content: InkNode | null = null;
       if (cf <= ct) {
+        const restore = state.mark();
+        state.invalid = false;
         const typed = withTypedSpaces(state, { from: base + cf, to: base + ct });
         cf = typed.from - base;
         ct = typed.to - base;
         content = cell(state, src.slice(cf, ct), base + cf, true, false, true, true);
         if (state.invalid) {
           content = null;
-          state.fields.length = state.ranges.length = start;
-          while (state.scopes.length && state.scopes.at(-1)!.first >= start) state.scopes.pop();
-          state.offset = saved;
+          restore();
         } else if (base === 0) {
           for (let j = start; j < state.fields.length; j++) {
             state.owners[j] = { row: rIndex, column: colCursor, loc: { from: cf, to: ct } };

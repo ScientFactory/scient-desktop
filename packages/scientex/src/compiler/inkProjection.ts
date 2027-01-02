@@ -81,7 +81,7 @@ export interface Entry {
   hasProtectedChip: boolean;
   hasOpaqueChip: boolean;
   protectedRanges?: BlockState["protectedRanges"];
-  slideCells?: BlockState["slideCells"];
+  sourceCells?: BlockState["sourceCells"];
   /** The fields belong to this declaration. Their ranges count from its start, not the block's. */
   title: TitleSource | undefined;
 }
@@ -1379,7 +1379,7 @@ export function describe(
     hasProtectedChip: state.hasProtectedChip,
     hasOpaqueChip: state.hasOpaqueChip,
     protectedRanges: origin ? undefined : state.protectedRanges,
-    slideCells: origin || state.invalid ? undefined : state.slideCells,
+    sourceCells: origin || state.invalid ? undefined : state.sourceCells,
     title,
   };
 }

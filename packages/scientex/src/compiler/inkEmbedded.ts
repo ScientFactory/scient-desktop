@@ -327,32 +327,10 @@ function readSlidePart(
   base: number,
   depth: number,
 ): InkNode | null {
-  const fields = state.fields.length;
-  const scopes = state.scopes.length;
-  const owners = state.owners.length;
-  const { offset, nestedDisplay, requiresMathLayout } = state;
-  const protectedCount = state.protectedRanges?.length ?? 0;
-  const cellCount = state.slideCells?.length ?? 0;
-  const artworkCount = state.panelArtworks?.size ?? 0;
+  const restore = state.mark();
   const part = sub.node.attrs?.lockedSource ? null : readSubBlock(state, sub, base, depth);
   if (!state.invalid && part && !(part.kind === "block" && part.block.protectedBlock)) return part;
-  for (let i = fields; i < state.ranges.length; i++) {
-    state.singleTokenRanges?.delete(state.ranges[i]!);
-    state.textArgumentRanges?.delete(state.ranges[i]!);
-  }
-  state.fields.length = state.ranges.length = fields;
-  state.scopes.length = scopes;
-  state.owners.length = owners;
-  state.offset = offset;
-  state.nestedDisplay = nestedDisplay;
-  state.requiresMathLayout = requiresMathLayout;
-  state.invalid = false;
-  if (state.slideCells) state.slideCells.length = cellCount;
-  if (state.protectedRanges) state.protectedRanges.length = protectedCount;
-  if (state.panelArtworks && state.panelArtworks.size > artworkCount) {
-    for (const key of [...state.panelArtworks.keys()].slice(artworkCount))
-      state.panelArtworks.delete(key);
-  }
+  restore();
   state.protect(base, base + sub.source.length);
   return {
     kind: "block",
