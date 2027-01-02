@@ -202,6 +202,7 @@ function readGrid(
   const frame = tableFrame(
     src,
     bodies.map((body) => body.grid),
+    state.context,
   );
   if (!frame) return null;
   if (frame.annotations.size) state.sourceCells ??= [];
@@ -227,12 +228,26 @@ function readGrid(
   const rules: ("none" | "thin" | "thick")[] = [];
   const covered = new Map<number, number>();
   const gridOffsets = new Map<RawGrid, number>();
+  // Register fields in reading order so keyboard navigation reaches an
+  // intervening note or caption before the next grid's first cell.
+  const annotations = new Map<number, InkNode[]>();
+  const readGap = (index: number) => {
+    const parts = frame.annotations.get(index);
+    if (!parts) return true;
+    if (annotations.has(rows.length)) return false;
+    annotations.set(
+      rows.length,
+      parts.map((part) => tableAnnotation(state, src, base, part)),
+    );
+    return true;
+  };
   let gridStart = -1;
   let sawHeaderRule = false;
   for (const rawRow of rawRows) {
     if (gridStart !== rawRow.grid.from) {
       covered.clear();
       gridStart = rawRow.grid.from;
+      if (!readGap(gridOffsets.size)) return null;
       gridOffsets.set(rawRow.grid, rows.length);
     }
     let rFrom = rawRow.from;
@@ -397,15 +412,7 @@ function readGrid(
     }
   }
   if (!rows.length) return null;
-  const annotations = new Map<number, InkNode[]>();
-  for (const [index, parts] of frame.annotations) {
-    const row = index === bodies.length ? rows.length : gridOffsets.get(bodies[index]!.grid);
-    if (row === undefined || annotations.has(row)) return null;
-    annotations.set(
-      row,
-      parts.map((part) => tableAnnotation(state, src, base, part)),
-    );
-  }
+  if (gridOffsets.size !== bodies.length || !readGap(bodies.length)) return null;
   const spacing: ReturnType<typeof tableRowRules>["spacing"] = [];
   const grids = [...gridOffsets];
   for (const [i, [grid, offset]] of grids.entries()) {

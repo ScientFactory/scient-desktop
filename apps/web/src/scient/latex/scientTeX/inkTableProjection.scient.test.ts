@@ -17,6 +17,106 @@ function openTable(body: string) {
 const grid = "\\begin{tabular}{cc}a&b\\end{tabular}";
 
 it.each([
+  ["\\color{red}\\begin{center}", "\\end{center}"],
+  ["\\resizebox{\\linewidth}{!}{\\begin{threeparttable}", "\\end{threeparttable}}"],
+  ["\\begin{adjustbox}{width=\\linewidth}", "\\end{adjustbox}\\vspace{1pt}"],
+  ["\\begin{small}\\begin{sc}", "\\end{sc}\\end{small}"],
+])("keeps notes and cells editable through %s", (before, after) => {
+  const body =
+    before +
+    "\\caption{Top}" +
+    grid +
+    "\\begin{tablenotes}\\item[$^{a}$] Value\\end{tablenotes}" +
+    after;
+  const { paper, source, session, point, view } = openTable(body);
+  expect(view.table?.annotations?.get(1)).toMatchObject([
+    { kind: "row", items: [{ text: "ᵃ " }, expect.anything()] },
+  ]);
+  for (const text of ["Top", "a", "Value"]) {
+    expect(paper.replace(paper.revision, point(text), "Y")).toBe(true);
+    expect(session.source()).toBe(
+      text === "a" ? source.replace("a&b", "Y&b") : source.replace(text, "Y"),
+    );
+    expect(paper.history(false)).toBe(true);
+    expect(session.source()).toBe(source);
+  }
+});
+
+it("ends a note at its wrapper, even with further layout or a hidden comment", () => {
+  const body =
+    "\\tabletypesize{\\small}\\caption{Top}" +
+    grid +
+    "{\\footnotesize Note here}" +
+    "\\begin{minipage}{.8\\linewidth}More text\\end{minipage}\\vspace{2pt}" +
+    "\\begin{comment}Hidden\\end{comment}";
+  const { view, paper, point, session, source } = openTable(body);
+  expect(view.table?.annotations?.get(1)).toHaveLength(2);
+  expect(view.fields.map((f) => f.text)).toEqual(["Top", "a", "b", "Note here", "More text"]);
+  expect(paper.replace(paper.revision, point("More text"), "Y")).toBe(true);
+  expect(session.source()).toBe(source.replace("More text", "Y"));
+});
+
+it("keeps adjacent subtables and their captions isolated", () => {
+  const panel = (name: string) =>
+    "\\begin{subtable}[t]{.47\\linewidth}\\caption{" + name + "}" + grid + "\\end{subtable}";
+  const body = panel("Left") + "\\\\~\\quad\\vskip 2pt plus 1pt " + panel("Right");
+  const { view, paper, point, session, source } = openTable(body);
+  expect(view.table?.cells).toHaveLength(2);
+  expect(view.fields.map((f) => f.text)).toEqual(["Left", "a", "b", "Right", "a", "b"]);
+  expect(view.table?.annotations?.get(0)).toHaveLength(1);
+  expect(view.table?.annotations?.get(1)).toHaveLength(1);
+  expect(paper.replaceSelection!(paper.revision, point("Left"), point("Right"), "")).toBe(false);
+  expect(paper.replace(paper.revision, point("Right"), "Y")).toBe(true);
+  expect(session.source()).toBe(source.replace("Right", "Y"));
+  expect(paper.history(false)).toBe(true);
+  expect(session.source()).toBe(source);
+});
+
+it("opens the printed argument of a formatting macro, never a hidden copy", () => {
+  for (const [definition, printed] of [
+    ["\\textsf{\\textbf{#1}}", true],
+    ["#1\\xspace", true],
+    ["\\phantom{#1}", false],
+    ["#1#1", false],
+  ] as const) {
+    const source =
+      "\\documentclass{article}\n\\newcommand{\\Rev}[1]{" +
+      definition +
+      "}\n\\begin{document}\n\\begin{table}\\Rev{\\caption{Title}" +
+      grid +
+      "}\\end{table}\n\\end{document}";
+    const session = createScientexSession(source);
+    const { paper } = session;
+    const field = paper.block(0).fields.findIndex((f) => f.text === "Title");
+    expect(field >= 0, definition).toBe(printed);
+    if (printed) {
+      expect(paper.replace(paper.revision, { block: 0, field, caret: 0 }, "Result")).toBe(true);
+      expect(session.source()).toBe(source.replace("Title", "Result"));
+      expect(paper.history(false)).toBe(true);
+    }
+    expect(session.source()).toBe(source);
+  }
+});
+
+it("keeps math spacing, labels, and delayed placement outside an edited cell", () => {
+  const source =
+    "\\documentclass{article}\n\\begin{document}\n\\afterpage{\\clearpage\\begin{landscape}" +
+    "\\begin{table}\\def~{\\hphantom{0}}" +
+    grid +
+    "\\begin{description}\\item[\\textdagger] Value $a\\quad b$\\end{description}" +
+    "\\end{table}\\end{landscape}\\clearpage}\n\\end{document}";
+  const session = createScientexSession(source);
+  const { paper } = session;
+  const view = paper.block(0);
+  expect(view.table?.annotations?.get(1)).toMatchObject([
+    { kind: "row", items: [{ text: "† " }, expect.anything()] },
+  ]);
+  const field = view.fields.findIndex((f) => f.cell?.column === 1);
+  expect(paper.replace(paper.revision, { block: 0, field, caret: 0 }, "New")).toBe(true);
+  expect(session.source()).toBe(source.replace("a&b", "a&New"));
+});
+
+it.each([
   ["tabular*", "{5cm}"],
   ["tabularx", "{\\linewidth}"],
   ["tabulary", "{6cm}"],
@@ -82,6 +182,9 @@ it("does not replace a containing block, hidden branch or macro argument with it
     "\\begin{table}\\phantom{" + grid + "}\\end{table}",
     "\\begin{table}\\begin{hidden}" + grid + "\\end{hidden}\\end{table}",
     "\\begin{table}\\caption{" + grid + "}\\end{table}",
+    "\\begin{table}\\captionof{table}{" + grid + "}\\end{table}",
+    "\\begin{table}\\caption{Title}\\foo[opt]{" + grid + "}\\end{table}",
+    "\\begin{table}" + grid.replace("Secret", "\\iffalse Secret\\fi Shown") + "\\end{table}",
   ]) {
     const src = "\\documentclass{article}\n\\begin{document}\n" + body + "\n\\end{document}";
     const s = createScientexSession(src);

@@ -47,6 +47,7 @@ import {
   tablePresentation,
   verticalCellLabel,
 } from "./inkFloats";
+import { uncertainTable } from "./inkTableFrame";
 import {
   readDescriptionBlock,
   readSubBlock,
@@ -866,7 +867,7 @@ const foldSpaces = (text: string) => text.replace(/[\t\n\v\f\r ]+/gu, " ");
 
 function readTable(state: BlockState): InkNode | null {
   const attrs = state.node.attrs;
-  if (attrs?.kind !== "table") return null;
+  if (attrs?.kind !== "table" || uncertainTable(state.source)) return null;
   if (attrs.raw !== state.source || !Array.isArray(attrs.cellRanges)) {
     const tab = readRawTabular(state);
     if (tab) {

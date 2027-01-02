@@ -213,9 +213,22 @@ export type LatexTableRule = "hline" | "cline" | "toprule" | "midrule" | "bottom
 const SIZES = ["tiny", "scriptsize", "footnotesize", "small", "normalsize"];
 const FLOAT_ENVIRONMENTS = ["table", "table*", "sidewaystable", "sidewaystable*"];
 const WRAPPER_ENVIRONMENTS = signatures({
-  "": [...SIZES, "center", "flushleft", "flushright", "landscape", "ruledtabular"],
-  o: [...FLOAT_ENVIRONMENTS, "threeparttable"],
+  "": [
+    ...SIZES,
+    "center",
+    "centering",
+    "indented",
+    "flushleft",
+    "flushright",
+    "landscape",
+    "ruledtabular",
+    "sc",
+    "widetext",
+    "singlespace",
+  ],
+  o: [...FLOAT_ENVIRONMENTS, "threeparttable", "ThreePartTable"],
   omom: ["wraptable"],
+  ooom: ["subtable", "minipage"],
   m: ["adjustbox"],
 });
 // Box commands leave their last argument (the grid) for the wrapper scanner.
@@ -246,13 +259,18 @@ const WRAPPER_COMMANDS = signatures({
     "noindent",
     "par",
     "hfill",
+    "quad",
+    "qquad",
+    "makegapedcells",
+    "justifying",
     "relax",
     "null",
   ],
   "*mm": ["resizebox"],
+  ooom: ["parbox"],
   mo: ["scalebox"],
-  om: ["rotatebox", "captionsetup", "arrayrulecolor"],
-  m: ["adjustbox", "sisetup", "linespread", "label"],
+  om: ["rotatebox", "captionsetup", "arrayrulecolor", "color", "setcellgapes"],
+  m: ["adjustbox", "sisetup", "linespread", "label", "tabletypesize"],
   mm: ["setlength", "addtolength", "fontsize"],
   "*mmm": ["rowcolors"],
   "*m": ["vspace", "hspace"],
@@ -265,7 +283,7 @@ const TABLE_REGISTERS = new Set(
     "tabcolsep tabulinesep arraycolsep arrayrulewidth doublerulesep extrarowheight",
     "heavyrulewidth lightrulewidth cmidrulewidth aboverulesep belowrulesep",
     "abovetopsep belowbottomsep abovecaptionskip belowcaptionskip",
-    "LTpre LTpost LTleft LTright LTcapwidth",
+    "LTpre LTpost LTleft LTright LTcapwidth labelsep",
   ]
     .join(" ")
     .split(" "),
@@ -308,61 +326,81 @@ export function latexTableWrapper(outside: string): { notes: LatexTableNote[] } 
   return latexTableLayoutEnd(source) === source.length ? { notes } : null;
 }
 
+const LENGTH = String.raw`-?(?:\d+(?:\.\d*)?|\.\d+)\s*(?:pt|mm|cm|in|em|ex|bp|sp|fill?l?)`;
+const ASSIGN_LENGTH = new RegExp(String.raw`^\s*=?\s*${LENGTH}(?![A-Za-z@])`, "u");
+const SKIP_LENGTH = new RegExp(
+  String.raw`^\s*${LENGTH}(?:\s*(?:plus|minus)\s*${LENGTH})*(?![A-Za-z@])`,
+  "u",
+);
+
 /** The first byte outside the table's layout, labels and captions. */
-export function latexTableLayoutEnd(source: string, inFloat = false): number {
+export function latexTableLayoutEnd(source: string): number {
   let at = 0;
   while (at < source.length) {
-    if (/[\s{}]/u.test(source[at]!)) {
-      at++;
-      continue;
-    }
-    const start = at;
-    const command = /^\\([A-Za-z@]+)/u.exec(source.slice(at));
-    if (!command) return start;
-    const name = command[1]!;
-    at += command[0].length;
-    let pattern = WRAPPER_COMMANDS.get(name);
-    if (name === "begin" || name === "end") {
-      const environment = arg(source, at);
-      if (!environment) return start;
-      const isFigure = inFloat && /^figure\*?$/u.test(environment.value);
-      const isPage = inFloat && environment.value === "minipage";
-      if (!isFigure && !isPage && !WRAPPER_ENVIRONMENTS.has(environment.value)) return start;
-      at = environment.end;
-      if (name === "end") continue;
-      pattern = isFigure ? "o" : isPage ? "ooom" : WRAPPER_ENVIRONMENTS.get(environment.value);
-    } else if (name === "setlength" || name === "addtolength") {
-      // A control sequence can be a single unbraced TeX argument.
-      const register = /^\s*\\([A-Za-z@]+)/u.exec(source.slice(at));
-      if (register && TABLE_REGISTERS.has(register[1]!)) {
-        at += register[0].length;
-        pattern = "m";
-      }
-    } else if (name === "renewcommand" || name === "def") {
-      // Only the row height factor: `\renewcommand{\arraystretch}{1.2}` or `\def\arraystretch{1.2}`.
-      const target = /^\s*\*?\s*(?:\{\s*\\arraystretch\s*\}|\\arraystretch(?![A-Za-z@]))/u.exec(
-        source.slice(at),
-      );
-      if (!target) return start;
-      at += target[0].length;
-      pattern = "m";
-    } else if (pattern === undefined) {
-      // A local assignment to a known table length such as `\tabcolsep=3pt`.
-      // Any other command may print something, so the grid is not alone.
-      const assignment =
-        /^\s*=?\s*-?(?:\d+(?:\.\d*)?|\.\d+)\s*(?:pt|mm|cm|in|em|ex|bp|sp)(?![A-Za-z@])/u.exec(
-          source.slice(at),
-        );
-      if (!assignment || !(TABLE_REGISTERS.has(name) || name === "vskip" || name === "hskip"))
-        return start;
-      at += assignment[0].length;
-      continue;
-    }
-    const args = tableArguments(source, at, pattern!);
-    if (!args) return start;
-    at = args.end;
+    const end = latexTableLayoutTokenEnd(source, at);
+    if (end === at) break;
+    at = end;
   }
   return at;
+}
+
+/** Consume one known wrapper or spacing token. Unknown input stays with its owner. */
+export function latexTableLayoutTokenEnd(source: string, start: number, inFloat = false): number {
+  if (/[\s{}~]/u.test(source[start]!)) return start + 1;
+  if (source[start] !== "\\") return start;
+  if (source.startsWith("\\ ", start)) return start + 2;
+  if (
+    inFloat &&
+    source.startsWith("\\item[]", start) &&
+    /\\begin\{indented\}\s*$/u.test(source.slice(0, start))
+  )
+    return start + 7;
+  const end = latexTableRowTerminator(source, start);
+  if (end !== null) return end;
+  let at = start;
+  const command = /^\\([A-Za-z@]+)/u.exec(source.slice(at));
+  if (!command) return start;
+  const name = command[1]!;
+  at += command[0].length;
+  let pattern = WRAPPER_COMMANDS.get(name);
+  if (name === "begin" || name === "end") {
+    const environment = arg(source, at);
+    if (!environment) return start;
+    const isFigure = inFloat && /^figure\*?$/u.test(environment.value);
+    if (!isFigure && !WRAPPER_ENVIRONMENTS.has(environment.value)) return start;
+    at = environment.end;
+    if (name === "end") return at;
+    pattern = isFigure ? "o" : WRAPPER_ENVIRONMENTS.get(environment.value);
+  } else if (name === "setlength" || name === "addtolength") {
+    // A control sequence can be a single unbraced TeX argument.
+    const register = /^\s*\\([A-Za-z@]+)/u.exec(source.slice(at));
+    if (register && TABLE_REGISTERS.has(register[1]!)) {
+      at += register[0].length;
+      pattern = "m";
+    }
+  } else if (name === "renewcommand" || name === "def") {
+    // Only the row height factor or column spacing, e.g. `\renewcommand{\arraystretch}{1.2}` or `\def\arraystretch{1.2}`.
+    if (name === "def") {
+      // Some numeric tables use ~ as a fixed-width digit spacer.
+      const spacer = /^\s*~\s*\{\s*\\hphantom\s*\{\d+\}\s*\}/u.exec(source.slice(at));
+      if (spacer) return at + spacer[0].length;
+    }
+    const target =
+      /^\s*\*?\s*(?:\{\s*\\(?:arraystretch|tabcolsep)\s*\}|\\(?:arraystretch|tabcolsep)(?![A-Za-z@]))/u.exec(
+        source.slice(at),
+      );
+    if (!target) return start;
+    at += target[0].length;
+    pattern = "m";
+  } else if (pattern === undefined) {
+    // A local assignment to a known table length such as `\tabcolsep=3pt`.
+    // Any other command may print something, so the grid is not alone.
+    const skip = name === "hskip" || name === "vskip";
+    if (!skip && !TABLE_REGISTERS.has(name)) return start;
+    const match = (skip ? SKIP_LENGTH : ASSIGN_LENGTH).exec(source.slice(at));
+    return match ? at + match[0].length : start;
+  }
+  return tableArguments(source, at, pattern!)?.end ?? start;
 }
 
 /**
@@ -615,7 +653,6 @@ export function latexTableMultirow(source: string, at: number) {
   return { rows: count, from: body.from, to: body.to, end: body.end };
 }
 
-const LENGTH = String.raw`-?(?:\d+(?:\.\d*)?|\.\d+)\s*(?:pt|mm|cm|in|em|ex|bp|sp|fill?l?)`;
 const NOALIGN_SPACE = new RegExp(
   String.raw`^\s*(?:(?:\\(?:smallskip|medskip|bigskip|relax)(?![A-Za-z@])|\\vskip\s*${LENGTH}(?:\s*(?:plus|minus)\s*${LENGTH})*|\\vspace\*?\s*\{\s*${LENGTH}\s*\})\s*)*$`,
   "u",
