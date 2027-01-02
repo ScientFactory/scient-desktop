@@ -14,7 +14,7 @@ import { commandDisplayText } from "@t3tools/client-runtime/work-log/command-lab
 import { workEntryLabelDirectionProps } from "~/scient/bidi/interfaceDirection";
 // SCIENT-FORK:END
 // SCIENT-FORK:START — Compute calls own a single work-log disclosure.
-import { ComputeToolWorkRow } from "~/scient/compute/ComputeToolActivity";
+import { ComputeToolWorkRow } from "~/scient/compute/ComputeToolWorkRow";
 import { isComputeRunTool } from "~/scient/compute/computeToolRunProjection";
 // SCIENT-FORK:END
 import { WorkLogDetails, WorkLogRow } from "./WorkLog";
