@@ -1,3 +1,4 @@
+import { macroOrigins } from "./inkBlockMacros";
 import { type Entry, hasBlankLine } from "./inkProjection";
 import type { Slice, Step, VisualProjectSource } from "./inkEditContext";
 import {
@@ -7,7 +8,7 @@ import {
   type LatexVisualEditRequest,
   withFileLineEnds,
 } from "../latexSourceEditPlan";
-import { currentFile, replayEdit, type BoundChange } from "./inkStructuralHistory";
+import { currentFile, replayEdit, type BoundChange } from "./inkHistory";
 
 // A freshly created empty paragraph can sit on an include boundary. Only
 // the accepted physical edit tells us which file the user was editing.
@@ -29,22 +30,6 @@ function boundaryOffset(project: VisualProjectSource, at: number, owner: Blank, 
   })?.physical;
   if (span?.owner?.documentId !== owner.documentId) return;
   return span.from + (at - from);
-}
-
-// Keep the physical delta, never the whole file returned with the receipt.
-// One local write always has a single replacement in one owner.
-export function localInverse(inverse: LatexSourceEdit): BoundChange | undefined {
-  if (inverse.physical?.length !== 1) return;
-  const file = inverse.physical[0]!;
-  if (file.patches.length !== 1) return;
-  const patch = file.patches[0]!;
-  return {
-    path: file.path,
-    documentId: file.documentId,
-    start: patch.start,
-    removed: file.source.slice(patch.start, patch.end),
-    inserted: patch.replacement,
-  };
 }
 
 export function rememberBlanks(
@@ -117,22 +102,102 @@ function writeBlank(
   return edit && { snapshot, edit };
 }
 
-/** Bind a local edit to its physical owner before handing it to the host. */
-export function localRequest(
-  project: VisualProjectSource | null | undefined,
-  snapshot: LatexEditorSourceSnapshot,
+export function joined(items: Entry[]) {
+  return items.map((item, i) => item.source + (i === items.length - 1 ? "" : item.gap)).join("");
+}
+// A previous projection is a cache for this exact splice. The stored
+// receipt is still authoritative if these entries have since been rebuilt.
+export function prepareLocalChange(
+  blocks: readonly Entry[],
+  source: string,
+  start: (index: number) => number,
   step: Step,
   forward: boolean,
-  at: number,
-  length: number,
-  patch: LatexOwnedSourcePatch,
-): LatexVisualEditRequest | null {
+) {
+  const i = step.at;
   const before = forward ? step.before : step.after;
   const after = forward ? step.after : step.before;
-  if (step.inverse) {
-    const edit = replayEdit(snapshot.source, { changes: [step.inverse] }, project);
-    return edit && { snapshot, edit };
+  if (
+    i < 0 ||
+    i + before.items.length > blocks.length ||
+    !before.items.every((b, j) => blocks[i + j] === b)
+  )
+    return;
+  if (!step.invocation && before.items.some((item) => macroOrigins.has(item.block))) return;
+  // Removing a block leaves its trailing separator in the physical file.
+  // Keep that space in the index and put the block back before it on undo.
+  const removedGap = !after.items.length ? (before.items.at(-1)?.gap ?? "") : "";
+  const restoredGap = !before.items.length ? (after.items.at(-1)?.gap ?? "") : "";
+  const at = start(i) - restoredGap.length;
+  const original = joined(before.items) + (before.trailing ?? ""),
+    value = joined(after.items) + (after.trailing ?? "");
+  if (at < 0 || source.slice(at, at + original.length) !== original) return;
+  if (restoredGap && !source.startsWith(restoredGap, at)) return;
+  const fieldRange = step.fieldRange && {
+    from: step.fieldRange.from,
+    to: step.fieldRange.to + (forward ? 0 : original.length - value.length),
+  };
+  return { step, before, after, at, original, value, removedGap, restoredGap, fieldRange };
+}
+
+export type LocalChange = NonNullable<ReturnType<typeof prepareLocalChange>>;
+
+function structuralTarget(
+  project: VisualProjectSource | null | undefined,
+  edit: LatexSourceEdit,
+): LatexVisualEditRequest["expectedTarget"] {
+  if (!project || edit.physical || edit.root || edit.patches.length !== 1) return;
+  const patch = edit.patches[0]!;
+  const insertion = patch.start === patch.end;
+  const before =
+    insertion && (patch.insertionAffinity === "before" || patch.start === edit.source.length);
+  const from = patch.start - Number(before);
+  const to = patch.end + Number(insertion && !before);
+  if (from < 0 || to > edit.source.length) return;
+  const mapped = project.map({
+    snapshotId: project.editorSnapshot.id,
+    assembled: { from, to },
+  })?.physical;
+  if (!mapped?.owner || mapped.occurrence === undefined) return;
+  return {
+    path: mapped.path,
+    documentId: mapped.owner.documentId,
+    editVersion: mapped.owner.editVersion,
+    revision: mapped.revision,
+    occurrence: mapped.occurrence,
+    start: mapped.from + (patch.start - from),
+    end: mapped.from + (patch.end - from),
+  };
+}
+
+/** Bind both fresh edits and history to the snapshot that owns their source. */
+export function bindEdit(
+  project: VisualProjectSource | null | undefined,
+  snapshot: LatexEditorSourceSnapshot,
+  edit: LatexSourceEdit,
+  local?: LocalChange,
+  acceptsProjection?: LatexVisualEditRequest["acceptsProjection"],
+): LatexVisualEditRequest | null {
+  if (local && !edit.physical && !edit.root && edit.patches.length === 1) {
+    return localRequest(project, snapshot, local, edit.patches[0]!);
   }
+  const expectedTarget = structuralTarget(project, edit);
+  return {
+    snapshot,
+    edit,
+    ...(expectedTarget ? { expectedTarget } : {}),
+    ...(acceptsProjection ? { acceptsProjection } : {}),
+  };
+}
+
+/** Bind a local edit to its physical owner before handing it to the host. */
+function localRequest(
+  project: VisualProjectSource | null | undefined,
+  snapshot: LatexEditorSourceSnapshot,
+  { fieldRange, before, after, at, original }: LocalChange,
+  patch: LatexOwnedSourcePatch,
+): LatexVisualEditRequest | null {
+  const length = original.length;
   const blank = !length && before.items[0] && blanks.get(before.items[0]);
   if (blank && project?.files) return writeBlank(project, patch, blank);
   let expectedTarget: LatexVisualEditRequest["expectedTarget"];
@@ -145,18 +210,17 @@ export function localRequest(
     let physical = project.map({ snapshotId: snapshot.id, assembled })?.physical;
     // An environment can wrap an included file. Bind a verified field edit
     // to its own source, never a structural change spanning several owners.
-    if (!physical && step.fieldRange) {
-      const { from, beforeEnd, afterEnd } = step.fieldRange;
-      const to = forward ? beforeEnd : afterEnd;
+    if (!physical && fieldRange) {
+      const { from, to } = fieldRange;
       if (from >= to || patch.start < at + from || patch.end > at + to) return null;
       // Indentation may come from the parent file. Only the bytes being
       // changed (or the adjacent character establishing insertion affinity)
       // need to belong to the same physical file.
       const insertion = patch.start === patch.end;
-      const before = insertion && patch.insertionAffinity === "before";
+      const onLeft = insertion && patch.insertionAffinity === "before";
       assembled = {
-        from: patch.start - Number(before),
-        to: patch.end + Number(insertion && !before),
+        from: patch.start - Number(onLeft),
+        to: patch.end + Number(insertion && !onLeft),
       };
       if (assembled.from < at + from || assembled.to > at + to) return null;
       physical = project.map({ snapshotId: snapshot.id, assembled })?.physical;

@@ -36,8 +36,10 @@ import { openFrontMatter, plainTitle, splitsFrontMatter } from "./inkTitle";
 import {
   changedOnlyWords,
   joinsNeighbor,
-  localInverse,
-  localRequest,
+  joined,
+  type LocalChange,
+  prepareLocalChange,
+  bindEdit,
   normalizeLocalInsertion,
   rememberBlanks,
   samePatchedSource,
@@ -55,15 +57,16 @@ import {
 import { type Entry, describe, hasBlankLine, refreshParagraphBreak } from "./inkProjection";
 import { protectedBlockLabel } from "./inkProtected";
 import {
-  restoredSteps,
-  restoredProjectSteps,
   type FileDelta,
-  structuralTarget,
   replayEdit,
   type Delta,
-  type HistoryStep,
-  type StructuralStep,
-} from "./inkStructuralHistory";
+  type HistoryState,
+  type HistoryAction,
+  assembledDelta,
+  createHistory,
+  inverseDelta,
+  localInverse,
+} from "./inkHistory";
 import {
   type SourceOwner,
   type SourceSessionHistory,
@@ -94,16 +97,9 @@ type Retained = {
   snapshot: LatexEditorSourceSnapshot;
   blocks: Entry[];
   first: number;
-  undo: HistoryStep[];
-  redo: HistoryStep[];
+  history: HistoryState;
 };
 const retained = new WeakMap<SourceSessionHistory, Retained>();
-// Only a verified invocation transaction may replace a generated call.
-// Retain eligibility for the exact same history step through remounts.
-const invocationEdits = new WeakSet<Step>();
-// Diffing equal adjacent text on the way back can choose a different
-// occurrence. Preserve the exact coordinates used by the saved history.
-const inverseDeltas = new WeakMap<HistoryStep, Delta>();
 
 function sameOwner(a: SourceOwner, b: SourceOwner) {
   return (
@@ -126,9 +122,6 @@ function sameOwner(a: SourceOwner, b: SourceOwner) {
 }
 /** A field edit in block coordinates. `tail` counts unchanged UTF-16 units after the caret. */
 type FieldEdit = { from: number; to: number; text: string; tail?: number | undefined };
-function joined(items: Entry[]) {
-  return items.map((item, i) => item.source + (i === items.length - 1 ? "" : item.gap)).join("");
-}
 // A Source edit may land on syntax between two fields. Prefer the
 // nearest editable character in the same cell when the command disappears.
 function sourcePoint(entry: Entry, block: number, at: number): InkPoint {
@@ -275,127 +268,24 @@ export function createInkSession(
   function sourceStart(index: number) {
     return start(index) + (loopOffsets.get(blocks[index]!.block) ?? 0);
   }
-  const undo: HistoryStep[] = resume?.undo.slice() ?? [],
-    redo: HistoryStep[] = resume?.redo.slice() ?? [];
-  let lastChange: "edit" | "undo" | "redo" = "edit";
-  let lastDelta: Delta | undefined;
-  function change(source: string, patch: LatexOwnedSourcePatch) {
-    lastDelta = {
+  const journal = createHistory(resume?.history);
+  function patchDelta(source: string, patch: LatexOwnedSourcePatch): Delta {
+    return {
       start: patch.start,
       removed: source.slice(patch.start, patch.end),
       inserted: patch.replacement,
     };
-    lastChange = "edit";
-  }
-  function rememberInverse(step: HistoryStep) {
-    if (!lastDelta) return;
-    const { start, removed, inserted } = lastDelta;
-    inverseDeltas.set(step, { start, removed: inserted, inserted: removed });
-  }
-  // Group only contiguous literal insertions, after each individual write
-  // has been accepted. Recovery still sees each change in lastDelta.
-  let burst: { group: object; step: HistoryStep } | undefined;
-  // Persist the same grouping decision as the live stack. The per-write
-  // delta stays independent for physical-file range binding.
-  let merged: { delta: Delta; prefix: string } | undefined;
-  function follows(previous: HistoryStep, step: HistoryStep) {
-    if ("replay" in previous || "replay" in step) return "replay" in previous && "replay" in step;
-    const a = previous.inverse;
-    const b = step.inverse;
-    // Adjacency in the assembled paper need not mean adjacency on disk.
-    if (a || b) {
-      if (
-        !a ||
-        !b ||
-        a.path !== b.path ||
-        a.documentId !== b.documentId ||
-        b.inserted ||
-        a.start + a.removed.length !== b.start
-      )
-        return false;
-    }
-    return (
-      previous.at === step.at &&
-      previous.after.items.length === step.before.items.length &&
-      previous.after.items.every((item, i) => item === step.before.items[i]) &&
-      previous.after.point.field === step.before.point.field &&
-      previous.after.point.caret === step.before.point.caret
-    );
-  }
-  function record(step: HistoryStep, group?: object) {
-    merged = undefined;
-    const previous = burst?.step;
-    if (
-      group &&
-      burst?.group === group &&
-      previous &&
-      undo.at(-1) === previous &&
-      follows(previous, step) &&
-      lastDelta &&
-      !lastDelta.removed
-    ) {
-      const inverse = inverseDeltas.get(previous);
-      if (
-        inverse &&
-        // A burst can begin by replacing a range. Its original bytes stay
-        // in the inverse while subsequent insertions extend the new text.
-        inverse.start + inverse.removed.length === lastDelta.start
-      ) {
-        const delta = { ...inverse, removed: inverse.removed + lastDelta.inserted };
-        let combined: HistoryStep;
-        if ("replay" in previous || "replay" in step) combined = { ...previous, replay: delta };
-        else {
-          combined = { at: step.at, before: previous.before, after: step.after };
-          if (previous.inverse && step.inverse)
-            combined.inverse = {
-              ...previous.inverse,
-              removed: previous.inverse.removed + step.inverse.removed,
-            };
-          if (
-            previous.fieldRange &&
-            step.fieldRange &&
-            previous.fieldRange.from === step.fieldRange.from
-          )
-            combined.fieldRange = { ...previous.fieldRange, afterEnd: step.fieldRange.afterEnd };
-          if (invocationEdits.has(previous)) invocationEdits.add(combined);
-        }
-        inverseDeltas.set(combined, delta);
-        merged = { delta: lastDelta, prefix: inverse.removed };
-        undo[undo.length - 1] = combined;
-        burst = { group, step: combined };
-        redo.length = 0;
-        return;
-      }
-    }
-    burst = group ? { group, step } : undefined;
-    if (undo.length >= 500) undo.shift();
-    rememberInverse(step);
-    undo.push(step);
-    redo.length = 0;
   }
   let snapshot = initial,
     revision = 0,
     writing = false;
   const stale = initial.source !== doc.source;
   const observers = new Set<Parameters<InkDocument["subscribe"]>[0]>();
-  function write(step: Step, action: "edit" | "undo" | "redo", range?: FieldEdit, group?: object) {
-    const forward = action !== "undo";
-    const i = step.at;
-    const before = forward ? step.before : step.after;
-    const after = forward ? step.after : step.before;
-    if (stale || writing || !before.items.every((b, j) => blocks[i + j] === b)) return false;
-    if (!invocationEdits.has(step) && before.items.some((item) => macroOrigins.has(item.block)))
-      return false;
-    // Removing a block leaves its trailing separator in the physical file.
-    // Keep that space in the index and put the block back before it on undo.
-    const removedGap = !after.items.length ? (before.items.at(-1)?.gap ?? "") : "";
-    const restoredGap = !before.items.length ? (after.items.at(-1)?.gap ?? "") : "";
-    const at = start(i) - restoredGap.length,
-      old = snapshot.source;
-    const original = joined(before.items) + (before.trailing ?? ""),
-      value = joined(after.items) + (after.trailing ?? "");
-    if (at < 0 || old.slice(at, at + original.length) !== original) return false;
-    if (restoredGap && !old.startsWith(restoredGap, at)) return false;
+  function write(step: Step, range?: FieldEdit, group?: object) {
+    const local = prepareLocalChange(blocks, snapshot.source, start, step, true);
+    if (!local) return false;
+    const { at, original, value } = local;
+    const old = snapshot.source;
     const patch = range
       ? latexOwnedSourcePatch(
           old,
@@ -413,60 +303,52 @@ export function createInkSession(
           undefined,
           group && step.selection?.suffix,
         );
-    if (!patch) return false;
-    const project = owner.read?.();
-    if (owner.read && project?.editorSnapshot !== snapshot) return false;
-    const request = localRequest(project, snapshot, step, forward, at, original.length, patch);
-    if (!request) return false;
-    writing = true;
-    try {
-      const result = owner.write(request);
-      if (!result.accepted || result.snapshot === snapshot) return false;
-      if (owner.history) retained.delete(owner.history);
-      const next = result.snapshot;
-      if (
-        (!samePatchedSource(next.source, old, at, original.length, value) &&
-          !(
-            project && reconcileGap(old, next.source, at, original.length, value, before, after)
-          )) ||
-        joinsNeighbor(blocks, i, before, after)
-      )
-        return installSource(
-          next,
-          compileScientex(next.source, 0, next.setupSource),
-          result.inverseEdit,
-          action,
-        );
-      step.inverse = localInverse(result.inverseEdit);
-      if (step.inverse && after.items.some((item) => !item.source))
-        rememberBlanks(after.items, step.inverse, at, patch.start, owner.read?.());
-      snapshot = next;
-      change(old, patch);
-      if (before.items.length === 1 && after.items.length === 1) {
-        blocks[i] = after.items[0]!;
-        shift(i, next.source.length - old.length);
-      } else {
-        if (removedGap || restoredGap) {
-          const prev = blocks[i - 1];
-          if (prev) prev.gap = prev.gap.slice(0, prev.gap.length - restoredGap.length) + removedGap;
-          else first += removedGap.length - restoredGap.length;
-        }
-        blocks.splice(i, before.items.length, ...after.items);
-        index();
+    return (
+      !!patch &&
+      writeSource({ source: old, patches: [patch] }, "edit", {
+        local,
+        delta: patchDelta(old, patch),
+        group,
+      })
+    );
+  }
+
+  function installLocal(
+    next: LatexEditorSourceSnapshot,
+    local: LocalChange,
+    delta: Delta,
+    inverse: LatexSourceEdit | null,
+    action: HistoryAction,
+    group?: object,
+  ) {
+    const { step, before, after, at, removedGap, restoredGap } = local;
+    const i = step.at;
+    if (inverse?.physical && after.items.some((item) => !item.source)) {
+      const bound = localInverse(inverse);
+      if (bound) rememberBlanks(after.items, bound, at, delta.start, owner.read?.());
+    }
+    const growth = next.source.length - snapshot.source.length;
+    snapshot = next;
+    if (before.items.length === 1 && after.items.length === 1) {
+      blocks[i] = after.items[0]!;
+      shift(i, growth);
+    } else {
+      if (removedGap || restoredGap) {
+        const prev = blocks[i - 1];
+        if (prev) prev.gap = prev.gap.slice(0, prev.gap.length - restoredGap.length) + removedGap;
+        else first += removedGap.length - restoredGap.length;
       }
-      revision++;
-    } finally {
-      writing = false;
+      blocks.splice(i, before.items.length, ...after.items);
+      index();
     }
-    if (action === "edit") record(step, group);
-    else {
-      lastChange = action;
-      lastDelta = inverseDeltas.get(step) ?? lastDelta;
-      rememberInverse(step);
-      (forward ? redo : undo).pop();
-      (forward ? undo : redo).push(step);
-    }
-    return publishEdit(after.point, step.at, before.items, after.items, action !== "edit");
+    revision++;
+    journal.accept(
+      action,
+      inverse?.physical || inverse?.root ? inverse : inverseDelta(delta),
+      delta,
+      { local: step, group },
+    );
+    return publishEdit(after.point, i, before.items, after.items, action !== "edit");
   }
   // Typing in the title changes its declaration, which can be in the preamble. Here the
   // declared text stands for the block that prints it, so a field keeps its usual checks.
@@ -537,9 +419,7 @@ export function createInkSession(
       commit(
         {
           at: index,
-          ...(from < to && range.text
-            ? { fieldRange: { from, beforeEnd: to, afterEnd: from + range.text.length } }
-            : {}),
+          ...(from < to && range.text ? { fieldRange: { from, to } } : {}),
           before: { items: [block], point: step.before.point },
           after: { items: [next], point: step.after.point },
         },
@@ -618,35 +498,13 @@ export function createInkSession(
     return best;
   }
 
-  // A structural step can change the first body offset, all source ranges,
-  // generated calls, setup, counters and paragraph separators at once.
-  // Rebuild from the actual accepted snapshot, never from guessed offsets.
-  function replayStep(inverse: LatexSourceEdit, into: readonly HistoryStep[]) {
-    const adjacent = into.at(-1);
-    // Only the side bordering a local edit must retain the exact Entry
-    // references checked by write(). Consecutive whole-source edits only
-    // need the owner's inverse, even for thousands of blocks.
-    const reverse: StructuralStep = { replay: inverse };
-    if (adjacent && !("replay" in adjacent)) reverse.resume = { first, blocks: blocks.slice() };
-    if (owner.history) retained.delete(owner.history);
-    return reverse;
-  }
-  function recordReplay(inverse: LatexSourceEdit, action: "edit" | "undo" | "redo") {
-    if (action !== "edit") (action === "undo" ? undo : redo).pop();
-    const into = action === "undo" ? redo : undo;
-    const reverse = replayStep(inverse, into);
-    if (into.length >= 500) into.shift();
-    into.push(reverse);
-    return reverse;
-  }
   // Words in the title's preamble declaration move the body without changing it. Anything
   // else in the accepted source, or in the layout read from it, needs the full projection.
   function installTitle(
     next: LatexEditorSourceSnapshot,
     { start, removed, inserted }: Delta,
     inverse: LatexSourceEdit,
-    action: "edit" | "undo" | "redo",
-    step?: StructuralStep,
+    action: HistoryAction,
     typing?: { point: InkPoint; group: object | undefined },
   ) {
     const title = context.title?.edit;
@@ -657,11 +515,7 @@ export function createInkSession(
       title.owner !== undefined ||
       print < 0 ||
       start < title.from ||
-      end > title.from + title.value.length ||
-      // The step before this one may need the entries it was made with.
-      (step?.resume &&
-        (step.resume.blocks.length !== blocks.length ||
-          step.resume.blocks.some((entry, i) => entry !== blocks[i])))
+      end > title.from + title.value.length
     )
       return false;
     const splice = (source: string, from = 0) =>
@@ -681,10 +535,13 @@ export function createInkSession(
       )?.edit?.value !== splice(title.value, title.from)
     )
       return false;
-    lastDelta = { start, removed, inserted };
-    lastChange = action;
-    if (action === "edit") record(replayStep(inverse, undo), typing?.group);
-    else rememberInverse(recordReplay(inverse, action));
+    const change = { start, removed, inserted };
+    journal.accept(
+      action,
+      inverse.physical || inverse.root ? inverse : inverseDelta(change),
+      change,
+      { group: typing?.group },
+    );
     const delta = inserted.length - removed.length;
     preamble = layout.preamble;
     bodyStart += delta;
@@ -706,14 +563,11 @@ export function createInkSession(
     next: LatexEditorSourceSnapshot,
     nextDoc: LatexVisualDocument,
     inverse: LatexSourceEdit,
-    action: "edit" | "undo" | "redo",
-    step?: StructuralStep,
-    caretTail = step?.caretTail,
+    action: HistoryAction,
+    exact?: Delta,
+    caretTail?: number,
   ) {
-    if (action === "edit") redo.length = 0;
-    const reverse = recordReplay(inverse, action);
-    if (caretTail !== undefined) reverse.caretTail = caretTail;
-    const exact = step && ("start" in step.replay ? step.replay : inverseDeltas.get(step));
+    let lastDelta: Delta | undefined;
     if (
       exact &&
       samePatchedSource(
@@ -727,11 +581,9 @@ export function createInkSession(
       lastDelta = exact;
     else {
       const patch = latexOwnedSourcePatch(snapshot.source, 0, snapshot.source.length, next.source);
-      if (patch) change(snapshot.source, patch);
-      else lastDelta = undefined;
+      if (patch) lastDelta = patchDelta(snapshot.source, patch);
     }
-    rememberInverse(reverse);
-    lastChange = action;
+    journal.accept(action, inverse, lastDelta, { caretTail });
     doc = nextDoc;
     snapshot = next;
     ({ preamble, profile, fontScales, page, supportedLayout, running, graphicsPaths } =
@@ -739,29 +591,14 @@ export function createInkSession(
     Object.assign(paper, { page: page ?? undefined });
     bodyStart = documentStart(doc.source);
     projected = projectBlocks();
-    const prior = step?.resume;
     context = readContext(
-      prior ? prior.blocks.map((b) => b.block) : projected,
+      projected,
       next.source,
       doc.setup && withBodyMathNames(doc.setup, next.source, next.setupSource),
     );
-    first = prior?.first ?? projected[0]?.from ?? 0;
+    first = projected[0]?.from ?? 0;
     blocks.length = 0;
-    for (const item of prior?.blocks ?? describeDocument()) blocks.push(item);
-    if (prior) {
-      // Bibliography data can arrive asynchronously while this side of
-      // the transaction was detached. Refresh views without losing identity.
-      for (const [i, item] of blocks.entries())
-        Object.assign(
-          item,
-          describe(
-            item.block,
-            item.gap,
-            context,
-            i ? blocks[i - 1]!.gap : next.source.slice(bodyStart, first),
-          ),
-        );
-    }
+    for (const item of describeDocument()) blocks.push(item);
     index();
     revision++;
     const at =
@@ -773,56 +610,61 @@ export function createInkSession(
     return publish(pointAtSource(at), 0, blocks.length);
   }
 
+  type Transaction = {
+    local?: LocalChange | undefined;
+    delta?: Delta | undefined;
+    group?: object | undefined;
+    typing?: { point: InkPoint; group: object | undefined };
+    caretTail?: number | undefined;
+  };
+
   function writeSource(
     edit: LatexSourceEdit,
-    action: "edit" | "undo" | "redo",
+    action: HistoryAction,
     {
-      step,
+      acceptsProjection,
+      local,
+      delta,
+      group,
       typing,
       caretTail,
-      acceptsProjection,
-    }: {
-      step?: StructuralStep;
-      typing?: { point: InkPoint; group: object | undefined };
-      caretTail?: number | undefined;
+    }: Transaction & {
       acceptsProjection?: LatexVisualEditRequest["acceptsProjection"];
     } = {},
   ) {
     if (stale || writing || edit.source !== snapshot.source) return false;
     const project = owner.read?.();
     if (owner.read && project?.editorSnapshot !== snapshot) return false;
-    const expectedTarget = structuralTarget(project, edit);
+    const request = bindEdit(project, snapshot, edit, local, acceptsProjection);
+    if (!request) return false;
     writing = true;
     try {
-      const result = owner.write({
-        snapshot,
-        edit,
-        ...(expectedTarget ? { expectedTarget } : {}),
-        ...(acceptsProjection ? { acceptsProjection } : {}),
-      });
+      const result = owner.write(request);
       if (!result.accepted) return false;
-      const next = result.snapshot;
-      // A normalized edit can resolve to an empty physical plan. It has no
-      // inverse and must leave the current history cursor untouched.
-      if (next === snapshot) return action === "edit";
-      const [patch] = edit.patches;
-      const exact = step
-        ? "start" in step.replay
-          ? step.replay
-          : inverseDeltas.get(step)
-        : typing &&
-          patch && {
-            start: patch.start,
-            removed: snapshot.source.slice(patch.start, patch.end),
-            inserted: patch.replacement,
-          };
-      if (exact && installTitle(next, exact, result.inverseEdit, action, step, typing)) return true;
+      const { snapshot: next, inverseEdit } = result;
+      if (next === snapshot) return action === "edit" && !local;
+      if (owner.history) retained.delete(owner.history);
+      const old = snapshot.source;
+      if (local && delta) {
+        const { at, original, value, before, after, step } = local;
+        if (
+          (samePatchedSource(next.source, old, at, original.length, value) ||
+            (owner.read &&
+              reconcileGap(old, next.source, at, original.length, value, before, after))) &&
+          !joinsNeighbor(blocks, step.at, before, after)
+        ) {
+          return installLocal(next, local, delta, inverseEdit, action, group);
+        }
+      }
+      const [patch] = request.edit.patches;
+      const exact = delta ?? (typing && patch && patchDelta(old, patch));
+      if (exact && installTitle(next, exact, inverseEdit, action, typing)) return true;
       return installSource(
         next,
         compileScientex(next.source, 0, next.setupSource),
-        result.inverseEdit,
+        inverseEdit,
         action,
-        step,
+        exact,
         caretTail,
       );
     } finally {
@@ -1108,7 +950,7 @@ export function createInkSession(
             assembled: { from: at + range.from, to: at + range.to },
           })
         )
-          return write(step, "edit", range, group);
+          return write(step, range, group);
         // An include can add a separator, or consume one when the file becomes
         // empty. Rebuild from the accepted source and keep the host's physical
         // inverses, never a diff of the flattened text.
@@ -1151,7 +993,7 @@ export function createInkSession(
         );
       }
     }
-    return write(step, "edit", range, group);
+    return write(step, range, group);
   }
   function compile(
     current: Entry,
@@ -1421,9 +1263,7 @@ export function createInkSession(
     return commit(
       {
         at: before.block,
-        ...(from < to && replacement.length
-          ? { fieldRange: { from, beforeEnd: to, afterEnd: from + replacement.length } }
-          : {}),
+        ...(from < to && replacement.length ? { fieldRange: { from, to } } : {}),
         ...(selection && { selection }),
         before: { point: before, items: [current] },
         after: { point: after, items: [next] },
@@ -1651,11 +1491,11 @@ export function createInkSession(
       return { block: preferred < 0 ? index : at + preferred, field: 0, caret: 0 };
     };
     const step: Step = {
+      invocation: true,
       at,
       before: { items: before, point: point(before) },
       after: { items, point: point(items) },
     };
-    invocationEdits.add(step);
     return step;
   }
   function replaceArgument(point: InkPoint, text: string, group?: object) {
@@ -1709,12 +1549,12 @@ export function createInkSession(
       Math.min(field.text.length, point.caret + field.text.length - text.length),
     );
     const step: Step = {
+      invocation: true,
       at,
       before: { items: before, point: { ...point, caret: priorCaret } },
       after: { items, point: { ...point } },
-      fieldRange: { from, beforeEnd: to, afterEnd: from + text.length },
+      fieldRange: { from, to },
     };
-    invocationEdits.add(step);
     return commit(step, { from, to, text, tail: group && text.length - point.caret }, group);
   }
   function prepareField(current: Entry, point: InkPoint, text: string, deleting = false) {
@@ -1903,10 +1743,10 @@ export function createInkSession(
       return revision;
     },
     get canUndo() {
-      return undo.length > 0;
+      return !!journal.peek(false);
     },
     get canRedo() {
-      return redo.length > 0;
+      return !!journal.peek(true);
     },
     blockIdentity(i) {
       return blocks[i]!.source;
@@ -2248,18 +2088,21 @@ export function createInkSession(
       );
     },
     history(forward) {
-      const stack = forward ? redo : undo;
-      const step = stack.at(-1);
+      const step = journal.peek(forward);
       if (!step) return false;
-      if ("replay" in step) {
-        const edit = replayEdit(
-          snapshot.source,
-          step.replay,
-          "changes" in step.replay ? owner.read?.() : undefined,
-        );
-        return !!edit && writeSource(edit, forward ? "redo" : "undo", { step });
-      }
-      return write(step, forward ? "redo" : "undo");
+      const edit = replayEdit(
+        snapshot.source,
+        step.replay,
+        "changes" in step.replay ? owner.read?.() : undefined,
+      );
+      if (!edit) return false;
+      const local =
+        step.local && prepareLocalChange(blocks, snapshot.source, start, step.local, forward);
+      return writeSource(edit, forward ? "redo" : "undo", {
+        local,
+        delta: assembledDelta(step),
+        caretTail: step.caretTail,
+      });
     },
     subscribe(listener) {
       observers.add(listener);
@@ -2275,10 +2118,9 @@ export function createInkSession(
     paper,
     citationTarget,
     projection: () => doc,
-    historyChange: () => lastChange,
-    historyDelta: () => lastDelta,
-    mergedTypingPrefix: () =>
-      merged && lastChange === "edit" && merged.delta === lastDelta ? merged.prefix : undefined,
+    historyChange: journal.historyChange,
+    historyDelta: journal.historyDelta,
+    mergedTypingPrefix: journal.mergedTypingPrefix,
     restoreProjectHistory(
       identity: SourceOwner,
       back: readonly (readonly FileDelta[])[],
@@ -2289,14 +2131,10 @@ export function createInkSession(
         stale ||
         writing ||
         revision ||
-        undo.length ||
-        redo.length ||
         !owner.history?.ownsHistory ||
         !identity.files?.length ||
         project?.editorSnapshot !== snapshot ||
-        !project.files ||
-        !(back.length + ahead.length) ||
-        back.length + ahead.length > 500
+        !project.files
       )
         return false;
       const allowed = new Set<string>();
@@ -2313,33 +2151,19 @@ export function createInkSession(
           return false;
         allowed.add(file.path);
       }
-      const priorUndo = restoredProjectSteps(project.files, allowed, back, false);
-      const priorRedo = restoredProjectSteps(project.files, allowed, ahead, true);
-      if (!priorUndo || !priorRedo) return false;
-      undo.push(...priorUndo);
-      redo.push(...priorRedo);
-      return true;
+      return journal.restoreProject(project.files, allowed, back, ahead);
     },
     restoreHistory(back: readonly Delta[], ahead: readonly Delta[]) {
       if (
         stale ||
         writing ||
-        undo.length ||
-        redo.length ||
         revision ||
-        back.length + ahead.length > 500 ||
-        !(back.length + ahead.length) ||
         (snapshot.rootSource !== undefined && snapshot.rootSource !== snapshot.source) ||
         (owner.identity?.files && owner.identity.files.length !== 1) ||
         (owner.read && owner.read()?.editorSnapshot !== snapshot)
       )
         return false;
-      const priorUndo = restoredSteps(snapshot.source, back, false);
-      const priorRedo = restoredSteps(snapshot.source, ahead, true);
-      if (!priorUndo || !priorRedo) return false;
-      undo.push(...priorUndo);
-      redo.push(...priorRedo);
-      return true;
+      return journal.restore(snapshot.source, back, ahead);
     },
     editSource(edit: LatexSourceEdit, expected: LatexEditorSourceSnapshot): boolean | undefined {
       if (expected !== snapshot || stale || writing || edit.source !== snapshot.source)
@@ -2396,6 +2220,7 @@ export function createInkSession(
         next.source,
       );
       if (!receipt?.inverse || receipt.inverse.source !== next.source) return false;
+      retained.delete(history);
       return installSource(next, projection, receipt.inverse, "edit");
     },
     retain(identity: SourceOwner | undefined) {
@@ -2406,8 +2231,7 @@ export function createInkSession(
         snapshot,
         first,
         blocks,
-        undo,
-        redo,
+        history: journal.state(),
       });
     },
     // Undefined leaves structural changes to the regular source editor.
@@ -2502,6 +2326,8 @@ export function createInkSession(
       )
         return false;
       const accept = (step: Step) => {
+        const local = prepareLocalChange(blocks, snapshot.source, start, step, true);
+        if (!local || joinsNeighbor(blocks, step.at, local.before, local.after)) return false;
         const receipt = history.take(
           previous,
           identity,
@@ -2512,21 +2338,13 @@ export function createInkSession(
         );
         if (!receipt) return false;
         retained.delete(history);
-        // Single-file hosts take ranges in the displayed source. A project
-        // receipt also identifies the physical owner of a deleted range.
-        if (identity.files && receipt.inverse) step.inverse = localInverse(receipt.inverse);
-        if (step.before.items.length === 1 && step.after.items.length === 1) {
-          blocks[i] = step.after.items[0]!;
-          shift(i, value.length - old.source.length);
-        } else {
-          blocks.splice(step.at, step.before.items.length, ...step.after.items);
-          index();
-        }
-        change(snapshot.source, patch);
-        snapshot = next;
-        revision++;
-        record(step);
-        return publishEdit(step.after.point, step.at, step.before.items, step.after.items);
+        return installLocal(
+          next,
+          local,
+          patchDelta(snapshot.source, patch),
+          identity.files ? receipt.inverse : null,
+          "edit",
+        );
       };
       if (macroOrigins.has(old.block)) {
         const step = invocationStep(i, value);

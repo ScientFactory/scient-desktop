@@ -8,7 +8,6 @@ import {
 } from "../latexSourceEditPlan";
 import { type LatexVisualDocument } from "../latexVisualDocument";
 import { type Entry } from "./inkProjection";
-import type { BoundChange } from "./inkStructuralHistory";
 
 export interface SourceOwner {
   documentId: string;
@@ -74,9 +73,9 @@ export type Step = {
   after: Slice;
   // Surviving edges of an explicit selection, before diff minimization.
   selection?: { prefix: number; suffix: number };
-  // The host supplies a new inverse on each accepted edit, undo and redo.
-  inverse?: BoundChange | undefined;
-  fieldRange?: { from: number; beforeEnd: number; afterEnd: number };
+  // Only a verified edit of the physical call can change a generated projection.
+  invocation?: true;
+  fieldRange?: { from: number; to: number };
 };
 export function plain(item: Entry) {
   const f = item.view.fields;

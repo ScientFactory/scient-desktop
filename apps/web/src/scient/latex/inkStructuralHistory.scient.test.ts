@@ -215,6 +215,37 @@ it("keeps ordinary edits on both sides of a structural replacement undoable in o
   expect(f.writes).toHaveLength(9);
 });
 
+it("replays the earlier edit if the host normalizes the last paragraph break during undo", () => {
+  const f = rangeFixture("One." + gap + "Two.");
+  const session = createInkSession(f.doc, f.read().editorSnapshot, {
+    read: f.read,
+    reveal: () => {},
+    write(request) {
+      const result = f.write(request);
+      if (!result.accepted || f.writes.length !== 3) return result;
+      const end = result.snapshot.source.indexOf("\\end{document}");
+      f.editSource(end, end, "\r\n");
+      const snapshot = f.read().editorSnapshot;
+      const { source } = snapshot;
+      const inverse = latexOwnedSourcePatch(source, 0, source.length, request.snapshot.source)!;
+      return { accepted: true, snapshot, inverseEdit: { source, patches: [inverse] } };
+    },
+  });
+  const p = session.paper;
+  expect(p.replace(0, { block: 0, field: 0, caret: 1 }, "XOne.")).toBe(true);
+  expect(p.replace(1, { block: 1, field: 0, caret: 1 }, "YTwo.")).toBe(true);
+  const edited = session.current().source;
+  expect(p.history(false)).toBe(true);
+  const normalized = f.initial.replace("Two.", "Two.\r\n");
+  expect(session.current().source).toBe(normalized.replace("One.", "XOne."));
+  expect(p.history(false)).toBe(true);
+  expect(session.current().source).toBe(normalized);
+  expect(p.canUndo).toBe(false);
+  expect(p.history(true)).toBe(true);
+  expect(p.history(true)).toBe(true);
+  expect(session.current().source).toBe(edited);
+});
+
 it("replaces one generated invocation with multiple blocks without serializing its expansion", () => {
   const f = open("\\entry{A}" + gap + "Tail.", macro);
   expect(f.session.paper.block(1).generatedInvocation).toBe(true);
