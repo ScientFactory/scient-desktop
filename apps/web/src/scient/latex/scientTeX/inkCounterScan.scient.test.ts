@@ -73,6 +73,25 @@ const CHAPTERS = [heading("chapter", "c"), ...HEADINGS];
 describe("how deep a class numbers, and what its references print", () => {
   check({
     article: [{ body: HEADINGS }, "s=1 t=1.1 u=1.1.1 p=1.1.1 q=1.1.1"],
+    "a group restores the enclosing reference while its counters keep advancing": [
+      {
+        preamble: raw`\newcounter{example}
+\newcommand{\nocontentsline}[3]{}
+\newcommand{\tocless}[2]{\bgroup\let\addcontentsline=\nocontentsline#1{#2}\egroup}`,
+        body: [
+          heading("section", "s"),
+          heading("subsection", "two"),
+          raw`\tocless\subsubsection{A}\label{after}`,
+          heading("subsubsection", "next"),
+          raw`{\subsubsection{C}\label{inside}}\label{outside}`,
+          raw`\begingroup\refstepcounter{example}\label{local}\endgroup\label{again}`,
+          raw`\tocless\subsubsection{D}
+\label{later}`,
+          heading("subsubsection", "end"),
+        ],
+      },
+      "two=1.1 after=1.1 next=1.1.2 inside=1.1.3 outside=1.1.2 local=1 again=1.1.2 later=1.1.2 end=1.1.5",
+    ],
     "article to the last level": [
       { preamble: raw`\setcounter{secnumdepth}{5}`, body: HEADINGS },
       "s=1 t=1.1 u=1.1.1 p=1.1.1.1 q=1.1.1.1.1",

@@ -407,7 +407,7 @@ interface Group {
   readonly as?: string;
   /** Whether `DocumentCounters` knows of it. Most groups hold nothing that ends with them. */
   told: boolean;
-  /** Whether a caption in it is what labels name until it ends. */
+  /** Whether this group has changed the target of a following label. */
   labels?: boolean;
   /** Whether the closing code of the document's own environment has run. */
   closed?: boolean;
@@ -474,6 +474,14 @@ export function* numberingParts(
   }
   const open = (of: string, rest: Partial<Group> = {}) =>
     groups.push({ of, argument: false, owner: "", told: false, ...rest });
+  /** A counter advances globally, but \@currentlabel only changes until this group ends.
+   * Environments already save the target when they open. Plain groups need it on first use. */
+  function* saveLabelTarget(): Generator<NumberingPart> {
+    const group = groups.at(-1);
+    if (!group || group.labels || (group.of !== "{" && group.of !== "begingroup")) return;
+    group.labels = true;
+    yield { kind: "open", env: group.of };
+  }
   /** Ends the innermost group `of` this kind. An unmatched one may have opened blocks ago. */
   function* close(of: string): Generator<NumberingPart, Group | undefined> {
     const environment = of !== "{" && of !== "begingroup";
@@ -997,7 +1005,10 @@ export function* numberingParts(
       own.references?.readInside(title.value);
       owner = "";
       if (argument()) yield change({ kind: "uncertain", name: command, grouped: true });
-      else yield { kind: "heading", command, labels: labelsIn(title.value) };
+      else {
+        yield* saveLabelTarget();
+        yield { kind: "heading", command, labels: labelsIn(title.value) };
+      }
       continue;
     }
     if (APPENDIX.has(name)) {
@@ -1029,6 +1040,7 @@ export function* numberingParts(
       if (!command) continue;
       token.lastIndex = command.end;
       owner = "";
+      if (command.change.kind === "step" && command.change.labels) yield* saveLabelTarget();
       yield change(command.change);
       continue;
     }
@@ -1045,11 +1057,7 @@ export function* numberingParts(
         for (const key of inside) yield { kind: "label", key, grouped: true };
         continue;
       }
-      const group = groups.at(-1);
-      if (group && /^(?:\{|begingroup)$/u.test(group.of) && !group.labels) {
-        group.labels = true;
-        yield { kind: "open", env: group.of };
-      }
+      yield* saveLabelTarget();
       yield {
         kind: "caption",
         name: caption.name,

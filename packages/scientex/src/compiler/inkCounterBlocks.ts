@@ -1,3 +1,4 @@
+import { standaloneHeading } from "../latexHeadingSource";
 import type { LatexVisualSourceBlock } from "../latexVisualDocument";
 import type { numberingInput } from "./inkCounterConditions";
 import {
@@ -35,19 +36,34 @@ export function counterBlocks(
   const references = tracksReferences ? new EquationReferences() : undefined;
   const numbering = numberingShorthands(input.preamble, shorthands, references);
 
-  function read(block: LatexVisualSourceBlock): NumberedBlock {
+  let prefix = "";
+  function read(block: LatexVisualSourceBlock, at: number): NumberedBlock {
     const source = input.read(block.source);
+    const before = prefix;
+    prefix = "";
     if (source !== block.source && !source.trim()) return { source, parts: [] };
     const { unclosed } = numbering;
+    // A heading starts its own editable block even when its command is the
+    // argument of a macro immediately before it, as in \wrap\section{Title}.
+    // Read that call with the heading so its labels keep the right destination.
+    const next = blocks[at + 1];
+    if (!unclosed && next && block.to === next.from && standaloneHeading(next.source)) {
+      const name = /^\s*\\([A-Za-z@]+)\s*$/u.exec(source)?.[1];
+      const macro = name && numbering.commands.get(name);
+      if (macro && macro.kind === "macro" && macro.parameters.some((p) => !p.optional)) {
+        prefix = source;
+        return { source, parts: [] };
+      }
+    }
     const continued =
       !!unclosed?.text && unclosed.text.length <= 20_000 && continues(unclosed.env, block);
-    const parts = numberingParts(source, numbering, continued);
+    const parts = numberingParts(before + source, numbering, continued);
     return { source, parts: references ? Array.from(parts) : parts };
   }
 
   const prepared = references && blocks.map(read);
   return {
     tracksReferences,
-    read: (at: number) => prepared?.[at] ?? read(blocks[at]!),
+    read: (at: number) => prepared?.[at] ?? read(blocks[at]!, at),
   };
 }
