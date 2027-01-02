@@ -69,6 +69,8 @@ interface NumberingShorthands extends DisplayShorthands {
   readonly references?: EquationReferences | undefined;
   readonly preamble: string;
   readonly commands: Map<string, Meaning>;
+  /** Include local names even after the group defining them has closed. */
+  readonly defined: Set<string>;
   readonly environments: Map<string, OwnEnvironment>;
   /** Names known to have no effect on numbering, including their dependencies. */
   readonly inert: Set<string>;
@@ -81,6 +83,7 @@ const noShorthands = (preamble = ""): NumberingShorthands => ({
   hidden: new Set(),
   preamble,
   commands: new Map(),
+  defined: new Set(),
   environments: new Map(),
   inert: new Set(),
 });
@@ -164,13 +167,29 @@ const text = (source: string) => maskLatexSource(source, { literals: true });
 const endsDisplay = (env: string) =>
   new RegExp(`\\\\end\\s*\\{\\s*${env.replace("*", "\\*")}\\s*\\}`, "u");
 
-const isRead = (name: string, own: NumberingShorthands) =>
+const isRead = (name: string, references: boolean) =>
   READ.has(name) ||
-  (!!own.references && /^(?:mathtoolsset|eqref|refeq|noeqref)$/u.test(name)) ||
+  (references && /^(?:mathtoolsset|eqref|refeq|noeqref)$/u.test(name)) ||
   DEFINERS.has(name) ||
   COPIERS.has(name) ||
   ARGUMENT_BRANCHES.test(name) ||
   /^(?:if|scient@)/u.test(name);
+
+/** A local edit may introduce a call as well as remove one. Use the scanner's
+ * own inventory, including declarations encountered anywhere in the reading.
+ * Overestimating a dependency here costs a recount. Missing one leaves stale links. */
+export function mayAffectNumbering(
+  source: string,
+  defined: ReadonlySet<string>,
+  references: boolean,
+) {
+  if (source.includes("showonlyrefs")) return true;
+  if (!source.includes("\\")) return false;
+  for (const [, name] of source.matchAll(/\\(?:([A-Za-z@]+)|[^])/gu)) {
+    if (name && (defined.has(name) || isRead(name, references))) return true;
+  }
+  return false;
+}
 
 /** Follow aliases without using the JS call stack. Cache even an unknown name:
  * a later definition of it can change a previously visited command. */
@@ -184,12 +203,12 @@ function bearsOnNumbers(name: string, own: NumberingShorthands): boolean {
     seen.add(word);
     const meaning = own.commands.get(word);
     if (meaning?.kind === "builtin") {
-      if (isRead(meaning.name, own)) return true;
+      if (isRead(meaning.name, !!own.references)) return true;
       continue;
     }
     if (own.hidden.has("\\" + word)) return true;
     if (!meaning) {
-      if (isRead(word, own)) return true;
+      if (isRead(word, !!own.references)) return true;
       continue;
     }
     for (const [token, child] of meaning.body.matchAll(/\\(?:([A-Za-z@]+)|[^])/gu)) {
@@ -238,7 +257,7 @@ function displayBody(body: string, own: NumberingShorthands): string | undefined
       }
       continue;
     }
-    const affects = isRead(name, own) || bearsOnNumbers(name, own);
+    const affects = isRead(name, !!own.references) || bearsOnNumbers(name, own);
     if (!affects && (meaning.kind !== "macro" || !meaning.parameters.length)) continue;
     if (meaning.kind === "opaque") return;
     const copy = meaning.kind === "builtin";
@@ -508,6 +527,7 @@ export function* numberingParts(
   }
   /** Installs a definition, for as long as its group lasts. */
   function install(name: string, meaning: Meaning, global: boolean) {
+    own.defined.add(name);
     const before = own.commands.get(name);
     const group = groups.at(-1);
     if (global) for (const { definitions } of groups) definitions?.delete(name);

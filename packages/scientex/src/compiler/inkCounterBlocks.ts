@@ -64,6 +64,7 @@ export function counterBlocks(
   const prepared = references && blocks.map(read);
   return {
     tracksReferences,
+    defined: numbering.defined,
     read: (at: number) => prepared?.[at] ?? read(blocks[at]!, at),
   };
 }

@@ -1,3 +1,4 @@
+import { historyFixture } from "../inkMultiOwnerFixture";
 import { createScientexSession } from "@scientfactory/scientex";
 import { expect, it } from "vite-plus/test";
 
@@ -37,4 +38,37 @@ it.each([
   check();
   expect(paper.history(true)).toBe(true);
   check();
+});
+
+it.each([
+  ["Text.\\label{old}", "Text.\\label{new}"],
+  ["\\[x\\label{old}\\]", "\\[x\\label{new}\\]"],
+])("agrees with a fresh reading after replacing %s", (from, to) => {
+  const source = [
+    "\\documentclass{article}",
+    "\\begin{document}",
+    "\\section{First}",
+    from,
+    "\\section{Next}\\label{next}",
+    "\\begin{equation}z\\label{z}\\end{equation}",
+    "See \\ref{next}, \\ref{z}, \\ref{old}, \\ref{new}.",
+    "\\end{document}",
+  ].join("\n\n");
+  using f = historyFixture(source);
+  const { session } = f;
+  const { paper } = session;
+  const check = (expected: string) => {
+    expect(f.root.getSnapshot().draftSource).toBe(expected);
+    using reopened = historyFixture(expected);
+    const fresh = reopened.session.paper;
+    expect(paper.length).toBe(fresh.length);
+    expect(session.labels()).toEqual(reopened.session.labels());
+    for (let j = 2; j < paper.length; j++) expect(paper.block(j).tree).toEqual(fresh.block(j).tree);
+  };
+  expect(session.editBlockSource(1, to, session.current())).toBe(true);
+  check(source.replace(from, to));
+  expect(paper.history(false)).toBe(true);
+  check(source);
+  expect(paper.history(true)).toBe(true);
+  check(source.replace(from, to));
 });
