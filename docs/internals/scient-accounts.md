@@ -1067,7 +1067,11 @@ so it cannot act on the tab meanwhile; typed text is not recorded in the action 
 Each step evaluates a detection script that reports the visible login form: username, password and
 one-time-code fields, a submit control, CAPTCHA or passkey prompts. A page with no visible text and
 no control is `blank` and never a CAPTCHA: its hand-off is `notLoaded` ("Page didn't load", with
-Open in browser) until the page paints. Scient fills only when the
+Open in browser) until the page paints. The browser's own error page with no HTTP status is
+`unreached` means the connection was lost. During automatic sign-in the row keeps its state if Scient
+had pressed or typed nothing. A press alone can select an account or request approval, so after
+either action the row waits for the person. A concurrent sign-out still clears any late session.
+Scient fills only when the
 page's origin matches one of the account's sites (a bare domain matches its subdomains), so a
 look-alike page never receives the password. It types with `clear`, submits, waits for the
 navigation, and repeats for multi-step SSO up to ten steps. One sign-in link that leads back to itself twice, with nothing typed between, ends it (`signInLinkLoops`), or in the person's own sign-in leaves the page to them. Closing the tab while a sign-in waits on the person cancels it (`tabWaits`). A password field returning on
@@ -1319,7 +1323,9 @@ password or save a typed one. Connectors wait until the attempt ends.
 A university counts as signed in only once `checkAccountNow` reaches a journal,
 before anything is recorded; then the return tab and leftovers close and waiting papers continue.
 `snapshot.attempts` lists the tabs of running and pending attempts; `authorizePreviewTab` refuses
-every guarded preview operation on them, and on a university's own sign-in pages, and
+every guarded preview operation on them and on a university's own sign-in pages.
+On OpenAthens' managed proxy, `openAthensProxiedSite` identifies journal sites.
+Login and identity paths there still receive sign-in protection.
 `scient_account_browser_session` refuses a site with an attempt under way, and any site of a
 profile an attempt runs or waits in (the attempt's `profileId`), checked right before the cookie
 read: cookies belong to the profile, and a sign-in may have reached any site. While an attempt runs,
@@ -2803,7 +2809,9 @@ sign-in) or, for one model account, `clearProviderAccountAuthenticationFailure`.
   Reaching a page
   follows the browser profile; signing in follows the account. Publishers go one at a time with a
   10-20 s pause, and back off only when they refuse. A missing PDF never suppresses the next
-  article's direct route. A university picker with an active or unknown session gets one
+  article's direct route. A connection lost on every route, or on every university's when the
+  publisher itself didn't refuse, is no answer about the article: the queue tries the paper again,
+  four times at most, a minute apart. A university picker with an active or unknown session gets one
   read-only verification before a hold. A confirmed session gets one passive retry. Crossref's
   registered PDF for the same DOI can supply another address after article routes miss.
   It uses the same browser permissions, pacing and PDF checks, with credential entry disabled.

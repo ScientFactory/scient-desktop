@@ -30,7 +30,7 @@ export interface TargetIdentity {
 }
 
 const TargetChange = Schema.Struct({
-  what: Schema.Literals(["label", "item", "within", "selected", "heading"]),
+  what: Schema.Literals(["label", "item", "within", "selected", "heading", "history"]),
   // Not what it was: a value the page hid then may no longer be known as hidden.
   now: Schema.String,
 });
@@ -417,8 +417,23 @@ const pageTargets = (
       (element.isContentEditable === true && path[0]?.contains(element) === true)
     );
   };
-  const changed = (of = control) =>
-    differs(identity, read(of), task.recorded?.ticking.get(control));
+  // Playwright may still wait for an overlay after the last host-side check.
+  // A history entry can switch the record behind the very same control.
+  let moved = false;
+  if (task.byRef) {
+    const view = document.defaultView as (EventTarget & { navigation?: EventTarget }) | null;
+    view?.navigation?.addEventListener(
+      "currententrychange",
+      () => {
+        moved = true;
+      },
+      { signal },
+    );
+  }
+  const changed = (of = control): TargetChange | null =>
+    moved
+      ? { what: "history", now: "" }
+      : differs(identity, read(of), task.recorded?.ticking.get(control));
   /** One refusal shows the agent that a number changes by itself: another would never end. */
   const refuse = () => {
     const now = read();
@@ -588,13 +603,17 @@ interface PageRecords {
 }
 const records = new WeakMap<Page, PageRecords>();
 
-/** Reads what the page's controls stand for, just before the snapshot that shows them. */
-export const recordTargets = async (page: Page) => {
+/**
+ * Reads what the page's controls stand for, just before the snapshot that shows them. Returns the
+ * frames that did not answer.
+ */
+export const recordTargets = async (page: Page): Promise<ReadonlyArray<Frame>> => {
   const taken: PageRecords = { frames: new Map(), acted: false };
   const last = records.get(page)?.frames;
   records.set(page, taken);
+  const frames = page.frames();
   await Promise.all(
-    page.frames().map((frame) =>
+    frames.map((frame) =>
       answered(
         (async () => {
           const previous = last?.get(frame);
@@ -610,6 +629,7 @@ export const recordTargets = async (page: Page) => {
     ),
   );
   for (const handle of last?.values() ?? []) dispose(handle);
+  return frames.filter((frame) => !taken.frames.has(frame));
 };
 
 /** An agent's own action may select another row or open another record. */
@@ -671,6 +691,8 @@ export class HeldTarget {
   private expected: TargetIdentity | undefined;
   private readonly at: PageTask["at"];
   private readonly time: CheckTime;
+  /** The page showed no such element when it was first looked up. */
+  missing = false;
   private constructor(
     locator: Locator,
     at: PageTask["at"],
@@ -699,9 +721,11 @@ export class HeldTarget {
     time = new CheckTime(),
   ) {
     const known = records.get(page);
+    let missing = false;
     const expected = await time.take(
       (async () => {
         const elements = await locator.elementHandles();
+        missing = elements.length === 0;
         const [element] = elements;
         try {
           if (!element || elements.length !== 1) return undefined;
@@ -716,7 +740,9 @@ export class HeldTarget {
         }
       })(),
     );
-    return new HeldTarget(locator, at, byRef, known, expected, time);
+    const held = new HeldTarget(locator, at, byRef, known, expected, time);
+    held.missing = missing;
+    return held;
   }
 
   private static async guardOn(

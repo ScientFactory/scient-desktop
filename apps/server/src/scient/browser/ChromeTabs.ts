@@ -160,7 +160,13 @@ function writeGuard(loan: Loan, request: Request, stop: AbortSignal) {
   };
 }
 
-async function act(loan: Loan, request: Request, deadline: number, check?: () => void) {
+async function act(
+  loan: Loan,
+  request: Request,
+  deadline: number,
+  check?: () => void,
+  caller?: AbortSignal,
+) {
   const { page, cdp } = loan;
   const input = request.input;
   check?.();
@@ -186,6 +192,7 @@ async function act(loan: Loan, request: Request, deadline: number, check?: () =>
         consoleEntries: [],
         networkEntries: [],
         actionTimeline: [],
+        deadlineMs: deadline,
         query: options.query,
         otherBytes: options.otherBytes,
         fullScreenshot: options.fullScreenshot,
@@ -227,8 +234,8 @@ async function act(loan: Loan, request: Request, deadline: number, check?: () =>
         timeout,
         check,
       );
-    case "click":
-      await Page.click(
+    case "click": {
+      const { pending } = await Page.click(
         page,
         {
           ...(await Page.fromScreenshotPixels(
@@ -239,8 +246,11 @@ async function act(loan: Loan, request: Request, deadline: number, check?: () =>
         },
         undefined,
         check,
+        caller,
       );
+      if (pending) return { observationWarning: Page.CLICK_PENDING };
       break;
+    }
     case "type":
       await Page.type(
         page,
@@ -314,10 +324,14 @@ async function act(loan: Loan, request: Request, deadline: number, check?: () =>
     case "cut":
       return PageClipboard.copy(page, request.operation, timeout, check);
     case "waitFor":
-      await Page.waitFor(page, {
-        ...(input as Preview.PreviewAutomationWaitForInput),
-        timeoutMs: timeout,
-      });
+      await Page.waitFor(
+        page,
+        {
+          ...(input as Preview.PreviewAutomationWaitForInput),
+          timeoutMs: timeout,
+        },
+        caller,
+      );
       break;
     case "upload": {
       const upload = input as Preview.PreviewAutomationUploadInput;
@@ -350,9 +364,15 @@ async function act(loan: Loan, request: Request, deadline: number, check?: () =>
   return {};
 }
 
-async function runWithPicker(loan: Loan, request: Request, deadline: number, check?: () => void) {
+async function runWithPicker(
+  loan: Loan,
+  request: Request,
+  deadline: number,
+  check?: () => void,
+  caller?: AbortSignal,
+) {
   if (!["click", "press", "type"].includes(request.operation))
-    return act(loan, request, deadline, check);
+    return act(loan, request, deadline, check, caller);
   // Chrome announces the picker before Playwright has resolved its file input.
   // Wait for that lookup only when a picker actually opened.
   let opening = false;
@@ -368,7 +388,7 @@ async function runWithPicker(loan: Loan, request: Request, deadline: number, che
   loan.page.on("filechooser", capture);
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    const result = await act(loan, request, deadline, check);
+    const result = await act(loan, request, deadline, check, caller);
     if (opening) {
       timer = setTimeout(ready.resolve, Math.max(0, deadline - performance.now()));
       await ready.promise;
@@ -594,7 +614,6 @@ export class ChromeTabs {
       });
       loan.page.on("framenavigated", (frame) => {
         if (frame === loan.page.mainFrame()) {
-          Page.invalidateRefs(loan.page);
           delete loan.dialog;
           delete loan.chooser;
         }
@@ -770,25 +789,16 @@ export class ChromeTabs {
     requireNoDialog(loan);
     loan.idle.refresh();
 
-    // Only an action which has started can wedge the browser. A queued timeout
-    // must never disconnect a different operation or dispatch the expired input.
-    let queued = true;
-    let expire: ReturnType<typeof setTimeout> | undefined;
-    const expired = new Promise<never>((_, reject) => {
-      expire = setTimeout(() => {
-        if (queued) reject(new DOMException("Chrome action expired in the queue.", "TimeoutError"));
-      }, timeout);
-    });
     // Return the prompt to a sequential caller while the original action still
     // owns the queue. Later page input must wait for it to finish.
     const paused = Promise.withResolvers<Status>();
     const work = loan.control.agent(
       owner,
       async () => {
-        queued = false;
-        clearTimeout(expire);
         signal.throwIfAborted();
         check?.();
+        // Only an action which has started can wedge the browser. One that expires queued
+        // must never disconnect a different operation.
         const cancel = () => loan.lifetime.abort();
         let wedged = setTimeout(cancel, remaining(deadline) + 5000);
         const resume = () => {
@@ -805,7 +815,7 @@ export class ChromeTabs {
         try {
           const input = check && keepInterruption(check);
           if (input) loan.input.check = input.check;
-          const act = () => runWithPicker(loan, request, deadline, check);
+          const act = () => runWithPicker(loan, request, deadline, check, signal);
           const run = () => (input ? input.run(act) : act());
           if (operation === "snapshot")
             return await ((request.input as { resumeAfterGesture?: boolean })?.resumeAfterGesture
@@ -823,10 +833,6 @@ export class ChromeTabs {
       },
       deadline,
     );
-    try {
-      return await Promise.race([work, expired, paused.promise]);
-    } finally {
-      clearTimeout(expire);
-    }
+    return Promise.race([work, paused.promise]);
   }
 }

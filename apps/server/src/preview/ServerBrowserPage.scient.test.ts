@@ -53,6 +53,77 @@ describe("a snapshot keeps the page's text whatever happens to its picture", () 
       },
     }) as unknown as CDPSession;
 
+  it("propagates a permanent frame error without retrying it as navigation", async () => {
+    vi.useFakeTimers();
+    try {
+      const failure = new Error("CDP session closed");
+      const send = vi.fn(async () => {
+        throw failure;
+      });
+      const result = ServerBrowserPage.snapshotMetadata({
+        page: fakePage(),
+        cdp: { send } as unknown as CDPSession,
+        renderScale: 1,
+        ...timeline,
+      }).catch((cause: unknown) => cause);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(await result).toBe(failure);
+      expect(send).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("charges time in the queue and stops after a late frame answer", async () => {
+    vi.useFakeTimers();
+    try {
+      const gate = Promise.withResolvers<void>();
+      const page = fakePage();
+      const tree = vi.spyOn(page, "ariaSnapshot");
+      const session = fakeCdp(never);
+      const cdp = {
+        send: async (method: "Page.getFrameTree") => {
+          if (method === "Page.getFrameTree") await gate.promise;
+          return session.send(method);
+        },
+      } as unknown as CDPSession;
+      const input = { page, cdp, renderScale: 1, ...timeline, deadlineMs: 350 };
+      let failure: unknown;
+      void ServerBrowserPage.snapshotMetadata(input).catch((cause: unknown) => (failure = cause));
+      await vi.advanceTimersByTimeAsync(351);
+      gate.resolve();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(failure).toMatchObject({
+        tag: "PreviewAutomationTimeoutError",
+        detail: { timeoutMs: 350, pendingStages: ["frames"] },
+      });
+      expect(tree).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a navigation stopped during a busy-page probe leaves the script running", async () => {
+    vi.useFakeTimers();
+    try {
+      const send = vi.fn(never);
+      const stopped = new AbortController();
+      const probe = ServerBrowserPage.stopUnresponsiveScript(
+        { send } as unknown as CDPSession,
+        100,
+        () => stopped.signal.throwIfAborted(),
+      );
+      const refused = expect(probe).rejects.toMatchObject({ name: "AbortError" });
+      stopped.abort();
+      await vi.advanceTimersByTimeAsync(101);
+      await refused;
+      expect(send).toHaveBeenCalledOnce();
+      expect(send).toHaveBeenCalledWith("Runtime.evaluate", { expression: "0" });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("answers with text, tree and the reason when the browser draws no frame", async () => {
     vi.useFakeTimers();
     try {
@@ -102,6 +173,20 @@ describe("a snapshot keeps the page's text whatever happens to its picture", () 
     });
   });
 
+  it("observes the late picture after a tree failure ends the snapshot", async () => {
+    const page = fakePage();
+    const late = Promise.withResolvers<{ data: string }>();
+    const sent: string[] = [];
+    const cdp = fakeCdp(() => late.promise, sent);
+    vi.spyOn(page, "ariaSnapshot").mockRejectedValue(new Error("tree unavailable"));
+    await expect(
+      ServerBrowserPage.snapshot({ page, cdp, renderScale: 1, ...timeline }),
+    ).rejects.toThrow("tree unavailable");
+    expect(sent).toContain("Page.captureScreenshot");
+    // The suite's unhandled-rejection check waits one turn for the picture to settle.
+    late.resolve({ data: "" });
+  });
+
   it("takes no picture for a text snapshot and sizes it from the page", async () => {
     const sent: Array<string> = [];
     const snapshot = await ServerBrowserPage.snapshotMetadata({
@@ -144,6 +229,103 @@ describe("server browser pages in Chromium", () => {
   });
   afterEach(async () => {
     await context.close();
+  });
+
+  it.each(["stop", "record", "same address"] as const)(
+    "does not click after a change during Playwright's actionability wait (%s)",
+    async (change) => {
+      await page.route("https://records.example/**", (route) =>
+        route.fulfill({
+          contentType: "text/html",
+          body: `<button onclick="document.title='sent'">Save</button>
+          <div style="position:fixed;inset:0"></div>`,
+        }),
+      );
+      await page.goto("https://records.example/item?id=1");
+      await cdp.send("Page.enable");
+      ServerBrowserPage.watchPage(page, cdp);
+      const { accessibilityTree } = await ServerBrowserPage.snapshotMetadata({
+        page,
+        cdp,
+        renderScale: 2,
+        ...timeline,
+      });
+      const locator = "aria-ref=" + /"Save".*?\[ref=(\S+?)\]/.exec(String(accessibilityTree))![1];
+      const controller = new AbortController();
+      const pointed = Promise.withResolvers<void>();
+      const click = ServerBrowserPage.click(
+        page,
+        { locator, timeoutMs: 3000 },
+        async () => pointed.resolve(),
+        undefined,
+        controller.signal,
+      ).then(
+        () => "sent",
+        () => "refused",
+      );
+      await pointed.promise;
+      // Hold the overlay beyond the enabled-state check.
+      await page.evaluate("new Promise(resolve => setTimeout(resolve, 200))");
+      if (change === "stop") controller.abort();
+      else
+        await page.evaluate(
+          change === "record"
+            ? "history.pushState({}, '', '?id=2')"
+            : "history.pushState({ record: 2 }, '')",
+        );
+      await page.evaluate("document.querySelector('div').remove()");
+      expect(await click).toBe("refused");
+      expect(await page.title()).toBe("");
+      await ServerBrowserPage.click(page, { selector: "button" });
+      expect(await page.title()).toBe("sent");
+    },
+  );
+
+  it("a ref click may itself navigate once", async () => {
+    await page.route("https://records.example/**", (route) =>
+      route.fulfill({
+        contentType: "text/html",
+        body: '<a href="/next">Next</a>',
+      }),
+    );
+    await page.goto("https://records.example/start");
+    const { accessibilityTree } = await ServerBrowserPage.snapshotMetadata({
+      page,
+      cdp,
+      renderScale: 2,
+      ...timeline,
+    });
+    const locator = "aria-ref=" + /"Next".*?\[ref=(\S+?)\]/.exec(String(accessibilityTree))![1];
+    expect(await ServerBrowserPage.click(page, { locator })).toMatchObject({ pending: false });
+    await page.waitForURL("https://records.example/next");
+    await expect(ServerBrowserPage.click(page, { locator })).rejects.toMatchObject({
+      detail: { staleRef: true },
+    });
+  });
+
+  it("stops a missing-ref probe at cancellation or the wait's own deadline", async () => {
+    await page.setContent("<button>Save</button>");
+    const { accessibilityTree } = await ServerBrowserPage.snapshotMetadata({
+      page,
+      cdp,
+      renderScale: 2,
+      ...timeline,
+    });
+    const locator = "aria-ref=" + /"Save".*?\[ref=(\S+?)\]/.exec(String(accessibilityTree))![1];
+    await page.evaluate("document.querySelector('button').remove()");
+    const controller = new AbortController();
+    const waiting = ServerBrowserPage.waitFor(
+      page,
+      { locator, timeoutMs: 1000 },
+      controller.signal,
+    );
+    controller.abort();
+    await expect(waiting).rejects.toMatchObject({ name: "AbortError" });
+    await expect(ServerBrowserPage.waitFor(page, { locator, timeoutMs: 20 })).rejects.toMatchObject(
+      {
+        tag: "PreviewAutomationTimeoutError",
+      },
+    );
   });
 
   it("clicks where the agent looked in the picture", async () => {
@@ -215,6 +397,18 @@ describe("server browser pages in Chromium", () => {
       ).toMatch(/^No element matches the target/);
     });
 
+    it("distinguishes a hidden control from an absent one without putting either in diagnostics", async () => {
+      await page.setContent("<button hidden>Private label</button>");
+      for (const [selector, failureClass] of [
+        ["button", "target_hidden"],
+        ["#absent", "target_missing"],
+      ] as const) {
+        await expect(
+          ServerBrowserPage.click(page, { selector, targetWaitMs: 100 }),
+        ).rejects.toMatchObject({ detail: { failureClass } });
+      }
+    });
+
     it("names a target that matches several elements, without saying what a drag did", async () => {
       await page.setContent(`<p id="card" onmousedown="document.title = 'pressed'">Card</p>
         <button class="slot">Morning</button><button class="slot">Evening</button>`);
@@ -223,6 +417,7 @@ describe("server browser pages in Chromium", () => {
         (cause: Error) => ServerBrowserPage.toOperationError(cause, 1_000),
       );
       expect(await page.title()).toBe("pressed");
+      expect(error?.detail).toEqual({ failureClass: "target_ambiguous" });
       expect(error?.message).toBe(
         "locator('.slot') matches 2 elements. Use aria-ref=<ref> from a preview_snapshot, or a selector only one of them matches.",
       );
@@ -462,6 +657,133 @@ describe("server browser pages in Chromium", () => {
     expect(steps.every((step) => step.length <= 200 && !step.startsWith("-"))).toBe(true);
   });
 
+  // regression: a delivered click whose page was slow failed as "Click dispatch is unknown", so an
+  // agent could submit the form twice.
+  it("returns a click that was sent, though the page it leads to is still on its way", async () => {
+    const answer = Promise.withResolvers<void>();
+    const posts: string[] = [];
+    await page.route("https://app.example/**", async (route) => {
+      if (route.request().method() === "POST") {
+        posts.push(route.request().url());
+        await answer.promise;
+      }
+      await route.fulfill({
+        contentType: "text/html",
+        body: `<form method=post action=/order><button>Place order</button></form>`,
+      });
+    });
+    await page.goto("https://app.example/cart");
+    expect(
+      await ServerBrowserPage.click(page, { selector: "button", timeoutMs: 2_000 }),
+    ).toMatchObject({ pending: true });
+    answer.resolve();
+    await page.waitForURL("https://app.example/order");
+    expect(posts).toEqual(["https://app.example/order"]);
+    expect(await ServerBrowserPage.click(page, { selector: "form" })).toMatchObject({
+      pending: false,
+    });
+  });
+
+  it("says that no click was sent to a target something else covers", async () => {
+    await page.setContent(`<button onclick="document.title = 'clicked'">Save</button>
+      <p style="position: fixed; inset: 0; margin: 0">click action done</p>`);
+    const failure = await ServerBrowserPage.click(page, {
+      selector: "button",
+      timeoutMs: 1_500,
+    }).catch((error: unknown) => error);
+    expect(failure).toMatchObject({
+      tag: "PreviewAutomationTimeoutError",
+      message: expect.stringMatching(
+        /^No click was sent\. .*another element intercepts pointer events\.$/,
+      ),
+    });
+    expect(await page.title()).toBe("");
+  });
+
+  it.each([
+    "getByRole('button', { name: 'Save' })",
+    "button:contains('Save\\nas')",
+    "#1st",
+    "//button[",
+    "role=button[title='Save']",
+    "text=/Save(/",
+  ])("tells a target it cannot read from one that is missing: %s", async (locator) => {
+    await page.setContent("<button>Save</button>");
+    const failure = await ServerBrowserPage.click(page, { locator }).catch((error: unknown) =>
+      ServerBrowserPage.toOperationError(error),
+    );
+    expect(failure).toMatchObject({ tag: "PreviewAutomationInvalidSelectorError" });
+  });
+
+  // regression: an ad, chat or payment frame coming or going revoked every ref on the page.
+  it("keeps a ref while other frames change, and revokes it when its own page does", async () => {
+    await page.route("https://app.example/**", (route) =>
+      route.fulfill({
+        contentType: "text/html",
+        body: route.request().url().endsWith("/frame")
+          ? "<button>Pay</button>"
+          : `<h1>Board</h1><button onclick="document.title += 'x'">Save</button>`,
+      }),
+    );
+    await cdp.send("Page.enable");
+    ServerBrowserPage.watchPage(page, cdp);
+    await page.goto("https://app.example/board");
+    const refsOf = async (...names: ReadonlyArray<string>) => {
+      const { accessibilityTree } = await ServerBrowserPage.snapshotMetadata({
+        page,
+        cdp,
+        renderScale: 2,
+        ...timeline,
+      });
+      return names.map((name) => {
+        const shown = new RegExp(`"${name}".*?\\[ref=(\\S+?)\\]`).exec(String(accessibilityTree));
+        return `aria-ref=${shown![1]!}`;
+      });
+    };
+    const refOf = async (name: string) => (await refsOf(name))[0]!;
+    const click = (locator: string) =>
+      ServerBrowserPage.click(page, { locator }).then(
+        () => "sent",
+        (error: ServerBrowserPage.ServerBrowserOperationError) => error.detail,
+      );
+    const stale = { staleRef: true };
+    const addFrame = async () => {
+      await page.evaluate(`{
+        const frame = document.createElement("iframe");
+        frame.src = "/frame";
+        document.body.append(frame);
+      }`);
+      await page.frameLocator("iframe").last().getByRole("button").waitFor();
+    };
+
+    const save = await refOf("Save");
+    await addFrame();
+    expect(await click(save)).toBe("sent");
+    await page.evaluate("history.pushState({ item: 2 }, '')");
+    expect(await click(save)).toEqual(stale);
+
+    // A frame's own refs still end with any frame change, and the page's do not.
+    const [pay, saveAgain] = (await refsOf("Pay", "Save")) as [string, string];
+    expect(await click(pay)).toBe("sent");
+    await addFrame();
+    expect(await click(pay)).toEqual(stale);
+    await page.evaluate("document.querySelector('iframe').remove()");
+    expect(await click(saveAgain)).toBe("sent");
+    expect(await page.title()).toBe("xx");
+
+    // The same controls at another address can stand for another record.
+    await page.evaluate("history.pushState({}, '', '/board?item=2')");
+    await page.waitForURL("**/board?item=2");
+    expect(await click(saveAgain)).toEqual(stale);
+    const reloaded = await refOf("Save");
+    await page.reload();
+    expect(await click(reloaded)).toEqual(stale);
+    // One the page took out is stale too: no wait brings it back.
+    const removed = await refOf("Save");
+    await page.evaluate("document.querySelector('button').remove()");
+    expect(await click(removed)).toEqual(stale);
+  });
+
   it("keeps a slow script running and gives its result to a later wait", async () => {
     await page.setContent("<title>Ready</title>");
     // The page's own clock runs the script, so its delay is real; the wait outlasts the limit.
@@ -485,6 +807,22 @@ describe("server browser pages in Chromium", () => {
     ).rejects.toMatchObject({
       tag: "PreviewAutomationExecutionError",
     });
+  });
+
+  it("keeps a waiting script running when almost no time was left for it", async () => {
+    // What a call queued behind another is left with.
+    const pending = await ServerBrowserPage.evaluate(
+      page,
+      cdp,
+      { expression: "new Promise((resolve) => setTimeout(() => resolve('done'), 300))" },
+      1,
+    ).catch((error: unknown) => error);
+    const { reason } = (pending as ServerBrowserPage.ServerBrowserOperationError).detail as {
+      readonly reason: string;
+    };
+    const jobId = /jobId: "([^"]+)"/.exec(reason)?.[1];
+    expect(jobId, reason).toBeDefined();
+    expect(await ServerBrowserPage.evaluate(page, cdp, { jobId: jobId! }, 5_000)).toBe("done");
   });
 
   it("stops a script that keeps the page busy, and the page answers again", async () => {

@@ -29,8 +29,10 @@ export type BrowserTabNote =
       readonly block: BrowserBlock;
       readonly feature: BrowserFeature;
     }
+  | { readonly type: "download-started"; readonly tabId: string; readonly downloadRef: string }
   | {
       readonly type: "download";
+      readonly downloadRef: string;
       readonly tabId: string;
       /** The file's address; a blob or data address falls back to the page's site. */
       readonly url: string;

@@ -200,6 +200,8 @@ export interface SignInAttempt {
   readonly siteSaid?: { readonly host: string; readonly text: string };
   /** Why Scient didn't sign in by itself, when the one rule stopped it before anything was typed. */
   readonly block?: AutomaticSignInBlock;
+  /** Scient's own sign-in lost the connection with nothing typed: the row stays as it was. */
+  readonly unreached?: true;
 }
 
 export type SignInResult =
@@ -1702,7 +1704,7 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
     Effect.provideService(AccountsService, accounts),
     Effect.orElseSucceed(() => true),
   );
-  /** Kept off the row: a sign-in that finished after a sign-out. */
+  /** Kept off the row: a sign-in that finished after a sign-out, or that reached no site. */
   let unrecorded = false;
   // What this attempt typed: a refusal is bound to that password, and a refused code that wasn't
   // the saved 2FA key's says nothing about what's saved.
@@ -1867,7 +1869,15 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
         ...seen,
         outcome: "failed" as const,
         message: `You signed out of ${account.name}, so Scient won't sign back in by itself.`,
+        // Their sign-out decides, not the connection: nothing waits for it to come back.
+        unreached: undefined,
       };
+    }
+    // A dropped connection says nothing about the sign-in. Recorded, it would hold every automatic
+    // one until the person signed in.
+    if ("unreached" in seen && seen.unreached && byItself(caller) && !typed?.submitted) {
+      unrecorded = true;
+      return { ...seen, outcome: "failed" as const };
     }
     return seen;
   }).pipe(
@@ -2153,6 +2163,9 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
     tabId: result.tabId,
     accountId: account.accountId,
     ...("message" in result && result.message !== undefined ? { message: result.message } : {}),
+    ...(result.outcome === "failed" && "unreached" in result && result.unreached
+      ? { unreached: true as const }
+      : {}),
     ...(kept ? { pending: true as const, ...(kept.factor ? { factor: kept.factor } : {}) } : {}),
     ...(ended ? { ended } : {}),
     ...(kept?.code ? { codeSince: kept.submittedAt ?? (yield* Clock.currentTimeMillis) } : {}),

@@ -1,5 +1,5 @@
 import { expect, it } from "@effect/vitest";
-import { pdfNamesPaper, pdfVerdict } from "./pdfCheck.ts";
+import { fileVerdict, pdfNamesPaper, pdfVerdict } from "./pdfCheck.ts";
 
 const paper = {
   doi: "10.1000/abc",
@@ -57,4 +57,23 @@ it("names a file of unknown origin as the paper only on its own evidence", () =>
     false,
   );
   expect(pdfNamesPaper({}, { pages: 12, text: body, firstPage: "" })).toBe(false);
+});
+
+it("asks a file that came with others to name the paper itself", () => {
+  const named = { pages: 12, text: `${body} 10.1000/abc`, firstPage: "" };
+  const scan = { pages: 12, text: "", firstPage: "" };
+  const supplement = { ...named, firstPage: "Supplementary Information" };
+  const other = { pages: 12, text: `${body} journal subscription terms`, firstPage: "" };
+  for (const [facts, alone, amongOthers] of [
+    [named, "the-paper", "the-paper"],
+    [scan, "the-paper", "another-paper"],
+    // A file that can't be parsed.
+    [undefined, "the-paper", "another-paper"],
+    [supplement, "supplement", "supplement"],
+    [{ ...named, pages: 1 }, "preview", "preview"],
+    [other, "another-paper", "another-paper"],
+  ] as const) {
+    expect(fileVerdict(paper, facts, false)).toBe(alone);
+    expect(fileVerdict(paper, facts, true)).toBe(amongOthers);
+  }
 });
