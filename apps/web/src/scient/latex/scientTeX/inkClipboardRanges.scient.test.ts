@@ -740,6 +740,20 @@ it.each([
   verify(edit, body, body.replace(rest, "First.\n\nSecond. " + rest));
 });
 
+it.each(["$x\\in[0,1)$", "\\(x\\in[0,1)\\)"])(
+  "keeps pasted paragraphs after a half-open interval %s",
+  (interval) => {
+    const body = "\\begin{itemize}\\item For " + interval + " we have.\\end{itemize}";
+    const edit = session(body);
+    const { fields } = edit.paper.block(0);
+    const field = fields.findIndex((f) => f.text.includes("have"));
+    const at = point(field, fields[field]!.text.indexOf("have"));
+    const plain = "First.\n\nSecond. ";
+    expect(edit.paper.paste!(0, at, at, { plain })).toBe(true);
+    verify(edit, body, body.replace("have", plain + "have"));
+  },
+);
+
 it("does not break a heading or a caption with an empty paragraph", () => {
   for (const body of ["\\section{Methods used}", captioned]) {
     const edit = session(body);

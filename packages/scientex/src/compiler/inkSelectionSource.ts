@@ -1,3 +1,4 @@
+import { maskLatexSource } from "../latexSourceSyntax";
 import { inlineLatexLiteral } from "../latexLiteral";
 import type { Entry } from "./inkProjection";
 import { isBalancedLatexSlice, latexCommentRanges, matchingEnvironmentEnd } from "./syntax";
@@ -103,7 +104,20 @@ export function inSingleParagraphArgument(before: string) {
   const open: { close: string; command: string }[] = [];
   // The command whose next argument can start here.
   let command = "";
-  for (const [token] of visibleSource(before).matchAll(/\\(?:[A-Za-z@]+\*?|[\s\S])|\s+|[\s\S]/gu)) {
+  // A half-open interval such as $x\in[0,1)$ cannot open a command
+  // argument in the surrounding prose. Keep any enclosing title intact.
+  let mathClose = "";
+  const source = maskLatexSource(before, { literals: true });
+  for (const [token] of source.matchAll(/\\(?:[A-Za-z@]+\*?|[\s\S])|\$\$|\s+|[\s\S]/gu)) {
+    if (mathClose) {
+      if (token === mathClose) mathClose = "";
+      continue;
+    }
+    if (token === "$" || token === "$$" || token === "\\(" || token === "\\[") {
+      command = "";
+      mathClose = token === "\\(" ? "\\)" : token === "\\[" ? "\\]" : token;
+      continue;
+    }
     if (token[0] === "\\") command = token;
     else if (token === "{" || (token === "[" && command)) {
       open.push({ close: token === "{" ? "}" : "]", command });
