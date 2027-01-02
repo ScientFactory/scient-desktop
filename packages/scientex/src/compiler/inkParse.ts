@@ -6,6 +6,7 @@ import {
 import type { InkNode } from "../display";
 import { maskLatexSource } from "../latexSourceSyntax";
 import mathSymbolCatalog from "../mathSymbolCatalog.json";
+import { pairedDelimiterForm } from "../mathPairedDelimiters";
 import { followingToken, physicsMathCommands, readPhysicsCall } from "../mathPhysics";
 import { unsupportedQuantity } from "../mathQuantities";
 import {
@@ -1099,6 +1100,14 @@ export function parseMath(
     display: boolean,
   ): InkNode | undefined {
     const args: MacroArgument[] = [];
+    let definition = writtenMathDefinitions.get(macro) ?? macro.def;
+    if (macro.delimiters) {
+      skipSpace();
+      const form = pairedDelimiterForm(macro.delimiters, source, pos);
+      if (!form || form.end >= end) return;
+      definition = form.def;
+      pos = form.end;
+    }
     while (args.length < macro.args) {
       // An optional argument changes which definition applies.
       if (macro.optional && !args.length) {
@@ -1118,7 +1127,7 @@ export function parseMath(
       )
         return;
     }
-    return expandDefinition(writtenMathDefinitions.get(macro) ?? macro.def, args, from, display);
+    return expandDefinition(definition, args, from, display);
   }
 
   /** Draw a call that ends at the cursor as the text TeX replaces it with. */

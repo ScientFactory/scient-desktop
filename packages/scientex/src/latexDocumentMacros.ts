@@ -5,6 +5,11 @@ import { latexCommands, maskLatexSource } from "./latexSourceSyntax";
 import { MATH_SYMBOLS } from "./mathSymbols";
 import { mathLiveFontDeclarations } from "./mathLiveFontDeclarations";
 import {
+  declaredDelimiters,
+  unscaledDelimiters,
+  type MathDelimiters,
+} from "./mathPairedDelimiters";
+import {
   optionalMathDefinition,
   optionalPrefix,
   type OptionalMathForm,
@@ -15,6 +20,8 @@ export interface DocumentMathMacro {
   quantity?: boolean;
   unit?: boolean;
   optional?: OptionalMathForm;
+  /** Fences that a star or a size after the command scales. */
+  delimiters?: MathDelimiters;
   def: string;
   args: number;
   expand: false;
@@ -242,10 +249,28 @@ export function latexDocumentMathSetup(source: string) {
         "DeclarePairedDelimiterXPP",
       ].includes(command)
     ) {
-      unsupported.add(name);
+      const pair =
+        command === "DeclarePairedDelimiter" ? declaredDelimiters(preamble, named.end) : null;
+      // The declaration fails for a name in use, and a custom wrapper changes what it prints.
+      const supported =
+        pair &&
+        !starred &&
+        !conditional &&
+        (wasRelaxed || (!declared.has(name) && !predefined.has(name))) &&
+        !preamble.includes("DeclarePairedDelimiterInnerWrapper");
       declared.add(name);
       candidates.delete(name);
-      tokens.lastIndex = named.end;
+      unsupported.delete(name);
+      if (supported)
+        candidates.set(name, {
+          def: unscaledDelimiters(pair.fences),
+          args: 1,
+          delimiters: pair.fences,
+          expand: false,
+          captureSelection: true,
+        });
+      else unsupported.add(name);
+      tokens.lastIndex = pair?.end ?? named.end;
       continue;
     }
     let args = 0;
