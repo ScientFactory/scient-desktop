@@ -8,10 +8,18 @@ import { cacheHistory } from "./inkSavedHistory";
 const maxSteps = 100;
 const maxChars = 256 * 1024;
 const maxSource = 1024 * 1024;
+const maxUnsaved = 12;
 type Session = ReturnType<typeof createInkSession>;
 type Steps = { undo: Change[][]; redo: Change[][] };
 type FileState = { path: string; source: string; revision: string };
 type SavedProject = Steps & { files: FileState[] };
+/** One file's exact edit, and the lease whose snapshot can report it saved. */
+type Member = {
+  path: string;
+  lease: MarkdownPersistenceLease;
+  contents: string;
+  editVersion: number;
+};
 
 function cost(changes: Change[]) {
   let size = 0;
@@ -91,6 +99,78 @@ export function savedProjectHistory(
   return { undo: window(false), redo: window(true) };
 }
 
+function unchanged({ path, lease, contents, editVersion }: Member) {
+  const now = lease.getSnapshot();
+  return (
+    lease.target.relativePath === path &&
+    now.editVersion === editVersion &&
+    now.draftSource === contents
+  );
+}
+
+/** The project on disk, only once every file's save has been acknowledged. */
+function savedFiles(members: readonly Member[]): FileState[] | null {
+  const files: FileState[] = [];
+  for (const member of members) {
+    const { path, lease, contents: source } = member;
+    const now = lease.getSnapshot();
+    if (
+      !unchanged(member) ||
+      now.baselineSource !== source ||
+      !now.baselineRevision ||
+      now.conflict ||
+      now.editingBlocked ||
+      lease.getPendingInput()
+    )
+      return null;
+    files.push({ path, source, revision: now.baselineRevision });
+  }
+  return files;
+}
+
+// Undo from editors that closed before their last save was acknowledged. Each
+// entry is one frozen edit. It holds no session, and never outlives a newer edit.
+const unsaved = new Map<string, Steps & { members: readonly Member[]; drop: () => void }>();
+
+function keepUntilSaved(key: string, members: readonly Member[], { undo, redo }: Steps) {
+  unsaved.get(key)?.drop();
+  const stops: (() => void)[] = [];
+  const entry = {
+    undo,
+    redo,
+    members,
+    drop() {
+      if (unsaved.get(key) === entry) unsaved.delete(key);
+      for (const stop of stops) stop();
+    },
+  };
+  function check() {
+    if (unsaved.get(key) !== entry) return;
+    if (!members.every(unchanged)) {
+      entry.drop();
+      return;
+    }
+    const files = savedFiles(members);
+    if (!files) return;
+    entry.drop();
+    void cacheHistory(key, { project: { files, undo, redo }, savedAt: Date.now() }).catch(() => {});
+  }
+  unsaved.set(key, entry);
+  for (const oldest of unsaved.values()) {
+    if (unsaved.size <= maxUnsaved) break;
+    oldest.drop();
+  }
+  for (const { lease } of members) stops.push(lease.subscribe(check));
+  for (const { lease } of members) {
+    const now = lease.getSnapshot();
+    // The registry can retire a released file on its final acknowledgement,
+    // before later subscribers hear it. Only a flush requested while the lease
+    // is active still settles then. Never restart a failed or paused save.
+    if (now.pending && !now.error && !now.retrying && !now.savePaused)
+      void lease.flushNow().then(check, () => {});
+  }
+}
+
 const live = new WeakMap<
   SourceSessionHistory,
   {
@@ -142,11 +222,14 @@ export function trackProjectHistory(
     generation,
     // Adding or removing an include replaces the subscription after the
     // edit. Save that step even if the user closes without typing again.
-    dirty: resume ? prior.dirty : !!(session.paper.canUndo || session.paper.canRedo),
+    // A remounted editor starts without steps and has nothing to save yet.
+    dirty: !!(session.paper.canUndo || session.paper.canRedo) && (!resume || prior.dirty),
   };
   live.set(owner, record);
+  if (record.dirty) unsaved.get(key)?.drop();
   let active = true;
-  function confirmed() {
+  /** The files behind the session's current history, whether or not they are saved. */
+  function state(): Member[] | null {
     if (
       !active ||
       !owner.ownsHistory ||
@@ -155,30 +238,20 @@ export function trackProjectHistory(
       session.current() !== record.current.editorSnapshot
     )
       return null;
-    const files: FileState[] = [];
+    const files: Member[] = [];
     let size = 0;
     for (const [path, lease] of bound) {
       const file = record.current.files.get(path);
-      const now = lease.getSnapshot();
-      if (
-        !file?.owner ||
-        file.truncated ||
-        lease.target.relativePath !== path ||
-        lease.documentId !== file.owner.documentId ||
-        now.editVersion !== file.owner.editVersion ||
-        now.draftSource !== file.contents ||
-        now.baselineSource !== file.contents ||
-        !now.baselineRevision ||
-        now.conflict ||
-        now.editingBlocked ||
-        lease.getPendingInput()
-      )
-        return null;
+      if (!file?.owner || file.truncated || lease.documentId !== file.owner.documentId) return null;
       size += file.contents.length;
       if (size > maxSource) return null;
-      files.push({ path, source: file.contents, revision: now.baselineRevision });
+      files.push({ path, lease, contents: file.contents, editVersion: file.owner.editVersion });
     }
     return files;
+  }
+  function confirmed() {
+    const files = state();
+    return files && savedFiles(files);
   }
   function save() {
     if (!record.dirty) return;
@@ -190,7 +263,36 @@ export function trackProjectHistory(
       record.dirty = true;
     });
   }
-  if (!record.dirty && (!prior || resume) && confirmed()) {
+  const waiting = unsaved.get(key);
+  const opened = state();
+  if (record.dirty || (prior && !resume)) {
+    // This session has its own steps, or the project moved on since it last mounted.
+  } else if (
+    waiting &&
+    opened?.length === waiting.members.length &&
+    opened.every((file, index) => {
+      const old = waiting.members[index]!;
+      return (
+        old.path === file.path &&
+        old.lease.documentId === file.lease.documentId &&
+        old.contents === file.contents &&
+        old.editVersion === file.editVersion &&
+        unchanged(old) &&
+        unchanged(file)
+      );
+    })
+  ) {
+    // Reopened while the last save is still running. Hand the steps back in
+    // memory, after the caller has mounted, and let this session save them.
+    queueMicrotask(() => {
+      if (!active || initial !== record.current || !waiting.members.every(unchanged)) return;
+      if (!session.restoreProjectHistory(identity, waiting.undo, waiting.redo)) return;
+      waiting.drop();
+      record.dirty = true;
+      save();
+      restored();
+    });
+  } else if (opened && savedFiles(opened)) {
     void cacheHistory(key)
       .then((row) => {
         if (
@@ -224,11 +326,15 @@ export function trackProjectHistory(
     }
     record.current = next;
     record.dirty = true;
+    unsaved.get(key)?.drop();
     save();
   });
   save();
   return () => {
     save();
+    const files = record.dirty && state();
+    if (files && files.every(unchanged))
+      keepUntilSaved(key, files, savedProjectHistory(session, bound.values()));
     active = false;
     detach();
     for (const stop of stops) stop();
