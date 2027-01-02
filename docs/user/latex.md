@@ -523,6 +523,14 @@ Press Left to go back inside it. This also works in a table formula.
 The gray corners show the current argument. If you inserted an empty
 argument by mistake, Backspace removes the empty structure.
 
+### Paste across a list or theorem
+
+If your selection starts outside a list or theorem and ends inside it, or
+the reverse, Visual can paste the visible words as plain text. Formatting
+and editable math may be lost. Select the whole list or theorem to keep its
+structure. When pasting plain paragraphs into a heading or caption, Visual
+joins them with spaces so the text stays in one paragraph.
+
 ### Select and paste equations
 
 Click a formula to place the caret. Drag within it to select part of the

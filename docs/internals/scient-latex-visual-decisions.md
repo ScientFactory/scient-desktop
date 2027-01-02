@@ -176,6 +176,22 @@ as much as the selection so far. Paint bounds first. Materialize text on release
 or when input, clipboard, composition or a consumer needs it. Deferral moves
 work to that boundary and can still cause a pause there.
 
+**Source slices must stand on their own.** A selection from prose into
+a theorem may contain balanced braces but only one environment boundary.
+Copy the visible text in that case. Giving a source range to the drawer
+or pasting partial markup could accidentally put the rest of the paper
+inside the theorem. Check again on paste because a different version can
+supply the clipboard. A partial copy can lose formatting and mathematical
+structure. Revisit when the editor can reconstruct both boundaries without
+inventing labels or changing the meaning of a fragment.
+
+The destination also matters. A title or caption can accept the words of
+two plain paragraphs with a space between them. An empty replacement that
+would form a blank line there must be refused. Removing a neighboring
+newline would reach outside the requested edit. Keep the original paragraph
+breaks where the destination supports them. See the [source and paste
+cases](../../apps/web/src/scient/latex/scientTeX/inkClipboardRanges.scient.test.ts).
+
 **Revisit** on any stale clipboard content, lost composition or screen reader
 disagreement. Check [mixed native paragraphs](../../apps/web/src/scient/latex/inkHybrid.scient.browser.test.ts),
 [direction changes](../../apps/web/src/scient/latex/inkSelection.scient.browser.test.ts)
