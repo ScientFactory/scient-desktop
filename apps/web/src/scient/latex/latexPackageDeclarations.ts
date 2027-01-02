@@ -775,7 +775,14 @@ export class ProjectDeclarations {
       }
       end = definitionEnd ?? end;
       tokens.lastIndex = Math.max(tokens.lastIndex, end);
-      const statement = clean.slice(token.index, end);
+      const format = touched.find(numberedCounter);
+      const raw = clean.slice(token.index, end);
+      // Class files spell e.g. `\arabic{figure}` using the underlying register.
+      // Normalize only in the setup copy, then validate the entire definition.
+      const statement =
+        !own && format && DEFINES.test(name)
+          ? raw.replace(/\\@(arabic|[Rr]oman|[Aa]lph)\s*\\c@([A-Za-z]+)(?![A-Za-z@])/gu, "\\$1{$2}")
+          : raw;
       // An exam setting such as `\printanswers` takes no argument.
       const certain =
         !maybe && depth === 0 && conditional === 0 && (groups > 0 || EXAM_SETTINGS.includes(name));
@@ -797,7 +804,6 @@ export class ProjectDeclarations {
             cursor = end;
           } else if (inserted) kept.push(inserted.replace(/\n$/u, ""));
         }
-      const format = touched.find(numberedCounter);
       const emit =
         certain &&
         (format && DEFINES.test(name)

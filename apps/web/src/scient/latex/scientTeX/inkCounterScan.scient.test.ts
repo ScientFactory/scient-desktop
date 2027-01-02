@@ -1020,9 +1020,21 @@ describe("only a declaration the counter reader receives can establish a number"
         local(reset + raw`\def\theequation{\thesection.\arabic{equation}}`),
         load ? unknown : numbered,
       ],
-      "withholds an unreadable format rather than showing the default twice": [
+      "normalizes a literal register in a class, even beside a prefix": [
         local(reset + raw`\renewcommand{\theequation}{\thesection.\@arabic\c@equation}`),
+        load ? unknown : numbered,
+      ],
+      "does not mistake a longer internal name for a register": [
+        local(reset + raw`\renewcommand{\theequation}{\thesection.\@arabic\c@equation@alt}`),
         unknown,
+      ],
+      "applies a restart from a selected deferred hook": [
+        local(
+          raw`\DeclareOption{bysec}{\AtBeginDocument{\@addtoreset{equation}{section}}}\ProcessOptions`,
+          own,
+          "[bysec]",
+        ),
+        numbered,
       ],
       "applies a selected option at ProcessOptions": [
         local(
