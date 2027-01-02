@@ -321,6 +321,38 @@ it("uses the first free figure label across chapters", () => {
   f.reopens();
 });
 
+it.each(["123", ""])(
+  "puts a result in the whole numeric cell %j and keeps the caret inside its group",
+  (original) => {
+    const body = `\\begin{tabular}{lS}Drug & ${original}\\\\\\end{tabular}`;
+    const before = article(body, "\\usepackage{siunitx}\n");
+    const f = project({
+      "main.tex": before,
+      "results/fit/values.tex": values.replace("0.72", "\\textminus{}0.35"),
+    });
+    const points: InkPoint[] = [];
+    f.paper.subscribe((point) => points.push(point));
+    const field = f.paper.block(0).fields.findIndex((item) => item.cell?.column === 1);
+    expect(f.insert([{ block: 0, field, caret: 0 }, original.length], value)).toBe(true);
+    const after = f.texts.get("main.tex")!;
+    expect(after).toContain(`{${call}}`);
+    expect(f.printed()).toContain("−");
+    expect(f.printed()).toContain("0.35");
+    expect(f.printed()).not.toContain("⬚");
+    const pos = () => f.session.offsetOfPoint(points.at(-1)!)!.from;
+    const offset = f.session.current().source.lastIndexOf(call) + call.length;
+    expect(pos()).toBe(offset);
+    f.reopens();
+    expect(f.paper.history(false)).toBe(true);
+    expect(f.texts.get("main.tex")).toBe(before);
+    expect(f.paper.history(true)).toBe(true);
+    expect(pos()).toBe(offset);
+    expect(f.paper.replace(f.paper.revision, { ...points.at(-1)!, caret: 2 }, " g")).toBe(true);
+    expect(f.texts.get("main.tex")).toContain(`{${call} g}`);
+    f.reopens();
+  },
+);
+
 it("refuses a partial replacement that would break a numeric column", () => {
   const before = article(
     String.raw`\begin{tabular}{lS}Drug & 123\\\end{tabular}`,

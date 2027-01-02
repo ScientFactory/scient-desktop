@@ -51,6 +51,7 @@ export const TEXT_SYMBOLS: Readonly<Record<string, string>> = {
   textbackslash: "\\",
   textasciitilde: "~",
   textasciicircum: "^",
+  textminus: "\u2212",
   textendash: "\u2013",
   textemdash: LATEX_EM_DASH,
   textellipsis: "\u2026",

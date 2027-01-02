@@ -1,3 +1,4 @@
+import { allowsCellEdit } from "./inkTableEditing";
 import { withBodyMathNames } from "./inkMathExpansion";
 import { isBalancedLatexSlice, withoutVisualComments } from "./syntax";
 import { escapeText } from "./tokens";
@@ -26,11 +27,7 @@ import {
   type LatexOwnedSourcePatch,
   type LatexVisualEditRequest,
 } from "../latexSourceEditPlan";
-import {
-  numericCellRefuses,
-  compileScientex,
-  type LatexVisualDocument,
-} from "../latexVisualDocument";
+import { compileScientex, type LatexVisualDocument } from "../latexVisualDocument";
 import { openFrontMatter, plainTitle, splitsFrontMatter } from "./inkTitle";
 import {
   changedOnlyWords,
@@ -1530,17 +1527,7 @@ export function createInkSession(
     const replacement = prefix + text + (braces ? "}" : "");
     const value = before + replacement + after;
     const cell = current.owners[k];
-    if (
-      cell &&
-      numericCellRefuses(
-        current.block.node.attrs?.sourceMeta?.columnKinds ?? undefined,
-        cell.column,
-        current.source,
-        cell.loc,
-        value.slice(cell.loc.from, cell.loc.to + replacement.length - field.text.length),
-      )
-    )
-      return null;
+    if (!allowsCellEdit(cell, current.source, from, to, replacement)) return null;
     const keepSpace = mode === "typing" && text !== text.trim();
     const typed =
       keepSpace || hasTypedSpaces(current.block)
@@ -2208,17 +2195,7 @@ export function createInkSession(
             : match[0];
       const value = current.source.slice(0, from) + replacement + current.source.slice(to);
       const cell = current.owners[k];
-      if (
-        cell &&
-        numericCellRefuses(
-          current.block.node.attrs?.sourceMeta?.columnKinds ?? undefined,
-          cell.column,
-          current.source,
-          cell.loc,
-          value.slice(cell.loc.from, cell.loc.to + replacement.length - (to - from)),
-        )
-      )
-        return false;
+      if (!allowsCellEdit(cell, current.source, from, to, replacement)) return false;
       const next = compile(current, value);
       if (!next) return false;
       const target = next.ranges.indexOf(

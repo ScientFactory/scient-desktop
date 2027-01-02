@@ -1,4 +1,4 @@
-import { numericCellRefuses } from "../latexVisualDocument";
+import { allowsCellEdit } from "./inkTableEditing";
 import type { EditContext, EditTarget } from "./inkEditContext";
 import { emptyTableMath } from "./fields";
 import { mathSymbol } from "./inkParse";
@@ -101,19 +101,7 @@ export function insertMathStructure(
   };
   const value = current.source.slice(0, patch.from) + patch.text + current.source.slice(patch.to);
   const cell = current.owners[k];
-  if (
-    cell &&
-    (patch.from < cell.loc.from ||
-      patch.to > cell.loc.to ||
-      numericCellRefuses(
-        current.block.node.attrs?.sourceMeta?.columnKinds ?? undefined,
-        cell.column,
-        current.source,
-        cell.loc,
-        value.slice(cell.loc.from, cell.loc.to + value.length - current.source.length),
-      ))
-  )
-    return false;
+  if (!allowsCellEdit(cell, current.source, patch.from, patch.to, patch.text)) return false;
   const next = edit.compile(current, value);
   if (!next) return false;
   const focus =
@@ -240,21 +228,7 @@ function removeMathRange(edit: EditContext, target: EditTarget, from: number, to
     : /\\[A-Za-z]+$/u.test(left) && /^[A-Za-z]/u.test(right)
       ? " "
       : "";
-  if (owner) {
-    const { loc, column } = owner;
-    if (
-      from < loc.from ||
-      to > loc.to ||
-      numericCellRefuses(
-        current.block.node.attrs?.sourceMeta?.columnKinds ?? undefined,
-        column,
-        src,
-        loc,
-        src.slice(loc.from, from) + text + src.slice(to, loc.to),
-      )
-    )
-      return false;
-  }
+  if (!allowsCellEdit(owner, src, from, to, text)) return false;
   const value = left + text + right;
   const next = edit.compile(current, value, !value && current.block.node.type === "paragraph");
   if (!next || (owner && !next.view.table)) return false;

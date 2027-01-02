@@ -18,6 +18,34 @@ const grid = "\\begin{tabular}{cc}a&b\\end{tabular}";
 
 const second = "\\begin{tabular}{cc}ee&ff\\\\ gg&hh\\end{tabular}";
 
+const numeric = "\\begin{tabular}{lS}drug & 123\\\\ control & 456\\end{tabular}";
+
+it.each([numeric, grid + "\\quad" + numeric, numeric + "\\quad" + grid])(
+  "checks the destination column for every way of replacing a number in %s",
+  (body) => {
+    const { source, session, paper, point } = openTable(body);
+    const start = point("123"),
+      end = point("123", 3);
+    const version = paper.revision;
+    expect(paper.replace(version, end, "3.0.1")).toBe(false);
+    expect(paper.paste!(version, start, end, { plain: "3.0.1" })).toBe(false);
+    expect(paper.paste!(version, start, end, { plain: "x", markup: "3.0.1" })).toBe(false);
+    const top = point("drug"),
+      bottom = point("456", 3);
+    expect(paper.replaceCells!(version, top, bottom, "first\t1.2\nsecond\t3.0.1")).toBe(false);
+    expect(session.source()).toBe(source);
+    expect(paper.revision).toBe(version);
+    expect(paper.replaceCells!(version, top, bottom, "first\t1.2\nsecond\t3.0")).toBe(true);
+    expect(session.source()).toContain("first & 1.2\\\\ second & 3.0");
+    expect(paper.history(false)).toBe(true);
+    expect(session.source()).toBe(source);
+    if (body.includes(grid)) {
+      expect(paper.replace(paper.revision, point("b"), "3.0.1")).toBe(true);
+      expect(session.source()).toBe(source.replace("a&b", "a&3.0.1"));
+    }
+  },
+);
+
 it.each([
   "Scores lie in [0, 1).",
   "Scores: \\textbf{Range} [0, 1).",

@@ -1,3 +1,5 @@
+import { acceptsNumber } from "../latexTableSyntax";
+import type { TableCellOwner } from "./inkFields";
 import type { InkAction } from "../display";
 import { editLatexTable, latexTableEditGrid, type LatexTableAction } from "../latexTableAuthoring";
 import type { EditContext, EditTarget } from "./inkEditContext";
@@ -17,6 +19,20 @@ const operations: Partial<Record<InkAction, LatexTableAction>> = {
   mergeRight: { kind: "merge" },
   unmerge: { kind: "split" },
 };
+
+/** Validate the complete cell after a field edit, including the text on both sides. */
+export function allowsCellEdit(
+  cell: TableCellOwner | undefined,
+  source: string,
+  from: number,
+  to: number,
+  text: string,
+) {
+  if (!cell) return true;
+  const { loc, numeric } = cell;
+  if (from < loc.from || to > loc.to || from > to) return false;
+  return !numeric || acceptsNumber(source.slice(loc.from, from) + text + source.slice(to, loc.to));
+}
 
 // The display stacks several tabulars in a single float. The source writer
 // addresses one tabular at a time. Resolve both coordinate systems together.
@@ -41,6 +57,7 @@ function selectedGrid(entry: Entry, field: number) {
     rows,
     own,
     loc,
+    numeric: owner.numeric,
     shared: rows.length !== cells.length,
     types: grid?.types,
     source: entry.source.slice(from, to),
@@ -51,11 +68,7 @@ export function tableActions(edit: EditContext, entry: Entry, field: number, act
   const scope = selectedGrid(entry, field);
   if (!scope) return;
   const { row, column, rows, own, loc, from, source } = scope;
-  if (
-    !entry.view.fields[field]!.math &&
-    entry.block.node.attrs?.sourceMeta?.columnKinds?.[column] !== "S"
-  )
-    actions.push("inlineMath");
+  if (!entry.view.fields[field]!.math && !scope.numeric) actions.push("inlineMath");
   // deleteTable removes the whole float. Never offer it on a child grid.
   if (!scope.shared) actions.push("deleteTable");
   const grid = latexTableEditGrid(source, scope.types ?? edit.doc.setup?.tableColumnTypes);

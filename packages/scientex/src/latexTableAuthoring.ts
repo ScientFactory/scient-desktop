@@ -1,3 +1,4 @@
+import { latexTableRowTerminator } from "./latexTableSyntax";
 import type { LatexTableAction } from "./objects";
 import {
   latexSourceArgument as arg,
@@ -587,27 +588,6 @@ export function latexTableSourceShape(
   )
     return null;
   return { ...grid, columns };
-}
-
-// TeX looks across one line end and whole comment lines, never a blank line.
-const ROW_TRIVIA = /^(?:[\t ]*\r?\n)?(?:[\t ]*%[^\n]*\n)*[\t ]*/u;
-
-/**
- * The end of the row terminator at `at`: `\\`, `\\*` or `\tabularnewline`, with
- * the star and `[length]` TeX reads after spaces, one line end and comments.
- * The option belongs to the row it ends, never to the next row's first cell.
- */
-export function latexTableRowTerminator(source: string, at: number): number | null {
-  const token = /^\\(?:\\|tabularnewline(?![A-Za-z@]))/u.exec(source.slice(at, at + 16));
-  if (!token) return null;
-  let end = at + token[0].length;
-  const next = () => end + ROW_TRIVIA.exec(source.slice(end))![0].length;
-  let atOption = next();
-  if (source[atOption] === "*") {
-    end = atOption + 1;
-    atOption = next();
-  }
-  return source[atOption] === "[" ? (arg(source, atOption, "[", "]")?.end ?? end) : end;
 }
 
 /**

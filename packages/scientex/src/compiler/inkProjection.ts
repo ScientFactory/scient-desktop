@@ -942,10 +942,7 @@ function readTable(state: BlockState): InkNode | null {
           restore();
         } else {
           state.invalid = prior;
-          for (let j = start; j < state.fields.length; j++) {
-            state.owners[j] = { row: r, column: c, loc };
-            state.fields[j] = { ...state.fields[j]!, cell: { row: r, column: c } };
-          }
+          state.ownTableCell(start, r, c, loc, meta?.columnKinds?.[c]);
         }
       }
       details.push({

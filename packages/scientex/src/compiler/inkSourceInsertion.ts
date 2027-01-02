@@ -1,3 +1,4 @@
+import { allowsCellEdit } from "./inkTableEditing";
 import type { InkPoint } from "../display";
 import { latexLabelInventory } from "../latexLabelAuthoring";
 import { ensureLatexPackages } from "../latexPackages";
@@ -7,7 +8,7 @@ import {
   type LatexSourceEdit,
 } from "../latexSourceEditPlan";
 import { latexDocumentBoundary, latexPreambleEnd } from "../latexSourceSyntax";
-import { compileScientex, numericCellRefuses } from "../latexVisualDocument";
+import { compileScientex } from "../latexVisualDocument";
 import { macroOrigins } from "./inkBlockMacros";
 import { bodyPoint } from "./inkCommands";
 import { editTarget, plain, type EditContext, type EditTarget } from "./inkEditContext";
@@ -52,11 +53,12 @@ function valueTarget(
   { current, i, k }: EditTarget,
   name: string,
   { start, end, replacement }: LatexSourceEdit["patches"][number],
+  trailing: number,
 ) {
-  const caretTail = edit.snapshot.source.length - end;
+  const caretTail = edit.snapshot.source.length - end + trailing;
   const at = edit.start(i);
   const text = current.source.slice(0, start - at) + replacement + current.source.slice(end - at);
-  const offset = start - at + replacement.length;
+  const offset = start - at + replacement.length - trailing;
   // Check the actual values file. A literal listing keeps the command in
   // its text field. A locked wrapper has no field at all. Neither leaves a
   // fresh caret after the value in the same cell.
@@ -115,6 +117,7 @@ export function planSourceInsertion(
     : `\\${insertion.name}{}`;
   if (!source) return null;
   let replacement = source.replace(/\r?\n/gu, eol);
+  let trailing = 0;
   let from = at;
   let to = at + (macroOrigins.get(current.block)?.invocation.length ?? current.source.length);
   if (insertion.display) {
@@ -135,19 +138,14 @@ export function planSourceInsertion(
     to = offset + end;
     if (/[^\s([{~/-]$/u.test(field.text.slice(0, p.caret))) replacement = " " + replacement;
     const cell = current.owners[k];
-    if (
-      cell &&
-      numericCellRefuses(
-        current.block.node.attrs?.sourceMeta?.columnKinds ?? undefined,
-        cell.column,
-        current.source,
-        cell.loc,
-        current.source.slice(cell.loc.from, from - at) +
-          replacement +
-          current.source.slice(to - at, cell.loc.to),
-      )
-    )
-      return null;
+    if (cell?.numeric) {
+      // A linked result can change from a number to text on the next run.
+      // Only a whole-cell replacement can protect it without changing nearby input.
+      if (cell.loc.from !== from - at || cell.loc.to !== to - at) return null;
+      replacement = "{" + replacement + "}";
+      trailing = 1;
+    }
+    if (!allowsCellEdit(cell, current.source, from - at, to - at, replacement)) return null;
   }
   const body = {
     start: from,
@@ -171,7 +169,9 @@ export function planSourceInsertion(
     declared =
       declared.slice(0, before) + lead + insertion.preamble + newline + declared.slice(before);
   }
-  const value = insertion.display ? undefined : valueTarget(edit, target, insertion.name, body);
+  const value = insertion.display
+    ? undefined
+    : valueTarget(edit, target, insertion.name, body, trailing);
   if (declared === root) return { edit: { source: snapshot.source, patches: [body] }, value };
   const boundary = latexDocumentBoundary(root);
   if (!boundary) return null;

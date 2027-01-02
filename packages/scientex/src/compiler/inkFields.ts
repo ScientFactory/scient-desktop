@@ -1,3 +1,4 @@
+import { requiresNumber } from "../latexTableSyntax";
 import { hasCaretStop, hasEditableRun } from "./inkRuns";
 import { slideMathOptions } from "./inkSlideMath";
 import { emptyTableMath } from "./fields";
@@ -39,6 +40,14 @@ export interface SourceRange {
   readonly from: number;
   readonly to: number;
 }
+
+export interface TableCellOwner {
+  readonly row: number;
+  readonly column: number;
+  readonly loc: SourceRange;
+  readonly numeric: boolean;
+}
+
 // TeX ignores spaces around a table cell, list item or caption, so their readers leave that
 // padding out. A space just typed there is the start of the next word. Remember
 // the edited field's own bytes, so the reader can tell it from the padding.
@@ -117,10 +126,23 @@ export class BlockState {
   placeholder: string | undefined;
   placeholderReplace: { from: number; to: number } | undefined;
   figureWidth: number | undefined;
-  readonly owners: (
-    | { row: number; column: number; loc: { from: number; to: number } }
-    | undefined
-  )[] = [];
+  readonly owners: (TableCellOwner | undefined)[] = [];
+
+  /** A float may stack grids with different column specifications. The grid that
+   * produced a field owns both its source range and its input constraints. */
+  ownTableCell(
+    start: number,
+    row: number,
+    column: number,
+    loc: SourceRange,
+    kind: string | undefined,
+  ) {
+    const owner = { row, column, loc, numeric: requiresNumber(kind, this.source, loc) };
+    for (let i = start; i < this.fields.length; i++) {
+      this.owners[i] = owner;
+      this.fields[i] = { ...this.fields[i]!, cell: { row, column } };
+    }
+  }
   table: InkBlock["table"];
   heading: InkBlock["heading"];
   list: InkBlock["list"];

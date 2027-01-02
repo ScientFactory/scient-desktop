@@ -1,3 +1,4 @@
+import { allowsCellEdit } from "./inkTableEditing";
 import {
   latexNeedsArgumentSeparator,
   latexNeedsCommandSeparator,
@@ -1251,7 +1252,9 @@ export function createClipboard(
       )
         return false;
       const separate = latexNeedsArgumentSeparator(entry.source.slice(0, loc.from), value);
-      patches.push({ ...loc, text: separate ? "{" + value + "}" : value });
+      const replacement = separate ? "{" + value + "}" : value;
+      if (!allowsCellEdit(owner, entry.source, loc.from, loc.to, replacement)) return false;
+      patches.push({ ...loc, text: replacement });
     }
     if (patches.length !== (bounds.bottom - bounds.top + 1) * (bounds.right - bounds.left + 1))
       return false;
@@ -1441,7 +1444,10 @@ export function createClipboard(
         latexNeedsArgumentSeparator(before, text, after)
       )
         text = "{}" + text;
-      const value = before + (group?.text ?? (emptyMath ? "{}" : text)) + after;
+      const replacement = group?.text ?? (emptyMath ? "{}" : text);
+      const range = group ?? expanded;
+      if (!allowsCellEdit(cell, left.source, range.from, range.to, replacement)) return false;
+      const value = before + replacement + after;
       if (!isBalancedSource(value)) return false;
       let next = compile(left, value, false, left.gap, !cell);
       // The source around a raw paragraph can be what makes it raw. Keep its
@@ -1770,6 +1776,9 @@ export function createClipboard(
         latexNeedsArgumentSeparator(expanded.prefix, markup, expanded.suffix)
       )
         markup = "{}" + markup;
+      const range = group ?? expanded;
+      if (!allowsCellEdit(left.owners[from.field], left.source, range.from, range.to, markup))
+        return false;
       const value = group
         ? left.source.slice(0, group.from) + markup + left.source.slice(group.to)
         : expanded.prefix + markup + expanded.suffix;

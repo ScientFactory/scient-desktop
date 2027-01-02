@@ -256,7 +256,7 @@ function readGrid(
         types,
       },
       ranges,
-      columns: columns?.map((c) => c.alignment) ?? [],
+      columns,
       spec: grid.spec.value,
       width: grid.width,
     });
@@ -307,7 +307,8 @@ function readGrid(
         while (ct > cf && /\s/u.test(src[ct - 1]!)) ct--;
         let colSpan = 1;
         let rowSpan = 1;
-        let align = columns[colCursor] ?? "left";
+        const column = columns?.[colCursor];
+        let align = column?.alignment ?? "left";
         const mcMatch = /^\\multicolumn\{(\d+)\}/u.exec(src.slice(cf, ct));
         if (mcMatch) {
           const specA = latexSourceArgument(src, cf + mcMatch[0].length);
@@ -382,10 +383,13 @@ function readGrid(
             content = null;
             restore();
           } else if (base === 0) {
-            for (let j = start; j < state.fields.length; j++) {
-              state.owners[j] = { row: rIndex, column: colCursor, loc: { from: cf, to: ct } };
-              state.fields[j] = { ...state.fields[j]!, cell: { row: rIndex, column: colCursor } };
-            }
+            state.ownTableCell(
+              start,
+              rIndex,
+              colCursor,
+              { from: cf, to: ct },
+              mcMatch ? undefined : column?.kind,
+            );
           }
         }
         state.invalid = prior;
