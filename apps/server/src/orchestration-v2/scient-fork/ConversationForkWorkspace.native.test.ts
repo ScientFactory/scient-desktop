@@ -52,7 +52,7 @@ import { ProjectionStoreV2 } from "../ProjectionStore.ts";
 import { ConversationForkService } from "./ConversationForkService.ts";
 import { observeCheckpointOwnership } from "./checkpointOwnershipCompletion.testkit.ts";
 import * as SqlClient from "effect/sql/SqlClient";
-import { layerFromPath as makeSqlitePersistenceLive } from "../../persistence/Sqlite.ts";
+import { layerFromMigratedPath as makeSqlitePersistenceLive } from "../../testUtils/migratedDatabaseFile.ts";
 import { forkConversation, conversationForkOf } from "../../../testkit/ConversationForkCommand.ts";
 
 const instanceId = ProviderInstanceId.make("codex");

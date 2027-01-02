@@ -2,21 +2,14 @@ const assert = require("node:assert/strict");
 const test = require("node:test");
 const { GATED, JOBS, jobFailures } = require("./ci-check.cjs");
 
-function normal(eventName = "pull_request", qualifyingPr = true) {
-  const needs = Object.fromEntries(
-    [...JOBS, "qualification"].map((job) => [job, { result: "success", outputs: {} }]),
-  );
-  if (eventName !== "merge_group" && eventName !== "push") needs.queue_ci.result = "skipped";
-  if (eventName === "push" || eventName === "schedule" || !qualifyingPr)
-    needs.qualification.result = "skipped";
-  for (const job of ["test_web_reused", "test_server_reused", "stable_contexts_reused"])
-    needs[job].result = "skipped";
-  return { needs, options: { eventName, qualifyingPr } };
+function normal(eventName = "pull_request") {
+  const needs = Object.fromEntries(JOBS.map((job) => [job, { result: "success", outputs: {} }]));
+  return { needs, eventName };
 }
-const failures = (f) => jobFailures(f.needs, f.options);
+const failures = (f) => jobFailures(f.needs, f.eventName);
 
 test("all events require successful applicable jobs and permit only expected housekeeping skips", () => {
-  for (const event of ["pull_request", "merge_group", "push"]) {
+  for (const event of ["pull_request", "push", "schedule"]) {
     const f = normal(event);
     assert.deepEqual(failures(f), []);
     for (const job of Object.keys(f.needs)) {
@@ -29,9 +22,12 @@ test("all events require successful applicable jobs and permit only expected hou
         );
       }
       f.needs[job].result = original;
+      const { [job]: _, ...others } = f.needs;
+      assert.deepEqual(failures({ ...f, needs: others }), [`${job}: missing`], event);
     }
+    f.needs.fork_archives.result = "skipped";
+    assert.ok(failures(f).includes("fork_archives: skipped without a reason"), event);
   }
-  assert.deepEqual(failures(normal("pull_request", false)), []);
 });
 
 test("every conditional lane needs explicit false outputs from a successful Changes job", () => {
@@ -51,37 +47,9 @@ test("every conditional lane needs explicit false outputs from a successful Chan
   }
 });
 
-test("only exact queue reuse can suppress unconditional suites and requires reporters", () => {
-  const f = normal("merge_group");
-  for (const job of [
-    "changes",
-    "lint",
-    "build",
-    "test",
-    "test_web",
-    "test_server",
-    ...Object.keys(GATED),
-  ])
-    f.needs[job].result = "skipped";
-  f.needs.queue_ci.outputs = {
-    reused: "true",
-    web_reports: "true",
-    server_reports: "true",
-    overleaf_windows: "true",
-  };
-  for (const job of ["test_web_reused", "test_server_reused", "stable_contexts_reused"])
-    f.needs[job].result = "success";
-  assert.deepEqual(failures(f), []);
-  f.needs.test_web_reused.result = "skipped";
-  assert.ok(failures(f).some((error) => error.includes("test_web_reused")));
-  f.needs.test_web_reused.result = "success";
-  f.needs.queue_ci.result = "failure";
-  assert.ok(failures(f).some((error) => error.includes("lint: skipped")));
-});
-
-test("false change outputs cannot excuse missing test/build lanes", () => {
-  for (const event of ["pull_request", "merge_group", "push"]) {
-    for (const job of ["build", "test", "test_web", "test_server"]) {
+test("false change outputs cannot excuse missing lint, test or build lanes", () => {
+  for (const event of ["pull_request", "push", "schedule"]) {
+    for (const job of ["lint", "build", "test", "test_web", "test_server"]) {
       const f = normal(event);
       for (const key of ["typecheck", "build", "test", "test_web", "test_server"])
         f.needs.changes.outputs[key] = "false";
@@ -91,34 +59,8 @@ test("false change outputs cannot excuse missing test/build lanes", () => {
   }
 });
 
-test("main reuses only confirmed exact queue qualification; unknown and missing jobs fail closed", () => {
-  const reusedPush = normal("push");
-  for (const job of [
-    "changes",
-    "lint",
-    "build",
-    "test",
-    "test_web",
-    "test_server",
-    "overleaf_windows",
-    ...Object.keys(GATED),
-  ])
-    reusedPush.needs[job].result = "skipped";
-  for (const job of ["test_web_reused", "test_server_reused", "stable_contexts_reused"])
-    reusedPush.needs[job].result = "success";
-  reusedPush.needs.queue_ci.outputs = {
-    reused: "true",
-    web_reports: "true",
-    server_reports: "true",
-    overleaf_windows: "true",
-  };
-  assert.deepEqual(failures(reusedPush), []);
-  reusedPush.needs.queue_ci.result = "failure";
-  assert.ok(failures(reusedPush).some((error) => error.includes("lint: skipped")));
+test("main accepts no skipped lane, and unknown and missing jobs fail closed", () => {
   const f = normal("push");
-  f.needs.queue_ci.outputs.reused = "false";
-  f.needs.lint.result = "skipped";
-  assert.ok(failures(f).some((error) => error.includes("lint")));
   f.needs.test_server.result = "skipped";
   f.needs.changes.outputs.test_server = "false";
   assert.ok(failures(f).some((error) => error.includes("test_server")));
@@ -126,25 +68,6 @@ test("main reuses only confirmed exact queue qualification; unknown and missing 
   assert.ok(failures(f).includes("Unknown CI job: new_lane"));
   delete f.needs.build;
   assert.ok(failures(f).includes("build: missing"));
-});
-
-test("the gate CLI requires the main PR receipt using the workflow's environment flag", () => {
-  const { spawnSync } = require("node:child_process");
-  const path = require("node:path");
-  const f = normal();
-  f.needs.qualification.result = "skipped";
-  for (const qualifying of ["true", "false"]) {
-    const result = spawnSync(process.execPath, [path.join(__dirname, "ci-check.cjs")], {
-      env: {
-        ...process.env,
-        RESULTS: JSON.stringify(f.needs),
-        GITHUB_EVENT_NAME: "pull_request",
-        QUALIFYING_PR: qualifying,
-      },
-      encoding: "utf8",
-    });
-    assert.equal(result.status, qualifying === "true" ? 1 : 0, result.stderr);
-  }
 });
 
 test("CI refuses missing native analyzers instead of accepting SwiftLint's optional local skip", (t) => {
@@ -179,47 +102,7 @@ test("CI refuses missing native analyzers instead of accepting SwiftLint's optio
   }
 });
 
-test("Windows Overleaf runs unless exact reuse carries its verified pass", () => {
-  for (const event of ["pull_request", "merge_group"]) {
-    const f = normal(event);
-    if (event === "merge_group") {
-      f.needs.queue_ci.outputs = { reused: "true", web_reports: "true", server_reports: "true" };
-      for (const job of ["test_web_reused", "test_server_reused", "stable_contexts_reused"])
-        f.needs[job].result = "success";
-    }
-    for (const result of ["skipped", "failure", "cancelled"]) {
-      f.needs.overleaf_windows.result = result;
-      assert.ok(failures(f).some((error) => error.startsWith("overleaf_windows:")));
-    }
-    delete f.needs.overleaf_windows;
-    assert.ok(failures(f).includes("overleaf_windows: missing"));
-  }
-  const f = normal("merge_group");
-  for (const job of ["test_web_reused", "test_server_reused", "stable_contexts_reused"])
-    f.needs[job].result = "success";
-  f.needs.overleaf_windows.result = "skipped";
-  for (const job of [
-    "changes",
-    "lint",
-    "build",
-    "test",
-    "test_web",
-    "test_server",
-    ...Object.keys(GATED),
-  ])
-    f.needs[job].result = "skipped";
-  f.needs.queue_ci.outputs = { reused: "true", web_reports: "true", server_reports: "true" };
-  assert.ok(failures(f).includes("overleaf_windows: skipped without a reason"));
-  f.needs.queue_ci.outputs.overleaf_windows = "false";
-  assert.ok(failures(f).includes("overleaf_windows: skipped without a reason"));
-  f.needs.queue_ci.outputs.overleaf_windows = "true";
-  assert.deepEqual(failures(f), []);
-  // A reuse claim that did not succeed never excuses the skip.
-  f.needs.queue_ci.result = "failure";
-  assert.ok(failures(f).some((error) => error.startsWith("overleaf_windows: skipped")));
-});
-
-test("the nightly run qualifies every lane fresh and cannot claim reuse", () => {
+test("the nightly run accepts no skipped lane", () => {
   const f = normal("schedule");
   assert.deepEqual(failures(f), []);
   for (const job of Object.keys(GATED)) {
@@ -228,21 +111,13 @@ test("the nightly run qualifies every lane fresh and cannot claim reuse", () => 
     for (const key of GATED[job]) g.needs.changes.outputs[key] = "false";
     assert.ok(failures(g).includes(`${job}: skipped without a reason`), job);
   }
-  f.needs.queue_ci = {
-    result: "success",
-    outputs: { reused: "true", web_reports: "true", server_reports: "true" },
-  };
-  f.needs.lint.result = "skipped";
-  assert.ok(failures(f).includes("lint: skipped without a reason"));
 });
 
 test("only plain test-lane failures are quarantine candidates", () => {
   const { quarantineCandidate } = require("./ci-check.cjs");
-  const f = normal("merge_group");
-  f.needs.queue_ci.outputs = { reused: "false" };
+  const f = normal();
   assert.equal(quarantineCandidate(f.needs, failures(f)), false);
   f.needs.test_web.result = "failure";
-  f.needs.qualification.result = "failure";
   assert.equal(quarantineCandidate(f.needs, failures(f)), true);
   for (const [job, result] of [
     ["build", "failure"],
@@ -255,8 +130,4 @@ test("only plain test-lane failures are quarantine candidates", () => {
     g.needs[job].result = result;
     assert.equal(quarantineCandidate(g.needs, failures(g)), false, `${job}: ${result}`);
   }
-  const receiptOnly = normal("merge_group");
-  receiptOnly.needs.queue_ci.outputs = { reused: "false" };
-  receiptOnly.needs.qualification.result = "failure";
-  assert.equal(quarantineCandidate(receiptOnly.needs, failures(receiptOnly)), false);
 });

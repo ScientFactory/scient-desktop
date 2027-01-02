@@ -66,7 +66,7 @@ import {
   layerWithRegistry as makeOrchestratorV2ReplayLayerWithRegistry,
   makeReplayServerConfig,
 } from "../../testkit/ProviderReplayHarness.ts";
-import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
+import { plainWorkspace } from "../../testkit/PlainWorkspace.ts";
 
 const Prompt = Schema.Struct({
   messageID: Schema.String,
@@ -159,7 +159,7 @@ it.live(
     Effect.scoped(
       Effect.gen(function* () {
         const name = "opencode-captured-dispatch";
-        const cwd = yield* checkpointWorkspace(name);
+        const cwd = yield* plainWorkspace(name);
         yield* Effect.promise(() => initializeScientProject({ root: cwd }));
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;

@@ -9,6 +9,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
@@ -195,6 +196,55 @@ it.layer(NodeServices.layer)("Claude capability probe SDK boundary", (it) => {
       );
       assert.equal(disabled, machineSnapshot);
       assert.equal(query.mock.calls.length, 2);
+    }).pipe(Effect.scoped),
+  );
+
+  // Other fakes answer `reload_skills`; a Claude Code that never does must not fail the probe.
+  it.effect("reports the account after five seconds without an answer about its skills", () =>
+    Effect.gen(function* () {
+      const cwd = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped({
+        prefix: "t3-claude-silent-skills-",
+      });
+      const query = vi.spyOn(ClaudeSdk, "query").mockImplementation(
+        () =>
+          ({
+            initializationResult: async () => ({
+              account: { email: "dev@example.com" },
+              commands: [{ name: "review", description: "", argumentHint: "" }],
+            }),
+            reloadSkills: () => new Promise(() => {}),
+            usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET: async () => ({
+              rate_limits_available: false,
+              rate_limits: null,
+            }),
+          }) as unknown as ReturnType<typeof ClaudeSdk.query>,
+      );
+      const waits: Array<number> = [];
+      const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+        waits.push(ms);
+        const elapsed = new AbortController();
+        setImmediate(() => elapsed.abort());
+        return elapsed.signal;
+      });
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          query.mockRestore();
+          timeout.mockRestore();
+        }),
+      );
+      const probing = yield* probeClaudeCapabilities(
+        decodeClaudeSettings({ homePath: cwd }),
+        process.env,
+        cwd,
+      ).pipe(Effect.forkScoped);
+      yield* Effect.promise(() =>
+        vi.waitFor(() => assert.isDefined(probing.pollUnsafe(), "The probe still waits."), 10_000),
+      );
+      const capabilities = yield* Fiber.join(probing);
+      assert.equal(capabilities?.email, "dev@example.com");
+      assert.deepEqual(capabilities?.slashCommands, [{ name: "review" }]);
+      assert.deepEqual(capabilities?.skills, []);
+      assert.deepEqual(waits, [5_000]);
     }).pipe(Effect.scoped),
   );
 

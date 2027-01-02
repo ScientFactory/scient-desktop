@@ -26,7 +26,6 @@ const { readWorkspace } = require("./ci-changes.cjs");
 const COPIED_PAYLOAD_PREFIXES = [
   "apps/web/public/",
   "apps/desktop/resources/",
-  "apps/desktop/prod-resources/",
   "apps/desktop/gnome-extension/",
   "patches/",
   "native/",
@@ -46,7 +45,6 @@ export function cannotAffectPackaging(path) {
     return !/^(?:licen[cs]e|copying|notice|third_party_notices|skill)\b/i.test(name);
   return (
     /\.(?:test|spec|testkit)\./.test(name) ||
-    /\.vitest\.config\./.test(name) ||
     /(?:^|\/)(?:__tests__|test|tests|fixtures|testkit|docs)\//.test(path)
   );
 }
@@ -232,10 +230,22 @@ export function needsWindowsPackaging(paths, context = null) {
   return false;
 }
 
-// Changes runs before dependency installation. Read the manifests from Git, including the side
-// where a removed or renamed dependency still existed.
+// A full commit ID always names the same manifests, so one process reads each commit once.
+const workspaceDirs = new Map();
 function remoteServerWorkspaceDirs(rev, cwd) {
   if (!/^[a-f0-9]{40,64}$/.test(rev ?? "")) return null;
+  const key = JSON.stringify([cwd, rev]);
+  const known = workspaceDirs.get(key);
+  if (known) return known;
+  const dirs = readRemoteServerWorkspaceDirs(rev, cwd);
+  // A failed read is not remembered, so the next call tries again.
+  if (dirs) workspaceDirs.set(key, dirs);
+  return dirs;
+}
+
+// Changes runs before dependency installation. Read the manifests from Git, including the side
+// where a removed or renamed dependency still existed.
+function readRemoteServerWorkspaceDirs(rev, cwd) {
   try {
     const git = (args, input) =>
       NodeChildProcess.execFileSync("git", args, {
@@ -443,7 +453,6 @@ export function needsLinuxPackaging(paths, context = null) {
     "apps/server/src/scient/overleaf/",
     "apps/server/src/scient/workspace/",
     "apps/server/src/workspace/",
-    "scripts/measure-linux-",
   ];
   for (const path of paths) {
     if (exact.has(path)) return true;
@@ -489,7 +498,7 @@ function detectChanges() {
     const context = { base, head };
     return {
       changed: needsWindowsPackaging(paths, context),
-      tier: event.pull_request || event.merge_group ? windowsPackagingTier(paths, context) : "full",
+      tier: event.pull_request ? windowsPackagingTier(paths, context) : "full",
       remote_server_changed: needsRemoteServerPackaging(paths, context),
       linux_changed: needsLinuxPackaging(paths, context),
     };

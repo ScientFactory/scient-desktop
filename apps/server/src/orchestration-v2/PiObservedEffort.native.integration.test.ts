@@ -14,7 +14,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { layerFromPath as makeSqlitePersistenceLive } from "../persistence/Sqlite.ts";
+import { layerFromMigratedPath as makeSqlitePersistenceLive } from "../testUtils/migratedDatabaseFile.ts";
 import * as ServerConfig from "../config.ts";
 import { makeScientPiAdapterV2 } from "./Adapters/ScientPiAdapter.testkit.ts";
 import * as ScientTestProviderHost from "../../testkit/ScientTestProviderHost.ts";

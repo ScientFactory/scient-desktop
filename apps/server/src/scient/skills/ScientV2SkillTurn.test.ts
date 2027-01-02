@@ -47,7 +47,7 @@ import {
 import { OrchestratorV2 } from "../../orchestration-v2/Orchestrator.ts";
 import { layerFromAdapters as makeLayer } from "../../orchestration-v2/ProviderAdapterRegistry.ts";
 import { layerWithRegistry as makeOrchestratorV2ReplayLayerWithRegistry } from "../../../testkit/ProviderReplayHarness.ts";
-import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
+import { plainWorkspace } from "../../../testkit/PlainWorkspace.ts";
 import { AgentInvocationContext } from "../operations/AgentInvocationContext.ts";
 import { dispatchScientOperation } from "../operations/AgentOperationDispatcher.ts";
 import {
@@ -123,7 +123,7 @@ it.live.each(
 )("$caseTitle", ({ driverName, testName: _testName }) =>
   Effect.scoped(
     Effect.gen(function* () {
-      const cwd = yield* checkpointWorkspace(`empty-skills-${driverName}`);
+      const cwd = yield* plainWorkspace(`empty-skills-${driverName}`);
       const fs = yield* FileSystem.FileSystem;
       yield* Effect.promise(() => initializeScientProject({ root: cwd }));
       const skillPath = `${cwd}/.scient/skills/project-method`;

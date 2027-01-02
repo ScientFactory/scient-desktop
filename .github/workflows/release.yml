@@ -252,19 +252,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           SOURCE_SHA: ${{ steps.inputs.outputs.source_sha }}
         run: |
-          set -euo pipefail
-          result="$(gh run list \
-            --repo "$GITHUB_REPOSITORY" \
-            --workflow ci.yml \
-            --commit "$SOURCE_SHA" \
-            --limit 20 \
-            --json headSha,status,conclusion)"
-          if ! jq -e --arg sha "$SOURCE_SHA" \
-            'any(.[]; .headSha == $sha and .status == "completed" and .conclusion == "success")' \
-            <<<"$result" >/dev/null; then
-            echo "No successful CI workflow was found for exact source $SOURCE_SHA." >&2
-            exit 1
-          fi
+          # SCIENT-FORK: the rule promotion uses too; pull request runs never count.
+          node .github/scripts/main-ci.cjs "$SOURCE_SHA"
 
       - id: meta
         name: Export immutable release metadata

@@ -71,7 +71,7 @@ export function registerRichExternalProjection(
     return "defer" as const;
   };
 
-  const unregister = persistence.registerExternalProjection((update) => {
+  const prepare = (update: MarkdownExternalUpdate) => {
     if (detached || session.pendingWriteback !== null) return null;
     if (resultFor(update) === null) {
       asked = update;
@@ -91,7 +91,19 @@ export function registerRichExternalProjection(
         throw new Error("The Rendered view changed before the outside change could be shown.");
       onShown(update.editVersion);
     };
-  });
+  };
+
+  /**
+   * Undo and redo steps go first, also before a change that cannot be merged with the text they
+   * pass through: the work's turn comes after them, and has the document ask again.
+   */
+  const waits = () => {
+    if (detached || !updates.has("step")) return false;
+    updates.run("outside", work);
+    return true;
+  };
+
+  const unregister = persistence.registerExternalProjection(prepare, waits);
 
   return () => {
     if (detached) return;

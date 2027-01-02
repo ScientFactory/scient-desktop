@@ -17,7 +17,7 @@ on:
       - "apps/server/src/scient/latex/managedLatexInstall.ts"
       - "apps/server/src/scient/latex/latexTexDirectory.ts"
       - "apps/server/src/processRunner.ts"
-      - "packages/shared/src/hostProcess.ts"
+      - "packages/shared/src/HostProcess.ts"
       - "scripts/stage-synctex-runtime.ts"
       # The build service's real-engine scenarios, run on the Linux leg.
       - "apps/server/src/scient/latex/LatexRealEngine.test.ts"

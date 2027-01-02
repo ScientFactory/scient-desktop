@@ -1,5 +1,5 @@
 import * as React from "react";
-import { beforeAll, beforeEach, chai, expect, vi } from "vite-plus/test";
+import { afterAll, beforeAll, beforeEach, chai, expect, vi } from "vite-plus/test";
 import { commands } from "vite-plus/test/browser";
 
 declare module "vite-plus/test/browser" {
@@ -36,6 +36,18 @@ Object.defineProperty(reactInternals, "recentlyCreatedOwnerStacks", {
 beforeAll(async () => {
   await commands.applyCpuThrottle();
 });
+
+// Announces what this frame runs to src/testUtils/browserStallReport.ts, when CI's browser records
+// are on.
+const announceStep = (step: string) =>
+  (globalThis as { __scientTestStep?: (step: string) => void }).__scientTestStep?.(step);
+let lastTest = "";
+beforeEach(({ task }) => {
+  lastTest = task.fullName;
+  announceStep(lastTest);
+});
+// The first hook registered is the last of its kind to run, so the file's own cleanup is covered.
+afterAll(() => announceStep(`finished ${lastTest}`));
 
 // vi.waitFor gives up after 1 s unless a call says otherwise, and has no config option.
 // GitHub's runners do layout-heavy work 4-7x slower than a developer Mac, so a wait that

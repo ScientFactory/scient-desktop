@@ -28,7 +28,7 @@ import * as ProjectStore from "../ProjectStore.ts";
 import * as ProjectionStore from "../ProjectionStore.ts";
 import * as Registry from "../ProviderAdapterRegistry.ts";
 import { layerWithRegistry as makeOrchestratorV2ReplayLayerWithRegistry } from "../../../testkit/ProviderReplayHarness.ts";
-import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
+import { plainWorkspace } from "../../../testkit/PlainWorkspace.ts";
 import { ConversationForkService } from "./ConversationForkService.ts";
 import { forkConversation } from "../../../testkit/ConversationForkCommand.ts";
 
@@ -60,7 +60,7 @@ const seedUnopenedHistory = Effect.fn("LazyHydration.seedUnopenedHistory")(funct
   const source = ThreadId.make(`lazy-${suffix}-source`);
   const target = ThreadId.make(`lazy-${suffix}-child`);
   const projectId = ProjectId.make(`lazy-${suffix}-project`);
-  const cwd = yield* checkpointWorkspace(`lazy-${suffix}-fork`);
+  const cwd = yield* plainWorkspace(`lazy-${suffix}-fork`);
   const sql = yield* SqlClient.SqlClient;
   const now = "2026-01-01T00:00:00.000Z";
   yield* (yield* ProjectStore.ProjectStoreV2).apply({

@@ -36,15 +36,15 @@ NodeTest.test("uses the newest successful reports per suite, ignoring failed one
     ...Array.from({ length: RUNS_PER_SUITE }, (_, index) =>
       ran(3 - index, [
         ...report("web", "src/a.test.ts", 10 + index),
-        ...report("server", "src/s.test.ts", 1),
+        ...report("server", "src/s.test.ts", 1 + index),
       ]),
     ),
   ];
   const weights = recentWeights(runs);
   // The failed web report is ignored; the median comes from the next three runs.
   NodeAssert.equal(weights.web["src/a.test.ts"], 11);
-  // Only the newest three server runs count, so the oldest sample is dropped.
-  NodeAssert.equal(weights.server["src/s.test.ts"], 1);
+  // Only the newest three server runs count (4, 1 and 2), so the oldest sample is dropped.
+  NodeAssert.equal(weights.server["src/s.test.ts"], 2);
 });
 
 NodeTest.test("a suite without a usable report falls back to the checked-in weights", () => {

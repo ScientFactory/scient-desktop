@@ -632,7 +632,11 @@ it.effect.each([
         assert.deepStrictEqual(yield* saved, monthlyOnly);
         // The repaired file's first engine does not start, so the one without it comes back.
         failStarts = 1;
-        yield* fileSystem.writeFileString(at("monthly.ts"), monthly);
+        // SCIENT-FORK:START — put in place whole: a held file is read again on a timer, and one read
+        // while it was being rewritten is empty, which defines nothing and clears its schedule.
+        yield* fileSystem.writeFileString(at(".monthly.ts"), monthly);
+        yield* fileSystem.rename(at(".monthly.ts"), at("monthly.ts"));
+        // SCIENT-FORK:END
         yield* Queue.offer(changed, { _tag: "Update", path: at("monthly.ts") });
         yield* waitForProblem(workflows, false);
         yield* workflows.sweep;

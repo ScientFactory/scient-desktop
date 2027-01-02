@@ -5,25 +5,15 @@ import {
 } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
-import { expect, vi } from "vite-plus/test";
+import { expect } from "vite-plus/test";
 
+import "./scientWindowPackages";
 import { openAppWindow, type SharedLocalStorage } from "./scientAppWindows";
 import {
   COMPOSER_DRAFT_STORAGE_KEY,
   DraftId,
   type ComposerThreadTarget,
 } from "../src/composerDraftStore";
-
-// Each suite gets its own worker so fresh window imports fit in the Node heap.
-// Vitest keeps factory results across vi.resetModules(). Load these real contracts
-// once per suite while each window gets fresh stores and listeners. Keep this
-// here because Chromium cannot mock loaded modules in the shared window helper.
-vi.mock(import("@t3tools/contracts/environmentHttp"), (load) => load());
-vi.mock(import("@t3tools/contracts/orchestrationV2"), (load) => load());
-vi.mock(import("@t3tools/contracts/relay"), (load) => load());
-vi.mock(import("@t3tools/contracts/rpc"), (load) => load());
-vi.mock(import("@t3tools/contracts/server"), (load) => load());
-vi.mock(import("@t3tools/contracts/settings"), (load) => load());
 
 export const ENVIRONMENT_ID = EnvironmentId.make("environment-local");
 
@@ -40,7 +30,17 @@ export async function openDraftWindow(storage: SharedLocalStorage) {
     subscribePromotion: appWindow.module.subscribeDraftThreadPromotion,
     canRestore: appWindow.module.canRestoreFailedComposerDraft,
     receiveStorageEvent: (key = COMPOSER_DRAFT_STORAGE_KEY) => appWindow.receiveStorageEvent(key),
-    [Symbol.dispose]: appWindow[Symbol.dispose],
+    [Symbol.dispose]: () => {
+      // As a real window does when it closes. A save left waiting would run in a later test, and
+      // both a write and reading what another window saved can schedule one more.
+      const flush = appWindow.module.flushComposerDraftPersistence;
+      flush();
+      queueMicrotask(() => {
+        flush();
+        flush();
+      });
+      appWindow[Symbol.dispose]();
+    },
   };
 }
 

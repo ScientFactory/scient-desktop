@@ -13,8 +13,12 @@ describe("CommandBlock", () => {
       { router: false },
     );
 
-    await userEvent.click(screen.getByRole("button", { name: "Copy command" }));
-    await expect.element(screen.getByRole("button", { name: "Copied" })).toBeInTheDocument();
+    // SCIENT-FORK:START — a slow click can return after the label it set is gone.
+    await Promise.all([
+      expect.element(screen.getByRole("button", { name: "Copied" })).toBeInTheDocument(),
+      userEvent.click(screen.getByRole("button", { name: "Copy command" })),
+    ]);
+    // SCIENT-FORK:END
     expect(writeText).toHaveBeenCalledWith("curl -fsSL https://t3.codes/install.sh | sh");
     writeText.mockRestore();
   });

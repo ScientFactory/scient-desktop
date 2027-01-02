@@ -17,9 +17,19 @@ const isRunning = (pid: number) => {
 describe.runIf(NodeFS.existsSync("/proc/self/task"))("stopChildProcessesBeforeExit", () => {
   it("kills zygote children before returning and leaves other helpers running", async () => {
     const spawnTitled = async (title: string) => {
-      const child = NodeChildProcess.spawn("sleep", ["60"], { argv0: title, stdio: "ignore" });
-      await new Promise((resolve) => child.once("spawn", resolve));
+      // SCIENT-FORK:START — "spawn" can fire before Linux sets the new program's command line, which
+      // then reads as empty, and no zygote is found. An answer from the program itself comes after.
+      const child = NodeChildProcess.spawn("cat", [], {
+        argv0: title,
+        stdio: ["pipe", "pipe", "ignore"],
+      });
+      const answered = Promise.withResolvers<unknown>();
+      child.once("error", answered.reject);
+      child.stdout.once("data", answered.resolve);
+      child.stdin.write("ready");
+      await answered.promise;
       return child;
+      // SCIENT-FORK:END
     };
     // Chromium rewrites a zygote's argv into one space-separated title.
     const zygote = await spawnTitled("/opt/T3 Code/t3code --type=zygote --no-sandbox");

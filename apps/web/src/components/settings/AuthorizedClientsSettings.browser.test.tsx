@@ -147,9 +147,12 @@ describe("PairingLinkListRow", () => {
     using write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
     await using screen = await renderRow({ endpointUrl: null, shareOpen: false });
 
-    await screen.getByRole("button", { name: "Copy code" }).click();
-
-    await expect.element(screen.getByRole("button", { name: "Copied" })).toBeVisible();
+    // SCIENT-FORK:START — a slow click can return after the label it set is gone.
+    await Promise.all([
+      expect.element(screen.getByRole("button", { name: "Copied" })).toBeVisible(),
+      screen.getByRole("button", { name: "Copy code" }).click(),
+    ]);
+    // SCIENT-FORK:END
     expect(write).toHaveBeenCalledWith("PAIRCODE");
   });
 
@@ -160,9 +163,12 @@ describe("PairingLinkListRow", () => {
       shareOpen: true,
     });
 
-    await screen.getByRole("button", { name: "Copy link" }).click();
-
-    await expect.element(screen.getByRole("button", { name: "Copied" })).toBeVisible();
+    // SCIENT-FORK:START — a slow click can return after the label it set is gone.
+    await Promise.all([
+      expect.element(screen.getByRole("button", { name: "Copied" })).toBeVisible(),
+      screen.getByRole("button", { name: "Copy link" }).click(),
+    ]);
+    // SCIENT-FORK:END
     await expect.element(screen.getByRole("button", { name: "Copy code only" })).toBeVisible();
   });
 
@@ -176,9 +182,12 @@ describe("PairingLinkListRow", () => {
     await expect.element(screen.getByRole("button", { name: "Copy link" })).not.toBeInTheDocument();
 
     await screen.rerender(row({ ...options, shareOpen: true }));
-    await screen.getByRole("button", { name: "Copy link" }).click();
-
-    await expect.element(screen.getByRole("button", { name: "Copied" })).toBeVisible();
+    // SCIENT-FORK:START — a slow click can return after the label it set is gone.
+    await Promise.all([
+      expect.element(screen.getByRole("button", { name: "Copied" })).toBeVisible(),
+      screen.getByRole("button", { name: "Copy link" }).click(),
+    ]);
+    // SCIENT-FORK:END
     expect(execCommand).toHaveBeenCalledWith("copy");
   });
 });

@@ -29,7 +29,7 @@ import { persistChatAttachments } from "../AttachmentPersistence.ts";
 import { resolveAttachmentPath } from "../attachmentStore.ts";
 import { ServerConfig } from "../config.ts";
 import { materializeGeneratedImageAttachment } from "../generatedImageAttachments.ts";
-import { layerFromPath as makeSqlitePersistenceLive } from "../persistence/Sqlite.ts";
+import { layerFromMigratedPath as makeSqlitePersistenceLive } from "../testUtils/migratedDatabaseFile.ts";
 import {
   attachmentHasReservations,
   reservationDirectory,

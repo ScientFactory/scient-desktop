@@ -2,8 +2,12 @@ import "vite-plus/test/config";
 import { defineConfig } from "vite-plus";
 
 import { testWorkerLimit } from "../shared/src/testing/workerLimit.ts";
+// SCIENT-FORK:START — short test files that leave nothing behind share a process.
+import { withSharedProcess } from "../shared/src/testing/sharedProcessProjects.ts";
+import pureUnitFiles from "./pureUnitFiles.json" with { type: "json" };
 
-export default defineConfig({
+const config = defineConfig({
+  // SCIENT-FORK:END
   run: {
     tasks: {
       test: {
@@ -29,3 +33,7 @@ export default defineConfig({
     ],
   },
 });
+
+// SCIENT-FORK:START
+export default withSharedProcess(config, pureUnitFiles);
+// SCIENT-FORK:END

@@ -4,6 +4,8 @@ import * as DateTime from "effect/DateTime";
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as HostPowerMonitor from "../background/HostPowerMonitor.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as Clock from "effect/Clock";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -25,6 +27,22 @@ const storageLayer = (database: "file" | "memory") =>
     Layer.provide(NodeServices.layer),
   );
 const layer = storageLayer("file");
+
+// Real time, without the rests between small batches, which HistoryPacing.scient.test.ts covers.
+let resting = true;
+const withoutRests = Effect.updateService(Clock.Clock, (clock) => ({
+  currentTimeMillisUnsafe: () => clock.currentTimeMillisUnsafe(),
+  currentTimeMillis: clock.currentTimeMillis,
+  currentTimeNanosUnsafe: () => clock.currentTimeNanosUnsafe(),
+  currentTimeNanos: clock.currentTimeNanos,
+  monotonicTimeNanosUnsafe: () => clock.monotonicTimeNanosUnsafe(),
+  monotonicTimeNanos: clock.monotonicTimeNanos,
+  sleep: (duration) => {
+    const ms = Duration.toMillis(duration);
+    // Its look for a cooler host runs every five seconds.
+    return clock.sleep(Duration.millis(ms === 5_000 ? 50 : !resting && ms < 1_000 ? 1 : ms));
+  },
+}));
 
 it.live("honors a persisted pause and resumes cleanup through the existing storage service", () =>
   Effect.gen(function* () {
@@ -244,6 +262,7 @@ it.live("retains a boost across thermal pressure and drains past the old 4 MiB l
         pending.value?.history?.activity === "unavailable" &&
         pending.value.history.pacing?.requested,
     );
+    resting = false;
     yield* monitor.report({ ...power, updatedAt: yield* DateTime.now });
     const done = yield* service.status.pipe(
       Stream.filter((s) => s?.history?.activity === "complete"),
@@ -255,5 +274,5 @@ it.live("retains a boost across thermal pressure and drains past the old 4 MiB l
         done.value.history?.pacing?.requested === false,
     );
     assert.deepEqual(yield* sql`PRAGMA integrity_check`, [{ integrity_check: "ok" }]);
-  }).pipe(Effect.provide(withPower("fair"))),
+  }).pipe(Effect.provide(withPower("fair")), withoutRests),
 );

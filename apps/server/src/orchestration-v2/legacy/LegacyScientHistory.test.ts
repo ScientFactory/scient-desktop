@@ -8,7 +8,7 @@ import * as Layer from "effect/Layer";
 import * as Tracer from "effect/Tracer";
 import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
-import { layerMemory as SqlitePersistenceMemory } from "../../persistence/Sqlite.ts";
+import { layerMemoryMigratedHere as SqlitePersistenceMemory } from "../../persistence/Sqlite.ts";
 import * as EventStore from "../EventStore.ts";
 import * as EventSink from "../EventSink.ts";
 import * as ProjectionStore from "../ProjectionStore.ts";

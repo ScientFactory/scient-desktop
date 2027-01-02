@@ -8812,7 +8812,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
            'provider_native', 'running', ${nowIso}, '{}')
       `;
         // SCIENT-FORK: an interrupted provider-native child keeps its thread ids and is still not
-        // routed, so a later attempt never takes its late events (RunExecutionService.test).
+        // routed, so a later attempt never takes its late events (runExecutionRouting.test).
         yield* sql`
         INSERT INTO orchestration_v2_projection_subagents (
           subagent_id, thread_id, run_id, parent_node_id, provider, origin, status, updated_at,

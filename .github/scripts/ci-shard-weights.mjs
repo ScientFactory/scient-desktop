@@ -56,8 +56,9 @@ export function collectReports(runs) {
       const complete = Array.from({ length: SHARDS[suite] }, (_, i) => i + 1).every((shard) =>
         byShard.has(shard),
       );
-      if (complete && byShard.size === SHARDS[suite] && bySuite[suite].length < RUNS_PER_SUITE)
-        bySuite[suite].push([...byShard.values()].map((entry) => entry.report));
+      if (!complete || byShard.size !== SHARDS[suite]) continue;
+      if (bySuite[suite].length === RUNS_PER_SUITE) continue;
+      bySuite[suite].push([...byShard.values()].map((entry) => entry.report));
     }
   }
   return bySuite;
@@ -212,12 +213,10 @@ if (
       "ci.yml",
       "--branch",
       "main",
-      "--event",
-      "push",
       "--status",
       "completed",
       "--limit",
-      "8",
+      "12",
       "--json",
       "databaseId",
     ]),

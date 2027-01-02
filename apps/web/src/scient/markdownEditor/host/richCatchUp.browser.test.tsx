@@ -65,12 +65,12 @@ async function renderRendered(
   // What Rendered's outside-change projection answers, each time the document asks it.
   const projected: unknown[] = [];
   const register = lease.registerExternalProjection;
-  vi.spyOn(lease, "registerExternalProjection").mockImplementation((prepare) =>
+  vi.spyOn(lease, "registerExternalProjection").mockImplementation((prepare, waits) =>
     register((update) => {
       const result = prepare(update);
       projected.push(result);
       return result;
-    }),
+    }, waits),
   );
   const mount = vi.spyOn(ScientMarkdownEditorView.prototype, "mount");
   let handle: MarkdownViewSwitch | null = null;
@@ -459,44 +459,54 @@ describe("a shown paired Rendered view the writer undoes in", () => {
     expect(screen.mainThreadParses).toEqual([]);
   });
 
-  it("takes an undo pressed during an outside change's parse first, then shows that change", async () => {
-    const parses = heldParses();
-    const before = longDocument("Before");
-    await using screen = await renderRendered("undo-during-outside", before, parses);
-    const { lease, controller } = screen;
-    const after = longDocument("After", "Section");
-    expect(
-      lease.applyEdit({
-        basedOnVersion: lease.getSnapshot().editVersion,
-        patches: [{ start: 0, end: before.length, replacement: after }],
-        origin: "source",
-        history: "new",
-      }).accepted,
-    ).toBe(true);
-    await expect.poll(() => heading(controller)).toBe("After");
-    await expect(lease.flushNow()).resolves.toBe(true);
-    parses.hold();
-    const outside = `Intro.\n\n${after}\nOutro.\n`;
-    screen.changeOnDisk(outside);
-    await expect.poll(() => parses.state.waiting.length).toBe(1);
-    const drafts = [lease.getSnapshot().draftSource];
-    const stopRecording = lease.subscribe(() => {
-      const draft = lease.getSnapshot().draftSource;
-      if (drafts.at(-1) !== draft) drafts.push(draft);
-    });
-    controller.view!.focus();
-    await userEvent.keyboard("{ControlOrMeta>}z{/ControlOrMeta}");
-    // Its own parse starts at once, not after the one for the outside change.
-    expect(parses.state.waiting).toHaveLength(2);
-    await userEvent.keyboard("{ControlOrMeta>}{Shift>}z{/Shift}{/ControlOrMeta}");
-    parses.release();
-    // The undo and the redo behind it, then the outside change: none lost, none out of order.
-    await expect.poll(() => controller.session.session.draftSource).toBe(outside);
-    stopRecording();
-    expect(drafts).toEqual([after, before, after, outside]);
-    expect(lease.getSnapshot()).toMatchObject({ draftSource: outside, conflict: null });
-    expect(screen.mainThreadParses).toEqual([]);
-  });
+  it.each([
+    { read: "", readsBetween: false },
+    // Source opening beside Rendered has the document read the file again, whenever it is ready.
+    // The change cannot be merged with the undone text, only with what the redo leaves.
+    { read: ", also when the file is read between them", readsBetween: true },
+  ])(
+    "takes an undo and a redo pressed during an outside change's parse first$read",
+    async ({ readsBetween }) => {
+      const parses = heldParses();
+      const before = longDocument("Before");
+      await using screen = await renderRendered("undo-during-outside", before, parses);
+      const { lease, controller } = screen;
+      const after = longDocument("After", "Section");
+      expect(
+        lease.applyEdit({
+          basedOnVersion: lease.getSnapshot().editVersion,
+          patches: [{ start: 0, end: before.length, replacement: after }],
+          origin: "source",
+          history: "new",
+        }).accepted,
+      ).toBe(true);
+      await expect.poll(() => heading(controller)).toBe("After");
+      await expect(lease.flushNow()).resolves.toBe(true);
+      parses.hold();
+      const outside = `Intro.\n\n${after}\nOutro.\n`;
+      screen.changeOnDisk(outside);
+      await expect.poll(() => parses.state.waiting.length).toBe(1);
+      const drafts = [lease.getSnapshot().draftSource];
+      const stopRecording = lease.subscribe(() => {
+        const draft = lease.getSnapshot().draftSource;
+        if (drafts.at(-1) === draft) return;
+        drafts.push(draft);
+        if (readsBetween && draft === before) queueMicrotask(() => lease.resumeExternalUpdates());
+      });
+      controller.view!.focus();
+      await userEvent.keyboard("{ControlOrMeta>}z{/ControlOrMeta}");
+      // Its own parse starts at once, not after the one for the outside change.
+      expect(parses.state.waiting).toHaveLength(2);
+      await userEvent.keyboard("{ControlOrMeta>}{Shift>}z{/Shift}{/ControlOrMeta}");
+      parses.release();
+      // The undo and the redo behind it, then the outside change: none lost, none out of order.
+      await expect.poll(() => controller.session.session.draftSource).toBe(outside);
+      stopRecording();
+      expect(drafts).toEqual([after, before, after, outside]);
+      expect(lease.getSnapshot()).toMatchObject({ draftSource: outside, conflict: null });
+      expect(screen.mainThreadParses).toEqual([]);
+    },
+  );
 
   it("refuses an edit made on older text, never replacing the document with the view's", async () => {
     const parses = heldParses();

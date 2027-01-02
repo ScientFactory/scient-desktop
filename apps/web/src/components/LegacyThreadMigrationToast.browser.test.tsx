@@ -179,6 +179,41 @@ it.each(recoveryCases)(
   },
 );
 
+it("replaces a running notice with each failure once, and clears it after a successful retry", async () => {
+  await using fixture = _createFixture();
+  fixture.cleanup.defer(() => _cleanupFixture0(fixture));
+  const running = { status: "running", totalThreadCount: 2 } as const;
+  const failed = { ...running, failed: true } as const;
+  const complete = { status: "complete", totalThreadCount: 2, pendingThreadCount: 0 } as const;
+  await publish(fixture, running);
+  fixture.root0 = fixture.stack.use(
+    await _fixtureRender(<AppToastProviders>{null}</AppToastProviders>),
+  );
+  using add = vi.spyOn(toastManager, "add");
+  const progress = page.getByText("Restoring your threads…", { exact: true });
+  const failure = page.getByText("Thread restoration needs attention", { exact: true });
+
+  await expect.element(progress).toBeVisible();
+  for (let i = 0; i < 2; i += 1) await publish(fixture, { ...failed, pendingThreadCount: 1 });
+  await expect.element(failure).toBeVisible();
+  await expect.element(progress).not.toBeInTheDocument();
+  await expect.element(page.getByText(/1 thread still needs restoration/)).toBeVisible();
+  expect(add).toHaveBeenCalledOnce();
+  expect(add).toHaveBeenLastCalledWith(expect.objectContaining({ type: "error", timeout: 0 }));
+  await publish(fixture, complete);
+  await expect.element(failure).not.toBeInTheDocument();
+  expect(add).toHaveBeenCalledOnce();
+
+  await publish(fixture, failed);
+  await expect.element(page.getByText(/Restoration could not be verified/)).toBeVisible();
+  await publish(fixture, running);
+  await expect.element(failure).not.toBeInTheDocument();
+  await expect.element(progress).toBeVisible();
+  await publish(fixture, complete);
+  await expect.element(progress).not.toBeInTheDocument();
+  expect(add).toHaveBeenCalledTimes(3);
+});
+
 function _createFixture() {
   const stack = new AsyncDisposableStack();
   const cleanup = new AsyncDisposableStack();

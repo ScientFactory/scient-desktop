@@ -43,7 +43,8 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
-import { layerFromPath, layerMemory } from "../../persistence/Sqlite.ts";
+import { layerMemory } from "../../persistence/Sqlite.ts";
+import { layerFromMigratedPath } from "../../testUtils/migratedDatabaseFile.ts";
 import * as ContextHandoffService from "../ContextHandoffService.ts";
 import * as ProjectionStore from "../ProjectionStore.ts";
 import * as EventStore from "../EventStore.ts";
@@ -1441,7 +1442,7 @@ const fileHandoffLayer = Layer.unwrap(
 
 const handoffDatabase = (filename: string) =>
   Layer.mergeAll(
-    ProjectionStore.layer.pipe(Layer.provideMerge(layerFromPath(filename))),
+    ProjectionStore.layer.pipe(Layer.provideMerge(layerFromMigratedPath(filename))),
     ContextHandoffService.layer.pipe(
       Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "scient-handoff-" })),
       Layer.provide(NodeServices.layer),

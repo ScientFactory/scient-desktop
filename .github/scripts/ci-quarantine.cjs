@@ -10,20 +10,9 @@ const DAY = 24 * 60 * 60 * 1000;
 // Never quarantinable, by job or step name (AGENTS.md: build, typecheck, format/lint,
 // documentation and provenance failures always block).
 const NEVER = /\b(build|typecheck|type check|lint|format|provenance|documentation)\b/i;
-// These fail only because other failed jobs did. Each is accepted only when every other failed
-// job of the run was itself fully quarantined, only in this one step, only with this output, and
-// only when every one of its earlier steps passed.
-const CONSEQUENCES = [
-  {
-    job: "Qualification receipt",
-    step: "Record complete qualification",
-    // The strict receipt check refused only failed needs (ci-queue-reuse.cjs writeReceipt).
-    evidence: /^Error: CI qualification is missing: ([a-z_]+: failure)(, [a-z_]+: failure)*$/m,
-  },
-];
 // A quarantined failure in `job` is accepted only beside a successful `witness` job whose `step`
 // passed, so a waived late installer failure cannot hide an unexercised WSL payload. A run that
-// skipped the `payload` step and the witness job (no WSL build: pull requests, queue, main) has
+// skipped the `payload` step and the witness job (no WSL build: pull requests, main) has
 // nothing to exercise.
 const WITNESSES = [
   {
@@ -40,8 +29,8 @@ const AFTER_FAILURE = /^(Post |Save |Upload |Run actions\/(upload-artifact|cache
 // they run after an earlier failure, so when one is skipped its own condition (such as its matrix
 // part, or a run without the WSL installer) was false.
 const RUN_DESPITE_FAILURE = [
-  "Verify SVG and PNG exports in Chromium",
-  "Explain Google's sign-in refusal in Electron's browser",
+  "Check mobile React Compiler coverage",
+  "Publish client wire benchmark report",
   "Publish transfer budget report",
   "Wait for the Linux prerequisites",
   "Download the Linux prerequisites",
@@ -53,9 +42,26 @@ const RUN_DESPITE_FAILURE = [
   "Launch the installed full WSL app",
   "Require the full WSL app to accept its server bytecode",
 ];
+// Steps that only one of ci.yml's `Test` jobs runs, also after a failure. Skipped there, it is a
+// check that never ran; on the other parts it was not theirs.
+const ONLY_IN_JOB = {
+  "Test mobile": "Test 2",
+  "Measure client wire benchmark": "Test 2",
+  "Verify SVG and PNG exports in Chromium": "Test 3",
+  "Explain Google's sign-in refusal in Electron's browser": "Test 3",
+  "Show a password's eye in Electron's browser": "Test 3",
+  "Save a download in Electron's browser": "Test 3",
+};
+// Steps the full Windows tier leaves to a job that `needs` the one in which they are skipped. Only
+// their success in that job shows that they ran; on the PR tier, which has no such job, they did not.
+const INSTALLED_APP = "windows_packaging / Windows packaging / Installed app";
+const RUN_DOWNSTREAM = {
+  "Install into a fresh folder and launch it": INSTALLED_APP,
+  "Require the fresh install to accept its server bytecode": INSTALLED_APP,
+};
 const GATE = "Check";
 // ci-check.cjs ADVISORY jobs: evidence and upkeep beside the gate, which never block.
-const ADVISORY_JOBS = ["Overleaf macOS", "Main dependency store"];
+const ADVISORY_JOBS = ["Overleaf macOS", "Main files for checkouts"];
 
 const ROW_KEYS = ["id", "job", "step", "test", "signature", "owner", "quarantined", "expires"];
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -90,8 +96,7 @@ function validateRegister(register) {
     }
     if (NEVER.test(row?.job ?? "") || NEVER.test(row?.step ?? ""))
       errors.push(`${name}: build, typecheck, lint, documentation and provenance never quarantine`);
-    if (row?.job === GATE || CONSEQUENCES.some((c) => c.job === row?.job))
-      errors.push(`${name}: ${row.job} is a gate, not a test`);
+    if (row?.job === GATE) errors.push(`${name}: ${row.job} is a gate, not a test`);
   }
   return errors;
 }
@@ -257,17 +262,27 @@ function ending(text) {
   return exit < 0 ? null : lines.slice(Math.max(0, exit - ENDING_LINES), exit).join("\n");
 }
 
+function mayBeSkipped(name, job, jobs) {
+  if (Object.hasOwn(ONLY_IN_JOB, name) && /^Test(?: \d+)?$/.test(job.name))
+    return job.name !== ONLY_IN_JOB[name];
+  if (Object.hasOwn(RUN_DOWNSTREAM, name)) {
+    const proof = jobs.find((other) => other.name === RUN_DOWNSTREAM[name]);
+    return (
+      proof?.conclusion === "success" &&
+      Boolean(proof.steps?.some((step) => step.name === name && step.conclusion === "success"))
+    );
+  }
+  return AFTER_FAILURE.test(name) || RUN_DESPITE_FAILURE.includes(name);
+}
+
 /** A failed job's steps must have run up to the failure, and only housekeeping skipped after. */
-function unrunSteps(job) {
+function unrunSteps(job, jobs) {
   const steps = job.steps ?? [];
   const first = steps.findIndex((step) => step.conclusion === "failure");
   return steps.filter(
     (step, index) =>
       (index < first && step.conclusion !== "success" && step.conclusion !== "skipped") ||
-      (index > first &&
-        step.conclusion === "skipped" &&
-        !AFTER_FAILURE.test(step.name) &&
-        !RUN_DESPITE_FAILURE.includes(step.name)) ||
+      (index > first && step.conclusion === "skipped" && !mayBeSkipped(step.name, job, jobs)) ||
       (step.conclusion !== "success" &&
         step.conclusion !== "skipped" &&
         step.conclusion !== "failure"),
@@ -275,12 +290,12 @@ function unrunSteps(job) {
 }
 
 /** Explains one failed Actions API job with open rows: the rows it matched, or why it blocks. */
-function explainJob(job, log, rows) {
+function explainJob(job, log, rows, jobs = [job]) {
   const candidates = rows.filter((row) => jobMatches(row.job, job.name));
   const failedSteps = (job.steps ?? []).filter((step) => step.conclusion === "failure");
   if (failedSteps.length === 0) return { blocked: `${job.name}: failed without a failed step` };
   if (typeof log !== "string" || log.length === 0) return { blocked: `${job.name}: no log` };
-  const unrun = unrunSteps(job);
+  const unrun = unrunSteps(job, jobs);
   if (unrun.length)
     return {
       blocked: `${job.name}: ${unrun.map((s) => `${s.name} (${s.conclusion})`).join(", ")} did not run`,
@@ -333,18 +348,12 @@ function evaluate({ jobs, logs, register, now = new Date() }) {
   );
   const blocked = [];
   const matched = [];
-  const consequences = [];
   for (const job of failed) {
     if (job.conclusion !== "failure") {
       blocked.push(`${job.name}: ${job.conclusion ?? job.status}`);
       continue;
     }
-    const consequence = CONSEQUENCES.find((c) => c.job === job.name);
-    if (consequence) {
-      consequences.push({ job, consequence });
-      continue;
-    }
-    const result = explainJob(job, logs[job.id], open);
+    const result = explainJob(job, logs[job.id], open, jobs);
     if (result.blocked) {
       const lapsed = expired.find((row) => jobMatches(row.job, job.name));
       blocked.push(
@@ -353,27 +362,6 @@ function evaluate({ jobs, logs, register, now = new Date() }) {
     } else matched.push(...result.matched);
   }
   const explained = new Set(matched.map((m) => m.job));
-  for (const { job, consequence } of consequences) {
-    const steps = (job.steps ?? []).filter((step) => step.conclusion === "failure");
-    const waited = [...explained];
-    const text = steps.length === 1 ? stepLog(logs[job.id] ?? "", steps[0]) : null;
-    const all = job.steps ?? [];
-    const earlier = all.slice(
-      0,
-      all.findIndex((step) => step.conclusion === "failure"),
-    );
-    if (
-      steps.length !== 1 ||
-      steps[0].name !== consequence.step ||
-      // Its own checks all ran and passed: only the wait for the other job failed.
-      earlier.some((step) => step.conclusion !== "success") ||
-      unrunSteps(job).length ||
-      !consequence.evidence.test((text ?? "").split(/\r?\n/).map(strip).join("\n")) ||
-      waited.length === 0 ||
-      !waited.every((name) => explained.has(name))
-    )
-      blocked.push(`${job.name}: not only a consequence of quarantined failures`);
-  }
   for (const { job: name, payload, witness, step: witnessStep } of WITNESSES) {
     if (!explained.has(name)) continue;
     const proof = jobs.find((job) => job.name === witness);
@@ -458,8 +446,9 @@ async function run({ github, context, core, registerText }) {
 module.exports = {
   ADVISORY_JOBS,
   AFTER_FAILURE,
-  CONSEQUENCES,
   WITNESSES,
+  ONLY_IN_JOB,
+  RUN_DOWNSTREAM,
   RUN_DESPITE_FAILURE,
   QUARANTINE_DAYS,
   REGISTER,

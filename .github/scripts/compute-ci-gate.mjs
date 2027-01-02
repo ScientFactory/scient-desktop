@@ -15,7 +15,7 @@ const ordinaryTest = (path) =>
 
 // How Compute is installed or set up: managed Python and its recipes, the R, Julia and bridge
 // kernels, the shared download code, and the native jobs themselves. Only these run the Intel Mac
-// on a pull request or in the queue; it takes the longest, and the nightly run covers the rest.
+// on a pull request; it takes the longest, and the nightly run covers the rest.
 export const COMPUTE_SETUP =
   /\/(?:managed-python\/|ManagedPython|PythonToolkit|ComputeRecipe|ArkKernel\.|RComputeRuntime\.|JuliaComputeRuntime\.|KernelComputeRuntime\.|PythonComputeRuntime\.|PythonPrivateKernel\.|BridgeHost\.|runtimeFiles\.|target\.|compute-recipes\.|publish-compute-recipe\.|scient-compute-recipes\.|scient-compute-python-kernel\.|compute-ci-gate\.mjs|compute-roles\.)/;
 
@@ -26,13 +26,21 @@ export function computeQualificationSuites(paths, context = null) {
     "apps/server/src/scient/compute/PythonKernel.integration.test.ts",
     "apps/server/src/scient/compute/PythonComputeService.integration.test.ts",
     "apps/server/src/scient/compute/FreshCompute.integration.test.ts",
+    // A unit test the kernel job also runs, for what Windows briefly locks.
+    "apps/server/src/scient/compute/PythonPrivateKernel.test.ts",
   ]);
-  // The product case runs in the Linux 3.12 leg of the kernel job, which every real-kernel
-  // run includes; changing only it needs only that leg.
-  const productOnly = "apps/server/src/scient/compute/ComputeProduct.integration.test.ts";
+  // The product, agent and results cases run in the Linux 3.12 leg of the kernel job, which every
+  // real-kernel run includes. Changing only them, the agent's tools or what a result records
+  // needs only that leg.
+  const productOnly = new Set([
+    "apps/server/src/scient/compute/ComputeProduct.integration.test.ts",
+    "apps/server/src/mcp/toolkits/compute/agentCompute.integration.test.ts",
+    "apps/server/src/mcp/toolkits/compute/handlers.ts",
+    "apps/server/src/scient/results/resultFreshness.integration.test.ts",
+    "apps/server/src/scient/results/resultRevisions.ts",
+  ]);
   const managedLock = "apps/server/src/scient/compute/managed-python/uv.lock";
   const managedOnly = new Set([
-    "apps/server/src/scient/compute/ManagedPythonProduct.live.test.ts",
     "apps/server/src/scient/compute/ManagedPythonProduct.bench.ts",
     "apps/server/src/scient/compute/ComputeRecipe.live.test.ts",
     "apps/server/src/scient/compute/managed-python/pyproject.toml",
@@ -47,7 +55,7 @@ export function computeQualificationSuites(paths, context = null) {
     ".github/scripts/compute-roles.mjs",
     ".pnpmfile.cjs",
     "apps/server/vite.config.ts",
-    "apps/server/src/atomicWrite.ts",
+    "packages/shared/src/atomicWrite.ts",
     "apps/server/scripts/compute-recipes.ts",
     "apps/server/scripts/publish-compute-recipe.ts",
     ".github/workflows/scient-compute-recipes.yml",
@@ -68,7 +76,7 @@ export function computeQualificationSuites(paths, context = null) {
     "packages/scient-execution/",
     "packages/scient-project-init/",
     "packages/scient-provider-runtime/",
-    "packages/shared/src/hostProcess",
+    "packages/shared/src/HostProcess",
   ];
   // Linux only: the nightly main run covers all four computers and catches what this misses.
   const broadExact = new Set([
@@ -85,7 +93,7 @@ export function computeQualificationSuites(paths, context = null) {
   let allPlatforms = false;
   let intel = false;
   for (const path of paths) {
-    if (ordinaryTest(path)) continue;
+    if (ordinaryTest(path) && !kernelOnly.has(path)) continue;
     if (path === "pnpm-lock.yaml") {
       if (lockfileAffectsClosure(context, ["t3"])) {
         realKernel = true;
@@ -101,7 +109,7 @@ export function computeQualificationSuites(paths, context = null) {
       continue;
     }
     if (
-      path === productOnly ||
+      productOnly.has(path) ||
       path === "packages/shared/src/savedDataView.ts" ||
       (path.startsWith("apps/server/src/scient/data/") && !path.endsWith(".scale.live.test.ts"))
     ) {

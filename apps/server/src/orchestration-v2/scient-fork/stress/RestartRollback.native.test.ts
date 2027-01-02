@@ -10,7 +10,7 @@ import * as Layer from "effect/Layer";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
-import { layerFromPath } from "../../../persistence/Sqlite.ts";
+import { layerFromMigratedPath } from "../../../testUtils/migratedDatabaseFile.ts";
 import { nativeImportRuntimeTestLayer } from "../../../scient/conversationImport/conversationImport.native-test-harness.ts";
 import { PROVIDER_ID } from "../../../scient/conversationImport/conversationImport.test-fixtures.ts";
 import { ProjectionStoreV2, layer as projectionLayer } from "../../ProjectionStore.ts";
@@ -33,7 +33,7 @@ it.live(
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const dir = yield* fs.makeTempDirectoryScoped({ prefix: "scient-fork-reopen-" });
-        const persistence = layerFromPath(NodePath.join(dir, "state.sqlite")).pipe(
+        const persistence = layerFromMigratedPath(NodePath.join(dir, "state.sqlite")).pipe(
           Layer.provide(NodeServices.layer),
         );
         const runtime = nativeImportRuntimeTestLayer(inertRegistry, {

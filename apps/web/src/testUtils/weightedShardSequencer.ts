@@ -3,22 +3,40 @@ import * as NodePath from "node:path";
 
 import { BaseSequencer, type TestSpecification } from "vite-plus/test/node";
 
+import { declaredCases } from "../../../../packages/shared/src/testing/declaredCases";
 import pureUnitFiles from "./pureUnitFiles.json" with { type: "json" };
 import shardWeights from "./shardWeights.json" with { type: "json" };
 
 const recordedSeconds: Readonly<Record<string, number>> = shardWeights;
-const UNRECORDED_FILE_SECONDS = 1;
-// Measured on CI shards: a browser file loads its module graph for 2-4 s before its first test,
-// which its recorded duration leaves out.
-const BROWSER_FILE_LOAD_SECONDS = 2.5;
-// A unit file loads its modules too, unless it shares a process that already has them.
+// A file without a recorded time is estimated from the cases it declares: the suite's seconds per
+// declared case, January 2027.
+const SECONDS_PER_BROWSER_CASE = 0.57;
+const SECONDS_PER_UNIT_CASE = 0.25;
+const SECONDS_PER_SHARED_UNIT_CASE = 0.015;
+// Unit files run beside the browser files and end about a minute before them, so a shard is as long
+// as its browser files. Over 42 CI shards, its seconds were 47 + 0.44 x browser + 0.12 x unit.
+const UNIT_SHARE = 0.25;
+// A unit file loads its modules before its first test, unless its process already has them.
 const UNIT_FILE_LOAD_SECONDS = 1;
 // The last shard also builds the web client and runs the performance checks: about 110 s, in which
-// it would run this many seconds of files.
-const LAST_SHARD_OTHER_WORK_SECONDS = 360;
+// it would run this many seconds of browser files.
+const LAST_SHARD_OTHER_WORK_SECONDS = 245;
 const sharedFiles = new Set<string>(pureUnitFiles);
 
-/** Longest-first allocation across both web projects, counting browser files' load time. */
+/** What one file adds to its shard, in seconds of browser tests. */
+function cost(key: string, file: string) {
+  const recorded = recordedSeconds[key];
+  if (/\.browser\.test\.tsx?$/u.test(key))
+    return recorded ?? declaredCases(file) * SECONDS_PER_BROWSER_CASE;
+  if (sharedFiles.has(key))
+    return UNIT_SHARE * (recorded ?? declaredCases(file) * SECONDS_PER_SHARED_UNIT_CASE);
+  return (
+    UNIT_SHARE *
+    (UNIT_FILE_LOAD_SECONDS + (recorded ?? declaredCases(file) * SECONDS_PER_UNIT_CASE))
+  );
+}
+
+/** Longest-first allocation across the web projects. */
 export class WeightedShardSequencer extends BaseSequencer {
   override async shard(files: TestSpecification[]) {
     const { index, count } = this.ctx.config.shard ?? { index: 1, count: 1 };
@@ -36,13 +54,7 @@ export class WeightedShardSequencer extends BaseSequencer {
     const weighted = files
       .map((spec) => {
         const key = NodePath.relative(this.ctx.config.root, spec.moduleId).replaceAll("\\", "/");
-        const recorded = recordedSeconds[key] ?? UNRECORDED_FILE_SECONDS;
-        const load = /\.browser\.test\.tsx?$/u.test(key)
-          ? BROWSER_FILE_LOAD_SECONDS
-          : sharedFiles.has(key)
-            ? 0
-            : UNIT_FILE_LOAD_SECONDS;
-        return { spec, key, seconds: recorded + load };
+        return { spec, key, seconds: cost(key, spec.moduleId) };
       })
       .toSorted((a, b) => b.seconds - a.seconds || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
 

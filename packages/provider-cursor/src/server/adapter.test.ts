@@ -4239,6 +4239,14 @@ const fakeCursorBackend = Effect.gen(function* () {
           );
           return;
         case "/agent.v1.AgentService/RunSSE":
+          // SCIENT-FORK:START — a run an earlier case left open retries here seconds later, and was
+          // counted and answered as this case's. Only a retry has an ID other than the original.
+          if (request.headers["x-request-id"] !== request.headers["x-original-request-id"]) {
+            response.statusCode = 404;
+            response.end();
+            return;
+          }
+          // SCIENT-FORK:END
           response.writeHead(200, { "content-type": "application/connect+proto" });
           if (backend.reply !== undefined) {
             pairRun(request, { stream: response });

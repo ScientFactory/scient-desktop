@@ -383,9 +383,7 @@ export const workflowContractTests = (files: ReadonlyArray<string>): string[] =>
   const touchesCiGateScripts = files.some(
     (file) =>
       file.startsWith(".github/scripts/") &&
-      /(?:ci-gate|ci-changes|ci-check|ci-queue-reuse|lockfile-impact|overleaf-platform-tests)/.test(
-        file,
-      ),
+      /(?:ci-gate|ci-changes|ci-check|lockfile-impact|overleaf-platform-tests)/.test(file),
   );
   if (touchesWorkflows || touchesCiGateScripts) {
     matched.add("scripts/ci-workflows.test.ts");

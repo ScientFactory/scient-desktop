@@ -793,7 +793,7 @@ Qualify through live V2 owners, not tests of the removed V1 engine or provider s
   `ConversationForkClaudeBoundary.integration.test.ts`, and provider replay gates:
   exact native proof, target changes, unavailable cloning, portable fallback, and source deletion.
 - `ContextHandoffBudget.test.ts`, `ContextHandoffService.test.ts`, `EffectWorker.test.ts`, and
-  `ProviderTurnStartService.test.ts`: whole-item budgeting, uncertain delivery, provisioning recovery,
+  `ProviderTurnStartService.scient.test.ts`: whole-item budgeting, uncertain delivery, provisioning recovery,
   durable receipts, and first-turn readiness.
 - `ConversationForkDispatch.test.ts`: mobile/MCP forks on the frozen path, numbered titles, side
   chats without fork state, rooms left behind, refusals without a receipt.

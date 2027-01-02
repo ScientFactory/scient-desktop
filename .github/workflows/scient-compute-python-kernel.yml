@@ -22,7 +22,7 @@ on:
       managed_python:
         type: boolean
         default: true
-      # Only the Compute product case changed: run it alone, on Linux with Python 3.12.
+      # Only the Compute product, agent or results case changed: run them alone, on Linux with Python 3.12.
       # Every real-kernel run includes it.
       python_product:
         type: boolean
@@ -49,8 +49,8 @@ permissions:
   contents: read
 
 concurrency:
-  # A Beta and a stable candidate can start from one commit; neither may wait for the other.
-  group: scient-compute-python-kernel-${{ github.event.pull_request.number || github.sha }}${{ inputs.platforms == 'intel' && format('-release-{0}', github.run_id) || '' }}
+  # Each run is its own group: a push, a nightly run, a Beta and a stable candidate can share a commit.
+  group: scient-compute-python-kernel-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -114,7 +114,7 @@ jobs:
             args:
               - --filter=t3...
       - name: Save lockfile verification
-        if: ${{ github.event_name != 'merge_group' && steps.pnpm_verified.outputs.cache-hit != 'true' }}
+        if: ${{ steps.pnpm_verified.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/pnpm-metadata/lockfile-verified.jsonl
@@ -186,7 +186,7 @@ jobs:
             args:
               - --filter=t3...
       - name: Save lockfile verification
-        if: ${{ github.event_name != 'merge_group' && steps.pnpm_verified.outputs.cache-hit != 'true' }}
+        if: ${{ steps.pnpm_verified.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/pnpm-metadata/lockfile-verified.jsonl
@@ -248,7 +248,7 @@ jobs:
             args:
               - --filter=t3...
       - name: Save lockfile verification
-        if: ${{ github.event_name != 'merge_group' && steps.pnpm_verified.outputs.cache-hit != 'true' }}
+        if: ${{ steps.pnpm_verified.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/pnpm-metadata/lockfile-verified.jsonl
@@ -335,9 +335,10 @@ jobs:
             src/preview/PortScannerPythonCompute.integration.test.ts
 
       # The gateway, durable service and a real kernel together: saved, dirty and restored
-      # source, retained figure bytes, and a relocated workspace refused. Linux only; the
-      # kernel suites above cover each platform and interpreter.
-      - name: Run the Compute product case on Python 3.12
+      # source, retained figure bytes, and a relocated workspace refused. Then the same through
+      # the agent's Compute tools, and the inputs a published script and notebook record. Linux
+      # only; the kernel suites above cover each platform and interpreter.
+      - name: Run the Compute product, agent and results cases on Python 3.12
         if: ${{ runner.os == 'Linux' && (matrix.python == 'both' || matrix.python == '3.12') }}
         working-directory: apps/server
         env:
@@ -348,9 +349,11 @@ jobs:
           export SCIENT_TEST_PYTHON
           report="$RUNNER_TEMP/compute-product.json"
           vp test run src/scient/compute/ComputeProduct.integration.test.ts \
+            src/mcp/toolkits/compute/agentCompute.integration.test.ts \
+            src/scient/results/resultFreshness.integration.test.ts \
             --project server-isolated --reporter=default --reporter=json --outputFile.json="$report"
           # The suite skips without SCIENT_TEST_PYTHON; a skip must not pass as a run.
-          node -e 'const r = require(process.argv[1]); if (r.numPassedTests !== 1 || r.numTotalTests !== 1) { console.error("Expected exactly one Compute product case to run", r.numPassedTests, r.numTotalTests); process.exit(1); }' "$report"
+          node -e 'const r = require(process.argv[1]); if (r.numPassedTests !== 3 || r.numTotalTests !== 3) { console.error("Expected the Compute product, agent and results cases to run", r.numPassedTests, r.numTotalTests); process.exit(1); }' "$report"
 
       - name: Check saved data views with DuckDB on Python 3.12
         if: ${{ runner.os == 'Linux' && (matrix.python == 'both' || matrix.python == '3.12') }}
@@ -414,7 +417,7 @@ jobs:
             args:
               - --filter=t3...
       - name: Save lockfile verification
-        if: ${{ github.event_name != 'merge_group' && steps.pnpm_verified.outputs.cache-hit != 'true' }}
+        if: ${{ steps.pnpm_verified.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/pnpm-metadata/lockfile-verified.jsonl
@@ -581,7 +584,7 @@ jobs:
             args:
               - --filter=t3...
       - name: Save lockfile verification
-        if: ${{ github.event_name != 'merge_group' && steps.pnpm_verified.outputs.cache-hit != 'true' }}
+        if: ${{ steps.pnpm_verified.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/pnpm-metadata/lockfile-verified.jsonl

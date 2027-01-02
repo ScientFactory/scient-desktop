@@ -1,7 +1,7 @@
 import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import type * as Context from "effect/Context";
 import { expect, it, vi } from "vite-plus/test";
-import { cdp, page, userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 
@@ -14,6 +14,7 @@ import {
   type FakeDriver,
 } from "../../test/fakeEnvironment";
 import { openApp } from "../../test/openApp";
+import { emulateTouch } from "../../test/scientTouch"; // SCIENT-FORK
 
 vi.mock("~/environments/primary/auth", { spy: true });
 vi.mock("~/components/ThreadRouteView", () => ({ ThreadRouteView: () => null }));
@@ -177,11 +178,9 @@ it("shares recent searches across tabs and keeps them for the session when stora
 });
 
 it("widens the header icon buttons' touch targets without covering each other", async () => {
-  const touch = async (enabled: boolean) => {
-    await cdp().send("Emulation.setTouchEmulationEnabled", { enabled, maxTouchPoints: 1 });
-  };
-  await touch(true);
-  await using _touch = { [Symbol.asyncDispose]: () => touch(false) };
+  // SCIENT-FORK:START — restores hover for the next file on this page.
+  await using _touch = await emulateTouch();
+  // SCIENT-FORK:END
   const { app } = await openSearchApp();
   await using _app = app;
   const projectsLocator = page.getByRole("combobox", { name: "Projects" });

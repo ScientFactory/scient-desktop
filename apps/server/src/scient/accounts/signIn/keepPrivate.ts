@@ -5,11 +5,15 @@ import type { PreviewTabId } from "@t3tools/contracts/preview";
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as NodeCrypto from "node:crypto";
 import * as Clock from "effect/Clock";
+import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import { AccountsService } from "../AccountsService.ts";
 
-const RETRY_MS = 2_000;
+/** How soon a held tab is tried again. */
+export const PrivacyRetryMs = Context.Reference<number>("scient/accounts/PrivacyRetryMs", {
+  defaultValue: () => 2_000,
+});
 /** A tab never closed is tried again less often the longer it holds, down to this. */
 const SLOWEST_RETRY_MS = 30_000;
 
@@ -37,6 +41,7 @@ export const keepPrivateUntil = Effect.fn("AccountsAgent.keepPrivateUntil")(func
   /** Shows the tab to the person when the hand-off appears. */
   readonly show: Effect.Effect<void>;
 }) {
+  const firstRetryMs = yield* PrivacyRetryMs;
   const { gone } = input;
   const settle = gone
     ? input.settle.pipe(Effect.flatMap((done) => (done ? Effect.succeed(true) : gone)))
@@ -75,15 +80,15 @@ export const keepPrivateUntil = Effect.fn("AccountsAgent.keepPrivateUntil")(func
   const hold =
     close === undefined
       ? Effect.gen(function* () {
-          for (let retryMs = RETRY_MS; ; retryMs = Math.min(retryMs * 2, SLOWEST_RETRY_MS)) {
+          for (let retryMs = firstRetryMs; ; retryMs = Math.min(retryMs * 2, SLOWEST_RETRY_MS)) {
             yield* Effect.sleep(retryMs);
             if (yield* settle) return;
           }
         })
       : Effect.gen(function* () {
           for (;;) {
-            for (let poll = 0; poll < input.waitMs / RETRY_MS; poll++) {
-              yield* Effect.sleep(RETRY_MS);
+            for (let poll = 0; poll < input.waitMs / firstRetryMs; poll++) {
+              yield* Effect.sleep(firstRetryMs);
               if (yield* accounts.handoffCancelled(handoffId)) break;
               if (yield* settle) return;
             }

@@ -83,10 +83,10 @@ NodeTest.test("known suite-specific inputs select only their consumer", () => {
     "apps/server/src/scient/compute/PythonKernel.integration.test.ts",
     "apps/server/src/scient/compute/PythonComputeService.integration.test.ts",
     "apps/server/src/scient/compute/FreshCompute.integration.test.ts",
+    "apps/server/src/scient/compute/PythonPrivateKernel.test.ts",
   ])
     NodeAssert.deepEqual(computeQualificationSuites([path]), kernel, path);
   for (const path of [
-    "apps/server/src/scient/compute/ManagedPythonProduct.live.test.ts",
     "apps/server/src/scient/compute/ManagedPythonProduct.bench.ts",
     "apps/server/src/scient/compute/ComputeRecipe.live.test.ts",
     "apps/server/src/scient/compute/managed-python/pyproject.toml",
@@ -108,6 +108,10 @@ NodeTest.test(
     for (const path of [
       "apps/server/src/scient/data/DataViews.ts",
       "apps/server/src/scient/data/DataViews.live.test.ts",
+      "apps/server/src/mcp/toolkits/compute/agentCompute.integration.test.ts",
+      "apps/server/src/mcp/toolkits/compute/handlers.ts",
+      "apps/server/src/scient/results/resultFreshness.integration.test.ts",
+      "apps/server/src/scient/results/resultRevisions.ts",
       "packages/shared/src/savedDataView.ts",
     ]) {
       NodeAssert.deepEqual(computeQualificationSuites([path]), suites(false, false, true, "linux"));
@@ -141,7 +145,7 @@ NodeTest.test("Compute's own code and how it runs select both suites on every sy
     "apps/server/src/scient/compute/NewRuntimeDependency.ts",
     "apps/server/src/scient/compute/bridge/scient_compute_bridge.py",
     "apps/server/src/scient/execution/LocalOwnedProcess.ts",
-    "apps/server/src/atomicWrite.ts",
+    "packages/shared/src/atomicWrite.ts",
     "apps/server/src/localEndpoints/OwnedLocalEndpointRegistry.ts",
     "packages/scient-compute/src/service.ts",
     "packages/contracts/src/scientCompute.ts",
@@ -154,7 +158,7 @@ NodeTest.test("Compute's own code and how it runs select both suites on every sy
     "packages/scient-execution/src/index.ts",
     "packages/scient-project-init/src/index.ts",
     "packages/scient-provider-runtime/src/index.ts",
-    "packages/shared/src/hostProcess.ts",
+    "packages/shared/src/HostProcess.ts",
     "apps/server/scripts/compute-recipes.ts",
     ".github/workflows/scient-compute-python-kernel.yml",
     ".github/scripts/match-windows-llvm.sh",
@@ -200,7 +204,7 @@ NodeTest.test("unit tests and the server's RPC fixture select nothing", () => {
     "apps/server/src/scient/compute/ComputeSessionService.test.ts",
     "apps/server/src/scient/compute/ComputeRpcServerTests.ts",
     "apps/server/src/preview/PortScanner.test.ts",
-    "apps/server/src/atomicWrite.test.ts",
+    "packages/shared/src/atomicWrite.test.ts",
     "apps/server/src/workspace/WorkspaceEntries.test.ts",
     "scripts/compute-ci-workflows.test.ts",
   ])
@@ -286,9 +290,12 @@ NodeTest.test("detector handles PRs, pushes, deletions/renames and unresolved co
     git("init", "--quiet");
     git("config", "user.name", "CI fixture");
     git("config", "user.email", "fixture@example.invalid");
-    NodeFS.mkdirSync(NodePath.join(directory, "apps/server/src"), { recursive: true });
-    NodeFS.writeFileSync(NodePath.join(directory, "apps/server/src/atomicWrite.ts"), "fixture\n");
-    git("add", "apps");
+    NodeFS.mkdirSync(NodePath.join(directory, "packages/shared/src"), { recursive: true });
+    NodeFS.writeFileSync(
+      NodePath.join(directory, "packages/shared/src/atomicWrite.ts"),
+      "fixture\n",
+    );
+    git("add", "packages");
     git("-c", "core.hooksPath=/dev/null", "commit", "--quiet", "-m", "baseline");
     const base = git("rev-parse", "HEAD");
     NodeAssert.deepEqual(detect({ before: base }, base), {
@@ -299,10 +306,10 @@ NodeTest.test("detector handles PRs, pushes, deletions/renames and unresolved co
       platforms: "none",
     });
     NodeFS.renameSync(
-      NodePath.join(directory, "apps/server/src/atomicWrite.ts"),
+      NodePath.join(directory, "packages/shared/src/atomicWrite.ts"),
       NodePath.join(directory, "moved.txt"),
     );
-    git("add", "apps", "moved.txt");
+    git("add", "packages", "moved.txt");
     git("-c", "core.hooksPath=/dev/null", "commit", "--quiet", "-m", "move out of scope");
     const head = git("rev-parse", "HEAD");
     const runtime = {
@@ -315,7 +322,6 @@ NodeTest.test("detector handles PRs, pushes, deletions/renames and unresolved co
     // A comparison that can't be resolved runs everything, the product case and Intel Mac included.
     const failOpen = { ...runtime, python_product: "true", platforms: "all" };
     NodeAssert.deepEqual(detect({ pull_request: { base: { sha: base } } }, head), runtime);
-    NodeAssert.deepEqual(detect({ merge_group: { base_sha: base } }, head), runtime);
     NodeAssert.deepEqual(detect({ before: base }, head), runtime);
     NodeAssert.deepEqual(detect({ before: "0".repeat(40) }, head), failOpen);
     NodeAssert.deepEqual(detect({}, head), failOpen);

@@ -2,7 +2,10 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { EnvironmentId, NodeId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
+import {
+  OrchestrationV2ForceStopThreadError,
+  type OrchestrationV2ThreadProjection,
+} from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -335,3 +338,42 @@ describe("OrchestratorMcpService delegate target recovery", () => {
     ),
   );
 });
+
+// The reason itself is raised in ForceStop.scient.test.ts, where a follow-up already runs.
+it.effect.each([
+  { reason: "superseded", code: "thread_not_interruptible" },
+  { reason: undefined, code: "orchestration_error" },
+] as const)("a Force stop refused as $reason tells an MCP client $code", ({ reason, code }) =>
+  Effect.gen(function* () {
+    const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+    const error = yield* Effect.flip(
+      service.forceStopThread(
+        {
+          ...scope,
+          thread: undefined,
+          client: { sessionId: "external", label: "External", access: "full-access" },
+        },
+        { threadId: parentThreadId, runId: RunId.make("run:g5-earlier") },
+      ),
+    );
+    assert.equal(error.code, code);
+  }).pipe(
+    Effect.provide(
+      serviceLayer({
+        providers: [],
+        threads: {
+          getThreadShell: () =>
+            Effect.succeed({ ...parentProjection([]).thread, deletedAt: null } as never),
+          getProjectThreadRecords: () => Effect.succeed(parentProjection([])),
+          forceStopThread: ({ threadId }) =>
+            Effect.fail(
+              new OrchestrationV2ForceStopThreadError({
+                threadId,
+                ...(reason === undefined ? {} : { reason }),
+              }),
+            ),
+        },
+      }),
+    ),
+  ),
+);

@@ -1,6 +1,6 @@
 name: Windows Packaging
 
-# Pull requests, merge groups and main pushes qualify the slim installer that releases ship. The
+# Pull requests and main pushes qualify the slim installer that releases ship. The
 # full installer with the WSL runtime, which no release ships yet, is built and qualified only
 # when the caller asks for it: CI's nightly and manual runs.
 on:
@@ -25,7 +25,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: windows-packaging-${{ github.event.pull_request.number || github.ref }}
+  group: windows-packaging-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -66,14 +66,14 @@ jobs:
           path: windows-prerequisites/
           if-no-files-found: error
 
-  # SCIENT-FORK:START — the web client for the installer below, built on Linux as releases build
-  # it, while the installer job sets up. That job never waits for it: when it is not ready, the
-  # installer job builds the client itself. The Windows copy is only a check: it proves, beside
-  # the installer instead of inside it, that the client still builds there with Windows' own
-  # packages and their licenses. Both are required. Other events build it in the installer job.
-  web_client:
-    name: Windows packaging / Web client (${{ matrix.os }})
-    if: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
+  # SCIENT-FORK:START — the web client, server and desktop bundles for the installer below, built
+  # on Linux as releases build them, while the installer job sets up. That job waits for them only
+  # briefly and otherwise builds them itself. The Windows copy is only a check: it proves, beside
+  # the installer instead of inside it, that everything still builds there with Windows' own
+  # packages and their licenses. Both are required. Other events build in the installer job.
+  app_bundles:
+    name: Windows packaging / App bundles (${{ matrix.os }})
+    if: ${{ github.event_name == 'pull_request' }}
     strategy:
       fail-fast: false
       matrix:
@@ -81,11 +81,28 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
-      # As in the installer job.
-      - name: Use the D drive for temporary files
+      # The runner's C: drive is slow for many small files; its D: drive, which holds the
+      # workspace, is several times faster. Temporary files (build stages, Python
+      # environments, extracted archives) go there.
+      - &d_drive
+        name: Use the D drive for temporary files
         if: ${{ runner.os == 'Windows' }}
         shell: bash
         run: printf 'TEMP=%s\nTMP=%s\n' "$RUNNER_TEMP" "$RUNNER_TEMP" >> "$GITHUB_ENV"
+      - &locate_msvc
+        name: Locate the MSVC toolset
+        if: ${{ runner.os == 'Windows' }}
+        id: msvc
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $installPath = & $vswhere -products * -latest -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (!$installPath) { throw "Visual Studio C++ tools are unavailable" }
+          $toolset = Get-ChildItem (Join-Path $installPath 'VC\Tools\MSVC') -Directory | Sort-Object { [version]$_.Name } | Select-Object -Last 1
+          "install_path=$installPath" >> $env:GITHUB_OUTPUT
+          "spectre=$(Join-Path $toolset.FullName 'lib\spectre')" >> $env:GITHUB_OUTPUT
+          "toolset=$($toolset.Name)" >> $env:GITHUB_OUTPUT
+          "image=$env:ImageVersion" >> $env:GITHUB_OUTPUT
       # The installer job's checkout, for the same reasons.
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         env: *checkout_env
@@ -107,22 +124,38 @@ jobs:
       # packages. Without the store, whose restore alone took about 45 s.
       - name: Install dependencies
         run: vp install --filter=@t3tools/desktop... --filter=t3... --filter=@t3tools/scripts...
+      # The server build compiles the file publication helper for its own host.
+      - &msvc_environment
+        name: Initialize the MSVC compiler environment
+        if: ${{ runner.os == 'Windows' }}
+        shell: pwsh
+        env:
+          INSTALL_PATH: ${{ steps.msvc.outputs.install_path }}
+        run: |
+          & "$env:INSTALL_PATH\Common7\Tools\Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
+          Get-Command cl.exe -ErrorAction Stop | Out-Null
+          foreach ($name in @('PATH', 'INCLUDE', 'LIB', 'LIBPATH')) {
+            $value = [Environment]::GetEnvironmentVariable($name)
+            if (!$value) { throw "Missing compiler environment variable: $name" }
+            "$name=$value" >> $env:GITHUB_ENV
+          }
       - name: Align qualification package versions
         run: node scripts/update-release-package-versions.ts 0.6.22
-      - name: Build the web client
+      # The server's bundle holds a copy of the web client, and the packager reads only these two.
+      - name: Build the web client, server and desktop
         env:
           APP_VERSION: 0.6.22
-        run: vp run --filter @t3tools/web build
-      - name: Pack the web client
+        run: vp run build:desktop:bundle
+      - name: Pack the bundles
         if: ${{ runner.os == 'Linux' }}
         run: |
           set -euo pipefail
-          tar -C apps/web -cf - dist | zstd -3 -T0 -q -o "$RUNNER_TEMP/web-client.tar.zst"
+          tar -cf - apps/server/dist apps/desktop/dist-electron | zstd -3 -T0 -q -o "$RUNNER_TEMP/app-bundles.tar.zst"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         if: ${{ runner.os == 'Linux' }}
         with:
-          name: windows-packaging-web-client
-          path: ${{ runner.temp }}/web-client.tar.zst
+          name: windows-packaging-app-bundles
+          path: ${{ runner.temp }}/app-bundles.tar.zst
           if-no-files-found: error
           retention-days: 1
           compression-level: 0
@@ -137,11 +170,19 @@ jobs:
     permissions:
       contents: read
       actions: read
+    env:
+      # The PR tier checks the installed app in this job, the full tier in installed_windows.
+      INSTALLED_APP_ELSEWHERE: ${{ inputs.tier != 'pr' }}
+    # The installer and the WSL payload this execution uploaded, for the jobs below that `need` this
+    # one. GitHub reruns those whenever this job runs again, and rerunning only them keeps its
+    # artifacts, so what they pass is always the installer of this job's latest execution.
     # The exact WSL payload this execution uploaded, for qualify_wsl_runtime. The first step and
     # the step after a successful upload both record the attempt, so a payload that an earlier
     # attempt of this job reported, or an upload that failed, never matches. Empty without WSL.
     outputs:
       started_attempt: ${{ steps.execution.outputs.attempt }}
+      installer_attempt: ${{ steps.installer_upload.outputs.artifact-id != '' && github.run_attempt || '' }}
+      installer_artifact_id: ${{ steps.installer_upload.outputs.artifact-id }}
       wsl_attempt: ${{ steps.wsl_uploaded.outputs.attempt }}
       wsl_artifact_id: ${{ steps.wsl_uploaded.outputs.artifact_id }}
       wsl_sha256: ${{ steps.wsl_uploaded.outputs.sha256 }}
@@ -151,113 +192,8 @@ jobs:
         id: execution
         shell: bash
         run: echo "attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
-      # The runner's C: drive is slow for many small files; its D: drive, which holds the
-      # workspace, is several times faster. Temporary files (build stages, Python
-      # environments, extracted archives) go there.
-      - name: Use the D drive for temporary files
-        if: ${{ runner.os == 'Windows' }}
-        shell: bash
-        run: printf 'TEMP=%s\nTMP=%s\n' "$RUNNER_TEMP" "$RUNNER_TEMP" >> "$GITHUB_ENV"
-      # Caches here are saved only by pushes to main and read by every run. A pull request
-      # saving its own copies fills the repository's 10 GB cache and evicts main's.
-      # T3's build check needs the Spectre libraries folder of the latest MSVC toolset, so
-      # that folder is cached by toolset version; the installer runs only without it.
-      - name: Locate the MSVC toolset
-        id: msvc
-        shell: pwsh
-        run: |
-          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-          $installPath = & $vswhere -products * -latest -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-          if (!$installPath) { throw "Visual Studio C++ tools are unavailable" }
-          $toolset = Get-ChildItem (Join-Path $installPath 'VC\Tools\MSVC') -Directory | Sort-Object { [version]$_.Name } | Select-Object -Last 1
-          "install_path=$installPath" >> $env:GITHUB_OUTPUT
-          "spectre=$(Join-Path $toolset.FullName 'lib\spectre')" >> $env:GITHUB_OUTPUT
-          "toolset=$($toolset.Name)" >> $env:GITHUB_OUTPUT
-          "image=$env:ImageVersion" >> $env:GITHUB_OUTPUT
-      - name: Restore Spectre-mitigated MSVC libraries
-        id: spectre_cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        with:
-          path: ${{ steps.msvc.outputs.spectre }}
-          key: msvc-spectre-v1-${{ steps.msvc.outputs.toolset }}
-      # The Visual Studio Installer takes minutes and needs nothing from the checkout, so it
-      # runs while the job checks out and installs; the compiler step waits for it.
-      - name: Start installing Spectre-mitigated MSVC libraries
-        if: ${{ steps.spectre_cache.outputs.cache-hit != 'true' }}
-        shell: pwsh
-        env:
-          INSTALL_PATH: ${{ steps.msvc.outputs.install_path }}
-        run: |
-          $installPath = $env:INSTALL_PATH
-          $setupExe = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\setup.exe"
-          $status = Join-Path $env:RUNNER_TEMP 'spectre-status'
-          $script = Join-Path $env:RUNNER_TEMP 'spectre-install.ps1'
-          @"
-          `$code = 1
-          try {
-            `$process = Start-Process -FilePath '$setupExe' -ArgumentList 'modify', '--installPath', '"$installPath"', '--add', 'Microsoft.VisualStudio.Component.VC.Runtimes.x86.x64.Spectre', '--quiet', '--norestart' -Wait -PassThru -NoNewWindow
-            if (`$null -ne `$process) { `$code = `$process.ExitCode }
-          } finally {
-            Set-Content -LiteralPath '$status.partial' -Value `$code
-            Move-Item -LiteralPath '$status.partial' -Destination '$status' -Force
-          }
-          "@ | Set-Content -LiteralPath $script
-          Start-Process -FilePath pwsh -ArgumentList '-NoProfile', '-File', $script -WindowStyle Hidden
-      # SCIENT-FORK:START — the published 0.6.21 downloads, verifies and installs while the
-      # candidate builds; "Finish installing 0.6.21" waits for it, within a limit, and the
-      # upgrade step then installs the candidate over it.
-      - name: Start installing 0.6.21 for the upgrade
-        if: ${{ inputs.tier != 'pr' }}
-        shell: pwsh
-        run: |
-          # A folder other users may change (C:\ passes that on to new folders), under a root
-          # they cannot replace: the installer must protect it, or the helper refuses itself.
-          $installDir = Join-Path "$env:SystemDrive\" 'scient-install-upgrade'
-          "SCIENT_PACKAGING_INSTALL=$installDir" >> $env:GITHUB_ENV
-          $status = Join-Path $env:RUNNER_TEMP 'stable-install-status'
-          $log = Join-Path $env:RUNNER_TEMP 'stable-install.log'
-          $script = Join-Path $env:RUNNER_TEMP 'stable-install.ps1'
-          @"
-          `$code = 1
-          # Each stage is logged as it starts, so a stage that never ends names itself.
-          function Write-Stage([string] `$text) { Add-Content -LiteralPath '$log' -Value "`$([DateTime]::UtcNow.ToString('HH:mm:ss')) `$text" }
-          try {
-            `$ErrorActionPreference = 'Stop'
-            # The progress display slows Invoke-WebRequest's download several times over.
-            `$ProgressPreference = 'SilentlyContinue'
-            `$oldInstaller = Join-Path '$env:RUNNER_TEMP' 'Scient-0.6.21-x64.exe'
-            Write-Stage 'Downloading the 0.6.21 installer'
-            # A connection that does not open in 30 s, or a download that stops for 60 s, fails.
-            Invoke-WebRequest 'https://github.com/ScientFactory/scient-desktop/releases/download/v0.6.21/Scient-0.6.21-x64.exe' -OutFile `$oldInstaller -ConnectionTimeoutSeconds 30 -OperationTimeoutSeconds 60
-            Write-Stage "Checking the SHA-256 of the `$((Get-Item -LiteralPath `$oldInstaller).Length) bytes downloaded"
-            `$expectedDigest = '173891f53b4d03c15fd9e551a0bb298fc9cac5ed128176cdd9f5ceb0e6a0a409'
-            if ((Get-FileHash `$oldInstaller -Algorithm SHA256).Hash.ToLowerInvariant() -ne `$expectedDigest) { throw 'Stable installer checksum mismatch' }
-            `$env:SCIENT_NEXT_HOME = Join-Path '$env:RUNNER_TEMP' 'scient-upgrade-profile'
-            `$env:APPDATA = Join-Path '$env:RUNNER_TEMP' 'scient-upgrade-appdata'
-            Write-Stage 'Running the 0.6.21 installer'
-            `$process = Start-Process `$oldInstaller -ArgumentList '/S', '/D=$installDir' -Wait -PassThru
-            Write-Stage "The 0.6.21 installer exited `$(`$process.ExitCode)"
-            if (`$process.ExitCode -ne 0) { throw "Installer failed for 0.6.21 with exit `$(`$process.ExitCode)" }
-            `$exe = Join-Path '$installDir' 'Scient.exe'
-            if (!(Test-Path `$exe)) { throw 'Installed executable missing' }
-            # electron-builder writes the Windows product version with a fourth
-            # revision component, including for the published 0.6.21 installer.
-            `$installedVersion = (Get-Item `$exe).VersionInfo.ProductVersion
-            Add-Content -LiteralPath '$log' -Value "Installed Windows product version: `$installedVersion"
-            if (`$installedVersion -ne '0.6.21.0') { throw "Installed version `$installedVersion is not 0.6.21.0" }
-            `$code = 0
-          } catch {
-            Add-Content -LiteralPath '$log' -Value (`$_ | Out-String)
-          } finally {
-            Set-Content -LiteralPath '$status.partial' -Value `$code
-            Move-Item -LiteralPath '$status.partial' -Destination '$status' -Force
-          }
-          "@ | Set-Content -LiteralPath $script
-          # For the bounded wait in "Finish installing 0.6.21".
-          "SCIENT_STABLE_INSTALL_STARTED=$([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())" >> $env:GITHUB_ENV
-          $background = Start-Process -FilePath pwsh -ArgumentList '-NoProfile', '-File', $script -WindowStyle Hidden -PassThru
-          "SCIENT_STABLE_INSTALL_PID=$($background.Id)" >> $env:GITHUB_ENV
-      # SCIENT-FORK:END
+      - *d_drive
+      - *locate_msvc
       # Already one commit, no tags, LFS or submodules; the build reads only HEAD's hash. The
       # checkout's time is mostly the download of each checked-out file, so it leaves out what
       # nothing here reads: reference repositories, test files (no build input imports one),
@@ -277,6 +213,49 @@ jobs:
             !*.test.*
             /native/resource-monitor/
           sparse-checkout-cone-mode: false
+      # Caches here are saved only by pushes to main and read by every run. A pull request
+      # saving its own copies fills the repository's 10 GB cache and evicts main's.
+      # As release.yml does: the resource monitor binary, by its sources, reused when present.
+      - name: Restore the resource monitor
+        id: resource_monitor_cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          enableCrossOsArchive: true
+          path: native/resource-monitor/target/x86_64-pc-windows-msvc/release/scient-resource-monitor.exe
+          key: resource-monitor-x86_64-pc-windows-msvc-${{ hashFiles('.cargo/config.toml', 'native/resource-monitor/Cargo.lock', 'native/resource-monitor/Cargo.toml', 'native/resource-monitor/build.rs', 'native/resource-monitor/src/**') }}
+      # T3's build check wants the Spectre libraries folder of the latest MSVC toolset, but only
+      # before it compiles the resource monitor; nothing links them. So they are restored (300 MB)
+      # only then, and on runs with WSL (nightly and manual), which keep the cache current.
+      - name: Restore Spectre-mitigated MSVC libraries
+        if: ${{ inputs.wsl || steps.resource_monitor_cache.outputs.cache-hit != 'true' }}
+        id: spectre_cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ${{ steps.msvc.outputs.spectre }}
+          key: msvc-spectre-v1-${{ steps.msvc.outputs.toolset }}
+      # The Visual Studio Installer takes minutes, so it runs while the job installs its
+      # dependencies; "Finish installing" waits for it.
+      - name: Start installing Spectre-mitigated MSVC libraries
+        if: ${{ steps.spectre_cache.outcome == 'success' && steps.spectre_cache.outputs.cache-hit != 'true' }}
+        shell: pwsh
+        env:
+          INSTALL_PATH: ${{ steps.msvc.outputs.install_path }}
+        run: |
+          $installPath = $env:INSTALL_PATH
+          $setupExe = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\setup.exe"
+          $status = Join-Path $env:RUNNER_TEMP 'spectre-status'
+          $script = Join-Path $env:RUNNER_TEMP 'spectre-install.ps1'
+          @"
+          `$code = 1
+          try {
+            `$process = Start-Process -FilePath '$setupExe' -ArgumentList 'modify', '--installPath', '"$installPath"', '--add', 'Microsoft.VisualStudio.Component.VC.Runtimes.x86.x64.Spectre', '--quiet', '--norestart' -Wait -PassThru -NoNewWindow
+            if (`$null -ne `$process) { `$code = `$process.ExitCode }
+          } finally {
+            Set-Content -LiteralPath '$status.partial' -Value `$code
+            Move-Item -LiteralPath '$status.partial' -Destination '$status' -Force
+          }
+          "@ | Set-Content -LiteralPath $script
+          Start-Process -FilePath pwsh -ArgumentList '-NoProfile', '-File', $script -WindowStyle Hidden
       - uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1
         with:
           node-version-file: package.json
@@ -286,14 +265,6 @@ jobs:
       # longer than this filtered install without it.
       - name: Install dependencies
         run: vp install --filter=@t3tools/desktop... --filter=t3... --filter=@t3tools/scripts...
-      # As release.yml does: the resource monitor binary, by its sources, reused when present.
-      - name: Restore the resource monitor
-        id: resource_monitor_cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        with:
-          enableCrossOsArchive: true
-          path: native/resource-monitor/target/x86_64-pc-windows-msvc/release/scient-resource-monitor.exe
-          key: resource-monitor-x86_64-pc-windows-msvc-${{ hashFiles('.cargo/config.toml', 'native/resource-monitor/Cargo.lock', 'native/resource-monitor/Cargo.toml', 'native/resource-monitor/build.rs', 'native/resource-monitor/src/**') }}
       # The update launcher the same way. Installing Rust and compiling it took about 25 s of every
       # run. Runs with WSL (nightly and manual CI) compile it even when it is here, so a Rust
       # release that breaks it shows there. Git's IDs cover file names, which hashFiles leaves
@@ -316,28 +287,18 @@ jobs:
         with:
           targets: x86_64-pc-windows-msvc
       - name: Finish installing Spectre-mitigated MSVC libraries
-        if: ${{ steps.spectre_cache.outputs.cache-hit != 'true' }}
+        if: ${{ steps.spectre_cache.outcome == 'success' && steps.spectre_cache.outputs.cache-hit != 'true' }}
         shell: pwsh
         timeout-minutes: 15
+        env:
+          SPECTRE: ${{ steps.msvc.outputs.spectre }}
         run: |
           $status = Join-Path $env:RUNNER_TEMP 'spectre-status'
           while (!(Test-Path -LiteralPath $status)) { Start-Sleep -Seconds 2 }
           $code = (Get-Content -LiteralPath $status -Raw).Trim()
           if ($code -ne '0') { throw "Visual Studio Installer failed with exit code $code" }
-      - name: Initialize the MSVC compiler environment
-        shell: pwsh
-        env:
-          INSTALL_PATH: ${{ steps.msvc.outputs.install_path }}
-          SPECTRE: ${{ steps.msvc.outputs.spectre }}
-        run: |
           if (!(Test-Path -LiteralPath (Join-Path $env:SPECTRE 'x64'))) { throw "Spectre-mitigated x64 libraries are missing" }
-          & "$env:INSTALL_PATH\Common7\Tools\Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
-          Get-Command cl.exe -ErrorAction Stop | Out-Null
-          foreach ($name in @('PATH', 'INCLUDE', 'LIB', 'LIBPATH')) {
-            $value = [Environment]::GetEnvironmentVariable($name)
-            if (!$value) { throw "Missing compiler environment variable: $name" }
-            "$name=$value" >> $env:GITHUB_ENV
-          }
+      - *msvc_environment
       # The pinned SyncTeX build, by the scripts that pin their sources and on
       # this runner image's compiler. The build verifies each receipt before staging it.
       - name: Restore native runtimes
@@ -362,29 +323,50 @@ jobs:
           key: windows-electron-downloads-v1-${{ hashFiles('node_modules/.pnpm/electron@*/node_modules/electron/package.json', 'node_modules/.pnpm/app-builder-lib@*/node_modules/app-builder-lib/package.json') }}
       - name: Align qualification package versions
         run: node scripts/update-release-package-versions.ts 0.6.22
-      # SCIENT-FORK:START — take the client web_client built, if it is there by now. This run
-      # tests one commit, so a copy from an earlier attempt is the same client.
-      - name: Look for the web client built on Linux
-        if: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
-        id: web_client
+      # For the launches in this job. Here rather than just before them, so that the bundles below
+      # have more time to arrive. 700 MB: saved only from main, by installed_windows. A miss
+      # downloads the model once.
+      - &speech_probe_inputs
+        name: Restore verified speech probe inputs
+        if: ${{ env.INSTALLED_APP_ELSEWHERE != 'true' || inputs.wsl }}
+        id: speech_cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/scient-speech-probe
+          key: speech-probe-v1-${{ hashFiles('apps/server/src/speech/catalog.json', 'apps/server/src/speech-packaging-probe.ts') }}
+      # SCIENT-FORK:START — take the bundles app_bundles built on Linux. Building them here takes
+      # about 95 s, and there about 140 s from that job's start. So this waits only when they are
+      # due within a minute, and never longer in all; it stops at once if that job failed.
+      - name: Take the bundles built on Linux if they are nearly ready
+        if: ${{ github.event_name == 'pull_request' }}
+        id: app_bundles
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          id="$(timeout 20 gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=windows-packaging-web-client" \
-            --jq '[.artifacts[] | select(.expired == false)] | max_by(.created_at) | .id // empty')" || id=""
-          echo "artifact-id=$id" >> "$GITHUB_OUTPUT"
-          echo "Web client from Linux: ${id:-not ready, so this job builds it}"
-      # A download GitHub does not serve yet leaves the client to the build below.
-      - name: Download the web client built on Linux
-        if: ${{ steps.web_client.outputs.artifact-id != '' }}
-        id: web_client_download
+          job="Windows packaging / App bundles (ubuntu-24.04)"
+          deadline=$((SECONDS + 60))
+          if ! started="$(JOB="$job" timeout 20 gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" \
+            --jq '.jobs[] | select(.name | endswith(env.JOB)) | .started_at // empty')"; then
+            echo "GitHub did not say when the Linux job started, so this job builds the bundles."
+          # Only a partial rerun omits a job it reused, whose bundles are there already.
+          elif [[ -z "$started" && "$GITHUB_RUN_ATTEMPT" == 1 ]] ||
+            { [[ -n "$started" ]] && (( $(date +%s) - $(date -d "$started" +%s) < 80 )); }; then
+            echo "The bundles from Linux are not due yet, so this job builds them."
+          else
+            timeout "$((deadline - SECONDS))" bash .github/scripts/wait-for-job.sh "$job" windows-packaging-app-bundles --uploaded ||
+              echo "No bundles from Linux, so this job builds them."
+          fi
+      # A download that fails leaves them to the build below.
+      - name: Download the bundles built on Linux
+        if: ${{ steps.app_bundles.outputs.artifact-id != '' }}
+        id: app_bundles_download
         continue-on-error: true
         timeout-minutes: 2
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
         with:
-          artifact-ids: ${{ steps.web_client.outputs.artifact-id }}
-          path: ${{ runner.temp }}/web-client
+          artifact-ids: ${{ steps.app_bundles.outputs.artifact-id }}
+          path: ${{ runner.temp }}/app-bundles
           github-token: ${{ github.token }}
       # SCIENT-FORK:END
       # Fixed qualification version exercises Scient's stable packaging shape: the slim installer
@@ -393,7 +375,7 @@ jobs:
         shell: bash
         env:
           QUALIFICATION_TIER: ${{ inputs.tier }}
-          WEB_CLIENT_DOWNLOAD: ${{ steps.web_client_download.outcome }}
+          APP_BUNDLES_DOWNLOAD: ${{ steps.app_bundles_download.outcome }}
           # Empty compiles the launcher.
           SCIENT_WINDOWS_LAUNCHER_PATH: ${{ !inputs.wsl && steps.launcher_cache.outputs.cache-hit == 'true' && format('{0}/native/windows-launcher/target/x86_64-pc-windows-msvc/release/scient-win-launcher.exe', github.workspace) || '' }}
           T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR: ${{ steps.resource_monitor_cache.outputs.cache-hit == 'true' }}
@@ -404,22 +386,43 @@ jobs:
           fi
           args=(--platform win --target nsis --arch x64 --build-version 0.6.22 --keep-stage --omit-wsl-runtime --verbose
             --synctex-runtime "$GITHUB_WORKSPACE/native-runtimes/synctex-runtime")
-          # SCIENT-FORK:START — `build:desktop`, with the client in place instead of its web build.
-          if [[ "$WEB_CLIENT_DOWNLOAD" == "success" ]]; then
-            zstd -dcq "$RUNNER_TEMP/web-client/web-client.tar.zst" | tar -C apps/web -xf -
-            APP_VERSION=0.6.22 vp run build:desktop:with-web-client
+          # SCIENT-FORK:START
+          if [[ "$APP_BUNDLES_DOWNLOAD" == "success" ]]; then
+            zstd -dcq "$RUNNER_TEMP/app-bundles/app-bundles.tar.zst" | tar -xf -
             args+=(--skip-build)
           fi
           # SCIENT-FORK:END
           vp run dist:desktop:artifact "${args[@]}"
-      - name: Verify the packaged app with the release verifier
+      # The one check of the installed app that needs a package (Effect, for the app's own decoder),
+      # bundled here so that the jobs below install nothing.
+      - name: Bundle the check of the installer's times
+        shell: bash
+        working-directory: scripts
+        run: node -e "require('esbuild').buildSync({ entryPoints:['qualify-windows-install-timing.mjs'], bundle:true, platform:'node', format:'esm', outfile:'../release/qualify-windows-install-timing.mjs' })"
+      # The installer and its blockmap are already compressed; deflating them again only costs time.
+      - name: Upload the installer
+        id: installer_upload
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: windows-packaging-installer
+          path: |
+            release/*.exe
+            release/*.blockmap
+            release/latest*.yml
+            release/qualify-windows-install-timing.mjs
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+          overwrite: true
+      - name: Locate the packaged app
         shell: pwsh
         run: |
           $stage = Get-ChildItem $env:TEMP -Directory -Filter 't3code-desktop-win-stage-*' | Sort-Object LastWriteTime -Descending | Select-Object -First 1
           if ($null -eq $stage) { throw 'Missing retained package stage' }
-          $unpacked = Join-Path $stage.FullName 'app/dist/win-unpacked'
-          "SCIENT_PACKAGING_UNPACKED=$unpacked" >> $env:GITHUB_ENV
-          node scripts/verify-windows-desktop-artifact.ts --app-dir "$unpacked" --arch x64 --build-version 0.6.22 --omit-wsl-runtime
+          "SCIENT_PACKAGING_UNPACKED=$(Join-Path $stage.FullName 'app/dist/win-unpacked')" >> $env:GITHUB_ENV
+      - name: Verify the packaged app with the release verifier
+        shell: pwsh
+        run: node scripts/verify-windows-desktop-artifact.ts --app-dir "$env:SCIENT_PACKAGING_UNPACKED" --arch x64 --build-version 0.6.22 --omit-wsl-runtime
       - name: Smoke-test the packaged resource monitor
         shell: pwsh
         env:
@@ -435,112 +438,15 @@ jobs:
       - name: Require the packaged engine to accept its server bytecode
         shell: pwsh
         run: node scripts/native-server-compile-cache.mjs check "$env:SCIENT_PACKAGING_UNPACKED" Scient.exe
-      # 700 MB: saved below only from main, like the others. A miss downloads the model once.
-      - name: Restore verified speech probe inputs
-        id: speech_cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/scient-speech-probe
-          key: speech-probe-v1-${{ hashFiles('apps/server/src/speech/catalog.json', 'apps/server/src/speech-packaging-probe.ts') }}
-      # A bound on waiting for the background install, not a time limit on the install: it is
-      # normally done before this step begins, and a result it has written is accepted whenever
-      # it finished. If there is still no result 10 minutes after it started, or its process is
-      # gone without one, this fails with the stage it reached and what it was running. No retry.
-      - name: Finish installing 0.6.21
-        if: ${{ inputs.tier != 'pr' }}
-        shell: pwsh
-        timeout-minutes: 11
-        run: |
-          $status = Join-Path $env:RUNNER_TEMP 'stable-install-status'
-          $log = Join-Path $env:RUNNER_TEMP 'stable-install.log'
-          $started = [DateTimeOffset]::FromUnixTimeSeconds([long]$env:SCIENT_STABLE_INSTALL_STARTED)
-          $deadline = $started.AddMinutes(10)
-          $background = [int]$env:SCIENT_STABLE_INSTALL_PID
-          $failure = $null
-          while (!(Test-Path -LiteralPath $status)) {
-            if ($null -eq (Get-Process -Id $background -ErrorAction SilentlyContinue)) {
-              # It may have written its result just before it exited.
-              if (!(Test-Path -LiteralPath $status)) { $failure = 'The 0.6.21 install ended without a result' }
-              break
-            }
-            if ([DateTimeOffset]::UtcNow -gt $deadline) { $failure = 'The 0.6.21 install did not finish within 10 minutes of starting'; break }
-            Start-Sleep -Seconds 1
-          }
-          if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log }
-          if ($failure) {
-            $stage = if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log | Select-Object -Last 1 } else { 'none logged' }
-            Write-Host "Started $($started.ToString('HH:mm:ss')) UTC; now $([DateTime]::UtcNow.ToString('HH:mm:ss')) UTC."
-            $oldInstaller = Join-Path $env:RUNNER_TEMP 'Scient-0.6.21-x64.exe'
-            if (Test-Path -LiteralPath $oldInstaller) { Write-Host "Installer bytes on disk: $((Get-Item -LiteralPath $oldInstaller).Length) of 316376200." }
-            if (Test-Path -LiteralPath $env:SCIENT_PACKAGING_INSTALL) {
-              Write-Host "Install folder items: $(@(Get-ChildItem -LiteralPath $env:SCIENT_PACKAGING_INSTALL -Recurse -Force -ErrorAction SilentlyContinue).Count)."
-            }
-            # What the background install was still running: its process and every descendant.
-            $processes = @(Get-CimInstance Win32_Process)
-            $tree = [System.Collections.Generic.List[uint32]]::new()
-            $tree.Add($background)
-            for ($i = 0; $i -lt $tree.Count; $i++) {
-              foreach ($child in $processes | Where-Object { $_.ParentProcessId -eq $tree[$i] -and !$tree.Contains($_.ProcessId) }) { $tree.Add($child.ProcessId) }
-            }
-            $processes | Where-Object { $tree.Contains($_.ProcessId) } |
-              Format-Table ProcessId, ParentProcessId, Name, CreationDate, CommandLine -AutoSize -Wrap | Out-String -Width 300 | Write-Host
-            throw "$failure; last stage: $stage"
-          }
-          $code = (Get-Content -LiteralPath $status -Raw).Trim()
-          if ($code -ne '0') { throw "Installing 0.6.21 failed" }
-      - name: Install 0.6.21 and upgrade to the candidate
-        if: ${{ inputs.tier != 'pr' }}
+      # Launched like a new user's install; upgrade_windows covers the other ways to install.
+      - &install_fresh
+        name: Install into a fresh folder and launch it
+        if: ${{ env.INSTALLED_APP_ELSEWHERE != 'true' }}
         shell: pwsh
         timeout-minutes: 10
         env:
-          SCIENT_SPEECH_PROBE_CACHE: ${{ runner.temp }}/scient-speech-probe
-        run: |
-          $installDir = $env:SCIENT_PACKAGING_INSTALL
-          $env:SCIENT_NEXT_HOME = Join-Path $env:RUNNER_TEMP 'scient-upgrade-profile'
-          $env:APPDATA = Join-Path $env:RUNNER_TEMP 'scient-upgrade-appdata'
-          $installer = (Resolve-Path 'release/Scient-0.6.22-x64.exe').Path
-          # pwsh fails the step only on the last command's exit code; check each probe.
-          node scripts/qualify-windows-install-folder.mjs writable "$installDir"
-          if ($LASTEXITCODE -ne 0) { throw 'The upgrade fixture is not open to Users' }
-          $folderId = node scripts/qualify-windows-install-folder.mjs identity "$installDir"
-          if ($LASTEXITCODE -ne 0) { throw 'Could not read the install folder identity' }
-          # 0.6.21, like every release through 0.6.34, carries the WSL runtime; the slim
-          # candidate must not leave it behind.
-          $oldWsl = Join-Path $installDir 'resources/wsl-runtime.tar.gz'
-          if (!(Test-Path -LiteralPath $oldWsl)) { throw '0.6.21 installed no WSL runtime to replace' }
-          # No /D=: like an app update, the installer finds the registered install itself.
-          $process = Start-Process $installer -ArgumentList '/S' -Wait -PassThru
-          if ($process.ExitCode -ne 0) { throw "Installer failed for 0.6.22 with exit $($process.ExitCode)" }
-          $exe = Join-Path $installDir 'Scient.exe'
-          if (!(Test-Path $exe)) { throw 'Installed executable missing' }
-          $active = (Get-Content -Raw -LiteralPath "$installDir/current.json" | ConvertFrom-Json).activeVersion
-          if ($active -ne '0.6.22') { throw "Unexpected active release $active" }
-          $installedVersion = (Get-Item -LiteralPath "$installDir/app-$active/Scient.exe").VersionInfo.ProductVersion
-          Write-Host "Installed Windows product version: $installedVersion"
-          if ($installedVersion -ne '0.6.22.0') { throw "Installed version $installedVersion is not 0.6.22.0" }
-          # 0.6.21's own files go, WSL runtime included, and the app is only in its release folder.
-          if (Test-Path -LiteralPath "$installDir/resources") { throw "The upgrade left 0.6.21's resources" }
-          foreach ($name in @('wsl-runtime.tar.gz', 'wsl-runtime.tar.gz.sha256')) {
-            if (Test-Path -LiteralPath "$installDir/app-$active/resources/$name") { throw "The slim installer installed $name" }
-          }
-          node scripts/qualify-windows-install-folder.mjs installed "$installDir" "$folderId"
-          if ($LASTEXITCODE -ne 0) { throw 'The installer did not protect the upgraded folder' }
-          node scripts/qualify-windows-packaged-runtime.mjs "$installDir" --launch-smoke
-      - name: Require the upgraded app to accept its server bytecode
-        if: ${{ inputs.tier != 'pr' }}
-        shell: pwsh
-        run: node scripts/native-server-compile-cache.mjs check "$env:SCIENT_PACKAGING_INSTALL" Scient.exe
-      # Last: each install here replaces the registered upgrade install above.
-      - name: Install into a fresh, a shared and a linked folder
-        if: ${{ inputs.tier != 'pr' }}
-        shell: pwsh
-        timeout-minutes: 10
-        run: node scripts/qualify-windows-install-folder.mjs fixtures (Resolve-Path 'release/Scient-0.6.22-x64.exe').Path
-      # The fixtures above only install; this fresh install is launched like a new user's.
-      - name: Install into a fresh folder and launch it
-        shell: pwsh
-        timeout-minutes: 10
-        env:
+          # Only the full tier looks for updates, which downloads the published installer.
+          T3CODE_DISABLE_AUTO_UPDATE: ${{ inputs.tier == 'pr' }}
           SCIENT_SPEECH_PROBE_CACHE: ${{ runner.temp }}/scient-speech-probe
           SCIENT_NEXT_HOME: ${{ runner.temp }}/scient-fresh-profile
           APPDATA: ${{ runner.temp }}/scient-fresh-appdata
@@ -549,36 +455,21 @@ jobs:
           if (Test-Path $installDir) { Remove-Item -Recurse -Force $installDir }
           $process = Start-Process (Resolve-Path 'release/Scient-0.6.22-x64.exe').Path -ArgumentList '/S', "/D=$installDir" -Wait -PassThru
           if ($process.ExitCode -ne 0) { throw "Installer failed with exit $($process.ExitCode)" }
-          node scripts/qualify-windows-install-timing.mjs written 0.6.22
+          node release/qualify-windows-install-timing.mjs written 0.6.22
           if ($LASTEXITCODE -ne 0) { throw 'The installer left no times the app can read' }
           node scripts/qualify-windows-packaged-runtime.mjs "$installDir" --launch-smoke
           if ($LASTEXITCODE -ne 0) { throw 'The installed app failed its launch smoke' }
           # The app deletes that file only once its workspace is usable, which the smoke, watching
           # the processes and their output, does not show.
-          node scripts/qualify-windows-install-timing.mjs consumed "$installDir"
-      - name: Require the fresh install to accept its server bytecode
+          node release/qualify-windows-install-timing.mjs consumed "$installDir"
+      - &fresh_bytecode
+        name: Require the fresh install to accept its server bytecode
+        if: ${{ env.INSTALLED_APP_ELSEWHERE != 'true' }}
         shell: pwsh
         run: node scripts/native-server-compile-cache.mjs check 'C:\scient-install-fresh' Scient.exe
-      # SCIENT-FORK:START — updates of that install: one that finds a file in use, and one of an
-      # app that has run, which must open again from shortcuts that still work.
-      - name: Update the fresh install
-        if: ${{ inputs.tier != 'pr' }}
-        shell: pwsh
-        timeout-minutes: 15
-        run: node scripts/qualify-windows-update.mjs (Resolve-Path 'release/Scient-0.6.22-x64.exe').Path 'C:\scient-install-fresh'
-      # SCIENT-FORK:END
-      # SCIENT-FORK:START — the installer's times, on installs of their own after the checks above,
-      # so none of those runs differently. It deletes the fresh install and replaces its registration.
-      - name: Time a first install and an update
-        if: ${{ inputs.tier != 'pr' }}
-        shell: pwsh
-        timeout-minutes: 15
-        run: node scripts/qualify-windows-install-timing.mjs (Resolve-Path 'release/Scient-0.6.22-x64.exe').Path 0.6.22 'C:\scient-install-fresh'
-      # SCIENT-FORK:END
       # SCIENT-FORK:START — the full installer with the WSL runtime, on nightly and manual runs
       # only. These steps run despite an earlier failure, so a waived failure never leaves the
-      # full package unqualified; each needs the step before it to have succeeded. Last: its
-      # install replaces the registered install above.
+      # full package unqualified; each needs the step before it to have succeeded.
       - name: Wait for the Linux prerequisites
         if: ${{ !cancelled() && inputs.wsl }}
         id: wsl_prerequisites
@@ -690,20 +581,8 @@ jobs:
         shell: pwsh
         run: node scripts/native-server-compile-cache.mjs check 'C:\scient-install-wsl' Scient.exe
       # SCIENT-FORK:END
-      # The installer and its blockmap are already compressed; deflating them again only costs time.
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
-        if: always()
-        with:
-          name: windows-packaging-installer
-          path: |
-            release/*.exe
-            release/*.blockmap
-            release/latest*.yml
-          if-no-files-found: warn
-          retention-days: 7
-          compression-level: 0
       - name: Save Spectre-mitigated MSVC libraries
-        if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && steps.spectre_cache.outputs.cache-hit != 'true' }}
+        if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && steps.spectre_cache.outcome == 'success' && steps.spectre_cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ${{ steps.msvc.outputs.spectre }}
@@ -714,12 +593,6 @@ jobs:
         with:
           path: native-runtimes
           key: ${{ steps.native_cache.outputs.cache-primary-key }}
-      - name: Save verified speech probe inputs
-        if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && steps.speech_cache.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        with:
-          path: ${{ runner.temp }}/scient-speech-probe
-          key: ${{ steps.speech_cache.outputs.cache-primary-key }}
       - name: Save the resource monitor
         if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && steps.resource_monitor_cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
@@ -741,6 +614,173 @@ jobs:
             ~\AppData\Local\electron\Cache
             ~\AppData\Local\electron-builder\Cache
           key: ${{ steps.electron_cache.outputs.cache-primary-key }}
+
+  # SCIENT-FORK:START — the full tier's installs of the exact installer package_windows built, side
+  # by side. This one is a new user's: install, launch, update. Both jobs also run after
+  # package_windows failed, so a waived failure there never leaves the installed app unqualified;
+  # without an installer from that job's latest execution they fail.
+  installed_windows:
+    name: Windows packaging / Installed app
+    needs: package_windows
+    if: ${{ !cancelled() && inputs.tier != 'pr' }}
+    runs-on: windows-2025
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - &require_installer
+        name: Require the installer job's own installer
+        shell: bash
+        env:
+          STARTED: ${{ needs.package_windows.outputs.started_attempt }}
+          UPLOADED: ${{ needs.package_windows.outputs.installer_attempt }}
+          ARTIFACT_ID: ${{ needs.package_windows.outputs.installer_artifact_id }}
+        run: |
+          if [[ ! "$ARTIFACT_ID" =~ ^[0-9]+$ || ! "$STARTED" =~ ^[0-9]+$ || "$UPLOADED" != "$STARTED" ]]; then
+            echo "The installer job's latest execution (attempt ${STARTED:-unknown}) uploaded no installer." >&2
+            exit 1
+          fi
+      - *d_drive
+      # The checks use only Node built-ins and these files, so nothing is installed.
+      - &installer_checks
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        env: *checkout_env
+        with:
+          sparse-checkout: |
+            /package.json
+            /scripts/
+            /apps/desktop/scripts/
+            /apps/server/src/speech/catalog.json
+            /apps/server/src/speech-packaging-probe.ts
+            /packages/shared/src/
+          sparse-checkout-cone-mode: false
+      - &installer_checks_node
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: package.json
+      - *speech_probe_inputs
+      # By ID, and the action fails when the download does not have the uploaded digest.
+      - &download_installer
+        name: Download the installer
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          artifact-ids: ${{ needs.package_windows.outputs.installer_artifact_id }}
+          path: release
+          digest-mismatch: error
+      - *install_fresh
+      - *fresh_bytecode
+      # Updates of that install: one that finds a file in use, and one of an app that has run,
+      # which must open again from shortcuts that still work.
+      - name: Update the fresh install
+        shell: pwsh
+        timeout-minutes: 15
+        run: node scripts/qualify-windows-update.mjs (Resolve-Path 'release/Scient-0.6.22-x64.exe').Path 'C:\scient-install-fresh'
+      # The installer's times, on installs of their own after the checks above, so none of those
+      # runs differently. It deletes the fresh install and replaces its registration.
+      - name: Time a first install and an update
+        shell: pwsh
+        timeout-minutes: 15
+        run: node release/qualify-windows-install-timing.mjs (Resolve-Path 'release/Scient-0.6.22-x64.exe').Path 0.6.22 'C:\scient-install-fresh'
+      - name: Save verified speech probe inputs
+        if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && steps.speech_cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ${{ runner.temp }}/scient-speech-probe
+          key: ${{ steps.speech_cache.outputs.cache-primary-key }}
+
+  # The full tier's other installs: over 0.6.21, and into fresh, shared and linked folders.
+  upgrade_windows:
+    name: Windows packaging / Upgrade and install folders
+    needs: package_windows
+    if: ${{ !cancelled() && inputs.tier != 'pr' }}
+    runs-on: windows-2025
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    env:
+      # A folder other users may change (C:\ passes that on to new folders), under a root they
+      # cannot replace: the installer must protect it, or the helper refuses itself.
+      SCIENT_PACKAGING_INSTALL: C:\scient-install-upgrade
+    steps:
+      - *require_installer
+      - *d_drive
+      - *installer_checks
+      - *installer_checks_node
+      # Each stage is logged as it starts, so a stage that never ends names itself.
+      - name: Install 0.6.21
+        shell: pwsh
+        timeout-minutes: 10
+        run: |
+          function Write-Stage([string] $text) { Write-Host "$([DateTime]::UtcNow.ToString('HH:mm:ss')) $text" }
+          # The progress display slows Invoke-WebRequest's download several times over.
+          $ProgressPreference = 'SilentlyContinue'
+          $oldInstaller = Join-Path $env:RUNNER_TEMP 'Scient-0.6.21-x64.exe'
+          Write-Stage 'Downloading the 0.6.21 installer'
+          # A connection that does not open in 30 s, or a download that stops for 60 s, fails.
+          Invoke-WebRequest 'https://github.com/ScientFactory/scient-desktop/releases/download/v0.6.21/Scient-0.6.21-x64.exe' -OutFile $oldInstaller -ConnectionTimeoutSeconds 30 -OperationTimeoutSeconds 60
+          Write-Stage "Checking the SHA-256 of the $((Get-Item -LiteralPath $oldInstaller).Length) bytes downloaded"
+          $expectedDigest = '173891f53b4d03c15fd9e551a0bb298fc9cac5ed128176cdd9f5ceb0e6a0a409'
+          if ((Get-FileHash $oldInstaller -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expectedDigest) { throw 'Stable installer checksum mismatch' }
+          $env:SCIENT_NEXT_HOME = Join-Path $env:RUNNER_TEMP 'scient-upgrade-profile'
+          $env:APPDATA = Join-Path $env:RUNNER_TEMP 'scient-upgrade-appdata'
+          Write-Stage 'Running the 0.6.21 installer'
+          $process = Start-Process $oldInstaller -ArgumentList '/S', "/D=$env:SCIENT_PACKAGING_INSTALL" -Wait -PassThru
+          Write-Stage "The 0.6.21 installer exited $($process.ExitCode)"
+          if ($process.ExitCode -ne 0) { throw "Installer failed for 0.6.21 with exit $($process.ExitCode)" }
+          $exe = Join-Path $env:SCIENT_PACKAGING_INSTALL 'Scient.exe'
+          if (!(Test-Path $exe)) { throw 'Installed executable missing' }
+          # electron-builder writes the Windows product version with a fourth
+          # revision component, including for the published 0.6.21 installer.
+          $installedVersion = (Get-Item $exe).VersionInfo.ProductVersion
+          if ($installedVersion -ne '0.6.21.0') { throw "Installed version $installedVersion is not 0.6.21.0" }
+      - *speech_probe_inputs
+      - *download_installer
+      - name: Upgrade 0.6.21 to the candidate
+        shell: pwsh
+        timeout-minutes: 10
+        env:
+          SCIENT_SPEECH_PROBE_CACHE: ${{ runner.temp }}/scient-speech-probe
+        run: |
+          $installDir = $env:SCIENT_PACKAGING_INSTALL
+          $env:SCIENT_NEXT_HOME = Join-Path $env:RUNNER_TEMP 'scient-upgrade-profile'
+          $env:APPDATA = Join-Path $env:RUNNER_TEMP 'scient-upgrade-appdata'
+          $installer = (Resolve-Path 'release/Scient-0.6.22-x64.exe').Path
+          # pwsh fails the step only on the last command's exit code; check each probe.
+          node scripts/qualify-windows-install-folder.mjs writable "$installDir"
+          if ($LASTEXITCODE -ne 0) { throw 'The upgrade fixture is not open to Users' }
+          $folderId = node scripts/qualify-windows-install-folder.mjs identity "$installDir"
+          if ($LASTEXITCODE -ne 0) { throw 'Could not read the install folder identity' }
+          # 0.6.21, like every release through 0.6.34, carries the WSL runtime; the slim
+          # candidate must not leave it behind.
+          $oldWsl = Join-Path $installDir 'resources/wsl-runtime.tar.gz'
+          if (!(Test-Path -LiteralPath $oldWsl)) { throw '0.6.21 installed no WSL runtime to replace' }
+          # No /D=: like an app update, the installer finds the registered install itself.
+          $process = Start-Process $installer -ArgumentList '/S' -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "Installer failed for 0.6.22 with exit $($process.ExitCode)" }
+          $exe = Join-Path $installDir 'Scient.exe'
+          if (!(Test-Path $exe)) { throw 'Installed executable missing' }
+          $active = (Get-Content -Raw -LiteralPath "$installDir/current.json" | ConvertFrom-Json).activeVersion
+          if ($active -ne '0.6.22') { throw "Unexpected active release $active" }
+          $installedVersion = (Get-Item -LiteralPath "$installDir/app-$active/Scient.exe").VersionInfo.ProductVersion
+          Write-Host "Installed Windows product version: $installedVersion"
+          if ($installedVersion -ne '0.6.22.0') { throw "Installed version $installedVersion is not 0.6.22.0" }
+          # 0.6.21's own files go, WSL runtime included, and the app is only in its release folder.
+          if (Test-Path -LiteralPath "$installDir/resources") { throw "The upgrade left 0.6.21's resources" }
+          foreach ($name in @('wsl-runtime.tar.gz', 'wsl-runtime.tar.gz.sha256')) {
+            if (Test-Path -LiteralPath "$installDir/app-$active/resources/$name") { throw "The slim installer installed $name" }
+          }
+          node scripts/qualify-windows-install-folder.mjs installed "$installDir" "$folderId"
+          if ($LASTEXITCODE -ne 0) { throw 'The installer did not protect the upgraded folder' }
+          node scripts/qualify-windows-packaged-runtime.mjs "$installDir" --launch-smoke
+      - name: Require the upgraded app to accept its server bytecode
+        shell: pwsh
+        run: node scripts/native-server-compile-cache.mjs check "$env:SCIENT_PACKAGING_INSTALL" Scient.exe
+      # Last: each install here replaces the registered upgrade install above.
+      - name: Install into a fresh, a shared and a linked folder
+        shell: pwsh
+        timeout-minutes: 10
+        run: node scripts/qualify-windows-install-folder.mjs fixtures (Resolve-Path 'release/Scient-0.6.22-x64.exe').Path
+  # SCIENT-FORK:END
 
   # With WSL only. Runs once the installer job has ended, so no runner waits for the build. It
   # also runs after a failed installer job, so a payload uploaded before a late failure is still

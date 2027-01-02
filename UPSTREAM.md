@@ -418,7 +418,7 @@ Stop turns into a queued message joins the held queue. A stop made so a queued m
 (a `/goal`, or Send now into a running compaction) does not hold the queue
 (`scient/orchestration/TerminalQueueHold.ts`). Upstream's release block in `Orchestrator.ts`
 is not composed; marked expectations in `ThreadLaunchService.test.ts` and
-`SteeringCompletion.integration.test.ts` assert Scient's rule. Send now on a held message is
+`apps/server/stories/QueueAndHolds.scient.story.ts` assert Scient's rule. Send now on a held message is
 upstream's `queued-run.start`, with its order and refusals; the same file reads an older Scient
 client's `queue.resume` with a `runId` as that command.
 Upstream's release of unattended messages after a later completed run is composed: the
@@ -515,7 +515,7 @@ satisfies the server's `engines.node` (`BootServiceNodeUnavailableError` otherwi
 protect` writes only `90-scient-protect.conf` drop-ins and leaves T3's `90-t3code-protect.conf`
 alone. Alignments keep these identities and never touch `t3code` units, T3's drop-ins or `~/.t3`.
 Tests: the SCIENT-FORK cases in `cloud/bootService.test.ts` and `cloud/serviceProtection.test.ts`,
-`serviceLauncher.scient.test.ts` and `bin.test.ts`.
+`serviceLauncher.scient.test.ts` and `bin.scient.test.ts`.
 
 The D4 bootstrap integration base was
 `a2ca89aa10f13a2222e08afd98c66285121d5ba2`, selected from freshly fetched

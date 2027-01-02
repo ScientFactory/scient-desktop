@@ -64,9 +64,7 @@ const BACKGROUND_CLASS: Record<InlineImageBackground, string> = {
   dark: "bg-neutral-950",
 };
 
-export function nextInlineImageBackground(
-  background: InlineImageBackground,
-): InlineImageBackground {
+function nextInlineImageBackground(background: InlineImageBackground): InlineImageBackground {
   if (background === "automatic") return "light";
   if (background === "light") return "dark";
   return "automatic";

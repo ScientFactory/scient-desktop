@@ -132,15 +132,18 @@ changes. Share client logic in `packages/client-runtime`. See [client parity](do
 - Resolve routine conflicts and clean up the task branch's history as needed without asking.
   Preserve both sides' intent and check the affected behavior. Ask only when the task leaves
   a product decision open or a rewrite would put someone else's work at risk.
-- Use GitHub's merge queue. Leave auto-merge off until merge is authorized and any
-  required UI review is complete. Pin it to the reviewed, conflict-free head, for example with
+- Merge a PR directly, as a merge commit; nothing may reach `main` any other way. Leave
+  auto-merge off until merge is authorized and any required UI review is complete. Pin it to
+  the reviewed, conflict-free head, for example with
   `gh pr merge <number> --merge --auto --match-head-commit <sha>`.
-- Update a queued branch only for conflicts, dependencies or relevant intervening changes; every
-  update restarts CI. Before correcting a queued or auto-merge-enabled PR, dequeue it
-  as needed and disable auto-merge. Push fixes together and review the new head.
+- A PR need not contain current main. Update its branch only for conflicts, dependencies or
+  relevant intervening changes; every update restarts CI. Before correcting a PR with
+  auto-merge on, turn it off. Push fixes together and review the new head.
   Return PR and CI links. Monitor when asked or when checks or reviews are
   blocking a requested merge.
-- When the queue drops a PR for failed checks, follow the [flake register](docs/operations/ci-flakes.md).
+- CI runs again on `main` after a merge. If it fails, the issue "CI on main needs attention"
+  lists what landed. If your PR is listed, find out whether it is the cause: fix or revert it,
+  or follow the [flake register](docs/operations/ci-flakes.md#when-main-is-red).
 - Repository protection, deployment environments, secrets, cloud/telemetry/updater,
   background services, signing and publication need explicit scope; merge permission does
   not cover them. Follow their operations or release runbook.

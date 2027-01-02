@@ -5,8 +5,9 @@ const test = require("node:test");
 const {
   ADVISORY_JOBS,
   AFTER_FAILURE,
-  CONSEQUENCES,
   WITNESSES,
+  ONLY_IN_JOB,
+  RUN_DOWNSTREAM,
   RUN_DESPITE_FAILURE,
   evaluate,
   isOpen,
@@ -108,7 +109,6 @@ test("build, typecheck, lint, documentation, provenance and gate jobs are never 
     { step: "Format" },
     { job: "Scient upstream provenance" },
     { job: "Check" },
-    { job: "Qualification receipt" },
   ])
     assert.ok(
       validateRegister(register({ ...ROWS.sources, ...change })).length,
@@ -296,9 +296,7 @@ test("vitest failures in a script row's step block", () => {
   assert.doesNotMatch(result.blocked.join("\n"), /quarantined only beside/);
 });
 
-test("the receipt passes only as a consequence of quarantined jobs", () => {
-  const [receiptRule] = CONSEQUENCES;
-  const receipt = job(9, receiptRule.job, [step(receiptRule.step, "failure")]);
+test("a waived installer failure still needs its WSL payload exercised", () => {
   const installer = job(3, ROWS.voice.job, [step(ROWS.voice.step, "failure", at(9), at(11))]);
   const logs = {
     1: SOURCES_LOG,
@@ -306,7 +304,6 @@ test("the receipt passes only as a consequence of quarantined jobs", () => {
       "Offline voice transcription timed out.",
       "##[error]Process completed with exit code 1.",
     ),
-    9: log("Error: CI qualification is missing: test_web: failure, windows_packaging: failure"),
   };
   const registered = register(ROWS.sources, ROWS.voice);
   const decide = (jobs, override = {}) =>
@@ -319,18 +316,18 @@ test("the receipt passes only as a consequence of quarantined jobs", () => {
     step(ROWS.voice.step, "failure", at(9), at(11)),
     step(wslRule.payload, "success", at(12), at(13)),
   ]);
-  const pass = decide([webJob(), uploading, wsl("success"), receipt]);
+  const pass = decide([webJob(), uploading, wsl("success")]);
   assert.equal(pass.ok, true, pass.blocked.join("\n"));
   // The waived installer failure needs its WSL payload exercised: a skipped, cancelled, failed
   // or absent WSL job blocks.
   for (const jobs of [
-    [webJob(), uploading, wsl("skipped"), receipt],
-    [webJob(), uploading, wsl("cancelled"), receipt],
-    [webJob(), uploading, wsl("success", "skipped"), receipt],
-    [webJob(), uploading, receipt],
+    [webJob(), uploading, wsl("skipped")],
+    [webJob(), uploading, wsl("cancelled")],
+    [webJob(), uploading, wsl("success", "skipped")],
+    [webJob(), uploading],
     // Without an upload the WSL job must still have been skipped, not cancelled or absent.
-    [webJob(), installer, wsl("cancelled"), receipt],
-    [webJob(), installer, receipt],
+    [webJob(), installer, wsl("cancelled")],
+    [webJob(), installer],
   ])
     assert.equal(decide(jobs).ok, false);
   // A pull request's run builds no WSL payload and skips the WSL job: nothing to exercise.
@@ -339,32 +336,16 @@ test("the receipt passes only as a consequence of quarantined jobs", () => {
     step(wslRule.payload, "skipped", at(12), at(12)),
   ]);
   for (const installed of [installer, slim]) {
-    const result = decide([webJob(), installed, wsl("skipped"), receipt]);
+    const result = decide([webJob(), installed, wsl("skipped")]);
     assert.equal(result.ok, true, result.blocked.join("\n"));
   }
-  // Alone, the receipt's failure explains nothing.
-  assert.equal(decide([receipt]).ok, false);
-  // The receipt refusing anything but failed needs blocks.
-  assert.equal(
-    decide([webJob(), receipt], { 9: log("Error: CI qualification is missing: lint: cancelled") })
-      .ok,
-    false,
-  );
-  assert.equal(
-    decide([webJob(), receipt], { 9: log("Error: Invalid queue comparison") }).ok,
-    false,
-  );
-  // The receipt failing in another step blocks.
-  const other = job(9, receipt.name, [step("Download evidence", "failure")]);
-  assert.equal(decide([webJob(), other]).ok, false);
-  // A WSL qualification that failed, here because the installer reported no payload, is not a
-  // consequence: it blocks even when the installer's own failure is quarantined.
+  // A WSL qualification that failed, here because the installer reported no payload, blocks even when the installer's own failure is quarantined.
   const noPayload = job(8, wslRule.witness, [
     step("Require the installer's own WSL payload", "failure"),
     step(wslRule.step, "skipped"),
   ]);
   assert.equal(
-    decide([webJob(), installer, noPayload, receipt], {
+    decide([webJob(), installer, noPayload], {
       8: log("The installer job reported no WSL payload."),
     }).ok,
     false,
@@ -374,7 +355,7 @@ test("the receipt passes only as a consequence of quarantined jobs", () => {
 test("a quarantined failure that skipped a later check blocks", () => {
   const google = {
     id: "google",
-    job: "Test 6",
+    job: "Test 3",
     step: "Explain Google's sign-in refusal in Electron's browser",
     test: null,
     signature: "Error: Failed during Google refusing that site's Continue with Google",
@@ -384,7 +365,7 @@ test("a quarantined failure that skipped a later check blocks", () => {
   };
   const googleLog = log(google.signature, "##[error]Process completed with exit code 1.");
   const testJob = (later) =>
-    job(4, "Test 6", [step("Test"), step(google.step, "failure", at(9), at(11)), ...later]);
+    job(4, "Test 3", [step("Test"), step(google.step, "failure", at(9), at(11)), ...later]);
   const decide = (later) =>
     evaluate({
       jobs: [testJob(later)],
@@ -632,18 +613,6 @@ test("the witness jobs and steps exist under these names", () => {
   }
 });
 
-test("the consequence jobs and steps exist under these names", () => {
-  const workflows = [".github/workflows/ci.yml", ".github/workflows/windows-packaging.yml"]
-    .map((file) => fs.readFileSync(path.join(ROOT, file), "utf8"))
-    .join("\n");
-  for (const { job: name, step: s } of CONSEQUENCES) {
-    // A reusable workflow's jobs are named `<caller job id> / <its own name>`.
-    const own = name.includes(" / ") ? name.split(" / ").slice(1).join(" / ") : name;
-    assert.ok(workflows.includes(`name: ${own}`), name);
-    assert.ok(workflows.includes(`- name: ${s}`), s);
-  }
-});
-
 test("steps that run despite an earlier failure say so in their workflow, wherever they are", () => {
   const workflow = [".github/workflows/ci.yml", ".github/workflows/windows-packaging.yml"]
     .map((file) => fs.readFileSync(path.join(ROOT, file), "utf8"))
@@ -658,14 +627,72 @@ test("steps that run despite an earlier failure say so in their workflow, wherev
     for (const [, condition] of conditions)
       assert.match(condition, /^(\$\{\{ !cancelled\(\) && |always\(\) && )/, name);
   }
-  // In the parts where they do not apply they are skipped by their own condition, which does
-  // not block a quarantined failure of the package tests before them.
+});
+
+test("an installer failure needs the installed app's checks to pass, here or in the job after it", () => {
+  const row = {
+    ...ROWS.voice,
+    id: "engine-bytecode",
+    step: "Require the packaged engine to accept its server bytecode",
+    signature: "Error: the engine rejected its server bytecode",
+  };
+  const [appJob, ...others] = [...new Set(Object.values(RUN_DOWNSTREAM))];
+  assert.deepEqual(others, []);
+  // The job's own steps after the failure, as windows-packaging.yml lists them.
+  const workflow = fs.readFileSync(
+    path.join(ROOT, ".github/workflows/windows-packaging.yml"),
+    "utf8",
+  );
+  const [later] = stepsAfter(workflow, row.step);
+  const moved = later.filter((s) => s.if.includes("env.INSTALLED_APP_ELSEWHERE != 'true'"));
+  assert.deepEqual(
+    moved.map((s) => s.name),
+    Object.keys(RUN_DOWNSTREAM),
+  );
+  const downstream = workflow.slice(workflow.indexOf("\n  installed_windows:\n"));
+  assert.ok(downstream.includes(`name: ${appJob.split(" / ").slice(1).join(" / ")}\n`));
+  assert.match(downstream, /^\n {2}installed_windows:\n(?: {4}.*\n)*? {4}needs: package_windows\n/);
+  const installer = job(3, row.job, [
+    step(row.step, "failure", at(9), at(11)),
+    ...later.map((s) => step(s.name, "skipped")),
+  ]);
+  const wsl = job(8, WITNESSES[0].witness, [], "skipped");
+  const decide = (...installed) =>
+    evaluate({
+      jobs: [installer, wsl, ...installed],
+      logs: { 3: log(row.signature, "##[error]Process completed with exit code 1.") },
+      register: register(row),
+      now: NOW,
+    });
+  const app = (conclusion, ran = {}) =>
+    job(
+      5,
+      appJob,
+      moved.map((s) => step(s.name, ran[s.name] ?? "success")),
+      conclusion,
+    );
+  const proven = decide(app("success"));
+  assert.equal(proven.ok, true, proven.blocked.join("\n"));
+  const refused = (result, names = moved.map((s) => s.name)) => {
+    assert.equal(result.ok, false);
+    for (const name of names)
+      assert.ok(result.blocked.join("\n").includes(`${name} (skipped)`), result.blocked.join("\n"));
+  };
+  // The PR tier skips the downstream job; a run that never reached it does not list it.
+  refused(decide(job(5, appJob, [], "skipped")));
+  refused(decide());
+  for (const conclusion of ["failure", "cancelled", null]) refused(decide(app(conclusion)));
+  // Each step answers for itself.
+  for (const { name } of moved) refused(decide(app("success", { [name]: "skipped" })), [name]);
+});
+
+test("a package job's quarantined failure blocks only when one of its own checks did not run", () => {
   const row = {
     owner: "CI",
     quarantined: "2026-11-17",
     expires: "2026-11-24",
-    id: "part-1-test",
-    job: "Test",
+    id: "package-test",
+    job: "Test *",
     step: "Test",
     test: "src/a.test.ts > one",
     signature: "Error: Test timed out in 30000ms.",
@@ -677,16 +704,36 @@ test("steps that run despite an earlier failure say so in their workflow, wherev
     "⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯",
     "      Tests  1 failed | 3 passed (4)",
   );
-  const part1 = job(7, "Test", [
-    step("Test", "failure"),
-    ...RUN_DESPITE_FAILURE.map((name) => step(name, "skipped")),
-    step("Post Checkout"),
-  ]);
-  const result = evaluate({
-    jobs: [part1],
-    logs: { 7: failure },
-    register: register(row),
-    now: NOW,
-  });
-  assert.equal(result.ok, true, result.blocked.join("\n"));
+  // What ci.yml runs after the package tests, with the part each condition names.
+  const ci = fs.readFileSync(path.join(ROOT, ".github/workflows/ci.yml"), "utf8");
+  const later = stepsAfter(ci, "Test").find((steps) => steps.some((s) => s.name === "Test mobile"));
+  const partOf = (s) => /matrix\.part == (\d+)/.exec(s.if)?.[1];
+  const jobName = (part) => (part === "1" ? "Test" : `Test ${part}`);
+  const own = later.filter((s) => partOf(s) && !s.if.includes("needs.changes"));
+  assert.deepEqual(Object.fromEntries(own.map((s) => [s.name, jobName(partOf(s))])), ONLY_IN_JOB);
+  const decide = (part, skipped) =>
+    evaluate({
+      jobs: [
+        job(7, jobName(part), [
+          step("Test", "failure"),
+          ...later.map((s) => step(s.name, skipped(s) ? "skipped" : "success")),
+          step("Post Checkout"),
+        ]),
+      ],
+      logs: { 7: failure },
+      register: register({ ...row, job: jobName(part) }),
+      now: NOW,
+    });
+  // As GitHub skips them: those of another part, and those that also wait for something else.
+  const elsewhere = (part) => (s) =>
+    (partOf(s) ?? part) !== part || /needs\.changes|outputs\.present/.test(s.if);
+  for (const part of ["1", "2", "3"]) {
+    const result = decide(part, elsewhere(part));
+    assert.equal(result.ok, true, result.blocked.join("\n"));
+    for (const check of own.filter((s) => partOf(s) === part)) {
+      const missing = decide(part, (s) => s === check || elsewhere(part)(s));
+      assert.equal(missing.ok, false, check.name);
+      assert.ok(missing.blocked.join("\n").includes(`${check.name} (skipped) did not run`));
+    }
+  }
 });

@@ -17,38 +17,40 @@ the workflow still reports whitespace and checker-test results without inventing
 work. The full product suite also runs for documentation-only changes so every protected context
 is present and the repository cannot merge around its own branch policy.
 
-A pull request or merge group targeting `main` that changes only literal entries in
+A pull request targeting `main` that changes only literal entries in
 `apps/web/src/scient/releaseNotes/catalog.ts` runs **Release notes** in place of the workspace,
 web and server test matrices and Windows and remote-server packaging. It tests the shipped catalog,
 dialog and history in Chromium, and the release machinery. Lint, type checking and the desktop
 build still run. A failed or missing focused check blocks the merge. A change to any other file,
 an expression in the catalog, a change outside the array or an uncertain diff keeps normal CI.
+Other target branches, including `release/stable`, retain their usual matrix checks.
 
-The queue can land several entries together when the last one passes (HEADGREEN). Before using
-the shortcut, CI verifies that the queue comparison base has already landed on `main`. An earlier
-entry still in the queue therefore keeps the normal tests even if only the catalog changed on top
-of it. A missing main ref also keeps normal CI. Other target branches, including `release/stable`,
-retain their usual matrix checks.
+Nightly runs, manual runs and main pushes take the full suite.
 
-The existing exact-content reuse rules apply. A focused receipt records no web or server shard
-reports. Nightly runs, manual runs and main pushes without exact queue evidence run the full suite.
-
-For every pull request, merge-queue candidate (`merge_group`), and push to `main`, [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) runs these quality
-gates (a queue candidate or main push may reuse an exact earlier qualification, described below):
+For every pull request and push to `main`, [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) runs these quality
+gates:
 
 - **Check**: `knip:check` rejects unused files/dependencies repository-wide and unused exports in the enabled application/runtime workspaces. `brand:check` verifies Scient product identity on shipped code and `docs/user`; its reviewed exemptions live in `scripts/scient-brand-allowlist.json`, each with a reason, and an entry that no longer exempts anything fails the check. `vpr check` (format and lint, with the Effect rules, through `effect-tsgo vp check`; this repo sets `typeCheck: false` in its lint options),
   then `vpr typecheck` for the workspace type check. The same job
   builds the desktop pipeline (`vp run build:desktop`) and verifies the preload bundle exists,
   imports only modules that Electron's sandbox can load, and still exports callable expected APIs.
   The verifier first parses imports, then executes the trusted artifact with controlled bridge stubs.
-- **Test**: `vp run --parallel --concurrency-limit 4 ... test` across workspace packages except the
-  server, web app, and monorepo root, dropping the dependency-ordering wait that only bought idle
-  runner time. Six runners share it: `Test` runs every package the others don't name, so a new
-  package always runs; `Test 3` runs client-runtime, scripts, provider-runtime and shared;
-  `Test 2` and `Test 4` run halves of mobile (`--shard 1/2`, `2/2`), and whichever half has the
-  React Compiler sweep, mobile's longest file, starts it first; `Test 5` runs the oxlint
-  plugin and SSH; and `Test 6` runs desktop with its Electron runtime, browser secret helper libraries and
-  export smokes. The 20-minute job ceiling is wider than upstream's 10 because Scient's suite is
+- **Test**: `vp run --parallel --concurrency-limit 2 --no-bail ... test` across workspace packages
+  except the server, web app, mobile, and monorepo root, dropping the dependency-ordering wait that only
+  bought idle runner time. Two packages at once already fill a runner, as each starts a worker per
+  core, and a failing package does not stop the others. Three runners share it: `Test` runs every
+  package the others don't name, so a new package always runs; `Test 2` runs client-runtime, shared,
+  then mobile's `test:runtime` and `test:compiler` tasks as steps of their own, and the client wire
+  benchmark; and `Test 3` runs desktop, scripts,
+  provider-runtime, the relay, SSH, Library sources, sheets and the OpenCode, Pi and Cursor
+  providers, with desktop's Electron runtime, browser secret helper libraries and export smokes.
+  They are balanced for a run that includes mobile's React Compiler check, described next. Identical
+  work takes up to 1.5 times longer on a slow hosted runner, so compare several runs, or a step that
+  did not change, before moving packages.
+  Mobile's React Compiler check compiles every mobile source file. On pull
+  requests it runs only when `.github/scripts/mobile-compiler-ci-gate.mjs` finds a change to those
+  files or the tools that compile them, or when that cannot be told. Nightly, manual and fresh main
+  runs always run it. The 20-minute job ceiling is wider than upstream's 10 because Scient's suite is
   roughly three times larger on a runner with half the vCPUs.
 - Locally, preview package selection and CI gates with `vp run test:affected --dry-run`.
   Package sweeps default to cached batches of four files with isolated workers. `--group-size 1`
@@ -59,13 +61,20 @@ gates (a queue candidate or main push may reuse an exact earlier qualification, 
   the large web suite from competing with other workspace packages. The last shard first builds
   and boots the production web client and runs the editor timing budgets, on the runner's clean
   start, then clears what they cached and runs its tests whatever they found, so a failure names
-  its own step and the shard's tests still report. The Test step sets
+  its own step and the shard's tests still report. Before the tests, each shard restores the browser
+  dependencies Vite bundles, which otherwise delays its first test. Main's first
+  web shard saves them when a push changes their key. Vite
+  compares its record of the installed lockfile and its configuration, and bundles them again when
+  either differs. The Test step sets
   `SCIENT_BROWSER_LIFECYCLE_DIAGNOSTICS`, so the Playwright provider
   (`apps/web/src/testUtils/browserLifecycleDiagnostics.ts`) records page close/crash, navigation
   category, browser disconnect and browser-API socket open/close/error as fixed event names and
   per-process ordinals, never URLs, payloads or error messages. It marks the first close no
-  shutdown or page replacement explains and keeps that window. Only a failed shard uploads it,
-  as `browser-lifecycle-<shard>-attempt-<n>` for 14 days; it is evidence for investigating a
+  shutdown or page replacement explains and keeps that window. Separately, the job's log names the
+  step of a page that spends 90 s on it, or 180 s after finishing its file while no page moves on,
+  and says whether the page still answers. A failed shard uploads the record, and a cancelled one
+  tries to, as `browser-lifecycle-<shard>-attempt-<n>` for 14 days. A job cancelled at its time
+  limit may keep only the log. The record is evidence for investigating a
   lost browser connection, not a qualification input, and does not change test results. Raw
   TCP close carries no WebSocket close code or reason.
 - **Test Server**: six shards of `vp run --filter t3 test --shard N/6 --fileParallelism
@@ -83,20 +92,29 @@ gates (a queue candidate or main push may reuse an exact earlier qualification, 
   while uploading native Vitest JSON results for 14 days. The reports expose exact discovered,
   passed, failed, and skipped tests for performance and failure investigations; report upload does
   not control the test command's result.
+- **Checkouts**: GitHub takes about 20 s to prepare the repository's files for a job that has none.
+  Lint, Build, Release notes, Release Smoke and the package, web and server tests therefore start
+  from a cached `.git` with main's files and fetch only what differs. `Main files for checkouts`
+  saves it on main pushes and nightly runs: at most every six hours, about 110 MB, the newest two
+  kept. Plain Git builds it, because `actions/checkout` leaves its credential settings behind. Each
+  job first reads the whole copy offline and accepts only the settings main writes; otherwise it
+  deletes the copy and checks out from nothing. It then requires the tested commit and unmodified
+  files. Server shards have no history; only a changed Compute recipe fetches it.
 - **Dependency caches**: `.github/actions/setup-ci-deps` restores the pnpm store and lockfile
-  verification record. Merge-queue runs never save them: a `gh-readonly-queue/...` ref's caches
-  serve only reruns of that entry, and their ~1 GB stores would evict main's within the 10 GB limit.
-  Lint writes the full Linux store on fresh CI runs. Build, Release Smoke, package, web and server
-  test jobs restore it. A reused main push saves main's store in `Main dependency store`, which first looks up the
-  exact store and verification record without downloading them and refreshes only when one is
-  missing. The same job looks up the Windows resource monitor by Cargo inputs (including
-  `build.rs`) and cross-compiles it on a miss for Windows qualification and release.
+  verification record.
+  Lint writes the full Linux store on fresh CI runs. Jobs that need the whole workspace restore it
+  (Build, Release notes and `Test`), as does packaging. Unpacking it takes about 45 s, so jobs whose tests
+  load only part of the workspace install that part from the registry instead
+  (`install-args` with `restore-pnpm-store: "false"`). A test that starts importing a package outside its
+  job's filter fails with `Cannot find package`; add the package to the filter.
+  Pull requests never save the Windows Vite+ toolchain, and only the nightly run saves the server shards'
+  Vitest module cache: about 190 MB new for each commit, which would evict main's other caches.
   Other Scient workflows install without a store: setup-vp's own `cache: true` saves a second whole
   store per lockfile, platform and pull request, evicts main's caches (Windows packaging then
   reinstalls its MSVC libraries, about three minutes), and restores no faster than a cold install.
   Only releases and T3's mobile and preview workflows still use it. Packaging's 700 MB speech probe
   cache is saved only from main for the same reason.
-  `Test` and `Test 6` install build-essential only when the image's `cc` cannot build
+  `Test` and `Test 3` install build-essential only when the image's `cc` cannot build
   and run a pthread program (`.github/scripts/pthread-cc.sh`), then require that it can.
 - **Rust**: `cargo fmt --check` and `cargo test --locked` for the native resource monitor, split
   out of Check and Test so neither lane pays a ~7-9s Rust toolchain install for checks that take
@@ -122,9 +140,8 @@ gates (a queue candidate or main push may reuse an exact earlier qualification, 
   `.github/scripts/overleaf-platform-tests.cjs` must run without skips. Files run three at a time,
   each in its own process, rather than the server configuration's one at a time. Neither job
   restores a dependency store: on these hosted runners restoring the whole-workspace store took
-  longer than installing the server and desktop closures without one. Both jobs always run on every
-  nightly run and every main push that cannot reuse, and on pull requests (plus merge-queue runs for
-  required Overleaf Windows) only when the diff can reach what they test:
+  longer than installing the server and desktop closures without one. Both jobs always run on
+  nightly runs and main pushes, and on pull requests only when the diff can reach what they test:
   `.github/scripts/overleaf-windows-ci-gate.mjs` (Overleaf, workspace, file-publication, Accounts,
   browser, Sources, Electron smokes, native helpers, contracts/shared, and scoped lockfile /
   `package.json`, `apps/server/vite.config.ts`) and `.github/scripts/overleaf-macos-ci-gate.mjs`
@@ -132,7 +149,7 @@ gates (a queue candidate or main push may reuse an exact earlier qualification, 
   `password-reveal-smoke.mjs`, `apps/desktop/src/window/`, and scoped lockfile / `package.json`,
   `apps/server/vite.config.ts`). For Overleaf macOS, its steps cannot fail Changes: unless a passing
   gate says `false`, the job runs. For Overleaf Windows, `Check` enforces that a skipped job has an
-  explicit `windows_overleaf=false` from a successful Changes job or an exact queue reuse pass.
+  explicit `windows_overleaf=false` from a successful Changes job.
 - **Packaging qualification (`windows_packaging`, `remote_server_packaging`, `linux_packaging`)**:
   gated independently by `.github/scripts/windows-packaging-ci-gate.mjs` (`windows_changed`,
   `remote_server_changed`, `linux_changed`). The remote tarball contains the server, the
@@ -143,10 +160,14 @@ gates (a queue candidate or main push may reuse an exact earlier qualification, 
   cannot read runs qualification. Lockfile changes are checked against each lane's install
   closure, and root manifest changes against the scripts that lane runs.
   Windows qualification has two tiers. Both build, verify and install the slim installer, launch
-  the app and require its workspace to become usable.
-  The full tier also upgrades 0.6.21, installs into shared and linked folders and checks the
-  installer's times. Nightly runs, and main pushes that cannot reuse a queue result, always take it.
-  Pull requests and queue runs take it when a changed path can reach the installer, its folder
+  the app and require its workspace to become usable. The PR tier does all of it in one job,
+  without looking for updates, because that downloads the published installer.
+  The full tier installs in two more jobs: one launches the fresh install, updates it while a
+  file is in use and checks the installer's times, the other upgrades 0.6.21 and installs into
+  shared and linked folders. Both `need` the build job and take its upload by artifact ID, so
+  rerunning a failed check keeps the build, and building again repeats every check.
+  Nightly runs and main pushes always take the full tier.
+  Pull requests take it when a changed path can reach the installer, its folder
   protection or its update (`windowsPackagingTier`). Web, contract, client runtime, orchestration
   and extension source reaches it only as bundled code and keeps the PR tier, as does a shared
   manifest that only gains `exports` entries.
@@ -155,10 +176,10 @@ gates (a queue candidate or main push may reuse an exact earlier qualification, 
   The installer job reuses the update launcher that a main run built from the same sources and
   build script. Without one it installs the newest stable Rust and compiles it. Nightly and manual
   CI always compile it.
-  On pull requests and in the queue, a Linux job builds the installer's web client, as releases
-  do, and a Windows job checks that it builds there too. Both are required. The installer job
-  takes the Linux copy if it is ready in time and otherwise builds the client itself, as it does
-  on nightly and manual runs and on main pushes that cannot reuse a queue result.
+  On pull requests, a Linux job builds the installer's web client, server and
+  desktop bundles, as releases do, and a Windows job checks that they build there too. Both are
+  required. The installer job takes the Linux copy if it arrives within a minute and otherwise builds the
+  bundles itself, as it does on nightly and manual runs and on main pushes.
 - **Document Lab qualification** ([`.github/workflows/scient-document-lab-qualification.yml`](../../.github/workflows/scient-document-lab-qualification.yml)):
   runs a fast Linux `detect` job (`.github/scripts/document-lab-ci-gate.mjs`) before provisioning
   real LibreOffice on Linux, Windows, and Apple/Intel macOS. Provisioning takes the pinned archive
@@ -174,50 +195,57 @@ workflow's `paths` before any script runs, so that list repeats its gate's input
 `scripts/ci-gate-soundness.test.ts` fails when the two differ.
 
 Every change gate diffs the tested commit against one comparison base
-(`.github/scripts/ci-comparison-base.cjs`): the group's base for a queue run, `main` before the
+(`.github/scripts/ci-comparison-base.cjs`): `main` before the
 push for a push, and for a PR run the `main` its tested merge was made on, the merge's first
 parent. A PR event's `base.sha` can lag that merge (about one PR run in ten), so it is used only
-when the tested commit is not a merge of the PR head, and no receipt is then written.
+when the tested commit is not a merge of the PR head.
 
-A fully successful run records a qualification receipt: the exact content it tested (the
-commit's tree) and the comparison base its change gates used, with its repository, workflow,
-run and attempt. Queue runs and PR runs from this repository record one; fork PRs never do.
-The receipt certifies all applicable lanes, including web browser tests and mobile static analysis.
+## Runs on main
 
-- **Queue candidate.** A `merge_group` run reuses the PR's passing run only when that run
-  tested the same content against the same base: nothing has landed on `main` since and nothing
-  is queued ahead of it. The queue commit must merge exactly that PR head onto the group base,
-  and the PR run's tested merge commit, which its workflow ran from, must have the same tree and
-  parents, so every change gate gets the same input. A path-limited history read, Compute recipe
-  sealing, would find each merge commit itself when both `main` and the PR changed the recipes;
-  that case, like any other mismatch, runs normal CI.
-- **Main push.** A push reuses queue qualification when every queue entry it lands qualified
-  that exact commit from its first parent, back to the commit `main` held before the push. The
-  queue lands up to `max_entries_to_merge` (6) entries in one push; a longer chain runs normal
-  CI. A queue run that itself reused PR qualification counts as qualified. A push the queue
-  never ran runs normal CI, and the nightly `schedule` run qualifies main's tip fresh on every
-  computer.
+A push to `main` tests its own commit, whatever it changed, with every lane except one: Compute on the Intel
+Mac, by far the slowest. The nightly run and manual runs add that Mac and the WSL installer, and
+[`release.yml`](../../.github/workflows/release.yml) runs Compute on the Intel Mac for the exact commit before
+it publishes anything. No push takes over a pull request's result: a pull request skips the lanes it cannot
+affect, and main may have moved since it was tested.
 
-Documentation and upstream provenance keep their event-specific checks. Required check names and
-branch protections stay the same. When CI reuses a run, the summaries link to the source.
-Small reporting jobs preserve the names required by `release/stable` because GitHub gives a
-skipped matrix only one unexpanded name.
+Main pushes take turns. One run finishes, and only the newest push waits for it. A newer push cancels the
+waiting one, whose changes it holds too, so a commit in between may never get a result of its own. Reruns,
+nightly runs and manual runs do not stand in that line, so they cannot take the newest push's place.
+GitHub does not promise the order in which pushes join it. If the newest commit ends up without a run, the
+issue below says so, and `gh workflow run ci.yml --ref main` starts one.
 
-Before confirming reuse, CI validates and republishes each recorded suite's Vitest shard reports
-under its own run attempt. It restores `thread-transfer-results` when the server suite ran.
-A catalog-only run produces no transfer measurements. Native packaging artifacts remain on
-the linked source run. Releases still build their own artifacts.
+### Which main commits passed
 
-A source qualifies through its gates, not its overall result: the newest run of that head must
-be in progress or completed with success or failure, and its latest attempt must hold exactly one
-successful `Check` and one successful `Qualification receipt`. Advisory jobs (Overleaf macOS and
-the main caches) may still be running or may have failed. A cancelled, timed-out or
-unstarted run never qualifies, and an older run is never used behind a newer one of the same head.
+`.github/scripts/main-ci.cjs` answers for one commit, and promotion, the scheduled stable candidate and
+releases all ask it. It reads every push, nightly and manual run on `main` for exactly that commit, of the
+three workflows a pull request must pass: CI, Documentation and Scient Upstream Provenance. The commit passes
+when each of the three has a run and every one of their runs succeeded.
 
-Missing, expired, malformed or mismatched proof/reports, API failures, and restoration failures
-run normal CI. A partially restored report is overwritten by the fresh test result on fallback.
-Runs without a current receipt are ineligible. Reuse never chains through a push run, and an
-unavailable or failed probe cannot suppress the normal suites.
+- A pull request's runs never count.
+- Neither time nor order matters. A failed nightly is cleared only by rerunning that nightly, not by another
+  run of the same commit.
+- A cancelled run is no result, and the commit has none until that run is rerun: a job may have
+  failed before the cancellation. So a commit whose waiting run was replaced cannot be released.
+- When GitHub lists fewer runs than it counts, the commit has no result either.
+
+The nightly run starts hours before the scheduled stable candidate, because a commit is undecided while it runs.
+
+### When main fails
+
+[`main-ci-issue.yml`](../../.github/workflows/main-ci-issue.yml) keeps one issue open, **CI on main needs
+attention**, while main's newest tested commit failed or its newest commit has no result. It names the failed
+runs of all three workflows, their failed jobs and what landed since the last commit that passed, as
+candidates. It also stays open while the newest finished full run, nightly or manual, has not passed, whatever
+landed since: only those cover the Intel Mac and the WSL installer. A rerun or the next full run clears that,
+and newer commits that passed can be released meanwhile. It assigns nobody, and closes when the newest commit
+and that full run have passed. It runs after each of those workflows and every hour, so it also notices a
+push whose runs never started. The
+[flake register](../operations/ci-flakes.md#when-main-is-red) says what to do.
+
+Documentation and upstream provenance keep their own workflows and checks. `release/stable` requires some of
+CI's jobs by name, which every main run reports. Releases build their own artifacts.
+
+## Other workflows
 
 [`.github/workflows/windows-tests.yml`](../../.github/workflows/windows-tests.yml) is a manual
 Windows lane (`workflow_dispatch` only) on Scient's GitHub-hosted Windows 2025 runner family. The suite does not
@@ -228,8 +256,9 @@ and `-f files="<paths>"` to run specific test files inside it. Once it is green,
 `ci.yml`.
 
 [`.github/workflows/scient-library-deep-tests.yml`](../../.github/workflows/scient-library-deep-tests.yml)
-runs the long forms of the Library's rule tests and the Sources eval's large import on main, on a
-schedule or by hand, never on a pull request, and is not a required check. The Sources guide's
+runs the long forms of the Library's rule tests, every seed of the Markdown editor's random edits
+(`SCIENT_RANDOM_SWEEPS=full`; pull requests run a few) and the Sources eval's large import on main, on
+a schedule or by hand, never on a pull request, and is not a required check. The Sources guide's
 [Rules the stores keep](scient-sources.md#rules-the-stores-keep) says what it runs on which
 computer and how a failure is reported.
 
@@ -272,22 +301,26 @@ timings of two later CI runs, 11 exceed the time limit in each, 10 of them in bo
 that one. Those runs time each test file as it is today, so the time figures are estimates. Two pull
 requests had made 44% of the growth.
 
-The job reads the web and server shards' reports, so it starts when they finish. To grant an
+Two jobs apply them: **Test growth (cases)** needs only Git and answers within a minute, and
+**Test growth** reads the web and server shards' reports when they finish. To grant an
 exception, write why the tests are worth keeping in the description as `Test growth: <reason>`, add
 the `test-growth-ok` label, and rerun the failed jobs; the tests themselves do not run again. The
-[testing rules](15_testing.md#scient-regression-coverage) say who may add the label. The merge queue
+[testing rules](15_testing.md#scient-regression-coverage) say who may add the label. Main
 does not check again. Limits and arithmetic are in `.github/scripts/test-growth.mjs`.
+The time job also warns, without failing, when a shard's files took at least 1.3 times what their
+[weights](#shard-weights) predict, compared with the rest of the suite.
 
 ## Shard weights
 
 Server and web shards use longest-file-first allocation with package-relative path tie breaking and
-the lowest shard index on equal load. New files receive the sequencer's fallback weight (server
-0.6 seconds; web 1 second). Server timings include orchestration stories (`.story.ts`).
+the lowest shard index on equal load. A file without a recorded weight is estimated from the cases
+it declares. Web shards balance browser tests: unit files run beside them and end about a minute
+earlier, so they count a quarter. Server timings include orchestration stories (`.story.ts`).
 Weights schedule tests; they never select or exclude them. They are the
 checked-in `apps/{server,web}/src/testUtils/shardWeights.json`, so every shard of a run derives the
 same split with no job before the shards. Refresh them from main's newest timings (successful
-reports only, medians over up to three runs per suite) after large test changes, or when one shard
-runs well behind the others:
+reports only, medians over up to three runs per suite) after large test changes, or when Test growth
+warns that they are out of date:
 
 ```sh
 out="$(mktemp -d)/weights"
@@ -306,16 +339,18 @@ specification, and checks that the configured partitions cover each exactly once
 
 ## Files that share a test process
 
-Loading a test file's modules usually takes longer than its tests. Short web and server unit files
-that leave nothing behind therefore share a process (the `unit-pure` Vitest projects), listed in
-`apps/{server,web}/src/testUtils/pureUnitFiles.json`. `.github/scripts/shared-test-files.mjs` has
-the rule: no module mocks, global stubs, fake clocks or environment changes, no helper that
-registers hooks, and no real-system or long-running test.
+Loading a test file's modules usually takes longer than its tests. Short unit files of web, server,
+desktop, mobile, client-runtime, contracts and shared that leave nothing behind therefore share a
+process (the `unit-pure` Vitest projects), listed in each workspace's `pureUnitFiles.json`.
+`.github/scripts/shared-test-files.mjs` names the lists and has the rule: no module mocks, global
+stubs, fake clocks or environment changes, no helper that registers hooks, no process started
+without waiting for its end, and no real-system or long-running test.
 
 A new file runs in its own process until the lists are rebuilt:
 
 ```sh
-node .github/scripts/shared-test-files.mjs --write
+node .github/scripts/shared-test-files.mjs --write # or only some: --write packages/shared
+node .github/scripts/verify-ci-shards.mjs
 ```
 
 A `.github/scripts` test fails when a listed file stops qualifying; remove it from the list. When a
@@ -328,6 +363,14 @@ global, or `Object`'s, `Array`'s, `String`'s or `Promise`'s prototype changed
 object, so the rule above still matters. A library's change, such
 as pdf.js filling in browser globals, is reported only for the first file in a process that loads
 it, so other files that load the library may need their own process too.
+
+Server files whose cases are all skipped on Linux also share processes in its Linux shards. They are
+listed in `apps/server/src/testUtils/skippedOnLinux.json`, and other workflows or a person run them
+by name. If a case starts running there it fails and says to take its file off the list.
+
+Server tests that open a database get a private copy of one migrated once per test run
+(`apps/server/src/testUtils/databaseImage.globalSetup.ts`). Editing a migration makes a new one.
+Tests of the migrations themselves use `layerMemoryMigratedHere`, which runs them for real.
 
 ## Native Compute suites
 
@@ -357,8 +400,8 @@ The required `Check` gate includes applicable native Compute suites, selected by
   the builds, so none is published without it.
 
 Both suites stay enabled on every platform by default for reusable callers and manual dispatch,
-which can also select either suite. The nightly run, and any main push that cannot reuse queue
-qualification, runs both on all four computers.
+which can also select either suite. The nightly run runs both on all four
+computers, and every main push on all but the Intel Mac.
 
 Managed Python goes through every combination of the three optional toolkits, one change at a time,
 and the all-on kernel must still work after the environment returns to base.
@@ -384,9 +427,9 @@ their plain-Python proof sees a Python nothing was installed into. Tools a setup
 put on `PATH` stay there for later roles: GitHub cannot take a path back off. The job's last
 step names each role that failed, and fails when an expected role did not run.
 
-The separate [Scient upstream provenance workflow](../../.github/workflows/scient-upstream-provenance.yml) runs on pull requests, merge-queue candidates and pushes to `main`. It checks recorded literal upstream ancestry and runs the Scient seam check across all manifests. For a pull request, the seam check reads GitHub's merge of the pull request into its base, so commits that reached main after the branch left it are not counted as its changes. Event-specific base/head references and queue-merge allowances stay in that workflow. The advisory divergence inventory cannot replace those checks or live behavior tests.
+The separate [Scient upstream provenance workflow](../../.github/workflows/scient-upstream-provenance.yml) runs on pull requests and pushes to `main`. It checks recorded literal upstream ancestry and runs the Scient seam check across all manifests. For a pull request, the seam check reads GitHub's merge of the pull request into its base, so commits that reached main after the branch left it are not counted as its changes. Event-specific base/head references and the allowance for main's own merges stay in that workflow. The advisory divergence inventory cannot replace those checks or live behavior tests.
 
-Merge-queue candidates and their pushes to `main` may contain several PRs. The provenance
+A push to `main` lands a PR as a merge commit, or several. The provenance
 guard admits only the contiguous two-parent integration chain from the event head back to
 its exact base. It still checks merges inside every PR history for official upstream,
 previously owned ancestry, or an exact recorded historical exception. A broken chain or an

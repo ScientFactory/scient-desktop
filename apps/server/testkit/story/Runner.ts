@@ -94,9 +94,12 @@ const run = Effect.fn("Story.run")(function* (
   const quiescence = Quiescence.makeController();
   const calls = Calls.make(quiescence.tracker);
   const turns = new Map<ThreadId, StubAdapter.StubTurn>();
-  const adapters = providers.map(([key, config]) =>
-    StubAdapter.make({ key, config, calls, turns }),
-  );
+  const adapters = providers.map(([key, config]) => {
+    const adapter = StubAdapter.make({ key, config, calls, turns });
+    // SCIENT-FORK:START — a Scient story can shape what its stub reports beyond scripted calls.
+    return config.adapt?.(adapter) ?? adapter;
+    // SCIENT-FORK:END
+  });
   const continuationKeys = providers.some(([, config]) => config.continuationKey !== undefined)
     ? Object.fromEntries(
         providers.flatMap(([key, config]) =>

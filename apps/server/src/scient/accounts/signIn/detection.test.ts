@@ -1172,6 +1172,7 @@ it("sends a key from the accounts world only for the very field, button and chal
   const browser = await chromium.launch({ headless: true, args: ["--site-per-process"] });
   // The site's answer to a code it was sent, held until released; posts counts what reached it.
   let held = Promise.withResolvers<void>();
+  let posted = Promise.withResolvers<void>();
   const holding: Array<Promise<void>> = [];
   const answerHeld = async () => {
     held.resolve();
@@ -1199,6 +1200,7 @@ it("sends a key from the accounts world only for the very field, button and chal
           body: url.hostname === "login.example.com" ? body : "",
         });
       posts++;
+      posted.resolve();
       const answered = held.promise.then(() => {
         answeredPosts++;
         return route.fulfill({
@@ -1253,7 +1255,7 @@ it("sends a key from the accounts world only for the very field, button and chal
     };
     const withButton = `<form ${answers}>${label}<input id="code" autocomplete="one-time-code"><button id="go">Verify</button></form>`;
     const noButton = `<form ${answers}>${label}<input id="code" autocomplete="one-time-code"></form>`;
-    expect(await send(withButton)).toMatchObject({ outcome: "sent", sent: 1 });
+    expect(await send(withButton, "", 250)).toMatchObject({ outcome: "sent", sent: 1 });
     // A key goes only by the person's own press: an enabled native submitter its field's form owns.
     // regression: an authenticator's box was sent through a button another form owns. Its form owns
     // none, so nothing is sent, and the other form never submits.
@@ -1310,7 +1312,7 @@ it("sends a key from the accounts world only for the very field, button and chal
     // The page's one plain box, by a saved key (AMENDMENTS 63a): sent while nothing on the page
     // speaks of a delivered code, and never as an authenticator's.
     const plainBox = `<form ${answers}><p id="say">Enter the 6-digit code.</p><input id="code" autocomplete="one-time-code" inputmode="numeric"><button id="go">Verify</button></form>`;
-    expect(await send(plainBox, "", undefined, undefined, "generic")).toMatchObject({
+    expect(await send(plainBox, "", 250, undefined, "generic")).toMatchObject({
       outcome: "sent",
       sent: 1,
     });
@@ -1341,7 +1343,7 @@ it("sends a key from the accounts world only for the very field, button and chal
       outcome: expect.stringMatching(/changed/),
       sent: 0,
     });
-    expect(await send(plainBox, unsaid, undefined, undefined, "generic", true)).toMatchObject({
+    expect(await send(plainBox, unsaid, 250, undefined, "generic", true)).toMatchObject({
       outcome: "sent",
       sent: 1,
     });
@@ -1382,10 +1384,13 @@ it("sends a key from the accounts world only for the very field, button and chal
     // for, and nothing is sent again.
     const posting = (to: string) =>
       `<form onsubmit="event.preventDefault(); fetch('${to}', { method: 'POST', body: document.getElementById('code').value });">${label}<input id="code" autocomplete="one-time-code"><button id="go">Verify</button></form>`;
-    // The site answers after 4 s, past the look for an answer: the send returns only with it.
+    // The site answers 1 s after it gets the code: the send returns only with that answer. Any send
+    // that returns without one fails the checks below.
     const answeredLate = async (html: string) => {
+      posted = Promise.withResolvers<void>();
       const sending = send(html);
-      await page.waitForTimeout(4_000);
+      await Promise.race([posted.promise, sending]);
+      await page.waitForTimeout(1_000);
       await answerHeld();
       return sending;
     };

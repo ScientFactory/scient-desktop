@@ -1,6 +1,6 @@
 // SCIENT-FORK:START — required gate for the Windows Overleaf, Accounts, Browser and Sources
 // qualification job (`overleaf_windows`). Main pushes and the nightly run always execute it;
-// pull requests and merge-queue runs skip it only when the diff provably cannot reach its tests.
+// pull requests skip it only when the diff provably cannot reach its tests.
 import * as NodeFS from "node:fs";
 import * as NodeURL from "node:url";
 import { readChangedPaths } from "./ci-comparison-base.cjs";
@@ -24,7 +24,6 @@ const EXACT = new Set([
   "apps/server/src/config.ts",
   "apps/server/src/serverSettings.ts",
   "apps/server/src/auth/serverInternalPaths.ts",
-  "apps/server/src/atomicWrite.ts",
   "apps/server/src/noCopyOnWrite.ts",
   "apps/server/src/scient/projectScope/WorkspaceBindingResolver.ts",
   "packages/provider-core/src/server/pathExpansion.ts",

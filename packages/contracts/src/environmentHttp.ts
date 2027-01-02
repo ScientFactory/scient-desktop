@@ -779,7 +779,7 @@ const EnvironmentOrchestrationThreadHistoryErrors = [
 ] as const;
 
 // SCIENT-FORK:START — exported so the server's CLI HTTP surface can compose the
-// orchestration group (apps/server/src/bin.test.ts).
+// orchestration group.
 class EnvironmentOrchestrationHttpApi extends HttpApiGroup.make("orchestration")
   .add(
     HttpApiEndpoint.get("shellSnapshot", "/api/orchestration/shell", {

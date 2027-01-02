@@ -34,25 +34,24 @@ function parseArgs(argv) {
 
 export function validateIntroducedMergeParents(input) {
   const failures = [];
-  const queueMerges = new Set();
-  if (input.allowQueueMerges === true || input.allowOwnedHeadMerge === true) {
-    // Trusted merge_group and main-push events can contain a batch of queued
-    // PRs. With the queue configured to MERGE, their integration commits form
+  const integrationMerges = new Set();
+  if (input.allowOwnedHeadMerge === true) {
+    // A trusted main push lands one or more PRs as merge commits, which form
     // a two-parent chain back to the exact event base. PR histories hang off
     // second parents and remain fully checked below.
     const parentsByCommit = new Map(input.merges.map((merge) => [merge.commit, merge.parents]));
     let current = input.head;
     while (current !== input.base) {
       const parents = parentsByCommit.get(current);
-      if (parents?.length !== 2 || queueMerges.has(current)) {
-        return [`Unexpected merge queue topology at ${current}`];
+      if (parents?.length !== 2 || integrationMerges.has(current)) {
+        return [`Unexpected integration merge topology at ${current}`];
       }
-      queueMerges.add(current);
+      integrationMerges.add(current);
       current = parents[0];
     }
   }
   for (const merge of input.merges) {
-    if (queueMerges.has(merge.commit)) continue;
+    if (integrationMerges.has(merge.commit)) continue;
     for (const parent of merge.parents.slice(1)) {
       if (input.isOfficialAncestor(parent)) continue;
       if (input.isOwnedAncestor(parent)) continue;
@@ -116,7 +115,6 @@ export function verifyUpstreamProvenance(argv = process.argv.slice(2)) {
             .filter((row) => row.length > 2)
             .map(([commit, ...parents]) => ({ commit, parents })),
           exceptions,
-          allowQueueMerges: args["allow-queue-merges"] === "true",
           allowOwnedHeadMerge: args["allow-owned-head-merge"] === "true",
           isOfficialAncestor: (commit) => isAncestor(commit, args["official-ref"]),
           isOwnedAncestor: (commit) => isAncestor(commit, base),

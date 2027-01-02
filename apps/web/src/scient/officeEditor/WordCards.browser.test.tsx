@@ -1820,6 +1820,8 @@ it("does not quote on the third click after a slightly moving double click", asy
       buttons: 0,
     });
   };
+  // The editor counts clicks within 500 ms of each other, which a busy runner can exceed.
+  using _now = vi.spyOn(Date, "now").mockReturnValue(Date.now());
   await click(1);
   await click(2);
   await expect.element(ask()).toBeVisible();
@@ -2155,6 +2157,7 @@ it("tells usage reports how each edit was started, once, and nothing that was wr
   await screen.getByRole("button", { name: /^Italic/u }).click();
   await page.getByRole("menuitem", { name: "Align", exact: true }).click();
   await page.getByText("Center", { exact: true }).click();
+  await vi.waitFor(() => expect(reader.editor!.snapshot().formatting?.alignment).toBe("center"));
   await userEvent.keyboard("{Control>}z{/Control}");
   await vi.waitFor(() =>
     expect(reader.editor!.snapshot().formatting?.alignment).not.toBe("center"),

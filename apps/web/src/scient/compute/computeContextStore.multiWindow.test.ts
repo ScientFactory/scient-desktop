@@ -6,6 +6,9 @@ import {
   sharedLocalStorage,
   type SharedLocalStorage,
 } from "../../../test/scientAppWindows";
+import "../../../test/scientWindowPackages";
+// Loaded here so the first transform does not count toward a test's time.
+import "./computeContextStore";
 
 const STORAGE_KEY = "scient:compute-context-bindings:v1";
 const environmentId = EnvironmentId.make("environment-1");

@@ -13,8 +13,12 @@ describe("DiffFilePathCopyButton", () => {
       { router: false },
     );
 
-    await userEvent.click(screen.getByRole("button", { name: "Copy file path" }));
-    await expect.element(screen.getByRole("button", { name: "Copied" })).toBeInTheDocument();
+    // SCIENT-FORK:START — a slow click can return after the label it set is gone.
+    await Promise.all([
+      expect.element(screen.getByRole("button", { name: "Copied" })).toBeInTheDocument(),
+      userEvent.click(screen.getByRole("button", { name: "Copy file path" })),
+    ]);
+    // SCIENT-FORK:END
     expect(writeText).toHaveBeenCalledOnce();
     writeText.mockRestore();
   });

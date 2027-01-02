@@ -1,6 +1,7 @@
 // Limits how much a pull request may add to Scient's test suite: declared cases, and measured CI
 // seconds from the run's own reports. T3's tests are never counted. docs/internals/ci.md explains
-// the numbers and the exception.
+// the numbers and the exception. Cases need only Git, so a job of their own fails at once; time
+// needs the shards' reports.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeModule from "node:module";
@@ -22,6 +23,10 @@ export const LIMITS = {
 };
 export const LABEL = "test-growth-ok";
 export const REASON = /^\s*(?:[-*]\s+)?\**Test growth:?\**:?[ \t]+([^\s<].{14,}?)\s*$/im;
+
+/** A shard this much slower than its suite, against the recorded weights, has stale ones. */
+export const DRIFT = 1.3;
+export const PARTS = ["cases", "time"];
 
 const TEST = /\.(?:test|spec|story)\.[cm]?[jt]sx?$/;
 const SOURCE = /\.(?:[cm]?[jt]sx?|css|py|rs|swift|kt)$/;
@@ -60,6 +65,29 @@ export const addedSourceLines = (diff) =>
       return total;
     return total + (chunk.slice(chunk.indexOf("\n+++ ") + 5).match(/^\+/gm)?.length ?? 0);
   }, 0);
+
+/**
+ * Each shard whose files took at least DRIFT times their recorded weights, compared with the whole
+ * suite and after allowing for the runner's speed: heavy files grew, or new ones have no weight.
+ */
+export function shardDrift(reports, weights) {
+  const shards = reports.map(({ suite, shard, report }) => {
+    const files = [...measuredSeconds([{ suite, report }], weights)];
+    const sum = (values) => values.reduce((total, value) => total + value, 0);
+    return {
+      suite,
+      shard,
+      measured: sum(files.map(([, seconds]) => seconds)),
+      recorded: sum(files.map(([path]) => weights.get(path) ?? 0)),
+    };
+  });
+  return shards.flatMap(({ suite, shard, measured, recorded }) => {
+    const all = (key) =>
+      shards.reduce((total, other) => total + (other.suite === suite ? other[key] : 0), 0);
+    const ratio = measured / recorded / (all("measured") / all("recorded"));
+    return ratio >= DRIFT ? [{ suite, shard, ratio }] : [];
+  });
+}
 
 /** A file whose tests were all skipped may have no times. Any other file without them is unknown. */
 function secondsOf({ startTime, endTime, assertionResults = [] }) {
@@ -133,22 +161,22 @@ export function timeFiles(files, { seconds, weights, ran, renames = new Map() })
   return { files: timed, untimed, unrecorded };
 }
 
-export function judge({ files, sourceLines, untimed = [] }) {
+export function judge({ files, sourceLines, untimed = [], parts = PARTS }) {
   const sum = (key) => files.reduce((total, file) => total + (file[key] ?? 0), 0);
   const cases = sum("net");
   const seconds = sum("seconds");
   const allowed = allowedCases(sourceLines);
   const problems = [];
-  if (cases > allowed)
+  if (parts.includes("cases") && cases > allowed)
     problems.push(
       `It adds ${cases} test cases, net. The limit for ${sourceLines} new lines of code is ${allowed}.`,
     );
-  if (seconds > LIMITS.seconds)
+  if (parts.includes("time") && seconds > LIMITS.seconds)
     problems.push(
       `Its tests add ${Math.round(seconds)} s of CI time. The limit is ${LIMITS.seconds} s. ` +
         "If one existing file was only slow this once, rerun its shard.",
     );
-  return { cases, seconds, allowed, problems, untimed };
+  return { cases, seconds, allowed, problems, untimed, parts };
 }
 
 /** The label alone is not enough: the description must say why the tests are worth keeping. */
@@ -159,9 +187,18 @@ export function exception({ labels, body }) {
 }
 
 export function render({ files, unrecorded = [] }, verdict, granted) {
+  const timed = verdict.parts.includes("time");
   const lines = [
-    `Scient tests: ${verdict.cases >= 0 ? "+" : ""}${verdict.cases} cases (limit ${verdict.allowed}), ` +
-      `${verdict.seconds >= 0 ? "+" : ""}${verdict.seconds.toFixed(1)} s (limit ${LIMITS.seconds} s).`,
+    "Scient tests: " +
+      [
+        verdict.parts.includes("cases") &&
+          `${verdict.cases >= 0 ? "+" : ""}${verdict.cases} cases (limit ${verdict.allowed})`,
+        timed &&
+          `${verdict.seconds >= 0 ? "+" : ""}${verdict.seconds.toFixed(1)} s (limit ${LIMITS.seconds} s)`,
+      ]
+        .filter(Boolean)
+        .join(", ") +
+      ".",
   ];
   if (unrecorded.length > 0)
     lines.push(
@@ -182,8 +219,10 @@ export function render({ files, unrecorded = [] }, verdict, granted) {
       .sort((a, b) => b[key] - a[key])
       .slice(0, 8)
       .map((file) => `- \`${file.path}\`: +${unit(file[key])}`);
-  lines.push("", ...verdict.problems, "", "Most cases:", ...top("net", String));
-  lines.push("", "Most time:", ...top("seconds", (value) => `${value.toFixed(1)} s`), "");
+  lines.push("", ...verdict.problems);
+  if (verdict.parts.includes("cases")) lines.push("", "Most cases:", ...top("net", String));
+  if (timed) lines.push("", "Most time:", ...top("seconds", (value) => `${value.toFixed(1)} s`));
+  lines.push("");
   if (granted.accepted) lines.push(`Accepted by \`${LABEL}\`: ${granted.reason}`);
   else
     lines.push(
@@ -217,6 +256,7 @@ function readReports(directory) {
     if (!NodeFS.existsSync(path)) continue;
     latest.set(`${suite}-${shard}`, {
       suite,
+      shard: Number(shard),
       attempt: Number(attempt),
       report: JSON.parse(NodeFS.readFileSync(path, "utf8")),
     });
@@ -224,8 +264,11 @@ function readReports(directory) {
   return [...latest.values()];
 }
 
-/** Reads the change from `base` to `head` and the reports, and returns the verdict and its text. */
-export function check({ base, head, reports, ran, pull }) {
+/**
+ * Reads the change from `base` to `head`, and for `time` the reports, and returns the verdict on
+ * `parts` and its text.
+ */
+export function check({ base, head, reports = [], ran = {}, pull, parts = PARTS }) {
   const show = (ref, path) => git("show", `${ref}:${path}`);
   const upstream = (ref) => {
     const { integrationBase } = JSON.parse(show(ref, "upstream-state.json"));
@@ -258,6 +301,7 @@ export function check({ base, head, reports, ran, pull }) {
     files: timing.files,
     sourceLines: addedSourceLines(diff(["-U0", "-M"], ":!.repos")),
     untimed: timing.untimed,
+    parts,
   });
   const granted = exception(pull);
   return {
@@ -265,10 +309,13 @@ export function check({ base, head, reports, ran, pull }) {
     ok: verdict.untimed.length === 0 && (verdict.problems.length === 0 || granted.accepted),
     text: render(timing, verdict, granted),
     verdict,
+    drift: shardDrift(reports, weights),
   };
 }
 
 if (process.argv[1] && import.meta.url === NodeURL.pathToFileURL(process.argv[1]).href) {
+  const [part] = process.argv.slice(2);
+  if (!PARTS.includes(part)) throw new Error("Usage: node test-growth.mjs cases|time");
   const { GITHUB_REPOSITORY, PR_NUMBER, REPORTS, WEB, SERVER, GITHUB_STEP_SUMMARY } = process.env;
   // Read live: the event still holds the labels and text from before an exception was granted.
   const pull = JSON.parse(
@@ -277,18 +324,32 @@ if (process.argv[1] && import.meta.url === NodeURL.pathToFileURL(process.argv[1]
       maxBuffer: 64 * 1024 * 1024,
     }),
   );
-  const { ok, text } = check({
+  const { ok, text, drift } = check({
     // The checkout is the pull request merged into main; its first parent is that main.
     base: "HEAD^1",
     head: "HEAD",
-    reports: readReports(REPORTS),
-    // Only a release-notes change skips a suite.
-    ran: { web: WEB !== "skipped", server: SERVER !== "skipped" },
+    // Without reports nothing was expected to time a file.
+    ...(part === "time" && {
+      reports: readReports(REPORTS),
+      // Only a release-notes change skips a suite.
+      ran: { web: WEB !== "skipped", server: SERVER !== "skipped" },
+    }),
+    parts: [part],
     pull: { labels: pull.labels.map(({ name }) => name), body: pull.body },
   });
   console.log(text);
   if (GITHUB_STEP_SUMMARY)
-    NodeFS.appendFileSync(GITHUB_STEP_SUMMARY, `## Test growth\n\n${text}\n`);
+    NodeFS.appendFileSync(GITHUB_STEP_SUMMARY, `## Test growth: ${part}\n\n${text}\n`);
+  // Never fails the job: the split is only slower, and this change may not be the cause.
+  if (drift.length > 0)
+    console.log(
+      "::warning title=Shard weights are out of date::" +
+        drift
+          .map(({ suite, shard, ratio }) => `${suite} shard ${shard} took ${ratio.toFixed(2)}x`)
+          .join(", ") +
+        " what its recorded weights predict. Refresh them with .github/scripts/ci-shard-weights.mjs; " +
+        "docs/internals/ci.md#shard-weights has the commands.",
+    );
   if (!ok) {
     console.log(
       "::error::This pull request adds more tests than its limit, or tests that were not timed. See the job summary.",

@@ -31,7 +31,7 @@ test("a PR run compares with the main its tested merge was made on", (t) => {
   const base = (event, tested, at = cwd) => resolveComparisonBase({ event, head: tested, cwd: at });
 
   assert.equal(base(pr, merge), main);
-  // Anything that is not a merge of this PR's head keeps the event's base, which no receipt joins.
+  // Anything that is not a merge of this PR's head keeps the event's base.
   assert.equal(base(pr, head), eventBase);
   assert.equal(
     base({ pull_request: { ...pr.pull_request, head: { sha: main } } }, merge),
@@ -50,7 +50,6 @@ test("a PR run compares with the main its tested merge was made on", (t) => {
     shallow,
   ]);
   assert.equal(base(pr, merge, shallow), undefined);
-  // Queue runs and main pushes keep their own bases.
-  assert.equal(base({ merge_group: { base_sha: eventBase } }, merge), eventBase);
+  // Main pushes keep their own base.
   assert.equal(base({ before: eventBase }, merge), eventBase);
 });
