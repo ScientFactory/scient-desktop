@@ -1,6 +1,6 @@
-import { latexCounterChange } from "../latexListCounters";
+import { COUNTER_COMMANDS, counterCommandAt, type CounterChange } from "./inkCounterCommands";
 import { latexSourceArgument } from "../latexSourceSyntax";
-import { labelsIn, numberedRows, type NumberedDisplay } from "./inkCounterSource";
+import type { NumberedDisplay } from "./inkCounterSource";
 import type { DocumentCounters } from "./inkCounters";
 
 interface EquationContext {
@@ -10,14 +10,52 @@ interface EquationContext {
   readonly label: (key: string, value?: string, target?: string) => void;
 }
 
-function applyRowChange(counters: DocumentCounters, row: string) {
-  if (!row.includes("counter")) return false;
-  const change = latexCounterChange(row, "equation");
-  if (!change) return false;
-  const before = change === "unknown" ? undefined : (change.set ?? counters.value("equation"));
-  if (before === undefined || change === "unknown") counters.forget("equation");
-  else counters.set("equation", before + change.add);
-  return true;
+interface EquationRow {
+  suppressed: boolean;
+  tag?: { starred: boolean; source: string };
+  labels: string[];
+  changes: CounterChange[];
+}
+const row = (): EquationRow => ({ suppressed: false, labels: [], changes: [] });
+const ALIGNED =
+  /^(?:align|alignat|xalignat|flalign|eqnarray|gather|IEEEeqnarray|numcases|subnumcases)\*?$/u;
+
+/** Row separators are meaningful only at the outer alignment level.
+ * Read commands as whole tokens, including their arguments, so a tag cannot
+ * create an extra row or be mistaken for a second counter change. */
+function* numberedRows({ env, body }: NumberedDisplay) {
+  const aligned = ALIGNED.test(env);
+  const token = /\\([A-Za-z@]+|[^])|[{}]/gu;
+  let depth = 0;
+  let current = row();
+  for (let match; (match = token.exec(body));) {
+    const command = match[1];
+    if (!command) {
+      depth += match[0] === "{" ? 1 : -1;
+    } else if (command === "begin" || command === "end") {
+      depth += command === "begin" ? 1 : -1;
+    } else if (aligned && !depth && (command === "\\" || command === "cr")) {
+      // Primitive \cr ends a row without running the AMS numbering code.
+      if (command === "cr") current.suppressed = true;
+      yield current;
+      current = row();
+    } else if (command === "nonumber" || command === "notag" || command === "IEEEnonumber") {
+      current.suppressed = true;
+    } else if (command === "label" || command === "tag") {
+      const starred = command === "tag" && body[token.lastIndex] === "*";
+      const argument = latexSourceArgument(body, token.lastIndex + Number(starred));
+      if (command === "tag") current.tag = { starred, source: argument?.value ?? "" };
+      else if (argument && /^[^{}\\%#]+$/u.test(argument.value))
+        current.labels.push(argument.value.replace(/\s+/gu, " "));
+      if (argument) token.lastIndex = argument.end;
+    } else if (COUNTER_COMMANDS.has(command)) {
+      const op = counterCommandAt(body, command, token.lastIndex, false);
+      if (!op) continue;
+      token.lastIndex = op.end;
+      current.changes.push(op.change);
+    }
+  }
+  yield current;
 }
 
 /** The display and its references share the same count. A blank still occupies its row. */
@@ -25,27 +63,24 @@ export function numberDisplay(
   display: NumberedDisplay,
   { counters, shown, label }: EquationContext,
 ): string[] {
-  const rows = numberedRows(display);
   const printed: string[] = [];
   let pending: string[] = [];
-  for (const row of rows) {
-    pending.push(...labelsIn(row));
-    const tag = /\\tag(?![A-Za-z@])(\*?)/u.exec(row);
-    const automatic =
-      !tag && !display.env.endsWith("*") && !/\\(?:notag|nonumber)(?![A-Za-z@])/u.test(row);
+  for (const row of numberedRows(display)) {
+    pending.push(...row.labels);
+    const { tag } = row;
+    const automatic = !tag && !display.env.endsWith("*") && !row.suppressed;
     const show = automatic && (!shown || pending.some((key) => shown.has(key)));
     // An equation steps on entry. An align row steps after reading its contents.
     const early = show && (display.env === "equation" || display.env === "dmath");
     let value = early ? (counters.step("equation") ?? "") : "";
-    const changed = applyRowChange(counters, row);
+    for (const change of row.changes) counters.apply(change);
     let target = "";
     if (tag) {
-      const argument = latexSourceArgument(row, tag.index + tag[0].length);
-      value = argument ? (counters.tagText(argument.value) ?? "") : "";
-      target = tag[1] || !value ? value : "(" + value + ")";
+      value = counters.tagText(tag.source) ?? "";
+      target = tag.starred || !value ? value : "(" + value + ")";
     } else if (show) {
       if (!early) value = counters.step("equation") ?? "";
-      const number = early && changed ? counters.tagText("\\theequation") : value;
+      const number = early && row.changes.length ? counters.tagText("\\theequation") : value;
       if (number) target = "(" + number + ")";
     }
     printed.push(target);

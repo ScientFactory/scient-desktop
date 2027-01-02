@@ -396,6 +396,27 @@ describe("displays", () => {
   const subequations = (body: string) =>
     raw`\begin{subequations}\label{s}${body}\end{subequations}`;
   check({
+    "a primitive row end does not request a number": [
+      { body: [raw`\begin{align}a&=b\cr c&=d\cr e&=f\label{a}\end{align}`, equation("z")] },
+      "a=1 z=2",
+    ],
+    "a tag may use a dedicated counter": [
+      {
+        preamble: raw`\newcounter{asm}\renewcommand{\theasm}{A\arabic{asm}}\newcommand{\atag}{\refstepcounter{asm}\tag{\theasm}}`,
+        body: [raw`\begin{align}a&=b\atag\label{a}\\c&=d\atag\label{b}\end{align}`, equation("z")],
+      },
+      "a=A1 b=A2 z=1",
+    ],
+    "counter changes in a display run in source order": [
+      {
+        preamble: raw`\newcounter{asm}`,
+        body: [
+          raw`\begin{align*}a&=b\setcounter{asm}{5}\stepcounter{asm}\tag{H\arabic{asm}}\label{a}\\c&=d\addtocounter{asm}{2}\tag{H\arabic{asm}}\label{b}\end{align*}`,
+          equation("z"),
+        ],
+      },
+      "a=H6 b=H8 z=1",
+    ],
     "subequations sharing a theorem counter": [
       {
         preamble: raw`\newtheorem{theorem}[equation]{Theorem}`,

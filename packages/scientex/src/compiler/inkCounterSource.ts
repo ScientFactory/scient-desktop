@@ -3,49 +3,7 @@ import { latexSourceArgument, maskLatexSource } from "../latexSourceSyntax";
 import { classDefinitions, declaredClass, HEADING_LEVELS } from "./inkCounterClasses";
 import { COPIED } from "./inkCounterConditions";
 import { expandMathMacro } from "./inkMathExpansion";
-
-export type CounterChange = {
-  /** Written in an argument of a command Visual does not know, so LaTeX may never run it. */
-  readonly grouped: boolean;
-} & (
-  | {
-      readonly kind: "set" | "add";
-      readonly name: string;
-      /** Undefined when it is not a literal number. */
-      readonly value: number | undefined;
-      /** The counter whose value it reads, as in `\setcounter{equation}{\value{saved}}`. */
-      readonly from?: string | undefined;
-    }
-  /** `labels` when a `\label` after it names this counter. */
-  | { readonly kind: "step"; readonly name: string; readonly labels: boolean }
-  /** `\newcounter`, with the counter that restarts it. */
-  | { readonly kind: "new"; readonly name: string; readonly within: string | undefined }
-  | {
-      readonly kind: "format";
-      readonly name: string;
-      readonly value: string;
-      /** `\gdef` outlives the group it stands in. */
-      readonly global: boolean;
-    }
-  | {
-      readonly kind: "within";
-      readonly name: string;
-      readonly parent: string;
-      /** `\counterwithout` takes the parent away. */
-      readonly removes: boolean;
-      readonly prints: boolean;
-      /** The command that prints the counter, as in `\numberwithin[\alph]{…}{…}`. */
-      readonly style: string;
-    }
-  /** memoir's `\setsecnumdepth`, and `\maxsecnumdepth` that `\mainmatter` returns to. */
-  | { readonly kind: "depth"; readonly value: number | undefined; readonly lasting: boolean }
-  /** Something here may have changed the counter in a way Visual cannot follow. */
-  | { readonly kind: "uncertain"; readonly name: string }
-  /** A group opens or ends. Counters are global, but formats end with their group. */
-  | { readonly kind: "scope"; readonly open: boolean; readonly of: string }
-  /** A condition Visual cannot decide. What its branches count alike is still known after it. */
-  | { readonly kind: "condition"; readonly at: "if" | "else" | "fi" }
-);
+import { COUNTER_COMMANDS, counterCommandAt, type CounterChange } from "./inkCounterCommands";
 
 export interface NumberedDisplay {
   readonly env: string;
@@ -133,34 +91,11 @@ const ROW_MARK =
   /\\\\|\\(?:label|tag|nonumber|notag|IEEEnonumber|IEEEyesnumber|IEEEyessubnumber)(?![A-Za-z])/u;
 /** What cannot stand inside a display. */
 const HEADING = new RegExp(`\\\\(?:${[...HEADING_LEVELS.keys()].join("|")})(?![A-Za-z@])`, "u");
-const ROWS =
-  /^(?:align|alignat|xalignat|flalign|eqnarray|gather|IEEEeqnarray|numcases|subnumcases)\*?$/u;
 /** The displays that can hold a number. `subequations` is read as an environment of displays. */
 const NUMBERED =
   /^(?:equation|align|alignat|xalignat|flalign|eqnarray|gather|multline|dmath|IEEEeqnarray|numcases)\*?$/u;
 /** Displays that number in ways of their own. */
 const UNFOLLOWED = /^(?:dgroup|dseries|darray)$/u;
-
-/** The rows LaTeX numbers on their own. Row breaks inside `cases` or a matrix are not rows. */
-export function numberedRows({ env, body }: NumberedDisplay): string[] {
-  if (!ROWS.test(env)) return [body];
-  const rows: string[] = [];
-  let depth = 0;
-  let from = 0;
-  for (const match of body.matchAll(/\\begin\s*\{|\\end\s*\{|\\cr(?![a-zA-Z@])|\\[^]|[{}]/gu)) {
-    const token = match[0];
-    // The brace of `\begin{` and `\end{` is balanced by the one after the name.
-    if (token.startsWith("\\begin")) depth += 2;
-    else if (token === "{") depth++;
-    else if (token === "}") depth--;
-    else if (!depth && (token === "\\\\" || token === "\\cr")) {
-      rows.push(body.slice(from, match.index));
-      from = match.index + token.length;
-    }
-  }
-  rows.push(body.slice(from));
-  return rows;
-}
 
 const words = (list: string) => new Set(list.split(/\s+/u));
 const DEFINERS = words(
@@ -170,10 +105,6 @@ const DEFINERS = words(
     "ProvideDocumentEnvironment DeclareDocumentEnvironment",
 );
 const COPIERS = words("let NewCommandCopy RenewCommandCopy DeclareCommandCopy LetLtxMacro");
-const COUNTER_COMMANDS = words(
-  "setcounter addtocounter stepcounter refstepcounter newcounter numberwithin counterwithin " +
-    "counterwithout @addtoreset @removefromreset",
-);
 const MATTER = words("frontmatter mainmatter backmatter");
 const APPENDIX = words("appendix appendices");
 /** Every other command read below. */
@@ -971,46 +902,11 @@ export function* numberingParts(
       continue;
     }
     if (COUNTER_COMMANDS.has(name)) {
-      const option = latexSourceArgument(source, after, "[", "]");
-      const counter = latexSourceArgument(source, option?.end ?? after);
-      if (!counter) continue;
-      token.lastIndex = counter.end;
+      const command = counterCommandAt(source, name, after, argument(), starred);
+      if (!command) continue;
+      token.lastIndex = command.end;
       owner = "";
-      const grouped = argument();
-      const named = counter.value.trim();
-      if (name.endsWith("stepcounter")) {
-        yield change({ kind: "step", name: named, labels: name === "refstepcounter", grouped });
-        continue;
-      }
-      if (name === "newcounter") {
-        const within = latexSourceArgument(source, counter.end, "[", "]");
-        token.lastIndex = within?.end ?? counter.end;
-        yield change({ kind: "new", name: named, within: within?.value.trim(), grouped });
-        continue;
-      }
-      const second = latexSourceArgument(source, counter.end);
-      if (!second) continue;
-      token.lastIndex = second.end;
-      const written = second.value.trim();
-      yield change(
-        name.endsWith("counter")
-          ? {
-              kind: name === "setcounter" ? "set" : "add",
-              name: named,
-              value: /^[+-]?\d{1,9}$/u.test(written) ? Number(written) : undefined,
-              from: /^\\value\s*\{\s*([A-Za-z@]+)\s*\}$/u.exec(written)?.[1],
-              grouped,
-            }
-          : {
-              kind: "within",
-              name: named,
-              parent: written,
-              removes: name === "counterwithout" || name === "@removefromreset",
-              prints: !name.startsWith("@") && !starred,
-              style: option?.value.trim() || "\\arabic",
-              grouped,
-            },
-      );
+      yield change(command.change);
       continue;
     }
 

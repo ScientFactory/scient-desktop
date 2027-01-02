@@ -7,7 +7,8 @@ import {
   type ClassNumbering,
   type NumberFormat,
 } from "./inkCounterClasses";
-import { numberingParts, UNREADABLE, type CounterChange } from "./inkCounterSource";
+import { numberingParts, UNREADABLE } from "./inkCounterSource";
+import type { CounterChange } from "./inkCounterCommands";
 import type { LatexVisualSetup } from "./model";
 
 export { numberingInput } from "./inkCounterConditions";
