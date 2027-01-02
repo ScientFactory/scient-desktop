@@ -7,6 +7,7 @@ import {
 import { latexWithoutComments, type LatexSourceRange } from "@scientfactory/scient-document/latex";
 import { readLatexSignature } from "./latexCommandSignatures";
 export {
+  latexDelimitedOption,
   latexSourceArgument,
   latexSourceCommands,
   latexLexicalFacts,

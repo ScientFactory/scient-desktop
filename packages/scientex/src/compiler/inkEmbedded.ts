@@ -1,5 +1,10 @@
 import { hasTableGrid } from "../latexTableAuthoring";
-import { latexSourceArgument, maskLatexSource } from "../latexSourceSyntax";
+import {
+  latexDelimitedOption,
+  latexSourceArgument,
+  latexSourceCommands,
+  maskLatexSource,
+} from "../latexSourceSyntax";
 import { latexFrontMatterText } from "../latexFrontMatter";
 import { latexHeadingLevel, latexHeadingSource } from "../latexHeadingSource";
 import { existingStatementStyle, placesProofEnd, statementBody, statementStyle } from "./inkProse";
@@ -8,7 +13,7 @@ import { latexColorBoxOpening, latexColorBoxSplit, latexColorCss } from "../late
 import { latexBasicBoxOpening } from "../latexBasicBoxes";
 import { latexFramedFigureOpening } from "../latexFramedFigure";
 import { readLatexBeamerContainer, seminarFrameSlots, TITLE_FIELDS } from "../latexBeamer";
-import { matchingEnvironmentEnd } from "./syntax";
+import { matchingEnvironmentEnd, trimSourceRange } from "./syntax";
 import { slideObject, slideTitlePicture, unnumberedAlgorithm } from "./inkSlideObjects";
 import { slideLists } from "./inkListEditing";
 import { parseBibliographyPreview } from "./rich";
@@ -155,10 +160,11 @@ export function readDescriptionBlock(
   src: string,
   base: number,
 ): InkEmbeddedBlock | null {
-  const opening = /^\\begin\{description\}(?:\[([^\]]*)\])?/u.exec(src);
+  const opening = "\\begin{description}";
   const ending = src.lastIndexOf("\\end{description}");
-  if (!opening || ending < opening[0].length) return null;
-  const bodyFrom = opening[0].length;
+  if (!src.startsWith(opening) || ending < opening.length) return null;
+  const option = latexSourceArgument(src, opening.length, "[", "]");
+  const bodyFrom = option?.end ?? opening.length;
   const body = src.slice(bodyFrom, ending);
   const masked = maskLatexSource(body, { literals: true });
   // TeXPower may reveal the label separately from the body. The
@@ -169,37 +175,47 @@ export function readDescriptionBlock(
     setup.math.packages.loaded.has("beamertexpower") &&
     !setup.beamer.redefined.has("step") &&
     !Object.hasOwn(setup.math.macros, "step");
-  const marker = steps
-    ? /\\step\s*\{\s*\\item\s*\[([^\]]*)\]\s*\}|\\item\s*\[([^\]]*)\]/gu
-    : /\\item\s*\[([^\]]*)\]/gu;
-  const matches = [...masked.matchAll(marker)];
-  if (!matches.length || matches.length > 100) return null;
-  if (masked.slice(0, matches[0]!.index).trim()) return null;
-  const items: InkDescriptionItem[] = [];
-  for (let idx = 0; idx < matches.length; idx++) {
-    const m = matches[idx]!;
-    const itemFrom = bodyFrom + m.index!;
-    const itemTo = idx + 1 < matches.length ? bodyFrom + matches[idx + 1]!.index! : ending;
-    const bracketAt = src.indexOf("[", itemFrom);
-    const labelLen = (m[1] ?? m[2])!.length;
-    let tFrom = bracketAt + 1;
-    let tTo = tFrom + labelLen;
-    while (tFrom < tTo && /\s/u.test(src[tFrom]!)) tFrom++;
-    while (tTo > tFrom && /\s/u.test(src[tTo - 1]!)) tTo--;
-    let bFrom = itemFrom + m[0].length;
-    let bTo = itemTo;
-    while (bFrom < bTo && /\s/u.test(src[bFrom]!)) bFrom++;
-    while (bTo > bFrom && /\s/u.test(src[bTo - 1]!)) bTo--;
-    const term = cell(state, src.slice(tFrom, tTo), base + tFrom, true, false, true);
-    const itemBody = cell(state, src.slice(bFrom, bTo), base + bFrom, true, false, true);
-    items.push({ term, body: itemBody });
+  const matches: { from: number; start: number; label: { from: number; to: number } | null }[] = [];
+  let skipUntil = 0;
+  for (const { name, from, to, depth } of latexSourceCommands(body)) {
+    if (depth || from < skipUntil) continue;
+    if (name === "begin") {
+      const end = matchingEnvironmentEnd(body, from);
+      if (end === null) return null;
+      skipUntil = end;
+      continue;
+    }
+    const wrap =
+      steps && name === "step" ? /^\s*\{\s*\\item(?![A-Za-z@])/u.exec(masked.slice(to)) : null;
+    if (name !== "item" && !wrap) continue;
+    if (matches.length >= 100) return null;
+    const at = to + (wrap?.[0].length ?? 0);
+    const label = latexDelimitedOption(body, at);
+    if (!label && /^\s*\[/u.test(masked.slice(at))) return null;
+    let start = label?.end ?? at;
+    if (wrap) {
+      const end = /^\s*\}/u.exec(masked.slice(start));
+      if (!end) return null;
+      start += end[0].length;
+    }
+    matches.push({ from, start, label });
+    skipUntil = start;
   }
-  const style = /(?:^|,)\s*style\s*=\s*nextline(?:\s*,|$)/u.test(opening[1] ?? "")
+  if (!matches.length || masked.slice(0, matches[0]!.from).trim()) return null;
+  const part = (from: number, to: number) => {
+    const [start, end] = trimSourceRange(body, from, to);
+    return cell(state, body.slice(start, end), base + bodyFrom + start, true, false, true);
+  };
+  const items: InkDescriptionItem[] = matches.map(({ label, start }, index) => ({
+    term: label ? part(label.from, label.to) : { kind: "row", items: [] },
+    body: part(start, matches[index + 1]?.from ?? body.length),
+  }));
+  const style = /(?:^|,)\s*style\s*=\s*nextline(?:\s*,|$)/u.test(option?.value ?? "")
     ? ("nextline" as const)
     : ("standard" as const);
   const leftMargin =
     /(?:^|,)\s*leftmargin\s*=\s*((?:\d+(?:\.\d*)?|\.\d+)\s*(?:in|cm|mm|pt|em))(?:\s*,|$)/u
-      .exec(opening[1] ?? "")?.[1]
+      .exec(option?.value ?? "")?.[1]
       ?.replace(/\s+/gu, "");
   state.rich = true;
   return {

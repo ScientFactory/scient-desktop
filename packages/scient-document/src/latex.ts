@@ -27,6 +27,22 @@ export function latexSourceArgument(
   open = "{",
   close = "}",
 ): LatexSourceArgument | null {
+  return sourceArgument(source, at, open, close, true);
+}
+
+/** A classic LaTeX [#1] parameter ends at the first unbraced ]. A second
+ * [ is text, unlike a balanced option read by a document command. */
+export function latexDelimitedOption(source: string, at: number): LatexSourceArgument | null {
+  return sourceArgument(source, at, "[", "]", false);
+}
+
+function sourceArgument(
+  source: string,
+  at: number,
+  open: string,
+  close: string,
+  nested: boolean,
+): LatexSourceArgument | null {
   at = skipSourceTrivia(source, at);
   if (source[at] !== open) return null;
   const start = at;
@@ -40,8 +56,10 @@ export function latexSourceArgument(
       if (newline < 0) return null;
       at = newline;
     } else if (open === "[" && ch === "{") braces++;
-    else if (open === "[" && ch === "}") braces--;
-    else if (!braces && ch === open) depth++;
+    else if (open === "[" && ch === "}") {
+      if (!braces) return null;
+      braces--;
+    } else if (nested && !braces && ch === open) depth++;
     else if (!braces && ch === close && --depth === 0)
       return {
         open: start,

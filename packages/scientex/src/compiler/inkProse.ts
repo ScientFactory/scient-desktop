@@ -48,11 +48,13 @@ import {
 import { SCIENTIFIC_ENVIRONMENTS } from "./rich";
 import { latexDocumentColors } from "../latexColorBoxes";
 import { plainTitle } from "./inkTitle";
+import { latexFrontMatterFields } from "../latexFrontMatterFields";
 import { latexHeadingLevel, latexHeadingSource } from "../latexHeadingSource";
 import type { DocumentMathMacro } from "../latexDocumentMacros";
 import { inlineLatexLiteral, latexInlineLiteralLocked } from "../latexLiteral";
 import {
   latexSourceArgument,
+  latexDelimitedOption,
   latexVerbatimArgumentEnd,
   latexWithoutComments,
   maskLatexSource,
@@ -707,6 +709,28 @@ function placeCitations(nodes: readonly InkNode[], text: string, position: numbe
   }
 }
 
+/**
+ * Springer's classes print `\keywords` where it stands, after this name. Others keep the list for
+ * a place of their own, or print it only on request, as REVTeX's `showkeys` does.
+ */
+const SPRINGER_KEYWORDS: ReadonlyMap<string, string> = new Map([
+  ["llncs", "Keywords:"],
+  ["svjour", "Keywords"],
+  ["svjour3", "Keywords"],
+]);
+const boldProse = (node: InkNode): InkNode => ({
+  kind: "row",
+  presentation: "bold",
+  items: [node],
+});
+const proseGap = (from: number, to: number): InkNode => ({
+  kind: "symbol",
+  prose: true,
+  text: "\u2002",
+  from,
+  to,
+});
+
 function skipBalancedGroup(
   text: string,
   pos: number,
@@ -741,6 +765,8 @@ export function inkProse(
   proof = false,
   options?: ParseMathOptions & {
     readonly literalUrls?: boolean;
+    /** Inside `\keywords`, where `\and` stands between two of them. */
+    readonly keywords?: boolean;
     /** Widens trimmed text over the spaces typed at its edges. */
     readonly typedEdges?: (range: { from: number; to: number }) => { from: number; to: number };
   },
@@ -1137,8 +1163,8 @@ export function inkProse(
     }
     const shorthand = readShorthand(tail);
     if (shorthand !== undefined) return shorthand;
-    // Nested itemize / enumerate lists inside statements or proofs stay natively editable.
-    const envList = /^\\begin\{(itemize|enumerate)\}(?:\[[^\]]*\])?/u.exec(tail);
+    // Nested lists inside statements, abstracts or proofs stay natively editable.
+    const envList = /^\\begin\{(itemize|enumerate|description)\}(?:\[[^\]]*\])?/u.exec(tail);
     if (envList) {
       if (context.listAccess === "source") {
         const finish = matchingEnvironmentEnd(text, at);
@@ -1194,12 +1220,17 @@ export function inkProse(
     const syntax = maskLatexSource(text, { literals: true });
     const beamer = context.setup?.beamer;
     const marker =
-      /\\(?:(begin|end)\{(enumerate|itemize)\}|item(?![A-Za-z])|(uncover|visible|only)(?![A-Za-z]))|(\{\s*\\overlay\s*\d+\s*\\item(?![A-Za-z@]))/gu;
+      /\\(?:(begin|end)\{(enumerate|itemize|description)\}|item(?![A-Za-z])|(uncover|visible|only)(?![A-Za-z]))|(\{\s*\\overlay\s*\d+\s*\\item(?![A-Za-z@]))/gu;
     marker.lastIndex = innerFrom;
     const stack = [listEnv];
     let closeAt = -1;
     let closeEnd = -1;
-    const itemStarts: { from: number; bodyFrom: number; bodyTo?: number }[] = [];
+    const itemStarts: {
+      from: number;
+      bodyFrom: number;
+      bodyTo?: number;
+      label?: { readonly from: number; readonly to: number };
+    }[] = [];
     for (let match; (match = marker.exec(syntax)) && marker.lastIndex <= end;) {
       if (match[4]) {
         if (!seminarOverlays()) {
@@ -1252,13 +1283,15 @@ export function inkProse(
           if (!spec || !latexListOverlayShown(spec[0], beamer)) return false;
           bodyFrom += spec[0].length;
         }
-        if (text[bodyFrom] === "[") {
-          const opt = latexSourceArgument(text, bodyFrom, "[", "]");
-          if (!opt || opt.end > end) return false;
+        let label: { from: number; to: number } | undefined;
+        const opt = latexDelimitedOption(text, bodyFrom);
+        if (opt) {
+          if (opt.end > end) return false;
+          label = opt;
           bodyFrom = opt.end;
           while (bodyFrom < end && /[ \t]/u.test(text[bodyFrom]!)) bodyFrom++;
-        }
-        itemStarts.push({ from: match.index, bodyFrom });
+        } else if (text[bodyFrom] === "[") return false;
+        itemStarts.push({ from: match.index, bodyFrom, ...(label ? { label } : {}) });
         marker.lastIndex = bodyFrom;
       }
     }
@@ -1316,6 +1349,18 @@ export function inkProse(
       } else return false;
     }
     if (listItems.length) {
+      if (listEnv === "description") {
+        for (const [index, body] of listItems.entries()) {
+          const { label, bodyFrom } = itemStarts[index]!;
+          const term =
+            label && inkProse(text, context, label.from, label.to, depth + 1, proof, options);
+          if (term === null) return false;
+          const parts = term ? [boldProse(term), proseGap(label!.to, bodyFrom), body] : [body];
+          items.push({ kind: "row", presentation: "paragraph", items: parts });
+        }
+        at = closeEnd;
+        return true;
+      }
       if (context.listAccess === "items") {
         // An unread input can change the marker. Keep the text separated.
         for (const item of listItems)
@@ -1630,6 +1675,20 @@ export function inkProse(
     const wordMatch = /^\\([A-Za-z]+)(?![A-Za-z])/u.exec(tail);
     return !!wordMatch && readCommand(wordMatch[1]!, at + wordMatch[0].length);
   }
+  // `\keywords{One \and Two}` where the class prints it in place.
+  function readKeywords(cursor: number): boolean | undefined {
+    const title = SPRINGER_KEYWORDS.get(latexFrontMatterFields(context.preamble).documentClass);
+    const list = title ? latexSourceArgument(text, cursor) : undefined;
+    if (!title || !list || list.end > end) return;
+    const heading = boldProse({ kind: "symbol", prose: true, text: title, from: at, to: cursor });
+    const settings = { ...options, keywords: true };
+    const body = inkProse(text, context, list.from, list.to, depth + 1, proof, settings);
+    if (!body) return false;
+    const parts = [heading, proseGap(cursor, list.from), body];
+    items.push({ kind: "row", presentation: "paragraph", items: parts });
+    at = list.end;
+    return true;
+  }
   // `name` is the command LaTeX provides. The source may call it by another name.
   function readCommand(name: string, cursor: number): boolean {
     const callFrom = cursor;
@@ -1655,6 +1714,14 @@ export function inkProse(
     }
     if (name === "degree" && context.setup?.math.packages.loaded.has("gensymb")) {
       fixed("\u00b0", proseWordEnd(text, cursor, end, "", {}).to);
+      return true;
+    }
+    if (name === "keywords") {
+      const read = readKeywords(cursor);
+      if (read !== undefined) return read;
+    }
+    if (name === "and" && options?.keywords) {
+      fixed("\u00b7", cursor);
       return true;
     }
     if (name === "hfill") {

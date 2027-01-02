@@ -319,3 +319,112 @@ describe("an abstract inside a wrapper Visual cannot read", () => {
     expect(open(doc(wrapper, preamble)).find("We study")).toBeUndefined();
   });
 });
+
+describe("keywords and terms inside an abstract", () => {
+  it("keeps a braced closing bracket in the term and an unlabelled item in its own row", () => {
+    const body = within("description", "\\item[Score {]}] first\n\\item second\n\\item[End] third");
+    const source = doc(body);
+    const view = open(source).paper.block(0);
+    expect(view.description?.items).toHaveLength(3);
+    expect(view.fields.map((f) => f.text.trim()).filter(Boolean)).toEqual([
+      "Score",
+      "]",
+      "first",
+      "second",
+      "End",
+      "third",
+    ]);
+    for (const word of ["Score", "first", "second", "third"]) {
+      typesBefore(source, word);
+      typesBefore(doc(abstract(body)), word);
+    }
+  });
+
+  const classed = (name: string, body: string) =>
+    doc(abstract(body)).replace("{article}", `{${name}}`);
+  it("ends a classic option at the first unbraced closing bracket", () => {
+    const list = within("description", "\\item[A[x]] BODY\n\\item\n% note\n[B] more");
+    for (const source of [doc(list), doc(abstract(list))]) {
+      const { paper, session } = open(source);
+      expect(paper.block(0).fields.map((f) => f.text)).toEqual(["A[x", "] BODY", "B", "more"]);
+      expect(paper.replace(paper.revision, { block: 0, field: 0, caret: 3 }, "A]x")).toBe(false);
+      expect(session.source()).toBe(source);
+      typesBefore(source, "BODY");
+      typesBefore(source, "more");
+    }
+  });
+  const shown = (source: string) =>
+    nodes(open(source).paper.block(0).tree)
+      .map((node) => (node.kind === "run" || node.kind === "symbol" ? node.text : ""))
+      .join("");
+
+  it.each([
+    ["llncs", "Keywords:"],
+    ["svjour3", "Keywords"],
+  ])("prints the keywords where %s does", (name, title) => {
+    const source = classed(name, "We sort.\n\\keywords{Graphs \\and $k$-cores \\and Trees}");
+    expect(shown(source)).toBe(`We sort. ${title}\u2002Graphs · k-cores · Trees`);
+    typesBefore(source, "Graphs");
+    typesBefore(source, "-cores");
+    typesBefore(source, "Trees");
+  });
+
+  it("keeps the command between two keywords apart from the next word", () => {
+    const source = classed("llncs", "We sort.\n\\keywords{Graphs \\and Trees}");
+    const { session, paper, find } = open(source);
+    const point = find("Trees")!;
+    const { text } = paper.block(point.block).fields[point.field]!;
+    paper.replace(paper.revision, { ...point, caret: 0 }, text.trimStart());
+    expect(session.source()).not.toMatch(/\\and[A-Za-z]/u);
+  });
+
+  it("honours the paper's own keyword command", () => {
+    const custom = classed("llncs", "We sort. \\keywords{Graphs}").replace(
+      "\\begin{document}",
+      "\\renewcommand{\\keywords}[1]{Replaced}\n\\begin{document}",
+    );
+    expect(shown(custom)).toBe("We sort. Replaced");
+  });
+
+  it("leaves keywords a class prints elsewhere, or only on request, as source", () => {
+    for (const name of ["revtex4-2", "article"])
+      expect(shown(classed(name, "We sort.\n\\keywords{Graphs}"))).toBe("We sort. ⬚");
+  });
+
+  it("shows a list of terms with each term in bold", () => {
+    const source = doc(
+      abstract(
+        "We sort.\n\\begin{description}\n\\item[Key words] one, two\n\\item[PACS $n$] 12.3\n\\end{description}",
+      ),
+    );
+    expect(shown(source)).toBe("We sort. Key words\u2002one, twoPACS n\u200212.3");
+    const bold = nodes(open(source).paper.block(0).tree).filter(
+      (node) => node.kind === "row" && node.presentation === "bold",
+    );
+    expect(bold).toHaveLength(2);
+    typesBefore(source, "Key words");
+    typesBefore(source, "one, two");
+    typesBefore(source, "12.3");
+  });
+
+  it("keeps terms inside a term's own text out of the list around them", () => {
+    const inner = within("description", "\\item[Inner] deep\n\\item[Last] end");
+    const source = doc(within("description", `\\item[One] text\n${inner}\n\\item[Two] more`));
+    const view = open(source).paper.block(0);
+    expect(view.description?.items).toHaveLength(2);
+    expect(JSON.stringify(view.description)).not.toContain("⬚");
+    typesBefore(source, "deep");
+    typesBefore(source, "more");
+  });
+
+  it("keeps the terms apart from the items of a list around them", () => {
+    const inner = within("description", "\\item[Term] meaning");
+    const source = doc(abstract(within("itemize", `\\item One ${inner}\n\\item Two`)));
+    const list = nodes(open(source).paper.block(0).tree).find(
+      (node) => node.kind === "row" && node.presentation === "list",
+    );
+    expect(list).toMatchObject({ items: { length: 2 } });
+    typesBefore(source, "meaning");
+    typesBefore(source, "Two");
+  });
+});
