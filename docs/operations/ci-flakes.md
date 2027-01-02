@@ -170,6 +170,15 @@ once ([above](#when-the-queue-drops-a-pull-request)).
 
 ## Fixed
 
+### January 2, 2027
+
+- Test Web 6 › Test › `IssueDetailPanel.browser.test.tsx` › shows Edit title / Edit description while the pointer is over its heading.
+  Opacity stayed 0 for 30 s in both rows, in [this PR run](https://github.com/ScientFactory/scient-desktop/actions/runs/53223982273/job/164821189588)
+  and [run 53212273212](https://github.com/ScientFactory/scient-desktop/actions/runs/53212273212/job/164783756583). By their timings, only
+  these two of eight runs had it on the page that `ScientNotebookSurface` had used. That test emulates a touch screen, and
+  turning the emulation off gives a page the machine's own pointer: none on a Linux runner, so hover styles stayed off.
+  All three tests that emulate touch now use `emulateTouch`, which restores hover and checks it.
+
 ### January 1, 2027
 
 - Test Web › Test › `LatexVisualEditor.activation.browser.test.tsx` › Insert › Table › Insert table with 1 column × 1 row.
