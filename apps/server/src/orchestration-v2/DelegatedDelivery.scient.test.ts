@@ -19,6 +19,7 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 import { vi } from "vite-plus/test";
@@ -420,7 +421,9 @@ it.effect("accepting and recovering a delivery read none of the thread's other r
     // Reading one of these rows fails to decode.
     yield* sql`UPDATE orchestration_v2_projection_messages SET payload_json = '{"obsolete":true}'
       WHERE message_id LIKE 'history:%'`;
-    const records = orchestrator.getThreadRecords(threadId, ["runs", "subagents"]);
+    const records = orchestrator.getThreadRecords(threadId, ["runs", "subagents"], {
+      runIds: [parent.id],
+    });
 
     const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
     const cohort = parent.delegatedCompletion!;
@@ -439,16 +442,36 @@ it.effect("accepting and recovering a delivery read none of the thread's other r
     assert.equal((yield* records).subagents[0]?.completionDelivery?.state, "claimed");
     yield* reserves({ ...unsent, messageId });
 
+    const { delegatedCompletion: _cohort, ...unrelated } = parent;
+    const unrelatedId = RunId.make("run:bounded-unrelated");
+    yield* write([
+      {
+        type: "run.created",
+        payload: {
+          ...unrelated,
+          id: unrelatedId,
+          ordinal: 2,
+          userMessageId: MessageId.make("message:bounded-unrelated"),
+          status: "completed",
+          completedAt: now,
+        },
+      },
+    ]);
+    yield* sql`UPDATE orchestration_v2_projection_runs SET payload_json = '{"obsolete":true}'
+      WHERE run_id = ${unrelatedId}`;
     for (const table of ["nodes", "turn_items", "run_attempts"]) {
       yield* sql`UPDATE ${sql(`orchestration_v2_projection_${table}`)}
         SET payload_json = '{"obsolete":true}' WHERE thread_id = ${threadId}`;
     }
-    yield* orchestrator.dispatch({
-      type: "notification.delivery.accept",
-      commandId: CommandId.make("accept"),
-      threadId,
-      messageId,
-    });
+    const accepted = yield* Effect.exit(
+      orchestrator.dispatch({
+        type: "notification.delivery.accept",
+        commandId: CommandId.make("accept"),
+        threadId,
+        messageId,
+      }),
+    );
+    assert.isTrue(Exit.isSuccess(accepted), "the acceptance read a row it does not name");
     const { runs, subagents } = yield* records;
     assert.deepEqual(
       subagents.map((row) => [row.id, row.completionDelivery?.state]),

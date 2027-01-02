@@ -12,6 +12,7 @@ import type {
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 
 import { reportsGoal, waitingMessages } from "../testkit/story/ScientStory.ts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
@@ -196,7 +197,13 @@ describe("Spec: what Stop holds and who releases it", () => {
   // A stale button must not release or start its neighbors once its own message has gone.
   it.effect("Send now starts its held message once; pressed again, it changes nothing", () => {
     let selected: RunId | undefined;
+    let queued: OrchestrationV2ThreadProjection["runs"] = [];
     let before: OrchestrationV2ThreadProjection | undefined;
+    const modelSelection = {
+      instanceId: ProviderInstanceId.make("codex"),
+      model: "selected-model",
+      options: [{ id: "effort", value: "high" }],
+    };
     const sendNow = (commandId: string): CommandBuilder => ({
       _tag: "CommandBuilder",
       label: `queued-run.start (${commandId})`,
@@ -212,7 +219,10 @@ describe("Spec: what Stop holds and who releases it", () => {
     const unchanged = Story.projection(thread, (p) => assert.deepEqual(p, before));
     return story(
       Story.runningTurn(thread, "first"),
-      Story.when(Thread.queue(thread, "earlier"), Thread.queue(thread, "selected")),
+      Story.when(
+        Thread.queue(thread, "earlier"),
+        Thread.queue(thread, "selected", { modelSelection }),
+      ),
       Story.when(Thread.queue(thread, "later")),
       Story.when(Thread.stop(thread)),
       Story.turnInterrupts(thread),
@@ -221,11 +231,32 @@ describe("Spec: what Stop holds and who releases it", () => {
         ["selected", true],
         ["later", true],
       ]),
-      Story.projection(thread, ({ runs }) => void (selected = runs[2]?.id)),
+      Story.projection(thread, ({ runs }) => {
+        queued = runs.slice(1);
+        selected = queued[1]?.id;
+      }),
       Story.when(sendNow("send")),
-      Story.turnStarts(thread, "selected"),
+      Story.call(Provider.startTurn, { threadId: thread, text: "selected" }),
+      {
+        _tag: "Answer",
+        op: Provider.startTurn,
+        summary: "ok, for the selected run and message, on its own model",
+        answer: (calls) =>
+          calls.answer(Provider.startTurn, (call) => {
+            assert.deepEqual<unknown>(
+              [call.runId, call.messageId, call.raw.modelSelection],
+              [selected, queued[1]?.userMessageId, modelSelection],
+            );
+            return Exit.succeed(undefined);
+          }),
+      },
+      Story.emit(Provider.turnRunning(thread)),
       Story.projection(thread, (p) => {
         before = p;
+        assert.deepEqual(
+          p.runs.filter((run) => run.status === "queued").map((run) => run.userMessageId),
+          [queued[0]?.userMessageId, queued[2]?.userMessageId],
+        );
         assert.equal(p.runs.find((run) => run.status === "running")?.id, selected);
         assert.equal(p.messages.find(({ text }) => text === "selected")?.runId, selected);
         assert.lengthOf(p.messages, 4);

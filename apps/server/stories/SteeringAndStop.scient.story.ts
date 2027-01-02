@@ -18,6 +18,7 @@ import {
 import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
@@ -517,7 +518,8 @@ describe("Spec: Stop while a provider is still launching", () => {
   };
   const launching = Thread.ref("launching-confirmed");
   const interrupts = interruptLog(launching);
-  const story = Story.make({
+  const otherModel = { ...claudeModel, instanceId: ProviderInstanceId.make("other") };
+  const options = {
     name: "stop-during-launch",
     defaultModel: claudeModel,
     providers: {
@@ -532,7 +534,8 @@ describe("Spec: Stop while a provider is still launching", () => {
       // Codex can decline a start that Stop overtook; this one has to be interrupted.
       other: { driver: "claudeAgent", adapt: interrupts.adapt },
     },
-  });
+  } as const;
+  const story = Story.make(options);
   const { claude, codex, other } = story.providers;
   const plain = Story.make({
     name: "stop-restarted-run",
@@ -616,15 +619,68 @@ describe("Spec: Stop while a provider is still launching", () => {
     );
   });
 
+  it.effect("reaches only the earlier provider while a launch that confirmed its turn runs", () => {
+    const returned = Deferred.makeUnsafe<void>();
+    // The provider reports the turn from its event stream; its start call answers later.
+    const answersLate = adaptSession((session) => ({
+      ...session,
+      startTurn: (turn) =>
+        session
+          .startTurn(turn)
+          .pipe(
+            Effect.andThen(
+              Effect.flatMap(Quiescence, (quiescence) =>
+                quiescence.waiting(Deferred.await(returned)),
+              ),
+            ),
+          ),
+    }));
+    return Story.make({
+      ...options,
+      providers: {
+        ...options.providers,
+        other: {
+          ...options.providers.other,
+          adapt: (adapter) => answersLate(interrupts.adapt(adapter)),
+        },
+      },
+    })(
+      ...startCommand(launching, claudeModel, claude),
+      Story.emit(Provider.turnCompleted(launching)),
+      Story.when(Thread.send(launching, "second", { modelSelection: otherModel })),
+      Story.call(other.startTurn, { threadId: launching, text: /second/ }),
+      Story.succeed(other.startTurn),
+      Story.emit(Provider.turnRunning(launching)),
+      Story.projection(launching, (p) =>
+        NodeAssert.deepStrictEqual(
+          [p.providerTurns.at(-1)?.runAttemptId, p.providerTurns.at(-1)?.status],
+          [p.runs[1]?.activeAttemptId, "running"],
+        ),
+      ),
+      Story.when(Thread.stop(launching)),
+      interrupts.sent("claude"),
+      Story.call(claude.interruptTurn, { threadId: launching }),
+      Story.succeed(claude.interruptTurn),
+      earlierCommand(launching, "interrupted"),
+      Story.runs(launching, ["completed", "running"]),
+      interrupts.sent("claude"),
+      {
+        _tag: "Answer",
+        op: other.startTurn,
+        summary: "the launch returns",
+        answer: () => Deferred.succeed(returned, undefined),
+      },
+      interrupts.sent("claude", "other"),
+      Story.turnInterrupts(launching, { provider: other }),
+      Story.runs(launching, ["completed", "interrupted"]),
+    );
+  });
+
   it.effect("reaches the earlier provider while the new one is still launching", () =>
     story(
       ...startCommand(launching, claudeModel, claude),
       Story.emit(Provider.turnCompleted(launching)),
-      Story.when(
-        Thread.send(launching, "second", {
-          modelSelection: { ...claudeModel, instanceId: ProviderInstanceId.make("other") },
-        }),
-      ),
+      Story.when(Thread.send(launching, "second", { modelSelection: otherModel })),
       Story.call(other.startTurn, { threadId: launching, text: /second/ }),
       Story.when(Thread.stop(launching)),
       Story.call(claude.interruptTurn, { threadId: launching }),
@@ -2351,6 +2407,29 @@ describe("Spec: Stop ends what the thread started", () => {
         Story.runningTurn(parent, "first"),
         delegates(parent, "child", child),
         Story.emit(Provider.userInputRequest(child, { id: "question", responseMode: "message" })),
+        // Its parent catches up on it while it still works, as after a restart.
+        Story.when({
+          _tag: "CommandBuilder",
+          label: "reconciled while it works",
+          threadId: child,
+          build: Effect.fn("Story.reconciledChild")(function* (ctx, threadId) {
+            const { runs } = yield* projectionOf(ctx.orchestrator, threadId);
+            yield* ctx.orchestrator
+              .recoverDelegatedTask(threadId, { sourceRunId: runs[0]!.id })
+              .pipe(Effect.orDie);
+            // A step has to send something; looking at the thread changes nothing in it.
+            return {
+              type: "thread.visit" as const,
+              commandId: ctx.nextCommandId("visit"),
+              threadId,
+              visitedAt: DateTime.formatIso(yield* DateTime.now),
+            };
+          }),
+        }),
+        Story.runs(child, ["running"]),
+        Story.projection(child, ({ runtimeRequests: [request] }) =>
+          NodeAssert.strictEqual(request?.status, "pending"),
+        ),
         ...(ending === "completed"
           ? [Story.emit(Provider.turnCompleted(child))]
           : [Story.when(Thread.stop(child)), ...Story.turnInterrupts(child)]),
