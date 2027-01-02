@@ -6,6 +6,7 @@ import {
 } from "@scientfactory/scient-document";
 import { scanLatexLiterals } from "@scientfactory/scient-document/latex";
 import {
+  latexCommandBoundaryBefore,
   withFileLineEnds,
   type LatexSourceEdit,
   type LatexVisualEditRequest,
@@ -916,6 +917,15 @@ function equivalentRange(
     forward(right) === source[start + right]
   )
     right += 1;
+  // Inserting \begin before \end can share the line breaks and the first
+  // backslash. Moving the insertion past that backslash would split a
+  // command, so it is not another possible caret in the next file.
+  if (
+    patch.start === patch.end &&
+    right < SLIDE_LIMIT &&
+    source.slice(start, start + right).includes("\\")
+  )
+    right = Math.max(0, latexCommandBoundaryBefore(source, start + right) - start);
   let left = 0;
   while (left < SLIDE_LIMIT && end - 1 - left >= 0 && backward(left) === source[end - 1 - left])
     left += 1;

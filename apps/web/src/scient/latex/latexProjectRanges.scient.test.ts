@@ -10,6 +10,31 @@ const contents = "𝛼\r\nBeta";
 const owner = { documentId: "chapter", editVersion: 3 };
 const chapter = { contents, revision: "r1", truncated: false, owner };
 
+it("refuses a complete shared command at a chapter boundary, but never splits a command name", () => {
+  const { document, files, span } = assemble();
+  const plan = (replacement: string) =>
+    planVisualProjectEdit(
+      document,
+      {
+        source: document.source,
+        patches: [
+          {
+            start: span.to,
+            end: span.to,
+            expected: "",
+            insertionAffinity: "before",
+            replacement,
+          },
+        ],
+      },
+      files,
+      "main.tex",
+    );
+  expect(plan("\n\n\\begin{table}X\\end{table}").error).toBeNull();
+  expect(plan("\n\n\\end{table}").error).toContain("crosses included-file");
+  expect(plan("\n\n\\endless").error).toContain("crosses included-file");
+});
+
 function assemble(body = "\\input{chapter}") {
   const root = "\\documentclass{article}\n\\begin{document}\n" + body + "\n\\end{document}";
   const files = new Map<string, VisualProjectFile>([
