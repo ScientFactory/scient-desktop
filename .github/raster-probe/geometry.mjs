@@ -30,7 +30,13 @@ if (
         canvas: row.treatment.promotedCanvas > 0,
         inset: row.treatment.promotedInset > 0,
         contain: row.treatment.containment === "paint",
-        normal: true,
+        upstream: !row.treatment.insetTexture && !row.treatment.bodyTexture,
+        body: !row.treatment.bodyTexture && row.treatment.insetTexture,
+        card: row.treatment.bodyTexture && !row.treatment.insetTexture,
+        sidebar: row.treatment.sidebarTextures===0 && row.treatment.bodyTexture && row.treatment.insetTexture,
+        tile: row.treatment.bodyTile && row.treatment.insetTile,
+        tilecard: !row.treatment.bodyTile && row.treatment.insetTile,
+        normal: row.treatment.bodyTexture && row.treatment.insetTexture,
         reference: true,
       }[process.env.TRIAL] &&
       (row.mode.kind !== "trace" || row.motion != null) &&

@@ -1,9 +1,15 @@
 // Run outside the timed interval, on the same seeded page as the baseline.
 export async function applyTreatment(page, variant, trace) {
   return page.evaluate(
-    ({ variant, trace }) => {
+    async ({ variant, trace }) => {
       const trial = {
         reference: "",
+        upstream: "body, .surface-grain {background-image:none!important}",
+        body: "body {background-image:none!important}",
+        card: '[data-slot="sidebar-inset"] {background-image:none!important}',
+        sidebar: '[data-slot="sidebar"] .surface-grain, [data-slot="sidebar"].surface-grain {background-image:none!important}',
+        tile: "",
+        tilecard: "",
         normal: "",
         wide: "",
         narrow: "",
@@ -17,6 +23,23 @@ export async function applyTreatment(page, variant, trace) {
       if (!Object.hasOwn(trial, variant)) throw Error("Unknown variant");
       if (!window.__trialSheet) {
         const sheet = new CSSStyleSheet();
+        if (variant === "tile" || variant === "tilecard") {
+          const style=getComputedStyle(document.body);
+          const side=parseFloat(style.backgroundSize);
+          const source=style.backgroundImage;
+          if (!source.startsWith('url("data:image/svg+xml,') || !(side>0)) throw Error("Missing grain source");
+          const image=new Image();
+          image.src=source.slice(5,-2);
+          await image.decode();
+          const canvas=document.createElement('canvas');
+          canvas.width=canvas.height=Math.round(side*devicePixelRatio);
+          const context=canvas.getContext('2d');
+          context.drawImage(image,0,0,canvas.width,canvas.height);
+          const data=context.getImageData(0,0,canvas.width,canvas.height).data;
+          if(!data.some((x,i)=>i%4===3 && x>0)) throw Error("Transparent texture");
+          const target=variant==="tile"?"body, .surface-grain":'[data-slot="sidebar-inset"]';
+          trial[variant]=target+' {background-image:url("'+canvas.toDataURL()+'")!important}';
+        }
         sheet.replaceSync(trial[variant]);
         document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
         window.__trialSheet = sheet;
@@ -92,6 +115,9 @@ export async function applyTreatment(page, variant, trace) {
         width: innerWidth,
         containment: getComputedStyle(list.closest("[data-chat-canvas]")).contain,
         promotedInset: isPromoted('[data-slot="sidebar-inset"]'),
+        sidebarTextures: [...document.querySelectorAll('[data-slot="sidebar"] .surface-grain, [data-slot="sidebar"].surface-grain')].filter(el=>getComputedStyle(el).backgroundImage!=="none").length,
+        bodyTile:getComputedStyle(document.body).backgroundImage.includes('data:image/png'),
+        insetTile:getComputedStyle(list.closest('[data-slot="sidebar-inset"]')).backgroundImage.includes('data:image/png'),
         bodyTexture: getComputedStyle(document.body).backgroundImage !== "none",
         insetTexture: getComputedStyle(list.closest('[data-slot="sidebar-inset"]')).backgroundImage !== "none",
         fadeClass: list.classList.contains("topbar-scroll-fade"),
