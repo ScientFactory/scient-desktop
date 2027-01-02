@@ -77,6 +77,7 @@ export function analyze(trace, label = "scroll-long:") {
     const laidOut = inside.filter((event) => event.name === "Layout");
     const missed = Math.max(0, Math.round((until - from) / 1000 / SLOT_MS) - 1);
     frames.push({
+      mounts: main.filter(e=>e.name==="answer-mounted" && e.ts>=from && e.ts<until).length,
       atMs: round((from - start.ts) / 1000),
       ms: round((until - from) / 1000),
       missed,
@@ -144,6 +145,8 @@ export function analyze(trace, label = "scroll-long:") {
         ms: round(tasks.reduce((a, t) => a + t.dur / 1000, 0)),
       }))
       .sort((a, b) => b.ms - a.ms),
+    mounts:main.filter(e=>e.name==="answer-mounted" && e.ts>=start.ts && e.ts<to).length,
+    frameTimes:frames,
     frames: frames.length,
     windowMs: round((to - start.ts) / 1000),
     windowTotals: selfTimes(spans, start.ts, to),

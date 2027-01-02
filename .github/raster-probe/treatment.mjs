@@ -3,7 +3,7 @@ export async function applyTreatment(page, variant, trace) {
   return page.evaluate(
     async ({ variant, trace }) => {
       const trial = {
-        reference: "",
+        upstreamall:"", extra:"",deep:"",all:"",buttons:"",prose:"",both:"",reference: "",
         upstream: "body, .surface-grain {background-image:none!important}",
         body: "body {background-image:none!important}",
         card: '[data-slot="sidebar-inset"] {background-image:none!important}',
@@ -111,6 +111,9 @@ export async function applyTreatment(page, variant, trace) {
         ).length;
       const counts = {
         variant,
+        distance:window.__distance??250,
+        buttons:document.querySelectorAll('[data-assistant-actions] button').length,
+        prose:document.querySelectorAll('[data-message-role="assistant"] .scient-reply-prose').length,
         hideScrollbars,
         width: innerWidth,
         containment: getComputedStyle(list.closest("[data-chat-canvas]")).contain,

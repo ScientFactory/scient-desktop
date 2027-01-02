@@ -22,7 +22,7 @@ if (
       row.treatment.answer === "visible" &&
       row.treatment.sidebar === "visible" &&
       {
-        wide: row.treatment.width === 1516,
+        upstreamall:true,extra:true,deep:true,all:true,buttons:true,prose:true,both:true,wide: row.treatment.width === 1516,
         narrow: row.treatment.width === 1508,
         bare: !row.treatment.masked,
         nomask: !row.treatment.masked,

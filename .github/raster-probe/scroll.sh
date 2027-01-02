@@ -4,10 +4,10 @@ root="$PWD"
 cd candidate
 failed=0
 # Change one variable at a time on a disposable build.
-for sample in reference-1 upstream-1 normal-1 body-1 card-1 sidebar-1 grain-1 tile-1 tilecard-1 inset-1 inset-2 tilecard-2 tile-2 grain-2 sidebar-2 card-2 body-2 normal-2 upstream-2 reference-2; do
+for sample in reference-1 upstreamall-1 normal-1 extra-1 deep-1 all-1 buttons-1 prose-1 both-1 both-2 prose-2 buttons-2 all-2 deep-2 extra-2 normal-2 upstreamall-2 reference-2; do
   export TRIAL="${sample%-*}"
   tree=candidate
-  if [[ "$TRIAL" == reference || "$TRIAL" == upstream ]]; then tree=reference; fi
+  if [[ "$TRIAL" == reference || "$TRIAL" == upstreamall ]]; then tree=reference; fi
   prefix="$root/measurements/$sample"
   export GESTURE_LOG="$RUNNER_TEMP/$sample.ndjson"
   : > "$GESTURE_LOG"
