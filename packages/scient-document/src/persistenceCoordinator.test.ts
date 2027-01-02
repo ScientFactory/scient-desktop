@@ -174,6 +174,49 @@ describe("DocumentPersistenceCoordinator with an injected reconciliation", () =>
     expect(h.coordinator.change("a=stale\nb=1\n", base)).toBe(false);
     expect(h.coordinator.getSnapshot().draftSource).toBe("a=2\nb=1\n");
   });
+
+  it.each([
+    { outcome: "merges once the steps leave text it fits", left: "a=1\nb=1\n", conflict: null },
+    {
+      outcome: "is a conflict once the steps leave text it does not fit",
+      left: "a=2\nb=1\n",
+      conflict: { externalSource: "a=agent\nb=1\n" },
+    },
+  ])(
+    "has a change it cannot merge wait for a view's steps, and $outcome",
+    async ({ left, conflict }) => {
+      let stepping = true;
+      const h = fixture({ holdsExternalChange: () => stepping });
+      h.coordinator.change("a=2\nb=1\n");
+      h.setDisk("a=agent\nb=1\n");
+      // The save is refused, the file having changed; what the read finds then waits.
+      const saved = h.coordinator.flushNow();
+      await vi.waitFor(() => expect(h.read).toHaveBeenCalledTimes(1));
+      await vi.waitFor(() => expect(h.coordinator.getSnapshot().reading).toBe(false));
+      expect(h.coordinator.getSnapshot()).toMatchObject({
+        draftSource: "a=2\nb=1\n",
+        conflict: null,
+        pending: true,
+      });
+      // Asked again while the steps go on, it still waits.
+      h.coordinator.resumeExternalUpdates();
+      await vi.waitFor(() => expect(h.read).toHaveBeenCalledTimes(2));
+      await vi.waitFor(() => expect(h.coordinator.getSnapshot().reading).toBe(false));
+      expect(h.coordinator.getSnapshot().conflict).toBeNull();
+
+      h.coordinator.change(left);
+      stepping = false;
+      h.coordinator.resumeExternalUpdates();
+      expect(await saved).toBe(conflict === null);
+      expect(h.coordinator.getSnapshot()).toMatchObject({
+        draftSource: conflict === null ? "a=agent\nb=1\n" : left,
+        conflict,
+      });
+      // Nothing was saved over the change while it waited.
+      expect(h.disk().source).toBe("a=agent\nb=1\n");
+      h.coordinator.dispose();
+    },
+  );
 });
 
 describe("DocumentPersistenceCoordinator flushes that stop on a conflict", () => {

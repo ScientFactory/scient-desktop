@@ -197,7 +197,14 @@ export interface MarkdownPersistenceLease {
   readonly beginMove: (
     destination: MarkdownPersistenceTarget,
   ) => MarkdownPersistenceMoveTransaction | null;
-  readonly registerExternalProjection: (prepare: PrepareMarkdownExternalUpdate) => () => void;
+  /**
+   * `waits` is asked about a change that cannot be merged, which `prepare` never sees. While it
+   * answers true the change waits; the view calls `resumeExternalUpdates` once it may go on.
+   */
+  readonly registerExternalProjection: (
+    prepare: PrepareMarkdownExternalUpdate,
+    waits?: () => boolean,
+  ) => () => void;
   /**
    * For a view whose input reaches the document late. While `pending` answers
    * true, a change elsewhere waits; the view calls `resumeExternalUpdates`
@@ -247,6 +254,7 @@ interface RegistryEntry {
   /** Each lease token and the owner it was acquired for. */
   readonly leases: Map<object, object | undefined>;
   readonly projections: Map<object, PrepareMarkdownExternalUpdate>;
+  readonly projectionWaits: Map<object, () => boolean>;
   readonly unpublishedInputs: Set<() => boolean>;
   readonly unsubscribe: () => void;
   blockedDraft?: ReturnType<typeof createBlockedDraft> | undefined;
@@ -758,6 +766,7 @@ export class MarkdownPersistenceRegistry {
     unreadableCheckpoint?: RecoveryCopyFailure,
   ): RegistryEntry {
     const projections = new Map<object, PrepareMarkdownExternalUpdate>();
+    const projectionWaits = new Map<object, () => boolean>();
     const unpublishedInputs = new Set<() => boolean>();
     const reconcile = this.strategyFor(target);
     const renamePending =
@@ -789,6 +798,7 @@ export class MarkdownPersistenceRegistry {
       ...(draftSource === undefined ? {} : { draftSource }),
       ...this.transportIo(() => entry, transport),
       holdsUnpublishedInput,
+      holdsExternalChange: () => [...projectionWaits.values()].some((waits) => waits()),
       prepareExternalUpdate: (update) => {
         if (entry.pendingInput !== null || holdsUnpublishedInput()) return "defer";
         const prepared = [...projections.values()].map((prepare) => prepare(update));
@@ -812,6 +822,7 @@ export class MarkdownPersistenceRegistry {
       transport,
       leases: new Map(),
       projections,
+      projectionWaits,
       unpublishedInputs,
       unsubscribe: coordinator.subscribe(() => this.changed(entry)),
       checkpoint: checkpointStore
@@ -1019,7 +1030,10 @@ export class MarkdownPersistenceRegistry {
           ownedEntry.pendingInputOwnerLease = null;
           notifyInput();
         }
-        for (const registration of registrations) ownedEntry.projections.delete(registration);
+        for (const registration of registrations) {
+          ownedEntry.projections.delete(registration);
+          ownedEntry.projectionWaits.delete(registration);
+        }
         registrations.clear();
         for (const pending of inputs) ownedEntry.unpublishedInputs.delete(pending);
         inputs.clear();
@@ -1100,15 +1114,17 @@ export class MarkdownPersistenceRegistry {
           : null,
       beginMove: (destination) =>
         isActive() ? this.beginMove(ownedEntry, owner, destination, isActive) : null,
-      registerExternalProjection: (prepare) => {
+      registerExternalProjection: (prepare, waits) => {
         const registration = {};
         if (isActive()) {
           registrations.add(registration);
           ownedEntry.projections.set(registration, prepare);
+          if (waits) ownedEntry.projectionWaits.set(registration, waits);
         }
         return () => {
           registrations.delete(registration);
           ownedEntry.projections.delete(registration);
+          ownedEntry.projectionWaits.delete(registration);
           ownedEntry.coordinator.resumeExternalUpdates();
         };
       },
