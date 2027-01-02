@@ -1,5 +1,7 @@
 import { refuseProjectFiles } from "./visualDraftQuota.testkit";
 import { SourceSessionHistory } from "./sourceSessionHistory";
+import { compileScientex } from "./latexVisualDocument";
+import { createInkSession } from "./scientTeX/inkDocument";
 import { render as renderScreen, act, fakeTimers } from "../../../test/render";
 import { createTestCheckpointStore } from "~/scient/markdownEditor/persistence/markdownDraftCheckpointTestkit";
 import type * as MarkdownCheckpointModule from "~/scient/markdownEditor/persistence/markdownDraftCheckpoint";
@@ -577,6 +579,48 @@ describe("retiring the project's recovery copy", () => {
       expect(replaceVisualText(prepared.source, "Original", "Current").accepted).toBe(true);
     });
     expect(selected.getSnapshot().draftSource).toBe(tex("Current body."));
+  });
+
+  it("replays the entire edit chain on the same file after a rename", async () => {
+    await using fixture = await setup();
+    const original = tex("First.\n\nLast.");
+    disk.set(path, { source: original, revision: "r1" });
+    const selected = acquire(path, {});
+    const render = await mount(fixture, <Surface lease={selected} />);
+    const snapshot = visual.props!.sourceSnapshot;
+    const { paper } = createInkSession(
+      compileScientex(snapshot.source, 0, snapshot.setupSource),
+      snapshot,
+      {
+        write: (request) => visual.props!.onEdit(request),
+        read: () => visual.props!.readLiveProject!(),
+        reveal: () => {},
+        projectSelection: true,
+      },
+    );
+    const type = (block: number, text: string) =>
+      paper.replace(paper.revision, { block, field: 0, caret: text.length }, text);
+    await act(async () => {
+      expect(type(0, "First.!")).toBe(true);
+      expect(paper.transform!(paper.revision, { block: 0, field: 0, caret: 7 }, 7, "split")).toBe(
+        true,
+      );
+      await save(selected);
+    });
+    await rename(selected, "moved.tex");
+    await render(<Surface lease={selected} />);
+    await act(async () => {
+      expect(paper.history(false)).toBe(true);
+      expect(paper.history(false)).toBe(true);
+      expect(selected.getSnapshot().draftSource).toBe(original);
+      expect(paper.history(true)).toBe(true);
+      expect(paper.history(true)).toBe(true);
+      expect(type(2, "Last.?")).toBe(true);
+      expect(type(1, "Added.")).toBe(true);
+      await save(selected);
+    });
+    expect(disk.has(path)).toBe(false);
+    expect(disk.get("moved.tex")!.source).toBe(tex("First.!\n\nAdded.\n\nLast.?"));
   });
 
   it("routes pre-rename history inverses to the moved owner after a revision-only save receipt", async () => {

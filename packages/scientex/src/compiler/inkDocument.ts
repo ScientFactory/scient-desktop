@@ -2335,28 +2335,36 @@ export function createInkSession(
         })
       )
         return false;
-      if (macroOrigins.has(old.block)) {
-        const step = invocationStep(i, value);
-        if (
-          !step ||
-          !history.take(
-            previous,
-            identity,
-            snapshot.rootSource,
-            next.rootSource,
-            snapshot.source,
-            next.source,
-          )
-        )
-          return false;
+      const accept = (step: Step) => {
+        const receipt = history.take(
+          previous,
+          identity,
+          snapshot.rootSource,
+          next.rootSource,
+          snapshot.source,
+          next.source,
+        );
+        if (!receipt) return false;
         retained.delete(history);
-        blocks.splice(step.at, step.before.items.length, ...step.after.items);
-        index();
+        // Single-file hosts take ranges in the displayed source. A project
+        // receipt also identifies the physical owner of a deleted range.
+        if (identity.files && receipt.inverse) step.inverse = localInverse(receipt.inverse);
+        if (step.before.items.length === 1 && step.after.items.length === 1) {
+          blocks[i] = step.after.items[0]!;
+          shift(i, value.length - old.source.length);
+        } else {
+          blocks.splice(step.at, step.before.items.length, ...step.after.items);
+          index();
+        }
         change(snapshot.source, patch);
         snapshot = next;
         revision++;
         record(step);
         return publishEdit(step.after.point, step.at, step.before.items, step.after.items);
+      };
+      if (macroOrigins.has(old.block)) {
+        const step = invocationStep(i, value);
+        return !!step && accept(step);
       }
       const matches = old.ranges.flatMap((offset, k) =>
         offset <= from && patch.end - at <= offset + old.view.fields[k]!.text.length ? [k] : [],
@@ -2387,33 +2395,12 @@ export function createInkSession(
         before = sourcePoint(old, i, from);
         point = sourcePoint(item, i, from + patch.replacement.length);
       }
-      if (
-        !point ||
-        !before ||
-        !item.view.tree ||
-        item.source !== value ||
-        !history.take(
-          previous,
-          identity,
-          snapshot.rootSource,
-          next.rootSource,
-          snapshot.source,
-          next.source,
-        )
-      )
-        return false;
-      retained.delete(history);
-      blocks[i] = item;
-      shift(i, item.source.length - old.source.length);
-      change(snapshot.source, patch);
-      snapshot = next;
-      revision++;
-      record({
+      if (!point || !before || !item.view.tree || item.source !== value) return false;
+      return accept({
         at: i,
         before: { items: [old], point: before },
         after: { items: [item], point },
       });
-      return publishEdit(point, i, [old], [item]);
     },
     get graphicsPaths() {
       return graphicsPaths;

@@ -263,6 +263,22 @@ it("records a multi-patch edit atomically and preserves redo across a denied wri
   expect(f.writes).toHaveLength(5);
 });
 
+it("adopts an edit of protected text without indexing discarded fields", () => {
+  const f = open("Body.% c");
+  const { session, history } = f;
+  expect(session.paper.block(0).fields).toHaveLength(0);
+  const previous = f.identity();
+  const old = f.lease.getSnapshot();
+  const at = old.draftSource.indexOf("Body.");
+  f.editSource(at, at + 5, "Bod.");
+  history.accepted(f.lease, old, f.read().document.source);
+  const next = f.read().editorSnapshot;
+  expect(session.adopt(next, previous, f.identity())).toBe(false);
+  expect(session.adoptSource(next, previous, f.identity())).toBe(true);
+  expect(history.replay(false)).toBe(true);
+  expect(session.current().source).toBe(old.draftSource);
+});
+
 it("adopts a verified multi-block Source edit once and retains the chain on remount", () => {
   const f = open(["Start", "A", "B"].join(gap));
   const { session, history } = f;

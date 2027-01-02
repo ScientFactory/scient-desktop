@@ -1365,14 +1365,14 @@ export function describe(
   Object.freeze(output.fields);
   return {
     view: Object.freeze(output),
-    scopes: origin || title ? [] : state.scopes,
-    ranges: generated?.ranges ?? state.ranges,
+    scopes: origin || title || !output.fields.length ? [] : state.scopes,
+    ranges: output.fields.length ? (generated?.ranges ?? state.ranges) : [],
     ...(state.references && !title ? { references: state.references } : {}),
     singleTokenRanges: state.singleTokenRanges,
     textArgumentRanges: state.textArgumentRanges,
     placeholderReplace: state.placeholderReplace,
     source: origin?.source ?? state.source,
-    owners: origin ? [] : state.owners,
+    owners: origin || !output.fields.length ? [] : state.owners,
     block: state.block,
     gap,
     panelArtworks: state.panelArtworks,

@@ -31,7 +31,9 @@ export function bindScientex<
             return (
               project && {
                 editorSnapshot: project.editorSnapshot,
-                files: files?.(project),
+                get files() {
+                  return files?.(project);
+                },
                 map: (range) => map(project, range),
               }
             );

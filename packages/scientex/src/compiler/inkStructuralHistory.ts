@@ -46,20 +46,33 @@ export function structuralTarget(
   };
 }
 
+/** The path is a hint. A move changes that path without changing the lease. */
+export function currentFile(
+  files: VisualProjectSource["files"],
+  { path, documentId }: Pick<BoundChange, "path" | "documentId">,
+) {
+  if (!files) return;
+  const original = files.get(path);
+  if (original?.owner?.documentId === documentId) return { path, file: original };
+  for (const [name, file] of files)
+    if (file.owner?.documentId === documentId) return { path: name, file };
+}
+
 export function replayEdit(
   source: string,
   replay: StructuralStep["replay"],
   project?: VisualProjectSource | null,
 ): LatexSourceEdit | null {
   if ("changes" in replay) {
+    const files = project?.files;
     const physical: NonNullable<LatexSourceEdit["physical"]>[number][] = [];
     for (const change of replay.changes) {
-      const { path, documentId, start, removed, inserted } = change;
-      const file = project?.files?.get(path);
+      const { documentId, start, removed, inserted } = change;
+      const target = currentFile(files, change);
+      if (!target) return null;
+      const { path, file } = target;
       if (
-        !file ||
         file.truncated ||
-        file.owner?.documentId !== documentId ||
         !Number.isSafeInteger(start) ||
         start < 0 ||
         start > file.contents.length ||

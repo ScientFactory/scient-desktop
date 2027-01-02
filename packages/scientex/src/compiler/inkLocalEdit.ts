@@ -7,7 +7,7 @@ import {
   type LatexVisualEditRequest,
   withFileLineEnds,
 } from "../latexSourceEditPlan";
-import { replayEdit, type BoundChange } from "./inkStructuralHistory";
+import { currentFile, replayEdit, type BoundChange } from "./inkStructuralHistory";
 
 // A freshly created empty paragraph can sit on an include boundary. Only
 // the accepted physical edit tells us which file the user was editing.
@@ -27,7 +27,7 @@ function boundaryOffset(project: VisualProjectSource, at: number, owner: Blank, 
     snapshotId: snapshot.id,
     assembled: { from, to: from + 1 },
   })?.physical;
-  if (span?.path !== owner.path || span.owner?.documentId !== owner.documentId) return;
+  if (span?.owner?.documentId !== owner.documentId) return;
   return span.from + (at - from);
 }
 
@@ -54,10 +54,12 @@ export function rememberBlanks(
   patchStart: number,
   project: VisualProjectSource | null | undefined,
 ) {
-  const { path, documentId } = change;
+  const { documentId } = change;
   if (!project) return;
-  const owner = project.files?.get(path)?.owner;
-  if (owner?.documentId !== documentId) return;
+  const target = currentFile(project.files, change);
+  if (!target?.file.owner) return;
+  const path = target.path;
+  const owner = target.file.owner;
   // A minimized splice can begin in the middle of the first paragraph.
   for (const entry of entries) {
     // Undoing a join can restore an empty include next to a change
@@ -82,7 +84,7 @@ export function normalizeLocalInsertion(
 ): string {
   if (!project) return text;
   const blank = blanks.get(entry);
-  const contents = blank && project.files?.get(blank.path)?.contents;
+  const contents = blank && currentFile(project.files, blank)?.file.contents;
   if (contents !== undefined) return withFileLineEnds(contents, text);
   const { id, source } = project.editorSnapshot;
   const assembled = entry.source.length
@@ -97,12 +99,13 @@ function writeBlank(
   owner: Blank,
 ): LatexVisualEditRequest | null {
   const snapshot = project.editorSnapshot;
-  const file = project.files?.get(owner.path);
-  if (file?.truncated || file?.owner?.documentId !== owner.documentId) return null;
-  const { path, documentId, neighbor } = owner;
+  const target = currentFile(project.files, owner);
+  if (!target?.file.owner || target.file.truncated) return null;
+  const { path } = target;
+  const { documentId, neighbor } = owner;
   let start = owner.start;
-  if (!file.contents) start = 0;
-  else if (file.owner.editVersion !== owner.version) {
+  if (!target.file.contents) start = 0;
+  else if (target.file.owner.editVersion !== owner.version) {
     const moved = neighbor && boundaryOffset(project, patch.start, owner, neighbor);
     if (moved === undefined) return null;
     start = moved;
