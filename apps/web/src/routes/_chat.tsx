@@ -2,21 +2,13 @@ import { RecordingCapture } from "../scient/recordings/RecordingCapture";
 import { VoiceRecordingIndicator } from "../scient/voice/VoiceRecordingIndicator"; // SCIENT-FORK
 import { Outlet, createFileRoute, redirect } from "@tanstack/react-router";
 
-import { ChatLoadingState } from "../components/ChatLoadingState";
-import { lazyPanel } from "../lib/lazyPanel";
+import { LazyThreadRouteView } from "../components/LazyThreadRouteView";
 import { isAppModalPage } from "../components/sidebar/mainAppLocation";
 import { SidebarInset } from "../components/ui/sidebar";
 import { resolveThreadRouteTarget } from "../threadRoutes";
 import { retainThreadFindForRoute } from "../components/chat/threadFindStore";
 import { ThreadLinkPrompt } from "../components/promptLinks/ThreadLinkPrompt";
 import { useShownThreadRouteTarget } from "../hooks/useShownThreadRouteTarget";
-
-// SCIENT-FORK:START — setup and settings share this layout without needing the chat renderer.
-const ThreadRouteView = lazyPanel(
-  async () => ({ default: (await import("../components/ThreadRouteView")).ThreadRouteView }),
-  <ChatLoadingState />,
-);
-// SCIENT-FORK:END
 
 function ChatRouteLayout() {
   // Render both routes here so draft promotion keeps the same ChatView mounted.
@@ -27,7 +19,7 @@ function ChatRouteLayout() {
         <ThreadLinkPrompt threadRef={shownTarget.threadRef} />
       ) : null}
       {shownTarget ? (
-        <ThreadRouteView target={shownTarget} background={modalOpen} />
+        <LazyThreadRouteView target={shownTarget} background={modalOpen} />
       ) : modalOpen ? (
         <SidebarInset className="h-dvh" />
       ) : (
@@ -42,7 +34,7 @@ function ChatRouteLayout() {
 }
 
 export const Route = createFileRoute("/_chat")({
-  beforeLoad: async ({ context, location, params }) => {
+  beforeLoad: async ({ context, location }) => {
     if (
       context.authGateState.status !== "authenticated" &&
       context.authGateState.status !== "hosted-static"
@@ -50,7 +42,7 @@ export const Route = createFileRoute("/_chat")({
       throw redirect({ to: "/pair", replace: true });
     }
     // Desktop opens at / and selects its draft after project discovery. Load chat in parallel.
-    if (location.pathname === "/" || resolveThreadRouteTarget(params)) ThreadRouteView.preload();
+    if (location.pathname === "/") LazyThreadRouteView.preload();
     return { appModalPage: isAppModalPage(location.pathname) };
   },
   component: ChatRouteLayout,

@@ -27,6 +27,7 @@ import { AddProjectToMachineDialogHost } from "../components/AddProjectToMachine
 import { ThreadHandoffDialogHost } from "../components/chat/ThreadHandoffDialog";
 import { ThreadGroupDialogHost } from "../components/ThreadGroupDialog";
 import { ThreadPopoutHost } from "../components/ThreadPopoutHost";
+import { LazyThreadRouteView } from "../components/LazyThreadRouteView"; // SCIENT-FORK
 // SCIENT-FORK: conversation export dialog.
 import { ConversationExportDialogHost } from "../scient/conversationExport/ConversationExportDialog";
 import { WhatsAppConnectDialogHost } from "../scient/extensions/WhatsAppConnections";
@@ -131,7 +132,7 @@ import { requestFeedback } from "~/scient/feedback/feedbackStore";
 let hostedPairingPageOpened = false;
 
 export const Route = createRootRoute({
-  beforeLoad: async ({ location }) => {
+  beforeLoad: async ({ location, matches }) => {
     if (location.pathname !== "/pair") hostedPairingPageOpened = false;
     // Guest links open on the owner's tunnel host in a browser with no T3 session, and must
     // not trigger pairing or an environment connection.
@@ -158,6 +159,18 @@ export const Route = createRootRoute({
         } as const,
       };
     }
+
+    // SCIENT-FORK:START — fetch only the matched conversation's code in parallel
+    // with authentication. The chat layout still gates mounting and data access.
+    if (
+      matches.some(
+        ({ routeId }) =>
+          routeId === "/_chat/$environmentId/$threadId" || routeId === "/_chat/draft/$draftId",
+      )
+    ) {
+      LazyThreadRouteView.preload();
+    }
+    // SCIENT-FORK:END
 
     if (isLocalEnvironmentDisabled() || isHostedStaticApp(new URL(window.location.href))) {
       return {
