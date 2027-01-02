@@ -221,6 +221,11 @@ export function readStoredComposerDrafts() {
   return Object.values(composerCrossWindowSync.readStored()?.draftsByThreadKey ?? {});
 }
 
+/** Whether another tab saved unsent work for a thread. Drafts that cannot be read count as work. */
+export function hasComposerDraftFromAnotherTab(threadRef: ScopedThreadRef): boolean {
+  return composerCrossWindowSync.hasDraftFromAnotherTab(composerTargetKey(threadRef));
+}
+
 function serializeComposerDraftState(value: StorageValue<ComposerPersistState>): string | null {
   if (!("capturedState" in value.state)) {
     return JSON.stringify({ state: value.state, version: value.version });

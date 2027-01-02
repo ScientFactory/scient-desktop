@@ -328,8 +328,7 @@ function SidebarUpdateControl({
   // question, with what it stops and what it admits.
   const [askingPass, setAskingPass] = useState<ReturnType<typeof confirmServerStops> | null>(null);
   // SCIENT-FORK:END
-  const [providerCheck, setProviderCheck] = useState<"button" | null>(null);
-  const isCheckingProviders = providerCheck === "button";
+  const [isCheckingProviders, setIsCheckingProviders] = useState(false);
   const [checkAnimationKey, setCheckAnimationKey] = useState(0);
   const [releaseNotesPopoverHandle] = useState(() => PopoverCreateHandle());
   const suppressReleaseNotesFocusOpen = useRef(false);
@@ -628,8 +627,8 @@ function SidebarUpdateControl({
           }),
         );
       });
-    setProviderCheck("button");
-    const providersChecked = checkProviderUpdates().finally(() => setProviderCheck(null));
+    setIsCheckingProviders(true);
+    const providersChecked = checkProviderUpdates().finally(() => setIsCheckingProviders(false));
     void Promise.allSettled([appCheck, providersChecked]).then(() => setIsActionPending(false));
   };
 

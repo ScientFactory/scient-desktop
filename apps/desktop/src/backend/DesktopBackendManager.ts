@@ -51,7 +51,7 @@ const INITIAL_RESTART_DELAY = Duration.millis(500);
 const MAX_RESTART_DELAY = Duration.seconds(10);
 const MAX_PREFLIGHT_FAILURE_ATTEMPTS = 5;
 // Large state databases can take over a minute to become ready.
-const DEFAULT_BACKEND_READINESS_TIMEOUT = Duration.minutes(3);
+export const DEFAULT_BACKEND_READINESS_TIMEOUT = Duration.minutes(3);
 // SCIENT-FORK: shorter loopback poll interval reduces perceived launch-to-backend latency.
 const DEFAULT_BACKEND_READINESS_INTERVAL = Duration.millis(35);
 const DEFAULT_BACKEND_READINESS_REQUEST_TIMEOUT = Duration.seconds(1);

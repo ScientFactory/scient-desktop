@@ -77,13 +77,16 @@ const resolveRuntime = Effect.fn("CursorDriverComposition.resolveRuntime")(funct
     effectiveEnvironment: cursorRuntime.effectiveProcessEnv,
     maintenanceResolver: cursorRuntime.maintenanceResolver,
     // Scient's awareness rides the first prompt, as upstream's orchestration text does.
-    orchestrationPromptForFirstRun: (prompt) =>
-      buildScientOrchestrationPrompt({
-        ...prompt,
-        ...(prompt.capabilities === undefined
-          ? {}
-          : { awareness: buildScientPromptAwareness(prompt.capabilities) }),
-      }),
+    orchestrationPromptForFirstRun: (prompt, render) =>
+      buildScientOrchestrationPrompt(
+        {
+          ...prompt,
+          ...(prompt.capabilities === undefined
+            ? {}
+            : { awareness: buildScientPromptAwareness(prompt.capabilities) }),
+        },
+        render,
+      ),
     runtimeInstructions: buildScientRuntimeInstructions,
     decorateSnapshot: (snapshot) =>
       decorateCursorSnapshot(

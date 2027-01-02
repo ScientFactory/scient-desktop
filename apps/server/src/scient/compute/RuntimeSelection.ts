@@ -25,6 +25,18 @@ export interface RuntimeChoice {
 
 const ready = (runtime: CheckedRuntime) => runtime.verification.readiness === "ready";
 
+/** Older adapters express the choice through source alone. */
+export const isConfiguredRuntime = (profile: ComputeRuntimeProfile) =>
+  profile.configured === true || profile.source === "configured";
+
+/** Discovery can expand a configured command such as python to an absolute path. */
+export const requestedRuntime = (
+  profiles: ReadonlyArray<ComputeRuntimeProfile>,
+  executable: string,
+) =>
+  profiles.find((profile) => profile.executable === executable) ??
+  profiles.find(isConfiguredRuntime);
+
 /** Verifies lazily, in discovery order, only as far as the decision needs. */
 export const chooseRuntime = Effect.fn("RuntimeSelection.chooseRuntime")(function* (
   profiles: ReadonlyArray<ComputeRuntimeProfile>,
@@ -45,9 +57,7 @@ export const chooseRuntime = Effect.fn("RuntimeSelection.chooseRuntime")(functio
   if (project !== undefined && options.chosenForProject !== true)
     return decide("project", yield* verify(project));
   if (explicitExecutable !== null) {
-    const chosen =
-      profiles.find((profile) => profile.executable === explicitExecutable) ??
-      profiles.find((profile) => profile.source === "configured");
+    const chosen = requestedRuntime(profiles, explicitExecutable);
     if (chosen === undefined)
       return {
         mode: "explicit",

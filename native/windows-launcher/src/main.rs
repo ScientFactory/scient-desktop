@@ -1,5 +1,5 @@
 //! SCIENT-OWNED: Stable Windows launcher binary (`$INSTDIR\Scient.exe`).
-//! Routes launches to `$INSTDIR\releases\app-<activeVersion>\Scient.exe`, performs
+//! Routes launches to `$INSTDIR\app-<activeVersion>\Scient.exe`, performs
 //! sub-second atomic pointer activation (`--scient-activate-update=<session>`), and renders
 //! an independent Win32 native progress & recovery window across old-exit -> swap/NSIS -> usable
 //! (`--scient-show-progress=<session>`).
@@ -1213,6 +1213,29 @@ fn main() -> ExitCode {
         Ok(p) => p,
         Err(_) => return ExitCode::from(1),
     };
+    // Only the installer's private copy has these maintenance commands.
+    if exe_path
+        .file_name()
+        .is_some_and(|name| name == "scient-install-helper.exe")
+    {
+        if let Some(root) = flag_value(&args, "--clean-staging=") {
+            scient_win_launcher::clear_legacy_staging(Path::new(&root));
+        } else if let Some(version) = flag_value(&args, "--failed-update=") {
+            let home = env::var_os("SCIENT_NEXT_HOME")
+                .filter(|s| !s.is_empty())
+                .map(PathBuf::from)
+                .or_else(|| {
+                    env::var_os("USERPROFILE").map(|p| PathBuf::from(p).join(".scient-next"))
+                });
+            if let Some(home) = home {
+                scient_win_launcher::fail_installer_session(
+                    &home.join("runtime/desktop-update-session.json"),
+                    &version,
+                );
+            }
+        }
+        return ExitCode::SUCCESS;
+    }
     let install_dir = flag_value(&args, "--install-dir=")
         .map(PathBuf::from)
         .unwrap_or_else(|| {

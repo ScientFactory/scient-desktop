@@ -13,6 +13,7 @@ import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import {
+  compatibleProviderOptionSelections,
   getProviderOptionDescriptors,
   preferReadyDefaults,
   resolveHiddenModels,
@@ -32,6 +33,7 @@ export type ModelOption = {
   readonly isLegacy: boolean;
   /** SCIENT-FORK: the thread's own model, kept listed though it is known not to run. */
   readonly isUnavailable?: boolean;
+  readonly isHidden: boolean;
   readonly notice?: string;
   readonly supportsAudioInput?: boolean;
   readonly capabilities: ModelCapabilities | null;
@@ -221,6 +223,7 @@ function computeModelOptions(
         isDefault: model.slug === automaticModel, // SCIENT-FORK
         isLegacy: model.isLegacy === true,
         ...(model.unavailableReason ? { isUnavailable: true } : {}), // SCIENT-FORK
+        isHidden: !model.unavailableReason && !offered.has(model.slug),
         ...(model.notice ? { notice: model.notice } : {}),
         supportsAudioInput: model.supportsAudioInput === true,
         capabilities: model.capabilities,
@@ -257,15 +260,21 @@ export function optionDescriptors(option: ModelOption | null, selection: ModelSe
     : [];
 }
 
-/** `selection` with option `id` set to `value`, replacing any earlier value. */
+/** `selection` with option `id` set to `value`. Other options the model cannot run with it move. */
 export function withOption(
+  option: ModelOption | null,
   selection: ModelSelection,
   id: string,
   value: ProviderOptionSelection["value"],
 ): ModelSelection {
+  const picked = { id, value };
   return {
     ...selection,
-    options: [...(selection.options ?? []).filter((option) => option.id !== id), { id, value }],
+    options: compatibleProviderOptionSelections(
+      option?.capabilities?.optionDescriptors ?? [],
+      [...(selection.options ?? []).filter((other) => other.id !== id), picked],
+      [picked],
+    ),
   };
 }
 

@@ -160,6 +160,16 @@ const LinuxDesktopEntryConfig = Config.all({
   relaunchedByUpdater: trimmedString("APPIMAGE_SILENT_INSTALL"),
 });
 
+// The portal may be reading the live entry, and most launches leave it unchanged.
+function replaceFileIfChanged(path: string, contents: string): void {
+  try {
+    if (NodeFS.readFileSync(path, "utf8") === contents) return;
+  } catch {}
+  const staging = `${path}.${process.pid}.tmp`;
+  NodeFS.writeFileSync(staging, contents, "utf8");
+  NodeFS.renameSync(staging, path);
+}
+
 /** @public */
 export const make = Effect.gen(function* () {
   const platform = yield* HostProcess.Platform;
@@ -364,7 +374,7 @@ export const configureAfterSingleInstanceLock = Effect.fn(
           previousEntryListed = isListedDesktopEntry(NodeFS.readFileSync(desktopEntryPath, "utf8"));
         } catch {}
         // SCIENT-FORK:END
-        NodeFS.writeFileSync(
+        replaceFileIfChanged(
           desktopEntryPath,
           renderUrlHandlerDesktopEntry({
             displayName: resolveDesktopAppBranding({
@@ -378,7 +388,6 @@ export const configureAfterSingleInstanceLock = Effect.fn(
             listed: previousEntryListed,
             // SCIENT-FORK:END
           }),
-          "utf8",
         );
       } catch {}
       // Chromium caches portal identity; set it before any asynchronous initialization.

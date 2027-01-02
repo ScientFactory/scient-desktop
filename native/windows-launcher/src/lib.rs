@@ -1,7 +1,7 @@
 //! SCIENT-OWNED: Stable Windows launcher and atomic versioned-release pointer state machine.
 //! Preserves `$INSTDIR\Scient.exe` across updates so Start Menu shortcuts, Desktop shortcuts,
 //! taskbar pins, `.scic` file associations, protocol handlers, and ACLs stay intact while
-//! activating pre-unpacked `$INSTDIR\releases\app-<version>\` payloads in milliseconds.
+//! activating pre-unpacked `$INSTDIR\app-<version>\` payloads in milliseconds.
 
 use std::cmp::Ordering;
 use std::fs;
@@ -12,7 +12,6 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub const CURRENT_POINTER_FILE: &str = "current.json";
 pub const CURRENT_POINTER_BACKUP_FILE: &str = "current.json.bak";
-pub const RELEASES_DIR: &str = "releases";
 pub const STAGING_DIR: &str = "staging";
 pub const STAGE_RECEIPT_FILE: &str = "stage-receipt.json";
 pub const ACTIVATED_MARKER_FILE: &str = ".scient-activated";
@@ -65,7 +64,7 @@ pub fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
-/// Validates a semantic release version folder component so it cannot traverse outside `releases/`.
+/// Validates a semantic release version folder component so it cannot traverse outside the installation.
 pub fn is_safe_version_component(version: &str) -> bool {
     if version.is_empty() || version.len() > 64 {
         return false;
@@ -144,9 +143,7 @@ pub fn release_dir_for(install_dir: &Path, version: &str) -> Option<PathBuf> {
     if !is_safe_version_component(version) {
         return None;
     }
-    let dir = install_dir
-        .join(RELEASES_DIR)
-        .join(format!("app-{version}"));
+    let dir = install_dir.join(format!("app-{version}"));
     if dir.components().any(|c| matches!(c, Component::ParentDir)) {
         return None;
     }
@@ -155,6 +152,12 @@ pub fn release_dir_for(install_dir: &Path, version: &str) -> Option<PathBuf> {
 
 pub fn release_executable_for(install_dir: &Path, version: &str) -> Option<PathBuf> {
     let dir = release_dir_for(install_dir, version)?;
+    // The installer may have been stopped between the two directory
+    // renames of a same-version repair. The old app is still complete.
+    let backup = install_dir.join(format!(".scient-repair-{version}"));
+    if !dir.exists() && backup.join(ACTIVATED_MARKER_FILE).is_file() {
+        return Some(backup.join("Scient.exe"));
+    }
     Some(dir.join("Scient.exe"))
 }
 
@@ -377,23 +380,30 @@ pub fn resolve_launch_target(install_dir: &Path) -> Option<(String, PathBuf)> {
         }
     }
 
-    // Power-loss fallback: scan `releases/app-*` and consider ONLY committed releases
+    // Power-loss fallback: scan `app-*` and consider ONLY committed releases
     // (those containing `.scient-activated`, `Scient.exe`, and `resources/app.asar`).
-    let releases_root = install_dir.join(RELEASES_DIR);
-    let entries = fs::read_dir(releases_root).ok()?;
+    let entries = fs::read_dir(install_dir).ok()?;
     let mut candidates: Vec<(String, PathBuf)> = Vec::new();
     for entry in entries.flatten() {
         let name = entry.file_name();
         let Some(name_str) = name.to_str() else {
             continue;
         };
-        let Some(version) = name_str.strip_prefix("app-") else {
+        let Some(version) = name_str
+            .strip_prefix("app-")
+            .or_else(|| name_str.strip_prefix(".scient-repair-"))
+        else {
             continue;
         };
         if !is_safe_version_component(version) {
             continue;
         }
         let dir = entry.path();
+        if name_str.starts_with(".scient-repair-")
+            && release_dir_for(install_dir, version)?.exists()
+        {
+            continue;
+        }
         let marker = dir.join(ACTIVATED_MARKER_FILE);
         let exe = dir.join("Scient.exe");
         let asar = dir.join("resources").join("app.asar");
@@ -403,6 +413,61 @@ pub fn resolve_launch_target(install_dir: &Path) -> Option<(String, PathBuf)> {
     }
     candidates.sort_by(|a, b| compare_semver(&a.0, &b.0));
     candidates.pop()
+}
+
+/// Electron 44 can leave real ASAR files in what it thinks are directories.
+/// Only remove the two extraction trees made by WindowsUpdateStaging, even in
+/// a shared folder. No ancestor below the install root may redirect cleanup.
+pub fn clear_legacy_staging(root: &Path) {
+    fn plain_dir(path: &Path) -> bool {
+        let Ok(meta) = path.symlink_metadata() else {
+            return false;
+        };
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            if meta.file_attributes() & 0x400 != 0 {
+                return false;
+            }
+        }
+        meta.is_dir()
+    }
+
+    let releases = root.join("releases");
+    let staging = releases.join(STAGING_DIR);
+    if !plain_dir(root) || !plain_dir(&releases) || !plain_dir(&staging) {
+        return;
+    }
+    let Ok(entries) = fs::read_dir(&staging) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some((version, hash)) = name
+            .to_str()
+            .and_then(|s| s.strip_prefix("app-"))
+            .and_then(|s| s.rsplit_once('-'))
+        else {
+            continue;
+        };
+        if !is_safe_version_component(version)
+            || parse_semver(version).is_none()
+            || hash.len() != 12
+            || !hash.bytes().all(|b| b.is_ascii_hexdigit())
+            || !plain_dir(&entry.path())
+        {
+            continue;
+        }
+        for part in ["outer", "payload"] {
+            let tree = entry.path().join(part);
+            if plain_dir(&tree) {
+                // remove_dir_all does not follow links inside the tree.
+                let _ = fs::remove_dir_all(tree);
+            }
+        }
+        let _ = fs::remove_dir(entry.path());
+    }
+    let _ = fs::remove_dir(staging);
 }
 
 /// Activates a pre-staged and verified release atomically by marking `.scient-activated`
@@ -757,6 +822,22 @@ pub fn finish_silent_install(path: &Path) -> bool {
     true
 }
 
+/// A launch of the previous app would otherwise be intercepted for three minutes.
+/// Only the matching NSIS handoff can fail here. Keep queued files and links for startup.
+pub fn fail_installer_session(path: &Path, version: &str) {
+    let Some(_lock) = lock_session(path) else {
+        return;
+    };
+    if read_session_snapshot(path).is_some_and(|s| {
+        s.stage == "installing"
+            && s.target_version == version
+            && s.new_app_pid.is_none()
+            && s.helper_pid.is_none()
+    }) {
+        patch_stage_locked(path, "failed", now_ms(), None);
+    }
+}
+
 /// NSIS writes the pointer after copying the complete payload. Never use the
 /// previous-release recovery path for an explicit reopen during installation.
 pub fn installed_target(root: &Path, target: &str) -> Option<PathBuf> {
@@ -816,6 +897,26 @@ mod tests {
         if activated {
             fs::write(dir.join(ACTIVATED_MARKER_FILE), version).unwrap();
         }
+    }
+
+    #[test]
+    fn interrupted_repair_starts_the_intact_release() {
+        let root = temp_dir("repair");
+        seed_release(&root, "1.2.3", true);
+        activate_staged_release(&root, "1.2.3", now_ms()).unwrap();
+        let old = root.join(".scient-repair-1.2.3");
+        fs::rename(root.join("app-1.2.3"), &old).unwrap();
+        fs::create_dir(root.join(".scient-installing")).unwrap();
+        assert_eq!(
+            resolve_launch_target(&root).unwrap().1,
+            old.join("Scient.exe")
+        );
+        seed_release(&root, "1.2.3", true);
+        assert_eq!(
+            resolve_launch_target(&root).unwrap().1,
+            root.join("app-1.2.3/Scient.exe")
+        );
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

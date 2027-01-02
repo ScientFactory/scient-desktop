@@ -44,7 +44,7 @@ import * as ServerSettings from "../../../serverSettings.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as DateTime from "effect/DateTime";
 import { replaceUnavailableDefault } from "@t3tools/shared/model"; // SCIENT-FORK
-import { replaceHiddenModel } from "@t3tools/shared/listedModels";
+import { firstListedModel, replaceHiddenModel } from "@t3tools/shared/listedModels";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import {
   resolveProjectFileBackedSetting,
@@ -617,7 +617,8 @@ const launchesThread = McpToolAccess.startsThreads(
           ? resolveNewThreadModelSelection({
               // SCIENT-FORK:START — skip a default known not to run.
               defaultSelection: replaceUnavailableDefault(
-                replaceHiddenModel(models, projectId, models.settings.defaultModelSelection),
+                replaceHiddenModel(models, projectId, models.settings.defaultModelSelection) ??
+                  firstListedModel(models, projectId, null),
                 models.providers,
                 models.settings,
               ),

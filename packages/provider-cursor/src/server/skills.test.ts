@@ -243,6 +243,10 @@ effectIt.layer(NodeServices.layer)("Cursor machine skill catalog", (it) => {
         path.join(userHome, ".codex", "skills", "codex-skill"),
         "description: Codex compatibility skill.",
       );
+      yield* writeMachineSkill(
+        path.join(userHome, ".cursor", "skills-cursor", "goal"),
+        "description: Replaced by the goal command.",
+      );
       const builtinPath = yield* writeMachineSkill(
         path.join(userHome, ".cursor", "skills-cursor", "builtin-skill"),
         "name: Built-in skill\ndescription: Cursor built-in.\nmetadata:\n  surfaces: [cli]",

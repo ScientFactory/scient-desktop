@@ -45,6 +45,7 @@
         "qualify-windows-install-folder.mjs",
         // SCIENT-FORK: run the same way.
         "qualify-windows-install-timing.mjs",
+        "qualify-windows-update.mjs",
         "mobile-behavior/fake-fx.ts",
         "mobile-behavior/run.ts",
         "mobile-native-client.ts",

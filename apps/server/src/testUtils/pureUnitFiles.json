@@ -923,7 +923,6 @@
   "src/scient/providerLifecycle/CodexComputerUsePath.test.ts",
   "src/scient/providerLifecycle/CodexConnectionActions.test.ts",
   "src/scient/providerLifecycle/CursorManagedRuntimeActions.test.ts",
-  "src/scient/providerLifecycle/CursorSdkConnectionActions.test.ts",
   "src/scient/providerLifecycle/DroidConnectionActions.test.ts",
   "src/scient/providerLifecycle/LegacyAntigravityConnectionActions.test.ts",
   "src/scient/providerLifecycle/ManagedProviderRuntimeActions.test.ts",

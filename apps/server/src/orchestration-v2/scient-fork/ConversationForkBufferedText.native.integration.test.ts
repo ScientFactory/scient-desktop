@@ -2085,15 +2085,20 @@ it.live.each(
             // coalescer frame. It cannot acknowledge raw snapshot ingestion.
             gate.release("after-normal-frame");
             yield* Deferred.await(planCommitted).pipe(Effect.timeout("15 seconds"));
-            // Read only once the plan is committed; its write returns inside the provider batch.
-            const beforeFinal = yield* waitFor(threadId, (p) => p.plans.length > 0);
+            // Codex sends plan.updated before the row that flushes the pending paragraph.
+            const beforeFinal = yield* waitFor(threadId, (p) =>
+              p.turnItems.some((item) => item.type === "todo_list"),
+            );
             assert.equal(
               beforeFinal.turnItems.find((item) => item.id === capturedItem.id)?.type,
               "assistant_message",
             );
             const heldItem = beforeFinal.turnItems.find((item) => item.id === capturedItem.id);
             assert.ok(heldItem?.type === "assistant_message");
-            assert.equal(heldItem.text, prefix);
+            // T3 flushes the remaining paragraph before the first plan row. The earlier
+            // snapshot must be extended exactly once, even when the code fence is open.
+            assert.equal(heldItem.text, prefix + suffix);
+            // The stored message still owns the captured prefix until final delivery.
             assert.equal(
               beforeFinal.messages.find((message) => message.id === capturedItem.messageId)?.text,
               prefix,

@@ -156,7 +156,7 @@ import {
   projectGroupsSpanEnvironments,
   resolveSidebarProjectScope,
   filterSidebarProjectScopeKeysByEnvironment,
-  resolveSidebarProjectScopeKey,
+  createSidebarProjectScopeKeyResolver,
   getSidebarProjectSettingsKey,
   type SidebarProjectSnapshot,
 } from "../sidebarProjectGrouping";
@@ -1520,25 +1520,30 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       sidebarProjectScopeKeys: [...keys],
     });
   });
-  const toggleProjectScopeKey = useStableCallback((key: string) =>
-    setProjectScopeKeys(
-      // SCIENT-FORK: the Favorites row toggles beside the projects.
-      key === FAVORITES_SCOPE_KEY
-        ? favoritesInScope
-          ? persistedProjectScopeKeys.filter((candidate) => candidate !== FAVORITES_SCOPE_KEY)
-          : [...persistedProjectScopeKeys, FAVORITES_SCOPE_KEY]
-        : projectScopeKeys.includes(key)
-          ? persistedProjectScopeKeys.filter(
-              (candidate) =>
-                resolveSidebarProjectScopeKey({
-                  groups: projectGroups,
-                  key: candidate,
-                  settings: projectGroupingSettings,
-                }) !== key,
-            )
+  const toggleProjectScopeKey = useStableCallback((key: string) => {
+    // SCIENT-FORK:START — Favorites has no project group to resolve.
+    if (key === FAVORITES_SCOPE_KEY) {
+      setProjectScopeKeys(
+        favoritesInScope
+          ? persistedProjectScopeKeys.filter((candidate) => candidate !== key)
           : [...persistedProjectScopeKeys, key],
-    ),
-  );
+      );
+      return;
+    }
+    // SCIENT-FORK:END
+    if (!projectScopeKeys.includes(key)) {
+      setProjectScopeKeys([...persistedProjectScopeKeys, key]);
+      return;
+    }
+    const resolveKey = createSidebarProjectScopeKeyResolver({
+      groups: projectGroups,
+      keys: persistedProjectScopeKeys,
+      settings: projectGroupingSettings,
+    });
+    setProjectScopeKeys(
+      persistedProjectScopeKeys.filter((candidate) => resolveKey(candidate) !== key),
+    );
+  });
   // The widened scope outlives the reveal, so it is written back to the persisted
   // scope. Route changes arrive from history, links and the palette, and only this
   // component holds the project groups that decide a widening, so no single
