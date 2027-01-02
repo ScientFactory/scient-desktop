@@ -742,3 +742,19 @@ it("takes paragraph direction from prose even when a formula comes first", async
   expect(f.view.history(false)).toBe(true);
   expect(f.doc.source()).toBe(documentFor("$\\alpha$ פותחת את הפסקה.").source());
 });
+
+it("edits a native Hebrew paragraph without rewriting its English, math or citation", async () => {
+  const body = "שלום \\emph{English} עם $x^2$ לפי \\cite{key} כאן.";
+  using f = mounted(body);
+  const before = f.doc.source();
+  expect(document.activeElement).toBe(f.host.querySelector('[contenteditable="true"]'));
+  await userEvent.keyboard("אב");
+  const edited = before.replace(body, "אב" + body);
+  expect(f.doc.source()).toBe(edited);
+  expect(f.view.history(false)).toBe(true);
+  expect(f.doc.source()).toBe(before);
+  expect(f.view.history(true)).toBe(true);
+  expect(f.doc.source()).toBe(edited);
+  using fresh = mounted("אב" + body);
+  expect(f.doc.paper.block(0).tree).toEqual(fresh.doc.paper.block(0).tree);
+});
