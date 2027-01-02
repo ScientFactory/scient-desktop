@@ -52,6 +52,6 @@ function createLatexSurfaceImports<S, V>(loaders: {
 
 export const { loadLatexSurface, loadProjectVisual, preloadLatexVisual } =
   createLatexSurfaceImports({
-    surface: () => import("../latex/ScientLatexSurface"),
-    visual: () => import("../latex/LatexProjectVisualEditor"),
+    surface: () => import("../latex/source/ScientLatexSurface"),
+    visual: () => import("../latex/scientTeX/LatexProjectVisualEditor"),
   });

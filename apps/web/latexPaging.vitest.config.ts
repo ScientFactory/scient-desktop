@@ -12,12 +12,12 @@ export default defineConfig({
     alias: { "~": NodeURL.fileURLToPath(new URL("./src", import.meta.url)) },
     tsconfigPaths: true,
   },
-  optimizeDeps: { include: ["mathlive/ssr"] },
   test: {
     include: [
-      "src/scient/latex/LatexDocumentSettings.browser.test.tsx",
-      "src/scient/latex/latexSelectionSession.browser.test.ts",
-      "src/scient/latex/mathFieldMountQueue.browser.test.ts",
+      "src/scient/latex/inkPaginationFidelity.scient.browser.test.ts",
+      "src/scient/latex/inkBibliographyPagination.scient.browser.test.ts",
+      "src/scient/latex/scientTeX/inkPaperFidelity.scient.browser.test.ts",
+      "src/scient/latex/scientTeX/inkScrollReuse.scient.browser.test.ts",
     ],
     fileParallelism: false,
     testTimeout: 30000,

@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 import { retype, walk as nodes, edit, crlf, resave } from "./latexVisualDocument.testkit";
 import { projectLatexVisualDocument } from "./latexVisualDocument";
-import { latexListLabelPresentation, parseLatexListOptions } from "./latexListOptions";
+import {
+  latexListLabelPresentation,
+  parseLatexListOptions,
+} from "@scientfactory/scientex/latexListOptions";
 
 // enumitem labels with text around the counter, itemize marks, and setup written before
 // a list's first \item draw as the list; typing in an item changes only its bytes.
@@ -66,7 +69,7 @@ describe("enumerate package labels", () => {
         const source = document(body);
         const list = first(source);
         expect(list.type, template).toBe("orderedList");
-        expect(parseLatexListOptions(list.attrs?.latexListOptions)?.label, template).toBe(label);
+        expect(parseLatexListOptions(list.attrs!.latexListOptions!)?.label, template).toBe(label);
         expect(edit(source, append("first", "!"))).toBe(source.replace("first", "first!"));
       });
   });

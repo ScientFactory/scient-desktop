@@ -5,7 +5,8 @@ import { LatexBracketsMenu } from "./LatexBracketsMenu";
 import type { MatrixEnvironment } from "../math/input/matrix";
 import { T, useGT } from "gt-react";
 
-export const LATEX_CASES_TEMPLATE = "\\begin{cases}{} & {}\\\\{} & {}\\end{cases}";
+import type { BracketChoice } from "./bracketChoices";
+import type { MatrixChoice } from "./LatexMatrixSizeMenu";
 
 /** The same placement and insertion actions in the writing menu and math footer. */
 export function LatexMathMenuItems({
@@ -18,6 +19,7 @@ export function LatexMathMenuItems({
   matrixEnvironment,
   onMatrixEnvironment,
   onInsert,
+  onCases,
   onBrackets,
   onSymbols,
 }: {
@@ -29,8 +31,9 @@ export function LatexMathMenuItems({
   onAligned: () => void;
   matrixEnvironment: MatrixEnvironment;
   onMatrixEnvironment: (value: MatrixEnvironment) => void;
-  onInsert: (tex: string) => void;
-  onBrackets: (tex: string) => void;
+  onCases: () => void;
+  onInsert: (choice: MatrixChoice) => void;
+  onBrackets: (choice: BracketChoice) => void;
   onSymbols: () => void;
 }) {
   const gt = useGT();
@@ -79,7 +82,7 @@ export function LatexMathMenuItems({
         disabled={disabled}
         onInsert={onInsert}
       />
-      <DockCommandItem disabled={disabled} onClick={() => onInsert(LATEX_CASES_TEMPLATE)}>
+      <DockCommandItem disabled={disabled} onClick={onCases}>
         <T context="LaTeX cases environment">Cases</T>
       </DockCommandItem>
       <DockCommandItem disabled={disabled} onClick={onSymbols}>

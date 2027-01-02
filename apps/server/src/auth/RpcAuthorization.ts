@@ -369,6 +369,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.projectsSearchContents]: AuthFilesystemReadScope,
   [WS_METHODS.projectsSearchEntries]: AuthFilesystemReadScope,
   [WS_METHODS.projectsWriteFile]: AuthFilesystemWriteScope,
+  [WS_METHODS.projectsWriteFileBatch]: AuthFilesystemWriteScope,
   [WS_METHODS.projectsSubscribePodcastJobs]: AuthFilesystemReadScope,
   [WS_METHODS.projectsPodcastText]: AuthOrchestrationOperateScope,
   [WS_METHODS.projectsPodcastJob]: AuthFilesystemWriteScope,

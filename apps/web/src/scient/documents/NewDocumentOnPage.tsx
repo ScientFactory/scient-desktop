@@ -21,7 +21,6 @@ export const PageZoomContext = createContext(1);
 export const STRIP_ATTRIBUTE = "data-new-document-strip";
 const strip = { [STRIP_ATTRIBUTE]: "" };
 
-const LATEX_TITLE = 'textarea[aria-label="Document title"]';
 /** Type size of the margin row in page pixels; it never reads smaller than this on screen. */
 const PAGE_FONT_PX = 12;
 const MIN_SCREEN_FONT_PX = 11;
@@ -34,7 +33,7 @@ type Page =
  * What a new document shows on its own page until it is named: in LaTeX, the
  * template row and, for a template without a title, the name line, both in the
  * first page's top margin; and the file name the document will take, under its
- * title or heading, with Enter to take it.
+ * title or heading. Markdown also offers Enter to take the name.
  */
 export function NewDocumentOnPage(props: {
   readonly row: ReactNode;
@@ -42,6 +41,7 @@ export function NewDocumentOnPage(props: {
   readonly name: { readonly value: string; readonly onCommit: (name: string) => void } | null;
   /** Show the file name under the title or heading. */
   readonly hint: boolean;
+  readonly latexTitle: string;
   readonly currentFileName: string;
   readonly fileNameFor: (title: string) => string;
   /** The first edit on the page beyond the title or name; null once that has happened. */
@@ -58,7 +58,7 @@ export function NewDocumentOnPage(props: {
     // An included file is edited on the same page, so the page is where to listen.
     const input = (event: Event) => {
       const target = event.target instanceof Element ? event.target : null;
-      if (!target || target.closest(`[${STRIP_ATTRIBUTE}], ${LATEX_TITLE}`)) return;
+      if (!target || target.closest(`[${STRIP_ATTRIBUTE}]`)) return;
       onEdit();
     };
     surface.addEventListener("beforeinput", input, true);
@@ -90,7 +90,11 @@ export function NewDocumentOnPage(props: {
           </div>
         ) : null}
         {props.hint ? (
-          <LatexTitleHint paper={page.paper} fontSize={fontSize} fileName={fileName} />
+          <LatexTitleHint
+            paper={page.paper}
+            fontSize={fontSize}
+            name={fileName(props.latexTitle)}
+          />
         ) : null}
       </PageZoomContext.Provider>
     );
@@ -219,47 +223,30 @@ function samePlaced(a: Placed | null, b: Placed | null): boolean {
 function LatexTitleHint(props: {
   readonly paper: HTMLElement;
   readonly fontSize: number;
-  readonly fileName: (typed: string) => string;
+  readonly name: string;
 }) {
-  const placed = useLive<Placed | null>(
+  const top = useLive<number | null>(
     props.paper,
     () => {
-      const field = props.paper.querySelector<HTMLTextAreaElement>(LATEX_TITLE);
-      const title = field?.closest<HTMLElement>(".scient-latex-title-preview");
-      if (!field || !title) return null;
-      const scale = props.paper.getBoundingClientRect().width / (props.paper.offsetWidth || 1);
-      // Under the title's own lines (title, author, date), not its whole block: on a
-      // title page the block fills the page.
-      const bottom = Math.max(
-        ...[...title.querySelectorAll("textarea, input")].map(
-          (line) => line.getBoundingClientRect().bottom,
-        ),
-      );
-      const top = (bottom - props.paper.getBoundingClientRect().top) / scale;
-      return {
-        top: Math.round(top),
-        left: null,
-        typed: field.value,
-        naming: document.activeElement === field,
-      };
+      // Only the printed lines count. A title page may occupy a whole sheet.
+      const lines = props.paper.querySelectorAll("[data-ink-title-line]");
+      if (!lines.length) return null;
+      const paper = props.paper.getBoundingClientRect();
+      if (!paper.width || !props.paper.offsetWidth) return null;
+      const bottom = Math.max(...Array.from(lines, (line) => line.getBoundingClientRect().bottom));
+      return Math.round(((bottom - paper.top) * props.paper.offsetWidth) / paper.width);
     },
-    samePlaced,
+    Object.is,
   );
-  if (!placed) return null;
-  const enter = () => {
-    // The title field's own Enter: leave the title for the text below it.
-    props.paper
-      .querySelector(LATEX_TITLE)
-      ?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-  };
+  if (top === null) return null;
   return (
     <div
       className="scient-new-document-hint"
       dir="ltr"
-      style={{ top: placed.top, fontSize: `${props.fontSize}px` }}
+      style={{ top, fontSize: `${props.fontSize}px` }}
       {...strip}
     >
-      <FileName name={props.fileName(placed.typed)} onEnter={placed.naming ? enter : null} />
+      <FileName name={props.name} onEnter={null} />
     </div>
   );
 }

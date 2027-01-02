@@ -39,7 +39,8 @@ const resolvesOnPath = (command: string): boolean => {
   return probe.error === undefined && probe.status === 0;
 };
 
-const ENGINE_ON_PATH = resolvesOnPath("latexmk -v") || resolvesOnPath("tectonic --version");
+const hasLatexmk = resolvesOnPath("latexmk -v");
+const ENGINE_ON_PATH = hasLatexmk || resolvesOnPath("tectonic --version");
 
 const COMPILE_TIMEOUT_MS = 25_000;
 // The Linux TinyTeX smoke runs the nested-root and edit/rebuild scenarios against its verified
@@ -82,7 +83,8 @@ describe.skipIf(!ENGINE_ON_PATH)("LatexBuildService against an installed engine"
         const harness = yield* makeWorkspace(
           {
             "main.tex":
-              "% !TEX program = tectonic\n\\documentclass{article}\n\\begin{document}\nHello from Scient.\n\\end{document}\n",
+              (hasLatexmk ? "% !TEX program = pdflatex\n" : "% !TEX program = tectonic\n") +
+              "\\documentclass{article}\n\\begin{document}\nHello from Scient.\n\\end{document}\n",
           },
           engine,
         );
@@ -123,7 +125,8 @@ describe.skipIf(!ENGINE_ON_PATH)("LatexBuildService against an installed engine"
   it.live(
     "makes a PDF stale when an input in another project is saved, and only then",
     () => followsInputsInAnotherProject(engine),
-    COMPILE_TIMEOUT_MS,
+    // Initial publication, then rebuild after each of two external edits.
+    3 * COMPILE_TIMEOUT_MS,
   );
 });
 

@@ -100,3 +100,52 @@ it("rejects ambiguous interiors, gaps, synthetic positions and multiple empty se
   expect(insertionSpan(seam, at, "after")).toBe(right);
   expect(insertionSpan(seam, at, undefined)).toBeUndefined();
 });
+
+it("maps docmute lecture bodies past their own preambles and keeps later chapters", () => {
+  const { files } = fixture(2);
+  const root = files.get(main)!;
+  root.contents = root.contents.replace(
+    "\\begin{document}",
+    "\\usepackage{docmute}\n\\begin{document}",
+  );
+  const prefix =
+    "% lecture\n\\nonstopmode\n\\documentclass{article}\n\\input{ignored}\n\\begin{document}\n";
+  const suffix = "\n\\end{document}\nIgnored trailer";
+  const first = files.get("part0.tex")!;
+  first.contents = prefix + "First lecture" + suffix;
+  files.get("part1.tex")!.contents = prefix + "Second lecture" + suffix;
+  const { document } = assembleLatexProject(main, files, {
+    absent: { has: (path) => !files.has(path) },
+  });
+  expect(document.source).toMatch(
+    /First lecture[\s\S]+Between\.[\s\S]+Second lecture[\s\S]+End\./u,
+  );
+  expect(document.source).not.toMatch(/ignored|Ignored|nonstopmode/u);
+  const routed = plan(
+    document,
+    insert(document.source, document.source.indexOf("First") + 2),
+    files,
+    main,
+  );
+  expect([...routed.edits.keys()]).toEqual(["part0.tex"]);
+  expect(applyDocumentSourcePatches(first.contents, routed.edits.get("part0.tex")!.patches)).toBe(
+    prefix + "Fi7rst lecture" + suffix,
+  );
+});
+
+it.each([
+  "% \\usepackage{docmute}",
+  "\\iffalse\\usepackage{docmute}\\fi",
+  "\\def\\later{\\usepackage{docmute}}",
+])("does not assume docmute from %s", (declaration) => {
+  const { files } = fixture();
+  const root = files.get(main)!;
+  root.contents = root.contents.replace("\\begin{document}", declaration + "\n\\begin{document}");
+  files.get("part0.tex")!.contents =
+    "\\documentclass{book}\n\\begin{document}\nInside\n\\end{document}";
+  const { document } = assembleLatexProject(main, files, {
+    absent: { has: (path) => !files.has(path) },
+  });
+  expect(document.source).toContain("\\documentclass{book}");
+  expect(document.source).not.toContain("Between.");
+});

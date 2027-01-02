@@ -7,11 +7,8 @@ import {
   type MathSymbolIllustration,
 } from "./mathSymbolIllustrations";
 
-export interface MathSymbolOutline {
-  viewBox: string;
-  body: string;
-}
-
+import type { MathSymbolOutline } from "./paletteView";
+export type { MathSymbolOutline } from "./paletteView";
 const glyphs: Readonly<Record<string, MathSymbolOutline & { latex: string }>> = glyphAtlas;
 
 let macros:

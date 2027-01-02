@@ -3,18 +3,11 @@ import {
   DEFAULT_HEBREW_DOCUMENT_FONT,
   latexDocumentLanguage,
   updateLatexLanguageSource,
-  type LatexWritingLanguage,
 } from "./latexLanguage";
-import {
-  updateDocumentLayoutSettings,
-  type DocumentLayoutSettings,
-} from "./latexDocumentLayoutSettings";
+import { updateDocumentLayoutSettings } from "./latexDocumentLayoutSettings";
 
-export type LatexDocumentSettingsUpdate = Partial<LatexVisualLayoutUpdate> &
-  DocumentLayoutSettings & {
-    readonly language?: LatexWritingLanguage;
-  };
-
+import type { LatexDocumentSettingsUpdate } from "./settingsView";
+export type { LatexDocumentSettingsUpdate } from "./settingsView";
 /** Apply the card's changes together, keeping language and layout on one undo step. */
 export function updateLatexDocumentSettingsSource(
   source: string,

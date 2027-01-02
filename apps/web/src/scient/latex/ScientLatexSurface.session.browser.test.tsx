@@ -18,7 +18,7 @@ import { useRef, useSyncExternalStore } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { latexOwnedSourcePatch } from "./latexSourceEditPlan";
-import type { LatexProjectVisualEditor } from "./LatexProjectVisualEditor";
+import type { LatexProjectVisualEditor } from "./scientTeX/LatexProjectVisualEditor";
 
 vi.mock("~/scient/analytics/client", () => ({
   useScientAnalyticsView: vi.fn(),
@@ -175,7 +175,7 @@ vi.mock("../documentExport/DocumentExportMenuItems", () => ({
     return null;
   },
 }));
-vi.mock("./LatexProjectVisualEditor", async () => {
+vi.mock("./scientTeX/LatexProjectVisualEditor", async () => {
   const { DocumentReaderControls } = await import("../writing/DocumentReaderControls");
   return {
     // When asked to, draws its reader controls into the header row, as the real editor does.
@@ -183,7 +183,7 @@ vi.mock("./LatexProjectVisualEditor", async () => {
       visual.props = props;
       const pane = useRef<HTMLDivElement>(null);
       return (
-        <div ref={pane} data-testid="visual-editor">
+        <div ref={pane} data-scient-ink="true" data-testid="visual-editor">
           {visual.hosts ? (
             <DocumentReaderControls
               label="Visual"
@@ -298,11 +298,11 @@ import { createMarkdownPersistenceTransport } from "~/scient/markdownEditor/pers
 import { resolveShortcutCommand } from "~/keybindings";
 
 import { heldKeys, recordGesture } from "./equationCheckpoint";
-import { discardHeldKey, readStoredRecovery, restoreHeldKeys } from "./visualRecovery";
+import { discardHeldKey, readStoredRecovery, restoreHeldKeys } from "./scientTeX/visualRecovery";
 import { randomUUID } from "~/lib/utils";
 import { latexDocumentInputs } from "./latexDocumentInputs";
-import { ScientLatexSurface } from "./ScientLatexSurface";
-import { flushVisualDraft, readPersistedVisualDraft } from "./visualDrafts";
+import { ScientLatexSurface } from "./source/ScientLatexSurface";
+import { flushVisualDraft, readPersistedVisualDraft } from "./scientTeX/visualDrafts";
 
 const environmentId = EnvironmentId.make("synthetic-environment");
 const cwd = "/synthetic-workspace";
@@ -1149,7 +1149,6 @@ describe("the LaTeX surface on a document session", () => {
     const prose = screen.container.querySelector<HTMLElement>('[data-testid="visual-editor"]')!;
     const focus = vi.fn(() => prose.focus());
     ref.current = focus;
-    prose.classList.add("ProseMirror");
     prose.textContent = "Heading";
     prose.tabIndex = -1;
     prose.focus();
@@ -1369,6 +1368,22 @@ describe("the LaTeX surface on a document session", () => {
     const key = new KeyboardEvent("keydown", { ...hebrew, cancelable: true });
     await act(() => textbox.element().dispatchEvent(key));
     expect(replay).toHaveBeenCalledTimes(2);
+    expect(draft()).toBe(BASE);
+
+    // Menu commands dispatch beforeinput directly, with no keyboard shortcut.
+    const menu = vi.fn(() => false);
+    await act(() => visual.props!.liveHistory!(menu));
+    for (const inputType of ["historyUndo", "historyRedo"]) {
+      const event = new InputEvent("beforeinput", {
+        inputType,
+        bubbles: true,
+        composed: true,
+        cancelable: true,
+      });
+      await act(() => textbox.element().dispatchEvent(event));
+      expect(event.defaultPrevented).toBe(true);
+    }
+    expect(menu.mock.calls).toEqual([[false], [true]]);
     expect(draft()).toBe(BASE);
   });
 });

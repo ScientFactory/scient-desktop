@@ -1,4 +1,3 @@
-import { FONT_CATALOGUE } from "@scientfactory/scient-markdown/fonts";
 import { T, useGT, useMessages } from "gt-react";
 import { useState } from "react";
 import { XIcon } from "lucide-react";
@@ -6,59 +5,25 @@ import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import { DocumentSettingsField } from "../writing/DocumentSettingsField";
 import { LatexSelect } from "./LatexSelect";
-import { latexVisualLayoutProfile, type LatexVisualLayoutUpdate } from "./latexVisualDocument";
-import { LATEX_PAPER_SIZES } from "./latexVisualLayout";
-import { latexDocumentLanguage, type LatexWritingLanguage } from "./latexLanguage";
-import type { LatexDocumentSettingsUpdate } from "./latexDocumentSettingsSource";
-import { documentLayoutSettings, type DocumentLayoutSettings } from "./latexDocumentLayoutSettings";
+import {
+  LATEX_PAPER_SIZES,
+  MARGIN_PRESETS,
+  SIDES,
+  type MarginPreset,
+  type MarginChoice,
+  type LatexVisualLayoutUpdate,
+  type DocumentLayoutSettings,
+  type LatexWritingLanguage,
+  type LatexDocumentSettingsUpdate,
+  type SettingsView,
+} from "./settingsView";
 
 export type LatexDocumentSettingsSection = "page" | "style";
 
-const CM_PER_INCH = 2.54;
-/** Margin presets: the same length on all four sides. */
-const MARGIN_PRESETS = { narrow: 1.5, normal: 2.5, wide: 3.5 } as const;
-type MarginPreset = keyof typeof MARGIN_PRESETS;
-type MarginChoice = MarginPreset | "default" | "custom";
-const SIDES = ["top", "bottom", "left", "right"] as const;
 /** Layout settings edited as free text. */
 type TextLayoutKey = {
   [K in keyof DocumentLayoutSettings]-?: string extends DocumentLayoutSettings[K] ? K : never;
 }[keyof DocumentLayoutSettings];
-
-function centimetres(inches: number): string {
-  return `${Math.round(inches * CM_PER_INCH * 100) / 100}cm`;
-}
-
-/** What the document uses now, read from its preamble the way the page is drawn. */
-function currentSettings(source: string) {
-  const profile = latexVisualLayoutProfile(source);
-  const begin = source.indexOf("\\begin{document}");
-  const preamble = begin < 0 ? source : source.slice(0, begin);
-  const inches = {
-    top: profile.marginTopIn,
-    bottom: profile.marginBottomIn,
-    left: profile.marginLeftIn,
-    right: profile.marginRightIn,
-  };
-  const ownMargins = /\\usepackage(?:\[[^\]]*\])?\{geometry\}|\\geometry\s*\{/u.test(preamble);
-  const preset = (Object.keys(MARGIN_PRESETS) as MarginPreset[]).find((name) =>
-    SIDES.every((side) => Math.abs(inches[side] * CM_PER_INCH - MARGIN_PRESETS[name]) < 0.05),
-  );
-  const margin: MarginChoice = !ownMargins ? "default" : (preset ?? "custom");
-  return {
-    profile,
-    language: latexDocumentLanguage(source),
-    orientation: (profile.paperWidthIn > profile.paperHeightIn ? "landscape" : "portrait") as
-      | "portrait"
-      | "landscape",
-    paragraphs: (profile.paragraphIndentEm === 0 ? "spaced" : "indented") as "indented" | "spaced",
-    margin,
-    margins: Object.fromEntries(SIDES.map((side) => [side, centimetres(inches[side])])) as Record<
-      (typeof SIDES)[number],
-      string
-    >,
-  };
-}
 
 /**
  * Two or three choices side by side, drawn like the header's view switch:
@@ -135,19 +100,18 @@ function Choice<T extends string>(props: {
  */
 export function LatexDocumentSettings(props: {
   onOpenChange: (open: boolean) => void;
-  source: string;
+  view: SettingsView;
+  stale: boolean;
   disabled: boolean;
-  onApply: (settings: LatexDocumentSettingsUpdate, expectedSource: string) => boolean;
+  onApply: (settings: LatexDocumentSettingsUpdate) => boolean;
   onOpenSource: () => void;
 }) {
   const gt = useGT();
   const messages = useMessages();
-  // The parent mounts a fresh settings form for each opening.
-  const [original] = useState(props.source);
-  const [current] = useState(() => currentSettings(original));
+  const current = props.view;
   const { profile } = current;
   const [changes, setChanges] = useState<LatexDocumentSettingsUpdate>({});
-  const [extended] = useState(() => documentLayoutSettings(original));
+  const { extended } = current;
   const setLayout = <K extends keyof DocumentLayoutSettings>(
     key: K,
     value: DocumentLayoutSettings[K],
@@ -166,7 +130,10 @@ export function LatexDocumentSettings(props: {
         <Input
           size="compact"
           aria-label={label}
-          value={changes[key] ?? extended[key]}
+          value={
+            current.protectedFields.has(key) ? gt`Custom format` : (changes[key] ?? extended[key])
+          }
+          disabled={current.protectedFields.has(key)}
           onChange={(event) => setLayout(key, event.target.value)}
         />
       </DocumentSettingsField>
@@ -175,7 +142,7 @@ export function LatexDocumentSettings(props: {
   const [error, setError] = useState<string | null>(null);
   const customClass = !["article", "report", "book"].includes(profile.documentClass);
   const changed = Object.keys(changes).length > 0;
-  const stale = props.source !== original;
+  const stale = props.stale;
   const locked = props.disabled || stale;
   // A setting put back to what the document uses is no longer a change.
   const update = <K extends keyof LatexVisualLayoutUpdate>(
@@ -234,7 +201,7 @@ export function LatexDocumentSettings(props: {
         onSubmit={(event) => {
           event.preventDefault();
           if (!changed || locked) return;
-          if (props.onApply(changes, original)) props.onOpenChange(false);
+          if (props.onApply(changes)) props.onOpenChange(false);
           else
             setError(
               gt`These settings could not be applied. Check the document setup or edit the settings in Source.`,
@@ -316,11 +283,11 @@ export function LatexDocumentSettings(props: {
                 { value: "serif", label: gt({ context: "font family" })`Serif` },
                 { value: "sans-serif", label: gt({ context: "font family" })`Sans serif` },
                 { value: "monospace", label: gt({ context: "monospace font family" })`Code` },
-                ...FONT_CATALOGUE.map((font) => {
+                ...current.fonts.map((font) => {
                   const unavailable =
                     (changes.engine
                       ? changes.engine === "pdflatex"
-                      : extended.fontEngine === "pdftex") && font.latex.pdftex === null;
+                      : extended.fontEngine === "pdftex") && font.requiresUnicode;
                   return {
                     value: font.name,
                     label: unavailable
@@ -566,12 +533,12 @@ export function LatexDocumentSettings(props: {
                   value={changes[key] ?? extended[key]}
                   disabled={
                     (changes.engine ?? extended.engine) === "pdflatex" ||
-                    (key === "mainFont" && /\\babelfont\b/u.test(original))
+                    (key === "mainFont" && current.managedMainFont)
                   }
                   title={
                     (changes.engine ?? extended.engine) === "pdflatex"
                       ? gt`System fonts require XeLaTeX or LuaLaTeX.`
-                      : key === "mainFont" && /\\babelfont\b/u.test(original)
+                      : key === "mainFont" && current.managedMainFont
                         ? gt`Language-specific fonts are configured in Source.`
                         : undefined
                   }
@@ -643,16 +610,7 @@ export function LatexDocumentSettings(props: {
               ] as const
             ).map(([key, label]) => {
               const value = changes[key] ?? extended[key];
-              // Readable stand-ins for \\thepage, \\leftmark and \\rightmark, mapped back on edit.
-              const pageNumberToken = gt({ context: "header or footer field" })`Page number`;
-              const chapterTitleToken = gt({ context: "header or footer field" })`Chapter title`;
-              const sectionTitleToken = gt({ context: "header or footer field" })`Section title`;
-              const custom = /[\\{}]/u.test(
-                extended[key]
-                  .replaceAll("\\thepage", "")
-                  .replaceAll("\\leftmark", "")
-                  .replaceAll("\\rightmark", ""),
-              );
+              const custom = current.protectedFields.has(key);
               return (
                 <DocumentSettingsField key={key} label={label}>
                   <Input
@@ -662,23 +620,8 @@ export function LatexDocumentSettings(props: {
                     title={
                       custom ? gt`This header or footer uses a custom format in Source.` : undefined
                     }
-                    value={
-                      custom
-                        ? gt`Custom format`
-                        : value
-                            .replaceAll("\\thepage", pageNumberToken)
-                            .replaceAll("\\leftmark", chapterTitleToken)
-                            .replaceAll("\\rightmark", sectionTitleToken)
-                    }
-                    onChange={(event) =>
-                      setLayout(
-                        key,
-                        event.target.value
-                          .replaceAll(pageNumberToken, "\\thepage")
-                          .replaceAll(chapterTitleToken, "\\leftmark")
-                          .replaceAll(sectionTitleToken, "\\rightmark"),
-                      )
-                    }
+                    value={custom ? gt`Custom format` : value}
+                    onChange={(event) => setLayout(key, event.target.value)}
                   />
                 </DocumentSettingsField>
               );

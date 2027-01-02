@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
-import { LatexReferenceDialog, LatexReferenceDialogView } from "./LatexReferenceDialog";
+import { LatexReferenceDialog, LatexReferenceDialogView } from "./scientTeX/ReferencePicker";
 
 const mocks = vi.hoisted(() => ({ readScientSources: vi.fn() }));
 

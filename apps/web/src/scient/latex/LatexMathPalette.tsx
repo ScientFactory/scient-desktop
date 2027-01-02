@@ -4,7 +4,6 @@ import {
   memo,
   useEffect,
   useEffectEvent,
-  useContext,
   useId,
   useLayoutEffect,
   useRef,
@@ -42,31 +41,14 @@ import { Kbd } from "~/components/ui/kbd";
 import { dockButtonClass } from "../writing/dockChrome";
 import "mathlive/static.css";
 import "./latexMathPalette.css";
-import { MATH_SYMBOLS, mathSymbolCommand, type MathSymbol } from "./mathSymbols";
-import {
-  MATH_PALETTE_GROUPS,
-  mathPaletteGroup,
-  mathPaletteSymbols,
-  searchMathPalette,
-} from "./mathSymbolPalette";
-import { mathSymbolPreview } from "./mathSymbolPresentation";
+import { MATH_PALETTE_GROUPS, type PaletteSymbol, type PaletteView } from "./paletteView";
 import { MathSymbolIllustration } from "./MathSymbolIllustration";
 import { MathSymbolOutline } from "./MathSymbolOutline";
-import {
-  effectiveSurfaceBindings,
-  getKeyboardPreferences,
-  subscribeKeyboardPreferences,
-} from "../keyboard/preferences";
-import { isMacKeyboard } from "../keyboard/keys";
-import { mathSymbolShortcuts } from "./mathSymbolShortcuts";
-import { LatexAuthoringContext } from "./latexObjectAuthoring";
-import { latexDocumentMathSetup } from "./latexDocumentMacros";
-import { latexPackageInventory } from "./latexPackages";
+import { getKeyboardPreferences, subscribeKeyboardPreferences } from "../keyboard/preferences";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { useFocusOnOpen } from "../writing/menuCommand";
 
 const STORAGE_KEY = "scient.latex.math-palette.v1";
-const byId = new Map(MATH_SYMBOLS.map((symbol) => [symbol.id, symbol]));
 const paletteCategories = [
   { id: "recent", label: msg({ context: "math symbol category" })`Recent`, Icon: Clock },
   { id: "favorites", label: msg({ context: "math symbol category" })`Favorites`, Icon: Star },
@@ -94,6 +76,7 @@ const paletteCategories = [
 ];
 
 function readPreferences(
+  catalog: PaletteView,
   fallback: { recent: string[]; favorites: string[] } = { recent: [], favorites: [] },
 ): { recent: string[]; favorites: string[] } {
   try {
@@ -104,7 +87,7 @@ function readPreferences(
         ? entries
             .filter(
               (id): id is string =>
-                typeof id === "string" && (byId.has(id) || /^document:[A-Za-z]+$/u.test(id)),
+                typeof id === "string" && (catalog.has(id) || /^document:[A-Za-z]+$/u.test(id)),
             )
             .slice(0, 32)
         : [];
@@ -115,9 +98,9 @@ function readPreferences(
   }
 }
 
-const SymbolGlyph = memo(function SymbolGlyph({ symbol }: { symbol: MathSymbol }) {
+const SymbolGlyph = memo(function SymbolGlyph({ symbol }: { symbol: PaletteSymbol }) {
   const glyph = useRef<HTMLSpanElement>(null);
-  const preview = mathSymbolPreview(symbol);
+  const preview = symbol.preview();
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the glyph DOM node and scales its style to fit the tile, refit once fonts load
   useLayoutEffect(() => {
     const element = glyph.current;
@@ -165,13 +148,13 @@ function SymbolCommand({
   symbol,
   shortcuts,
 }: {
-  symbol: MathSymbol;
+  symbol: PaletteSymbol;
   shortcuts: readonly string[];
 }) {
   const gt = useGT();
   return (
     <div className="scient-latex-symbol-command-detail">
-      <code dir="ltr">{mathSymbolCommand(symbol)}</code>
+      <code dir="ltr">{symbol.label}</code>
       {shortcuts.length > 0 && (
         <div className="scient-latex-symbol-palette-shortcuts" aria-label={gt`Shortcuts`}>
           {shortcuts.map((shortcut) => (
@@ -185,29 +168,18 @@ function SymbolCommand({
 
 const NO_SHORTCUTS = new Map<string, string[]>();
 
-function paletteShortcuts(preferences: ReturnType<typeof getKeyboardPreferences>["preferences"]) {
-  const bindings = effectiveSurfaceBindings(preferences, isMacKeyboard());
-  return new Map(MATH_SYMBOLS.map((symbol) => [symbol.id, mathSymbolShortcuts(symbol, bindings)]));
+export interface PaletteControls {
+  onReturnToMath: () => void;
+  onOpen: () => void;
+  openRequest?: number;
+  onOpenRequestHandled?: (request: number) => void;
+  picker?: boolean;
+  showTrigger?: boolean;
+  onDismiss?: () => void;
 }
-
-/** The built-in symbols and the document's own macros. */
-function documentMathPalette(preamble: string) {
-  return mathPaletteSymbols([
-    ...MATH_SYMBOLS,
-    ...Object.entries(latexDocumentMathSetup(preamble).macros).map(([name, macro]): MathSymbol => ({
-      id: `document:${name}`,
-      category: "document",
-      label: `\\${name}`,
-      command: `\\${name}`,
-      latex: `\\${name}${Array.from({ length: macro.args }, (_, index) => `{${index === 0 ? "#0" : ""}}`).join("")}`,
-      preview: macro.def.replace(/#[1-9]/gu, "x"),
-      packages: [],
-      search: `document macro ${name.toLowerCase()}`,
-    })),
-  ]);
-}
-
 export function LatexMathPalette({
+  catalog,
+  paletteShortcuts,
   onInsert,
   onReturnToMath,
   onOpen,
@@ -216,26 +188,19 @@ export function LatexMathPalette({
   picker = false,
   showTrigger = true,
   onDismiss,
-}: {
-  onInsert: (symbol: MathSymbol) => void;
-  onReturnToMath: () => void;
-  onOpen: () => void;
-  openRequest?: number;
-  onOpenRequestHandled?: (request: number) => void;
-  picker?: boolean;
-  showTrigger?: boolean;
-  onDismiss?: () => void;
+}: PaletteControls & {
+  catalog: PaletteView;
+  paletteShortcuts: (
+    preferences: ReturnType<typeof getKeyboardPreferences>["preferences"],
+  ) => ReadonlyMap<string, readonly string[]>;
+  onInsert: (id: string) => void;
 }) {
   const gt = useGT();
   const messages = useMessages();
-  const documentSetup = useContext(LatexAuthoringContext);
-  const preamble = latexPackageInventory(documentSetup.source).preamble;
-  const catalog = documentMathPalette(preamble);
-  const paletteById = new Map(catalog.map((symbol) => [symbol.id, symbol]));
   const [open, setOpen] = useState(picker);
   const [category, setCategory] = useState("common");
   const [query, setQuery] = useState("");
-  const [preferences, setPreferences] = useState(readPreferences);
+  const [preferences, setPreferences] = useState(() => readPreferences(catalog));
   const [activeId, setActiveId] = useState<string | null>(null);
   const keyboard = useSyncExternalStore(
     subscribeKeyboardPreferences,
@@ -438,10 +403,10 @@ export function LatexMathPalette({
     return () => document.removeEventListener("pointerdown", outside, true);
   }, [open, onDismiss]);
   const symbols = query.trim()
-    ? searchMathPalette(catalog, query)
+    ? catalog.find(query)
     : category === "recent" || category === "favorites"
-      ? preferences[category].map((id) => paletteById.get(id)!).filter(Boolean)
-      : mathPaletteGroup(catalog, category);
+      ? catalog.saved(preferences[category])
+      : catalog.group(category);
   const active = symbols.find((symbol) => symbol.id === activeId) ?? symbols[0];
   const hasQuery = Boolean(query.trim());
   const categoryGroup = paletteCategories.find(({ id }) => id === category);
@@ -458,18 +423,18 @@ export function LatexMathPalette({
       /* Session state still works. */
     }
   };
-  const insert = (symbol: MathSymbol) => {
-    const latest = readPreferences(preferences);
+  const insert = (symbol: PaletteSymbol) => {
+    const latest = readPreferences(catalog, preferences);
     remember({
       ...latest,
       recent: [symbol.id, ...latest.recent.filter((id) => id !== symbol.id)].slice(0, 24),
     });
-    onInsert(symbol);
+    onInsert(symbol.id);
     setOpen(false);
   };
   const show = (nextCategory: string) => {
     onOpen();
-    setPreferences(readPreferences(preferences));
+    setPreferences(readPreferences(catalog, preferences));
     setCategory(nextCategory);
     setQuery("");
     setActiveId(null);
@@ -576,10 +541,7 @@ export function LatexMathPalette({
           aria-label={gt`Math symbol categories`}
         >
           {paletteCategories
-            .filter(
-              ({ id }) =>
-                id !== "document" || catalog.some((symbol) => symbol.category === "document"),
-            )
+            .filter(({ id }) => id !== "document" || catalog.hasMacros)
             .map(({ id, label, Icon }) => (
               <button
                 key={id}
@@ -612,9 +574,7 @@ export function LatexMathPalette({
                 <button
                   type="button"
                   data-symbol=""
-                  aria-label={[mathSymbolCommand(symbol), ...(shortcuts.get(symbol.id) ?? [])].join(
-                    ", ",
-                  )}
+                  aria-label={[symbol.label, ...(shortcuts.get(symbol.id) ?? [])].join(", ")}
                   tabIndex={active?.id === symbol.id ? 0 : -1}
                   data-active={active?.id === symbol.id || undefined}
                   onMouseEnter={() => setActiveId(symbol.id)}
@@ -654,7 +614,7 @@ export function LatexMathPalette({
             }
             aria-pressed={preferences.favorites.includes(active.id)}
             onClick={() => {
-              const latest = readPreferences(preferences);
+              const latest = readPreferences(catalog, preferences);
               remember({
                 ...latest,
                 favorites: latest.favorites.includes(active.id)

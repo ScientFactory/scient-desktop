@@ -120,12 +120,6 @@ export function retireHeldKey(row: HeldKey) {
   return replace(row, row.sequence, true);
 }
 
-export type EquationReceiver = {
-  record: (text: string) => void;
-  hold: () => void;
-  delivered: (status?: "reverted") => void;
-};
-
 // Leases for the same open file share a coordinator. A second mount must
 // not start a competing sequence of writes for an already tracked gesture.
 const following = new WeakMap<MarkdownPersistenceLease["getSnapshot"], Set<string>>();

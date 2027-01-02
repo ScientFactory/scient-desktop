@@ -1,5 +1,5 @@
-const EDITOR_SELECTOR =
-  ".scient-latex-visual-document[contenteditable='true'], .scient-markdown-document[contenteditable='true']";
+const MARKDOWN_EDITOR = ".scient-markdown-document[contenteditable='true']";
+const EDITOR_SELECTOR = `.scient-latex-visual-paper textarea[data-ink-writing], ${MARKDOWN_EDITOR}`;
 
 function visible(element: Element | null | undefined): element is HTMLElement {
   return (
@@ -13,7 +13,7 @@ export function caretOffsetInEditor(): number | null {
   const anchor = selection?.anchorNode;
   if (!selection || !anchor) return null;
   const element = anchor instanceof Element ? anchor : anchor.parentElement;
-  const editor = element?.closest<HTMLElement>(EDITOR_SELECTOR);
+  const editor = element?.closest<HTMLElement>(MARKDOWN_EDITOR);
   if (!editor) return null;
   const range = document.createRange();
   range.setStart(editor, 0);
@@ -52,8 +52,8 @@ function caretAtEnd(container: Node) {
 }
 
 /**
- * Puts the caret in the editor that opens for a new document: in its title
- * when it has just been created, back where it was after it is renamed.
+ * Focus a new name field or Markdown heading. Restore a Markdown offset
+ * after rename and let Ink restore its own structured selection.
  * Gives up quietly if no editor appears, or if the person has started typing
  * elsewhere meanwhile.
  */
@@ -79,22 +79,21 @@ export function focusNewDocumentWhenOpen(
       requestAnimationFrame(attempt);
       return;
     }
+    if (editor instanceof HTMLTextAreaElement) {
+      // Ink owns the document caret. Its textarea represents just the active
+      // field, so a DOM text offset cannot restore a position in the paper.
+      const name = editor
+        .closest(".scient-latex-visual-paper")
+        ?.querySelector<HTMLInputElement>("input[data-document-name]");
+      if (target !== "title") editor.focus({ preventScroll: true });
+      else if (visible(name)) name.focus({ preventScroll: true });
+      else if (
+        !editor.closest(".scient-latex-visual-paper")?.querySelector("[data-ink-title-line]")
+      )
+        requestAnimationFrame(attempt);
+      return;
+    }
     if (target === "title") {
-      const page = editor.closest(".scient-latex-surface") ?? editor;
-      const latexTitle = page.querySelector<HTMLTextAreaElement>(
-        'textarea[aria-label="Document title"]',
-      );
-      if (visible(latexTitle)) {
-        latexTitle.focus({ preventScroll: true });
-        latexTitle.setSelectionRange(latexTitle.value.length, latexTitle.value.length);
-        return;
-      }
-      // A template without a title is named above its page instead.
-      const name = page.querySelector<HTMLInputElement>("input[data-document-name]");
-      if (visible(name)) {
-        name.focus({ preventScroll: true });
-        return;
-      }
       const heading = editor.querySelector("h1");
       if (visible(heading)) {
         editor.focus({ preventScroll: true });

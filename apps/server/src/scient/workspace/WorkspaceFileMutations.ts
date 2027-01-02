@@ -187,7 +187,7 @@ export interface WorkspaceFileMutationMethods extends WorkspaceRetainedFileMetho
   ) => Effect.Effect<WorkspaceWriteTargetInspection, MutationError>;
   // A save made with T3's `ifRevisions` is refused when the file no longer holds that text.
   readonly writeFile: (
-    input: ProjectWriteFileInput,
+    input: ProjectWriteFileInput & { readonly batchMember?: true },
   ) => Effect.Effect<ProjectWriteFileResult, MutationError | WorkspaceFileChangedError>;
   readonly renameFile: (
     input: ProjectRenameFileInput,
@@ -3213,6 +3213,15 @@ export const makeWorkspaceFileMutations = Effect.fnUntraced(function* (deps: {
       guardMaxBytes: 1024 * 1024,
     };
     const replay = yield* replayTerminal(input, intent);
+    // A batch reconciles a lost response as a whole. Never compensate a previous intent.
+    if (input.batchMember && (replay || plainReceipts.has(id))) {
+      return yield* new WorkspaceFileMutationIntentConflictError({
+        workspaceRoot: input.cwd,
+        relativePath: input.relativePath,
+        resolvedPath: deps.path.resolve(input.cwd, input.relativePath),
+        publicationOutcome: "unchanged",
+      });
+    }
     if (replay) {
       yield* receipt(input, replay, replay.result);
       yield* workspaceEntries.refresh(input.cwd);
@@ -3223,6 +3232,13 @@ export const makeWorkspaceFileMutations = Effect.fnUntraced(function* (deps: {
       };
     }
     const resolved = yield* resolveTarget(input);
+    // An ancestor may have become a symlink since the batch was admitted.
+    if (input.batchMember && resolved.traversesSymlink)
+      return yield* errorFor(
+        input,
+        resolved.target,
+        new Error("The save path resolves through a symbolic link."),
+      );
     const replacesFile = yield* Effect.promise(() =>
       NodeFSP.lstat(resolved.target).then(
         () => true,
@@ -3256,6 +3272,17 @@ export const makeWorkspaceFileMutations = Effect.fnUntraced(function* (deps: {
         });
     }
     yield* receipt(input, resolved, result);
+    // A concurrent writer can converge to the desired bytes without a publication by us.
+    // The batch must never undo such a write.
+    if (input.batchMember && result.sourceMutation === false) {
+      return yield* new WorkspaceFileRevisionConflictError({
+        workspaceRoot: input.cwd,
+        relativePath: input.relativePath,
+        resolvedPath: resolved.target,
+        currentRevision: result.revision!,
+        publicationOutcome: "unchanged",
+      });
+    }
     // Autosave leaves the indexed paths unchanged and the watcher applies new contents,
     // so only a new path needs the forced rescan a save would otherwise wait for.
     if (!replacesFile) yield* workspaceEntries.refresh(input.cwd);

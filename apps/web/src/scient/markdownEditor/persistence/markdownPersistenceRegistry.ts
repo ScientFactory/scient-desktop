@@ -1,4 +1,9 @@
 import {
+  DocumentPublicationGroups,
+  isPublicationBlocked,
+  isPublicationSuperseded,
+} from "./documentPublicationGroup";
+import {
   diffSourceLines,
   DocumentPersistenceCoordinator,
   type DocumentChangeOptions,
@@ -145,6 +150,7 @@ export interface MarkdownPersistenceLease {
   ) => boolean;
   /** A planned edit; refused with a reason, and the draft untouched, when it no longer fits. */
   readonly applyEdit: (edit: DocumentSourceEdit) => DocumentSourceEditOutcome;
+  readonly applyEditBatch?: (edits: readonly DocumentLeaseEdit[]) => DocumentSourceEditOutcome;
   /**
    * The document's one undo history, shared by every view. The view that asks
    * applies `change.patches` to itself (outside its own history) and restores
@@ -328,7 +334,7 @@ export function canMoveInPlace(lease: MarkdownPersistenceLease): boolean {
  * Raised whenever a registry built from older code could not serve this code:
  * a new lease method, a new rule for which strategy or checkpoint a file gets.
  */
-const REGISTRY_GENERATION = 17;
+const REGISTRY_GENERATION = 19;
 
 class CheckpointAdmissionError extends Schema.TaggedError<CheckpointAdmissionError>()(
   "CheckpointAdmissionError",
@@ -392,7 +398,64 @@ function awaitsReceiptCleanup(entry: RegistryEntry): boolean {
   );
 }
 
+export type DocumentLeaseEdit = {
+  readonly lease: MarkdownPersistenceLease;
+  readonly edit: DocumentSourceEdit & { readonly documentId: string };
+};
+
+export function applyDocumentEditBatch(
+  edits: readonly DocumentLeaseEdit[],
+): DocumentSourceEditOutcome {
+  return edits[0]?.lease.applyEditBatch?.(edits) ?? { accepted: false, reason: "unavailable" };
+}
+
 export class MarkdownPersistenceRegistry {
+  private readonly publications = new DocumentPublicationGroups();
+  // Only active leases from this registry may participate. Resolve by lease
+  // identity because the same path may name a different document after a move.
+  private readonly batchOwners = new WeakMap<
+    MarkdownPersistenceLease,
+    () => RegistryEntry | null
+  >();
+
+  private applyEditBatch(edits: readonly DocumentLeaseEdit[]): DocumentSourceEditOutcome {
+    const project = edits[0]?.lease.target;
+    const owners: RegistryEntry[] = [];
+    const plans = [];
+    for (const { lease, edit } of edits) {
+      const entry = this.batchOwners.get(lease)?.();
+      if (
+        !entry ||
+        !project ||
+        entry.id !== edit.documentId ||
+        entry.target.cwd !== project.cwd ||
+        entry.target.environmentId !== project.environmentId ||
+        entry.coordinator.getSnapshot().editingBlocked
+      )
+        return { accepted: false, reason: "unavailable" };
+      owners.push(entry);
+      plans.push({ coordinator: entry.coordinator, edit });
+    }
+    const grouped =
+      owners.length > 1 &&
+      owners.every(
+        ({ transport }) => transport.writeBatch && (transport.supportsBatch?.() ?? true),
+      );
+    if (grouped && !this.publications.canJoin(owners))
+      return { accepted: false, reason: "unavailable" };
+    const result = DocumentPersistenceCoordinator.applyEditBatch(plans);
+    // Admission awaits the durable checkpoint, so no write can pass this
+    // barrier during synchronous notifications from applyEditBatch.
+    if (result.accepted && grouped) {
+      this.publications.join(
+        owners.flatMap((entry, index) => {
+          const version = edits[index]!.edit.basedOnVersion + 1;
+          return entry.coordinator.getSnapshot().editVersion >= version ? [{ entry, version }] : [];
+        }),
+      );
+    }
+    return result;
+  }
   readonly generation = REGISTRY_GENERATION;
   private readonly entries = new Map<string, RegistryEntry>();
   private readonly initializing = new Map<
@@ -528,18 +591,21 @@ export class MarkdownPersistenceRegistry {
           if (entry.checkpoint !== writer || !this.owns(entry, transport))
             throw new Error("This file publication moved before durable admission.");
         } catch (cause) {
-          throw new CheckpointAdmissionError({
+          const failure = new CheckpointAdmissionError({
             message:
               cause instanceof Error
                 ? cause.message
                 : "The publication checkpoint could not be committed.",
             cause,
           });
+          this.publications.failed(entry, intent, failure);
+          throw failure;
         }
-        return transport.write(intent);
+        return this.publications.write(entry, intent);
       },
       classifyFailure: (error) => {
-        if (isCheckpointAdmissionError(error)) return "terminal";
+        if (isPublicationSuperseded(error)) return "conflict";
+        if (isPublicationBlocked(error) || isCheckpointAdmissionError(error)) return "terminal";
         // The copy could not be looked up before a read was compared: tried again, never guessed.
         return isRecoveryCopyFailure(error) ? "transient" : transport.classifyFailure(error);
       },
@@ -557,6 +623,8 @@ export class MarkdownPersistenceRegistry {
       ...(transport.resolve ? { resolve: transport.resolve } : {}),
       // A save refused admission here was never sent.
       describeOutcome: (error) =>
+        isPublicationBlocked(error) ||
+        isPublicationSuperseded(error) ||
         isCheckpointAdmissionError(error)
           ? "unchanged"
           : (transport.describeOutcome?.(error) ?? null),
@@ -921,7 +989,7 @@ export class MarkdownPersistenceRegistry {
         }
       }
     };
-    return {
+    const lease: MarkdownPersistenceLease = {
       get target() {
         return ownedEntry.target;
       },
@@ -1033,6 +1101,7 @@ export class MarkdownPersistenceRegistry {
         isActive() &&
         ownedEntry.pendingInput === null &&
         ownedEntry.coordinator.change(source, basedOnVersion, options),
+      applyEditBatch: (edits) => this.applyEditBatch(edits),
       applyEdit: (edit) =>
         isActive() && ownedEntry.pendingInput === null
           ? ownedEntry.coordinator.applyEdit(edit)
@@ -1126,6 +1195,8 @@ export class MarkdownPersistenceRegistry {
         if (isActive()) ownedEntry.coordinator.resumeExternalUpdates();
       },
     };
+    this.batchOwners.set(lease, () => (historyOpen() ? ownedEntry : null));
+    return lease;
   }
 
   flushTarget(target: MarkdownPersistenceTarget): Promise<boolean> {

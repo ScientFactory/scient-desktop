@@ -6,7 +6,7 @@ import type {
 } from "@t3tools/contracts/scientLatex";
 import { msg } from "gt-react";
 import type { MessageResolver } from "~/i18n/messages";
-import type { LatexDocumentCompiler } from "./latexCompiler";
+import type { LatexDocumentCompiler } from "./compilerChoices";
 
 export type LatexSetupCardKind = "offer" | "installing" | "failed" | "instructions";
 

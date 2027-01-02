@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vite-plus/test";
-import { patchNumberedMathSource, withMathReferenceLabel } from "./latexMathNumbering";
+import {
+  patchNumberedMathSource,
+  withMathReferenceLabel,
+} from "@scientfactory/scientex/latexMathNumbering";
 import { article, save } from "./latexVisualDocument.testkit";
 import {
   applyLatexVisualDocumentChange,
@@ -70,7 +73,7 @@ describe("numbered equation source preservation", () => {
     expect(applyLatexVisualDocumentChange(source, projection, content)).toBeNull();
     attributes.tex = "q \\label{new}";
     expect(applyLatexVisualDocumentChange(source, projection, content)).toBeNull();
-    attributes.tex = projection.blocks[0]!.node.attrs!.tex;
+    attributes.tex = projection.blocks[0]!.node.attrs!.tex!;
     attributes.environment = "equation";
     expect(applyLatexVisualDocumentChange(source, projection, content)).toBeNull();
   });

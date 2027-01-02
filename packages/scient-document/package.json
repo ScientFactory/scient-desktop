@@ -12,6 +12,7 @@
       "types": "./src/testing/index.ts",
       "import": "./src/testing/index.ts"
     },
+    "./patches": "./src/sourcePatch.ts",
     "./latex": {
       "types": "./src/latex.ts",
       "import": "./src/latex.ts"

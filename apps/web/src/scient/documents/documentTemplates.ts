@@ -223,16 +223,6 @@ function latexTitleRange(source: string): { from: number; to: number } | null {
   return null;
 }
 
-/** Title text compared as words, the way the title field and the source can both show it. */
-export function sameTitleText(a: string, b: string): boolean {
-  const words = (value: string) =>
-    value
-      .replace(/[\\{}$~^_%&#]/gu, " ")
-      .replace(/\s+/gu, " ")
-      .trim();
-  return words(a) === words(b);
-}
-
 /** The title a document gives itself: LaTeX `\title{…}`, Markdown's first heading. */
 export function newDocumentTitle(source: string, format: NewDocumentFormat): string {
   if (format === "markdown") return /^#[ \t]+([^\r\n]*)/u.exec(source)?.[1]?.trim() ?? "";

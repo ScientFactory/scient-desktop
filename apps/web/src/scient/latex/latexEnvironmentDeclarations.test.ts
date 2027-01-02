@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import { resave } from "./latexVisualDocument.testkit";
-import { latexEnvironmentDeclarations } from "./latexEnvironmentDeclarations";
+import { latexEnvironmentDeclarations } from "@scientfactory/scientex/latexEnvironmentDeclarations";
 import { applyLatexVisualDocumentChange, projectLatexVisualDocument } from "./latexVisualDocument";
 
 const declarations = (preamble: string) =>

@@ -81,11 +81,7 @@ export const composing = (text: string): CdpInput[] => [
   { method: "Input.insertText", event: { text } },
 ];
 
-export const ENTER = press("Enter", "Enter", 13, { text: "\r" });
-export const TAB = press("Tab", "Tab", 9);
-export const SHIFT_TAB = press("Tab", "Tab", 9, { modifiers: 8 });
 export const ESCAPE = press("Escape", "Escape", 27);
-export const ARROW_LEFT = press("ArrowLeft", "ArrowLeft", 37);
 // Chrome on macOS runs editing shortcuts in the browser process; a dispatched key names its command.
 export const UNDO = press("z", "KeyZ", 90, {
   modifiers: MAC ? META : CONTROL,

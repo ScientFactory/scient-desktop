@@ -1,11 +1,7 @@
 import type { MathSymbol } from "./mathSymbols";
 
-export type MathSymbolIllustration =
-  | { kind: "spacing"; width: number; negative: boolean }
-  | { kind: "phantom"; axis: "both" | "horizontal" | "vertical" }
-  | { kind: "smash"; side: "both" | "top" | "bottom" }
-  | { kind: "overlap"; align: "left" | "center" | "right" };
-
+import type { MathSymbolIllustration } from "./paletteView";
+export type { MathSymbolIllustration } from "./paletteView";
 const spacingWidths: Record<string, number> = {
   ",": 6,
   ":": 9,

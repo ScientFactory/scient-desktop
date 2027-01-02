@@ -41,6 +41,3 @@
   font-size: 11px;
   line-height: 1.35;
 }
-body[data-math-completion-hides-native] #mathlive-suggestion-popover {
-  display: none;
-}

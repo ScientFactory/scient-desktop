@@ -1,17 +1,14 @@
+import { createScientexSession } from "@scientfactory/scientex";
 import { describe, expect, it } from "vite-plus/test";
 import { expectReversible, saveBlocks, openWhole } from "./latexVisualDocument.testkit";
-import { editLatexTable, type LatexTableAction } from "./latexTableAuthoring";
+import { editLatexTable, type LatexTableAction } from "@scientfactory/scientex/latexTableAuthoring";
 import {
   setLatexEnvironmentOption,
   setLatexLayoutOpening,
   setLatexPanelRow,
-} from "./latexObjectProperties";
+} from "@scientfactory/scientex/latexObjectProperties";
 import { latexLabelInventory, renameLatexLabel } from "./latexLabelAuthoring";
-import {
-  projectLatexVisualDocument,
-  applyLatexVisualDocumentChange,
-  latexVisualTableSource,
-} from "./latexVisualDocument";
+import { projectLatexVisualDocument, applyLatexVisualDocumentChange } from "./latexVisualDocument";
 const doc = (body: string, setup = "") =>
   `\\documentclass{article}\n${setup}\n\\begin{document}\n${body}\n\\end{document}`;
 const sourceOf = (value: { source: string } | { error: string }) => {
@@ -55,8 +52,18 @@ describe("source-owned table operations", () => {
     expect(colored).toContain("\\multicolumn{2}{|c|}{\\cellcolor{blue!10}First $x^2$}");
   });
   it("keeps colors while editing a cell and supports empty inserted grids", () => {
+    const session = createScientexSession(doc("Intro"));
+    const p = session.paper;
+    expect(
+      p.command!(p.revision, { block: 0, field: 0, caret: 0 }, 0, {
+        kind: "insertTable",
+        rows: 2,
+        columns: 2,
+      }),
+    ).toBe(true);
+    const grid = session.blockSource(1)!.source;
     const colored = sourceOf(
-      editLatexTable(latexVisualTableSource(2, 2, "plain"), bounds, {
+      editLatexTable(grid, bounds, {
         kind: "background",
         scope: "table",
         color: "yellow!20",
@@ -65,7 +72,7 @@ describe("source-owned table operations", () => {
     const source = doc(colored);
     const projection = openWhole(source);
     const next = structuredClone(projection.content);
-    next.content![0]!.attrs!.rows[1][0] = "Typed";
+    next.content![0]!.attrs!.rows![1]![0] = "Typed";
     const changed = applyLatexVisualDocumentChange(source, projection, next);
     expect(changed?.source).toContain("\\cellcolor{yellow!20}Typed");
   });

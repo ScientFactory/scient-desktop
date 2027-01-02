@@ -2580,7 +2580,12 @@ describe("durable publication admission", () => {
     }
     await vi.advanceTimersByTimeAsync(1_000);
     world.full = false;
-    await vi.waitFor(() => expect(world.disk.source).toBe("one B\n\ntwo\n"));
+    // Both retry timers and transport promises must settle between polls.
+    // Keep the one-second budget on the same fake clock as the save retries.
+    const saved = "one B\n\ntwo\n";
+    for (let elapsed = 0; elapsed < 1_000 && world.disk.source !== saved; elapsed += 50)
+      await vi.advanceTimersByTimeAsync(50);
+    expect(world.disk.source).toBe(saved);
     // Who has the copy is looked up again when that fails, never guessed.
     world.copyFailures = 1;
     await vi.advanceTimersByTimeAsync(60_000);

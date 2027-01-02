@@ -396,7 +396,8 @@ describe("LatexPackageInstaller", () => {
       const binDirectory = yield* fs.makeTempDirectoryScoped({
         prefix: "scient-tlmgr-unqualified-",
       });
-      const marker = `${binDirectory}/.scient-unretired-install`;
+      const path = yield* Path.Path;
+      const marker = path.join(binDirectory, ".scient-unretired-install");
       yield* fs.writeFileString(marker, "Unknown escaped descendant");
       const result = yield* installing({ packages: ["microtype"] }, binDirectory).pipe(
         Effect.provide(h.layer),
@@ -417,7 +418,8 @@ describe("LatexPackageInstaller", () => {
         const binDirectory = yield* fs.makeTempDirectoryScoped({
           prefix: "scient-tlmgr-contention-",
         });
-        const marker = `${binDirectory}/.scient-unretired-install`;
+        const path = yield* Path.Path;
+        const marker = path.join(binDirectory, ".scient-unretired-install");
         let contended = false;
         const h = yield* harness({
           beforeMarkerCreate: (target) =>
@@ -449,7 +451,8 @@ describe("LatexPackageInstaller", () => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const binDirectory = yield* fs.makeTempDirectoryScoped({ prefix: "scient-tlmgr-active-" });
-      const marker = `${binDirectory}/.scient-unretired-install`;
+      const path = yield* Path.Path;
+      const marker = path.join(binDirectory, ".scient-unretired-install");
       const first = yield* harness({ respond: () => Effect.succeed({ hang: true }) });
       const fetching = yield* installing({ packages: ["mathtools"] }, binDirectory).pipe(
         Effect.provide(first.layer),

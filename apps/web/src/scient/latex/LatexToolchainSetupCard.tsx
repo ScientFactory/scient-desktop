@@ -12,7 +12,7 @@ import { Spinner } from "~/components/ui/spinner";
 import { useGT, useMessages } from "gt-react";
 
 import { latexSetupCardModel } from "./latexToolchainSetupModel";
-import type { LatexDocumentCompiler } from "./latexCompiler";
+import type { LatexDocumentCompiler } from "./compilerChoices";
 
 export function LatexToolchainSetupCard(props: {
   readonly canInstallManaged: boolean;

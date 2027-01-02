@@ -1,5 +1,5 @@
 import { useId } from "react";
-import type { MathSymbolOutline as Outline } from "./mathSymbolPresentation";
+import type { MathSymbolOutline as Outline } from "./paletteView";
 
 /** Trusted, bundled TeX paths; each tile owns its SVG definition IDs. */
 export function MathSymbolOutline({ outline }: { outline: Outline }) {

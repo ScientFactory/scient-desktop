@@ -2,25 +2,23 @@ import { useState } from "react";
 
 import { ScientTooltip } from "~/scient/presentation/ScientTooltip";
 
-import {
-  compareRecoveredSource,
-  isRecoveryUnstored,
-  type LatexVisualRecovery,
-} from "./visualRecovery";
-import { T, useGT, Var } from "gt-react";
-
-const displayLines = (lines: readonly string[]) =>
-  lines.map((line) => line.replace(/\r$/u, "") || " ").join("\n");
-
+import { T, useGT } from "gt-react";
+import type { ReactNode } from "react";
 interface Props {
-  readonly recovery: LatexVisualRecovery;
-  /** The file as the editor currently shows it. */
-  readonly currentSource: string;
+  readonly children: ReactNode;
+  readonly parked: boolean;
+  readonly unstored: boolean;
+  readonly convertible: boolean;
+  readonly hasDifferences: boolean;
+  readonly open: boolean;
+  readonly changed: boolean;
+  readonly onToggle: () => void;
+  readonly onCopy: () => Promise<void>;
   /** False for a document assembled from several files: it cannot be replaced in one save. */
   readonly applicable: boolean;
   readonly disabled: boolean;
   /** Replace the compared file with the recovered work. False when nothing was replaced. */
-  readonly onApply: (comparedSource: string) => boolean;
+  readonly onApply: () => boolean;
   readonly onDiscard: () => void;
   /** Read retained writing again once storage has room. Absent when there is nothing to retry. */
   readonly onRetry?: (() => void) | undefined;
@@ -32,8 +30,15 @@ interface Props {
  * comparison and chosen the recovered version there.
  */
 export function LatexVisualRecoveryBar({
-  recovery,
-  currentSource,
+  children,
+  parked,
+  unstored,
+  convertible,
+  hasDifferences,
+  open,
+  changed,
+  onToggle,
+  onCopy,
   applicable,
   disabled,
   onApply,
@@ -41,26 +46,18 @@ export function LatexVisualRecoveryBar({
   onRetry,
 }: Props) {
   const gt = useGT();
-  const [comparison, setComparison] = useState<string | null>(null);
-  const open = comparison !== null;
-  const changed = open && comparison !== currentSource;
   const [copyFailed, setCopyFailed] = useState(false);
   const [notApplied, setNotApplied] = useState(false);
-  const differences =
-    open && recovery.source !== null ? compareRecoveredSource(currentSource, recovery.source) : [];
-  const convertible = recovery.source !== null;
-  // Said on the line itself, for as long as the offer lasts: closing loses it.
-  const unstored = isRecoveryUnstored(recovery);
   // The footer has no other place that says why typing does nothing.
   const message = convertible
     ? unstored
       ? gt`Unsaved changes · keep this document open`
-      : recovery.parked
+      : parked
         ? gt`Unsaved changes`
         : gt`Unsaved changes · editing paused`
     : unstored
       ? gt`Unsaved text · keep this document open`
-      : recovery.parked
+      : parked
         ? gt`Unsaved text`
         : gt`Unsaved text · editing paused`;
   const detail = unstored
@@ -69,12 +66,12 @@ export function LatexVisualRecoveryBar({
       ? gt`This writing can't be placed in the file automatically. View it and copy what you need.`
       : !applicable
         ? gt`This document has several files. Compare and copy what you need.`
-        : recovery.parked
+        : parked
           ? gt`Found from an earlier session. Compare to use or discard them.`
           : gt`Found from an earlier session. Editing resumes once you use or discard them.`;
   const shown = notApplied ? gt`${{ status: message }} · not applied, compare again` : message;
   const toggle = () => {
-    setComparison(open ? null : currentSource);
+    onToggle();
     setNotApplied(false);
     setCopyFailed(false);
   };
@@ -113,41 +110,7 @@ export function LatexVisualRecoveryBar({
       </ScientTooltip>
       {open ? (
         <div className="scient-latex-visual-recovery-panel">
-          {!convertible ? (
-            <pre aria-label={gt`Recovered writing`}>{recovery.text}</pre>
-          ) : differences.length === 0 ? (
-            <p>
-              <T>No differences from the file.</T>
-            </p>
-          ) : (
-            <ol aria-label={gt`Differences between the file and the recovered changes`}>
-              {differences.map((difference) => (
-                <li key={difference.line}>
-                  <span className="scient-latex-visual-recovery-line">
-                    <T>
-                      Line <Var>{difference.line}</Var>
-                    </T>
-                  </span>
-                  {difference.current.length > 0 ? (
-                    <pre data-side="current">
-                      <span className="sr-only">
-                        <T>File:</T>{" "}
-                      </span>
-                      {displayLines(difference.current)}
-                    </pre>
-                  ) : null}
-                  {difference.recovered.length > 0 ? (
-                    <pre data-side="recovered">
-                      <span className="sr-only">
-                        <T>Recovered:</T>{" "}
-                      </span>
-                      {displayLines(difference.recovered)}
-                    </pre>
-                  ) : null}
-                </li>
-              ))}
-            </ol>
-          )}
+          {children}
           {changed && (
             <p role="alert">
               <T>The source changed. Close and reopen this comparison before choosing a version.</T>
@@ -159,7 +122,7 @@ export function LatexVisualRecoveryBar({
             </p>
           )}
           <div className="scient-latex-visual-recovery-actions">
-            {differences.length > 0 ? (
+            {hasDifferences ? (
               <span className="scient-latex-visual-recovery-legend" aria-hidden="true">
                 <span data-side="current">
                   <T context="file version in a comparison">File</T>
@@ -172,12 +135,10 @@ export function LatexVisualRecoveryBar({
             <button
               type="button"
               onClick={() => {
-                if (!navigator.clipboard) setCopyFailed(true);
-                else
-                  void navigator.clipboard.writeText(recovery.text).then(
-                    () => setCopyFailed(false),
-                    () => setCopyFailed(true),
-                  );
+                void onCopy().then(
+                  () => setCopyFailed(false),
+                  () => setCopyFailed(true),
+                );
               }}
             >
               <T>Copy</T>
@@ -190,12 +151,12 @@ export function LatexVisualRecoveryBar({
             <button type="button" data-compact="" disabled={changed} onClick={onDiscard}>
               <T>Discard</T>
             </button>
-            {applicable && differences.length > 0 ? (
+            {applicable && hasDifferences ? (
               <button
                 type="button"
                 data-primary=""
                 disabled={disabled || changed}
-                onClick={() => setNotApplied(!onApply(comparison))}
+                onClick={() => setNotApplied(!onApply())}
               >
                 <T>Use recovered</T>
               </button>

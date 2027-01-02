@@ -112,7 +112,7 @@ vi.mock("./latexProjectVisual", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./latexProjectVisual")>();
   return { ...actual, assembleVisualProject: vi.fn(actual.assembleVisualProject) };
 });
-vi.mock("./LatexVisualEditor", () => ({
+vi.mock("./scientTeX/LatexVisualEditor", () => ({
   LatexVisualEditor: (props: NonNullable<typeof visual.props>) => {
     visual.props = props;
     return null;
@@ -127,16 +127,24 @@ import { createMarkdownPersistenceTransport } from "~/scient/markdownEditor/pers
 
 import { assembleVisualProject } from "./latexProjectVisual";
 import { bibliographyChangePublished } from "./latexBibliographyModel";
-import { LatexProjectVisualEditor } from "./LatexProjectVisualEditor";
+import { LatexProjectVisualEditor } from "./scientTeX/LatexProjectVisualEditor";
 import { applyVisualFileEdit } from "./latexVisualFileEdit";
-import { latexBlockReplacement } from "./latexBlockConversion";
-import type { LatexVisualEditorProps } from "./LatexVisualEditor";
+import type { LatexVisualEditorProps } from "./scientTeX/LatexVisualEditor";
+
+const latexBlockReplacement = (source: string, from: number, to: number, replacement: string) => ({
+  source,
+  patches: [latexOwnedSourcePatch(source, from, to, replacement)!],
+});
 import { chapterEdges, tex, addPackage } from "./latexOwnership.testkit";
 import { project, walk } from "./latexVisualDocument.testkit";
 import { applyLatexVisualDocumentChange } from "./latexVisualDocument";
-import { clearVisualDraft, flushVisualDraft, readPersistedVisualDraft } from "./visualDrafts";
-import { useLatexSourceRecovery } from "./useLatexSourceRecovery";
-import { canApplyRecovery, readStartupRecovery } from "./visualRecovery";
+import {
+  clearVisualDraft,
+  flushVisualDraft,
+  readPersistedVisualDraft,
+} from "./scientTeX/visualDrafts";
+import { useLatexSourceRecovery } from "./source/useLatexSourceRecovery";
+import { canApplyRecovery, readStartupRecovery } from "./scientTeX/visualRecovery";
 
 const environmentId = EnvironmentId.make("project-retirement");
 const path = "main.tex";
@@ -1689,6 +1697,34 @@ describe("retiring the project's recovery copy", () => {
     expect(chapter.getSnapshot().draftSource).toBe(original);
     expect(visual.props!.source).toBe(before);
     expect(writePaths.length).toBe(0);
+  });
+
+  it("saves only the mixed chapter after changing its second appearance", async () => {
+    await using fixture = await setup();
+    const root = tex("Root intro.\n\n\\input{chapter}\n\\input{chapter}");
+    const original =
+      "\\section{Data}\r\nOriginal. $x^2$\r\n\r\n\\begin{tabular}{cc}A & B\\end{tabular}\r\n\r\n\\mystery{keep} % exact\r\n";
+    disk.set("chapter.tex", { source: original, revision: "c1" });
+    await mount(fixture, <FixedSurface source={root} />);
+    const chapter = acquire("chapter.tex");
+    const before = visual.props!.source;
+    const start = before.lastIndexOf("Original.");
+    expect(start).toBeGreaterThan(before.indexOf("Original."));
+    const patch = latexOwnedSourcePatch(before, start, start + 9, "Edited.");
+    if (!patch) throw new Error("Missing second occurrence");
+    await act(async () => {
+      const result = expectAccepted(
+        visual.props!.onEdit({
+          snapshot: visual.props!.sourceSnapshot,
+          edit: { source: before, patches: [patch] },
+        }),
+      );
+      expect(result.snapshot.source).toBe(before.replaceAll("Original.", "Edited."));
+      await save(chapter);
+    });
+    expect(writePaths).toEqual(["chapter.tex"]);
+    expect(disk.get("chapter.tex")!.source).toBe(original.replace("Original.", "Edited."));
+    expect(visual.props!.source).toBe(before.replaceAll("Original.", "Edited."));
   });
 
   it("edits a raw included block at native offsets without rewriting root or neighboring source", async () => {

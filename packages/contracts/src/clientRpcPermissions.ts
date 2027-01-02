@@ -30,6 +30,7 @@ import { AuthFilesystemReadScope, AuthFilesystemWriteScope } from "./auth.ts";
 
 /** Incremental client enforcement; the server still authorizes every request. */
 export const CLIENT_GUARDED_RPC_SCOPES = {
+  [WS_METHODS.projectsWriteFileBatch]: AuthFilesystemWriteScope,
   [WS_METHODS.projectsSubscribePodcastJobs]: AuthFilesystemReadScope,
   [WS_METHODS.projectsPodcastText]: AuthOrchestrationOperateScope,
   [WS_METHODS.projectsPodcastJob]: AuthFilesystemWriteScope,

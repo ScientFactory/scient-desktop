@@ -8,5 +8,5 @@ export function latexLinkAddress(url: string, relative = false): string | null {
   const scheme = /^[A-Za-z][A-Za-z0-9+.-]*:/u.exec(address)?.[0];
   if (scheme ? !/^(?:https?|ftp|mailto|tel):$/iu.test(scheme) : !relative || /^#|^$/u.test(address))
     return null;
-  return /[{}\\\s]/u.test(address) || address === scheme ? null : address;
+  return /[\s{}\\]/u.test(address) || address === scheme ? null : address;
 }

@@ -1,8 +1,14 @@
 import { LatexSelect } from "./LatexSelect";
 import { DocumentGridSizeMenu } from "../writing/DocumentTableSizeMenu";
-import { insertMatrix, type MatrixEnvironment } from "../math/input/matrix";
+import type { MatrixEnvironment } from "../math/input/matrix";
 import { useGT } from "gt-react";
 
+export type MatrixChoice = {
+  environment: MatrixEnvironment;
+  rows: number;
+  columns: number;
+  display: boolean;
+};
 export function LatexMatrixBrackets({
   value,
   onChange,
@@ -46,7 +52,7 @@ export function LatexMatrixSizeMenu({
 }: {
   environment: MatrixEnvironment;
   onEnvironmentChange: (value: MatrixEnvironment) => void;
-  onInsert: (tex: string) => void;
+  onInsert: (choice: MatrixChoice) => void;
   disabled: boolean;
   display: boolean;
 }) {
@@ -70,8 +76,7 @@ export function LatexMatrixSizeMenu({
         </div>
       }
       onInsert={({ rows, columns }) => {
-        const matrix = insertMatrix({ from: 0, to: 0 }, environment, rows, columns, display);
-        if (matrix) onInsert(matrix.insert);
+        onInsert({ environment, rows, columns, display });
       }}
     />
   );

@@ -1,5 +1,5 @@
 import { MATH_SYMBOLS } from "./mathSymbols";
-import { MATH_FORMATTING_ARGUMENTS } from "./mathTextFormatting";
+import { MATH_FORMATTING_ARGUMENTS } from "./mathFormattingArguments";
 import { latexDocumentColors } from "./latexColorBoxes";
 import type { DocumentMathMacro } from "./latexDocumentMacros";
 import { LATEX_INLINE_MARKS } from "./latexTextFormatting";

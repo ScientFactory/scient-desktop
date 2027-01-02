@@ -3,8 +3,8 @@ import { describe, expect, it } from "vite-plus/test";
 import { latexDocumentLanguage } from "../latex/latexLanguage";
 import { declaredLatexCompiler, updateLatexCompilerSource } from "../latex/latexCompiler";
 import { assembleVisualProject, type VisualProjectFile } from "../latex/latexProjectVisual";
-import { latexGuidance } from "../latex/latexGuidance";
-import { rewriteGuidedPlaces } from "../latex/latexGuidanceText";
+import { createScientexSession } from "@scientfactory/scientex";
+import { rewriteGuidedPlaces } from "@scientfactory/scientex/latexGuidanceText";
 import { projectLatexVisualDocument } from "../latex/latexVisualDocument";
 import {
   DOCUMENT_TEMPLATES,
@@ -163,14 +163,19 @@ describe("new documents", () => {
               /\\begin\{[A-Za-z]+\*?\}(?:\[[^\]]*\])?\n% Guide:[^\n]*\n\\end\{/gu,
             ) ?? []
           ).length;
-        expect(latexGuidance(projection).size, `${template.id}/${language}`).toBe(places);
+        const { paper } = createScientexSession(assembled.source);
+        const guidance = Array.from(
+          { length: paper.length },
+          (_, i) => paper.block(i).placeholder,
+        ).filter(Boolean);
+        expect(guidance, `${template.id}/${language}`).toHaveLength(places);
         expect(projection.content.content).toHaveLength(projection.blocks.length);
         const pictured: string[] = [];
         rewriteGuidedPlaces(assembled.source, (text) => {
           pictured.push(text);
           return "";
         });
-        expect(pictured).toEqual([...latexGuidance(projection).values()]);
+        expect(pictured).toEqual(guidance);
         expect(
           projection.blocks
             .filter((block) => block.node.type === "latexRawBlock")

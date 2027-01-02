@@ -42,10 +42,10 @@ it.each<[string, { panel?: string; caption?: string }, string | null]>([
   const projection = projectLatexVisualDocument(source);
   const edited = structuredClone(projection.content);
   const { attrs } = edited.content!.find((n) => n.attrs?.kind === "figureLayout")!;
-  expect(attrs!.sourceMeta.captionLocked).toBe(true);
+  expect(attrs!.sourceMeta?.captionLocked).toBe(true);
   expect(attrs!.items).toHaveLength(2);
   expect(attrs!.caption).toBe(lead);
-  if (edit.panel) attrs!.items[1].caption = edit.panel;
+  if (edit.panel) attrs!.items![1]!.caption = edit.panel;
   if (edit.caption) attrs!.caption = edit.caption;
   const changed = applyLatexVisualDocumentChange(source, projection, edited);
   expect(changed?.projection.source ?? null).toBe(expected);

@@ -35,7 +35,6 @@ import {
   newDocumentCandidate,
   newDocumentStem,
   newDocumentTitle,
-  sameTitleText,
   switchNewLatexDocument,
   templateCompanions,
   templateContents,
@@ -106,11 +105,7 @@ function waitUntil(condition: () => boolean, timeoutMs: number): Promise<boolean
 function caretInTitle(): boolean {
   const active = document.activeElement;
   if (active?.closest(`[${STRIP_ATTRIBUTE}]`)) return true;
-  if (
-    active instanceof HTMLTextAreaElement &&
-    active.getAttribute("aria-label") === "Document title"
-  )
-    return true;
+  if (active?.hasAttribute("data-document-title")) return true;
   const selection = window.getSelection();
   const anchor = selection?.anchorNode;
   const element = anchor instanceof Element ? anchor : anchor?.parentElement;
@@ -565,12 +560,8 @@ export function useNewDocument(input: {
     switching.current = true;
     return settleAfter(
       async () => {
-        // The title field publishes after a pause, and the editor takes outside
-        // changes only with nothing unpublished; switch once the title is in.
-        const field = document.querySelector<HTMLTextAreaElement>(
-          'textarea[aria-label="Document title"]',
-        );
-        const typed = field?.value ?? "";
+        // Ink commits the title on Apply. Take it from this file's settled draft,
+        // even when a different document has a title dialog open.
         const fromFolder = isFolderTemplate(entry.template);
         const toFolder = isFolderTemplate(template);
         const relocates = fromFolder !== toFolder;
@@ -578,7 +569,6 @@ export function useNewDocument(input: {
           const current = lease.getSnapshot();
           return (
             lease.getPendingInput() === null &&
-            sameTitleText(newDocumentTitle(current.draftSource, "latex"), typed) &&
             // A document that moves is copied as saved, so it must be saved.
             (!relocates ||
               (!current.pending &&
@@ -601,7 +591,9 @@ export function useNewDocument(input: {
           return null;
         }
         // A title and a name stand for each other across templates with and without one.
-        const name = templateHasTitle(entry.template) ? typed.trim() : (entry.name ?? "");
+        const name = templateHasTitle(entry.template)
+          ? newDocumentTitle(current.draftSource, "latex")
+          : (entry.name ?? "");
         const next = switchNewLatexDocument(current.draftSource, template, language, name);
         if (relocates)
           return await relocate(
@@ -724,6 +716,11 @@ export function useNewDocument(input: {
                 }
           }
           hint={titled && naming}
+          latexTitle={
+            titled && naming && entry.format === "latex"
+              ? newDocumentTitle(snapshot.draftSource, "latex")
+              : ""
+          }
           currentFileName={fileName(key.relativePath)}
           fileNameFor={(title) =>
             folderDocument

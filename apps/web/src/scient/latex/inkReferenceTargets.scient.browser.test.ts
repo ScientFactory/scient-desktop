@@ -1,0 +1,137 @@
+import { expect, it, vi } from "vite-plus/test";
+import { userEvent } from "vitest/browser";
+import { mountInk, type InkControls } from "@scientfactory/ink";
+import { rangeFixture } from "./scientTeXRangeFixture";
+import { createInkSession } from "./scientTeX/inkDocument";
+import { prepareInkBibliography } from "./scientTeX/inkBibliography";
+import { bibliographyPaths } from "./latexAuthoringModel";
+
+function paper(text: string, controls: Partial<InkControls> = {}, declarations = "") {
+  const host = document.createElement("div");
+  host.style.cssText = "height:340px;width:680px";
+  document.body.append(host);
+  const f = rangeFixture(text, declarations);
+  const session = createInkSession(f.doc, f.read().editorSnapshot, {
+    read: f.read,
+    write: f.write,
+    reveal: () => {},
+  });
+  const view = mountInk(host, session.paper, {
+    toolbar: false,
+    hold: () => true,
+    editing() {},
+    writing: "Text",
+    formula: "Formula",
+    protectedContent: "Protected",
+    refused: "Refused",
+    unstored: "Unstored",
+    ...controls,
+  });
+  return {
+    view,
+    host,
+    session,
+    f,
+    update(files: string[], bbl?: string) {
+      session.setBibliography(prepareInkBibliography(files, bbl));
+      view.refreshGeneratedContent();
+    },
+    [Symbol.dispose]() {
+      view.unmount();
+      host.remove();
+    },
+  };
+}
+
+const bib =
+  "@article{unused, title={Unused}}\n@article{second, title={The Second Work}}\n@article{first, author={Ada Writer and John Doe}, title={A {PDF} Study}, journal={Example}, month=sep, year={2026}}";
+
+it("resolves local IEEE-style citations relative to the root and follows a specific entry", async () => {
+  const open = vi.fn();
+  using p = paper(
+    "See \\cite{first,second}.\r\n\r\n" + "Body.\r\n\r\n".repeat(45) + "\\bibliography{refs}",
+    {
+      followCitation: (_citation, _index, event) => (event.ctrlKey ? open : undefined),
+    },
+  );
+  expect(bibliographyPaths(p.f.initial, "nested/paper/main.tex")).toEqual([
+    "nested/paper/refs.bib",
+  ]);
+  p.update([bib]);
+  const group = p.host.querySelector<HTMLElement>('[data-ink-citation=""]')!;
+  expect(group.textContent).toBe("[1, 2]");
+  const second = group.querySelector<HTMLElement>('[data-ink-citation="1"]')!;
+  second.dispatchEvent(new MouseEvent("click", { bubbles: true, ctrlKey: true }));
+  expect(open).toHaveBeenCalledTimes(1);
+  expect(p.view.scrollTop()).toBe(0);
+  second.click();
+  expect(p.view.scrollTop()).toBeGreaterThan(350);
+  const entries = p.host.querySelectorAll("[data-ink-bibliography-key]");
+  expect(entries).toHaveLength(2);
+  expect(entries[0]?.textContent).toContain(
+    "A. Writer and J. Doe, “A PDF study,” Example, Sep. 2026.",
+  );
+  expect(entries[1]?.textContent).toContain("second work");
+  await userEvent.keyboard("{Alt>}{ArrowLeft}{/Alt}");
+  expect(p.view.scrollTop()).toBe(0);
+  expect(p.f.writes).toEqual([]);
+});
+
+it("uses the current compiled order and rejects compiled output with a different citation set", () => {
+  using p = paper("See \\cite{first,second}.\r\n\r\n\\bibliography{refs}");
+  const output =
+    "\\begin{thebibliography}{2}\n\\bibitem{second}Saved \\emph{formatted journal}.\n\\bibitem{first}First.\n\\end{thebibliography}";
+  p.update([bib], output);
+  expect(p.host.querySelector("[data-ink-citation]")?.textContent).toBe("[2, 1]");
+  expect(p.host.querySelector("em")?.textContent).toBe("formatted journal");
+  p.update([bib.replace("Second Work", "Updated Work")], output.replace("second", "other"));
+  expect(p.host.querySelector("[data-ink-citation]")?.textContent).toBe("[1, 2]");
+  expect(p.host.querySelector('[data-ink-bibliography-key="second"]')?.textContent).toContain(
+    "updated work",
+  );
+  expect(p.session.current().source).toBe(p.f.initial);
+});
+
+it("targets separate displays inside one long proof and returns to the citation without writing", async () => {
+  using p = paper(
+    "See \\eqref{eq:a} and \\eqref{eq:b}.\r\n\r\n" +
+      "\\begin{proof}Start. \\begin{equation}a=1\\label{eq:a}\\end{equation}" +
+      "Intermediate proof steps. ".repeat(120) +
+      "\\begin{equation}b=2\\label{eq:b}\\end{equation} End.\\end{proof}\r\n\r\n" +
+      "More text.\r\n\r\n".repeat(30),
+  );
+  const link = p.host.querySelector<HTMLElement>('[data-ink-equation-target="(2)"]')!;
+  link.click();
+  const box = p.host
+    .querySelector<HTMLElement>('[data-ink-equation="(2)"]')!
+    .getBoundingClientRect();
+  const frame = p.host.getBoundingClientRect();
+  expect(box.top).toBeGreaterThanOrEqual(frame.top);
+  expect(box.bottom).toBeLessThan(frame.bottom);
+  await userEvent.keyboard("{Alt>}{ArrowLeft}{/Alt}");
+  expect(p.view.scrollTop()).toBe(0);
+  expect(p.f.writes).toEqual([]);
+});
+
+it("uses compiled natbib names and years, preserving keys and numeric overrides", () => {
+  const source = "See \\citep{first,second} and \\citet{first}.\r\n\r\n\\bibliography{refs}";
+  const output = String.raw`\begin{thebibliography}{2}
+\bibitem[Writer and Doe(2026{\natexlab{a}})]{first}A. Writer and J. Doe.\newblock A study. 2026{\natexlab{a}}.
+\bibitem[Sample et~al.(2024)Sample, Other and Person]{second}S. Sample.\newblock Another study.\newblock \doi{10.1000/demo}.
+\end{thebibliography}`;
+  using p = paper(source, {}, "\\usepackage{natbib}\r\n");
+  p.update([bib], output);
+  const citations = [...p.host.querySelectorAll("[data-ink-citation]:not([role])")];
+  expect(citations.map((node) => node.textContent)).toEqual([
+    "[Writer and Doe, 2026a, Sample et al., 2024]",
+    "Writer and Doe [2026a]",
+  ]);
+  const list = p.host.querySelector("[data-ink-bibliography]")!;
+  expect(list.textContent).toContain("2026a.");
+  expect(list.textContent).toContain("doi: 10.1000/demo");
+  expect(list.textContent).not.toContain("[Writer");
+  expect(p.f.writes).toEqual([]);
+  using numeric = paper(source, {}, "\\usepackage[numbers]{natbib}\r\n");
+  numeric.update([bib], output);
+  expect(numeric.host.querySelector("[data-ink-citation]")?.textContent).toBe("[1, 2]");
+});

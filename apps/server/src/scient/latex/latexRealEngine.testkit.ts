@@ -19,6 +19,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 
+import { directoryLink } from "./directoryLink.testkit.ts";
 import * as ServerConfig from "../../config.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import * as WorkspaceFileSystem from "../../workspace/WorkspaceFileSystem.ts";
@@ -96,7 +97,8 @@ export const makeLatexRealWorkspace = (
       const managedDirectory = path.join(baseDir, "userdata", "latex", "managed");
       yield* fileSystem.makeDirectory(managedDirectory, { recursive: true });
       const installed = path.join(managedDirectory, "existing-installed-toolchain");
-      yield* fileSystem.symlink(options.managedRoot, installed);
+      const root = options.managedRoot;
+      yield* Effect.promise(() => directoryLink(root, installed));
       yield* fileSystem.writeFileString(
         path.join(managedDirectory, "managed-state.json"),
         managedStateRecord(installed),

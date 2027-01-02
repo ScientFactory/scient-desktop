@@ -14,14 +14,18 @@ import {
   type MarkdownPersistenceLease,
 } from "~/scient/markdownEditor/persistence/markdownPersistenceRegistry";
 import { createTestCheckpointStore } from "~/scient/markdownEditor/persistence/markdownDraftCheckpointTestkit";
-import { useLatexSourceRecovery } from "./useLatexSourceRecovery";
+import { useLatexSourceRecovery } from "./source/useLatexSourceRecovery";
 import {
   checkpointVisualDraft,
   clearVisualDraft,
   flushVisualDraft,
   readPersistedVisualDraft,
-} from "./visualDrafts";
-import { parkUnpublishedSource, readStartupRecovery, readStoredRecovery } from "./visualRecovery";
+} from "./scientTeX/visualDrafts";
+import {
+  parkUnpublishedSource,
+  readStartupRecovery,
+  readStoredRecovery,
+} from "./scientTeX/visualRecovery";
 
 const key = "synthetic-source-recovery";
 const base = "\\documentclass{article}\n\\begin{document}Original.\\end{document}";

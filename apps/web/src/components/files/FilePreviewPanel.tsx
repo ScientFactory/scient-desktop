@@ -228,7 +228,10 @@ import { useComputeFilePresentationStore } from "~/scient/compute/computeFilePre
 import { FileRenameButton } from "./FileRenameButton";
 import { useNewDocument } from "~/scient/documents/useNewDocument";
 import { normalizeMarkdownCreatePath } from "~/scient/markdownEditor/ui/ScientMarkdownCreateButton";
-import type { LatexFileProtection, LatexRenameContext } from "~/scient/latex/ScientLatexSurface";
+import type {
+  LatexFileProtection,
+  LatexRenameContext,
+} from "~/scient/latex/source/ScientLatexSurface";
 import { isScientMarkdownDocumentPath } from "~/scient/markdownEditor/markdownDocumentPaths";
 import { ScientMarkdownPersistenceNotice } from "~/scient/markdownEditor/ui/ScientMarkdownPersistenceNotice";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";

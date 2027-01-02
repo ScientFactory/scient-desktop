@@ -1,4 +1,4 @@
-import type { MathSymbolIllustration as Illustration } from "./mathSymbolIllustrations";
+import type { MathSymbolIllustration as Illustration } from "./paletteView";
 
 /** Layout diagrams use the same stroke and current-color treatment as Scient icons. */
 export function MathSymbolIllustration({ illustration }: { illustration: Illustration }) {

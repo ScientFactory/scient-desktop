@@ -6,8 +6,8 @@ import {
   parkUnpublishedSource,
   readStoredRecovery,
   removeRecovery,
-} from "./visualRecovery";
-import { clearVisualDraft, readPersistedVisualDraft } from "./visualDrafts";
+} from "./scientTeX/visualRecovery";
+import { clearVisualDraft, readPersistedVisualDraft } from "./scientTeX/visualDrafts";
 
 const unrecognized = ` { "origin": "future", "sequence": 9007199254740993, "payload": ${JSON.stringify(["[", "\\", 'quoted " }, ['])} } `;
 

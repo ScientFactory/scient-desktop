@@ -1,3 +1,4 @@
+import { directoryLink } from "./directoryLink.testkit.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -213,7 +214,7 @@ describe("resolveLatexTexDirectory", () => {
       const first = yield* fixture.resolve;
       const elsewhere = path.join(path.dirname(fixture.programData), "elsewhere");
       yield* fileSystem.rename(first, elsewhere);
-      yield* fileSystem.symlink(elsewhere, first);
+      yield* Effect.promise(() => directoryLink(elsewhere, first));
       // Same identity behind the link, which is exactly why a link is refused.
       const second = yield* fixture.resolve;
       expect(second).not.toBe(first);

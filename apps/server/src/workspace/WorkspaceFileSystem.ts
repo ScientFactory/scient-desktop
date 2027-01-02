@@ -69,7 +69,7 @@ import {
 import { fileHeaderMimeType } from "./fileHeaderMimeType.ts";
 import { toHostDrivePath } from "./hostDrivePath.ts";
 
-const PROJECT_READ_FILE_MAX_BYTES = 1024 * 1024;
+export const PROJECT_READ_FILE_MAX_BYTES = 1024 * 1024;
 // A file that was opened below the read limit can grow past it while somebody types.
 const SAVE_COMPARE_MAX_BYTES = 8 * PROJECT_READ_FILE_MAX_BYTES;
 // Reading a file whose bytes never arrive (macOS evicted it to iCloud and the sync is stalled) holds a
@@ -242,7 +242,7 @@ export class WorkspaceFileSystem extends Context.Service<
     // SCIENT-FORK:END
     /** By default writes inside a known workspace only. */
     readonly writeFile: (
-      input: ProjectWriteFileInput,
+      input: ProjectWriteFileInput & { readonly batchMember?: true },
       // SCIENT-FORK:START — opt in only for a Files save with host authority.
       hostEditing?: boolean,
       // SCIENT-FORK:END

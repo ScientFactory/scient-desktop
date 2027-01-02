@@ -6,10 +6,10 @@ import { LatexSelect } from "./LatexSelect";
 import {
   MATH_BRACKETS,
   MATH_BRACKET_SIZES,
-  mathBracketsTemplate,
+  type BracketChoice,
   type MathBracket,
   type MathBracketSize,
-} from "./mathBrackets";
+} from "./bracketChoices";
 import { msg, T, useGT, useMessages } from "gt-react";
 
 const leftOptions = MATH_BRACKETS.map((bracket) => ({ value: bracket.value, label: bracket.left }));
@@ -24,7 +24,12 @@ const sizeOptions = MATH_BRACKET_SIZES.map((size) => ({
       ? msg({ context: "bracket size" })`Auto`
       : size === "normal"
         ? msg({ context: "bracket size" })`Normal`
-        : `\\${size}`,
+        : {
+            big: msg({ context: "bracket size" })`Large`,
+            Big: msg({ context: "bracket size" })`Larger`,
+            bigg: msg({ context: "bracket size" })`Very large`,
+            Bigg: msg({ context: "bracket size" })`Largest`,
+          }[size],
 }));
 const defaults = { left: "round", right: "round", size: "auto", match: true } as const;
 
@@ -34,7 +39,7 @@ export function LatexBracketsMenu({
   onInsert,
 }: {
   disabled: boolean;
-  onInsert: (tex: string) => void;
+  onInsert: (choice: BracketChoice) => void;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -45,7 +50,7 @@ export function LatexBracketsMenu({
     size: MathBracketSize;
     match: boolean;
   }>(defaults);
-  const template = mathBracketsTemplate(draft.left, draft.right, draft.size);
+  const available = draft.left !== "none" || draft.right !== "none";
   return (
     <MenuSub
       onOpenChange={(open) => {
@@ -172,9 +177,9 @@ export function LatexBracketsMenu({
         <div className="flex justify-end px-2 pb-1">
           <DockCommandItem
             size="compact"
-            disabled={disabled || !template}
+            disabled={disabled || !available}
             onClick={() => {
-              if (template) onInsert(template);
+              if (available) onInsert({ left: draft.left, right: draft.right, size: draft.size });
             }}
           >
             <T context="insert action">Insert</T>

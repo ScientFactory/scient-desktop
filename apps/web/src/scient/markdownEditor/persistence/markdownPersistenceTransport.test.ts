@@ -16,7 +16,8 @@ const mocks = vi.hoisted(() => ({
   observed: vi.fn(),
   project: vi.fn(),
   confirm: vi.fn(),
-  registry: { subscribe: vi.fn() },
+  registry: { subscribe: vi.fn(), get: vi.fn() },
+  batch: Symbol("write-batch"),
   write: Symbol("write"),
   read: Symbol("ordered-read"),
 }));
@@ -27,9 +28,11 @@ vi.mock("~/components/files/projectFilesQueryState", () => ({
   setProjectFileQueryData: mocks.project,
 }));
 vi.mock("~/rpc/atomRegistry", () => ({ appAtomRegistry: mocks.registry }));
+vi.mock("~/state/server", () => ({ serverEnvironment: { configValueAtom: vi.fn() } }));
 vi.mock("~/state/projects", () => ({
   projectEnvironment: {
     writeFile: mocks.write,
+    writeFileBatch: mocks.batch,
     readFileOrdered: mocks.read,
     fileChanges: vi.fn(),
   },
@@ -63,6 +66,58 @@ describe("Markdown persistence transport", () => {
   afterEach(() => {
     vi.clearAllTimers();
     vi.useRealTimers();
+  });
+
+  it("picks up grouped write support after connecting and preserves each revision guard", async () => {
+    const transport = createMarkdownPersistenceTransport(target);
+    expect(transport.supportsBatch?.()).toBe(false);
+    mocks.registry.get.mockReturnValueOnce({
+      environment: { capabilities: { projectFileBatchWrite: true } },
+    });
+    expect(transport.supportsBatch?.()).toBe(true);
+    const files = ["first.tex", "second.tex"].map((relativePath, index) => ({
+      relativePath,
+      expectedRevision: "rev-" + index,
+      contents: "x",
+      mutationId: "save-" + index,
+    }));
+    const reply = {
+      files: files.map(({ relativePath, mutationId }) => ({
+        relativePath,
+        mutationId,
+        revision: "ok",
+      })),
+    };
+    mocks.run.mockResolvedValueOnce(AsyncResult.success(reply));
+    expect(await transport.writeBatch!(files)).toEqual(reply);
+    expect(mocks.run).toHaveBeenCalledWith(
+      mocks.registry,
+      mocks.batch,
+      { environmentId: target.environmentId, input: { cwd: target.cwd, files } },
+      expect.anything(),
+    );
+  });
+
+  it("distinguishes a verified rollback from an ordinary stale revision", async () => {
+    const transport = createMarkdownPersistenceTransport(target);
+    const restored = new ProjectWriteFileError({
+      cwd: target.cwd,
+      relativePath: target.relativePath,
+      failure: "revision_conflict",
+      publicationOutcome: "unchanged",
+    });
+    mocks.run.mockResolvedValueOnce(AsyncResult.failure(Cause.fail(restored)));
+    const failure = await transport.writeBatch!([
+      {
+        relativePath: target.relativePath,
+        expectedRevision: "old",
+        mutationId: "save",
+        contents: "a",
+      },
+    ]).catch((error: unknown) => error);
+    expect(transport.classifyFailure(failure)).toBe("rolled_back");
+    expect(transport.describeOutcome?.(failure)).toBe("unchanged");
+    expect(transport.classifyFailure(conflict)).toBe("conflict");
   });
 
   it("preserves the entire raw cause for write and ordered-read failure", async () => {

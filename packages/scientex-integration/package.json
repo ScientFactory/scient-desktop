@@ -1,0 +1,17 @@
+{
+  "name": "@scientfactory/scientex-integration",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./*": "./src/*.ts"
+  },
+  "scripts": {
+    "build": "vp pack && node ../../scripts/package-scientex.mjs",
+    "typecheck": "effect-tsgo tsrs --noEmit"
+  },
+  "dependencies": {
+    "@scientfactory/scientex": "workspace:*"
+  }
+}
