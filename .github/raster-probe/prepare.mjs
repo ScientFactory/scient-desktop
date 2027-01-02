@@ -13,6 +13,32 @@ function edit(path, replacements) {
 for (const tree of ['candidate','reference']) {
   const dir=tree+'/apps/web/src/components/chat/';
   edit(dir+'MessagesTimeline.tsx', [['estimatedItemSize={90}','estimatedItemSize={90} drawDistance={globalThis.__distance ?? 250}']]);
+  const keyStart="  const alwaysRenderKeys = [";
+  edit(dir+'MessagesTimeline.tsx',[[keyStart,`
+  const [prepared, setPrepared] = useState({key: null as string|null, count:0});
+  useEffect(()=>{
+    if (!listIdentityKey || !globalThis.__prepareRecent) return;
+    let count=0;
+    const prepare=()=>{
+      count += globalThis.__prepareRecent;
+      setPrepared({key:listIdentityKey,count});
+      if (count<12) timer=setTimeout(prepare,100);
+    };
+    let timer=setTimeout(prepare,450);
+    return ()=>clearTimeout(timer);
+  },[listIdentityKey]);
+  const limit=prepared.key===listIdentityKey ? prepared.count : 0;
+  const recentKeys:string[]=[];
+  if(limit>0){
+    let turns=0;
+    for(let i=rows.length-1;i>=0;i--){
+      const entry=rows[i];
+      if(entry!==firstMessageRow && entry!==lastMessageRow) recentKeys.push(entry.id);
+      if(entry.kind==="message" && entry.message.role==="user" && ++turns===limit)break;
+    }
+  }
+  const alwaysRenderKeys = [
+    ...recentKeys,`]]);
   const marker='export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {';
   edit(dir+'TimelineAssistantRows.tsx',[[marker,`import {useLayoutEffect as useMountTrace} from "react";
 ${marker}
@@ -32,9 +58,28 @@ const setup = 'yield* browserPromise("scroll to the bottom", () => toBottom(600)
 const start = 'const start = yield* browserPromise("measure the bottom", measure);';
 const traveled = "const travelled = end.fromBottom - start.fromBottom;";
 edit(harness, [
+  ['const SCROLL_HEADROOM_PX = 3_000;', 'const SCROLL_HEADROOM_PX = 11_000;'],
+  ['      watch.frames.push({',`      if (watch.clickAt!==null && location.pathname!==fromPath) {
+         const elapsed=ts-watch.clickAt;
+         if(elapsed>=350 && elapsed<1500){
+           if(watch.prior!==undefined)watch.gap=Math.max(watch.gap||0, ts-watch.prior);
+           watch.prior=ts;
+           if(!watch.initial || (!watch.late && elapsed>=1450)){
+             const view=document.querySelector(".messages-timeline-scroll");
+             if(view){
+               const pos={at:Math.round(elapsed), bottom:Math.round(view.scrollHeight-view.clientHeight-view.scrollTop), answers:view.querySelectorAll('[data-message-role="assistant"]').length};
+               if(!watch.initial)watch.initial=pos;else watch.late=pos;
+             }
+           }
+         }
+       }
+       watch.frames.push({`],
+  ['  const clickAt = watch.clickAt;',`  window.__opening={initial:watch.initial,late:watch.late,gap:watch.gap};
+    const clickAt = watch.clickAt;`],
   ["await page.evaluate(INSTALL_PROBES);",`await page.evaluate(INSTALL_PROBES);
     await page.evaluate(trial=>{
-      window.__distance=({extra:1200,deep:3600,all:12000,upstreamall:12000})[trial]??250;
+      window.__distance=trial==="deep" ? 3600 : 250;
+      window.__prepareRecent=({all:12,upstreamall:12,extra:2})[trial]??0;
       window.__plain=trial==="prose"||trial==="both";
       window.__lean=trial==="buttons"||trial==="both";
     },process.env.TRIAL);`],
@@ -53,7 +98,13 @@ edit(harness, [
   [
     setup,
     `const treatment = yield* browserPromise("apply treatment", () => applyTreatment(h.page,process.env.TRIAL,mode.kind==="trace"));
-     ` + setup,
+     ` + setup + `
+     const offset = mode.kind==="measure" && mode.round%2 ? 8000 : 0;
+     if(offset) yield* browserPromise("older rows",async()=>{
+       await scroller.evaluate((element,amount)=>{element.scrollTop=element.scrollHeight-element.clientHeight-amount},offset);
+       await h.page.waitForTimeout(750);
+     });
+     const opening=mode.kind==="measure" ? yield* browserPromise("read opening",()=>h.page.evaluate(()=>window.__opening)):null;`,
   ],
   [
     start,
@@ -102,7 +153,7 @@ edit(harness, [
       return {before:window.__initialCount,after:rows.length,retained:rows.filter(el=>prev.get(el)===el.getAttribute('data-message-id')).length};
     }));
     const motion = stopInspect ? yield* browserPromise("collect transitions",()=>h.page.evaluate("window.__motionCapture(false)")) : null;
-    const layers = stopInspect ? yield* browserPromise("map layers",stopInspect) : null;\n    appendFileSync(process.env.GESTURE_LOG, JSON.stringify({mode,treatment,motion,layers,heights,travelled,gesture,census,scrollable:start.scrollable})+"\\n");`,
+    const layers = stopInspect ? yield* browserPromise("map layers",stopInspect) : null;\n    appendFileSync(process.env.GESTURE_LOG, JSON.stringify({mode,opening,offset,fromBottom:start.fromBottom,treatment,motion,layers,heights,travelled,gesture,census,scrollable:start.scrollable})+"\\n");`,
   ],
 ]);
 
