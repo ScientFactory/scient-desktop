@@ -1,3 +1,4 @@
+import { latexDocumentOwnNames } from "../latexDocumentOwnCommands";
 import { macroOrigins } from "./inkBlockMacros";
 import { type Entry, hasBlankLine } from "./inkProjection";
 import type { Slice, Step, VisualProjectSource } from "./inkEditContext";
@@ -305,10 +306,24 @@ export function changedOnlyWords(before: Entry, after: Entry) {
   );
 }
 
+// Body definitions shadow preamble math commands throughout the document.
+// Recounting alone reuses the old setup. Both local writes and adopted
+// snapshots need the same decision before they can reuse it.
+export function requiresDocumentRead(blocks: readonly Entry[], change: LocalChange) {
+  const { original, value, step, before, after } = change;
+  if (joinsNeighbor(blocks, step.at, before, after)) return true;
+  if (!original.includes("\\") && !value.includes("\\")) return false;
+  const prior = latexDocumentOwnNames(original);
+  const next = latexDocumentOwnNames(value);
+  if (prior.size !== next.size) return true;
+  for (const name of prior) if (!next.has(name)) return true;
+  return false;
+}
+
 // An equation or heading can interrupt an ordinary paragraph without a
 // blank line. Once it disappears, the compiler owns the new paragraph
 // boundaries. The isolated replacement cannot tell us where they fall.
-export function joinsNeighbor(blocks: readonly Entry[], at: number, before: Slice, after: Slice) {
+function joinsNeighbor(blocks: readonly Entry[], at: number, before: Slice, after: Slice) {
   const prose = (entry: Entry | undefined) =>
     !!entry?.source && (entry.block.node.type === "paragraph" || entry.view.richParagraph);
   const left = blocks[at - 1];

@@ -96,3 +96,69 @@ it("retains the document reading while typing beside nested formatting macros", 
   expect(paper.history(false)).toBe(true);
   expect(session.labels()).toBe(labels);
 });
+
+it.each([
+  "\\begin{itemize}\\item Text.\\end{itemize}",
+  "\\begin{quote}Text.\\end{quote}",
+  "Text.\\label{here}",
+  "\\begin{theorem}Text.\\end{theorem}",
+  "\\begin{itemize}\\item Text.\\begin{equation}y\\end{equation}\\end{itemize}",
+])("keeps numbering local while editing words in %s", (body) => {
+  const source = [
+    "\\documentclass{article}",
+    "\\newtheorem{theorem}{Theorem}",
+    "\\begin{document}",
+    body,
+    "\\section{Next}\\label{next}",
+    "\\end{document}",
+  ].join("\n\n");
+  using f = historyFixture(source);
+  const { session } = f;
+  const { paper } = session;
+  const labels = session.labels();
+  const check = (expected: string) => {
+    expect(f.root.getSnapshot().draftSource).toBe(expected);
+    expect(session.labels()).toBe(labels);
+    using reopened = historyFixture(expected);
+    for (let j = 0; j < paper.length; j++)
+      expect(paper.block(j).tree).toEqual(reopened.session.paper.block(j).tree);
+  };
+  const field = paper.block(0).fields.findIndex((value) => value.text.includes("Text"));
+  const text = paper.block(0).fields[field]!.text.replace("Text", "Words");
+  expect(paper.replace(paper.revision, { block: 0, field, caret: 5 }, text)).toBe(true);
+  check(source.replace("Text", "Words"));
+  expect(paper.history(false)).toBe(true);
+  check(source);
+  expect(paper.history(true)).toBe(true);
+  check(source.replace("Text", "Words"));
+});
+
+it.each([false, true])(
+  "rebuilds later math when a body definition changes (remove %s)",
+  (remove) => {
+    const item = (define: boolean) =>
+      "\\begin{itemize}\\item Text." + (define ? "\\gdef\\R{Z}" : "") + "\\end{itemize}";
+    const source = [
+      "\\documentclass{article}",
+      "\\newcommand{\\R}{\\mathbb{R}}",
+      "\\begin{document}",
+      item(remove),
+      "See $x\\in\\R$.",
+      "\\end{document}",
+    ].join("\n\n");
+    using f = historyFixture(source);
+    const { session } = f;
+    const { paper } = session;
+    const check = (expected: string) => {
+      expect(f.root.getSnapshot().draftSource).toBe(expected);
+      using reopened = historyFixture(expected);
+      expect(paper.block(1).tree).toEqual(reopened.session.paper.block(1).tree);
+    };
+    expect(session.editBlockSource(0, item(!remove), session.current())).toBe(true);
+    check(source.replace(item(remove), item(!remove)));
+    expect(paper.history(false)).toBe(true);
+    check(source);
+    expect(paper.history(true)).toBe(true);
+    check(source.replace(item(remove), item(!remove)));
+  },
+);

@@ -52,16 +52,16 @@ export function planContextChange(
     const { id, node } = current.block;
     const tags = context.displayTags.get(id);
     if (
-      tags &&
       next.block.id === id &&
       next.block.node.type === node.type &&
-      (current.view.list ||
+      (node.type === "paragraph" ||
+        current.view.list ||
         current.view.statement ||
         current.view.callout ||
         node.type === "latexDisplayMath") &&
       changedOnlyWords(current, next)
     ) {
-      return { kind: "move", id, tags: tags.after(next.source) };
+      return tags ? { kind: "move", id, tags: tags.after(next.source) } : { kind: "local" };
     }
   }
   if (

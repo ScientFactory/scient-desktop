@@ -35,7 +35,7 @@ import {
 import { compileScientex, type LatexVisualDocument } from "../latexVisualDocument";
 import { openFrontMatter, plainTitle, splitsFrontMatter } from "./inkTitle";
 import {
-  joinsNeighbor,
+  requiresDocumentRead,
   joined,
   type LocalChange,
   prepareLocalChange,
@@ -655,12 +655,12 @@ export function createInkSession(
     if (owner.history) retained.delete(owner.history);
     const old = snapshot.source;
     if (inverseEdit && local && delta) {
-      const { at, original, value, before, after, step } = local;
+      const { at, original, value, before, after } = local;
       if (
         (samePatchedSource(next.source, old, at, original.length, value) ||
           (owner.read &&
             reconcileGap(old, next.source, at, original.length, value, before, after))) &&
-        !joinsNeighbor(blocks, step.at, before, after)
+        !requiresDocumentRead(blocks, local)
       ) {
         return installLocal(next, local, delta, inverseEdit, action, group);
       }
@@ -2200,7 +2200,7 @@ export function createInkSession(
         return false;
       const accept = (step: Step) => {
         const local = prepareLocalChange(blocks, snapshot.source, start, step, true);
-        if (!local || joinsNeighbor(blocks, step.at, local.before, local.after)) return false;
+        if (!local || requiresDocumentRead(blocks, local)) return false;
         const receipt = history.take(
           previous,
           identity,
