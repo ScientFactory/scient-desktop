@@ -20,6 +20,64 @@ function open(f: ReturnType<typeof multiOwnerFixture>) {
   });
 }
 
+it.each(["", "\n", "\r\n"])(
+  "keeps the caret in its chapter after Enter at EOF with final newline %j",
+  (tail) => {
+    using f = multiOwnerFixture(undefined, "Body." + tail);
+    const session = open(f);
+    const { paper } = session;
+    const original = session.current();
+    let caret = point(1, 5);
+    paper.subscribe((next) => {
+      caret = next;
+    });
+    const check = (source: string) => {
+      expect(f.chapter.getSnapshot().draftSource).toBe(source);
+      expect(f.root.getSnapshot().draftSource).toBe(original.rootSource);
+      expect(session.current()).toBe(f.read().editorSnapshot);
+      expect(session.valid()).toBe(true);
+      expect(paper.block(caret.block).fields[caret.field]).toBeDefined();
+    };
+    expect(paper.transform!(paper.revision, caret, 5, "split")).toBe(true);
+    const split = f.chapter.getSnapshot().draftSource;
+    expect(split).toMatch(/^Body\.(?:\r?\n){2,3}$/u);
+    check(split);
+    expect(paper.block(caret.block).fields[caret.field]?.text).toBe("");
+    expect(paper.replace(paper.revision, { ...caret, caret: 1 }, "X")).toBe(true);
+    const typed = split.slice(0, split.length - tail.length) + "X" + tail;
+    check(typed);
+    for (const [redo, source] of [
+      [false, split],
+      [false, "Body." + tail],
+      [true, split],
+      [true, typed],
+    ] as const) {
+      expect(paper.history(redo)).toBe(true);
+      check(source);
+    }
+    expect(paper.replace(paper.revision, point(caret.block + 1, 4), "Next.")).toBe(true);
+    expect(f.chapter.getSnapshot().draftSource).toBe(typed);
+    expect(f.root.getSnapshot().draftSource).toBe(original.rootSource!.replace("End.", "Next."));
+  },
+);
+
+it("can type again into an emptied chapter and undo both changes", () => {
+  using f = multiOwnerFixture(undefined, "X");
+  const session = open(f);
+  const { paper } = session;
+  const original = session.current();
+  expect(paper.replace(paper.revision, point(1, 0), "")).toBe(true);
+  expect(f.chapter.getSnapshot().draftSource).toBe("");
+  expect(session.valid()).toBe(true);
+  expect(paper.replace(paper.revision, point(1, 1), "Z")).toBe(true);
+  expect(f.chapter.getSnapshot().draftSource).toBe("Z");
+  expect(paper.history(false)).toBe(true);
+  expect(paper.history(false)).toBe(true);
+  expect(f.chapter.getSnapshot().draftSource).toBe("X");
+  expect(session.current().source).toBe(original.source);
+  expect(f.root.getSnapshot().draftSource).toBe(original.rootSource);
+});
+
 it("replaces from the parent into an input and undoes both files in one step", () => {
   using f = multiOwnerFixture();
   const session = open(f);

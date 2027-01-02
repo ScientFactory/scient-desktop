@@ -92,17 +92,60 @@ it("binds multi-file undo and redo to fresh leases only after both files are sav
     expect(second.root.getSnapshot().draftSource).toBe(root.baselineSource);
     expect(second.chapter.getSnapshot().draftSource).toBe(chapter.baselineSource);
   } finally {
-    await new Promise<void>((resolve, reject) => {
-      const request = indexedDB.open("scient-ink-saved-history", 1);
-      request.onerror = () => reject(request.error);
-      request.onsuccess = () => {
-        const db = request.result;
-        const tx = db.transaction("history", "readwrite");
-        tx.objectStore("history").delete(key);
-        tx.oncomplete = () => resolve();
-        tx.onabort = () => reject(tx.error);
-        db.close();
-      };
-    });
+    await clearHistory(key);
   }
 });
+
+it("restores an Enter at an included file's EOF and the following typing as two changes", async () => {
+  const key = randomUUID();
+  try {
+    using first = open(key);
+    const { paper } = first.session;
+    const point = { block: 1, field: 0, caret: 5 };
+    expect(paper.transform!(paper.revision, point, 5, "split")).toBe(true);
+    const split = first.chapter.getSnapshot().draftSource;
+    const group = {};
+    for (const text of ["X", "XY"])
+      expect(
+        paper.replace(paper.revision, { block: 2, field: 0, caret: text.length }, text, group),
+      ).toBe(true);
+    expect(await first.chapter.flushNow()).toBe(true);
+    const root = first.root.getSnapshot();
+    const chapter = first.chapter.getSnapshot();
+    expect(chapter.baselineSource).toBe(split + "XY");
+    await expect.poll(async () => !!(await cacheHistory(key))).toBe(true);
+    using fresh = open(key, root.baselineSource, chapter.baselineSource, {
+      root: root.baselineRevision,
+      chapter: chapter.baselineRevision,
+    });
+    await expect.poll(() => fresh.restored.mock.calls.length).toBe(1);
+    for (const [redo, text] of [
+      [false, split],
+      [false, "Body."],
+      [true, split],
+      [true, chapter.baselineSource],
+    ] as const) {
+      expect(fresh.session.paper.history(redo)).toBe(true);
+      expect(fresh.chapter.getSnapshot().draftSource).toBe(text);
+      expect(fresh.root.getSnapshot().draftSource).toBe(root.baselineSource);
+      expect(fresh.session.current()).toBe(fresh.read().editorSnapshot);
+    }
+  } finally {
+    await clearHistory(key);
+  }
+});
+
+async function clearHistory(key: string) {
+  await new Promise<void>((resolve, reject) => {
+    const request = indexedDB.open("scient-ink-saved-history", 1);
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      const db = request.result;
+      const tx = db.transaction("history", "readwrite");
+      tx.objectStore("history").delete(key);
+      tx.oncomplete = () => resolve();
+      tx.onabort = () => reject(tx.error);
+      db.close();
+    };
+  });
+}

@@ -19,7 +19,6 @@ import { type InkDocument, type InkPoint } from "../display";
 import {
   latexOwnedSourcePatch,
   type LatexEditorSourceSnapshot,
-  type LatexVisualEditRequest,
   type LatexSourceEdit,
   type LatexOwnedSourcePatch,
 } from "../latexSourceEditPlan";
@@ -29,6 +28,7 @@ import {
   type LatexVisualDocument,
 } from "../latexVisualDocument";
 import { plainTitle } from "./inkTitle";
+import { localRequest, rememberBlank, samePatchedSource, reconcileGap } from "./inkLocalEdit";
 import { mathSymbol, symbolChoices } from "./inkParse";
 import {
   hasTypedSpaces,
@@ -110,21 +110,6 @@ function sameOwner(a: SourceOwner, b: SourceOwner) {
 function joined(items: Entry[]) {
   return items.map((item, i) => item.source + (i === items.length - 1 ? "" : item.gap)).join("");
 }
-function samePatchedSource(
-  next: string,
-  old: string,
-  at: number,
-  removed: number,
-  inserted: string,
-): boolean {
-  if (next.length !== old.length - removed + inserted.length) return false;
-  if (next.slice(at, at + inserted.length) !== inserted) return false;
-  if (at > 0 && next.slice(0, at) !== old.slice(0, at)) return false;
-  const oldTail = at + removed;
-  const nextTail = at + inserted.length;
-  return oldTail === old.length || next.slice(nextTail) === old.slice(oldTail);
-}
-
 // A Source edit may land on syntax between two fields. Prefer the
 // nearest editable character in the same cell when the command disappears.
 function sourcePoint(entry: Entry, block: number, at: number): InkPoint {
@@ -357,10 +342,16 @@ export function createInkSession(
   }
   let snapshot = initial,
     revision = 0,
-    writing = false,
-    stale = initial.source !== doc.source;
+    writing = false;
+  const stale = initial.source !== doc.source;
   const observers = new Set<Parameters<InkDocument["subscribe"]>[0]>();
-  function write(step: Step, forward: boolean, range?: { from: number; to: number; text: string }) {
+  function write(
+    step: Step,
+    action: "edit" | "undo" | "redo",
+    range?: { from: number; to: number; text: string },
+    group?: object,
+  ) {
+    const forward = action !== "undo";
     const i = step.at;
     const before = forward ? step.before : step.after;
     const after = forward ? step.after : step.before;
@@ -377,94 +368,40 @@ export function createInkSession(
       value = joined(after.items);
     if (at < 0 || old.slice(at, at + original.length) !== original) return false;
     if (restoredGap && !old.startsWith(restoredGap, at)) return false;
-    const physicalUndo = !forward && step.restore?.length ? step.restore : undefined;
     const patch = range
       ? latexOwnedSourcePatch(old, at + range.from, at + range.to, range.text)
       : latexOwnedSourcePatch(old, at, at + original.length, value);
     if (!patch) return false;
     const project = owner.read?.();
-    let expectedTarget: LatexVisualEditRequest["expectedTarget"];
-    if (owner.read && (!project || project.editorSnapshot !== snapshot)) return false;
-    if (project && !physicalUndo) {
-      // An empty paragraph has no bytes to prove ownership. Bind both
-      // neighbors in one appearance and let the writer check insertion seams.
-      let assembled = original.length
-        ? { from: at, to: at + original.length }
-        : { from: Math.max(0, at - 1), to: Math.min(old.length, at + 1) };
-      let physical = project.map({ snapshotId: snapshot.id, assembled })?.physical;
-      // An environment can wrap an included file. Bind a verified field edit
-      // to its own source, never a structural change spanning several owners.
-      if (!physical && step.fieldRange) {
-        const { from, beforeEnd, afterEnd } = step.fieldRange;
-        const to = forward ? beforeEnd : afterEnd;
-        if (from >= to || patch.start < at + from || patch.end > at + to) return false;
-        // Indentation may come from the parent file. Only the bytes being
-        // changed (or the adjacent character establishing insertion affinity)
-        // need to belong to the same physical file.
-        const insertion = patch.start === patch.end;
-        const before = insertion && patch.insertionAffinity === "before";
-        assembled = {
-          from: patch.start - Number(before),
-          to: patch.end + Number(insertion && !before),
-        };
-        if (assembled.from < at + from || assembled.to > at + to) return false;
-        physical = project.map({ snapshotId: snapshot.id, assembled })?.physical;
-      }
-      if (!physical?.owner || physical.occurrence === undefined) return false;
-      const delta = physical.from - assembled.from;
-      expectedTarget = {
-        path: physical.path,
-        documentId: physical.owner.documentId,
-        editVersion: physical.owner.editVersion,
-        revision: physical.revision,
-        occurrence: physical.occurrence,
-        start: patch.start + delta,
-        end: patch.end + delta,
-      };
-    }
-    // Hint only when the entire patch belongs to a literal prose field
-    // before and after the edit. A selection across markup needs reassembly.
-    const withinProse = (entry: Entry, end: number) =>
-      entry.block.node.type === "paragraph" &&
-      !entry.view.generatedInvocation &&
-      entry.view.fields.some((field, index) => {
-        const offset = entry.ranges[index]!;
-        return (
-          !field.math &&
-          !field.cell &&
-          offset <= patch.start - at &&
-          end <= offset + field.text.length &&
-          entry.source.startsWith(field.text, offset)
-        );
-      });
+    if (owner.read && project?.editorSnapshot !== snapshot) return false;
+    const request = localRequest(project, snapshot, step, forward, at, original.length, patch);
+    if (!request) return false;
     writing = true;
     try {
-      const result = owner.write({
-        snapshot,
-        edit: physicalUndo
-          ? { source: old, patches: [], physical: physicalUndo }
-          : { source: old, patches: [patch] },
-        ...(expectedTarget ? { expectedTarget } : {}),
-        // Hint only. The project writer still checks the exact patch, active
-        // owner, unique span, setup and paragraph boundaries.
-        ...(expectedTarget &&
-        before.items.length === 1 &&
-        after.items.length === 1 &&
-        withinProse(before.items[0]!, patch.end - at) &&
-        withinProse(after.items[0]!, patch.start - at + patch.replacement.length)
-          ? { paragraph: { from: at, to: at + original.length } }
-          : {}),
-      });
+      const result = owner.write(request);
       if (!result.accepted || result.snapshot === snapshot) return false;
       if (owner.history) retained.delete(owner.history);
+      const next = result.snapshot;
+      const tail = after.items.at(-1);
+      if (!samePatchedSource(next.source, old, at, original.length, value)) {
+        if (
+          !project ||
+          !reconcileGap(old, next.source, at, original.length, value, before.items.at(-1), tail)
+        )
+          return installSource(
+            next,
+            compileScientex(next.source, 0, next.setupSource),
+            result.inverseEdit,
+            action,
+          );
+      }
       if (forward && !value.length) step.restore = result.inverseEdit.physical;
-      snapshot = result.snapshot;
-      stale = !samePatchedSource(snapshot.source, old, at, original.length, value);
+      rememberBlank(tail, result.inverseEdit);
+      snapshot = next;
       change(old, patch);
-      if (stale) lastDelta = undefined;
       if (before.items.length === 1 && after.items.length === 1) {
         blocks[i] = after.items[0]!;
-        shift(i, value.length - original.length);
+        shift(i, next.source.length - old.length);
       } else {
         if (removedGap || restoredGap) {
           const prev = blocks[i - 1];
@@ -475,10 +412,18 @@ export function createInkSession(
         index();
       }
       revision++;
-      return true;
     } finally {
       writing = false;
     }
+    if (action === "edit") record(step, group);
+    else {
+      lastChange = action;
+      lastDelta = inverseDeltas.get(step) ?? lastDelta;
+      rememberInverse(step);
+      (forward ? redo : undo).pop();
+      (forward ? undo : redo).push(step);
+    }
+    return publishEdit(after.point, step.at, before.items, after.items);
   }
   // Typing in the title changes its declaration, which can be in the preamble. Here the
   // declared text stands for the block that prints it, so a field keeps its usual checks.
@@ -1073,9 +1018,7 @@ export function createInkSession(
         );
       }
     }
-    if (!write(step, true, range)) return false;
-    record(step, group);
-    return publishEdit(step.after.point, step.at, step.before.items, step.after.items);
+    return write(step, "edit", range, group);
   }
   // Replacing one field passes the whole resulting string. A paragraph
   // already visible in the editor can be larger than a fresh fragment.
@@ -2115,15 +2058,7 @@ export function createInkSession(
         );
         return !!edit && writeSource(edit, forward ? "redo" : "undo", step);
       }
-      const from = forward ? step.before : step.after,
-        to = forward ? step.after : step.before;
-      if (!write(step, forward)) return false;
-      lastChange = forward ? "redo" : "undo";
-      if (!stale) lastDelta = inverseDeltas.get(step) ?? lastDelta;
-      rememberInverse(step);
-      stack.pop();
-      (forward ? undo : redo).push(step);
-      return publishEdit(to.point, step.at, from.items, to.items);
+      return write(step, forward ? "redo" : "undo");
     },
     subscribe(listener) {
       observers.add(listener);
