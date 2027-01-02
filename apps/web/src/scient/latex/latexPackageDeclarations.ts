@@ -330,7 +330,9 @@ export function hideInternalNames(text: string) {
  * starred heading. Only admit a literal prefix and the standard six
  * arguments. The counter reader owns execution order and numbering. */
 function numberingDeclaration(statement: string): boolean {
-  const head = /^\\renewcommand\*?\s*(?:\{\s*\\([A-Za-z]+)\s*\}|\\([A-Za-z]+))/u.exec(statement);
+  const head = /^\\(?:renewcommand\*?|g?def)\s*(?:\{\s*\\([A-Za-z]+)\s*\}|\\([A-Za-z]+))/u.exec(
+    statement,
+  );
   if (!head) return false;
   const body = latexSourceArgument(statement, head[0].length);
   if (!body || body.end !== statement.length) return false;
@@ -466,7 +468,9 @@ class NumberingClaims {
   unsettled(uncertain: boolean): string[] {
     return [...this.forms].flatMap(([counter, printed]) => {
       const parents = this.restarts.get(counter);
-      const settled = printed.every((parent) => parents?.get(parent) ?? !uncertain);
+      const settled =
+        !Array.from(parents?.values() ?? []).includes(false) &&
+        printed.every((parent) => parents?.get(parent) ?? !uncertain);
       return settled ? [] : [counter];
     });
   }
@@ -668,8 +672,16 @@ export class ProjectDeclarations {
           const body = selected.get(key);
           if (body === undefined) continue;
           selected.delete(key);
-          const read = this.read(body, { load, maybe: depth > 0 || conditional > 0, defer });
-          kept.push(`\\DeclareOption{${key}}{\n${read}}`);
+          // The empty declaration already records who consumes this option.
+          // Its selected body executes here. Wrapping it in another declaration
+          // would hide the restart from the counter reader.
+          kept.push(
+            this.readText(
+              body,
+              { load, maybe: maybe || depth > 0 || conditional > 0, defer },
+              option,
+            ),
+          );
         }
         continue;
       }
@@ -785,12 +797,21 @@ export class ProjectDeclarations {
             cursor = end;
           } else if (inserted) kept.push(inserted.replace(/\n$/u, ""));
         }
-      if (!option) this.number(name, statement, touched, certain);
-      if (
+      const format = touched.find(numberedCounter);
+      const emit =
         certain &&
-        PACKAGE_DECLARATIONS.has(name) &&
-        readableDeclaration(name, token[0], statement)
-      ) {
+        (format && DEFINES.test(name)
+          ? numberingDeclaration(statement)
+          : PACKAGE_DECLARATIONS.has(name) && readableDeclaration(name, token[0], statement));
+      // A declaration can only settle the format when that same declaration
+      // reaches the reader. Own source passes through verbatim.
+      if (!option) this.number(name, statement, touched, own ? certain : emit);
+      if (!own && !option && format && DEFINES.test(name) && !emit) {
+        declared.add(format);
+        kept.push(unknownDeclaration(format));
+        continue;
+      }
+      if (emit) {
         kept.push(statement);
         for (const key of touched)
           if (key.startsWith("c:") || ENVIRONMENT_DECLARATIONS.has(name)) declared.add(key);
@@ -838,7 +859,7 @@ export class ProjectDeclarations {
         if (!certain || body === undefined) tokens.lastIndex = after;
         else
           deferred.push(
-            ...this.read(body)
+            ...this.readText(body, { maybe }, option)
               .split("\n")
               .filter((line) => EXAM_STATEMENT.test(line)),
           );

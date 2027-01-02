@@ -947,7 +947,7 @@ describe("a class that reads a file Visual cannot know", () => {
       local(unknown + raw`\renewcommand\theequation{\arabic{equation}}`),
       "s=1 a=1 g=2 h=2a t=2 b=3",
     ],
-    // The file may replace what was made before it, or restart what is made after it.
+    // A missing input may replace an earlier format. A later format still needs any visible restart resolved.
     "a format made before the file is not known": [
       local(raw`\renewcommand\theequation{\arabic{equation}}` + unknown),
       "s=1 a=? g=? h=? t=2 b=?",
@@ -993,5 +993,81 @@ describe("a restart a class makes only on a condition", () => {
       { class: "local", preamble: own, packages: { "local.cls": option }, body },
       "s=1 a=1.1 t=2 b=2.2",
     ],
+  });
+});
+
+describe("only a declaration the counter reader receives can establish a number", () => {
+  const body = [
+    heading("section", "s"),
+    equation("a"),
+    equation("b"),
+    heading("section", "t"),
+    equation("c"),
+  ];
+  const own = raw`\renewcommand{\theequation}{\thesection.\arabic{equation}}`;
+  const reset = raw`\@addtoreset{equation}{section}`;
+  const numbered = "s=1 a=1.1 b=1.2 t=2 c=2.1";
+  const unknown = "s=1 a=? b=? t=2 c=?";
+  describe.each(["", raw`\input{size1\@ptsize.clo}`])("later input %j", (load) => {
+    const local = (code: string, preamble = "", options = ""): Paper => ({
+      class: "local" + options,
+      body,
+      preamble,
+      packages: { "local.cls": raw`\LoadClass{article}` + code + load },
+    });
+    check({
+      "reads a literal def alongside its restart": [
+        local(reset + raw`\def\theequation{\thesection.\arabic{equation}}`),
+        load ? unknown : numbered,
+      ],
+      "withholds an unreadable format rather than showing the default twice": [
+        local(reset + raw`\renewcommand{\theequation}{\thesection.\@arabic\c@equation}`),
+        unknown,
+      ],
+      "applies a selected option at ProcessOptions": [
+        local(
+          raw`\DeclareOption{bysec}{\@addtoreset{equation}{section}}\ProcessOptions`,
+          own,
+          "[bysec]",
+        ),
+        numbered,
+      ],
+      "applies a selected option at ProcessOptions star": [
+        local(
+          raw`\DeclareOption{bysec}{\@addtoreset{equation}{section}}\ProcessOptions*`,
+          own,
+          "[bysec]",
+        ),
+        numbered,
+      ],
+      "an omitted class option leaves the count alone": [
+        local(
+          raw`\DeclareOption{bysec}{\AtBeginDocument{\@addtoreset{equation}{section}}}\ProcessOptions`,
+          own,
+        ),
+        load ? unknown : "s=1 a=1.1 b=1.2 t=2 c=2.3",
+      ],
+      // Package option forwarding is unresolved, unlike the explicit class option list.
+      "an unselected package hook cannot establish a restart": [
+        {
+          class: "article",
+          body,
+          preamble: raw`\usepackage{opt}` + own,
+          packages: {
+            "opt.sty":
+              raw`\DeclareOption{bysec}{\AtBeginDocument{\@addtoreset{equation}{section}}}\ProcessOptions` +
+              load,
+          },
+        },
+        unknown,
+      ],
+      "a possible restart invalidates even a plain numeric format": [
+        local(
+          raw`\newif\if@maybe\if@maybe\@addtoreset{equation}{section}\fi`,
+          raw`\renewcommand{\theequation}{\arabic{equation}}`,
+        ),
+        unknown,
+      ],
+    });
   });
 });
