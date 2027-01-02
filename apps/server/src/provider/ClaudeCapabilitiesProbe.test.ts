@@ -83,6 +83,12 @@ function makeFakeClaudeCliSource(options: {
     '    process.stdout.write(JSON.stringify({ type: "control_response", response: { subtype: "success", request_id: message.request_id, response: { commands: [], agents: [], models: [], output_style: "default", available_output_styles: ["default"], ...(config.initialize ?? {}) } } }) + "\\n");',
     "    return;",
     "  }",
+    // SCIENT-FORK:START — Scient's probe also asks for the skills, and waits five seconds for them.
+    '  if (subtype === "reload_skills") {',
+    '    process.stdout.write(JSON.stringify({ type: "control_response", response: { subtype: "success", request_id: message.request_id, response: { skills: [] } } }) + "\\n");',
+    "    return;",
+    "  }",
+    // SCIENT-FORK:END
     '  if (subtype === "get_usage") {',
     '    process.stdout.write(JSON.stringify({ type: "control_response", response: { subtype: "error", request_id: message.request_id, error: "synthetic" } }) + "\\n");',
     "    return;",

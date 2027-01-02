@@ -21,7 +21,7 @@ import * as ProjectStore from "../ProjectStore.ts";
 import * as ProjectionStore from "../ProjectionStore.ts";
 import * as LegacyImporter from "../legacy/LegacyV1ThreadImporter.ts";
 import { layerWithRegistry as makeOrchestratorV2ReplayLayerWithRegistry } from "../../../testkit/ProviderReplayHarness.ts";
-import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
+import { plainWorkspace } from "../../../testkit/PlainWorkspace.ts";
 import { forkConversation } from "../../../testkit/ConversationForkCommand.ts";
 
 const instanceId = ProviderInstanceId.make("codex");
@@ -50,7 +50,7 @@ it.live(
   () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const cwd = yield* checkpointWorkspace("historical-turn-fork");
+        const cwd = yield* plainWorkspace("historical-turn-fork");
         const sql = yield* SqlClient.SqlClient;
         const source = ThreadId.make("historical-turn-source");
         const projectId = ProjectId.make("historical-turn-project");

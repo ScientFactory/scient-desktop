@@ -30,6 +30,8 @@ test("all events require successful applicable jobs and permit only expected hou
       }
       f.needs[job].result = original;
     }
+    f.needs.fork_archives.result = "skipped";
+    assert.ok(failures(f).includes("fork_archives: skipped without a reason"), event);
   }
   assert.deepEqual(failures(normal("pull_request", false)), []);
 });
@@ -72,6 +74,10 @@ test("only exact queue reuse can suppress unconditional suites and requires repo
   for (const job of ["test_web_reused", "test_server_reused", "stable_contexts_reused"])
     f.needs[job].result = "success";
   assert.deepEqual(failures(f), []);
+  // Archive provenance runs even when everything else is reused.
+  f.needs.fork_archives.result = "skipped";
+  assert.ok(failures(f).some((error) => error.includes("fork_archives: skipped")));
+  f.needs.fork_archives.result = "success";
   f.needs.test_web_reused.result = "skipped";
   assert.ok(failures(f).some((error) => error.includes("test_web_reused")));
   f.needs.test_web_reused.result = "success";

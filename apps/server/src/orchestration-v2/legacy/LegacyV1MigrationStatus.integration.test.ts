@@ -17,9 +17,9 @@ import * as Legacy from "./LegacyV1ThreadImporter.ts";
 const decodeMigrationPayload = Schema.decodeEffect(ServerLifecycleLegacyThreadMigrationPayload);
 
 const stores = Layer.mergeAll(
-  Sqlite.layerMemory,
-  EventStore.layer.pipe(Layer.provideMerge(Sqlite.layerMemory)),
-  ProjectionStore.layer.pipe(Layer.provideMerge(Sqlite.layerMemory)),
+  Sqlite.layerMemoryMigratedHere,
+  EventStore.layer.pipe(Layer.provideMerge(Sqlite.layerMemoryMigratedHere)),
+  ProjectionStore.layer.pipe(Layer.provideMerge(Sqlite.layerMemoryMigratedHere)),
 );
 const sink = EventSink.layer.pipe(Layer.provide(stores));
 const testLayer = Layer.mergeAll(

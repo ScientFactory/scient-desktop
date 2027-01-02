@@ -23,7 +23,7 @@ import {
 import {
   countExtents,
   databaseBackupBlocker,
-  Launcher,
+  Launcher as ProductionLauncher,
   main,
   readServiceEnvironment,
   readServiceState,
@@ -41,6 +41,16 @@ import {
   SERVICE_LAUNCHER_PROTOCOL,
   SERVICE_STOP_MARKER_FILE,
 } from "./cloud/serviceProtocol.ts";
+
+// SCIENT-FORK:START — these tests need the order of an update's steps, not production's waits for
+// the reply to arrive and for another process to close the database. A test whose server acts on the
+// reply keeps the two seconds: what the server does ends them.
+class Launcher extends ProductionLauncher {
+  constructor(...[baseDir, state, options]: ConstructorParameters<typeof ProductionLauncher>) {
+    super(baseDir, state, { handoffDelayMs: 20, databaseLockWaitMs: 250, ...options });
+  }
+}
+// SCIENT-FORK:END
 
 const writeSparseFile = (filePath: string, size: number) =>
   Effect.gen(function* () {
@@ -1444,7 +1454,9 @@ if (context.update?.status === "pending") {
     db.prepare("PRAGMA incremental_vacuum").all();
     insert.run("written while serving");
   }
-  const writer = setInterval(() => { if (!paths.damageHeader && !paths.shrink) insert.run("written while serving"); }, 1);
+  const write = () => { if (!paths.damageHeader && !paths.shrink) insert.run("written while serving"); };
+  write(); // SCIENT-FORK: a busy machine can stop the server before its first tick.
+  const writer = setInterval(write, 1);
   const stop = () => {
     clearInterval(writer);
     if (!paths.damageHeader) insert.run("last write before stopping");
@@ -1526,6 +1538,7 @@ require("node:fs").copyFileSync(source, destination);
         yield* Effect.promise(() => readServiceState(statePath)),
         {
           backupSpaceProbe: { canClone: async () => canClone, cloneBlocksReads: async () => false },
+          ...(crash ? { handoffDelayMs: 2_000 } : {}), // SCIENT-FORK
         },
       );
       yield* Effect.promise(() =>
@@ -1722,6 +1735,7 @@ setInterval(() => {}, 1_000);
         root,
         yield* Effect.promise(() => readServiceState(statePath)),
         {
+          handoffDelayMs: 2_000, // SCIENT-FORK
           onChildSpawn: (child) => {
             child.on("message", (message) => {
               if (message === "replied") replied.resolve();

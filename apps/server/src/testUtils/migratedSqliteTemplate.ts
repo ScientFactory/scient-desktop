@@ -8,6 +8,7 @@ import * as Layer from "effect/Layer";
 import { afterAll } from "vite-plus/test";
 import * as ServerConfig from "../config.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import { seedMigratedDatabase } from "./migratedDatabaseFile.ts";
 
 let migratedTemplate: Promise<string> | undefined;
 // Recorded as soon as it exists, so a failed migration still removes it.
@@ -24,6 +25,7 @@ export const migratedDatabase = (config: ServerConfig.ServerConfig["Service"]) =
         migratedTemplateBase = base;
         const paths = yield* ServerConfig.deriveServerPaths(base, config.devUrl);
         yield* fs.makeDirectory(paths.stateDir, { recursive: true });
+        yield* seedMigratedDatabase(paths.dbPath);
         yield* Effect.scoped(
           Layer.build(SqlitePersistence.layerConfig).pipe(
             Effect.provide(ServerConfig.layer({ ...config, baseDir: base, ...paths })),

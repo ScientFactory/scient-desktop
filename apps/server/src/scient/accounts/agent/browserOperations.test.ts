@@ -1,8 +1,9 @@
-import { afterEach, describe, expect, it } from "@effect/vitest";
+import { afterEach, describe, expect, it, vi } from "@effect/vitest";
 import { cookieValueDigest } from "@t3tools/shared/scientCookieWriteBack";
 import type { CDPSession, Page } from "playwright-core";
 
 import {
+  accountsWorldDispatch,
   clearAccountCookies,
   typeAccountValue,
   waitForAccountPage,
@@ -194,6 +195,26 @@ describe("typeAccountValue", () => {
     expect(typed).toBe(1);
   });
 
+  it("gives a page that never answers ten seconds to take the value", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const stalled = { send: () => new Promise(() => {}) } as unknown as CDPSession;
+      let failed = false;
+      void typeAccountValue(page, stalled, {
+        origin: "https://example.test",
+        selector: "#field",
+        text: "",
+        clear: true,
+      }).catch(() => void (failed = true));
+      await vi.advanceTimersByTimeAsync(9_999);
+      expect(failed).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(failed).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("types no secret while any setting of DEBUG turns on a Playwright log", async () => {
     for (const setting of ["pw*", "*protocol", "pw:prot*", "pw:server:channel", "x, *"]) {
       process.env.DEBUG = setting;
@@ -203,5 +224,49 @@ describe("typeAccountValue", () => {
       process.env.DEBUG = setting;
       await expect(typeSecret(), setting).resolves.toEqual({});
     }
+  });
+});
+
+describe("accountsWorldDispatch", () => {
+  it("looks three seconds for an answer to a code, and waits thirty for a request it sent", async () => {
+    const send = async (onPress: (emit: (request: object) => void) => void) => {
+      const listeners: Array<(request: object) => void> = [];
+      let waited = 0;
+      const page = {
+        on: (event: string, listener: (request: object) => void) =>
+          void (event === "request" && listeners.push(listener)),
+        off: () => undefined,
+        waitForTimeout: async (ms: number) => void (waited += ms),
+      } as unknown as Page;
+      const cdp = {
+        send: async (method: string, params?: { expression?: string }) => {
+          if (method === "Page.getFrameTree")
+            return { frameTree: { frame: { id: "frame", loaderId: "load" } } };
+          if (method === "Page.createIsolatedWorld") return { executionContextId: 1 };
+          if (method !== "Runtime.evaluate") return { nodes: [] };
+          if (params?.expression?.includes('return "submitted"')) {
+            onPress((request) => listeners.forEach((listener) => listener(request)));
+            return { result: { value: "submitted" } };
+          }
+          return { result: { value: false } };
+        },
+      } as unknown as CDPSession;
+      const outcome = await accountsWorldDispatch(page, cdp, {
+        world: "accounts",
+        mode: "explicit",
+        origin: "https://example.test",
+        instance: "field",
+        document: 1,
+      });
+      return { outcome, waited };
+    };
+    expect(await send(() => undefined)).toEqual({
+      outcome: { unanswered: "silent" },
+      waited: 3_000,
+    });
+    expect(await send((emit) => emit({ resourceType: () => "fetch" }))).toEqual({
+      outcome: { unanswered: "in flight" },
+      waited: 30_000,
+    });
   });
 });

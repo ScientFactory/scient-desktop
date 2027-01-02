@@ -8,6 +8,7 @@ vi.mock("gt-react", async (importOriginal) =>
 
 const testState = vi.hoisted(() => ({
   resources: [] as Array<unknown>,
+  environments: new Set<unknown>(),
   assetState: "success" as "success" | "loading" | "failure",
 }));
 
@@ -34,7 +35,8 @@ vi.mock("../assets/assetUrls", () => ({
   useShownImageAssetUrlState: (_environmentId: unknown, _resource: unknown, state: unknown) =>
     state,
   useAssetUrlRefresh: () => vi.fn(),
-  useAssetUrlState: (_environmentId: unknown, resource: unknown) => {
+  useAssetUrlState: (environmentId: unknown, resource: unknown) => {
+    testState.environments.add(environmentId);
     testState.resources.push(resource);
     if (testState.assetState === "loading") return { _tag: "Loading" };
     if (testState.assetState === "failure") return { _tag: "Failure", refresh: vi.fn() };
@@ -129,6 +131,7 @@ function copiedMarkdownFrom(html: string): string {
 describe("ChatMarkdown workspace images", () => {
   beforeEach(() => {
     testState.resources = [];
+    testState.environments.clear();
     testState.assetState = "success";
   });
 
@@ -212,6 +215,9 @@ describe("ChatMarkdown workspace images", () => {
     expect(html.match(/<img[^>]+src="https:\/\/signed\.test\/workspace-image\.svg"/g)).toHaveLength(
       3,
     );
+    expect([...testState.environments]).toEqual([threadRef.environmentId]);
+    // An SVG drawn by anything but an image could run its scripts.
+    expect(html).not.toMatch(/<(?:iframe|object|embed)\b/);
     expect(html.match(/data-scient-inline-workspace-image="true"/g)).toHaveLength(3);
     expect(
       html.match(/<img[^>]+class="[^"]*max-h-\[32rem\] max-w-full object-contain/g),

@@ -25,7 +25,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { ServerConfig } from "../config.ts";
-import { layerFromPath as makeSqlitePersistenceLive } from "../persistence/Sqlite.ts";
+import { layerFromMigratedPath as makeSqlitePersistenceLive } from "../testUtils/migratedDatabaseFile.ts";
 import * as Checkpoints from "../orchestration-v2/CheckpointService.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as EventStore from "../orchestration-v2/EventStore.ts";

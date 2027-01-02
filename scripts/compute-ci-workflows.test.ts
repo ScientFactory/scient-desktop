@@ -43,44 +43,6 @@ describe("Compute CI suite selection", () => {
     });
   });
 
-  it("wires each suite independently and skips it only on an explicit false", () => {
-    expect(workflow("ci.yml")).toMatchObject({
-      jobs: {
-        changes: {
-          outputs: {
-            compute_changed:
-              "${{ (github.event_name != 'pull_request' && github.event_name != 'merge_group') && 'true' || steps.compute.outputs.changed }}",
-            real_kernel:
-              "${{ (github.event_name != 'pull_request' && github.event_name != 'merge_group') && 'true' || steps.compute.outputs.real_kernel }}",
-            managed_python:
-              "${{ (github.event_name != 'pull_request' && github.event_name != 'merge_group') && 'true' || steps.compute.outputs.managed_python }}",
-            python_product:
-              "${{ (github.event_name != 'pull_request' && github.event_name != 'merge_group') && 'true' || steps.compute.outputs.python_product }}",
-            compute_platforms:
-              "${{ (github.event_name != 'pull_request' && github.event_name != 'merge_group') && 'all' || steps.compute.outputs.platforms }}",
-          },
-        },
-        compute_native: {
-          needs: ["queue_ci", "changes"],
-          if: "${{ !cancelled() && needs.queue_ci.outputs.reused != 'true' && needs.changes.outputs.compute_changed != 'false' }}",
-          uses: "./.github/workflows/scient-compute-python-kernel.yml",
-          with: {
-            real_kernel: "${{ needs.changes.outputs.real_kernel != 'false' }}",
-            managed_python: "${{ needs.changes.outputs.managed_python != 'false' }}",
-            python_product: "${{ needs.changes.outputs.python_product != 'false' }}",
-            platforms:
-              "${{ needs.changes.outputs.compute_platforms == 'linux' && 'linux' || needs.changes.outputs.compute_platforms == 'no-intel' && 'no-intel' || 'all' }}",
-          },
-        },
-        check: {
-          name: "Check",
-          needs: expect.arrayContaining(["test", "changes", "compute_native"]),
-          if: "${{ always() }}",
-        },
-      },
-    });
-  });
-
   type Step = {
     id?: string;
     name?: string;
@@ -158,7 +120,14 @@ describe("Compute CI suite selection", () => {
           leg,
         ),
       );
-      if (runs("real_kernel", "Run the Compute product case on Python 3.12", inputs, leg))
+      if (
+        runs(
+          "real_kernel",
+          "Run the Compute product, agent and results cases on Python 3.12",
+          inputs,
+          leg,
+        )
+      )
         parts.push("product");
       expect(parts, `real_kernel ${String(leg.runner)} runs nothing`).not.toEqual([]);
       for (const part of parts)
@@ -454,7 +423,7 @@ describe("Compute CI suite selection", () => {
     ]);
   });
 
-  it("runs the Compute product case on Linux 3.12 and the kernel suites only when asked", () => {
+  it("runs the product, agent and results cases where Compute's Linux Python 3.12 is", () => {
     expect(workflow("scient-compute-python-kernel.yml")).toMatchObject({
       jobs: {
         real_kernel: {
@@ -464,10 +433,12 @@ describe("Compute CI suite selection", () => {
               if: "${{ inputs.real_kernel && (matrix.python == 'both' || matrix.python == '3.12') }}",
             }),
             expect.objectContaining({
-              name: "Run the Compute product case on Python 3.12",
+              name: "Run the Compute product, agent and results cases on Python 3.12",
               if: "${{ runner.os == 'Linux' && (matrix.python == 'both' || matrix.python == '3.12') }}",
               "working-directory": "apps/server",
-              run: expect.stringContaining("src/scient/compute/ComputeProduct.integration.test.ts"),
+              run: expect.stringMatching(
+                /src\/scient\/compute\/ComputeProduct\.integration\.test\.ts[\s\S]*src\/mcp\/toolkits\/compute\/agentCompute\.integration\.test\.ts[\s\S]*src\/scient\/results\/resultFreshness\.integration\.test\.ts/,
+              ),
             }),
           ]),
         },
@@ -489,7 +460,7 @@ describe("Compute CI suite selection", () => {
             outputs: {
               compute_platforms: evaluate(ci.changes.outputs.compute_platforms, {
                 github: { event_name: event },
-                steps: { compute: { outputs: { platforms: detected } } },
+                steps: { gates: { outputs: { compute_platforms: detected } } },
               }),
             },
           },

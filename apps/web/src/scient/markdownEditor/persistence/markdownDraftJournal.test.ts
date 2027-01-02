@@ -138,13 +138,15 @@ describe("journal hunks", () => {
 describe("journal layout", () => {
   it("rebuilds every text exactly across typing, saves, intents, renames and restarts", () => {
     const next = random(11);
+    // The nightly goes on for longer.
+    const steps = process.env.SCIENT_RANDOM_SWEEPS === "full" ? 1500 : 300;
     const records = new Records();
     let draft = mixedDocument(20_000, 3);
     let baseline = draft;
     let publication: string | undefined;
     let rename: { baseline: string; source: string; draft: string } | undefined;
     let state: JournalState | undefined;
-    for (let step = 0; step < 1500; step++) {
+    for (let step = 0; step < steps; step++) {
       const roll = next(100);
       if (roll < 80) draft = editAt(draft, next);
       else if (roll < 84) publication = draft;

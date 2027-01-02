@@ -471,6 +471,15 @@ describe("linked result revisions", () => {
     expect(await latest()).toEqual([]);
     await NodeFSP.mkdir(NodePath.join(place.root, "new-data"));
     expect(await latest()).toEqual([{ kind: "input-changed", path: "." }]);
+    // Older results hashed the root's listing differently, so it cannot be compared.
+    if (published._tag !== "published") throw new Error("The result was not published.");
+    const { revision } = published;
+    const older = {
+      ...revision,
+      inputs: { ...revision.inputs, directoryListingVersion: 2 as const },
+    };
+    const summary = await makeResultsReader(place.layout, "p", place.root).summary(older);
+    expect(summary).toMatchObject({ causes: [], observedDirectories: [] });
   });
 
   it("checks directory membership separately from observed files and retains only the outside count", async () => {

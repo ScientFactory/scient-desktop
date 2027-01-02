@@ -5,6 +5,7 @@ import {
   sharedLocalStorage,
   type SharedLocalStorage,
 } from "../../../test/scientAppWindows";
+import "../../../test/scientWindowPackages";
 import { PERSISTED_STATE_KEY, type PersistedUiState } from "../../uiStateStore";
 
 async function openUiStateWindow(storage: SharedLocalStorage) {

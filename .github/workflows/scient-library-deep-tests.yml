@@ -1,9 +1,10 @@
 name: Scient Library Deep Tests
 
 # The long forms of the Library's rule tests (packages/scient-sources/src/testing): 300 random
-# sequences of 150 steps, and a stop at every file change of every action. They take too long
-# for every push, so they run on main on a schedule and on demand. Never on pull requests, and
-# not a required check: GitHub tells the person who last changed the schedule when a run fails.
+# sequences of 150 steps, and a stop at every file change of every action. Also the Markdown
+# editor's random edits and the Sources eval's large import. They take too long for every push, so
+# they run on main on a schedule and on demand. Never on pull requests, and not a required check:
+# GitHub tells the person who last changed the schedule when a run fails.
 on:
   schedule:
     # Every night on Linux, after the nightly CI run.
@@ -71,6 +72,42 @@ jobs:
         env:
           LIBRARY_CRASH_SWEEP: full
         run: vp test run src/testing/libraryRules.crash.test.ts --testTimeout=600000
+
+  # Every seed of the Markdown editor's random edit runs, and the draft journal's long run. Pull
+  # requests run the seeds that once found a fault and a few others. Unit tests, so Linux only.
+  markdown-random-edits:
+    name: Markdown editor, random edits
+    if: ${{ github.event.schedule != '23 4 * * 1' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            /*
+            !/.repos/
+          sparse-checkout-cone-mode: false
+
+      - name: Setup Vite+
+        uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1.15.0
+        with:
+          node-version-file: package.json
+          # No store: slower than installing without it, and it evicts CI's caches (docs/internals/ci.md).
+          cache: false
+          run-install: |
+            args:
+              - --filter=@t3tools/web...
+
+      # A failure names its seed and the edit it stopped at.
+      - name: Random edits, every seed
+        working-directory: apps/web
+        env:
+          SCIENT_RANDOM_SWEEPS: full
+        run: >-
+          vp test run
+          src/scient/markdownEditor/prosemirror/writeback.test.ts
+          src/scient/markdownEditor/persistence/markdownDraftJournal.test.ts
 
   # The Sources eval's import of 503 references, with a scripted model: two minutes or more on a
   # runner, too long for every push. It does not depend on the file system, so Linux only.

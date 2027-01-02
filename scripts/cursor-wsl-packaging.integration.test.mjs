@@ -1,5 +1,5 @@
 // Cross-package regression: real server ASAR packing plus the actual Desktop fallback service.
-import { extractFile, getRawHeader, statFile } from "@electron/asar";
+import { extractFile, getRawHeader, listPackage, statFile } from "@electron/asar";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as ByteSize from "effect/ByteSize";
@@ -42,6 +42,9 @@ it.layer(NodeServices.layer)("Cursor WSL packaged fallback", (it) => {
           "node_modules/@cursor/sdk-linux-x64/bin/rg",
           windowsNativePath,
           linuxNativePath,
+          "node_modules/node-pty/prebuilds/win32-x64/conpty/OpenConsole.exe",
+          "node_modules/node-pty/prebuilds/win32-arm64/pty.node",
+          "node_modules/node-pty/prebuilds/win32-arm64/conpty/OpenConsole.exe",
         ];
         for (const file of files) {
           const target = path.join(sourceDir, file);
@@ -50,10 +53,10 @@ it.layer(NodeServices.layer)("Cursor WSL packaged fallback", (it) => {
           // prebuilds stay archived for the real WSL extraction service.
           yield* fs.writeFileString(
             target,
-            file === windowsNativePath
-              ? "MZ"
-              : file === linuxNativePath
-                ? "\x7fELF"
+            file === linuxNativePath
+              ? "\x7fELF"
+              : file.includes("node-pty")
+                ? "MZ"
                 : "packaged fixture",
             { mode: 0o755 },
           );
@@ -65,10 +68,38 @@ it.layer(NodeServices.layer)("Cursor WSL packaged fallback", (it) => {
           arch: "x64",
           cursorSdkResourcesPath,
         });
+        // Windows loads its own addon and console host from disk; other targets are not shipped.
+        const unpackedPty = path.join(`${asarPath}.unpacked`, "node_modules/node-pty/prebuilds");
+        for (const file of ["win32-x64/pty.node", "win32-x64/conpty/OpenConsole.exe"]) {
+          assert.isTrue(yield* fs.exists(path.join(unpackedPty, file)), file);
+        }
+        assert.isFalse(yield* fs.exists(path.join(unpackedPty, "linux-x64")));
+        const members = listPackage(asarPath, { isPack: false }).map((member) =>
+          member.replaceAll("\\", "/"),
+        );
+        for (const excluded of [
+          "node-pty/prebuilds/win32-arm64",
+          "@cursor/sdk-win32-x64",
+          "@cursor/sdk-linux-x64",
+        ]) {
+          assert.isFalse(
+            members.some((member) => member.includes(excluded)),
+            excluded,
+          );
+        }
+        for (const helper of [
+          "sdk-win32-x64/bin/rg.exe",
+          "sdk-win32-x64/vendor/tree-sitter/binding.node",
+        ]) {
+          assert.equal(
+            yield* fs.readFileString(path.join(cursorSdkResourcesPath, helper)),
+            "packaged fixture",
+          );
+        }
         const resource = DESKTOP_EXTRA_RESOURCES.find((entry) =>
           entry.from.endsWith("/cursor-sdk"),
         );
-        if (!resource) return yield* Effect.die("Missing Cursor extraResources mapping.");
+        assert.equal(resource?.to, "node_modules/@cursor");
         yield* fs.copy(cursorSdkResourcesPath, path.join(resourcesPath, resource.to));
 
         // Plain Node lacks Electron's archive filesystem. Read real ASAR bytes through

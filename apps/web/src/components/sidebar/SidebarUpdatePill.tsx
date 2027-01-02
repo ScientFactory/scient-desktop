@@ -111,8 +111,8 @@ function shouldUseSidebarUpdateReleaseNotesPopover(
   );
 }
 
-// SCIENT-FORK:START — expose the existing restart-icon policy to its restored regression guards.
-export function shouldShowSidebarUpdateRestartIcon(state: DesktopUpdateState | null): boolean {
+// SCIENT-FORK:START — a ready update shows only its label; the icon marks a retry after a failed install.
+function shouldShowSidebarUpdateRestartIcon(state: DesktopUpdateState | null): boolean {
   return state?.status === "error" && state.errorContext === "install";
 }
 // SCIENT-FORK:END

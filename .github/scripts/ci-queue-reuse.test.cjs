@@ -889,6 +889,8 @@ test("workflow preserves complete evidence before reuse and a single always-runn
     /name: Require transfer measurements[\s\S]*needs.test_server.result == 'success' \|\| needs.queue_ci.outputs.server_reports == 'true'/,
   );
   const changes = sections.get("changes");
+  assert.ok(changes.includes("run: node .github/scripts/ci-gates.mjs"));
+  const gates = fs.readFileSync(path.join(__dirname, "ci-gates.mjs"), "utf8");
   assert.equal((changes.match(/uses: actions\/checkout/g) ?? []).length, 1);
   assert.match(changes, /fetch-depth: 0/);
   for (const gate of [
@@ -896,7 +898,7 @@ test("workflow preserves complete evidence before reuse and a single always-runn
     "windows-packaging-ci-gate.mjs",
     "overleaf-windows-ci-gate.mjs",
   ]) {
-    assert.ok(changes.includes(`node .github/scripts/${gate} detect`));
+    assert.ok(gates.includes(`detect: ["${gate}", "detect"]`));
     assert.ok(check.includes(`node .github/scripts/${gate} check`));
   }
 });

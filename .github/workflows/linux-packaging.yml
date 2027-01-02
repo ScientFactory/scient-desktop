@@ -19,7 +19,7 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         # See the first checkout in ci.yml.
-        env: &checkout_env
+        env:
           GIT_HTTP_LOW_SPEED_LIMIT: 1000
           GIT_HTTP_LOW_SPEED_TIME: 60
           GIT_CONFIG_COUNT: 2
@@ -82,60 +82,21 @@ jobs:
           T3CODE_DESKTOP_REUSE_LINUX_CAPTURE_HELPERS: ${{ steps.capture_helper_cache.outputs.cache-hit == 'true' }}
         run: |
           mkdir -p "$TMPDIR"
-          vp run dist:desktop:artifact --platform linux --target AppImage --arch x64 --keep-stage --verbose \
+          vp run dist:desktop:artifact --platform linux --target AppImage --arch x64 --verbose \
             --output-dir "${{ runner.temp }}/linux-clean" \
             --synctex-runtime "${{ runner.temp }}/synctex-input"
           test "$(stat -c '%a' '${{ runner.temp }}/synctex-input/synctex')" = 644
-      - name: Build same-stage compression baseline with duplicate trees restored
-        id: baseline
-        env:
-          STAGE_PARENT: ${{ runner.temp }}/linux-packaging
+      - name: Extract the actual AppImage
         run: |
           set -euo pipefail
-          # Only scratch build filters change. Sources, native outputs, dependency
-          # closure, external resources, version, and encoder are identical.
-          node --input-type=module <<'NODE'
-          import assert from 'node:assert/strict';
-          import fs from 'node:fs';
-          import path from 'node:path';
-          const roots = fs.readdirSync(process.env.STAGE_PARENT).filter(name => name.startsWith('t3code-desktop-linux-stage-'));
-          assert.equal(roots.length, 1);
-          const stage = path.join(process.env.STAGE_PARENT, roots[0], 'app');
-          const manifest = path.join(stage, 'package.json');
-          const pkg = JSON.parse(fs.readFileSync(manifest, 'utf8'));
-          const filters = new Set(['resource-monitor', 'synctex-runtime', 'kde-capture', 'hyprland-capture'].flatMap(name => ['!apps/desktop/prod-resources/' + name, '!apps/desktop/prod-resources/' + name + '/**/*']));
-          assert.equal(pkg.build.files.filter(file => filters.has(file)).length, filters.size);
-          pkg.build.files = pkg.build.files.filter(file => !filters.has(file));
-          const config = path.join(process.env.STAGE_PARENT, 'baseline-config.json');
-          // Keep the production output directory: electron-builder excludes it
-          // from input automatically, including artifacts from the first build.
-          assert.equal(pkg.build.directories.output ?? 'dist', 'dist');
-          pkg.build.npmRebuild = false;
-          fs.writeFileSync(config, JSON.stringify(pkg.build, null, 2));
-          fs.appendFileSync(process.env.GITHUB_OUTPUT, 'stage=' + stage + '\n');
-          fs.appendFileSync(process.env.GITHUB_OUTPUT, 'config=' + config + '\n');
-          NODE
-      - name: Package the isolated compression baseline
-        run: |
-          npm_config_user_agent="$(node -p "require('./package.json').packageManager.replace('@', '/')")"
-          export npm_config_user_agent
-          vp exec --filter @t3tools/desktop -- electron-builder \
-            --projectDir "${{ steps.baseline.outputs.stage }}" --linux AppImage --x64 --publish never \
-            --config "${{ steps.baseline.outputs.config }}"
-          mkdir -p "${{ runner.temp }}/linux-baseline"
-          cp "${{ steps.baseline.outputs.stage }}"/dist/*.AppImage "${{ runner.temp }}/linux-baseline/"
-      - name: Extract both actual AppImages
-        run: |
-          set -euo pipefail
-          for variant in clean baseline; do
-            images=("$RUNNER_TEMP/linux-$variant"/*.AppImage)
-            if [[ ${#images[@]} != 1 || ! -x "${images[0]}" ]]; then
-              echo "Expected one executable AppImage for $variant" >&2
-              exit 1
-            fi
-            mkdir -p "$RUNNER_TEMP/linux-$variant-extracted"
-            (cd "$RUNNER_TEMP/linux-$variant-extracted" && "${images[0]}" --appimage-extract > /dev/null)
-          done
+          images=("$RUNNER_TEMP/linux-clean"/*.AppImage)
+          if [[ ${#images[@]} != 1 || ! -x "${images[0]}" ]]; then
+            echo "Expected one executable AppImage" >&2
+            exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/linux-clean-extracted"
+          cd "$RUNNER_TEMP/linux-clean-extracted"
+          "${images[0]}" --appimage-extract > /dev/null
       # 700 MB, so only main saves it, below: a copy per pull request or queue entry fills the
       # repository's 10 GB cache and evicts main's entries. A miss downloads the model once.
       - name: Restore verified speech probe inputs
@@ -144,7 +105,7 @@ jobs:
         with:
           path: ${{ runner.temp }}/scient-speech-probe
           key: speech-probe-v1-${{ hashFiles('apps/server/src/speech/catalog.json', 'apps/server/src/speech-packaging-probe.ts') }}
-      - name: Qualify extracted package, native helpers and registration; measure compressed saving
+      - name: Qualify extracted package, native helpers and registration
         env:
           SCIENT_SPEECH_PROBE_CACHE: ${{ runner.temp }}/scient-speech-probe
           QUALIFICATION_PR_HEAD: ${{ github.event.pull_request.head.sha }}
@@ -152,9 +113,7 @@ jobs:
           dbus-run-session -- xvfb-run --auto-servernum node scripts/qualify-linux-packaged-runtime.mjs \
             "${{ runner.temp }}"/linux-clean/*.AppImage \
             "${{ runner.temp }}/linux-clean-extracted/squashfs-root" \
-            "${{ runner.temp }}/linux-clean/qualification.json" \
-            "${{ runner.temp }}"/linux-baseline/*.AppImage \
-            "${{ runner.temp }}/linux-baseline-extracted/squashfs-root"
+            "${{ runner.temp }}/linux-clean/qualification.json"
       - name: Save verified speech probe inputs
         if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && steps.speech_cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

@@ -196,8 +196,11 @@ test("the Ghostty rebuild skips shared files that it does not read, and nothing 
   for (const file of [
     "native/libghostty-vt/VERSION",
     "packages/terminal-ghostty/src/vendor/ghostty-vt.wasm",
+    "apps/mobile/modules/t3-terminal/Vendor/libghostty-vt/ghostty-vt.xcframework/ios-arm64/libghostty-vt-fat.a",
+    "apps/mobile/modules/t3-terminal/android/src/main/jniLibs/x86/libghostty-vt.so",
     "apps/mobile/modules/t3-terminal/scripts/build-libghostty-android.sh",
     "apps/web/scripts/build-libghostty-wasm.sh",
+    "apps/web/scripts/ghostty-write-pty.zig",
     ".github/scripts/ghostty-binaries.sh",
     ".github/workflows/ci.yml",
     "unknown-root-file",

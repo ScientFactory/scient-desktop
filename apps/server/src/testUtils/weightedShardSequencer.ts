@@ -4,11 +4,17 @@ import * as NodePath from "node:path";
 
 import { BaseSequencer, type TestSpecification } from "vite-plus/test/node";
 
+// SCIENT-FORK: see estimatedSeconds.
+import { declaredCases } from "../../../../packages/shared/src/testing/declaredCases.ts";
 import pureUnitFiles from "./pureUnitFiles.json" with { type: "json" };
 import shardWeights from "./shardWeights.json" with { type: "json" };
+import skippedOnLinux from "./skippedOnLinux.json" with { type: "json" };
 
-// Use the recorded median for new files.
-const UNRECORDED_FILE_SECONDS = 0.6;
+// SCIENT-FORK:START — a file without a recorded time is estimated from the cases it declares: the
+// suite's seconds per declared case, January 2027. T3 counts every such file as 0.6 s.
+const estimatedSeconds = (key: string, file: string) =>
+  declaredCases(file) * (sharedFiles.has(key) ? 0.03 : 0.5);
+// SCIENT-FORK:END
 // Measured on CI shards: what a file costs before its first test, beyond its recorded time.
 const FILE_START_SECONDS = 2.2;
 // SCIENT-FORK:START — a file that shares a process finds its modules loaded.
@@ -16,7 +22,7 @@ const SHARED_FILE_START_SECONDS = 0.1;
 // The last shard also runs the performance checks: about 44 s, in which it would run
 // this many seconds of files.
 const LAST_SHARD_OTHER_WORK_SECONDS = 145;
-const sharedFiles = new Set<string>(pureUnitFiles);
+const sharedFiles = new Set<string>([...pureUnitFiles, ...skippedOnLinux]);
 // SCIENT-FORK:END
 
 const recordedSeconds: Readonly<Record<string, number>> = shardWeights;
@@ -41,7 +47,7 @@ export class WeightedShardSequencer extends BaseSequencer {
     const weighted = files
       .map((spec) => {
         const key = NodePath.relative(this.ctx.config.root, spec.moduleId).replaceAll("\\", "/");
-        const recorded = recordedSeconds[key] ?? UNRECORDED_FILE_SECONDS;
+        const recorded = recordedSeconds[key] ?? estimatedSeconds(key, spec.moduleId);
         const start = sharedFiles.has(key) ? SHARED_FILE_START_SECONDS : FILE_START_SECONDS;
         return { spec, key, seconds: recorded + start };
       })

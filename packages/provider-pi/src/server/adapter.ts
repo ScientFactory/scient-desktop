@@ -2370,6 +2370,8 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           }
           if (message.startsWith("scient:context-limit:")) {
             turn.contextRecoveryPending = false;
+            // SCIENT-FORK: recovery itself aborted Pi's request; a user's Stop sets `interrupted`.
+            turn.nativeAborted = false;
             turn.failure = makeProviderFailure({
               message:
                 "Pi reached this model's context limit and automatic recovery could not make room. Saved messages and completed tool results are intact. Compact this conversation and then continue, or choose a larger-context model.",
@@ -2585,6 +2587,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         });
         if (turn.contextRecoveryPending && extensionEvent === "send_message") {
           turn.contextRecoveryPending = false;
+          turn.nativeAborted = false; // SCIENT-FORK: aborted by the recovery, as above.
           turn.failure = makeProviderFailure({
             message: `${piContextErrorMessage("context limit")}\n\n${message}`,
             class: "provider_error",

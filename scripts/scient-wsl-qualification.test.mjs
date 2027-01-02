@@ -1,10 +1,10 @@
 import * as NodeAssert from "node:assert/strict";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
+import * as NodeModule from "node:module";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { test } from "vitest";
-import { buildWslRuntimeInstallScript } from "../apps/desktop/src/wsl/DesktopWslEnvironment.ts";
 import {
   bindWslInstallScript,
   hashFile,
@@ -13,6 +13,17 @@ import {
   WSL_INSTALL_SCRIPT,
   WSL_QUALIFICATION_ARCHIVE,
 } from "./scient-wsl-qualification.mjs";
+
+// The desktop module imports Electron, whose package downloads its binary. Nothing here uses it.
+const hooks = NodeModule.registerHooks({
+  resolve: (specifier, context, nextResolve) =>
+    /(?:^|\/)electron(?:\/index\.js)?$/u.test(specifier)
+      ? { url: "data:text/javascript,export{}", shortCircuit: true }
+      : nextResolve(specifier, context),
+});
+const { buildWslRuntimeInstallScript } =
+  await import("../apps/desktop/src/wsl/DesktopWslEnvironment.ts");
+hooks.deregister();
 
 const archiveSha256 = "a".repeat(64);
 const otherSha256 = "b".repeat(64);

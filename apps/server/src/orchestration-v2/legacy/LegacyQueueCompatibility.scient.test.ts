@@ -19,7 +19,10 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { layerFromPath, layerMemory as SqlitePersistenceMemory } from "../../persistence/Sqlite.ts";
+import {
+  layerFromPath,
+  layerMemoryMigratedHere as SqlitePersistenceMemory,
+} from "../../persistence/Sqlite.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import { CodexProviderCapabilities } from "../Adapters/CodexAdapterSupport.ts";
 import * as CommandReceiptStore from "../CommandReceiptStore.ts";

@@ -36,7 +36,7 @@ import { ProviderSessionManagerV2 } from "../src/orchestration-v2/ProviderSessio
 import { layerFromAdapters as makeLayer } from "../src/orchestration-v2/ProviderAdapterRegistry.ts";
 import { LegacyV1ThreadImporter } from "../src/orchestration-v2/legacy/LegacyV1ThreadImporter.ts";
 import * as ProviderReplayHarness from "./ProviderReplayHarness.ts";
-import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
+import { plainWorkspace } from "./PlainWorkspace.ts";
 
 const instanceId = ProviderInstanceId.make("acp");
 const modelSelection = { instanceId, model: "approval-fixture" };
@@ -69,7 +69,7 @@ it.live.each(
   Effect.scoped(
     Effect.gen(function* () {
       const name = `imported-live-approval-${decision}`;
-      const cwd = yield* checkpointWorkspace(name);
+      const cwd = yield* plainWorkspace(name);
       const firstClosed = yield* Deferred.make<void>();
       const opened: Array<{ readonly mode: RuntimeMode; readonly sessionId: string }> = [];
       const responses: Array<{

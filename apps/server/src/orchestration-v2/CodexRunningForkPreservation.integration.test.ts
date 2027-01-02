@@ -28,10 +28,8 @@ import * as Stream from "effect/Stream";
 import packageJson from "../../package.json" with { type: "json" };
 import * as ServerConfig from "../config.ts";
 import { resolveAttachmentPath } from "../attachmentStore.ts";
-import {
-  layerFromPath as makeSqlitePersistenceLive,
-  layerMemory as sqliteLayerMemory,
-} from "../persistence/Sqlite.ts";
+import { layerMemory as sqliteLayerMemory } from "../persistence/Sqlite.ts";
+import { layerFromMigratedPath as makeSqlitePersistenceLive } from "../testUtils/migratedDatabaseFile.ts";
 import { buildScientRuntimeInstructions } from "../provider/ScientRuntimeInstructions.ts";
 import { buildScientAwareness } from "../provider/ScientAwareness.ts";
 import * as CodexAdapter from "./Adapters/CodexAdapter.ts";

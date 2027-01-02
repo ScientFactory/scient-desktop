@@ -38,7 +38,7 @@ import { historyCost, selectHistory } from "@t3tools/provider-core/server/handof
 import { createDeterministicAttachmentId, resolveAttachmentPath } from "../src/attachmentStore.ts";
 import { ServerConfig } from "../src/config.ts";
 import * as ProviderReplayHarness from "./ProviderReplayHarness.ts";
-import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
+import { plainWorkspace } from "./PlainWorkspace.ts";
 import { CLAUDE_MODEL_SELECTION } from "./fixtures/shared.ts";
 import { forkConversation } from "./ConversationForkCommand.ts";
 
@@ -52,7 +52,7 @@ it.live(
   () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const cwd = yield* checkpointWorkspace("native-question-handoff");
+        const cwd = yield* plainWorkspace("native-question-handoff");
         const fileSystem = yield* FileSystem.FileSystem;
         const attachmentsDir = yield* fileSystem.makeTempDirectoryScoped({
           prefix: "scient-question-sdk-",

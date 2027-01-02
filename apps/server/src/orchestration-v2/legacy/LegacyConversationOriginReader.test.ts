@@ -5,7 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
-import { layerMemory as SqlitePersistenceMemory } from "../../persistence/Sqlite.ts";
+import { layerMemoryMigratedHere as SqlitePersistenceMemory } from "../../persistence/Sqlite.ts";
 import { readInheritedTurnIds } from "./LegacyConversationOriginReader.ts";
 import {
   makeForkLineageQueries,

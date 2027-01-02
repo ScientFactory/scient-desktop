@@ -32,7 +32,7 @@ import { ProjectionStoreV2 } from "../src/orchestration-v2/ProjectionStore.ts";
 import { LegacyV1ThreadImporter } from "../src/orchestration-v2/legacy/LegacyV1ThreadImporter.ts";
 import { ensureQueuedMessageBudget } from "../src/orchestration-v2/QueuedMessageBudget.ts";
 import * as ProviderReplayHarness from "./ProviderReplayHarness.ts";
-import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
+import { plainWorkspace } from "./PlainWorkspace.ts";
 import { conversationForkOf, forkConversation } from "./ConversationForkCommand.ts";
 
 const instanceId = ProviderInstanceId.make("acp");
@@ -68,7 +68,7 @@ it.live.each(
   Effect.scoped(
     Effect.gen(function* () {
       const name = `question-recovery-${scenario}`;
-      const cwd = yield* checkpointWorkspace(name);
+      const cwd = yield* plainWorkspace(name);
       const fs = yield* FileSystem.FileSystem;
       const delivered = yield* Deferred.make<ProviderAdapterTurnInput>();
       let offers = 0;

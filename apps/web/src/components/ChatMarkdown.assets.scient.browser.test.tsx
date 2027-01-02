@@ -223,6 +223,20 @@ it("unversioned images keep their cached URL across reopening", async () => {
   expect(mint).toHaveBeenCalledTimes(1);
 });
 
+// As markup in the page, an SVG file could run its scripts.
+it("draws an SVG file only as an image, also when it is expanded", async () => {
+  using env = setup();
+  const url = imageUrl("drawn").replace("<svg ", '<svg data-file-svg="" ');
+  mint.mockResolvedValue({ relativeUrl: url, expiresAt: 1 });
+  await using screen = await renderInRegistry(env.registry, markdown(undefined));
+  await screen.getByRole("button", { name: "Expand Diagram" }).click();
+  await vi.waitFor(() =>
+    expect(document.querySelector('[role="dialog"] img')?.getAttribute("src")).toBe(url),
+  );
+  expect(renderedImage(screen.container)).toBe(url);
+  expect(document.querySelector("[data-file-svg], iframe, object, embed")).toBeNull();
+});
+
 // regression: 479dfd46d1 fix(upstream): compose workspace image refresh with Scient cards
 it("reopening an image with no workspace mutation replaces its cached URL", async () => {
   using env = setup();

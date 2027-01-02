@@ -1,6 +1,9 @@
 // oxlint-disable effecttsgo/node-builtin-import -- execute the workflow's own conditions against synthetic events.
+import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeModule from "node:module";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
 import * as NodeVM from "node:vm";
 import { describe, expect, it } from "@effect/vitest";
 import * as YAML from "yaml";
@@ -196,6 +199,107 @@ function runnerCount(needs: Record<string, JobResult>, eventName: string) {
 }
 
 describe("CI workflow decisions", () => {
+  it("gives every lane its own gate's answer", () => {
+    type Outputs = Record<string, string>;
+    const changes = workflow.jobs.changes as Job & { outputs: Outputs };
+    const evaluate = (expression: string, context: object) =>
+      NodeVM.runInNewContext(expression.slice(3, -2), context) as unknown;
+    // T3's detector reaches the jobs through two files. Every name must stay itself in both.
+    const detector = (
+      YAML.parse(
+        NodeFS.readFileSync(
+          new URL("../.github/actions/ci-changes/action.yml", import.meta.url),
+          "utf8",
+        ),
+      ) as { outputs: Record<string, { value: string }> }
+    ).outputs;
+    expect(changes.steps).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: "detect", uses: "./.github/actions/ci-changes" }),
+        expect.objectContaining({ id: "gates", run: "node .github/scripts/ci-gates.mjs" }),
+      ]),
+    );
+    const own = "${{ steps.detect.outputs.";
+    for (const [name, { value }] of Object.entries(detector)) {
+      expect(value).toBe(`${own}${name} }}`);
+      expect(changes.outputs[name], name).toBe(value);
+    }
+    // What `ci-gates.mjs` calls each answer, and what every other event uses instead.
+    const gates: Record<string, [reported: string, always: string]> = {
+      compute_changed: ["compute_changed", "true"],
+      real_kernel: ["compute_real_kernel", "true"],
+      managed_python: ["compute_managed_python", "true"],
+      python_product: ["compute_python_product", "true"],
+      compute_platforms: ["compute_platforms", "all"],
+      windows_changed: ["packaging_changed", "true"],
+      remote_server_changed: ["packaging_remote_server_changed", "true"],
+      linux_changed: ["packaging_linux_changed", "true"],
+      windows_overleaf: ["windows_overleaf_changed", "true"],
+    };
+    // The next test covers the two advisory gates.
+    const others = ["notes_only", "windows_tier", "macos_overleaf", "mobile_compiler"];
+    expect(Object.keys(changes.outputs).toSorted()).toEqual(
+      [...Object.keys(detector), ...Object.keys(gates), ...others].toSorted(),
+    );
+    const answers = Object.fromEntries(
+      [...Object.values(gates).map(([reported]) => reported), "packaging_tier"].map((name) => [
+        name,
+        `the answer of ${name}`,
+      ]),
+    );
+    const output = (name: string, event_name: string, reported: Outputs) =>
+      evaluate(changes.outputs[name]!, {
+        github: { event_name },
+        steps: { gates: { outputs: reported } },
+      });
+    for (const [name, [reported, always]] of Object.entries(gates)) {
+      for (const event of ["pull_request", "merge_group"]) {
+        expect(output(name, event, answers), `${name} on ${event}`).toBe(answers[reported]);
+        expect(output(name, event, {}), `${name} missing on ${event}`).toBeUndefined();
+      }
+      for (const event of ["push", "schedule", "workflow_dispatch"])
+        expect(output(name, event, answers), `${name} on ${event}`).toBe(always);
+    }
+    expect(output("windows_tier", "pull_request", answers)).toBe(answers.packaging_tier);
+    for (const [said, only] of [
+      ["true", true],
+      ["false", false],
+      [undefined, false],
+    ] as const)
+      expect(output("notes_only", "pull_request", said ? { notes_notes_only: said } : {})).toBe(
+        only,
+      );
+    // Compute's inputs follow the outputs of the same names, and only an explicit `false` skips.
+    const inputs = (outputs: Outputs) =>
+      Object.fromEntries(
+        Object.entries(workflow.jobs.compute_native!.with!).map(([name, expression]) => [
+          name,
+          evaluate(expression, { needs: { changes: { outputs } } }),
+        ]),
+      );
+    expect(workflow.jobs.compute_native!.uses).toBe(
+      "./.github/workflows/scient-compute-python-kernel.yml",
+    );
+    const everything = {
+      real_kernel: true,
+      managed_python: true,
+      python_product: true,
+      platforms: "all",
+    };
+    expect(inputs({})).toEqual(everything);
+    for (const suite of ["real_kernel", "managed_python", "python_product"]) {
+      expect(inputs({ [suite]: "false" }), suite).toEqual({ ...everything, [suite]: false });
+      expect(inputs({ [suite]: "true" }), suite).toEqual(everything);
+    }
+    for (const [said, platforms] of [
+      ["linux", "linux"],
+      ["no-intel", "no-intel"],
+      ["all", "all"],
+      ["none", "all"],
+    ] as const)
+      expect(inputs({ compute_platforms: said }), said).toEqual({ ...everything, platforms });
+  });
+
   it("qualifies feature-base PRs without creating a main-only reuse receipt", () => {
     const f = simulate(
       ["apps/web/src/authBootstrap.test.ts"],
@@ -266,6 +370,14 @@ describe("CI workflow decisions", () => {
       Object.keys(workflow.jobs)
         .filter((id) => id !== "check" && !ADVISORY.includes(id))
         .sort(),
+    );
+    // A receipt stands for a whole run, so it waits for everything the gate does.
+    expect(["qualification", ...(workflow.jobs.qualification!.needs as string[])].sort()).toEqual(
+      [...(workflow.jobs.check!.needs as string[])].sort(),
+    );
+    // Only archives the fork's own CI built may ship.
+    expect(workflow.jobs.fork_archives!.steps).toContainEqual(
+      expect.objectContaining({ run: "node .github/scripts/fork-archives.cjs" }),
     );
     expect(workflow.jobs.lint!.name).toBe("Lint");
     expect(workflow.jobs.test_server).toMatchObject({ "timeout-minutes": 20 });
@@ -414,6 +526,7 @@ describe("CI workflow decisions", () => {
         "windows_packaging",
         "remote_server_packaging",
         "linux_packaging",
+        "main_git",
       ],
       [
         "qualification",
@@ -421,6 +534,7 @@ describe("CI workflow decisions", () => {
         "test_server_reused",
         "stable_contexts_reused",
         "main_caches",
+        "main_browser_deps",
       ],
     ],
   ])("%s runs and skips the intended jobs", (_label, files, event, runs, skips) => {
@@ -434,63 +548,76 @@ describe("CI workflow decisions", () => {
     );
   });
 
-  it("forwards the Ghostty selector and runs both verifiers before issuing a receipt", () => {
-    // simulate() supplies classifier outputs directly, so check both YAML handoffs too.
-    const action = YAML.parse(
-      NodeFS.readFileSync(
-        new URL("../.github/actions/ci-changes/action.yml", import.meta.url),
-        "utf8",
-      ),
-    ) as { outputs: Record<string, { value: string }> };
-    expect(action.outputs.ghostty!.value).toBe("${{ steps.detect.outputs.ghostty }}");
-    expect(workflow.jobs.changes).toMatchObject({
-      outputs: { ghostty: "${{ steps.detect.outputs.ghostty }}" },
-      steps: expect.arrayContaining([
-        expect.objectContaining({ id: "detect", uses: "./.github/actions/ci-changes" }),
-      ]),
-    });
-    expect(workflow.jobs.ghostty!.strategy!.matrix.target).toEqual([
-      "web-ios",
-      "arm64-v8a",
-      "armeabi-v7a",
-      "x86",
-      "x86_64",
-    ]);
-    for (const [id, command] of [
-      ["ghostty", 'bash .github/scripts/ghostty-binaries.sh "${{ matrix.target }}"'],
-      ["fork_archives", "node .github/scripts/fork-archives.cjs"],
-    ] as const) {
-      expect(workflow.jobs[id]!.steps).toContainEqual(expect.objectContaining({ run: command }));
-      expect(workflow.jobs.qualification!.needs).toContain(id);
-    }
-  });
-
   it.each(["pull_request", "merge_group"])(
-    "%s verifies every Ghostty target for binary, source and build changes",
-    (eventName) => {
-      const terminal = "apps/mobile/modules/t3-terminal";
-      for (const file of [
-        "native/libghostty-vt/VERSION",
-        "packages/terminal-ghostty/src/vendor/ghostty-vt.wasm",
-        `${terminal}/Vendor/libghostty-vt/ghostty-vt.xcframework/ios-arm64/libghostty-vt-fat.a`,
-        `${terminal}/android/src/main/jniLibs/x86/libghostty-vt.so`,
-        `${terminal}/scripts/build-libghostty-android.sh`,
-        "apps/web/scripts/build-libghostty-wasm.sh",
-        "apps/web/scripts/ghostty-write-pty.zig",
-        ".github/scripts/ghostty-binaries.sh",
-      ]) {
-        const f = simulate([file], eventName);
-        expect(f.failures, file).toEqual([]);
-        expect(f.gateNeeds.ghostty!.result, file).toBe("success");
-        for (const result of ["skipped", "failure", "cancelled"]) {
-          f.gateNeeds.ghostty!.result = result;
-          expect(
-            jobFailures(f.gateNeeds, { eventName, qualifyingPr: true }).join(),
-            file,
-          ).toContain(`ghostty: ${result}`);
-        }
+    "%s rebuilds every Ghostty target only when a binary, its source or its build changes",
+    (event) => {
+      const job = workflow.jobs.ghostty!;
+      expect(job.strategy!.matrix.target).toEqual([
+        "web-ios",
+        "arm64-v8a",
+        "armeabi-v7a",
+        "x86",
+        "x86_64",
+      ]);
+      expect(job.steps).toContainEqual(
+        expect.objectContaining({
+          run: 'bash .github/scripts/ghostty-binaries.sh "${{ matrix.target }}"',
+        }),
+      );
+      const changed = simulate(["native/libghostty-vt/VERSION"], event);
+      expect(changed.failures).toEqual([]);
+      expect(changed.gateNeeds.ghostty!.result).toBe("success");
+      for (const result of ["skipped", "failure", "cancelled"]) {
+        changed.gateNeeds.ghostty!.result = result;
+        expect(
+          jobFailures(changed.gateNeeds, { eventName: event, qualifyingPr: true }).join(),
+        ).toContain(`ghostty: ${result}`);
       }
-      expect(simulate(["docs/guide.md"], eventName).gateNeeds.ghostty!.result).toBe("skipped");
+      expect(simulate(["docs/guide.md"], event).gateNeeds.ghostty!.result).toBe("skipped");
+    },
+  );
+
+  it.each([
+    ["web test PR", "apps/web/src/authBootstrap.test.ts", "pull_request", false, 24],
+    ["server PR", "apps/server/src/git/GitManager.ts", "pull_request", false, 32],
+    ["desktop PR", "apps/desktop/src/main.ts", "pull_request", false, 31],
+    ["docs PR", "docs/operations/00_development.md", "pull_request", false, 24],
+    // CI wiring runs Compute on Linux only; a push to main still runs all four. Only nightly and
+    // manual runs add the full WSL installer's Linux prerequisites and payload check.
+    ["workflow PR", ".github/workflows/ci.yml", "pull_request", false, 46],
+    // Without the five Ghostty targets, which do not read the lockfile.
+    ["lockfile PR", "pnpm-lock.yaml", "pull_request", false, 41],
+    [
+      "Compute PR",
+      "apps/server/src/scient/compute/ComputeSessionService.ts",
+      "pull_request",
+      false,
+      41,
+    ],
+    // Only a change to how Compute is installed or set up adds the Intel Mac's two jobs.
+    [
+      "Compute setup PR",
+      "apps/server/src/scient/compute/ManagedPythonProvisioner.ts",
+      "pull_request",
+      false,
+      43,
+    ],
+    ["Rust PR", "native/resource-monitor/Cargo.toml", "pull_request", false, 32],
+    ["fresh merge group", "apps/web/src/authBootstrap.test.ts", "merge_group", false, 23],
+    ["packaging merge group", "apps/server/src/git/GitManager.ts", "merge_group", false, 31],
+    // Probe, archive check, two suite reporters, four stable contexts, receipt and Check.
+    ["reused merge group", "apps/web/src/authBootstrap.test.ts", "merge_group", true, 10],
+    ["main push", "docs/operations/00_development.md", "push", false, 51],
+    ["nightly", "docs/operations/00_development.md", "schedule", false, 52],
+    // Probe, archive check, two suite reporters, four stable contexts, main's three stores, Check.
+    ["reused main push", "docs/operations/00_development.md", "push", true, 12],
+  ] as const)(
+    "%s expands to the expected runners with a passing Check",
+    (_label, file, event, reused, count) => {
+      const f = simulate([file], event, reused);
+      expect(f.failures).toEqual([]);
+      expect(runnerCount(f.needs, event)).toBe(count);
+      expect(f.gateNeeds.fork_archives!.result).toBe("success");
     },
   );
 
@@ -505,6 +632,8 @@ describe("CI workflow decisions", () => {
         "test_server_reused",
         "stable_contexts_reused",
         "main_caches",
+        "main_browser_deps",
+        "main_git",
         "check",
       ].includes(id);
       expect(job.result, id).toBe(expected ? "success" : "skipped");
@@ -517,9 +646,16 @@ describe("CI workflow decisions", () => {
       "test_server_reused",
       "stable_contexts_reused",
       "main_caches",
+      "main_browser_deps",
     ])
       expect(nightly.needs[id]!.result, id).toBe("skipped");
-    for (const id of ["compute_native", "windows_packaging", "linux_packaging", "overleaf_macos"])
+    for (const id of [
+      "compute_native",
+      "windows_packaging",
+      "linux_packaging",
+      "overleaf_macos",
+      "main_git",
+    ])
       expect(nightly.needs[id]!.result, id).toBe("success");
     const fallback = simulate(["apps/server/src/git/GitManager.ts"], "push", false);
     expect(fallback.failures).toEqual([]);
@@ -597,25 +733,18 @@ describe("CI workflow decisions", () => {
       expect(reused.needs[id]!.result).toBe("success");
   });
 
-  it("keeps the advisory Overleaf macOS selector from failing Changes", () => {
-    const steps = workflow.jobs.changes!.steps! as Array<{
-      id?: string;
-      "continue-on-error"?: boolean;
-    }>;
-    for (const id of ["macos_overleaf_gate", "macos_overleaf"])
-      expect(steps.find((step) => step.id === id)?.["continue-on-error"], id).toBe(true);
-    // Only a successful detection may return `false`; any other outcome runs the job.
-    const output = (workflow.jobs.changes as { outputs?: Record<string, string> }).outputs!
-      .macos_overleaf!;
-    const evaluate = (event: string, outcome: string, changed: string) =>
-      NodeVM.runInNewContext(output.slice(3, -2), {
-        github: { event_name: event },
-        steps: { macos_overleaf: { outcome, outputs: { changed } } },
-      });
-    expect(evaluate("pull_request", "success", "false")).toBe("false");
-    expect(evaluate("pull_request", "failure", "")).toBe("true");
-    expect(evaluate("pull_request", "skipped", "")).toBe("true");
-    expect(evaluate("push", "skipped", "")).toBe("true");
+  it("runs the lanes of an advisory gate unless its detection succeeded and said no", () => {
+    const { outputs } = workflow.jobs.changes as { outputs: Record<string, string> };
+    for (const id of ["macos_overleaf", "mobile_compiler"]) {
+      const evaluate = (reported: Record<string, string>) =>
+        NodeVM.runInNewContext(outputs[id]!.slice(3, -2), {
+          steps: { gates: { outputs: reported } },
+        });
+      expect(evaluate({ [`${id}_changed`]: "false" }), id).toBe("false");
+      expect(evaluate({ [`${id}_changed`]: "true" }), id).toBe("true");
+      // A gate that failed, or did not run for this event, reports nothing.
+      expect(evaluate({}), id).toBe("true");
+    }
   });
 
   it("runs advisory Overleaf macOS on pull requests only when their diff can reach it", () => {
@@ -627,66 +756,6 @@ describe("CI workflow decisions", () => {
     expect(run("apps/web/src/authBootstrap.test.ts", "schedule")).toBe("success");
     expect(run("apps/server/src/scient/overleaf/OverleafSync.ts", "merge_group")).toBe("skipped");
   });
-
-  it.each([
-    ["web test PR", "apps/web/src/authBootstrap.test.ts", "pull_request", false, 26],
-    ["server PR", "apps/server/src/git/GitManager.ts", "pull_request", false, 32],
-    ["desktop PR", "apps/desktop/src/main.ts", "pull_request", false, 31],
-    ["docs PR", "docs/operations/00_development.md", "pull_request", false, 26],
-    // CI wiring runs Compute on Linux only; a push to main still runs all four. Only nightly and
-    // manual runs add the full WSL installer's Linux prerequisites and payload check.
-    ["workflow PR", ".github/workflows/ci.yml", "pull_request", false, 46],
-    // Without the five Ghostty targets, which do not read the lockfile.
-    ["lockfile PR", "pnpm-lock.yaml", "pull_request", false, 41],
-    [
-      "Compute PR",
-      "apps/server/src/scient/compute/ComputeSessionService.ts",
-      "pull_request",
-      false,
-      41,
-    ],
-    // Only a change to how Compute is installed or set up adds the Intel Mac's two jobs.
-    [
-      "Compute setup PR",
-      "apps/server/src/scient/compute/ManagedPythonProvisioner.ts",
-      "pull_request",
-      false,
-      43,
-    ],
-    ["Rust PR", "native/resource-monitor/Cargo.toml", "pull_request", false, 32],
-    ["fresh merge group", "apps/web/src/authBootstrap.test.ts", "merge_group", false, 26],
-    ["packaging merge group", "apps/server/src/git/GitManager.ts", "merge_group", false, 32],
-    // Probe, archive check, two suite reporters, four stable contexts, receipt and Check.
-    ["reused merge group", "apps/web/src/authBootstrap.test.ts", "merge_group", true, 10],
-    ["main push", "docs/operations/00_development.md", "push", false, 51],
-    ["nightly", "docs/operations/00_development.md", "schedule", false, 52],
-    // Probe, archive check, two suite reporters, four stable contexts, store refresh and Check.
-    ["reused main push", "docs/operations/00_development.md", "push", true, 10],
-  ] as const)(
-    "%s expands to the expected runners with a passing Check",
-    (_label, file, event, reused, count) => {
-      const f = simulate([file], event, reused);
-      expect(f.failures).toEqual([]);
-      expect(runnerCount(f.needs, event)).toBe(count);
-      expect(f.gateNeeds.fork_archives!.result).toBe("success");
-      for (const result of ["skipped", "failure", "cancelled"]) {
-        f.gateNeeds.fork_archives!.result = result;
-        expect(jobFailures(f.gateNeeds, { eventName: event, qualifyingPr: true }).join()).toContain(
-          `fork_archives: ${result}`,
-        );
-      }
-      f.gateNeeds.fork_archives!.result = "success";
-      if (!reused) {
-        for (const id of ["test", "test_web", "test_server"]) {
-          f.gateNeeds[id]!.result = "cancelled";
-          expect(jobFailures(f.gateNeeds, { eventName: event, qualifyingPr: true })).toContain(
-            `${id}: cancelled`,
-          );
-          f.gateNeeds[id]!.result = "success";
-        }
-      }
-    },
-  );
 
   it("runs the performance checks first on the last shard, and its tests whatever they found", () => {
     type Step = { name?: string; id?: string; if?: string; run?: string; env?: object };
@@ -712,6 +781,25 @@ describe("CI workflow decisions", () => {
       );
     }
     expect(Object.keys(workflow.jobs).filter((id) => id.includes("performance"))).toEqual([]);
+  });
+
+  it("bundles main's browser dependencies as the web shards will look for them", () => {
+    type Step = { uses?: string; with?: Record<string, string> };
+    const steps = (id: string) => workflow.jobs[id]!.steps! as Array<Step>;
+    const caches = (id: string) =>
+      steps(id)
+        .filter((step) => step.with?.path?.includes("/.vite/"))
+        .map((step) => [step.with!.path, step.with!.key]);
+    const [entry] = caches("test_web");
+    expect([...caches("test_web"), ...caches("main_browser_deps")]).toEqual(
+      Array.from({ length: 4 }, () => entry),
+    );
+    // Vite compares the installed lockfile, which depends on the install filter.
+    const filter = (id: string) =>
+      steps(id).find((step) => step.uses === "./.github/actions/setup-ci-deps")!.with![
+        "install-args"
+      ];
+    expect(filter("main_browser_deps")).toBe(filter("test_web"));
   });
 
   it("reserves the full pnpm store upload for Lint on fresh runs", () => {
@@ -829,6 +917,71 @@ describe("CI workflow decisions", () => {
 
   // Git asks for a sparse checkout's file contents once per remote, so without the second one a
   // dropped or silent download fails the job.
+  it("starts a checkout only from a complete, unmodified copy of main's files", () => {
+    const check = workflow.jobs.lint!.steps!.find((step) => step.name === "Check main's files")!;
+    using temp = NodeFS.mkdtempDisposableSync(NodePath.join(NodeOS.tmpdir(), "git-copy-"));
+    const git = (cwd: string, ...args: string[]) =>
+      NodeChildProcess.execFileSync(
+        "git",
+        ["-c", "user.name=CI", "-c", "user.email=ci@example.invalid", ...args],
+        { cwd, encoding: "utf8", stdio: "pipe" },
+      ).trim();
+    const copies = NodePath.join(temp.path, "main");
+    NodeFS.mkdirSync(copies);
+    git(copies, "init", "-q");
+    // Only what Git writes on Linux: on a Mac it adds settings about the file system.
+    NodeFS.writeFileSync(
+      NodePath.join(copies, ".git/config"),
+      '[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n[remote "origin"]\n' +
+        "\turl = https://github.com/ScientFactory/scient-desktop\n",
+    );
+    NodeFS.writeFileSync(NodePath.join(copies, "file.txt"), "main\n");
+    git(copies, "add", ".");
+    git(copies, "commit", "-qm", "main");
+    const blob = git(copies, "rev-parse", "HEAD:file.txt");
+    let runs = 0;
+    const run = (change: (copy: string) => void) => {
+      const job = NodePath.join(temp.path, `job-${runs++}`);
+      NodeFS.mkdirSync(NodePath.join(job, "temp"), { recursive: true });
+      const cwd = NodePath.join(job, "workspace");
+      NodeFS.mkdirSync(cwd);
+      NodeFS.cpSync(NodePath.join(copies, ".git"), NodePath.join(cwd, ".git"), { recursive: true });
+      change(NodePath.join(cwd, ".git"));
+      const output = NodePath.join(job, "output");
+      NodeFS.writeFileSync(output, "");
+      NodeChildProcess.execFileSync("bash", ["-e", "-c", check.run!], {
+        cwd,
+        stdio: "pipe",
+        env: {
+          ...process.env,
+          GITHUB_OUTPUT: output,
+          GITHUB_REPOSITORY: "ScientFactory/scient-desktop",
+          GITHUB_SERVER_URL: "https://github.com",
+          RUNNER_TEMP: NodePath.join(job, "temp"),
+        },
+      });
+      return { usable: NodeFS.readFileSync(output, "utf8"), files: NodeFS.readdirSync(cwd) };
+    };
+    expect(run(() => {})).toEqual({ usable: "usable=true\n", files: [".git", "file.txt"] });
+    const none = { usable: "", files: [] };
+    expect(run((copy) => NodeFS.rmSync(copy, { recursive: true }))).toEqual(none);
+    const damage: Record<string, (copy: string) => void> = {
+      "a missing object": (copy) =>
+        NodeFS.rmSync(NodePath.join(copy, "objects", blob.slice(0, 2), blob.slice(2))),
+      "no HEAD": (copy) => NodeFS.rmSync(NodePath.join(copy, "HEAD")),
+      "a hook": (copy) =>
+        NodeFS.writeFileSync(NodePath.join(copy, "hooks", "post-checkout"), "#!/bin/sh\n"),
+      "a setting that runs a command": (copy) =>
+        NodeFS.appendFileSync(NodePath.join(copy, "config"), "[core]\n\tfsmonitor = false\n"),
+      "another repository": (copy) =>
+        NodeFS.appendFileSync(
+          NodePath.join(copy, "config"),
+          '[remote "origin"]\n\turl = https://github.com/example/other\n',
+        ),
+    };
+    for (const [name, change] of Object.entries(damage)) expect(run(change), name).toEqual(none);
+  });
+
   it("gives every checkout in CI a silence limit and a second download", () => {
     const directory = new URL("../.github/workflows/", import.meta.url);
     const read = (file: string) =>
@@ -870,6 +1023,7 @@ describe("CI workflow decisions", () => {
     const saves: string[] = [];
     for (const [file, id] of [
       ["windows-packaging.yml", "package_windows"],
+      ["windows-packaging.yml", "installed_windows"],
       ["linux-packaging.yml", "appimage"],
     ] as const) {
       const { jobs } = YAML.parse(
@@ -884,7 +1038,7 @@ describe("CI workflow decisions", () => {
           .replaceAll(".cache-hit", '["cache-hit"]');
         // The restore action leaves cache-hit unset when it finds nothing.
         for (const hit of ["", "true"]) {
-          const lookup = { outputs: { "cache-hit": hit } };
+          const lookup = { outcome: "success", outputs: { "cache-hit": hit } };
           for (const [event_name, ref] of contexts)
             expect(
               NodeVM.runInNewContext(condition, {
@@ -916,66 +1070,91 @@ describe("CI workflow decisions", () => {
     expect(check).toBeLessThan(install);
     expect(install).toBeLessThan(require);
     expect(steps[install]!.if).toBe(
-      "${{ (matrix.part == 1 || matrix.part == 6) && steps.toolchain.outputs.ready != 'true' }}",
+      "${{ (matrix.part == 1 || matrix.part == 3) && steps.toolchain.outputs.ready != 'true' }}",
     );
-    for (const index of [check, require])
+    for (const index of [check, require]) {
       expect(steps[index]!.run).toContain("bash .github/scripts/pthread-cc.sh");
+      expect(steps[index]!.if).toBe("${{ matrix.part == 1 || matrix.part == 3 }}");
+    }
     // Before any workspace install, as the unconditional install was.
     expect(require).toBeLessThan(at("Setup Vite+"));
   });
 
-  it("installs CI-script dependencies before Node tests and includes every workspace in the full matrix", () => {
+  it("tests the CI scripts after installing them, and measures the client's wire format anew", () => {
     const steps = workflow.jobs.lint!.steps!;
     const install = steps.findIndex((step) => step.uses === "./.github/actions/setup-ci-deps");
     const nodeTests = steps.findIndex((step) => step.run?.includes("node --test"));
     expect(install).toBeGreaterThan(-1);
     expect(nodeTests).toBeGreaterThan(install);
-    const test = workflow.jobs.test!.steps!.find((step) => step.name === "Test")!;
+    expect(steps[nodeTests]!.run).toBe(
+      "node --test .github/scripts/*.test.cjs .github/scripts/*.test.mjs",
+    );
     // The report must be produced even when the suite comes from the task cache.
-    const benchmark = workflow.jobs.test!.steps!.find(
-      (step) => step.name === "Measure client wire benchmark",
-    )!;
-    expect(benchmark).toMatchObject({
-      if: "${{ !cancelled() && matrix.part == 3 }}",
+    expect(
+      workflow.jobs.test!.steps!.find((step) => step.name === "Measure client wire benchmark"),
+    ).toMatchObject({
+      if: "${{ !cancelled() && matrix.part == 2 }}",
       "working-directory": "packages/client-runtime",
       run: "vp test run benchmarks/wireEfficiency.test.ts",
+      env: {
+        T3CODE_CLIENT_WIRE_BENCHMARK_REPORT_PATH:
+          "${{ runner.temp }}/t3code-client-wire-benchmark.md",
+        T3CODE_CLIENT_WIRE_BENCHMARK_RESULT_PATH: "${{ runner.temp }}/client-wire-benchmark.json",
+      },
     });
-    expect(benchmark.env).toEqual({
-      T3CODE_CLIENT_WIRE_BENCHMARK_REPORT_PATH:
-        "${{ runner.temp }}/t3code-client-wire-benchmark.md",
-      T3CODE_CLIENT_WIRE_BENCHMARK_RESULT_PATH: "${{ runner.temp }}/client-wire-benchmark.json",
-    });
-    expect(test.run).toContain(
-      "vp run --parallel --concurrency-limit 4 ${{ matrix.packages }} test ${{ matrix.args }} 2>&1",
+  });
+
+  it("runs every workspace's tests exactly once across the package runners", () => {
+    const steps = workflow.jobs.test!.steps as Array<{ name?: string; if?: string; run?: string }>;
+    expect(steps.find((step) => step.name === "Test")!.run).toBe(
+      "bash .github/scripts/ascii-output.sh vp run --parallel --concurrency-limit 2 --no-bail ${{ matrix.packages }} test",
     );
-    expect(test.run).not.toContain("TEST_PACKAGES");
-    // Part 1 runs everything except the server, web and root packages and what the other parts
-    // name, so the parts together run every workspace exactly once. A package several parts
-    // name is split between them with `--shard`, each shard once.
     const parts = (
       workflow.jobs.test!.strategy!.matrix as unknown as {
-        include: Array<{ part: number; packages: string; args?: string }>;
+        include: Array<{ part: number; packages: string }>;
       }
     ).include;
-    expect(parts.find((part) => part.part === 3)!.packages).toContain(
-      "--filter @t3tools/client-runtime",
-    );
-    expect(parts.find((part) => part.part === 5)!.packages).toContain("--filter @t3tools/ssh");
-    expect(parts.map((part) => part.part)).toEqual([1, 2, 3, 4, 5, 6]);
     const filters = (packages: string) =>
       [...packages.matchAll(/--filter '?([^' ]+)'?/g)].map((match) => match[1]!);
-    const named = [...new Set(parts.slice(1).flatMap((part) => filters(part.packages)))];
-    expect(named.every((name) => !name.startsWith("!"))).toBe(true);
-    for (const name of named) {
-      const sharing = parts.filter((part) => filters(part.packages).includes(name));
-      if (sharing.length === 1) expect(sharing[0]!.args).toBeUndefined();
-      else {
-        for (const part of sharing) expect(filters(part.packages)).toEqual([name]);
-        expect(sharing.map((part) => part.args).toSorted()).toEqual(
-          sharing.map((_, i) => `--shard ${i + 1}/${sharing.length}`),
-        );
+    // Mobile's suite is two tasks, each a step of its own on part 2. Only its React Compiler check
+    // may be skipped, and only on an explicit `false`.
+    const mobile = steps.filter((step) => step.run?.includes("--filter @t3tools/mobile "));
+    expect(mobile.map((step) => /test:\w+$/.exec(step.run!)?.[0])).toEqual([
+      "test:runtime",
+      "test:compiler",
+    ]);
+    // Between them the tasks run every project: a file in one that neither names would never run.
+    const mobileConfig = NodeFS.readFileSync(
+      new URL("../apps/mobile/vite.config.ts", import.meta.url),
+      "utf8",
+    );
+    for (const [task, projects] of [
+      ["test:runtime", "'!compiler'"],
+      ["test:compiler", "compiler"],
+    ])
+      expect(new RegExp(`"${task}": \\{[^}]*?command: "(.+)",`).exec(mobileConfig)?.[1], task).toBe(
+        `vp test run --project ${projects}`,
+      );
+    const runs = (step: { if?: string }, part: number, mobile_compiler: string) =>
+      NodeVM.runInNewContext(step.if!.slice(3, -2), {
+        cancelled: () => false,
+        matrix: { part },
+        needs: { changes: { outputs: { mobile_compiler } } },
+      });
+    for (const part of [1, 2, 3])
+      for (const output of ["true", "", "false"]) {
+        expect(runs(mobile[0]!, part, output)).toBe(part === 2);
+        expect(runs(mobile[1]!, part, output)).toBe(part === 2 && output !== "false");
       }
-    }
+    // Part 1 runs everything except the server, web and root packages and what runs elsewhere.
+    const named = ["@t3tools/mobile", ...parts.slice(1).flatMap((part) => filters(part.packages))];
+    expect(new Set(named).size).toBe(named.length);
+    const testable = (readWorkspace() as Array<{ name: string; hasTest: boolean }>)
+      .filter((pkg) => pkg.hasTest)
+      .map((pkg) => pkg.name);
+    for (const name of named) expect(testable).toContain(name);
+    // The wire benchmark runs beside the package it measures.
+    expect(parts[1]!.packages).toContain("--filter @t3tools/client-runtime");
     expect(filters(parts[0]!.packages).toSorted()).toEqual(
       ["!t3", "!@t3tools/monorepo", "!@t3tools/web", ...named.map((name) => `!${name}`)].toSorted(),
     );

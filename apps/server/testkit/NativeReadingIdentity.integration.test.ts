@@ -19,7 +19,7 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { ServerConfig } from "../src/config.ts";
-import { layerFromPath as makeSqlitePersistenceLive } from "../src/persistence/Sqlite.ts";
+import { layerFromMigratedPath as makeSqlitePersistenceLive } from "../src/testUtils/migratedDatabaseFile.ts";
 import {
   makeClaudeAdapter,
   type ClaudeAgentSdkQueryOpenInput,
