@@ -6166,6 +6166,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             {keys.length > 0 ? (
               <div className="px-3 pb-2">
                 <PastedSecretChips
+                  key={attachmentTargetKey} // SCIENT-FORK: reveal and confirmation belong to one draft.
                   items={keys}
                   savedNames={savedNames}
                   busy={savingKeys}
