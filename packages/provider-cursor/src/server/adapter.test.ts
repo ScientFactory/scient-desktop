@@ -4172,6 +4172,28 @@ const fakeCursorBackend = Effect.gen(function* () {
       | undefined,
   };
   let runStream: NodeHttp.ServerResponse | undefined;
+  // SCIENT-FORK:START
+  // RunSSE opens the response stream. The SDK sends the actual run request separately
+  // via BidiAppend, in either order. A retried stream alone must not advance the goal.
+  type PendingRun = { stream?: NodeHttp.ServerResponse; hasInput?: boolean };
+  const pendingRuns = new Map<string, PendingRun>();
+  const pairRun = (request: NodeHttp.IncomingMessage, part: PendingRun) => {
+    const id = request.headers["x-request-id"];
+    if (typeof id !== "string" || !backend.reply) return;
+    const run = { ...pendingRuns.get(id), ...part };
+    const { stream } = run;
+    if (!stream || !run.hasInput) {
+      pendingRuns.set(id, run);
+      return;
+    }
+    pendingRuns.delete(id);
+    if (stream.destroyed) return;
+    for (const message of backend.reply()) stream.write(frame(message));
+    const end = frame(Buffer.from("{}"));
+    end.writeUInt8(2, 0);
+    stream.end(end);
+  };
+  // SCIENT-FORK:END
   const handleRequest = (request: NodeHttp.IncomingMessage, response: NodeHttp.ServerResponse) => {
     const chunks: Array<Buffer> = [];
     request.on("data", (chunk: Buffer) => chunks.push(chunk));
@@ -4219,10 +4241,7 @@ const fakeCursorBackend = Effect.gen(function* () {
         case "/agent.v1.AgentService/RunSSE":
           response.writeHead(200, { "content-type": "application/connect+proto" });
           if (backend.reply !== undefined) {
-            for (const message of backend.reply()) response.write(frame(message));
-            const end = frame(Buffer.from("{}"));
-            end.writeUInt8(2, 0);
-            response.end(end);
+            pairRun(request, { stream: response });
             return;
           }
           runStream = response;
@@ -4232,6 +4251,10 @@ const fakeCursorBackend = Effect.gen(function* () {
         case "/aiserver.v1.BidiService/BidiAppend": {
           const appended = protoGet(Buffer.concat(chunks), 1);
           const message = Buffer.from(appended?.toString() ?? "", "hex");
+          // Only AgentClientMessage.run_request (1) starts a turn.
+          if (backend.reply && protoGet(message, 1) !== undefined) {
+            pairRun(request, { hasInput: true });
+          }
           backend.onClientMessage?.(message, (reply) => runStream?.write(frame(reply)));
           const success = protoPath(message, [2, 10, 1]);
           if (success !== undefined) {
