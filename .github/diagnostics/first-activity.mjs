@@ -163,13 +163,16 @@ async function runOnce(target, round) {
       const at = (step) => mine.find((entry) => entry.step === step)?.at;
       const since = (value) => (value === undefined ? null : Math.round(value - seen.click));
       const first = { long:"text",burst:"text",text: "text", think: "thought", headed: "thought", tool: "tool", silent: "silent" }[kind];
-      result.samples.push({
+      const stages = Array.from(fs.readFileSync(path.join(home,"server-stderr.log"),"utf8").matchAll(/SENDSTAGE ([a-z]+) (\d+)/g), m=>[m[1],since(+m[2])]).filter(([,ms])=>ms>=-2 && ms<=since(prompt.at)+2);
+      const agentStages = marks.filter(m=>m.pid===prompt.pid && m.at<=prompt.at && ["spawned","initialize","new","prompt"].includes(m.step)).map(m=>[m.step,since(m.at)]);
+      result.samples.push({ stages, agentStages,
         kind, progress:seen.progress.map(since),cold: index === 0, token, clickAt: seen.click, prompt: since(prompt.at), user: since(seen.user), route: since(seen.route), downToClick: Math.round(seen.click - seen.down),
         sent: Object.fromEntries(mine.filter((entry) => entry.step !== "prompt").map((entry) => [entry.step, since(entry.at)])),
         firstSent: since(at(`first-${first}`)), thought: since(seen.thought), tool: since(seen.tool), text: since(seen.text), textInPage: since(seen.textInPage), complete: since(seen.complete),
         firstVisible: Math.min(...[seen.text,seen.thought,seen.tool].filter(v=>v!=null).map(since)),
       });
       const s = result.samples.at(-1);
+      if(!stages.some(([name])=>name==="opened")) throw Error("Missing dispatch timeline");
       if (s[first]!==s.firstVisible || !s.sent["last-text"] || !s.textInPage) throw Error("Missing activity: "+kind);
       const chunks=Object.keys(s.sent).filter(k=>k.startsWith('chunk-')).length;
       log('visible chunk markers',s.progress.length,'of',chunks);

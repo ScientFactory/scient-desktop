@@ -51,8 +51,10 @@ const cancelled = new Set();
 async function handle({ method, params = {} }) {
   switch (method) {
     case "initialize":
+      mark("initialize");
       return { protocolVersion: 1, agentCapabilities: { loadSession: true, promptCapabilities: { image: false, audio: false, embeddedContext: true } }, authMethods: [], agentInfo: { name: "first-answer", version: "1" } };
     case "session/new":
+      mark("new");
       return { sessionId: crypto.randomUUID(), models };
     case "session/load":
     case "session/resume":
@@ -85,13 +87,13 @@ async function handle({ method, params = {} }) {
           }
           const words = body.match(/\S+\s*/g);
           // Replace one word per chunk while preserving punctuation and paragraph boundaries.
-          for(let start=0;start<words.length;start+=WORDS){
+          if(kind==="text") for(let start=0;start<words.length;start+=WORDS){
             const index=Math.min(start+WORDS-1,words.length-2);
             if(index>=start) words[index]=words[index].replace(/[a-z]+/i,'p'+String(start/WORDS).padStart(3,'0'));
           }
           for (let at = 0; at < words.length; at += WORDS) {
             update({ sessionUpdate: kind === "thought" ? "agent_thought_chunk" : "agent_message_chunk", content: { type: "text", text: words.slice(at, at + WORDS).join("") } });
-            mark('chunk-'+(at/WORDS),{token: token[0]});
+            if(kind==='text') mark('chunk-'+(at/WORDS),{token: token[0]});
             if (at === 0) mark(`first-${kind}`, { token: token[0] });
             if (at + WORDS >= words.length) mark(`last-${kind}`, { token: token[0] });
             await sleep(token[1]==="long"?150:token[1]==="burst"&&at===15?1060:GAP_MS);

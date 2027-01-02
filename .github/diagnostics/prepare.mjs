@@ -26,3 +26,27 @@ patch("candidate/apps/server/src/orchestration-v2/assistantStreaming.ts",[
             (previous?.held ? previous.dueAt : now + (thinking ? 150 : 300)) :
           event.type === "turn_item.updated" &&`],
 ]);
+// Timings only. No request identifiers, prompt content, paths or connector data.
+const stamp = tag => 'process.stderr.write("SENDSTAGE '+tag+' "+Date.now()+"\\n");';
+const before = (key,tag) => [key,stamp(tag)+'\n'+key];
+for(const side of ['candidate','reference']){
+  const root = side + '/apps/server/src/orchestration-v2/';
+  patch(root+'ProviderTurnStartService.ts',[
+    before('const { runId, threadId } = input;', 'admission'),
+    before('const baseline =\n        run.startedAt', 'fork'),
+    before('const sessionResult = yield* Effect.result(', 'opening'),
+    before('const session = sessionResult.success;', 'opened'),
+    before('const launch = runExecution.startRootRun({', 'launch'),
+    before('const { providerThread: targetThread, retryHandoff } = deliveryTarget;', 'handoff')
+  ]);
+  patch(root+'RunExecutionService.ts',[
+    before('yield* checkpointService\n        .captureBaseline({', 'capturing'),
+    before('    });\n\n    return RunExecutionServiceV2.of({', 'captured'),
+    before(side === 'candidate' ? 'yield* (input.baseline ?? captureRunBaseline(input)).pipe(' : 'yield* input.baseline ?? captureRunBaseline(input);', 'join'),
+    before('if (\n            input.shouldStartProviderTurn !== undefined &&','ready'),
+    before('const startTurn =\n','adapter')
+  ]);
+}
+patch('candidate/apps/server/src/scient/extensions/connectors/ConnectorRuntime.ts',[
+  ['yield* followSourceControlNow;\n      const initial = yield* store.read;',stamp('follow')+'\n      yield* followSourceControlNow;\n      '+stamp('followed')+'\n      const initial = yield* store.read;']
+]);
