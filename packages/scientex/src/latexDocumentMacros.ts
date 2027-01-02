@@ -98,6 +98,9 @@ export const writtenMathDefinitions = new WeakMap<DocumentMathMacro, string>();
 /** Names beside a macro table that the document gives a meaning the table does not hold. */
 export const unreadMathNames = new WeakMap<object, ReadonlySet<string>>();
 
+/** The author's own name for an unnumbered row, such as `\nn`. */
+const unnumberedRow = /^\s*\\(nonumber|notag)\s*$/u;
+
 /** Literal preamble definitions only; this adapter does not execute TeX or package code. */
 export function latexDocumentMathSetup(source: string) {
   const packages = latexPackageInventory(source);
@@ -220,7 +223,8 @@ export function latexDocumentMathSetup(source: string) {
       if (origin) copied.set(name, origin);
       declared.add(name);
       candidates.delete(name);
-      if (known) {
+      // Equation counting reads only a definition of an unnumbered row, never a copy.
+      if (known && !unnumberedRow.test(known.def)) {
         candidates.set(name, { ...known });
         unsupported.delete(name);
       } else {
@@ -319,12 +323,18 @@ export function latexDocumentMathSetup(source: string) {
       (command === "DeclareMathOperator"
         ? `\\operatorname${starred ? "*" : ""}{${body.body}}`
         : body.body);
+    // Accept the forms equation counting follows, or the row would print a number it lacks.
+    const unnumbered =
+      unnumberedRow.test(definition) &&
+      ["newcommand", "renewcommand", "providecommand", "def"].includes(command) &&
+      preamble[skipSpace(preamble, named.end)] === "{";
     const parameters = definition.replace(/\\(?:[A-Za-z]+|[^\r\n])/gu, "");
     supported &&=
       definition.length <= 4096 &&
-      !/\\(?:if[A-Za-z]*|else|fi|csname|endcsname|catcode|let|newcommand|renewcommand|providecommand|def|gdef|edef|xdef|input|include|usepackage|RequirePackage|label|tag|notag|nonumber|setcounter|addtocounter)\b/u.test(
-        definition,
-      ) &&
+      (unnumbered ||
+        !/\\(?:if[A-Za-z]*|else|fi|csname|endcsname|catcode|let|newcommand|renewcommand|providecommand|def|gdef|edef|xdef|input|include|usepackage|RequirePackage|label|tag|notag|nonumber|setcounter|addtocounter)\b/u.test(
+          definition,
+        )) &&
       !/\\(?:begin|end)\s*\{(?:equation|align|gather|multline|document)\*?\}/u.test(definition) &&
       !/#(?![1-9])/u.test(parameters) &&
       ![...parameters.matchAll(/#([1-9])/gu)].some((match) => Number(match[1]) > args);
@@ -348,6 +358,13 @@ export function latexDocumentMathSetup(source: string) {
       candidates.delete(name);
       unsupported.add(name);
     }
+  for (const [name, macro] of candidates) {
+    const target = unnumberedRow.exec(macro.def)?.[1];
+    if (target && declared.has(target)) {
+      candidates.delete(name);
+      unsupported.add(name);
+    }
+  }
   // Bound expansion and reject both recursive definitions and aliases to them.
   const costs = new Map<string, number>();
   const cost = (name: string, path: Set<string>): number => {
@@ -359,7 +376,9 @@ export function latexDocumentMathSetup(source: string) {
     const nextPath = new Set(path).add(name);
     let size = macro.def.length;
     for (const command of latexCommands(macro.def)) {
-      size += cost(command[1]!, nextPath);
+      // Equation counting does not look for an unnumbered row inside another definition.
+      const inner = candidates.get(command[1]!);
+      size += inner && unnumberedRow.test(inner.def) ? Infinity : cost(command[1]!, nextPath);
       if (size > 16384) break;
     }
     costs.set(name, size);
