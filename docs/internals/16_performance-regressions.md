@@ -18,7 +18,9 @@ For a manual run, choose the reference branch `main` or the T3 commit recorded i
 candidate's `upstream-state.json`. Ordinary PRs and the merge queue run no extra benchmarks.
 
 For each pair, one Linux runner measures both revisions in A, B, B, A order. A is the reference.
-On PRs, B is GitHub’s test merge with that base.
+On PRs, B is GitHub’s test merge. The main comparison takes A from the first parent of
+that merge and verifies the second parent is the PR head. The base SHA in the event
+can be older than the base used to build the merge.
 The server uses synthetic state without provider turns. Its heap samples precede the first
 message language analysis and citation style search. Both modules stay loaded after use.
 Chromium loads production builds,
