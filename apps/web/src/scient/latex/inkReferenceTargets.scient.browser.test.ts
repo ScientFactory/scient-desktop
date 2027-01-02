@@ -146,6 +146,85 @@ it("uses the current compiled order and rejects compiled output with a different
   expect(p.session.current().source).toBe(p.f.initial);
 });
 
+it("aligns tags to the actual math rows and follows a starred tag", () => {
+  using p = paper(
+    "See \\ref{last}.\r\n\r\n" +
+      "Body.\r\n\r\n".repeat(30) +
+      String.raw`\begin{align}a&=b\label{one}\\c&=d\notag\\
+       e&=\begin{pmatrix}1\\2\\3\\4\\5\end{pmatrix}\label{two}\\
+       f&=g\tag*{End}\label{last}\end{align}` +
+      "\r\n\r\n" +
+      "After.\r\n\r\n".repeat(30),
+    {},
+    "\\usepackage{amsmath}\r\n",
+  );
+  const link = p.host.querySelector<HTMLElement>('[data-ink-equation-target="End"]')!;
+  link.click();
+  const tag = p.host.querySelector<HTMLElement>('[data-ink-equation="End"]')!;
+  const display = tag.parentElement!.closest("[data-ink-equation]")!;
+  const lines = display.querySelectorAll("[data-ink-aligned] > mtr");
+  const center = (element: Element) => {
+    const rect = element.getBoundingClientRect();
+    return rect.top + rect.height / 2;
+  };
+  expect(lines).toHaveLength(4);
+  for (const [index, text] of [
+    [0, "(1)"],
+    [2, "(2)"],
+    [3, "End"],
+  ] as const) {
+    const label = display.querySelector(`[data-ink-equation="${text}"]`)!;
+    expect(label.textContent).toBe(text);
+    expect(Math.abs(center(label) - center(lines[index]!))).toBeLessThan(3);
+  }
+  const viewport = p.host.getBoundingClientRect();
+  expect(center(tag)).toBeGreaterThanOrEqual(viewport.top);
+  expect(center(tag)).toBeLessThan(viewport.bottom);
+  expect(p.f.writes).toEqual([]);
+});
+
+it("places tags in one right gutter when the number of alignment points varies", () => {
+  using p = paper(
+    String.raw`\begin{align}a&=b&c&=d\\e&=f\\g&=h\end{align}`,
+    {},
+    "\\usepackage{amsmath}\r\n",
+  );
+  const display = p.host.querySelector<HTMLElement>("[data-ink-equation]")!;
+  const box = display.getBoundingClientRect();
+  const tags = [...display.querySelectorAll("[data-ink-equation]")];
+  expect(tags.map((tag) => tag.textContent)).toEqual(["(1)", "(2)", "(3)"]);
+  for (const tag of tags) {
+    const bounds = tag.getBoundingClientRect();
+    expect(Math.abs(box.right - bounds.right)).toBeLessThan(4);
+  }
+  const terms = [...display.querySelectorAll("[data-ink-aligned] > mtr:first-child mi")];
+  expect(terms).toHaveLength(4);
+  const left = terms[0]!.getBoundingClientRect().left - box.left;
+  const right = box.right - terms.at(-1)!.getBoundingClientRect().right;
+  expect(Math.abs(left - right)).toBeLessThan(4);
+});
+
+it("leaves every term and label reachable on a narrow page", () => {
+  using p = paper(
+    String.raw`\begin{align}a&=${"a+b+".repeat(44)}c\\d&=e\end{align}`,
+    {},
+    "\\usepackage{amsmath}\r\n",
+  );
+  p.host.style.width = "300px";
+  const box = p.host.querySelector<HTMLElement>("[data-ink-scrollable]")!;
+  const first = box.querySelector("mi")!;
+  const last = box.querySelector('[data-ink-equation="(2)"]')!;
+  expect(first.getBoundingClientRect().left).toBeGreaterThanOrEqual(
+    box.getBoundingClientRect().left,
+  );
+  expect(box.scrollWidth).toBeGreaterThan(box.clientWidth);
+  box.scrollLeft = box.scrollWidth;
+  expect(last.getBoundingClientRect().right).toBeLessThanOrEqual(
+    box.getBoundingClientRect().right + 1,
+  );
+  expect(p.f.writes).toEqual([]);
+});
+
 it("targets separate displays inside one long proof and returns to the citation without writing", async () => {
   using p = paper(
     "See \\eqref{eq:a} and \\eqref{eq:b}.\r\n\r\n" +

@@ -391,7 +391,18 @@ function readDisplay(state: BlockState): InkNode | null | undefined {
     }
     const tree = displayCell(state, state.source, 0);
     if (!tree) return null;
-    state.equationNumber = tree.equationNumber ?? state.context.equationNumbers.get(state.block.id);
+    const rows = state.context.equationRows.get(state.block.id);
+    state.equationNumber = tree.equationNumber ?? rows?.find(Boolean);
+    if (
+      rows &&
+      rows.length > 1 &&
+      tree.kind === "row" &&
+      tree.items[0]?.kind === "grid" &&
+      tree.items[0].env === "aligned" &&
+      tree.items[0].rows.length === rows.length
+    ) {
+      state.equationRows = rows;
+    }
     if (state.equationNumber) state.rich = true;
     return tree;
   }
@@ -1181,18 +1192,7 @@ export function describe(
               }
             : {}),
           ...(state.equationNumber ? { equationNumber: state.equationNumber } : {}),
-          ...(state.equationNumber &&
-          /^\s*\\begin\{subequations\}/u.test(state.source) &&
-          tree.kind === "row" &&
-          tree.items[0]?.kind === "grid" &&
-          tree.items[0].env === "aligned"
-            ? {
-                equationRows: tree.items[0].rows.map(
-                  (_, index) =>
-                    state.equationNumber!.slice(0, -1) + String.fromCharCode(97 + index) + ")",
-                ),
-              }
-            : {}),
+          ...(state.equationRows ? { equationRows: state.equationRows } : {}),
           ...(state.alignment ? { alignment: state.alignment } : {}),
           ...(/^\s*\\noindent\b/u.test(state.source) ? { noIndent: true } : {}),
           ...(state.context.noteStarts.has(state.block.id)

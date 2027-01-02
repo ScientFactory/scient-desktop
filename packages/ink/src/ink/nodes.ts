@@ -167,6 +167,42 @@ function braceOutline(vertical: boolean, over = false) {
   return layer;
 }
 
+function numberAlignment(aligned: MathMLElement, numbers: readonly string[]) {
+  // The label shares its row with the formula. A fraction or matrix can make
+  // that row arbitrarily taller than its neighbours.
+  aligned.style.width = "100cqi";
+  const rows = Array.from(aligned.children);
+  const width = rows.reduce((size, tr) => Math.max(size, tr.childElementCount), 0);
+  for (const [i, tr] of rows.entries()) {
+    if (tr.childElementCount < width) {
+      const space = math("mtd");
+      space.setAttribute("columnspan", String(width - tr.childElementCount));
+      space.style.padding = "0";
+      tr.append(space);
+    }
+    const gap = math("mtd");
+    gap.style.cssText = "width:50%;padding:0 .5em 0 0;user-select:none";
+    gap.setAttribute("aria-hidden", "true");
+    gap.style.visibility = "hidden";
+    const tag = math("mtd");
+    tag.style.cssText =
+      "width:50%;text-align:right;justify-items:end;padding:0 0 0 .5em;vertical-align:middle";
+    const number = numbers[i];
+    if (number) {
+      const label = math("mtext");
+      label.dataset.inkEquation = number;
+      label.textContent = number;
+      tag.append(label);
+      // Mirror the intrinsic tag width so the formula stays centred.
+      const extent = math("mtext");
+      extent.textContent = number;
+      gap.append(extent);
+    }
+    tr.prepend(gap);
+    tr.append(tag);
+  }
+}
+
 export function renderEquationNumber(
   target: HTMLElement,
   draw: DrawNode,
@@ -176,12 +212,10 @@ export function renderEquationNumber(
 ) {
   const row = document.createElement("div");
   row.style.cssText = "display:flex;align-items:center;justify-content:space-between;width:100%";
-  const leftPad = document.createElement("span");
   // Balance short displays about the page centre. Let a wide formula
   // consume the left gutter before it has to scroll past the number.
   row.style.containerType = "inline-size";
-  row.dataset.inkEquation = equationNumber;
-  leftPad.style.flex = "1 0 0";
+  row.dataset.inkEquation = "";
   const body = document.createElement("div");
   body.style.cssText = "flex:0 1 auto;min-width:0;scrollbar-width:none";
   const formula = formulaElement(true);
@@ -190,32 +224,26 @@ export function renderEquationNumber(
   body.dataset.inkScrollable = "";
   body.style.overflowX = "auto";
   body.style.paddingBlock = numbers ? ".37em" : ".14em .28em";
-  const num = document.createElement("span");
-  num.style.cssText =
-    "flex:1 0 0;min-width:max-content;text-align:right;font-size:1em;color:inherit;font-style:normal;font-weight:normal";
-  // Only the label needs a minimum gap. Including it in the label's
-  // intrinsic width preserves symmetric flex gutters on short equations,
-  // while a squeezed display can use the entire empty left gutter.
-  num.style.textIndent = ".5em";
-  if (
-    numbers &&
-    tree.kind === "row" &&
-    tree.items[0]?.kind === "grid" &&
-    numbers.length === tree.items[0].rows.length
-  ) {
-    num.style.cssText +=
-      ";align-self:stretch;display:grid;align-items:center;padding-block:.37em;grid-auto-rows:1fr";
-    for (const number of numbers) {
-      const line = document.createElement("span");
-      line.textContent = number;
-      line.dataset.inkEquation = number;
-      num.append(line);
-    }
+  const aligned = numbers && formula.querySelector<MathMLElement>("[data-ink-aligned]");
+  if (aligned && aligned.children.length === numbers.length) {
+    numberAlignment(aligned, numbers);
+    body.style.flex = "1 1 auto";
+    row.append(body);
   } else {
+    row.dataset.inkEquation = equationNumber;
+    const leftPad = document.createElement("span");
+    leftPad.style.flex = "1 0 0";
+    const num = document.createElement("span");
+    num.style.cssText =
+      "flex:1 0 0;min-width:max-content;text-align:right;font-size:1em;color:inherit;font-style:normal;font-weight:normal";
+    // Only the label needs a minimum gap. Including it in the label's
+    // intrinsic width preserves symmetric flex gutters on short equations,
+    // while a squeezed display can use the entire empty left gutter.
+    num.style.textIndent = ".5em";
     row.style.alignItems = "baseline";
     num.textContent = equationNumber;
+    row.append(leftPad, body, num);
   }
-  row.append(leftPad, body, num);
   target.append(row);
 }
 

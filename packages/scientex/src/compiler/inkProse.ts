@@ -1,3 +1,4 @@
+import { numberDisplay } from "./inkEquationNumbers";
 import { abstractScope } from "./abstractScope";
 import { textSymbol, textAccent } from "./tokens";
 import { isBalancedLatexSlice, matchingEnvironmentEnd } from "./syntax";
@@ -22,14 +23,10 @@ import {
 import { crossReferenceText } from "./inkCrossReference";
 import {
   DocumentCounters,
-  STEP_AND_TAG,
   numberingInput,
-  labelsIn,
-  numberedRows,
   numberingParts,
   numberingShorthands,
   type DisplayShorthands,
-  type NumberedDisplay,
 } from "./inkCounters";
 import { sampleParagraphs } from "./inkSampleText";
 import { macroOrigins } from "./inkBlockMacros";
@@ -119,7 +116,7 @@ export type InkContext = {
   pageLeads: Set<string>;
   headingSuccessors: Map<string, number>;
   figureNumbers: Map<string, string>;
-  equationNumbers: Map<string, string>;
+  equationRows: Map<string, readonly string[]>;
   nestedNumbers: Map<string, string[]>;
   headings: Map<string, string>;
   headingsList: readonly {
@@ -212,7 +209,7 @@ export function inkContext(
     subfigures = new Map<string, string>(),
     tableNumbers = new Map<string, string>(),
     figureNumbers = new Map<string, string>(),
-    equationNumbers = new Map<string, string>(),
+    equationRows = new Map<string, readonly string[]>(),
     nestedNumbers = new Map<string, string[]>(),
     headings = new Map<string, string>();
   const headingsList: { level: number; number: string; label: string }[] = [];
@@ -280,33 +277,11 @@ export function inkContext(
   const recordPlace = (key: string, at: Place) => {
     if (at) record(key, at.number, at.kind, at.type);
   };
-  /** Numbers the rows of one display, and resolves their labels. */
-  function numberRows(display: NumberedDisplay, next: () => string) {
-    let first = "";
-    let labels: string[] = [];
-    for (const row of numberedRows(display)) {
-      // LaTeX carries a label on a row without a number to the next row that has one.
-      labels.push(...labelsIn(row));
-      const steps = STEP_AND_TAG.test(row);
-      const tag = !steps && /\\tag(?![A-Za-z])\*?\s*(?:\{([^{}\\$]*)\})?/u.exec(row);
-      let number = tag ? (tag[1] ?? "") : undefined;
-      if (!tag) {
-        if (!steps && (display.env.endsWith("*") || /\\(?:notag|nonumber)(?![A-Za-z])/u.test(row)))
-          continue;
-        if (shownEquations && !labels.some((label) => shownEquations.has(label))) {
-          for (const label of labels) recordPlace(label, place);
-          labels = [];
-          continue;
-        }
-        number = next();
-        first ||= number;
-      }
-      for (const label of labels) record(label, number!, "equation");
-      labels = [];
-    }
-    for (const label of labels) record(label, "", "equation");
-    return first;
-  }
+  const equationLabel = (key: string, value?: string, target?: string) => {
+    if (value === undefined) return recordPlace(key, place);
+    record(key, value, "equation");
+    if (target) equationTargets.set(key, target);
+  };
   /** Counts a heading and resolves the labels in its title. */
   function numberHeading(command: string, labels: readonly string[]) {
     const printed = counters.stepHeading(command);
@@ -360,16 +335,20 @@ export function inkContext(
       else if (part.kind === "uncounted") counters.forget("equation");
       else if (part.kind === "unclosed") unclosed = source.slice(part.at);
       else if (part.kind === "display") {
-        const number = numberRows(part, open.findLast(({ next }) => next)?.next ?? nextEquation);
-        if (whole && number) equationNumbers.set(blockId, "(" + number + ")");
-        if (part.env === "equation" && !continued) nested.push(number && "(" + number + ")");
+        const rows = numberDisplay(part, {
+          counters,
+          next: open.findLast(({ next }) => next)?.next ?? nextEquation,
+          shown: shownEquations,
+          label: equationLabel,
+        });
+        if (whole && rows.some(Boolean)) equationRows.set(blockId, rows);
+        if (part.env === "equation" && !continued) nested.push(rows[0] ?? "");
         continued = false;
       } else if (part.kind === "open") {
         const { env } = part;
         const outer = place;
         if (env === "subequations") {
           const base = nextEquation();
-          if (whole && base) equationNumbers.set(blockId, "(" + base + ")");
           place = { number: base, kind: "equation" };
           let letter = 0;
           const next = () => {
@@ -613,7 +592,7 @@ export function inkContext(
     pageLeads,
     headingSuccessors,
     figureNumbers,
-    equationNumbers,
+    equationRows,
     nestedNumbers,
     colors,
     customEnvs,

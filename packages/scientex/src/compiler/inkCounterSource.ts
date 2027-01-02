@@ -122,10 +122,6 @@ export function numberingShorthands(
   return own;
 }
 
-/** `\addtocounter{equation}{1}\tag{\theequation}` numbers one row of an unnumbered display. */
-export const STEP_AND_TAG =
-  /\\(?:addtocounter\{equation\}\{1\}|(?:ref)?stepcounter\{equation\})\s*\\tag\{\\theequation\}/u;
-
 /** A format no number can be printed from. */
 export const UNREADABLE = "\\unreadable";
 
@@ -151,15 +147,15 @@ export function numberedRows({ env, body }: NumberedDisplay): string[] {
   const rows: string[] = [];
   let depth = 0;
   let from = 0;
-  for (const match of body.matchAll(/\\begin\s*\{|\\end\s*\{|\\[^]|[{}]/gu)) {
+  for (const match of body.matchAll(/\\begin\s*\{|\\end\s*\{|\\cr(?![a-zA-Z@])|\\[^]|[{}]/gu)) {
     const token = match[0];
     // The brace of `\begin{` and `\end{` is balanced by the one after the name.
     if (token.startsWith("\\begin")) depth += 2;
     else if (token === "{") depth++;
     else if (token === "}") depth--;
-    else if (!token.startsWith("\\end") && token === "\\\\" && !depth) {
+    else if (!depth && (token === "\\\\" || token === "\\cr")) {
       rows.push(body.slice(from, match.index));
-      from = match.index + 2;
+      from = match.index + token.length;
     }
   }
   rows.push(body.slice(from));
@@ -656,7 +652,10 @@ export function* numberingParts(
           body = labelsIn(body)
             .map((key) => `\\label{${key}}`)
             .join("");
-        if (!display.endsWith("*") || /\\tag(?![A-Za-z])/u.test(body))
+        if (
+          !display.endsWith("*") ||
+          /\\(?:tag(?![A-Za-z@])|(?:set|addto|(?:ref)?step)counter)/u.test(body)
+        )
           // Visual pairs the equations it draws with the `equation` displays here. One it does
           // not draw goes by another name that numbers alike.
           yield {

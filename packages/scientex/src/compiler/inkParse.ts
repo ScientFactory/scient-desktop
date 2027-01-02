@@ -866,7 +866,9 @@ export function parseMath(
           finishStep();
         }
         if (source[pos] === "*") return;
-        if (!source.startsWith(close, pos)) {
+        // A trailing break adds a numbered empty row in an AMS alignment.
+        // A matrix or an inner aligned environment simply ends there.
+        if (!source.startsWith(close, pos) || /^(?:align|alignat|flalign|gather)$/u.test(env)) {
           cells = [];
           continue;
         }
@@ -1485,6 +1487,7 @@ export function parseMath(
       }
       if (macros && (name === "label" || name === "tag" || name === "cline")) {
         if (name === "tag" && source[pos] === "*") pos++;
+        skipSpace();
         if (!skipBalanced("{", "}")) return;
         return glyph("");
       }

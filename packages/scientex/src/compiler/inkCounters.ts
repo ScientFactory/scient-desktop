@@ -11,15 +11,7 @@ import { numberingParts, UNREADABLE, type CounterChange } from "./inkCounterSour
 import type { LatexVisualSetup } from "./model";
 
 export { numberingInput } from "./inkCounterConditions";
-export {
-  labelsIn,
-  numberedRows,
-  numberingParts,
-  numberingShorthands,
-  STEP_AND_TAG,
-  type DisplayShorthands,
-  type NumberedDisplay,
-} from "./inkCounterSource";
+export { numberingParts, numberingShorthands, type DisplayShorthands } from "./inkCounterSource";
 
 function roman(value: number): string {
   let rest = value;
@@ -384,6 +376,11 @@ export class DocumentCounters {
     return prefix === undefined || number === undefined ? undefined : (prefix + number).trim();
   }
 
+  /** Read the counter references and literal text a tag can contain. */
+  tagText(source: string) {
+    return this.print(source.trim());
+  }
+
   private printed(name: string, budget = { parts: 64 }): string | undefined {
     const format = this.state.formats.get(name);
     const written =
@@ -399,7 +396,7 @@ export class DocumentCounters {
    */
   private print(format: string, budget = { parts: 64 }): string | undefined {
     const part =
-      /\\the([A-Za-z]+)|\\@?(arabic|[Aa]lph|[Rr]oman)(?:\s*\{\s*([A-Za-z]+)\s*\}|\\c@([A-Za-z]+))|([A-Za-z0-9.,:;()[\]/*'+ -]+)|(~|\\ )|(\\,)|[{}]|\\(?:protect|relax|noindent|unskip|(?:text|math)?(?:rm|bf|it|sf|tt|up)|textnormal|normalfont|(?:rm|bf|sf|tt)(?:family|series)|(?:it|up)shape|mbox)(?![A-Za-z@])/uy;
+      /\\the([A-Za-z]+)|\\@?(arabic|[Aa]lph|[Rr]oman)(?:\s*\{\s*([A-Za-z]+)\s*\}|\\c@([A-Za-z]+))|([A-Za-z0-9.,:;()[\]/*'+ -]+)|(~|\\ )|(\\,)|[{}]|\\(?:protect|relax|noindent|unskip|(?:text|math)?(?:rm|bf|it|sf|tt|up)|text|textnormal|normalfont|(?:rm|bf|sf|tt)(?:family|series)|(?:it|up)shape|mbox)(?![A-Za-z@])/uy;
     let text = "";
     for (let at = 0; at < format.length; at = part.lastIndex) {
       part.lastIndex = at;

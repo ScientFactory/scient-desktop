@@ -96,6 +96,10 @@ const invocationEdits = new WeakSet<Step>();
 // Diffing equal adjacent text on the way back can choose a different
 // occurrence. Preserve the exact coordinates used by the saved history.
 const inverseDeltas = new WeakMap<HistoryStep, Delta>();
+function sameRows(a: readonly string[] | undefined, b: readonly string[] | undefined) {
+  return a === b || (!!a && a.length === b?.length && a.every((value, i) => value === b[i]));
+}
+
 function sameOwner(a: SourceOwner, b: SourceOwner) {
   return (
     a.documentId === b.documentId &&
@@ -1003,8 +1007,8 @@ export function createInkSession(
         previous.headingSuccessors.get(id) === context.headingSuccessors.get(id) &&
         previous.tableNumbers.get(id) === context.tableNumbers.get(id) &&
         !(countersChanged && /\\begin\{equation\}[\s\S]*?\\label\{/u.test(entry.source)) &&
-        previous.equationNumbers.get(id) === context.equationNumbers.get(id) &&
-        previous.nestedNumbers.get(id)?.join() === context.nestedNumbers.get(id)?.join() &&
+        sameRows(previous.equationRows.get(id), context.equationRows.get(id)) &&
+        sameRows(previous.nestedNumbers.get(id), context.nestedNumbers.get(id)) &&
         previous.algorithmNumbers.get(id) === context.algorithmNumbers.get(id) &&
         previous.slideNumbers.get(id) === context.slideNumbers.get(id)
       )

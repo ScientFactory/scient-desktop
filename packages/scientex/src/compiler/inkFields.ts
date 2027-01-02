@@ -130,6 +130,7 @@ export class BlockState {
   statement: InkBlock["statement"];
   spacing: number | undefined;
   equationNumber: string | undefined;
+  equationRows: InkBlock["equationRows"];
   alignment: InkBlock["alignment"];
   callout: InkBlock["callout"];
   columns: InkBlock["columns"];
@@ -416,7 +417,7 @@ export function registerCell(
       case "row": {
         if (numberedDisplays.has(n)) {
           const number = state.context.nestedNumbers.get(state.block.id)?.[state.nestedDisplay++];
-          if (number && !n.equationNumber) n.equationNumber = number;
+          if (number) n.equationNumber = number;
         }
         if (n.mathGroup) state.rich = true;
         // A macro can introduce an accent, a font or a fence without
