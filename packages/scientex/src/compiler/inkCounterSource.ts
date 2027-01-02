@@ -1,5 +1,6 @@
 import { latexArgumentTest, latexOpensConditional } from "../latexDocumentOwnCommands";
 import { latexSourceArgument, maskLatexSource } from "../latexSourceSyntax";
+import { labelArgument, labelsIn, literalLabelKey } from "../latexLabelKeys";
 import { classDefinitions, declaredClass, HEADING_LEVELS } from "./inkCounterClasses";
 import { COPIED } from "./inkCounterConditions";
 import { expandMathMacro } from "./inkMathExpansion";
@@ -86,10 +87,6 @@ export function numberingShorthands(
 
 /** A format no number can be printed from. */
 export const UNREADABLE = "\\unreadable";
-
-const LABEL = /\\label\s*\{([^{}\\%#]+)\}/gu;
-export const labelsIn = (source: string) =>
-  Array.from(source.matchAll(LABEL), (match) => match[1]!.replace(/\s+/gu, " "));
 
 /** What cannot stand inside a display. */
 const HEADING = new RegExp(`\\\\(?:${[...HEADING_LEVELS.keys()].join("|")})(?![A-Za-z@])`, "u");
@@ -872,10 +869,10 @@ export function* numberingParts(
       continue;
     }
     if (name === "label") {
-      const argumentRange = latexSourceArgument(source, end);
+      const argumentRange = labelArgument(source, end);
       if (!argumentRange) continue;
       token.lastIndex = argumentRange.end;
-      const [key] = labelsIn(source.slice(at, argumentRange.end));
+      const key = literalLabelKey(argumentRange.value);
       if (key && labels()) yield { kind: "label", key };
       continue;
     }

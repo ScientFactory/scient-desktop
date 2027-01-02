@@ -22,6 +22,7 @@ import {
 import { latexVisualFontMetrics, latexVisualLayoutProfile } from "../latexVisualLayout";
 import { citationTarget, inkContext, numbersDisplays } from "./inkProse";
 import { sameDisplayTags } from "./inkDisplayTags";
+import { labelsIn } from "../latexLabelKeys";
 import { sameCitations, type InkBibliography } from "./inkCitations";
 import { type InkDocument, type InkPoint } from "../display";
 import {
@@ -791,8 +792,11 @@ export function createInkSession(
           if (sensitive(entry.source) || sensitive(next.source)) return false;
           const equation = /^\s*\\begin\{equation\}/u;
           if (equation.test(entry.source) && equation.test(next.source)) {
-            const label = /\\label\{([^{}\\%\s]+)\}/u;
-            return label.exec(entry.source)?.[1] === label.exec(next.source)?.[1];
+            const previous = labelsIn(entry.source);
+            const current = labelsIn(next.source);
+            return (
+              previous.length === current.length && previous.every((key, i) => key === current[i])
+            );
           }
           return !/\\begin\{/u.test(entry.source) && !/\\begin\{/u.test(next.source);
         }

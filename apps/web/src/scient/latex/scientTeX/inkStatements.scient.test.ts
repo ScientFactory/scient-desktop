@@ -146,10 +146,31 @@ describe("numbers LaTeX prints", () => {
   const statement = "\\begin{theorem}\\label{t}X\\end{theorem}";
   const equation = (label: string) => `\\begin{equation}\\label{${label}}x\\end{equation}\n\n`;
 
+  it("counts only requested equations when literal keys contain groups", () => {
+    // A missing request shifts every later number until the next reset.
+    const source = paper(
+      "\\usepackage{mathtools}\\mathtoolsset{showonlyrefs}",
+      ["f^{[n]}", "free", "middle", "hat{A}", "pair{a,b}", "last"].map(equation).join("") +
+        "See \\eqref{f^{[n]}}, \\eqref{middle}, \\eqref{hat{A}} and \\eqref{last}." +
+        "\n\nMath $x+\\ref{f^{[n]}}$.\\noeqref{pair{a,b}}",
+    );
+    const { blocks } = open(source);
+    expect(blocks.slice(0, 6).map((block) => block.equationNumber)).toEqual([
+      "(1)",
+      undefined,
+      "(2)",
+      "(3)",
+      "(4)",
+      "(5)",
+    ]);
+    expect(printed(blocks[6]!.tree)).toBe("See (1), (2), (3) and (5).");
+    expect(printed(blocks[7]!.tree)).toBe("Math x+1.");
+  });
+
   it("updates earlier equations and later references on insert and undo", () => {
     const source = paper(
       "\\usepackage{mathtools}\\mathtoolsset{showonlyrefs}",
-      equation("a") + equation("b") + "Here is an example. See \\refeq{b}.",
+      equation("f^{[n]}") + equation("b") + "Here is an example. See \\refeq{b}.",
     );
     const { session } = open(source);
     const p = session.paper;
@@ -160,13 +181,24 @@ describe("numbers LaTeX prints", () => {
     ];
     const before = [undefined, "(1)", "Here is an example. See 1."];
     expect(read()).toEqual(before);
+    for (const key of ["a}{b", "a{", "a}\\\\input{x}", "a^^41", "#1"]) {
+      expect(
+        p.command!(p.revision, { block: 2, field: 0, caret: 4 }, 4, {
+          kind: "insertReference",
+          command: "eqref",
+          key,
+        }),
+      ).toBe(false);
+    }
+    expect(session.source()).toBe(source);
     expect(
       p.command!(p.revision, { block: 2, field: 0, caret: 4 }, 4, {
         kind: "insertReference",
         command: "eqref",
-        key: "a",
+        key: "f^{[n]}",
       }),
     ).toBe(true);
+    expect(session.source()).toBe(source.replace("Here", "Here\\eqref{f^{[n]}}"));
     expect(read()).toEqual(["(1)", "(2)", "Here(1) is an example. See 2."]);
     expect(p.history(false)).toBe(true);
     expect(read()).toEqual(before);

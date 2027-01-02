@@ -2,6 +2,7 @@ import { latexSourceArgument, latexWithoutComments } from "../latexSourceSyntax"
 import type { LatexVisualSetup } from "./model";
 import type { InkContext } from "./inkProse";
 import { readLabel } from "./inkReferenceReads";
+import { labelListParts } from "../latexLabelKeys";
 
 type CrossReferenceContext = Pick<InkContext, "preamble" | "setup" | "labels" | "reads">;
 
@@ -131,7 +132,7 @@ export function crossReferenceText(
     return { text, target, resolved: !!number };
   }
   if (command !== "cref" && command !== "Cref" && command !== "autoref") return;
-  const keys = command === "autoref" ? [argument] : argument.split(",");
+  const keys = command === "autoref" ? [argument] : labelListParts(argument);
   const targets = keys.map((key) => readLabel(context, key.trim()));
   const parts = targets.map((target) => {
     if (!target?.number) return "?";

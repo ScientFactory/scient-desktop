@@ -16,6 +16,7 @@ import {
   type LatexReferenceChoice,
 } from "../latexAuthoringModel";
 import { latexRepeatedLabels } from "../latexLabelAuthoring";
+import { canInsertLabelKey } from "@scientfactory/scientex/latexLabelKeys";
 import {
   LIBRARY_BIBLIOGRAPHY_HINT,
   libraryLatexCitationChoices,
@@ -267,26 +268,30 @@ export function LatexReferenceDialogView(
     .filter(({ entry }) =>
       `${entry.title} ${entry.key} ${entry.detail}`.toLowerCase().includes(query.toLowerCase()),
     );
+  const blocked = (value: string) => {
+    if (pending || objectsPending) return true;
+    if (mode === "reference") {
+      const count = counts.get(value) ?? 0;
+      return count > 1 || !canInsertLabelKey(value, count === 1);
+    }
+    const keys = value.split(",").map((item) => item.trim());
+    return (
+      new Set(keys).size !== keys.length ||
+      keys.some((k) => !k || /[{}\\%\s#~\u0000-\u001f\u007f]/u.test(k) || (counts.get(k) ?? 0) > 1)
+    );
+  };
   const insert = (command: string, key: string) => {
-    if (pending || objectsPending || key.split(",").some((k) => (counts.get(k.trim()) ?? 0) > 1))
-      return;
+    if (blocked(key)) return;
     finishNow(false, { command, key });
     props.onOpenChange(false);
   };
-  // BibTeX and LaTeX take `&`, `$` and `^` in a key (ADS keys have them); not these.
-  const validKeys = (value: string) =>
-    value
-      .split(",")
-      .every(
-        (item) => Boolean(item.trim()) && !/[{}\\%\s#~\u0000-\u001f\u007f]/u.test(item.trim()),
-      );
-  const blocked = (value: string) =>
-    pending ||
-    objectsPending ||
-    !validKeys(value) ||
-    new Set(value.split(",").map((k) => k.trim())).size !== value.split(",").length ||
-    // A label may be referenced before it is written: only an ambiguous one is refused.
-    value.split(",").some((k) => (counts.get(k.trim()) ?? 0) > 1);
+  const manual =
+    mode === "citation"
+      ? key
+          .split(",")
+          .map((item) => item.trim())
+          .join(",")
+      : key.trim();
   const selectedChoice = candidates.find((entry) => entry.key === selected[0]);
   const command =
     mode === "citation"
@@ -375,18 +380,14 @@ export function LatexReferenceDialogView(
       }
       insert={() => insert(command, keys)}
       disabled={invalid || blocked(keys)}
-      invalidKey={blocked(key)}
+      invalidKey={blocked(manual)}
       submit={() => {
-        if (!blocked(key) && (mode === "citation" || !key.includes(",")))
-          insert(
-            mode === "reference" && form === "automatic"
-              ? (candidates.find((entry) => entry.key === key.trim())?.command ?? "ref")
-              : command,
-            key
-              .split(",")
-              .map((item) => item.trim())
-              .join(","),
-          );
+        insert(
+          mode === "reference" && form === "automatic"
+            ? (candidates.find((entry) => entry.key === manual)?.command ?? "ref")
+            : command,
+          manual,
+        );
       }}
     />
   );

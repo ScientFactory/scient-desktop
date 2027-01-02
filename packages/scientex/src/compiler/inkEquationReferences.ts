@@ -1,4 +1,5 @@
 import { latexSourceArgument } from "../latexSourceSyntax";
+import { labelListParts, literalLabelKey } from "../latexLabelKeys";
 
 /** Mathtools uses two passes. The setting in force at the equation decides
  * whether to filter it, but an active reference anywhere can request it. */
@@ -30,9 +31,12 @@ export class EquationReferences {
     if (name !== "noeqref" && !(this.settings.only && (name === "eqref" || name === "refeq")))
       return;
     const argument = latexSourceArgument(source, at);
-    if (!argument || /[{}\\%#]/u.test(argument.value)) return;
-    const keys = name === "noeqref" ? argument.value.split(",") : [argument.value];
-    for (const key of keys) this.keys.add(key.trim().replace(/\s+/gu, " "));
+    if (!argument) return;
+    const parts = name === "noeqref" ? labelListParts(argument.value) : [argument.value];
+    for (const part of parts) {
+      const key = literalLabelKey(name === "noeqref" ? part.trim() : part);
+      if (key) this.keys.add(key);
+    }
   }
 
   /** Arguments consumed as a unit by the numbering reader, such as a title. */

@@ -3,6 +3,7 @@ import type { InkLength, InkNode } from "../display";
 import { resolveLatexColor } from "../latexColorBoxes";
 import { readMathLength, spaceInFormula } from "./inkMathLength";
 import { latexSourceArgument, maskLatexSource } from "../latexSourceSyntax";
+import { leadingLabel } from "../latexLabelKeys";
 import mathSymbolCatalog from "../mathSymbolCatalog.json";
 import { pairedDelimiterForm } from "../mathPairedDelimiters";
 import { followingToken, readPhysicsCall } from "../mathPhysics";
@@ -1514,15 +1515,14 @@ export function parseMath(
   function referenceCall(name: string, from: number): InkNode | undefined {
     const saved = pos;
     if (source[pos] === "*") pos++;
-    while (pos < end && source[pos] === " ") pos++;
-    const argument = /^\{([^{}\\%]+)\}/u.exec(source.slice(pos, end));
-    const number = argument && options?.referenceNumber?.(argument[1]!.trim());
-    if (!argument || (!number && !options?.allowProtectedChips)) {
+    const argument = latexSourceArgument(source, pos);
+    const number = argument && argument.end <= end && options?.referenceNumber?.(argument.value);
+    if (!argument || argument.end > end || (!number && !options?.allowProtectedChips)) {
       pos = saved;
       return;
     }
     if (!number) options?.onProtectedChip?.("reference");
-    pos += argument[0].length;
+    pos = argument.end;
     const text = number || "?";
     return callGlyph(from, name === "eqref" ? "(" + text + ")" : text);
   }
@@ -2677,8 +2677,7 @@ export function parseLine(
   ) {
     let innerStart = first + "\\begin{subequations}".length;
     const innerEnd = end - "\\end{subequations}".length;
-    const label = /^\s*\\label\{[^{}\\%\s]+\}/u.exec(source.slice(innerStart, innerEnd));
-    if (label) innerStart += label[0].length;
+    innerStart = leadingLabel(source, innerStart, innerEnd)?.end ?? innerStart;
     while (innerStart < innerEnd && /\s/u.test(source[innerStart]!)) innerStart++;
     let trimmedEnd = innerEnd;
     while (trimmedEnd > innerStart && /\s/u.test(source[trimmedEnd - 1]!)) trimmedEnd--;
@@ -2711,10 +2710,7 @@ export function parseLine(
     ) {
       let bodyStart = first + opening.length;
       const bodyEnd = end - closing.length;
-      if (macros) {
-        const label = /^\s*\\label\{[^{}\\%\s]+\}/u.exec(source.slice(bodyStart, bodyEnd));
-        if (label) bodyStart += label[0].length;
-      }
+      if (macros) bodyStart = leadingLabel(source, bodyStart, bodyEnd)?.end ?? bodyStart;
       const math = parseMath(source, bodyStart, bodyEnd, scope, options);
       if (math) return { kind: "row", items: [math] };
     }

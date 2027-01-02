@@ -1,5 +1,6 @@
 import { COUNTER_COMMANDS, counterCommandAt, type CounterChange } from "./inkCounterCommands";
 import { latexSourceArgument } from "../latexSourceSyntax";
+import { labelArgument, literalLabelKey } from "../latexLabelKeys";
 import type { NumberedDisplay } from "./inkCounterSource";
 import type { DocumentCounters } from "./inkCounters";
 
@@ -45,10 +46,15 @@ function* numberedRows({ env, body }: NumberedDisplay) {
       let at = token.lastIndex;
       while (/\s/u.test(body[at] ?? "")) at++;
       const starred = command === "tag" && body[at] === "*";
-      const argument = latexSourceArgument(body, at + Number(starred));
+      const argument =
+        command === "tag"
+          ? latexSourceArgument(body, at + Number(starred))
+          : labelArgument(body, at);
       if (command === "tag") current.tag = { starred, source: argument?.value ?? "" };
-      else if (argument && /^[^{}\\%#]+$/u.test(argument.value))
-        current.labels.push(argument.value.replace(/\s+/gu, " "));
+      else {
+        const key = argument && literalLabelKey(argument.value);
+        if (key) current.labels.push(key);
+      }
       if (argument) token.lastIndex = argument.end;
     } else if (COUNTER_COMMANDS.has(command)) {
       const op = counterCommandAt(body, command, token.lastIndex, false);

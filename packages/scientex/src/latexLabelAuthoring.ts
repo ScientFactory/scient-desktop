@@ -5,6 +5,7 @@ import {
   latexSourcePatches,
 } from "./latexSourceSyntax";
 import { latexLiteralBlock, latexLiteralFileInput } from "./latexLiteral";
+import { labelArgument, labelListParts } from "./latexLabelKeys";
 import { latexTitleDeclarationList } from "./latexDocumentStructure";
 import type { LatexSourceEdit } from "./latexSourceEditPlan";
 
@@ -62,7 +63,7 @@ export const latexLosesReferencedLabel = (after: string, label: string): boolean
   !latexLabelFacts(after).definitions.has(label) && latexLabelReferenced(after, label);
 
 const REFERENCES = new Set(
-  "ref eqref pageref autoref nameref cref Cref subref cpageref Cpageref labelcref namecref nameCref lcnamecref vref Vref vpageref fullref".split(
+  "ref eqref refeq noeqref pageref autoref nameref cref Cref subref cpageref Cpageref labelcref namecref nameCref lcnamecref vref Vref vpageref fullref".split(
     " ",
   ),
 );
@@ -74,9 +75,7 @@ export const latexKeyWithoutComments = (value: string) =>
 
 /** The labels a reference's argument names. */
 const referenceKeys = (value: string) =>
-  latexKeyWithoutComments(value)
-    .split(",")
-    .map((key) => key.trim());
+  labelListParts(latexKeyWithoutComments(value)).map((key) => key.trim());
 
 function labelKey(
   source: string,
@@ -89,9 +88,7 @@ function labelKey(
   }
   if (command.name !== "label") return null;
   // Skip cleveref's optional type and the comments TeX skips inside the key.
-  const at = command.to;
-  const type = arg(source, at, "[", "]");
-  const key = arg(source, type?.end ?? at);
+  const key = labelArgument(source, command.to);
   return key && { ...key, value: latexKeyWithoutComments(key.value) };
 }
 
@@ -166,9 +163,7 @@ export function renameLatexLabel(
       .map((reference) => ({
         from: reference.from,
         to: reference.to,
-        value: source
-          .slice(reference.from, reference.to)
-          .split(",")
+        value: labelListParts(source.slice(reference.from, reference.to))
           .map((part) => (part.trim() === before ? part.replace(before, after) : part))
           .join(","),
       })),

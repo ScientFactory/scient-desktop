@@ -1,10 +1,22 @@
 import { describe, expect, it } from "vite-plus/test";
-import { latexLabelInventory, latexRepeatedLabels, latexRepeatsLabel } from "./latexLabelAuthoring";
+import {
+  latexLabelInventory,
+  latexRepeatedLabels,
+  latexRepeatsLabel,
+  renameLatexLabel,
+} from "./latexLabelAuthoring";
 
 const document = (body: string) =>
   `\\documentclass{article}\n\\usepackage{listings}\n\\begin{document}\n${body}\n\\end{document}\n`;
 
 describe("the label inventory", () => {
+  it("renames a grouped key as one argument in references and mathtools lists", () => {
+    const source = document(String.raw`\label{pair{a,b}}\refeq{pair{a,b}}\noeqref{c, pair{a,b},d}`);
+    expect(latexLabelInventory(source).targets[0]?.uses).toBe(2);
+    expect(renameLatexLabel(source, "pair{a,b}", "both")).toMatchObject({
+      source: source.replaceAll("pair{a,b}", "both"),
+    });
+  });
   it.each([
     [String.raw`\label{s}`],
     [String.raw`\label[section]{s}`],

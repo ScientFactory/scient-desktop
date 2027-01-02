@@ -61,6 +61,7 @@ import {
   latexWithoutComments,
   maskLatexSource,
 } from "../latexSourceSyntax";
+import { leadingLabel } from "../latexLabelKeys";
 import type { LatexVisualSourceBlock } from "../latexVisualDocument";
 import type { LatexVisualSetup } from "./model";
 import { scoped, parseMath, type ParseMathOptions } from "./inkParse";
@@ -681,12 +682,12 @@ export function statementBody(source: string, env: string) {
   let from = open.length;
   const title = latexSourceArgument(source, from, "[", "]");
   if (title) from = title.end;
-  const match = /^\s*\\label\{([^{}\\%\s]+)\}/u.exec(source.slice(from));
-  if (match) from += match[0].length;
+  const label = leadingLabel(source, from, source.length - close.length);
+  if (label) from = label.end;
   const body = source.slice(from, -close.length);
   return {
     title,
-    label: match?.[1],
+    label: label?.key,
     // Only the wrapper line breaks are structural. A space can temporarily
     // become the first or last character of a field during ordinary typing.
     from: from + (/^\r?\n/u.exec(body)?.[0].length ?? 0),

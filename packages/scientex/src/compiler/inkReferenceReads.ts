@@ -1,4 +1,5 @@
 import type { InkContext } from "./inkProse";
+import { literalLabelKey } from "../latexLabelKeys";
 
 export interface LabelTarget {
   readonly number: string;
@@ -9,7 +10,9 @@ export interface LabelTarget {
 }
 
 /** The same lookup serves math and prose, including nested macro expansions. */
-export function readLabel(context: Pick<InkContext, "labels" | "reads">, key: string) {
+export function readLabel(context: Pick<InkContext, "labels" | "reads">, argument: string) {
+  const key = literalLabelKey(argument);
+  if (!key) return;
   context.reads?.label(key);
   return context.labels.get(key);
 }

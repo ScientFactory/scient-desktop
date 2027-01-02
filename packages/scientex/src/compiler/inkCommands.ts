@@ -1,5 +1,6 @@
 import { type InkCommand, type InkDocument, type InkPoint } from "../display";
 import { statementStyle } from "./inkProse";
+import { canInsertLabelKey } from "../latexLabelKeys";
 import { type Entry } from "./inkProjection";
 import { plain, editTarget, type EditContext, type EditTarget } from "./inkEditContext";
 
@@ -211,7 +212,9 @@ export function createCommand(edit: EditContext, transform: NonNullable<InkDocum
     if (cmd.kind === "insertReference" || cmd.kind === "insertCitation") {
       if (field.math || !cmd.key) return false;
       if (
-        cmd.kind === "insertReference" ? /[{}%\\\s]/u.test(cmd.key) : /[{}%\\\r\n]/u.test(cmd.key)
+        cmd.kind === "insertReference"
+          ? !canInsertLabelKey(cmd.key, edit.context.labels.has(cmd.key))
+          : /[{}%\\\r\n]/u.test(cmd.key)
       )
         return false;
       const commandName = cmd.kind === "insertReference" ? cmd.command : "cite";
