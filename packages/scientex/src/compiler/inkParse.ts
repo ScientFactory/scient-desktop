@@ -1534,6 +1534,16 @@ export function parseMath(
   }
 
   function atom(depth: number): InkNode | undefined {
+    const from = pos;
+    const node = readAtom(depth);
+    // Arguments can have their own fields, nested commands, or a different
+    // visual order (e.g. overset). Keep the caller's exact extent as well.
+    if (source[from] !== "\\" || !node || node.kind === "symbol") return node;
+    const own = selectionScopes.get(node)?.at(-1);
+    return own?.from === from && own.to === pos ? node : scoped(node, from, pos);
+  }
+
+  function readAtom(depth: number): InkNode | undefined {
     const display = inDisplay;
     inDisplay = false;
     if (pos >= end) return;

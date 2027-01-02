@@ -75,6 +75,57 @@ it.each([
   verify(edit, body, body.replace("\\frac{1}{2}", "r"));
 });
 
+it.each([
+  "\\hat x",
+  "\\sqrt x",
+  "\\frac12",
+  "\\vec{r}",
+  "\\hat{x}",
+  "\\mathbf k",
+  "\\bar\\hat x",
+  "\\overline x",
+  "\\underline x",
+  "\\overset12",
+  "\\text{foo}",
+  "\\sqrt{\\hat{k}}",
+  "\\frac{\\vec x}{\\hat y}",
+  "x^2",
+  "x^a_b",
+])("a range touching %s keeps the entire neighbouring atom", (atom) => {
+  const body = `Let $a${atom}+c$ end.`;
+  for (const before of [true, false]) {
+    const edit = session(body);
+    const { paper } = edit;
+    const fields = paper.block(0).fields;
+    const i = fields.findIndex((f) => f.text === "+c");
+    expect(i).toBeGreaterThan(2);
+    const from = before ? point(1) : point(i - 1, fields[i - 1]!.text.length);
+    const to = before ? point(2) : point(i, 2);
+    const selected = before ? "a" : "+c";
+    expect(paper.clipboard!(0, from, to)?.markup).toBe(`$${selected}$`);
+    expect(paper.selectionBounds!(from, to)).toMatchObject({ from, to });
+    expect(paper.replaceSelection!(0, from, to, "")).toBe(true);
+    verify(edit, body, before ? body.replace("$a", "$") : body.replace("+c$", "$"));
+    expect(paper.paste!(paper.revision, from, to, replacement)).toBe(true);
+    verify(edit, body, before ? body.replace("$a", "$r") : body.replace("+c$", "r$"));
+  }
+});
+
+it("refuses an unnormalized cut through half of a bare fraction", () => {
+  const body = "Let $a\\frac12+b$ stand.";
+  const edit = session(body);
+  const { paper } = edit;
+  const from = point(1),
+    to = point(2, 1);
+  expect(paper.clipboard!(0, from, to)?.markup).toBeUndefined();
+  expect(paper.replaceSelection!(0, from, to, "")).toBe(false);
+  expect(paper.paste!(0, from, to, replacement)).toBe(false);
+  expect(edit.source()).toBe(source(body));
+  expect(paper.canUndo).toBe(false);
+  const range = paper.selectionBounds!(from, to);
+  expect(paper.clipboard!(0, range.from, range.to)?.markup).toBe("$a\\frac12$");
+});
+
 it("distinguishes two complete formulas from the runs of a single formula", () => {
   const body = "A $x$ and $y$ B";
   const edit = session(body);

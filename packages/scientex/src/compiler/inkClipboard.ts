@@ -558,8 +558,11 @@ export function createClipboard(
     const entry = blocks[point.block]!;
     const { fields, table } = entry.view;
     const outside = point.block !== other.block;
+    function boundary(field: number, offset: number, head: boolean) {
+      return { field, offset, caret: head ? 0 : fields[field]!.text.length };
+    }
     if (outside && (table || entry.block.node.type === "latexDisplayMath") && fields.length) {
-      return { field: start ? 0 : fields.length - 1, offset: start ? 0 : entry.source.length };
+      return start ? boundary(0, 0, true) : boundary(fields.length - 1, entry.source.length, false);
     }
     let result;
     for (const scope of entry.scopes) {
@@ -578,19 +581,30 @@ export function createClipboard(
         )
           continue;
       }
-      result = { field: start ? scope.first : scope.last, offset: start ? scope.from : scope.to };
+      // A range ending at the start of an atom hasn't selected it.
+      // Use the outer edge of its command, even for unbraced arguments.
+      const field = fields[point.field]!;
+      const touches =
+        field.math &&
+        (field.text.length > 0 || scope.first !== scope.last) &&
+        point.field === (start ? scope.last : scope.first) &&
+        point.caret === (start ? field.text.length : 0);
+      const head = touches ? !start : start;
+      result = head
+        ? boundary(scope.first, scope.from, true)
+        : boundary(scope.last, scope.to, false);
     }
     return result;
   }
   function edgeOffset(point: InkPoint, other: InkPoint, start: boolean) {
     const entry = blocks[point.block]!;
     const boundary = edge(point, other, start);
-    if (
-      boundary &&
-      boundary.field === point.field &&
-      point.caret === (start ? 0 : entry.view.fields[point.field]!.text.length)
-    )
-      return boundary.offset;
+    if (boundary) {
+      if (boundary.field === point.field && point.caret === boundary.caret) return boundary.offset;
+      // Raw callers must normalize a selection that cuts through an atom
+      // before editing. A bare operand leaves no unmatched brace to warn us.
+      if (entry.view.fields[point.field]?.math) return null;
+    }
     return pointByteOffset(entry, point.field, point.caret);
   }
   // Compiler scopes are recorded inside-out. Keep the scope index, since
@@ -757,14 +771,8 @@ export function createClipboard(
     const left = edge(from, to, true),
       right = edge(to, from, false);
     return {
-      from: left ? { block: from.block, field: left.field, caret: 0 } : from,
-      to: right
-        ? {
-            block: to.block,
-            field: right.field,
-            caret: blocks[to.block]!.view.fields[right.field]!.text.length,
-          }
-        : to,
+      from: left ? { block: from.block, field: left.field, caret: left.caret } : from,
+      to: right ? { block: to.block, field: right.field, caret: right.caret } : to,
     };
   }
   function tableSlice(entry: Entry, cells: NonNullable<InkSelection["cells"]>) {
@@ -1075,13 +1083,21 @@ export function createClipboard(
         if (scope && b.sourceCells && !editableCellSpan(b, scope.from, scope.to)) return fallback;
         const candidate = scope ? b.source.slice(scope.from, scope.to) : expanded.fragment;
         if (isBalancedLatexSlice(candidate)) {
+          // The first caret can be at the end of a text argument, while
+          // the selected source starts after its closing brace.
+          const first = b.ranges[from.field]!;
+          const inText =
+            !scope &&
+            b.textArgumentRanges?.has(first) &&
+            a >= first &&
+            a <= first + b.view.fields[from.field]!.text.length;
           const formula =
             b.view.fields[from.field]?.math &&
             b.view.fields[to.field]?.math &&
             !candidate.includes("$") &&
             !candidate.startsWith("\\(") &&
             !!candidate.trim() &&
-            (!b.textArgumentRanges?.has(b.ranges[from.field]!) || !!scope) &&
+            !inText &&
             !candidate.includes("\\begin{");
           markup = formula ? "$" + candidate + "$" : candidate;
         }
