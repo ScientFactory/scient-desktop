@@ -124,8 +124,10 @@ export function crossReferenceText(
   ) {
     const target = readLabel(context, argument);
     const number = command === "subref" ? target?.subfigure : target?.number;
+    // Virtual pagination has no bearing on the printed page label.
+    if (command === "pageref") return { text: `[${argument}]`, target, resolved: !!target };
     const value = number || "?";
-    const text = command === "eqref" ? "(" + value + ")" : command === "pageref" ? "?" : value;
+    const text = command === "eqref" ? "(" + value + ")" : value;
     return { text, target, resolved: !!number };
   }
   if (command !== "cref" && command !== "Cref" && command !== "autoref") return;

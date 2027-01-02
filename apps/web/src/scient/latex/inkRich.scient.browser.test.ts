@@ -623,21 +623,22 @@ it("keeps a command in the subscript when Tab accepts a prefix", async () => {
   await userEvent.keyboard("{Tab}{End}\\eps{Tab}");
   expect(f.source()).toBe(f.initial.replace("x_t", "x_{t\\epsilon }"));
 });
-it("jumps from a numbered reference to its equation and back without editing", async () => {
+it("links to an equation without claiming the Visual page is the printed page", async () => {
   using f = mounted(
     "\\begin{equation}\\label{eq:a}x=1\\end{equation}\r\n\r\n" +
       "Text.\r\n\r\n".repeat(50) +
       "See \\eqref{eq:a}, page \\pageref{eq:a}.",
   );
   f.view.setScrollTop?.(99999);
-  const ref = f.host.querySelector<HTMLElement>("[data-ink-destination]")!;
-  expect(ref.textContent).toBe("(1)");
-  expect(f.host.querySelector("[data-ink-page-reference]")?.textContent).toBe("1");
+  const refs = () => [...f.host.querySelectorAll<HTMLElement>("[data-ink-destination]")];
+  expect(refs().map((link) => link.textContent)).toEqual(["(1)", "[eq:a]"]);
   const before = f.view.scrollTop();
-  ref.click();
-  expect(f.view.scrollTop()).toBeLessThan(before);
-  await userEvent.keyboard("{Alt>}{ArrowLeft}{/Alt}");
-  expect(f.view.scrollTop()).toBeCloseTo(before, 0);
+  for (const index of [0, 1]) {
+    refs()[index]!.click();
+    expect(f.view.scrollTop()).toBeLessThan(before);
+    await userEvent.keyboard("{Alt>}{ArrowLeft}{/Alt}");
+    expect(f.view.scrollTop()).toBeCloseTo(before, 0);
+  }
   expect(f.source()).toBe(f.initial);
 });
 

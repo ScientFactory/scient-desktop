@@ -1316,13 +1316,6 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
     if (selection) highlightNativeRange();
     if (search.total) highlightSearchNative();
     else if (searchMarks.firstChild) searchMarks.replaceChildren();
-    for (const row of painted.values()) {
-      if (row.plan) continue;
-      for (const link of row.element.querySelectorAll<HTMLElement>("[data-ink-page-reference]")) {
-        const value = String(pages[Number(link.dataset.inkDestination)] ?? "?");
-        if (link.textContent !== value) link.textContent = value;
-      }
-    }
     if (paintedChanged) {
       paintedChanged = false;
       syncPortals();

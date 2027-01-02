@@ -786,7 +786,6 @@ export function inkProse(
       reference?: boolean;
       destination?: number | undefined;
       equationTarget?: string | undefined;
-      pageReference?: boolean;
       chip?: boolean;
       footnote?: boolean;
     },
@@ -805,7 +804,6 @@ export function inkProse(
       ...(opts?.citation ? { citation: opts.citation } : {}),
       ...(opts?.reference ? { reference: true } : {}),
       ...(opts?.destination !== undefined ? { destination: opts.destination } : {}),
-      ...(opts?.pageReference ? { pageReference: true } : {}),
       ...(opts?.equationTarget ? { equationTarget: opts.equationTarget } : {}),
       ...(opts?.chip ? { chip: true } : {}),
       ...(opts?.footnote ? { footnote: true } : {}),
@@ -2049,7 +2047,6 @@ export function inkProse(
       }
       fixed(reference.text, arg.end, {
         reference: true,
-        pageReference: name === "pageref",
         destination: reference.target?.destination,
         equationTarget: reference.target?.equationTarget,
       });

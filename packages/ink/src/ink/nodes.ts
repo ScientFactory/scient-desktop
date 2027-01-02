@@ -717,7 +717,6 @@ export function createNodeRenderer(
       if (n.destination !== undefined) {
         link.dataset.inkDestination = String(n.destination);
         if (n.equationTarget) link.dataset.inkEquationTarget = n.equationTarget;
-        if (n.pageReference) link.dataset.inkPageReference = "true";
         link.tabIndex = 0;
         link.setAttribute("role", "link");
         link.style.cursor = "pointer";

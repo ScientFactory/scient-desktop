@@ -122,7 +122,6 @@ export type InkNode =
       reference?: boolean;
       destination?: number;
       equationTarget?: string;
-      pageReference?: boolean;
       citation?: InkCitation;
       chip?: boolean;
       footnote?: boolean;
