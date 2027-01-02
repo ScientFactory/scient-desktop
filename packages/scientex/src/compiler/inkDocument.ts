@@ -1167,7 +1167,12 @@ export function createInkSession(
         (block.node.type !== "paragraph" || block.source.trim() !== value.trim()))
     )
       return null;
-    const updated = { ...block, id: current.block.id, source: value };
+    const updated = {
+      ...block,
+      id: current.block.id,
+      source: value,
+      ...(current.block.uncertainList ? { uncertainList: true as const } : {}),
+    };
     if (typed) rememberTyped(updated, typed);
     const next = describe(updated, gap, context);
     return next.view.tree || next.view.pageBreak ? next : null;

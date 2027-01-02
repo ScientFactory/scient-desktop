@@ -86,7 +86,9 @@ describe("one part the page cannot read", () => {
     for (const before of [
       "\\renewcommand{\\item}{Different}",
       "\\renewenvironment{enumerate}{}{}",
-      "\\input{missing}",
+      "\\input{missing}\\renewcommand{\\item}{Different}",
+      "\\input{missing}\\renewenvironment{enumerate}{}{}",
+      "\\input{missing}\\catcode`\\|=11",
       "\\catcode\\$=12",
     ]) {
       const { paper } = createScientexSession(doc(before + "\n\n" + body));
@@ -100,6 +102,28 @@ describe("one part the page cannot read", () => {
     expect(paper.replace(paper.revision, { block, field, caret: 3 }, "End")).toBe(true);
     expect(session.source()).toBe(source.replace("Last", "End"));
     expect(createScientexSession(session.source()).paper.block(block)).toEqual(paper.block(block));
+  });
+  it.each([
+    ["\\input{missing}\n", ""],
+    ["", "\\input{missing}"],
+    ["", "\\begin{figure}\\input{diagram}\\end{figure}"],
+    ["", "\\catcode`\\|=12"],
+  ])("edits a list after %s %s without guessing its numbers", (preamble, before) => {
+    const body = enumerate("\\item First", "\\item Last");
+    const source = doc(before + "\n\n" + body, preamble);
+    const session = createScientexSession(source);
+    const { paper } = session;
+    const block = paper.length - 1;
+    const view = paper.block(block);
+    expect(view.listMarkers?.labels).toEqual(["", ""]);
+    const at = { block, field: view.fields.findIndex((f) => f.text === "Last"), caret: 3 };
+    expect(paper.actions!(at)).not.toContain("paragraph");
+    expect(paper.replace(paper.revision, at, "End")).toBe(true);
+    expect(session.source()).toBe(source.replace("Last", "End"));
+    expect(paper.block(block).listMarkers?.labels).toEqual(["", ""]);
+    expect(createScientexSession(session.source()).paper.block(block)).toEqual(paper.block(block));
+    expect(paper.history(false)).toBe(true);
+    expect(session.source()).toBe(source);
   });
   it.each([
     ["a command", "\\item \\foo{x}", "\\foo{x}"],

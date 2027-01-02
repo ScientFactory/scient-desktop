@@ -21,6 +21,7 @@ export const slideLists = new WeakMap<Entry["view"]["fields"][number], ListRange
 // Source ranges in a nested list are relative to that list, not the outer block.
 // Only edit a literal run. Never split a command, label or formula in half.
 function itemAt(entry: Entry, p: InkPoint) {
+  if (entry.block.uncertainList) return;
   const field = entry.view.fields[p.field];
   if (!field) return;
   const start = entry.ranges[p.field]!;
@@ -113,6 +114,7 @@ function leavesList(entry: Entry, { items, index, base }: Item) {
 
 /** What a whole list can become without losing a label, a comment or a counter command. */
 export function listConversion(entry: Entry) {
+  if (entry.block.uncertainList) return null;
   const { source } = entry;
   const opening = /^\\begin\{(itemize|enumerate)\}(?!\s*\[)/u.exec(source);
   const items = listItems(entry.block);

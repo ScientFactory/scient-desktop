@@ -431,11 +431,11 @@ export function createScientexCompiler(
     if (ownSetup && !boundary) setup = { ...setup, standaloneFragment: true };
     const preamble = setup.standaloneFragment ? "" : setup.math.packages.preamble;
     const unread = depth === 0 ? latexUnreadEffects(preamble, body) : null;
-    const unreadSyntax =
-      !!unread?.preamble ||
-      (bodyFrom > 0 &&
-        /\\catcode\b/u.test(withoutVisualComments(source.slice(0, bodyFrom))) &&
-        maskLatexSource(source.slice(0, boundary?.from)) !== maskLatexSource(preamble));
+    const otherPreamble =
+      bodyFrom > 0 &&
+      /\\catcode\b/u.test(withoutVisualComments(source.slice(0, bodyFrom))) &&
+      maskLatexSource(source.slice(0, boundary?.from)) !== maskLatexSource(preamble);
+    const unreadSyntax = !!unread?.preamble || otherPreamble;
     let dynamicSyntax = unreadSyntax;
     // Body definitions extend this copy; the returned setup stays the preamble's.
     let blockSetup: LatexVisualSetup = unread?.firstUse.size
@@ -513,7 +513,7 @@ export function createScientexCompiler(
       }
       let rawEnd = Math.max(cursor + 1, relativeEnd);
       let raw = body.slice(cursor, rawEnd).replace(/[\r\n]+$/u, "");
-      const unbounded = unreadSyntax || !!unread?.stops.some((stop) => stop < rawEnd);
+      const unbounded = unreadSyntax || (unread?.stops[0] ?? Infinity) < rawEnd;
       if (unbounded) dynamicSyntax = true;
       const from = bodyFrom + cursor;
       let to = from + raw.length;
@@ -695,12 +695,12 @@ export function createScientexCompiler(
       // including definitions in the body that the caption model skipped.
       const figure = environment === "figure" || environment === "figure*";
       const rawFigure = figure && canPreview && !opaqueUse && !preview && !container;
-      // A change to a named command earlier in the document (e.g. the footnote
-      // style) can leave this block raw even if the list does not use it. Read
-      // item boundaries only when syntax is known and every name still checks.
+      // An unread file can change the numbering. Keep literal item spans
+      // separate from the proof of their markers. Explicit syntax changes
+      // or a redefinition of the list itself still close the whole list.
       if (
         dynamicSyntax &&
-        !unbounded &&
+        (!unbounded || (!otherPreamble && rawEnd <= (unread?.syntaxFrom ?? Infinity))) &&
         conditional === null &&
         (environment === "itemize" || environment === "enumerate") &&
         !usesOpaqueName(raw, blockSetup) &&
@@ -774,6 +774,7 @@ export function createScientexCompiler(
         to,
         node,
         source: raw,
+        ...(partialList && unbounded ? { uncertainList: true } : {}),
         editable: classified !== null || preview?.attrs?.editable === true || container !== null,
       });
       cursor = rawEnd;

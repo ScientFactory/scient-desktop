@@ -883,6 +883,9 @@ export function latexDocumentNames(preamble: string, body: string): LatexDocumen
 // Changes to how TeX reads characters and paragraphs, which Visual never follows.
 const SYNTAX_CHANGE =
   /\\(?:catcode|globaldefs|obeylines|obeyspaces|obeycr|obeytabs|endlinechar|everypar|active)(?![A-Za-z@])|\\(?:[egx]?def|let)\s*~/gu;
+// Restoring ordinary punctuation to category 12 keeps character boundaries.
+// Category 11 would extend the names of control words and is never equivalent.
+const ORDINARY_PUNCTUATION = /^\\catcode\s*`\\?[!"'()*+,./:;<=>?[\]|-]\s*=?\s*12(?!\d)/u;
 // An input still in the text is one the project did not resolve.
 const UNREAD_INPUT =
   /\\(?:(?:sub)?(?:input|include|import)(?:from)?|subfile(?:include)?|InputIfFileExists|@@?input|@iinput)(?![A-Za-z@])/gu;
@@ -950,6 +953,8 @@ const LOOKUP =
 
 /** Where effects the text cannot name stop drawing (Rule U). */
 export interface LatexUnreadEffects {
+  /** First explicit change to how characters are read, -1 for a preamble change. */
+  readonly syntaxFrom: number;
   /** Whether the preamble sets one up: the body is source. */
   readonly preamble: boolean;
   /** Body offsets where drawing stops. */
@@ -988,6 +993,7 @@ export function latexUnreadEffects(preamble: string, body: string): LatexUnreadE
       (site) => site.segment === segment && site.at <= at && at < (site.stored?.[0] ?? site.end),
     );
   const stops: { segment: number; at: number }[] = [];
+  let syntaxFrom = Infinity;
   const carriers = new Set<string>();
   const queue: string[] = [];
   const carry = (site: Site) => {
@@ -1015,6 +1021,8 @@ export function latexUnreadEffects(preamble: string, body: string): LatexUnreadE
     );
     let groups: ReturnType<typeof groupSpans> | undefined;
     for (const effect of effects) {
+      if (effect.local && !ORDINARY_PUNCTUATION.test(masked.slice(effect.at)))
+        syntaxFrom = Math.min(syntaxFrom, segment === 0 ? -1 : effect.at);
       const holder = holderOf(segment, effect.at);
       if (holder) carry(holder);
       else if (
@@ -1035,7 +1043,7 @@ export function latexUnreadEffects(preamble: string, body: string): LatexUnreadE
   });
   // Once the entire body is source, no first use or later stop can affect the projection.
   if (stops.some((stop) => stop.segment === 0))
-    return { preamble: true, stops: [], firstUse: new Set() };
+    return { preamble: true, stops: [], firstUse: new Set(), syntaxFrom };
   const anytime = new Set<string>();
   const lookups = segments.flatMap((masked, segment) =>
     Array.from(masked.matchAll(LOOKUP))
@@ -1124,6 +1132,7 @@ export function latexUnreadEffects(preamble: string, body: string): LatexUnreadE
       if (first) stops.push(first);
     }
   return {
+    syntaxFrom,
     preamble: stops.some((stop) => stop.segment === 0),
     stops: stops
       .filter((stop) => stop.segment === 1)

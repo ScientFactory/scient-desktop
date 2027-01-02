@@ -25,6 +25,8 @@ export interface ScientexBlock {
   readonly node: JSONContent;
   readonly source: string;
   readonly editable: boolean;
+  /** Literal item spans after an unread definition. Only the item bodies are known. */
+  readonly uncertainList?: true;
   /**
    * The node parsed from `source`, when `node` is the live editor's node
    * kept after an edit. The live node keeps its identity and selection; its

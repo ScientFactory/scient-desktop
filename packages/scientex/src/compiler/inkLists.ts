@@ -58,6 +58,11 @@ function listMarkers(
   if (!options || options.resume) return null;
   const ordered = list.type === "orderedList";
   const items = list.content ?? [];
+  if (state.block.uncertainList)
+    return {
+      labels: items.map((item) => itemMarker(String(item.attrs?.sourceMeta?.itemSource ?? ""))),
+      style: "normal",
+    };
   const own = items.some((item) => item.attrs?.sourceMeta?.itemSource !== undefined);
   const counted = items.some(
     (item) => item.attrs?.latexCounterStep || item.attrs?.latexItemNumbers,
