@@ -167,6 +167,9 @@ Measure $\sample{x}$.
   }
   const styled = project(String.raw`\textsf{\textcolor{blue}{#1}}`);
   expect(styled.fields.some((field) => field.text === "x")).toBe(true);
+  expect(project(String.raw`\textcolor{unknown}{#1}`).tree).toMatchObject({
+    items: [{ text: "Measure " }, { chip: true, text: "$\\sample{x}$" }, { text: "." }],
+  });
   const unsupported = project(String.raw`\textsf{\mathrm{d}#1}`);
   expect(unsupported.tree).toMatchObject({
     items: [{ text: "Measure " }, { chip: true, text: "$\\sample{x}$" }, { text: "." }],

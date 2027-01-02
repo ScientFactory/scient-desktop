@@ -55,36 +55,45 @@ export function latexDocumentColors(source: string): Record<string, string> {
     const name = named.value;
     if (command.name === "providecolor" && colors[name]) continue;
     if (command.name === "colorlet") {
-      const value = latexColorCss(mode.value, colors);
-      if (value)
-        colors[name] = value.replace(
-          /var\(--scient-color-([A-Za-z0-9-]+)\)/gu,
-          (_match, name: string) => colors[name]!,
-        );
+      const value = resolveLatexColor(mode.value, undefined, colors);
+      if (value) colors[name] = value;
       continue;
     }
     const literal = latexSourceArgument(preamble, mode.end);
-    if (!literal || !["HTML", "rgb", "RGB", "gray"].includes(mode.value)) continue;
-    const model = mode.value,
-      value = literal.value;
-    if (model === "HTML" && /^[a-fA-F0-9]{6}$/u.test(value!.trim()))
-      colors[name!] = `#${value!.trim()}`;
-    else if (model !== "HTML") {
-      const parts = value!.split(",").map(Number);
-      const maximum = model === "RGB" ? 255 : 1;
-      if (
-        parts.length !== (model === "gray" ? 1 : 3) ||
-        parts.some((part) => !Number.isFinite(part) || part < 0 || part > maximum)
-      )
-        continue;
-      const rgb = model === "gray" ? [parts[0]!, parts[0]!, parts[0]!] : parts;
-      colors[name!] = `rgb(${rgb.map((part) => Math.round((part / maximum) * 255)).join(" ")})`;
-    }
+    const css = literal && resolveLatexColor(literal.value, mode.value, colors);
+    if (css) colors[name] = css;
   }
   return colors;
 }
 
-export function latexColorCss(expression: string, known?: Record<string, string>): string | null {
+/** Resolve an xcolor name, mix or explicit model without asking CSS to guess an unknown name. */
+export function resolveLatexColor(
+  value: string,
+  model: string | undefined,
+  colors: Readonly<Record<string, string>> = basic,
+): string | undefined {
+  if (model === undefined) {
+    return latexColorCss(value, colors)?.replace(
+      /var\(--scient-color-([A-Za-z0-9-]+)\)/gu,
+      (_match, name: string) => colors[name]!,
+    );
+  }
+  if (model === "HTML")
+    return /^[a-fA-F0-9]{6}$/u.test(value.trim()) ? `#${value.trim()}` : undefined;
+  if (model !== "gray" && model !== "rgb" && model !== "RGB") return;
+  const maximum = model === "RGB" ? 255 : 1;
+  const parts = value.split(",").map((part) => part.trim());
+  if (parts.length !== (model === "gray" ? 1 : 3)) return;
+  if (parts.some((part) => !/^\+?(?:\d+\.?\d*|\.\d+)$/u.test(part) || Number(part) > maximum))
+    return;
+  const rgb = model === "gray" ? Array<string>(3).fill(parts[0]!) : parts;
+  return `rgb(${rgb.map((part) => Math.round((Number(part) / maximum) * 255)).join(" ")})`;
+}
+
+export function latexColorCss(
+  expression: string,
+  known?: Readonly<Record<string, string>>,
+): string | null {
   const parts = expression.trim().split("!");
   const color = (name: string) =>
     /^[A-Za-z][A-Za-z0-9-]*$/u.test(name) && (!known || Object.hasOwn(known, name))

@@ -1,5 +1,5 @@
 import type { InkNode, InkRowPresentation } from "../display";
-import { latexColorCss, latexDocumentColors } from "../latexColorBoxes";
+import { resolveLatexColor } from "../latexColorBoxes";
 import { type DocumentMath, type DocumentMathMacro } from "../latexDocumentMacros";
 import { latexSourceArgument, latexWithoutComments } from "../latexSourceSyntax";
 import { expansionRange, projectMathExpansion, type MathExpansion } from "./inkMathExpansion";
@@ -206,15 +206,6 @@ export interface ProseStyle {
   readonly scale?: number | undefined;
 }
 
-/** The color of `\color{…}` or `\color[model]{…}`, when the page can show it. */
-function switchColor(value: string, model: string | undefined, colors: ProseCommands["colors"]) {
-  if (model) return latexDocumentColors(`\\definecolor{c}{${model}}{${value}}`).c;
-  return latexColorCss(value, colors)?.replace(
-    /var\(--scient-color-([A-Za-z0-9-]+)\)/gu,
-    (_match, name: string) => colors[name]!,
-  );
-}
-
 /**
  * Read the switches at `from`, through the macros that stand for them, up to the first thing
  * that is none. `lenient` passes over a color the page cannot show. `limit` counts commands.
@@ -296,7 +287,7 @@ export function readProseSwitches(
         const model = latexSourceArgument(text, after, "[", "]");
         const value = latexSourceArgument(text, model?.end ?? after);
         if (!value || value.end > end) return at;
-        const color = switchColor(value.value, model?.value, commands.colors);
+        const color = resolveLatexColor(value.value, model?.value, commands.colors);
         if (!color && (!lenient || depth)) return at;
         set({ color: color ?? state.color });
         next = value.end;
@@ -410,7 +401,7 @@ function withoutUnreadCommands(
       const model = latexSourceArgument(source, after, "[", "]");
       const value = latexSourceArgument(source, model?.end ?? after);
       if (!value || value.value.includes("#1")) return;
-      if (switchColor(value.value, model?.value, commands.colors))
+      if (resolveLatexColor(value.value, model?.value, commands.colors))
         out += source.slice(at, value.end);
       at = value.end;
       continue;

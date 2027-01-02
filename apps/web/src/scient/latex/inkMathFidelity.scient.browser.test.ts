@@ -155,6 +155,28 @@ it("distinguishes ordinary, explicit-sized and automatic norm pairs from relatio
 });
 
 const raw = String.raw;
+it("preserves color scopes in editable math, including text and macro arguments", () => {
+  using f = formula(
+    raw`\[\textcolor{red}{x} + {\color{river}y + \textcolor[RGB]{24,32,48}{z} + a} + b + \highlight{c} + \text{\color{red}red\textcolor{blue}{word}}\]`,
+    "",
+    raw`\usepackage{xcolor}
+\definecolor{river}{HTML}{006688}
+\newcommand{\highlight}[1]{\textsf{\textcolor{river}{#1}}}`,
+  );
+  const math = f.host.querySelector("math")!;
+  const color = (value: string) => {
+    const token = [...math.querySelectorAll("mi, mtext")].find((e) => e.textContent === value);
+    expect(token, value).toBeDefined();
+    return getComputedStyle(token!).color;
+  };
+  expect(color("x")).toBe("rgb(255, 0, 0)");
+  expect(color("z")).toBe("rgb(24, 32, 48)");
+  for (const letter of ["y", "a", "c"]) expect(color(letter)).toBe("rgb(0, 102, 136)");
+  expect(color("b")).toBe(getComputedStyle(math).color);
+  expect(color("red")).toBe("rgb(255, 0, 0)");
+  expect(color("word")).toBe("rgb(0, 0, 255)");
+});
+
 it("keeps text scripts upright and positions them in prose and in equations", () => {
   using f = formula(
     raw`Water H\textsubscript{2}O at $v\textsubscript{rel}+b\textsuperscript{max}$.`,

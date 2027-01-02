@@ -1,5 +1,6 @@
 import { emptyMath, type DocumentMath, type DocumentMathMacro } from "../latexDocumentMacros";
 import type { InkLength, InkNode } from "../display";
+import { resolveLatexColor } from "../latexColorBoxes";
 import { readMathLength, spaceInFormula } from "./inkMathLength";
 import { latexSourceArgument, maskLatexSource } from "../latexSourceSyntax";
 import mathSymbolCatalog from "../mathSymbolCatalog.json";
@@ -584,9 +585,9 @@ const displayAlignments =
 const infixCommand = /^(?:over|atop|choose|brace|brack)$/u;
 /**
  * Expansions that reach past their call: a top-level `\over` takes the caller's formula on
- * both sides, and a font declaration sets what follows. Each can only end its group.
+ * both sides, and a font or color declaration styles what follows. Each can only end its group.
  */
-const openExpansions = new WeakMap<InkNode, "infix" | "font">();
+const openExpansions = new WeakMap<InkNode, "infix" | "declaration">();
 /** Expansions of several atoms, of which a script takes only the first. */
 const severalAtoms = new WeakSet<InkNode>();
 
@@ -660,6 +661,7 @@ function spansAlignment(
 }
 
 export interface ParseMathOptions {
+  readonly colors?: Readonly<Record<string, string>>;
   readonly lengths?: ReadonlyMap<string, number>;
   readonly fontSizePt?: number;
   /** Undefined for an ordinary command, null for an unsupported overlay. */
@@ -739,19 +741,6 @@ export function symbolChoices(prefix: string) {
     .map((name) => ({ name, glyph: symbols[name]! }));
 }
 
-// Peel complete styling layers. Extra operators, scripts or sibling groups
-// change the expression and must never disappear from the projection.
-function stylesOnlyArgument(definition: string) {
-  let body = definition;
-  for (let layer = 0; layer < maxDepth; layer++) {
-    const start = /^\\(?:textsf|textbf|textit|mathrm|textcolor\{[a-zA-Z]+\})\{/u.exec(body);
-    if (!start || !body.endsWith("}")) return false;
-    body = body.slice(start[0].length, -1);
-    if (body === "#1") return true;
-  }
-  return false;
-}
-
 export function parseMath(
   source: string,
   start: number,
@@ -768,7 +757,7 @@ export function parseMath(
     !!macros && (Object.hasOwn(macros, name) || !!unread?.has(name));
   // What a row tells the atom it reads next. An argument never sees it.
   let inDisplay = false;
-  let openEnd: "infix" | "font" | undefined;
+  let openEnd: "infix" | "declaration" | undefined;
 
   function skipSpace() {
     while (pos < end) {
@@ -799,6 +788,20 @@ export function parseMath(
     if (depth !== 0 || source[pos] !== close) return;
     const to = pos++;
     return { from, to };
+  }
+
+  function colorArgument() {
+    skipSpace();
+    const model = skipBalanced("[", "]");
+    skipSpace();
+    const value = skipBalanced("{", "}");
+    if (!value) return;
+    skipSpace();
+    return resolveLatexColor(
+      source.slice(value.from, value.to),
+      model && source.slice(model.from, model.to),
+      options?.colors,
+    );
   }
 
   function grid(depth: number): InkNode | undefined {
@@ -995,16 +998,22 @@ export function parseMath(
     if (depth >= maxDepth || source[pos] !== "{") return;
     pos++;
     const items: InkNode[] = [];
-    let font: { first: number; face: MathFont | "boldmath" } | undefined;
-    const closeFont = () => {
-      if (!font) return;
-      const body = items.splice(font.first);
-      if (body.length)
-        items.push(
-          font.face === "boldmath"
-            ? { kind: "row", presentation: "vector", items: body }
-            : fontRow(font.face, body),
-        );
+    let first = 0;
+    let font: MathFont | "boldmath" | undefined;
+    let color: string | undefined;
+    const closeStyle = () => {
+      if ((font || color) && first < items.length) {
+        let body = items.splice(first);
+        if (font)
+          body = [
+            font === "boldmath"
+              ? { kind: "row", presentation: "vector", items: body }
+              : fontRow(font, body),
+          ];
+        if (color) items.push({ kind: "row", color, items: body });
+        else items.push(...body);
+      }
+      first = items.length;
     };
     while (pos < end && source[pos] !== "}") {
       if (source[pos] === "\r" || source[pos] === "\n" || source[pos] === "\t") {
@@ -1105,20 +1114,26 @@ export function parseMath(
         }
         const face = builtin ? textFonts[cmdName] : undefined;
         if (face) {
-          closeFont();
-          font = { first: items.length, face };
+          closeStyle();
+          font = face;
           pos = cmdEnd;
           while (pos < end && source[pos] === " ") pos++;
           continue;
         }
+        if (builtin && cmdName === "color") {
+          closeStyle();
+          pos = cmdEnd;
+          color = colorArgument();
+          if (!color) return;
+          continue;
+        }
         if (builtin && cmdName === "textcolor") {
           pos = cmdEnd;
-          skipSpace();
-          if (!skipBalanced("{", "}")) return;
-          skipSpace();
+          const local = colorArgument();
+          if (!local) return;
           const inner = textArg(depth + 1);
           if (!inner) return;
-          items.push(inner);
+          items.push({ kind: "row", color: local, items: [inner] });
           continue;
         }
         if (
@@ -1179,7 +1194,7 @@ export function parseMath(
     }
     if (pos >= end || source[pos] !== "}") return;
     pos++;
-    closeFont();
+    closeStyle();
     if (items.length === 1) return items[0]!;
     if (!items.length)
       return { kind: "run", math: true, upright: true, text: "", from: pos - 1, to: pos - 1 };
@@ -1374,6 +1389,7 @@ export function parseMath(
         following: followingToken(source, pos, end, options?.expansion?.following),
       },
       display,
+      ...(options?.colors ? { colors: options.colors } : {}),
       ...(options?.lengths ? { lengths: options.lengths } : {}),
       ...(options?.fontSizePt ? { fontSizePt: options.fontSizePt } : {}),
       ...(options?.overlay ? { overlay: options.overlay } : {}),
@@ -1424,12 +1440,6 @@ export function parseMath(
         from,
         pos,
       );
-    }
-    if (def.includes("\\textsf") && stylesOnlyArgument(def)) {
-      skipSpace();
-      const item = textArg(depth + 1) ?? argument(depth + 1);
-      if (!item) return null;
-      return { kind: "row", mathGroup: "sans", items: [item] };
     }
     // The matrix cells belong to the invocation, even when its fences
     // and environment are supplied by the definition.
@@ -1712,7 +1722,7 @@ export function parseMath(
         skipSpace();
         return argument(depth + 1);
       }
-      if (macros && (name === "vspace" || name === "color")) {
+      if (macros && name === "vspace") {
         if (source[pos] === "*") pos++;
         skipSpace();
         if (source[pos] === "[" && !skipBalanced("[", "]")) return;
@@ -1945,10 +1955,11 @@ export function parseMath(
         }
       }
       if (name === "textcolor" && macros) {
-        if (!skipBalanced("{", "}")) return;
-        skipSpace();
+        const color = colorArgument();
+        if (!color) return;
         const body = group(depth + 1);
-        return body;
+        if (!body) return;
+        return { kind: "row", color, items: [body] };
       }
       if (
         (name === "medmath" || name === "mfrac" || name === "medop") &&
@@ -2234,6 +2245,7 @@ export function parseMath(
       index: number;
       value?: (typeof mathStyles)[keyof typeof mathStyles];
       font?: MathFont;
+      color?: string;
     }[] = [];
     function closeStyles(first: number) {
       if (styles.length === first) return;
@@ -2242,14 +2254,23 @@ export function parseMath(
       const affected = items.splice(offset);
       let value: (typeof changes)[number]["value"];
       let font: MathFont | undefined;
+      let color: string | undefined;
       for (const [i, change] of changes.entries()) {
         value = change.value ?? value;
         font = change.font ?? font;
+        color = change.color ?? color;
         const until = changes[i + 1]?.index ?? offset + affected.length;
         const children = affected.slice(change.index - offset, until - offset);
         if (!children.length) continue;
         const inner = font ? [fontRow(font, children)] : children;
-        items.push(...(value ? [{ kind: "row", mathStyle: value, items: inner } as const] : inner));
+        if (value || color) {
+          items.push({
+            kind: "row",
+            ...(value ? { mathStyle: value } : {}),
+            ...(color ? { color } : {}),
+            items: inner,
+          });
+        } else items.push(...inner);
       }
     }
     function collect(first: number): InkNode {
@@ -2342,6 +2363,13 @@ export function parseMath(
         });
         pos += word.length + 1;
         skipSpace();
+        continue;
+      }
+      if (macros && declared === "color" && !redefined(declared)) {
+        pos += word.length + 1;
+        const color = colorArgument();
+        if (!color) return;
+        styles.push({ index: items.length, color });
         continue;
       }
       if (macros && fontDeclaration.test(declared) && !redefined(declared)) {
@@ -2559,7 +2587,7 @@ export function parseMath(
       // A declaration with nothing after it acts only on the caller's formula.
       if (styles.at(-1)?.index === items.length) return;
       if (outer.infix) openEnd = "infix";
-      else if (styles.some((style) => style.font)) openEnd ??= "font";
+      else if (styles.some((style) => style.font || style.color)) openEnd ??= "declaration";
     }
     closeLevel(outer);
     if (spans?.size) {

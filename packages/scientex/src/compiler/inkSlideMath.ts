@@ -14,6 +14,7 @@ export function slideMathOptions(
   options = {
     ...options,
     lengths: context.lengths,
+    colors: context.colors,
     fontSizePt: context.fontSizePt,
     referenceNumber: (key) => readLabel(context, key)?.number,
   };

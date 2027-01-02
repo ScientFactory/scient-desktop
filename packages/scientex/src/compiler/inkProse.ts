@@ -47,7 +47,7 @@ import {
   type ProseStyle,
 } from "./inkProseExpansion";
 import { SCIENTIFIC_ENVIRONMENTS } from "./rich";
-import { latexDocumentColors } from "../latexColorBoxes";
+import { latexDocumentColors, resolveLatexColor } from "../latexColorBoxes";
 import { plainTitle } from "./inkTitle";
 import type { LatexVisualLayoutProfile } from "../latexVisualLayout";
 import { documentLengths } from "./inkMathLength";
@@ -1966,12 +1966,9 @@ export function inkProse(
       if (!second || second.end > end) return false;
       const body = inkProse(text, context, second.from, second.to, depth + 1, proof, options);
       if (!body) return false;
-      const resolved = context.colors[arg.value.trim()];
-      items.push({
-        kind: "row",
-        ...(resolved ? { color: resolved } : {}),
-        items: [body],
-      });
+      const color = resolveLatexColor(arg.value, optArg?.value, context.colors);
+      if (!color) return false;
+      items.push({ kind: "row", color, items: [body] });
       at = second.end;
       return true;
     }

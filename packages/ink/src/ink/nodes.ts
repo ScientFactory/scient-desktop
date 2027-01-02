@@ -590,7 +590,6 @@ function mathContent(item: InkNode): boolean {
     // Text can also be underlined or framed.
     return (
       (!style || style === "underline" || style === "boxed") &&
-      !item.color &&
       item.items.length > 0 &&
       item.items.every(mathContent)
     );
@@ -706,7 +705,7 @@ export function createNodeRenderer(
       for (const item of n.items) row.append(draw(item, true));
       return row;
     }
-    if (n.kind === "row" && (n.presentation || n.color || (!inMath && n.scale !== undefined))) {
+    if (n.kind === "row" && (n.presentation || (!inMath && (n.color || n.scale !== undefined)))) {
       return drawPresentation(n, draw, inMath);
     }
     if (n.kind === "symbol" && n.reference) {
@@ -881,6 +880,7 @@ export function createNodeRenderer(
       }
       const r = inMath ? math("mrow") : document.createElement("span");
       if (n.mathStyle && r instanceof MathMLElement) setMathStyle(r, n.mathStyle);
+      if (n.color) r.style.color = n.color;
       if (inMath && n.scale !== undefined) r.style.fontSize = n.scale + "em";
       if (n.mathGroup) {
         r.setAttribute("data-ink-argument", "");
