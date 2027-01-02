@@ -40,10 +40,7 @@ const { decide, readWorkspace } = require("../.github/scripts/ci-changes.cjs") a
 };
 const { ADVISORY, jobFailures } = require("../.github/scripts/ci-check.cjs") as {
   ADVISORY: ReadonlyArray<string>;
-  jobFailures: (
-    needs: Record<string, JobResult>,
-    options: { eventName: string; qualifyingPr: boolean },
-  ) => string[];
+  jobFailures: (needs: Record<string, JobResult>, eventName: string) => string[];
 };
 type JobResult = { result: string; outputs: Record<string, string> };
 type Job = {
@@ -65,12 +62,11 @@ const workflow = YAML.parse(
 function simulate(
   files: string[],
   eventName = "pull_request",
-  reused = false,
   baseRef = "main",
   notesOnly = false,
 ) {
-  // Main pushes and the nightly run select every lane; only PR and queue gates narrow them.
-  const full = eventName !== "pull_request" && eventName !== "merge_group";
+  // Main pushes and the nightly run select every lane; only PR gates narrow them.
+  const full = eventName !== "pull_request";
   const outputs = decide(eventName === "schedule" ? null : files, readWorkspace(), full).outputs;
   const compute = computeQualificationSuites(files);
   const gates = Object.fromEntries(
@@ -118,13 +114,6 @@ function simulate(
         }),
       );
       needs[id] = { result: run ? "success" : "skipped", outputs: {} };
-      if (run && id === "queue_ci")
-        needs[id].outputs = {
-          reused: String(reused),
-          web_reports: "true",
-          server_reports: "true",
-          overleaf_windows: "true",
-        };
       if (run && id === "changes") needs[id].outputs = gates;
       pending.delete(id);
       advanced = true;
@@ -137,17 +126,7 @@ function simulate(
   return {
     needs,
     gateNeeds,
-    failures: jobFailures(gateNeeds, {
-      eventName,
-      qualifyingPr: Boolean(
-        NodeVM.runInNewContext(
-          workflow.jobs
-            .check!.steps!.find((step) => step.name === "Require every job to pass")!
-            .env!.QUALIFYING_PR!.slice(3, -2),
-          { github, needs },
-        ),
-      ),
-    }),
+    failures: jobFailures(gateNeeds, eventName),
   };
 }
 
@@ -253,10 +232,8 @@ describe("CI workflow decisions", () => {
         steps: { gates: { outputs: reported } },
       });
     for (const [name, [reported, always]] of Object.entries(gates)) {
-      for (const event of ["pull_request", "merge_group"]) {
-        expect(output(name, event, answers), `${name} on ${event}`).toBe(answers[reported]);
-        expect(output(name, event, {}), `${name} missing on ${event}`).toBeUndefined();
-      }
+      expect(output(name, "pull_request", answers), name).toBe(answers[reported]);
+      expect(output(name, "pull_request", {}), `${name} missing`).toBeUndefined();
       for (const event of ["push", "schedule", "workflow_dispatch"])
         expect(output(name, event, answers), `${name} on ${event}`).toBe(always);
     }
@@ -270,11 +247,11 @@ describe("CI workflow decisions", () => {
         only,
       );
     // Compute's inputs follow the outputs of the same names, and only an explicit `false` skips.
-    const inputs = (outputs: Outputs) =>
+    const inputs = (outputs: Outputs, event_name = "pull_request") =>
       Object.fromEntries(
         Object.entries(workflow.jobs.compute_native!.with!).map(([name, expression]) => [
           name,
-          evaluate(expression, { needs: { changes: { outputs } } }),
+          evaluate(expression, { github: { event_name }, needs: { changes: { outputs } } }),
         ]),
       );
     expect(workflow.jobs.compute_native!.uses).toBe(
@@ -298,71 +275,61 @@ describe("CI workflow decisions", () => {
       ["none", "all"],
     ] as const)
       expect(inputs({ compute_platforms: said }), said).toEqual({ ...everything, platforms });
+    expect(inputs({}, "push")).toEqual({ ...everything, platforms: "no-intel" });
+    for (const event of ["schedule", "workflow_dispatch"])
+      expect(inputs({}, event), event).toEqual(everything);
   });
 
-  it("qualifies feature-base PRs without creating a main-only reuse receipt", () => {
-    const f = simulate(
-      ["apps/web/src/authBootstrap.test.ts"],
-      "pull_request",
-      false,
-      "feature/parent",
-    );
-    expect(f.needs.qualification!.result).toBe("skipped");
+  it("passes feature-base PRs", () => {
+    const f = simulate(["apps/web/src/authBootstrap.test.ts"], "pull_request", "feature/parent");
     expect(f.failures).toEqual([]);
   });
 
-  it.each(["pull_request", "merge_group"])(
-    "%s blocks the reported cross-package and documentation regressions",
-    (eventName) => {
-      for (const [file, consumerJob] of [
-        ["apps/mobile/src/features/review/reviewModel.ts", "test"],
-        ["packages/scient-analytics/src/wireContract.ts", "test_web"],
-        ["docs/fixtures/scient-chat-plotly.md", "test_web"],
-        ["packages/client-runtime/src/state/threads.ts", "test_server"],
-      ]) {
-        const f = simulate([file!], eventName);
-        expect(f.needs[consumerJob!]!.result, file).toBe("success");
-        expect(f.needs.changes!.outputs.test_packages).toBe("");
-        expect(f.failures, file).toEqual([]);
-        f.gateNeeds[consumerJob!]!.result = "failure";
-        expect(jobFailures(f.gateNeeds, { eventName, qualifyingPr: true })).toContain(
-          `${consumerJob}: failure`,
-        );
-      }
-    },
-  );
+  it("blocks the reported cross-package and documentation regressions", () => {
+    const eventName = "pull_request";
+    for (const [file, consumerJob] of [
+      ["apps/mobile/src/features/review/reviewModel.ts", "test"],
+      ["packages/scient-analytics/src/wireContract.ts", "test_web"],
+      ["docs/fixtures/scient-chat-plotly.md", "test_web"],
+      ["packages/client-runtime/src/state/threads.ts", "test_server"],
+    ]) {
+      const f = simulate([file!], eventName);
+      expect(f.needs[consumerJob!]!.result, file).toBe("success");
+      expect(f.needs.changes!.outputs.test_packages).toBe("");
+      expect(f.failures, file).toEqual([]);
+      f.gateNeeds[consumerJob!]!.result = "failure";
+      expect(jobFailures(f.gateNeeds, eventName)).toContain(`${consumerJob}: failure`);
+    }
+  });
 
-  it.each(["pull_request", "merge_group"])(
-    "%s replaces the matrices only with positive catalog proof and passing focused tests",
-    (eventName) => {
-      const files = ["apps/web/src/scient/releaseNotes/catalog.ts"];
-      const normal = simulate(files, eventName);
-      const focused = simulate(files, eventName, false, "main", true);
-      expect(normal.failures).toEqual([]);
-      expect(focused.failures).toEqual([]);
-      expect(normal.needs.release_notes!.result).toBe("skipped");
-      for (const id of [
-        "test",
-        "test_web",
-        "test_server",
-        "windows_packaging",
-        "remote_server_packaging",
-      ]) {
-        expect(normal.needs[id]!.result, id).toBe("success");
-        expect(focused.needs[id]!.result, id).toBe("skipped");
-      }
-      for (const id of ["release_notes", "lint", "build", "qualification", "check"])
-        expect(focused.needs[id]!.result, id).toBe("success");
-      const options = { eventName, qualifyingPr: true };
-      for (const result of ["skipped", "failure", "cancelled"]) {
-        focused.gateNeeds.release_notes!.result = result;
-        expect(jobFailures(focused.gateNeeds, options).join()).toContain("release_notes:");
-      }
-      focused.gateNeeds.release_notes!.result = "success";
-      focused.gateNeeds.changes!.result = "failure";
-      expect(jobFailures(focused.gateNeeds, options)).toContain("test: skipped without a reason");
-    },
-  );
+  it("replaces the matrices only with positive catalog proof and passing focused tests", () => {
+    const eventName = "pull_request";
+    const files = ["apps/web/src/scient/releaseNotes/catalog.ts"];
+    const normal = simulate(files, eventName);
+    const focused = simulate(files, eventName, "main", true);
+    expect(normal.failures).toEqual([]);
+    expect(focused.failures).toEqual([]);
+    expect(normal.needs.release_notes!.result).toBe("skipped");
+    for (const id of [
+      "test",
+      "test_web",
+      "test_server",
+      "windows_packaging",
+      "remote_server_packaging",
+    ]) {
+      expect(normal.needs[id]!.result, id).toBe("success");
+      expect(focused.needs[id]!.result, id).toBe("skipped");
+    }
+    for (const id of ["release_notes", "lint", "build", "check"])
+      expect(focused.needs[id]!.result, id).toBe("success");
+    for (const result of ["skipped", "failure", "cancelled"]) {
+      focused.gateNeeds.release_notes!.result = result;
+      expect(jobFailures(focused.gateNeeds, eventName).join()).toContain("release_notes:");
+    }
+    focused.gateNeeds.release_notes!.result = "success";
+    focused.gateNeeds.changes!.result = "failure";
+    expect(jobFailures(focused.gateNeeds, eventName)).toContain("test: skipped without a reason");
+  });
 
   it("has one required gate covering every job", () => {
     expect(workflow.jobs.check).toMatchObject({ name: "Check", if: "${{ always() }}" });
@@ -370,10 +337,6 @@ describe("CI workflow decisions", () => {
       Object.keys(workflow.jobs)
         .filter((id) => id !== "check" && !ADVISORY.includes(id))
         .sort(),
-    );
-    // A receipt stands for a whole run, so it waits for everything the gate does.
-    expect(["qualification", ...(workflow.jobs.qualification!.needs as string[])].sort()).toEqual(
-      [...(workflow.jobs.check!.needs as string[])].sort(),
     );
     // Only archives the fork's own CI built may ship.
     expect(workflow.jobs.fork_archives!.steps).toContainEqual(
@@ -500,18 +463,10 @@ describe("CI workflow decisions", () => {
       [],
     ],
     [
-      "queue fallback",
-      ["apps/web/src/authBootstrap.test.ts"],
-      "merge_group",
-      ["test_server", "queue_ci", "test_web", "test", "build"],
-      ["rust", "compute_native", "overleaf_windows"],
-    ],
-    [
       "main backstop",
       ["docs/operations/00_development.md"],
       "push",
       [
-        "queue_ci",
         "changes",
         "lint",
         "build",
@@ -528,14 +483,7 @@ describe("CI workflow decisions", () => {
         "linux_packaging",
         "main_git",
       ],
-      [
-        "qualification",
-        "test_web_reused",
-        "test_server_reused",
-        "stable_contexts_reused",
-        "main_caches",
-        "main_browser_deps",
-      ],
+      [],
     ],
   ])("%s runs and skips the intended jobs", (_label, files, event, runs, skips) => {
     const f = simulate(files as string[], event as string);
@@ -543,125 +491,76 @@ describe("CI workflow decisions", () => {
     for (const id of runs) expect(f.needs[id]!.result, id).toBe("success");
     for (const id of skips) expect(f.needs[id]!.result, id).toBe("skipped");
     f.gateNeeds.lint!.result = "failure";
-    expect(jobFailures(f.gateNeeds, { eventName: event as string, qualifyingPr: true })).toContain(
-      "lint: failure",
-    );
+    expect(jobFailures(f.gateNeeds, event as string)).toContain("lint: failure");
   });
 
-  it.each(["pull_request", "merge_group"])(
-    "%s rebuilds every Ghostty target only when a binary, its source or its build changes",
-    (event) => {
-      const job = workflow.jobs.ghostty!;
-      expect(job.strategy!.matrix.target).toEqual([
-        "web-ios",
-        "arm64-v8a",
-        "armeabi-v7a",
-        "x86",
-        "x86_64",
-      ]);
-      expect(job.steps).toContainEqual(
-        expect.objectContaining({
-          run: 'bash .github/scripts/ghostty-binaries.sh "${{ matrix.target }}"',
-        }),
-      );
-      const changed = simulate(["native/libghostty-vt/VERSION"], event);
-      expect(changed.failures).toEqual([]);
-      expect(changed.gateNeeds.ghostty!.result).toBe("success");
-      for (const result of ["skipped", "failure", "cancelled"]) {
-        changed.gateNeeds.ghostty!.result = result;
-        expect(
-          jobFailures(changed.gateNeeds, { eventName: event, qualifyingPr: true }).join(),
-        ).toContain(`ghostty: ${result}`);
-      }
-      expect(simulate(["docs/guide.md"], event).gateNeeds.ghostty!.result).toBe("skipped");
-    },
-  );
+  it("rebuilds every Ghostty target only when a binary, its source or its build changes", () => {
+    const job = workflow.jobs.ghostty!;
+    expect(job.strategy!.matrix.target).toEqual([
+      "web-ios",
+      "arm64-v8a",
+      "armeabi-v7a",
+      "x86",
+      "x86_64",
+    ]);
+    expect(job.steps).toContainEqual(
+      expect.objectContaining({
+        run: 'bash .github/scripts/ghostty-binaries.sh "${{ matrix.target }}"',
+      }),
+    );
+    const changed = simulate(["native/libghostty-vt/VERSION"]);
+    expect(changed.failures).toEqual([]);
+    expect(changed.gateNeeds.ghostty!.result).toBe("success");
+    for (const result of ["skipped", "failure", "cancelled"]) {
+      changed.gateNeeds.ghostty!.result = result;
+      expect(jobFailures(changed.gateNeeds, "pull_request").join()).toContain(`ghostty: ${result}`);
+    }
+    expect(simulate(["docs/guide.md"]).gateNeeds.ghostty!.result).toBe("skipped");
+  });
 
   it.each([
-    ["web test PR", "apps/web/src/authBootstrap.test.ts", "pull_request", false, 24],
-    ["server PR", "apps/server/src/git/GitManager.ts", "pull_request", false, 32],
-    ["desktop PR", "apps/desktop/src/main.ts", "pull_request", false, 31],
-    ["docs PR", "docs/operations/00_development.md", "pull_request", false, 24],
-    // CI wiring runs Compute on Linux only; a push to main still runs all four. Only nightly and
+    ["web test PR", "apps/web/src/authBootstrap.test.ts", "pull_request", 23],
+    ["server PR", "apps/server/src/git/GitManager.ts", "pull_request", 31],
+    ["desktop PR", "apps/desktop/src/main.ts", "pull_request", 30],
+    ["docs PR", "docs/operations/00_development.md", "pull_request", 23],
+    // CI wiring runs Compute on Linux only; a push to main leaves out the Intel Mac. Only nightly and
     // manual runs add the full WSL installer's Linux prerequisites and payload check.
-    ["workflow PR", ".github/workflows/ci.yml", "pull_request", false, 46],
+    ["workflow PR", ".github/workflows/ci.yml", "pull_request", 45],
     // Without the five Ghostty targets, which do not read the lockfile.
-    ["lockfile PR", "pnpm-lock.yaml", "pull_request", false, 41],
-    [
-      "Compute PR",
-      "apps/server/src/scient/compute/ComputeSessionService.ts",
-      "pull_request",
-      false,
-      41,
-    ],
+    ["lockfile PR", "pnpm-lock.yaml", "pull_request", 40],
+    ["Compute PR", "apps/server/src/scient/compute/ComputeSessionService.ts", "pull_request", 40],
     // Only a change to how Compute is installed or set up adds the Intel Mac's two jobs.
     [
       "Compute setup PR",
       "apps/server/src/scient/compute/ManagedPythonProvisioner.ts",
       "pull_request",
-      false,
-      43,
+      42,
     ],
-    ["Rust PR", "native/resource-monitor/Cargo.toml", "pull_request", false, 32],
-    ["fresh merge group", "apps/web/src/authBootstrap.test.ts", "merge_group", false, 23],
-    ["packaging merge group", "apps/server/src/git/GitManager.ts", "merge_group", false, 31],
-    // Probe, archive check, two suite reporters, four stable contexts, receipt and Check.
-    ["reused merge group", "apps/web/src/authBootstrap.test.ts", "merge_group", true, 10],
-    ["main push", "docs/operations/00_development.md", "push", false, 51],
-    ["nightly", "docs/operations/00_development.md", "schedule", false, 52],
-    // Probe, archive check, two suite reporters, four stable contexts, main's three stores, Check.
-    ["reused main push", "docs/operations/00_development.md", "push", true, 12],
+    ["Rust PR", "native/resource-monitor/Cargo.toml", "pull_request", 31],
+    ["main push", "docs/operations/00_development.md", "push", 48],
+    ["nightly", "docs/operations/00_development.md", "schedule", 52],
   ] as const)(
     "%s expands to the expected runners with a passing Check",
-    (_label, file, event, reused, count) => {
-      const f = simulate([file], event, reused);
+    (_label, file, event, count) => {
+      const f = simulate([file], event);
       expect(f.failures).toEqual([]);
       expect(runnerCount(f.needs, event)).toBe(count);
       expect(f.gateNeeds.fork_archives!.result).toBe("success");
     },
   );
 
-  it("a main push reuses queue qualification but still checks archives and refreshes stores", () => {
-    const reused = simulate(["apps/server/src/git/GitManager.ts"], "push", true);
-    expect(reused.failures).toEqual([]);
-    for (const [id, job] of Object.entries(reused.needs)) {
-      const expected = [
-        "queue_ci",
-        "fork_archives",
-        "test_web_reused",
-        "test_server_reused",
-        "stable_contexts_reused",
-        "main_caches",
-        "main_browser_deps",
-        "main_git",
-        "check",
-      ].includes(id);
-      expect(job.result, id).toBe(expected ? "success" : "skipped");
-    }
-    const nightly = simulate(["apps/server/src/git/GitManager.ts"], "schedule", true);
-    expect(nightly.failures).toEqual([]);
-    for (const id of [
-      "queue_ci",
-      "test_web_reused",
-      "test_server_reused",
-      "stable_contexts_reused",
-      "main_caches",
-      "main_browser_deps",
-    ])
-      expect(nightly.needs[id]!.result, id).toBe("skipped");
-    for (const id of [
-      "compute_native",
-      "windows_packaging",
-      "linux_packaging",
-      "overleaf_macos",
-      "main_git",
-    ])
-      expect(nightly.needs[id]!.result, id).toBe("success");
-    const fallback = simulate(["apps/server/src/git/GitManager.ts"], "push", false);
-    expect(fallback.failures).toEqual([]);
-    expect(fallback.needs.main_caches!.result).toBe("skipped");
-    for (const id of ["compute_native", "windows_packaging", "overleaf_windows", "overleaf_macos"])
-      expect(fallback.needs[id]!.result, id).toBe("success");
+  it.each([
+    ["push", []],
+    ["schedule", []],
+    ["workflow_dispatch", ["main_git"]],
+  ])("a %s on main runs every lane", (event, alsoSkipped) => {
+    const f = simulate(["docs/operations/00_development.md"], event);
+    expect(f.failures).toEqual([]);
+    const skipped = Object.keys(f.needs).filter((id) => f.needs[id]!.result !== "success");
+    // Only a pull request has its own release notes and test growth to judge.
+    expect(skipped.toSorted()).toEqual(
+      [...alsoSkipped, "release_notes", "test_growth", "test_growth_cases"].toSorted(),
+    );
   });
 
   // GET repos/ScientFactory/scient-desktop/branches/release%2Fstable/protection/required_status_checks
@@ -698,14 +597,11 @@ describe("CI workflow decisions", () => {
   }
 
   it.each([
-    ["fresh PR", "pull_request", false],
-    ["fresh queue", "merge_group", false],
-    ["reused queue", "merge_group", true],
-    ["fresh main push", "push", false],
-    ["reused main push", "push", true],
-    ["nightly", "schedule", false],
-  ] as const)("a %s reports every check release/stable requires", (_label, event, reused) => {
-    const f = simulate(["apps/server/src/git/GitManager.ts"], event, reused);
+    ["pull request", "pull_request"],
+    ["main push", "push"],
+    ["nightly", "schedule"],
+  ] as const)("a %s reports every check release/stable requires", (_label, event) => {
+    const f = simulate(["apps/server/src/git/GitManager.ts"], event);
     const reported = reportedChecks(f.needs);
     for (const check of STABLE_REQUIRED)
       expect(
@@ -716,21 +612,51 @@ describe("CI workflow decisions", () => {
       ).toBe(true);
   });
 
-  it("exact queue reuse requires reporters", () => {
-    const reused = simulate(["apps/web/src/authBootstrap.test.ts"], "merge_group", true);
-    expect(reused.failures).toEqual([]);
-    for (const id of [
-      "lint",
-      "build",
-      "test",
-      "test_web",
-      "test_server",
-      "changes",
-      "overleaf_windows",
-    ])
-      expect(reused.needs[id]!.result).toBe("skipped");
-    for (const id of ["test_web_reused", "test_server_reused", "stable_contexts_reused"])
-      expect(reused.needs[id]!.result).toBe("success");
+  it("makes main pushes take turns without cancelling one that runs, and nothing else wait", () => {
+    const { concurrency } = workflow as unknown as {
+      concurrency: { group: string; "cancel-in-progress": string };
+    };
+    const evaluate = (event_name: string, run_id: string, run_attempt = "1", number?: number) => {
+      const github = { event_name, run_id, run_attempt, event: { pull_request: { number } } };
+      const read = (template: string) =>
+        NodeVM.runInNewContext(/\$\{\{ (.*) \}\}/.exec(template)![1]!, { github }) as unknown;
+      return [read(concurrency.group), read(concurrency["cancel-in-progress"])];
+    };
+    expect(evaluate("push", "7")).toEqual(["main", false]);
+    expect(evaluate("push", "8")).toEqual(["main", false]);
+    expect(evaluate("pull_request", "7", "1", 5)).toEqual([5, true]);
+    // None of these may take the place of the newest waiting push, or of each other.
+    for (const [event, attempt] of [
+      ["push", "2"],
+      ["schedule", "1"],
+      ["workflow_dispatch", "1"],
+    ] as const)
+      expect(evaluate(event, "9", attempt)).toEqual(["9", false]);
+  });
+
+  it("gives every packaging and Compute run of one commit its own group", () => {
+    for (const file of [
+      "windows-packaging",
+      "linux-packaging",
+      "scient-compute-python-kernel",
+      "documentation",
+    ]) {
+      const { concurrency } = YAML.parse(
+        NodeFS.readFileSync(new URL(`../.github/workflows/${file}.yml`, import.meta.url), "utf8"),
+      ) as { concurrency: { group: string } };
+      const groups = ["1", "2"].map((run_id) =>
+        NodeVM.runInNewContext(/\$\{\{ (.*) \}\}/.exec(concurrency.group)![1]!, {
+          github: {
+            event_name: "push",
+            sha: "a",
+            ref: "refs/heads/main",
+            run_id,
+            event: { pull_request: {} },
+          },
+        }),
+      );
+      expect(groups, file).toEqual(["1", "2"]);
+    }
   });
 
   it("runs the lanes of an advisory gate unless its detection succeeded and said no", () => {
@@ -754,7 +680,6 @@ describe("CI workflow decisions", () => {
     expect(run("apps/server/src/scient/overleaf/OverleafSync.ts")).toBe("success");
     expect(run("apps/web/src/authBootstrap.test.ts", "push")).toBe("success");
     expect(run("apps/web/src/authBootstrap.test.ts", "schedule")).toBe("success");
-    expect(run("apps/server/src/scient/overleaf/OverleafSync.ts", "merge_group")).toBe("skipped");
   });
 
   it("runs the performance checks first on the last shard, and its tests whatever they found", () => {
@@ -783,29 +708,21 @@ describe("CI workflow decisions", () => {
     expect(Object.keys(workflow.jobs).filter((id) => id.includes("performance"))).toEqual([]);
   });
 
-  it("bundles main's browser dependencies as the web shards will look for them", () => {
+  it("saves the web shards' browser dependencies where they look for them", () => {
     type Step = { uses?: string; with?: Record<string, string> };
-    const steps = (id: string) => workflow.jobs[id]!.steps! as Array<Step>;
-    const caches = (id: string) =>
-      steps(id)
-        .filter((step) => step.with?.path?.includes("/.vite/"))
-        .map((step) => [step.with!.path, step.with!.key]);
-    const [entry] = caches("test_web");
-    expect([...caches("test_web"), ...caches("main_browser_deps")]).toEqual(
-      Array.from({ length: 4 }, () => entry),
+    const caches = (workflow.jobs.test_web!.steps! as Array<Step>).filter((step) =>
+      step.with?.path?.includes("/.vite/"),
     );
-    // Vite compares the installed lockfile, which depends on the install filter.
-    const filter = (id: string) =>
-      steps(id).find((step) => step.uses === "./.github/actions/setup-ci-deps")!.with![
-        "install-args"
-      ];
-    expect(filter("main_browser_deps")).toBe(filter("test_web"));
+    expect(caches.map((step) => step.uses!.split("@")[0])).toEqual([
+      "actions/cache/restore",
+      "actions/cache/save",
+    ]);
+    expect(caches[1]!.with).toEqual(caches[0]!.with);
   });
 
-  it("reserves the full pnpm store upload for Lint on fresh runs", () => {
+  it("reserves the full pnpm store upload for Lint", () => {
     const writers: string[] = [];
     for (const [id, job] of Object.entries(workflow.jobs)) {
-      if (id === "main_caches") continue;
       for (const step of job.steps ?? []) {
         if (step.uses !== "./.github/actions/setup-ci-deps") continue;
         const inputs = (step as { with?: Record<string, string> }).with;
@@ -817,71 +734,6 @@ describe("CI workflow decisions", () => {
     expect(workflow.jobs.lint!.steps).toContainEqual(
       expect.objectContaining({ with: { "save-pnpm-store": "true" } }),
     );
-  });
-
-  it("refreshes main's store only when its exact store or verification is missing", () => {
-    type Step = {
-      name?: string;
-      id?: string;
-      if?: string;
-      uses?: string;
-      run?: string;
-      "continue-on-error"?: boolean;
-      with?: Record<string, string>;
-    };
-    const action = YAML.parse(
-      NodeFS.readFileSync(
-        new URL("../.github/actions/setup-ci-deps/action.yml", import.meta.url),
-        "utf8",
-      ),
-    ) as { runs: { steps: Array<Step> } };
-    const own = (name: string) => action.runs.steps.find((step) => step.name === name)!;
-    const steps = workflow.jobs.main_caches!.steps! as Array<Step>;
-    const step = (id: string) => steps.find((candidate) => candidate.id === id)!;
-    // The same entries setup-ci-deps restores and saves, for the whole-workspace store.
-    expect(step("exact_store").with).toEqual({
-      path: "${{ steps.store.outputs.path }}",
-      key: own("Restore pnpm store").with!.key!.replace(
-        "${{ steps.pnpm_store.outputs.namespace }}",
-        "full",
-      ),
-      "lookup-only": true,
-    });
-    expect(step("exact_verified").with).toEqual({
-      path: "${{ runner.temp }}/pnpm-metadata/lockfile-verified.jsonl",
-      key: own("Restore lockfile verification").with!.key,
-      "lookup-only": true,
-    });
-    expect(step("exact_store").uses).toBe(own("Restore pnpm store").uses);
-    expect(step("store").run).toBe('echo "path=$(vp pm cache dir)" >> "$GITHUB_OUTPUT"');
-    const refresh = steps.find((candidate) => candidate.name === "Refresh the Linux store")!;
-    expect(refresh).toMatchObject({ uses: "./.github/actions/setup-ci-deps" });
-    expect(refresh.with).toBeUndefined();
-    // A lookup that fails is a miss: it neither fails the job nor skips the refresh.
-    for (const id of ["exact_store", "exact_verified"])
-      expect(step(id)["continue-on-error"], id).toBe(true);
-    // `cache-hit` is one name in an Actions expression, a subtraction in JavaScript.
-    const evaluate = (condition: string, steps: object) =>
-      NodeVM.runInNewContext(condition.replaceAll(".cache-hit", '["cache-hit"]'), { steps });
-    const lookup = (outcome: string, hit: string) => ({ outcome, outputs: { "cache-hit": hit } });
-    expect(evaluate(step("exact_verified").if!, { exact_store: lookup("failure", "") })).toBe(
-      false,
-    );
-    for (const [store, verified, runs] of [
-      [lookup("success", "true"), lookup("success", "true"), false],
-      [lookup("success", "true"), lookup("success", "false"), true],
-      [lookup("success", "true"), lookup("failure", ""), true],
-      [lookup("success", "false"), lookup("skipped", ""), true],
-      [lookup("success", ""), lookup("skipped", ""), true],
-      [lookup("failure", ""), lookup("skipped", ""), true],
-      // A failure after the lookup set its output is still a miss.
-      [lookup("failure", "true"), lookup("success", "true"), true],
-      [lookup("success", "true"), lookup("failure", "true"), true],
-    ] as const)
-      expect(
-        evaluate(refresh.if!, { exact_store: store, exact_verified: verified }),
-        JSON.stringify([store, verified]),
-      ).toBe(runs);
   });
 
   it("keeps setup-vp's own dependency store out of the workflows that share CI's 10 GB cache", () => {
@@ -1014,7 +866,6 @@ describe("CI workflow decisions", () => {
     const LARGE = /scient-speech-probe|msvc\.outputs\.spectre|electron-builder/;
     const contexts = [
       ["pull_request", "refs/pull/1/merge"],
-      ["merge_group", "refs/heads/gh-readonly-queue/main/pr-1-abc"],
       ["workflow_dispatch", "refs/heads/feature"],
       ["workflow_dispatch", "refs/heads/main"],
       ["push", "refs/heads/main"],
@@ -1161,7 +1012,8 @@ describe("CI workflow decisions", () => {
     expect(workflow.jobs.test!.name).toBe(
       "${{ matrix.part == 1 && 'Test' || format('Test {0}', matrix.part) }}",
     );
-    expect(workflow.jobs.build!.if).not.toContain("needs.changes.outputs");
+    // It reads nothing from Changes, so no change can skip it.
+    expect(workflow.jobs.build!.if).toBeUndefined();
     for (const id of ["test", "test_web", "test_server"])
       expect(workflow.jobs[id]!.if!.match(/needs\.changes\.outputs\.\w+/g)).toEqual([
         "needs.changes.outputs.notes_only",

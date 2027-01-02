@@ -98,3 +98,32 @@ it("derives a PDF address from the article's own address", () => {
   );
   expect(pdfAddressFor("https://example.org/paper")).toBeUndefined();
 });
+
+it("tells a lost connection from a site that answered with nothing to show", () => {
+  // Chromium shows its own page for both; only one the site answered keeps an HTTP status.
+  const errorPage = { url: "chrome-error://chromewebdata/", title: "journals.sagepub.com" };
+  expect(pageState(page({ ...errorPage, status: 0 }))).toEqual({ state: "unreachable" });
+  expect(pageState(page({ ...errorPage, status: 404 }))).toEqual({ state: "unclear" });
+  expect(pageState(page({ ...errorPage, status: 403 }))).toEqual({ state: "refused" });
+});
+
+it("reads an article on OpenAthens' managed proxy as an article, and its sign-in as one", () => {
+  const article = "https://www-chronicle-com.eu1.proxy.openathens.net/article/politics";
+  expect(pageState(page({ url: article }))).toEqual({ state: "unclear" });
+  expect(pageState(page({ url: article, buy: true }))).toEqual({ state: "paywall" });
+  for (const url of [
+    "https://proxy.openathens.net/login?qurl=https%3A%2F%2Fwww.chronicle.com",
+    "https://eu1.proxy.openathens.net/session",
+    "https://login.openathens.net/saml/2/sso",
+    "https://www-chronicle-com.eu1.proxy.openathens.net/login",
+    // regression: a proxied site's own identity service read as an article.
+    "https://www-journal-org.eu1.proxy.openathens.net/saml2/acs",
+    "https://www-journal-org.eu1.proxy.openathens.net/adfs/ls/?wa=wsignin1.0",
+    "https://www-journal-org.eu1.proxy.openathens.net/Shibboleth.sso/Session",
+    "https://www-journal-org.eu1.proxy.openathens.net/idp/profile/SAML2/Redirect/SSO",
+    "https://www-journal-org.eu1.proxy.openathens.net/cas/",
+    "https://ijmed.org.us1.proxy.openathens.net/simplesaml/module.php",
+  ])
+    expect(pageState(page({ url })), url).toEqual({ state: "sign-in" });
+  expect(pageState(page({ url: article, login: true }))).toEqual({ state: "sign-in" });
+});

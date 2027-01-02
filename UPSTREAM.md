@@ -14,6 +14,12 @@ ServerBrowser, ServerBrowserPage and SessionControl when updating T3's
 input, recording or capture paths. Run the persistent context, Chrome sign-in,
 human control and ServerBrowser tests with the relay tests above.
 
+T3 revokes every element ref when any frame changes and reports a sent click as
+failed when its page is slow. Scient keeps the page's own refs through changes in
+other frames, revoking them on a new document or address, and returns that click
+as sent. `preview_open` waits for the person in a tab it reuses. Keep the marked
+blocks in ServerBrowserPage and ServerBrowser.
+
 For private sign-in, keep `/finish` outside the normal app shell and read
 its fragment before routing or telemetry. ServerBrowserStream and the
 client keep the viewer proof in the opening message. Preserve revocation

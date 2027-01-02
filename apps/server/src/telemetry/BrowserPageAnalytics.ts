@@ -67,6 +67,7 @@ export interface BrowserPageObservation {
     | "browser.page.loaded"
     | "browser.tab.closed"
     | "browser.page.blocked"
+    | "browser.download.started"
     | "browser.download.finished";
   readonly properties: Readonly<Record<string, string | number | boolean>>;
 }
@@ -156,6 +157,13 @@ export function createBrowserPageMapper() {
           page(state, now, event.url, {
             outcome: download ? "download" : "failed",
             errorCode: event.code,
+            // Only the server browser supplies this fixed marker from its page crash event.
+            ...(state.runtime === "server" &&
+            !download &&
+            event.code === -2 &&
+            event.description === "Page crashed"
+              ? { rendererCrashed: true }
+              : {}),
             ...(errorName === undefined ? {} : { errorName }),
           }),
         ];
@@ -213,6 +221,13 @@ export function createBrowserPageMapper() {
           },
         ];
       }
+      case "download-started":
+        return [
+          {
+            name: "browser.download.started",
+            properties: { runtime: "server", downloadRef: note.downloadRef },
+          },
+        ];
       case "download": {
         const state = tabs.get(note.tabId);
         const fileSite = browserSite(note.url);
@@ -225,6 +240,7 @@ export function createBrowserPageMapper() {
               ...(state === undefined ? {} : common(state)),
               ...(state?.openedFor === undefined ? {} : { openedFor: state.openedFor }),
               ...(site === undefined ? {} : { site }),
+              downloadRef: note.downloadRef,
               outcome: note.outcome,
               ...(note.sizeBytes === undefined ? {} : { sizeBytes: note.sizeBytes }),
             },

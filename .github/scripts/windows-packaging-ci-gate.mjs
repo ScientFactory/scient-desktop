@@ -498,7 +498,7 @@ function detectChanges() {
     const context = { base, head };
     return {
       changed: needsWindowsPackaging(paths, context),
-      tier: event.pull_request || event.merge_group ? windowsPackagingTier(paths, context) : "full",
+      tier: event.pull_request ? windowsPackagingTier(paths, context) : "full",
       remote_server_changed: needsRemoteServerPackaging(paths, context),
       linux_changed: needsLinuxPackaging(paths, context),
     };

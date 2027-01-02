@@ -2,6 +2,7 @@ export {
   ANALYTICS_EFFORTS,
   ANALYTICS_TEXT_INPUT_LIMIT,
   BROWSER_ERROR_CODES,
+  isBrowserTimeoutMs,
   credentialAgeBucket,
   modelKey,
   normalizeInheritedEvent,

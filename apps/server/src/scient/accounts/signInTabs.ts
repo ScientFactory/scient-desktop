@@ -2,8 +2,12 @@ import { DEFAULT_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile";
 import type { AccountSignInAttempt, AccountSummary } from "@t3tools/contracts/scient/accounts";
 import type { PreviewAutomationStatus } from "@t3tools/contracts/previewAutomation";
 import type { PreviewTabId } from "@t3tools/contracts/preview";
-import { signInReturn, universityDetails } from "@t3tools/shared/scientPaperLinks";
-import { isIdentityPage, isLoginPlace } from "@t3tools/shared/scientSignInPage";
+import {
+  openAthensProxiedSite,
+  signInReturn,
+  universityDetails,
+} from "@t3tools/shared/scientPaperLinks";
+import { isIdentityPage, isIdentityPath, isLoginPlace } from "@t3tools/shared/scientSignInPage";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { anySiteMatches } from "@t3tools/shared/scientSiteMatch";
@@ -136,10 +140,17 @@ export const closeLeftovers = Effect.fn("University.closeLeftovers")(function* <
   return leftovers;
 });
 
+/** A site's own page that OpenAthens' managed proxy shows, and not that site's sign-in. */
+const proxiedPage = (url: string) => {
+  const page = URL.parse(url);
+  return (
+    page !== null && openAthensProxiedSite(page) && !isLoginPlace(page) && !isIdentityPath(page)
+  );
+};
+
 /** A page of a university's own sign-in: OpenAthens, or an address learned from a sign-in there. */
 export const onUniversitySignIn = (accounts: ReadonlyArray<AccountSummary>, url: string) =>
-  isOpenAthensSignIn(url) ||
-  onOpenAthens(url) ||
+  (onOpenAthens(url) && !proxiedPage(url)) ||
   accounts.some(({ details }) => {
     const university = universityDetails(details);
     return university !== undefined && anySiteMatches(signInOrigins(university.sites), url);

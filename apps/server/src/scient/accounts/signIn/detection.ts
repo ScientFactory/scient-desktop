@@ -77,6 +77,8 @@ export const SignInDetection = Schema.Struct({
   anotherWay: Schema.optional(Schema.String),
   limited: Schema.optional(Schema.Boolean),
   broken: Schema.optional(Schema.Boolean),
+  /** The browser's own page for a connection lost before any answer: no site showed anything. */
+  unreached: Schema.optional(Schema.Boolean),
   /** Nothing shows: no text and no control. A CAPTCHA box on it is not a check to solve. */
   blank: Schema.optional(Schema.Boolean),
   /** The form is back saying it refused the password: only this is evidence against the password. */
@@ -615,6 +617,7 @@ export const detectionScriptFor = (huji?: "id") => String.raw`(() => {
     ...(securityKey ? { via: "security-key" } : texted ? { via: "text" } : {}),
     ...(limited ? { limited: true } : {}),
     ...(broken ? { broken: true } : {}),
+    ...(broken && status === 0 && location.protocol === "chrome-error:" ? { unreached: true } : {}),
     ...(blank && !broken ? { blank: true } : {}),
     ...(refused ? { refused: true } : {}),
     ...(notice ? { notice } : {}),

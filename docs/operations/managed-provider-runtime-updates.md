@@ -249,7 +249,7 @@ release for fresh installs, repairs and **Update** from an older install until a
 release is published. Installed runtimes are never downgraded either way. The soak keeps that exposure to releases the feed has served for a
 week. Any change goes to the `automation/bundled-runtime-snapshot` pull request, opened with
 the release app and set to merge once the required checks pass. Every run first closes the
-previous snapshot pull request, which also takes it out of the merge queue. Live update
+previous snapshot pull request, which also turns off its auto-merge. Live update
 availability does not wait for this snapshot, but it keeps a newly installed app close to
 the current qualified floor before its first network refresh. The same command updates a
 local checkout; it needs `origin/automation/managed-runtime-catalog-v1` fetched.

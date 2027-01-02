@@ -26,10 +26,19 @@ import {
 } from "@t3tools/contracts/previewAutomation";
 
 import * as Schema from "effect/Schema";
-import type { CDPSession, ConsoleMessage, Frame, Locator, Page, Request } from "playwright-core";
+import type {
+  CDPSession,
+  ConsoleMessage,
+  // SCIENT-FORK
+  ElementHandle,
+  Frame,
+  Locator,
+  Page,
+  Request,
+} from "playwright-core";
 import * as NodeCrypto from "node:crypto";
 import * as NodeUtil from "node:util";
-import { BrowserControlInterrupted } from "./SessionControl.ts";
+import { BrowserControlInterrupted, BrowserWaitTimeout } from "./SessionControl.ts";
 import { rawAsset } from "../rawAsset.ts";
 import type { BrowserRecordingFrameRate } from "@t3tools/contracts/preview";
 import * as Function from "effect/Function";
@@ -87,15 +96,19 @@ export const toOperationError = (
   const message = cause instanceof Error ? cause.message : String(cause);
   const firstLine = message.split("\n")[0] ?? message;
   if (cause instanceof Error && cause.name === "TimeoutError") {
-    // SCIENT-FORK:START — Report where the action waited, not only its last line.
+    // SCIENT-FORK:START — Report where the action waited, not only its last line. Scient's own
+    // (Playwright's are no DOMException) says the work never started, so a retry repeats nothing.
     const steps = timeoutSteps(cause);
+    const notStarted = cause instanceof DOMException;
     return new ServerBrowserOperationError({
       tag: "PreviewAutomationTimeoutError",
       message: withActionabilityReason(firstLine, cause),
       detail:
-        timeoutMs === undefined && steps.length === 0
+        timeoutMs === undefined && steps.length === 0 && !notStarted
           ? undefined
           : {
+              ...(notStarted ? { reason: firstLine } : {}),
+              ...(cause instanceof BrowserWaitTimeout ? { waitStage: cause.waitStage } : {}),
               ...(timeoutMs === undefined ? {} : { timeoutMs }),
               ...(steps.length === 0 ? {} : { steps }),
             },
@@ -108,9 +121,17 @@ export const toOperationError = (
     return new ServerBrowserOperationError({
       tag: "PreviewAutomationExecutionError",
       message: `${ambiguous[1]} matches ${ambiguous[2]} elements. Use aria-ref=<ref> from a preview_snapshot, or a selector only one of them matches.`,
+      detail: { failureClass: "target_ambiguous" },
     });
   // SCIENT-FORK:END
-  if (/while parsing selector|Unknown engine|Unexpected token/i.test(message)) {
+  // SCIENT-FORK:START — Every way Playwright and the page refuse to read a target.
+  if (
+    /while parsing (?:css )?selector|Unknown engine|Unexpected token|is not a valid (?:selector|XPath expression)|Unknown attribute "|Invalid regular expression/i.test(
+      // A target can hold a line break; the page's own text only follows in the call log.
+      message.split("\nCall log:")[0]!,
+    )
+  ) {
+    // SCIENT-FORK:END
     return new ServerBrowserOperationError({
       tag: "PreviewAutomationInvalidSelectorError",
       message: firstLine,
@@ -180,7 +201,20 @@ const timeoutSteps = (cause: Error): ReadonlyArray<string> => {
 const DEFAULT_TIMEOUT_MS = 15_000;
 const TARGET_COUNT_MS = 250;
 
-const pageRefs = new WeakMap<Page, { generation: string; refs: Map<string, string> }>();
+interface PageRefs {
+  generation: string;
+  readonly refs: Map<string, string>;
+  // SCIENT-FORK:START
+  /** Moves when a takeover, a newer snapshot or the page's own navigation ends a read under way. */
+  revision: number;
+  /** Counts the frames that navigated or left, and keeps each one's latest count. */
+  frameChanges: number;
+  readonly changedFrames: WeakMap<Frame, number>;
+  /** Told when the page opens a dialog, which blocks every read until it is answered. */
+  readonly onDialog: Set<() => void>;
+  // SCIENT-FORK:END
+}
+const pageRefs = new WeakMap<Page, PageRefs>();
 // A compact runtime namespace prevents old refs from aliasing after a server restart.
 const refNamespace = NodeCrypto.randomUUID().slice(0, 8);
 let snapshotSequence = 0;
@@ -190,21 +224,53 @@ const nextRefGeneration = () => `${refNamespace}-${(++snapshotSequence).toString
 export const invalidateRefs = (page: Page) => {
   const state = pageRefs.get(page);
   if (state) {
-    state.generation = nextRefGeneration();
-    state.refs.clear();
+    // SCIENT-FORK:START
+    state.revision += 1;
+    revokeRefs(state);
   }
+};
+
+const revokeRefs = (state: PageRefs) => {
+  state.generation = nextRefGeneration();
+  state.refs.clear();
+  // SCIENT-FORK:END
 };
 
 const refsFor = (page: Page) => {
   let state = pageRefs.get(page);
   if (!state) {
-    state = { generation: nextRefGeneration(), refs: new Map<string, string>() };
-    pageRefs.set(page, state);
-    page.on("framenavigated", () => invalidateRefs(page));
-    page.on("framedetached", () => invalidateRefs(page));
+    // SCIENT-FORK:START — Track changed frames during a read. An unrelated frame
+    // starting or leaving must not revoke the main document's controls.
+    const created: PageRefs = {
+      generation: nextRefGeneration(),
+      refs: new Map<string, string>(),
+      revision: 0,
+      frameChanges: 0,
+      changedFrames: new WeakMap(),
+      onDialog: new Set(),
+    };
+    state = created;
+    pageRefs.set(page, created);
+    const frameChanged = (frame: Frame) => {
+      created.changedFrames.set(frame, ++created.frameChanges);
+      created.generation = nextRefGeneration();
+      // Native refs distinguish framed controls but do not identify their owning Frame here.
+      for (const [ref, nativeRef] of created.refs)
+        if (nativeRef.startsWith("f")) created.refs.delete(ref);
+    };
+    page.on("framenavigated", (frame) => {
+      if (frame !== page.mainFrame()) return frameChanged(frame);
+      // Even a same-address history entry can select another record.
+      invalidateRefs(page);
+    });
+    page.on("framedetached", frameChanged);
+    page.on("dialog", () => {
+      for (const opened of created.onDialog) opened();
+    });
   }
   return state;
 };
+// SCIENT-FORK:END
 
 // SCIENT-FORK:START — Requests a page awaits the whole answer to, which may yet bring a target.
 const unanswered = new WeakMap<Page, Set<Request>>();
@@ -215,14 +281,37 @@ export const watchPage = (page: Page, cdp: CDPSession) => {
   page.on("request", (request) => requests.add(request));
   page.on("requestfinished", (request) => requests.delete(request));
   page.on("requestfailed", (request) => requests.delete(request));
-  // A new document abandons what the last one awaited, and nothing reports those requests.
   cdp.on("Page.frameNavigated", ({ frame }) => {
-    if (!frame.parentId) requests.clear();
+    if (frame.parentId) return;
+    // A new document abandons what the last one awaited, and nothing reports those requests.
+    requests.clear();
+    // Reloaded, it has the same address and none of the same controls.
+    invalidateRefs(page);
   });
 };
 /** An event stream stays open for as long as the page does, so it is not waited for. */
 const isFetching = (page: Page) =>
   [...(unanswered.get(page) ?? [])].some((request) => request.resourceType() !== "eventsource");
+// SCIENT-FORK:END
+
+// SCIENT-FORK:START
+const staleRef = () =>
+  new ServerBrowserOperationError({
+    tag: "PreviewAutomationInvalidSelectorError",
+    message:
+      "This element ref is stale or belongs to another tab. Take a fresh snapshot and use its locator.",
+    detail: { staleRef: true },
+  });
+const isRef = (selector: string | undefined) => /^\s*aria-ref\s*=/.test(selector ?? "");
+/** How long the page may take to put back an element it took out. */
+const REF_RETURN_MS = 500;
+/** A ref names one element, so once the page has dropped it no longer wait finds it. */
+const requireRefShown = async (locator: Locator) => {
+  const gone = await locator
+    .waitFor({ state: "attached", timeout: REF_RETURN_MS })
+    .then(() => false, isTimeout);
+  if (gone) throw staleRef();
+};
 // SCIENT-FORK:END
 
 const targetLocator = (
@@ -238,14 +327,8 @@ const targetLocator = (
   if (/(?:^|>>)\s*\*?aria-ref\s*=/.test(engines)) {
     const ref = /^\s*aria-ref\s*=\s*(\S+)\s*$/.exec(selector)?.[1];
     const nativeRef = ref === undefined ? undefined : pageRefs.get(page)?.refs.get(ref);
-    if (nativeRef === undefined) {
-      throw new ServerBrowserOperationError({
-        tag: "PreviewAutomationInvalidSelectorError",
-        message:
-          "This element ref is stale or belongs to another tab. Take a fresh snapshot and use its locator.",
-        detail: { staleRef: true },
-      });
-    }
+    // SCIENT-FORK
+    if (nativeRef === undefined) throw staleRef();
     return page.locator(`aria-ref=${nativeRef}`);
   }
   // Playwright's strict locators reject ambiguous controls rather than acting on row one.
@@ -371,6 +454,15 @@ const pageChanged = () =>
     // SCIENT-FORK: a fixed reason analytics keep.
     detail: { failureClass: "snapshot_page_changed" },
   });
+// SCIENT-FORK:START
+const snapshotFailure = (cause: unknown) =>
+  isServerBrowserOperationError(cause)
+    ? (cause.detail as { failureClass?: unknown } | undefined)?.failureClass
+    : undefined;
+/** What Chromium and Playwright answer once the document a read was about is gone. */
+const DOCUMENT_GONE =
+  /Execution context was destroyed|Cannot find context with specified id|No frame (?:for|with) given id|Inspected target navigated|[Ff]rame (?:was|got) detached/;
+// SCIENT-FORK:END
 
 type SnapshotStage = typeof PreviewAutomationSnapshotStage.Type;
 
@@ -379,17 +471,20 @@ type SnapshotStage = typeof PreviewAutomationSnapshotStage.Type;
  * screenshot. A stage whose own timeout fired has stopped running but is still the cause.
  */
 interface SnapshotStages {
+  // SCIENT-FORK: A queued read has only the time left on its caller's clock.
+  readonly timeoutMs: number;
+  closed: boolean;
   readonly running: Map<SnapshotStage, number>;
   readonly timedOut: Set<SnapshotStage>;
 }
 
-const snapshotTimedOut = (stages?: SnapshotStages) =>
+const snapshotTimedOut = (stages: SnapshotStages) =>
   new ServerBrowserOperationError({
     tag: "PreviewAutomationTimeoutError",
-    message: `Snapshot capture timed out after ${SNAPSHOT_TIMEOUT_MS}ms. Try the snapshot again.`,
+    message: `Snapshot capture timed out after ${stages.timeoutMs}ms. Try the snapshot again.`,
     detail: {
-      timeoutMs: SNAPSHOT_TIMEOUT_MS,
-      pendingStages: stages ? [...new Set([...stages.timedOut, ...stages.running.keys()])] : [],
+      timeoutMs: stages.timeoutMs,
+      pendingStages: [...new Set([...stages.timedOut, ...stages.running.keys()])],
     },
   });
 
@@ -397,7 +492,11 @@ const frameUnanswered = () =>
   new ServerBrowserOperationError({
     tag: "PreviewAutomationTimeoutError",
     message: `A frame on the page didn't answer within ${FRAME_ANSWER_MS}ms, so its content couldn't be checked for hidden values. Try the snapshot again.`,
-    detail: { timeoutMs: FRAME_ANSWER_MS, pendingStages: ["frames"] },
+    detail: {
+      timeoutMs: FRAME_ANSWER_MS,
+      pendingStages: ["frames"],
+      failureClass: "snapshot_frame_unanswered",
+    },
   });
 
 const isTimeout = (cause: unknown) => cause instanceof Error && cause.name === "TimeoutError";
@@ -469,7 +568,12 @@ export const earlierRequests = async (
   return earlier.reverse();
 };
 
-/** Isolated worlds prevent spoofing; desktop out-of-process frames use page worlds. Missing own-frame reads or changed frames fail; other missing reads return undefined. */
+/**
+ * Isolated worlds prevent spoofing; desktop out-of-process frames use page worlds. A page that is
+ * gone fails.
+ */
+// SCIENT-FORK: Frames come and go on many pages, so one that couldn't be read is named instead of
+// failing the read, for the snapshot to check that it shows nothing of it.
 const openReaders = async (page: Page, cdp: CDPSession) => {
   const frames = page.frames();
   const owners = new Map<Frame, CDPSession | null | undefined>(
@@ -503,35 +607,49 @@ const openReaders = async (page: Page, cdp: CDPSession) => {
         node.frame.id,
         ...(node.childFrames ?? []).flatMap(ids),
       ];
+      // SCIENT-FORK:START
       // A frame Playwright knows but this session doesn't would go unread.
-      if (ids(frameTree).length !== owned.length) throw pageChanged();
-      return Promise.all(
-        ids(frameTree).map(async (frameId) => {
-          const world = await session.send("Page.createIsolatedWorld", {
-            frameId,
-            worldName: "t3-preview",
-          });
-          return world.executionContextId;
-        }),
+      const missing = ids(frameTree).length < owned.length;
+      const worlds = await Promise.all(
+        ids(frameTree).map((frameId, i) =>
+          session.send("Page.createIsolatedWorld", { frameId, worldName: "t3-preview" }).then(
+            (world) => world.executionContextId,
+            (cause: unknown) => (i === 0 ? Promise.reject(cause) : undefined),
+          ),
+        ),
       );
+      return { worlds, missing };
+      // SCIENT-FORK:END
     };
     let contexts: ReturnType<typeof open> | undefined;
     const read = async () => {
-      const values = (contexts ??= open()).then((ids) =>
-        Promise.all(
-          ids.map(async (contextId) => {
-            const { result, exceptionDetails } = await session.send("Runtime.evaluate", {
-              contextId,
-              expression: DOTTED_SCRIPT,
-              returnByValue: true,
-            });
-            if (exceptionDetails) throw pageChanged();
-            return result.value as Array<string>;
-          }),
-        ),
+      // SCIENT-FORK:START
+      const values = (contexts ??= open()).then(
+        async ({ worlds, missing }): Promise<FrameValues> => {
+          const byFrame = await Promise.all(
+            worlds.map(async (contextId, i) => {
+              if (contextId === undefined) return undefined;
+              try {
+                const { result, exceptionDetails } = await session.send("Runtime.evaluate", {
+                  contextId,
+                  expression: DOTTED_SCRIPT,
+                  returnByValue: true,
+                });
+                if (exceptionDetails) throw pageChanged();
+                return result.value as Array<string>;
+              } catch (cause) {
+                if (i === 0) throw cause;
+                return undefined;
+              }
+            }),
+          );
+          // Which of its frames went unread can't be told, so none of them counts as read.
+          return { byFrame, childrenUnread: missing || byFrame.includes(undefined) };
+        },
       );
+      // SCIENT-FORK:END
       try {
-        return (await values).flat();
+        return await values;
       } catch (cause) {
         // The frame may have moved to another process; the next snapshot opens a new session.
         if (session !== cdp) {
@@ -541,33 +659,127 @@ const openReaders = async (page: Page, cdp: CDPSession) => {
         throw cause;
       }
     };
-    return { frames: owned, read };
+    // SCIENT-FORK
+    return { frame, frames: owned, read };
   };
   const readers = [
     sessionReader(page.mainFrame(), cdp),
     ...frames.flatMap((frame) => {
       const owner = owners.get(frame);
       if (owner) return owner === cdp ? [] : [sessionReader(frame, owner)];
-      const own = () => frame.evaluate(DOTTED_SCRIPT) as Promise<Array<string>>;
-      return ownerOf(frame) === null ? [{ frames: [frame], read: own }] : [];
+      // SCIENT-FORK
+      const own = async (): Promise<FrameValues> => ({
+        byFrame: [(await frame.evaluate(DOTTED_SCRIPT)) as Array<string>],
+        childrenUnread: false,
+      });
+      return ownerOf(frame) === null ? [{ frame, frames: [frame], read: own }] : [];
     }),
   ];
   return {
-    readers,
-    read: async (before?: ReadonlyArray<unknown>) => {
-      const now = page.frames();
-      if (now.length !== frames.length || now.some((frame, i) => frame !== frames[i])) {
-        throw pageChanged();
-      }
-      return Promise.all(
+    // SCIENT-FORK:START
+    read: (before?: ReadonlyArray<FrameValues | undefined>) =>
+      Promise.all(
         readers.map((reader, i) => {
-          if (i === 0) return reader.read().catch(() => Promise.reject(pageChanged()));
+          if (i === 0) return reader.read();
           return before && !before[i] ? undefined : answered(reader.read());
         }),
-      );
+      ),
+    /** The frames whose hidden values were not read both `before` and `after`. */
+    unread: (
+      before: ReadonlyArray<FrameValues | undefined>,
+      after: ReadonlyArray<FrameValues | undefined>,
+    ) => {
+      const changed = page.frames().filter((frame) => !frames.includes(frame));
+      const silent: Array<Frame> = [];
+      for (const [i, reader] of readers.entries()) {
+        if (!after[i]) silent.push(...reader.frames);
+        else if (after[i].childrenUnread || before[i]?.childrenUnread)
+          changed.push(...reader.frames.filter((frame) => frame !== reader.frame));
+      }
+      return { changed, silent };
     },
+    // SCIENT-FORK:END
   };
 };
+
+// SCIENT-FORK:START
+/** The hidden values of each frame one session reads, `undefined` for a frame that is gone. */
+interface FrameValues {
+  readonly byFrame: ReadonlyArray<ReadonlyArray<string> | undefined>;
+  readonly childrenUnread: boolean;
+}
+
+/** Whether a frame read both times held other values the second time. */
+const valuesDiffer = (before: FrameValues | undefined, after: FrameValues | undefined) =>
+  after?.byFrame.some((values, i) => {
+    const earlier = before?.byFrame[i];
+    return values && earlier && JSON.stringify(values) !== JSON.stringify(earlier);
+  }) === true;
+
+/**
+ * Reads an iframe the tree names. It is looked up once and fails the read if the page removed it,
+ * since waiting can't bring it back.
+ */
+const withIframe = async <A>(
+  page: Page,
+  ref: string,
+  use: (iframe: ElementHandle) => Promise<A>,
+): Promise<NonNullable<A>> => {
+  const used = await answered(
+    (async () => {
+      const found = await page.locator(`aria-ref=${ref}`).elementHandles();
+      try {
+        return found[0] && (await use(found[0]));
+      } finally {
+        for (const each of found) void each.dispose().catch(Function.constVoid);
+      }
+    })(),
+    2_000,
+  );
+  if (!used) throw pageChanged();
+  return used;
+};
+
+/** The frames whose content a tree shows. */
+const framesShown = async (page: Page, tree: string) => {
+  const filled = tree.matchAll(/^\s*- iframe (?:\[active\] )?\[ref=(\S+?)\].*:$/gm);
+  return new Set(
+    await Promise.all(
+      Array.from(filled, ([, ref]) => withIframe(page, ref!, (iframe) => iframe.contentFrame())),
+    ),
+  );
+};
+
+/** Whether a document has content to read, is still waiting for it, or never will have any. */
+const DOCUMENT_STATE = `document.querySelector("body,frameset")
+  ? "ready" : document.readyState === "complete" ? "none" : "waiting"`;
+/** How long the tree waits for a document or a frame that may never come. */
+const SLOW_LOAD_MS = 3_000;
+
+/**
+ * The page's tree. Playwright waits as long as it is allowed for a page's first content and for
+ * each frame, which may never come, so those get a part of the snapshot's time and not all of it.
+ * A page with nothing to show yet has an empty tree, and the snapshot says it is loading.
+ */
+const readTree = async (page: Page, deadline: number, framesWaiting: () => boolean) => {
+  const state = () => answered(page.evaluate(DOCUMENT_STATE) as Promise<string>);
+  // Leaves time for the second read.
+  const left = () => Math.max(1, deadline - Date.now() - 2_000);
+  const tree = (timeout: number) => page.ariaSnapshot({ mode: "ai", boxes: true, timeout });
+  const now = await state();
+  if (now === "none") return "";
+  if (now !== "waiting" && !framesWaiting()) return tree(left());
+  try {
+    return await tree(Math.min(SLOW_LOAD_MS, left()));
+  } catch (cause) {
+    if (!isTimeout(cause)) throw cause;
+    const later = await state();
+    if (later === "waiting" || later === "none") return "";
+    // The page itself was slow to answer, not what it waits for.
+    return tree(left());
+  }
+};
+// SCIENT-FORK:END
 
 /** Short values need word boundaries to avoid masking unrelated text. */
 const dottedPattern = (values: ReadonlyArray<string>) => {
@@ -668,9 +880,8 @@ const withViewportBoxes = async (page: Page, tree: string) => {
       const ref =
         /^\s*- iframe$/.test(node[1]!) && node[4] === ":" && /\[ref=(\w+)\]/.exec(attributes);
       const content = ref
-        ? await page.locator(`aria-ref=${ref[1]}`).evaluate(frameContentOffset, undefined, {
-            timeout: 2_000,
-          })
+        ? // SCIENT-FORK
+          await withIframe(page, ref[1]!, (iframe) => iframe.evaluate(frameContentOffset))
         : undefined;
       const start = node[1]!.length + (node[2]?.length ?? 0);
       return { line, box, attributes, start, content };
@@ -962,7 +1173,8 @@ type SnapshotInput = {
   readonly renderScale: number | "display";
   // SCIENT-FORK: Chrome tabs supply their zoom through display metrics.
   readonly zoomFactor?: number;
-  // SCIENT-FORK
+  // SCIENT-FORK: performance.now() deadline shared with the queue and handback.
+  readonly deadlineMs?: number;
   readonly query?: string | undefined;
   readonly otherBytes?: number | undefined;
   readonly fullScreenshot?: boolean | undefined;
@@ -1120,9 +1332,12 @@ const capture = async (
   const metadataOnly = parts === "metadata";
   const { running } = stages;
   const track = async <A>(stage: SnapshotStage, operation: () => Promise<A>) => {
+    // SCIENT-FORK: A late answer must not start another stage or publish stale refs.
+    if (stages.closed || Date.now() >= deadline) throw snapshotTimedOut(stages);
     running.set(stage, (running.get(stage) ?? 0) + 1);
     try {
       const result = await operation();
+      if (stages.closed || Date.now() >= deadline) throw snapshotTimedOut(stages);
       stages.timedOut.delete(stage);
       return result;
     } catch (cause) {
@@ -1137,12 +1352,14 @@ const capture = async (
   if (parts === "pixels") {
     // Returns no refs, so the ones the agent already holds stay valid.
     const state = refsFor(input.page);
-    const { generation } = state;
+    // SCIENT-FORK
+    const { revision } = state;
     const [url, data] = await Promise.all([
       track("page state", () => input.page.evaluate("location.href") as Promise<string>),
       track("screenshot", () => captureViewport(input.cdp, { format: "png" })),
     ]);
-    if (state.generation !== generation) throw pageChanged();
+    // SCIENT-FORK
+    if (state.revision !== revision) throw pageChanged();
     return {
       url: withoutDataPayload(url),
       screenshot: { mimeType: "image/png" as const, data, ...pngSize(data) },
@@ -1152,14 +1369,23 @@ const capture = async (
   const rendering = await track("metrics", () => renderingOf(input));
   const { renderScale, viewport } = rendering;
   // A late metrics reply must not begin a capture after viewers have resumed.
-  if (Date.now() >= deadline) throw snapshotTimedOut();
+  if (Date.now() >= deadline) throw snapshotTimedOut(stages);
   const scale = Math.min(1, MAX_SCREENSHOT_WIDTH / (viewport.width * renderScale));
   const state = refsFor(input.page);
   invalidateRefs(input.page);
-  const generation = state.generation;
-  const { readers, read } = await track("frames", () => openReaders(input.page, input.cdp));
-  // SCIENT-FORK: What each control stands for, so its ref can't act on another item later.
-  const [before] = await Promise.all([track("frames", () => read()), recordTargets(input.page)]);
+  // SCIENT-FORK:START
+  const { revision, frameChanges } = state;
+  const { read, unread } = await track("frames", () => openReaders(input.page, input.cdp));
+  // What each control stands for, so its ref can't act on another item later.
+  const [before, waiting] = await Promise.all([
+    track("frames", () => read()),
+    recordTargets(input.page),
+  ]);
+  const framesWaiting = () =>
+    waiting.some(
+      (frame) => frame !== input.page.mainFrame() && input.page.frames().includes(frame),
+    );
+  // SCIENT-FORK:END
   // Bracket the tree with value reads to detect changes; await tree completion before retrying failed captures.
   // SCIENT-FORK:START — Text never waits on a picture: none is taken unless asked for, and one
   // that fails is reported beside the text. The metrics size a picture not taken.
@@ -1176,42 +1402,39 @@ const capture = async (
     : track("screenshot", () =>
         takePicture(input.cdp, scale, deadline, input.fullScreenshot === true),
       );
+  // Like pageState, the picture can settle after another stage has ended this pass.
+  // The normal await below still propagates its failure to a caller that is waiting.
+  void picture?.catch(Function.constVoid);
   // SCIENT-FORK:END
-  // Leaves time for the second read; a frame that never loads holds the tree until then.
   // SCIENT-FORK: Visible controls, focused records and query matches can be beyond any prefix.
   const tree = await track("accessibility tree", () =>
-    input.page.ariaSnapshot({
-      mode: "ai",
-      boxes: true,
-      timeout: Math.max(1, deadline - Date.now() - 2_000),
-    }),
+    readTree(input.page, deadline, framesWaiting),
   );
   const [after, viewportTree] = await Promise.all([
     track("frames", () => read(before)),
     track("frames", () => withViewportBoxes(input.page, tree)),
   ]);
-  // A value that changed meanwhile may be in the tree under neither reading.
-  if (after.some((values, i) => values && JSON.stringify(values) !== JSON.stringify(before[i])))
-    throw pageChanged();
-  const dotted = dottedPattern(after.flatMap((values) => values ?? []));
-  // Unread frames can expose values only if their content appears in the tree.
-  const unread = readers.flatMap((reader, i) => (after[i] ? [] : reader.frames));
-  const filled = /^\s*- iframe (?:\[active\] )?\[ref=(\S+?)\].*:$/gm;
-  for (const [, ref] of unread.length ? tree.matchAll(filled) : []) {
-    const iframe = await track("frames", () =>
-      input.page.locator(`aria-ref=${ref}`).elementHandle({ timeout: 2_000 }),
-    );
-    if (!iframe) throw pageChanged();
-    const frame = await track("frames", () => iframe.contentFrame());
-    void iframe.dispose().catch(Function.constVoid);
-    if (frame && unread.includes(frame)) throw frameUnanswered();
-  }
   // SCIENT-FORK:START
+  // A value that changed meanwhile may be in the tree under neither reading.
+  if (after.some((values, i) => valuesDiffer(before[i], values))) throw pageChanged();
+  const dotted = dottedPattern([
+    ...new Set(after.flatMap((values) => values?.byFrame.flatMap((each) => each ?? []) ?? [])),
+  ]);
   const page = await pageState;
   const taken = await picture;
   const image = taken !== undefined && "data" in taken ? taken : undefined;
+  // Unread frames can expose values only if their content appears in the tree, whose refs to a
+  // frame that changed are dead.
+  const { changed, silent } = unread(before, after);
+  if (changed.length + silent.length > 0 || state.frameChanges !== frameChanges) {
+    const shown = await track("frames", () => framesShown(input.page, tree));
+    const moved = (frame: Frame) => (state.changedFrames.get(frame) ?? 0) > frameChanges;
+    if (changed.some((frame) => shown.has(frame)) || [...shown].some(moved)) throw pageChanged();
+    if (silent.some((frame) => shown.has(frame))) throw frameUnanswered();
+  }
+  if (state.revision !== revision) throw pageChanged();
+  const { generation } = state;
   // SCIENT-FORK:END
-  if (state.generation !== generation) throw pageChanged();
   const mask = (text: string) => (dotted ? text.replace(dotted, MASKED_VALUE) : text);
   // Redacted before the cut, so a payload crossing it can't leave its start showing, and before
   // masking, which could hide the `data:` scheme behind a password value's dots.
@@ -1252,8 +1475,11 @@ const capture = async (
       ? wholeTree.slice(0, MAX_VISIBLE_TEXT_LENGTH)
       : selectSnapshotTree(wholeTree, rendering.css, room));
   if (input.query && focused?.matches === 0) {
-    const sections = await answered(input.page.evaluate(collapsedSections, input.query));
-    if (state.generation !== generation) throw pageChanged();
+    const query = input.query;
+    const sections = await track("page state", () =>
+      answered(input.page.evaluate(collapsedSections, query)),
+    );
+    if (state.revision !== revision || state.generation !== generation) throw pageChanged();
     if (sections?.length)
       accessibilityTree += `\n... found in collapsed ${sections.map((name) => JSON.stringify(mask(name).slice(0, 60))).join(", ")}; click to expand ...`;
   }
@@ -1276,33 +1502,86 @@ const capture = async (
   };
 };
 
+// SCIENT-FORK
+/** The pause before a page that changed during its last two reads is read again. */
+const PAGE_SETTLE_MS = 100;
+
 /** Snapshots begun per page; observers' snapshots aren't queued, so two can overlap. */
 const snapshotTurns = new WeakMap<Page, number>();
 
 const runSnapshot = async (input: SnapshotInput, parts: SnapshotParts) => {
-  const deadline = Date.now() + SNAPSHOT_TIMEOUT_MS;
-  const stages: SnapshotStages = { running: new Map(), timedOut: new Set() };
+  // SCIENT-FORK: The snapshot limit also applies when no request budget was supplied.
+  const timeoutMs =
+    input.deadlineMs === undefined
+      ? SNAPSHOT_TIMEOUT_MS
+      : Math.max(
+          0,
+          Math.min(SNAPSHOT_TIMEOUT_MS, Math.floor(input.deadlineMs - performance.now())),
+        );
+  const deadline = Date.now() + timeoutMs;
+  const stages: SnapshotStages = {
+    timeoutMs,
+    closed: false,
+    running: new Map(),
+    timedOut: new Set(),
+  };
+  if (timeoutMs === 0) throw snapshotTimedOut(stages);
   let timer: ReturnType<typeof setTimeout> | undefined;
   const expired = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(snapshotTimedOut(stages)), SNAPSHOT_TIMEOUT_MS);
+    timer = setTimeout(() => reject(snapshotTimedOut(stages)), timeoutMs);
   });
   const turn = (snapshotTurns.get(input.page) ?? 0) + 1;
   snapshotTurns.set(input.page, turn);
+  // SCIENT-FORK:START
   // Retry only before the deadline and the next snapshot, whose refs a later retry would revoke.
-  const captured = capture(input, deadline, stages, parts).catch((cause: unknown) =>
-    Date.now() < deadline &&
-    snapshotTurns.get(input.page) === turn &&
-    !(cause instanceof Error && cause.message === VALUE_TOO_LONG)
-      ? capture(input, deadline, stages, parts)
-      : Promise.reject(cause),
-  );
+  const mayReadAgain = () =>
+    !stages.closed && Date.now() < deadline && snapshotTurns.get(input.page) === turn;
+  const captured = (async () => {
+    for (let pass = 1; ; pass++) {
+      const startedAt = Date.now();
+      try {
+        return await capture(input, deadline, stages, parts);
+      } catch (cause) {
+        const message = cause instanceof Error ? cause.message : "";
+        const failure = DOCUMENT_GONE.test(message) ? pageChanged() : cause;
+        if (!mayReadAgain()) throw failure;
+        // A frame that stopped answering after the tree was taken may no longer
+        // appear in a fresh tree. Never return the first, unchecked tree.
+        const kind = snapshotFailure(failure);
+        if (pass === 1 && kind === "snapshot_frame_unanswered") continue;
+        if (kind !== "snapshot_page_changed") throw failure;
+        if (pass === 1) continue;
+        // Another failure would only repeat. A page that moved on, as through redirects, is read
+        // where it stops, if there is time for a pass as long as this one.
+        const took = Date.now() - startedAt;
+        if (Date.now() + PAGE_SETTLE_MS + took >= deadline) throw failure;
+        await new Promise((resolve) => setTimeout(resolve, PAGE_SETTLE_MS));
+        if (!mayReadAgain()) throw failure;
+      }
+    }
+  })();
+  // A dialog blocks the page until it is answered, which only the caller can do.
+  const dialog = Promise.withResolvers<never>();
+  const onDialog = () =>
+    dialog.reject(
+      new BrowserControlInterrupted({
+        message:
+          "The page opened a dialog while it was read. Read preview_status and use preview_dialog first.",
+        reason: "dialogPending",
+      }),
+    );
+  const { onDialog: waiters } = refsFor(input.page);
+  waiters.add(onDialog);
   try {
-    return await Promise.race([captured, expired]);
+    return await Promise.race([captured, expired, dialog.promise]);
   } catch (cause) {
     throw isTimeout(cause) ? snapshotTimedOut(stages) : cause;
   } finally {
+    stages.closed = true;
     clearTimeout(timer);
+    waiters.delete(onDialog);
   }
+  // SCIENT-FORK:END
 };
 
 export const snapshot = (input: SnapshotInput) =>
@@ -1334,7 +1613,7 @@ export const WORKING_TEXT = /\b(?:loading|searching|checking|saving)(?:…|\.{3}
 const targetRefusal = async (
   page: Page,
   input: { readonly locator?: string | undefined; readonly selector?: string | undefined },
-  reason: string,
+  problem: keyof typeof TARGET_PROBLEMS,
 ) => {
   const [nearby, working, dotted] = await Promise.all([
     answered(
@@ -1367,7 +1646,8 @@ const targetRefusal = async (
     : "";
   return new ServerBrowserOperationError({
     tag: "PreviewAutomationExecutionError",
-    message: `${reason}, so no input was sent.${found} Find the target with preview_snapshot and query, or pass timeoutMs to wait longer.`,
+    message: `${TARGET_PROBLEMS[problem]}, so no input was sent.${found} Find the target with preview_snapshot and query, or pass timeoutMs to wait longer.`,
+    detail: { failureClass: problem },
   });
 };
 
@@ -1402,6 +1682,12 @@ const coveredByDialog = async (node: unknown, waitMs: number) => {
   return covered();
 };
 
+const TARGET_PROBLEMS = {
+  target_covered: "An open dialog covers the target",
+  target_hidden: "The target is hidden, perhaps in a closed menu or section",
+  target_missing: "No element matches the target",
+};
+
 /** Why a person could not use the target within `waitMs`, if they could not. */
 const targetProblem = async (
   locator: Locator,
@@ -1413,13 +1699,11 @@ const targetProblem = async (
   try {
     await locator.waitFor({ state, timeout: waitMs });
     if (await answered(locator.evaluate(coveredByDialog, until - Date.now()), waitMs + 250))
-      return "An open dialog covers the target";
+      return "target_covered";
     return undefined;
   } catch (cause) {
     if (!isTimeout(cause)) throw cause;
-    return (await answered(locator.count()))
-      ? "The target is hidden, perhaps in a closed menu or section"
-      : "No element matches the target";
+    return (await answered(locator.count())) ? "target_hidden" : "target_missing";
   }
 };
 
@@ -1456,6 +1740,7 @@ const CHANGES = {
   within: (now: string) => `The target now belongs to ${now}`,
   selected: (now: string) => `${now} is now selected`,
   heading: (now: string) => `The page now shows ${now}`,
+  history: () => "The page changed while the action was waiting",
 };
 const CHANGED_INPUT = {
   none: (action: string) =>
@@ -1466,13 +1751,18 @@ const CHANGED_INPUT = {
     `after part of the ${action} was sent, so the rest was stopped. Check the outcome before continuing.`,
 };
 /** Holds an action's target to what it stood for when the agent chose it. */
-const holdTarget = (
+const holdTarget = async (
   page: Page,
   locator: Locator,
   selector: string | undefined,
   at?: "press" | "hover" | "drop",
   time?: CheckTime,
-) => HeldTarget.hold(page, locator, /^\s*aria-ref\s*=/.test(selector ?? ""), at, time);
+) => {
+  const byRef = isRef(selector);
+  const held = await HeldTarget.hold(page, locator, byRef, at, time);
+  if (byRef && held.missing) await requireRefShown(locator);
+  return held;
+};
 /** Says how the target changed, when that is why `run` was stopped, and what was sent. */
 const refusingChanges = async <A>(page: Page, action: string, run: () => Promise<A>) => {
   try {
@@ -1493,7 +1783,7 @@ const refusingChanges = async <A>(page: Page, action: string, run: () => Promise
     throw new ServerBrowserOperationError({
       tag: "PreviewAutomationExecutionError",
       message: `${reason}, ${CHANGED_INPUT[cause.input](action)}`,
-      detail: { targetChanged: true },
+      detail: { targetChanged: true, failureClass: "target_changed" },
     });
   }
 };
@@ -1544,8 +1834,11 @@ export const click = async (
   pointer?: PointerReporter,
   // SCIENT-FORK: Check ownership after locating the target and drawing the pointer.
   assertCurrent: () => void = Function.constVoid,
-  // SCIENT-FORK: Whether the click was on a link that saves a file.
-): Promise<{ readonly downloadLink: boolean }> => {
+  // SCIENT-FORK: A click may still be waiting for an overlay to move when the caller stops.
+  caller?: AbortSignal,
+  // SCIENT-FORK: Whether the click was on a link that saves a file, and whether the page it leads to
+  // had yet to answer when the time ran out.
+): Promise<{ readonly downloadLink: boolean; readonly pending: boolean }> => {
   // One deadline across steps keeps the reply inside the broker's grace; Playwright reads 0 as none.
   const deadline = Date.now() + (input.timeoutMs ?? DEFAULT_TIMEOUT_MS);
   const remaining = () => Math.max(1, deadline - Date.now());
@@ -1554,12 +1847,24 @@ export const click = async (
   try {
     // SCIENT-FORK: Pass through the action's original generation.
     return await refusingChanges(page, "click", () =>
-      clickTarget(page, locator, input, remaining, pointer, assertCurrent),
+      clickTarget(page, locator, input, remaining, pointer, assertCurrent, caller),
     );
   } catch (cause) {
     throw locator === null ? cause : await namedTargetTimeout("click", locator, cause);
   }
 };
+
+// SCIENT-FORK:START — Playwright waits for the page a click leads to, which can outlast the action.
+// Its log then ends after the click went out, and a click reported as failed would be sent twice.
+/** Said beside the result of a click whose page has not answered yet. */
+export const CLICK_PENDING =
+  "The click was sent, and the page it leads to has not loaded yet. Do not click again. Wait for it with preview_wait_for or preview_snapshot.";
+const logLines = (cause: Error) =>
+  NodeUtil.stripVTControlCharacters(cause.message)
+    .split("\n")
+    // Repeated steps are folded into one, which starts with their count.
+    .map((line) => line.trim().replace(/^(?:- *)?(?:\d+ × *)?/, ""));
+// SCIENT-FORK:END
 
 // A count after the timeout cannot establish dispatch. A click can time out waiting for navigation.
 const namedTargetTimeout = async (action: "click" | "hover", locator: Locator, cause: unknown) => {
@@ -1572,8 +1877,16 @@ const namedTargetTimeout = async (action: "click" | "hover", locator: Locator, c
       timer = setTimeout(() => resolve(undefined), TARGET_COUNT_MS);
     }),
   ]).finally(() => clearTimeout(timer));
+  // SCIENT-FORK:START
+  const log = logLines(cause);
+  const unsent = log.includes("Call log:") && !log.includes("performing click action");
   const warning =
-    action === "click" ? "Click dispatch is unknown. Check the page before retrying. " : "";
+    action !== "click"
+      ? ""
+      : unsent
+        ? "No click was sent. "
+        : "Click dispatch is unknown. Check the page before retrying. ";
+  // SCIENT-FORK:END
   const reason =
     matches === undefined
       ? "The number of matches after the timeout is unknown."
@@ -1601,6 +1914,7 @@ const clickTarget = async (
   pointer: PointerReporter | undefined,
   // SCIENT-FORK:START
   assertCurrent: () => void,
+  caller?: AbortSignal,
   // SCIENT-FORK:END
 ) => {
   // SCIENT-FORK:START
@@ -1613,6 +1927,8 @@ const clickTarget = async (
   const downloadLink = locator !== null && (await onDownloadLink(locator));
   // SCIENT-FORK: Stop before dispatch when control changed during the pointer move.
   assertCurrent();
+  // SCIENT-FORK
+  let pending = false;
   const options = { button: input.button ?? "left", clickCount: input.clickCount ?? 1 } as const;
   const clicked =
     held === null
@@ -1628,12 +1944,20 @@ const clickTarget = async (
             });
           await guard.check();
           assertCurrent();
-          return element.click({ ...options, timeout: timeout() });
+          // Revalidate after the enabled-state wait. The page guard checks again at input.
+          if (isRef(input.locator ?? input.selector)) targetLocator(page, input);
+          caller?.throwIfAborted();
+          return element
+            .click({ ...options, timeout: timeout(), ...(caller ? { signal: caller } : {}) })
+            .catch((cause: unknown) => {
+              pending = isTimeout(cause) && logLines(cause as Error).includes("click action done");
+              if (!pending) throw cause;
+            });
         });
   // SCIENT-FORK:END
   await orDialog(page, clicked, Function.constVoid);
   // SCIENT-FORK
-  return { downloadLink };
+  return { downloadLink, pending };
 };
 
 type FocusCandidate = EventTarget & {
@@ -2007,6 +2331,8 @@ const typeInTarget = async (
     new ServerBrowserOperationError({
       tag: "PreviewAutomationExecutionError",
       message: `The target lost focus. ${progress()}`,
+      // SCIENT-FORK
+      detail: { failureClass: "focus_lost" },
     });
   const checkDeadline = () => {
     if (Date.now() >= deadline) {
@@ -2378,6 +2704,7 @@ export const scroll = async (
   const remaining = () => Math.max(1, deadline - Date.now());
   await interruptedPressReleased(page, remaining);
   const locator = targetLocator(page, input);
+  if (locator !== null && isRef(input.locator ?? input.selector)) await requireRefShown(locator);
   const aimed =
     locator !== null || input.x !== undefined
       ? await targetPoint(page, locator, input, remaining)
@@ -2429,7 +2756,12 @@ const UNRESPONSIVE_SCRIPT_PROBE_MS = 1_000;
  * A same-site navigation reuses the renderer, so it never commits while a page script holds it.
  * Call before starting the navigation: Chrome does not deliver a terminate once one is pending.
  */
-export const stopUnresponsiveScript = async (cdp: CDPSession, budgetMs = Infinity) => {
+export const stopUnresponsiveScript = async (
+  cdp: CDPSession,
+  budgetMs = Infinity,
+  // SCIENT-FORK
+  assertCurrent: () => void = Function.constVoid,
+) => {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const answered = cdp.send("Runtime.evaluate", { expression: "0" }).then(
     () => true,
@@ -2440,7 +2772,11 @@ export const stopUnresponsiveScript = async (cdp: CDPSession, budgetMs = Infinit
   });
   const responsive = await Promise.race([answered, expired]).finally(() => clearTimeout(timer));
   // Not awaited: a renderer blocked on something other than script may never acknowledge it.
-  if (!responsive) void cdp.send("Runtime.terminateExecution").catch(Function.constVoid);
+  // SCIENT-FORK: Stop or a takeover may have arrived while the probe waited.
+  if (!responsive) {
+    assertCurrent();
+    void cdp.send("Runtime.terminateExecution").catch(Function.constVoid);
+  }
 };
 
 // SCIENT-FORK:START — A script still running at the limit keeps running, and its result is kept.
@@ -2468,6 +2804,9 @@ const MAX_EVALUATION_JOBS = 16;
 // Before the limit, how long a busy page has to answer; one that doesn't is running a script that
 // blocks it, which is stopped as before.
 const JOB_PROBE_MS = 500;
+// A page that is only waiting answers in milliseconds, but not in the one or two a nearly spent
+// limit leaves. Less than this would call it busy, and its script stopped and lost.
+const JOB_PROBE_MIN_MS = 200;
 
 /** The server browser's broker shows a timeout's `reason`; Chrome's shows its message. */
 const evaluationTimeout = (timeoutMs: number, reason: string) =>
@@ -2480,7 +2819,8 @@ const evaluationTimeout = (timeoutMs: number, reason: string) =>
 /**
  * Runs a page script, or waits for one still running as `jobId`. At the limit, a script that
  * blocks the page is stopped, so it cannot hold the tab's control queue; one the page is waiting
- * on keeps running and is answered with a job id to wait on.
+ * on keeps running and is answered with a job id to wait on. `caller` aborts when nobody waits for
+ * the answer, which ends the wait as the limit does.
  */
 export const evaluate = async (
   page: Page,
@@ -2489,7 +2829,9 @@ export const evaluate = async (
   timeoutMs: number,
   // SCIENT-FORK: Recheck the original owner before retrying in console mode.
   assertCurrent: () => void = Function.constVoid,
+  caller?: AbortSignal,
 ) => {
+  caller?.throwIfAborted();
   const jobs = evaluationJobs.get(cdp) ?? new Map<string, Promise<EvaluateAnswer>>();
   evaluationJobs.set(cdp, jobs);
   let timedOut = false;
@@ -2533,7 +2875,7 @@ export const evaluate = async (
         failure?.exception?.className === "SyntaxError" &&
         failure.scriptId !== undefined &&
         failure.stackTrace === undefined;
-      if (!unparsed || timedOut || !expression.includes("await")) return classic;
+      if (!unparsed || timedOut || caller?.aborted || !expression.includes("await")) return classic;
       assertCurrent();
       return runEvaluation({ ...params, replMode: true });
     });
@@ -2543,9 +2885,11 @@ export const evaluate = async (
     () => "settled" as const,
     () => "settled" as const,
   );
-  const probeMs = Math.min(JOB_PROBE_MS, Math.floor(timeoutMs / 2));
+  const probeMs = Math.min(JOB_PROBE_MS, Math.max(JOB_PROBE_MIN_MS, Math.floor(timeoutMs / 2)));
   const limit = Promise.withResolvers<"limit">();
-  const timer = setTimeout(() => limit.resolve("limit"), timeoutMs - probeMs);
+  const reachLimit = () => limit.resolve("limit");
+  const timer = setTimeout(reachLimit, Math.max(0, timeoutMs - probeMs));
+  caller?.addEventListener("abort", reachLimit, { once: true });
   const dialogPending = (): never => {
     timedOut = true;
     throw new BrowserControlInterrupted({
@@ -2557,7 +2901,10 @@ export const evaluate = async (
     page,
     Promise.race([settled, limit.promise]),
     dialogPending,
-  ).finally(() => clearTimeout(timer));
+  ).finally(() => {
+    clearTimeout(timer);
+    caller?.removeEventListener("abort", reachLimit);
+  });
   if (reached === "limit") {
     const probe = Promise.withResolvers<"blocked">();
     const probeTimer = setTimeout(() => probe.resolve("blocked"), probeMs);
@@ -2581,6 +2928,8 @@ export const evaluate = async (
         "The script kept the page busy, so it was stopped. Split the work, or await between parts, so the page can answer.",
       );
     }
+    // Nobody hears a cancelled call: its script gets no job, and a job it waited on keeps its result.
+    caller?.throwIfAborted();
     if (state !== "settled") {
       if (jobId === undefined) {
         jobId = NodeCrypto.randomUUID().slice(0, 8);
@@ -2594,6 +2943,8 @@ export const evaluate = async (
       );
     }
   }
+  // Cancellation can race the settled branch too. A cancelled waiter claims nothing.
+  caller?.throwIfAborted();
   if (jobId !== undefined) jobs.delete(jobId);
   const result = await evaluation;
   // SCIENT-FORK:END
@@ -2645,7 +2996,14 @@ const showsText = async (page: Page, text: string) => {
   return found.includes(true);
 };
 
-export const waitFor = async (page: Page, input: PreviewAutomationWaitForInput) => {
+export const waitFor = async (
+  page: Page,
+  input: PreviewAutomationWaitForInput,
+  // SCIENT-FORK: Aborts when nobody waits for the answer.
+  caller?: AbortSignal,
+) => {
+  // SCIENT-FORK
+  caller?.throwIfAborted();
   const timeoutMs = input.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const locator = targetLocator(page, input);
   const { text, urlIncludes } = input;
@@ -2657,6 +3015,8 @@ export const waitFor = async (page: Page, input: PreviewAutomationWaitForInput) 
   if (urlIncludes !== undefined) checks.push(async () => page.url().includes(urlIncludes));
   // `count()` and `evaluate()` take no timeout; a stalled check would hold the tab's control queue.
   let timer: ReturnType<typeof setTimeout> | undefined;
+  // SCIENT-FORK
+  let abandon = Function.constVoid;
   const expired = new Promise<never>((_, reject) => {
     timer = setTimeout(
       () =>
@@ -2668,8 +3028,16 @@ export const waitFor = async (page: Page, input: PreviewAutomationWaitForInput) 
         ),
       timeoutMs,
     );
+    // SCIENT-FORK:START
+    abandon = () => reject(caller?.reason);
+    caller?.addEventListener("abort", abandon, { once: true });
+    // SCIENT-FORK:END
   });
   try {
+    // SCIENT-FORK: A short wait can use its ordinary condition checks. A longer
+    // wait can diagnose a missing ref early, within the same cancellation and time limit.
+    if (locator && isRef(input.locator ?? input.selector) && timeoutMs > REF_RETURN_MS)
+      await Promise.race([requireRefShown(locator), expired]);
     for (;;) {
       const results = await Promise.race([Promise.all(checks.map((check) => check())), expired]);
       if (results.every(Boolean)) return;
@@ -2677,8 +3045,93 @@ export const waitFor = async (page: Page, input: PreviewAutomationWaitForInput) 
     }
   } finally {
     clearTimeout(timer);
+    // SCIENT-FORK
+    caller?.removeEventListener("abort", abandon);
   }
 };
+
+// SCIENT-FORK:START — A navigation already under way may commit before the one asked for.
+const withoutHash = (url: string) => url.replace(/#.*/s, "");
+const isMainNavigation = (page: Page, request: Request) => {
+  try {
+    return request.isNavigationRequest() && request.frame() === page.mainFrame();
+  } catch {
+    // Playwright throws for a request made before its frame exists.
+    return false;
+  }
+};
+
+/**
+ * Goes to `url` and returns once it commits. When the page it leaves was already moving on, as in
+ * a redirect, that page can commit first. Playwright then calls this navigation interrupted
+ * though Chromium goes on with it, so its own commit or failure decides.
+ */
+export const goTo = async (page: Page, url: string, timeout: number) => {
+  const deadline = performance.now() + timeout;
+  const wanted = withoutHash(URL.parse(url)?.href ?? url);
+  const stop = new AbortController();
+  let requested: Request | undefined;
+  const outcome = Promise.withResolvers<"committed" | "failed" | "expired">();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const onFailed = (request: Request) => {
+    if (request !== requested) return;
+    outcome.resolve("failed");
+    stop.abort();
+  };
+  const onRequest = (request: Request) => {
+    if (!isMainNavigation(page, request)) return;
+    const from = request.redirectedFrom?.();
+    if (requested) {
+      if (from === requested) requested = request;
+      return;
+    }
+    if (from || withoutHash(request.url()) !== wanted) return;
+    requested = request;
+    // Only the response attached to this commit identifies the document. A matching
+    // address alone can be a fragment change, a reload or a different navigation.
+    const watch = async () => {
+      while (!stop.signal.aborted && performance.now() < deadline) {
+        const response = await page.waitForNavigation({
+          waitUntil: "commit",
+          signal: stop.signal,
+          timeout: 0,
+          url: (at) =>
+            requested !== undefined && withoutHash(at.href) === withoutHash(requested.url()),
+        });
+        if (response?.request() === requested) {
+          outcome.resolve("committed");
+          return;
+        }
+      }
+    };
+    // Playwright may reject before the matching requestfailed event carries the cause.
+    void watch().catch(Function.constVoid);
+  };
+  page.on("request", onRequest);
+  page.on("requestfailed", onFailed);
+  try {
+    await page.goto(url, { timeout, waitUntil: "commit" });
+  } catch (cause) {
+    const interrupted =
+      cause instanceof Error && cause.message.includes("is interrupted by another navigation");
+    if (!interrupted || !requested) throw cause;
+    timer = setTimeout(() => outcome.resolve("expired"), Math.max(0, deadline - performance.now()));
+    const result = await outcome.promise;
+    if (result === "committed") return;
+    if (result === "expired")
+      throw new DOMException(`page.goto: Timeout ${timeout}ms exceeded.`, "TimeoutError");
+    const failure = requested.failure();
+    if (failure && !failure.errorText.includes("ERR_ABORTED"))
+      throw new Error(`page.goto: ${failure.errorText}`, { cause });
+    throw cause;
+  } finally {
+    clearTimeout(timer);
+    stop.abort();
+    page.off("request", onRequest);
+    page.off("requestfailed", onFailed);
+  }
+};
+// SCIENT-FORK:END
 
 const NET_ERROR_CODES: Readonly<Record<string, number>> = {
   ERR_FAILED: -2,

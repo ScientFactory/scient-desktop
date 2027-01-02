@@ -1,6 +1,6 @@
 // SCIENT-FORK:START — mobile's React Compiler check compiles every mobile source file, the longest
 // package test by far. Its result follows from those files and the tools that compile them, so a
-// pull request or queue run skips it when neither changed. Nightly, manual and main runs never do.
+// pull request skips it when neither changed. Nightly, manual and main runs never do.
 import * as NodeFS from "node:fs";
 import * as NodeURL from "node:url";
 import { readChangedPaths } from "./ci-comparison-base.cjs";
@@ -44,7 +44,7 @@ export function needsMobileCompiler(paths, context = null) {
 }
 
 export function detect(eventName = process.env.GITHUB_EVENT_NAME) {
-  if (eventName !== "pull_request" && eventName !== "merge_group") return true;
+  if (eventName !== "pull_request") return true;
   try {
     const { base, head, paths } = readChangedPaths();
     return needsMobileCompiler(paths, { base, head });

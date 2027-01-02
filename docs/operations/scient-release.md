@@ -106,24 +106,25 @@ the stable scheduler and production gate.
   backend never exits normally, so it flushes the compile cache after startup even
   when prepared bytecode was used; otherwise modules outside the prepared set
   would compile on every launch.
-- On pull requests and merge groups, CI selects Windows Packaging from the same immutable
-  diff. Both installer tiers build the slim NSIS installer, run the release verifier, execute
-  the packaged resource monitor and terminal/Cursor helpers, check unpacked server bytecode,
-  install into a fresh folder, launch the app, check installed bytecode and upload the installer.
-  The packaged monitor runs even on a native cache hit.
-- Installer, updater, ACL, native helper, staging, qualification and release dependency changes
-  select the full installer proof. Unresolved diffs, fresh main, nightly and manual runs also
-  select full. This adds an upgrade from the checksum-pinned 0.6.21 installer, checks that the
+- On pull requests, CI selects Windows Packaging from the same immutable diff. Both installer
+  tiers build the slim NSIS installer and check the unpacked app: the release verifier, the
+  resource monitor, the terminal and Cursor helpers and the server bytecode. They upload the
+  installer, install it into a fresh folder, launch the app, require a usable workspace, stop
+  it by force with a window open, and check the installed app's helpers and bytecode.
+- The pull request tier does not test an upgrade, an existing install, shared or linked
+  folders, uninstalling, installer times, or the update check.
+- The full tier adds an upgrade from the checksum-pinned 0.6.21 installer, checks that the
   upgrade removes its WSL payload and protects the original folder, and exercises uninstall,
-  shared folders and junctions. PRs with only ordinary packaged source changes skip these fixtures.
+  shared folders and junctions. Pull requests take it for installer, updater, ACL, native
+  helper, staging, qualification and release dependency changes, and when the diff cannot be
+  read. Main pushes, nightly and manual runs always take it.
 - Release verification exercises the full proof against the exact release installer before
-  reporting its SHA-256 to assembly. It runs even when main reused a queue receipt. The release
-  still requires successful CI for the exact source under the existing preflight rules.
+  reporting its SHA-256 to assembly. The release still requires the
+  [exact source to have passed on `main`](../internals/ci.md#which-main-commits-passed).
 - Linux Packaging builds an unsigned x64 AppImage on Ubuntu for desktop,
   native, assembly, or dependency changes. Ordinary renderer/server source
   edits alone do not select it. Unknown diffs run qualification; failure,
-  cancellation, or an unexplained skip blocks the existing required `Test`
-  check on PRs and merge groups. It has no signing secrets or publication step.
+  cancellation, or an unexplained skip blocks the required `Check`. It has no signing secrets or publication step.
   The job extracts the real AppImage, checks archived branding and external
   runtimes, verifies x64 executable ELF metadata and dynamic-library resolution
   (static helpers require no interpreter or needed libraries), executes
@@ -145,12 +146,12 @@ the stable scheduler and production gate.
   probing `wsl.exe` or the registry, starts on Windows, and keeps saved WSL
   preferences until the user chooses Switch to Windows. The release verifier runs
   with `--omit-wsl-runtime`; without it the verifier requires the WSL archive.
-  Pull requests, merge groups and main pushes qualify only the slim installer.
+  Pull requests and main pushes qualify only the slim installer.
   The full WSL package below is built and qualified only by CI's nightly
   `schedule` run and by manual runs (`workflow_dispatch` of CI or of Windows
   Packaging): a verified build, a fresh install with launch smoke, and the Linux
   payload check. A failure fails only that nightly or manual run, never a pull
-  request or the merge queue. Shipping WSL again means
+  request. Shipping WSL again means
   dropping the flag, restoring the release workflow's WSL node-pty and Linux
   SyncTeX inputs, and qualifying the full package on every pull request again.
 - The bundled WSL archive excludes Windows canvas, keyring, and Cursor platform
@@ -282,7 +283,7 @@ lifecycle and is never a publication source.
 At 04:00 Asia/Jerusalem, the scheduled candidate workflow checks current
 `main`. It does nothing when `main` is already the source of the Latest stable
 release or another stable candidate is active or awaiting approval. Otherwise
-it requires successful CI for the exact current `main` commit, derives the next
+it requires the exact current `main` commit to have [passed](../internals/ci.md#which-main-commits-passed), derives the next
 patch version from the Latest stable tag (`v0.6.2` becomes `v0.6.3`), and
 requires an approved What's New entry for that exact version.
 
@@ -302,13 +303,16 @@ promoting a branch or starting release builds.
 If a candidate is still awaiting a decision the following night, the scheduler
 does not replace it. Approve, reject, or cancel that run first, then manually
 rerun the scheduler or wait for the next 04:00 cycle. The scheduler fails closed
-when current-main CI is missing or unsuccessful, the next release note is not
+when current-main CI is missing, replaced by a newer push's or unsuccessful, the next release note is not
 approved, the stable tag history is inconsistent, promotion fails, or a target
 tag or release already exists.
 
 ### Manual Stable path
 
-1. Select the exact current `main` SHA after its CI workflow is successful.
+1. Select the exact current `main` SHA after it has passed CI, Documentation and upstream
+   provenance on `main` ([rule](../internals/ci.md#which-main-commits-passed)).
+   Promotion and release preflight each check it once. A run that fails after preflight does
+   not stop that release, so look at main's CI again before approving production.
 2. Manually run **Promote main to release/stable** with that full SHA. Promotion
    fails unless the SHA is current `origin/main`, has successful CI, and can
    fast-forward `release/stable`.

@@ -81,18 +81,6 @@ NodeTest.test(
   },
 );
 
-NodeTest.test("a run that republished another's reports adds no second measurement", () => {
-  const measured = ran(5, report("web", "src/a.test.ts", 30));
-  const weights = recentWeights([
-    ran(7, measured.reports),
-    ran(6, measured.reports),
-    measured,
-    ran(4, report("web", "src/a.test.ts", 10)),
-    ran(3, report("web", "src/a.test.ts", 12)),
-  ]);
-  NodeAssert.equal(weights.web["src/a.test.ts"], 12);
-});
-
 // A wider matrix than today's, as ci.yml ran before its shard counts fell.
 const OLD = { web: 16, server: 16 };
 const old = (suite, runId, seconds, passed = OLD[suite]) =>

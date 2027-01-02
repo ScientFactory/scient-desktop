@@ -101,6 +101,55 @@ vi.mock("./paperFetch.ts", async (importOriginal) => {
       );
     opened.push({ url, profileId });
     onOpen.current?.(url);
+    // The university's address is lost on the way; the publisher's own page still answers.
+    if (url.includes("university-down") && url.includes("openathens.net/redirector/huji"))
+      return Effect.fail(
+        new AccountsError({ reason: "unavailable", message: "Page unavailable." }),
+      );
+    if (url.includes("university-down-refused"))
+      return succeed({
+        status: "blocked",
+        reason: "refused",
+        message: "Refused",
+        openUrl: url,
+        profileId,
+      });
+    if (url.includes("registered-refused.pdf"))
+      return succeed({
+        status: "blocked",
+        reason: "refused",
+        message: "Refused",
+        openUrl: url,
+        profileId,
+      });
+    if (url.includes("registered-sold.pdf"))
+      return succeed({
+        status: "no-access",
+        reason: "paywall",
+        message: "Paywall",
+        openUrl: url,
+        profileId,
+      });
+    // The publisher refuses while another attempt signs in; then only the university is lost.
+    if (url.includes("busy-then-lost")) {
+      if (url.includes("openathens")) {
+        if (passive)
+          return Effect.fail(
+            new AccountsError({ reason: "unavailable", message: "Page unavailable." }),
+          );
+        caller.onBusy?.(Effect.sleep("20 seconds"));
+      }
+      return succeed({
+        ...(url.includes("openathens")
+          ? { status: "needs-sign-in" as const, reason: "sign-in" as const }
+          : passive
+            ? { status: "no-access" as const, reason: "paywall" as const }
+            : { status: "blocked" as const, reason: "refused" as const }),
+        message: "Stopped",
+        openUrl: url,
+        profileId,
+      });
+    }
     if (url.includes("verified-session") && profileId === "work")
       return succeed({ status: "saved", bytes: new Uint8Array([1]) });
     if (url.includes("registered-check.pdf"))
@@ -199,7 +248,13 @@ vi.mock("./paperLookup.ts", async (importOriginal) => {
           ? "https://check.example.org/registered-check.pdf"
           : doi.endsWith("article-miss")
             ? "https://registered.example.org/registered.pdf"
-            : undefined,
+            : doi.includes("alternate-refused")
+              ? "https://registry.example.org/university-down/registered-refused.pdf"
+              : doi.includes("alternate-lost")
+                ? "https://registry.example.org/university-down/article.pdf"
+                : doi.includes("alternate-sold")
+                  ? "https://registry.example.org/registered-sold.pdf"
+                  : undefined,
       ),
     articleAddress: (doi: string) =>
       succeed(
@@ -995,4 +1050,73 @@ it.effect(
         route: "publisher",
       });
     }),
+);
+
+it.effect("a paper whose university couldn't be reached waits for the connection", () =>
+  Effect.gen(function* () {
+    clearHolds();
+    // regression: the publisher's paywall made one reset on the only way in final.
+    const error = yield* fetchAs("10.1/university-down", () => false).pipe(Effect.flip);
+    expect(error).toMatchObject({ reason: "unavailable" });
+    // Another connected university answered about the article: that answer stands.
+    const answered = {
+      ...university,
+      accountId: AccountId.make("acc_answered"),
+      name: "Answered University",
+      details: {
+        kind: "website",
+        sites: ["paywalled.edu"],
+        profileId: "work",
+        institution: {
+          name: "Answered University",
+          entityId: "https://idp.openathens.net/paywalled",
+          domain: "paywalled.edu",
+        },
+      },
+    } as AccountSummary;
+    const both = yield* fetchAs("10.1/university-down-both", () => false, undefined, [
+      answered,
+      university,
+    ]);
+    expect(both.outcome).toMatchObject({
+      state: "no-access",
+      message: expect.stringContaining("Answered University"),
+    });
+    // A publisher that refused is never asked again by itself.
+    const refused = yield* fetchAs("10.1/university-down-refused", () => false);
+    expect(refused.outcome).toMatchObject({ state: "no-access" });
+  }),
+);
+
+it.effect("an answer at the registered PDF ends a paper whose university was lost elsewhere", () =>
+  Effect.gen(function* () {
+    clearHolds();
+    // regression: the refusal at the second address was dropped, so the queue asked it again.
+    const refused = yield* fetchAs("10.1/alternate-refused-university-down", () => false);
+    expect(refused.opened.some(({ url }) => url.startsWith("https://registry.example.org"))).toBe(
+      true,
+    );
+    expect(refused.outcome).toMatchObject({ state: "no-access" });
+    // The university answered there: nothing left to wait for.
+    const sold = yield* fetchAs("10.1/alternate-sold-university-down", () => false);
+    expect(sold.outcome).toMatchObject({
+      state: "no-access",
+      message: expect.stringContaining("Hebrew University"),
+    });
+    // Lost there too: still the connection's.
+    const lost = yield* fetchAs("10.1/alternate-lost-university-down", () => false).pipe(
+      Effect.flip,
+    );
+    expect(lost).toMatchObject({ reason: "unavailable" });
+  }),
+);
+
+it.effect("a publisher that refused stays refused after waiting for another paper's sign-in", () =>
+  Effect.gen(function* () {
+    clearHolds();
+    const { outcome, opened: pages } = yield* fetchAs("10.1/busy-then-lost", () => false);
+    // Looked at again once that sign-in ended, when only the connection was missing.
+    expect(pages.filter(({ url }) => url.includes("openathens"))).toHaveLength(2);
+    expect(outcome).toMatchObject({ state: "no-access" });
+  }),
 );
