@@ -215,10 +215,9 @@ describe("a snapshot of a page that is not settled", () => {
     await show('<button autofocus onclick="document.title=123">Active</button><iframe></iframe>');
     await page.locator("button").focus();
     const evaluate = page.evaluate.bind(page);
-    let changed = false;
+    let reads = 0;
     page.evaluate = (async (fn: string, arg: string) => {
-      if (!changed && arg === "missing text") {
-        changed = true;
+      if (arg === "missing text" && ++reads === 1) {
         await page.frames()[1]!.goto("about:blank#updated");
       }
       return evaluate(fn, arg);
@@ -230,7 +229,7 @@ describe("a snapshot of a page that is not settled", () => {
       query: "missing text",
       ...timeline,
     });
-    expect(changed).toBe(true);
+    expect(reads).toBe(2);
     const ref = /button "Active".*?\[ref=([^\]]+)\]/.exec(String(result.accessibilityTree))?.[1];
     expect(ref).toBeDefined();
     await ServerBrowserPage.click(page, { locator: "aria-ref=" + ref });
