@@ -211,6 +211,7 @@ import { previewRuntimeTabId } from "~/browser/previewRuntimeTabId";
 import { usePreviewMiniPlayerStore } from "~/previewMiniPlayerStore";
 import { useBrowserShortcuts } from "~/scient/browser/browserShortcuts";
 import { openPreviewSession } from "./openPreviewSession";
+import { PreviewEmptyState } from "./PreviewEmptyState";
 import { PreviewView } from "./PreviewView";
 
 const visits = () =>
@@ -356,4 +357,39 @@ describe("Scient PreviewView profiles", () => {
     );
     expect(visits()["nature.com"]).toBeUndefined();
   });
+});
+
+it("shows a server owned by the current thread as a project preview", async () => {
+  setup();
+  const url = "http://localhost:5173";
+  mocks.servers = [
+    {
+      host: "localhost",
+      port: 5173,
+      url,
+      requestedUrl: url,
+      processName: "node",
+      pid: 1,
+      terminal: { threadId: ThreadId.make("thread-current"), terminalId: "terminal-1" },
+      source: "scanner",
+    } as PreviewableServer,
+  ];
+  await using _screen = await render(
+    <PreviewEmptyState
+      openDisabled={false}
+      threadRef={TEST_THREAD_REF}
+      environmentId={TEST_THREAD_REF.environmentId}
+      threadId="thread-current"
+      environmentHttpBaseUrl="http://localhost:3773"
+      recentEntries={[]}
+      onRemoveRecent={() => undefined}
+      onOpenUrl={() => undefined}
+    />,
+  );
+  await expect.element(page.getByRole("heading", { name: "Local previews" })).toBeVisible();
+  await expect.element(page.getByText("node", { exact: true })).toBeVisible();
+  // Without a favicon the card draws a small browser window.
+  const card = page.getByRole("button", { name: "node localhost:5173" }).element();
+  expect(card.querySelector("[aria-hidden]")).not.toBeNull();
+  await expect.element(page.getByText("Find another local server")).not.toBeInTheDocument();
 });

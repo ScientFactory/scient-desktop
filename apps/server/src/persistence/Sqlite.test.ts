@@ -41,7 +41,7 @@ it.effect(
         // A reused connection or an image captured at teardown would fail the next CREATE.
         yield* sql`CREATE TABLE private_to_this_scope (id INTEGER PRIMARY KEY)`;
         yield* sql`PRAGMA foreign_keys = OFF`;
-      }).pipe(Effect.provide(SqlitePersistence.layerMemory));
+      }).pipe(Effect.provide(SqlitePersistence.layerMemoryMigratedHere));
 
       yield* inFreshDatabase;
       yield* inFreshDatabase;

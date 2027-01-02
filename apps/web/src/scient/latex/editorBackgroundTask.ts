@@ -15,6 +15,12 @@ export function createEditorBackgroundTask(quietMs = 120, maximumWaitMs = 1000) 
     pending = undefined;
     deadline = null;
   };
+  /** Does the waiting work now, if any. */
+  const flush = () => {
+    const work = pending;
+    cancel();
+    work?.();
+  };
   // Keep one wake-up for a burst. A key arriving between the timer and
   // paint may extend the quiet period, but never the publication deadline.
   const wake = () => {
@@ -27,9 +33,7 @@ export function createEditorBackgroundTask(quietMs = 120, maximumWaitMs = 1000) 
     cancelPaint = afterEditorPaint(() => {
       cancelPaint = undefined;
       if (performance.now() < due) return wake();
-      const work = pending;
-      cancel();
-      work?.();
+      flush();
     });
   };
   const schedule = (callback: () => void) => {
@@ -39,5 +43,5 @@ export function createEditorBackgroundTask(quietMs = 120, maximumWaitMs = 1000) 
     due = Math.min(now + quietMs, deadline);
     if (timer === undefined && !cancelPaint) timer = setTimeout(wake, Math.ceil(due - now));
   };
-  return { schedule, cancel };
+  return { schedule, flush, cancel };
 }

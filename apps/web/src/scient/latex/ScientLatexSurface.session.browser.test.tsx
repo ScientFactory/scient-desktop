@@ -16,7 +16,7 @@ import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import { useRef, useSyncExternalStore } from "react";
 
 import { describe, expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { page, userEvent, type Locator } from "vite-plus/test/browser";
 import { latexOwnedSourcePatch } from "./latexSourceEditPlan";
 import type { LatexProjectVisualEditor } from "./LatexProjectVisualEditor";
 
@@ -1259,6 +1259,95 @@ describe("the LaTeX surface on a document session", () => {
     },
   );
 
+  // regression: in Split a press redrew the rows under it, and the next keys were lost
+  it.each(["remount", "chapter"] as const)(
+    "keeps a key typed before the editable Source draws its next frame in %s",
+    async (mode) => {
+      sourcePane.real = true;
+      await using stack = new AsyncDisposableStack();
+      stack.defer(() => {
+        sourcePane.real = false;
+      });
+      const screen = stack.use(await setup(undefined, mode));
+      vi.useRealTimers();
+      await mount(screen, "visual");
+      // A slow page: no frame runs once the text is editable, so the editor is not attached either.
+      const held: FrameRequestCallback[] = [];
+      let holding = true;
+      const editable = () =>
+        [...screen.container.querySelectorAll("diffs-container")].some((pane) =>
+          pane.shadowRoot?.querySelector('[role="textbox"][contenteditable="true"]'),
+        );
+      const frame = window.requestAnimationFrame.bind(window);
+      const frames = vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) =>
+        frame((time) => {
+          if (holding && editable()) held.push(callback);
+          else callback(time);
+        }),
+      );
+      stack.defer(() => frames.mockRestore());
+      await mount(screen, mode === "chapter" ? "split" : "source");
+      const textbox = page.getByRole("textbox").last();
+      await expect.element(textbox).toHaveAttribute("contenteditable", "true");
+      await userEvent.click(textbox, { position: { x: 72, y: 5 } });
+      await userEvent.keyboard("{End}");
+      await userEvent.keyboard("q");
+      expect(sourcePane.editor).toBeNull();
+      holding = false;
+      for (const callback of held) frame(callback);
+      const typed = BASE.replace("{article}", "{article}q");
+      await expect.poll(() => sourcePane.editor?.getFile()?.contents).toBe(typed);
+      expect(lease.getSnapshot().draftSource).toBe(typed);
+      await save();
+    },
+  );
+
+  // A press that opens a menu selects the word; typing after the next click must not replace it.
+  it.each([
+    [
+      "a right click",
+      (text: Locator) => text.click({ button: "right", position: { x: 72, y: 5 } }),
+    ],
+    [
+      "a Control click",
+      (text: Locator) => text.click({ modifiers: ["Control"], position: { x: 72, y: 5 } }),
+    ],
+  ])("types where the next click lands after %s on a revealed line", async (_press, press) => {
+    sourcePane.real = true;
+    await using stack = new AsyncDisposableStack();
+    stack.defer(() => {
+      sourcePane.real = false;
+    });
+    const screen = stack.use(await setup(undefined, "chapter"));
+    vi.useRealTimers();
+    await mount(screen, "visual");
+    await mount(screen, "split");
+    const textbox = page.getByRole("textbox").last();
+    await expect.element(textbox).toHaveAttribute("contenteditable", "true");
+    await expect.poll(() => sourcePane.editor?.getFile()?.contents).toBe(BASE);
+    const from = BASE.indexOf("Base");
+    await act(() =>
+      visual.props!.onRevealSource!({
+        path: relativePath,
+        source: BASE,
+        baselineSource: BASE,
+        rootRelativePath: relativePath,
+        from,
+        to: from + "Base".length,
+      }),
+    );
+    await expect
+      .poll(() => sourcePane.editor?.getViewState().selections?.at(-1)?.start)
+      .toMatchObject({ line: 2 });
+    await press(textbox);
+    await userEvent.click(textbox, { position: { x: 72, y: 5 } });
+    await userEvent.keyboard("z");
+    await expect.poll(() => lease.getSnapshot().draftSource).toContain("z");
+    expect(lease.getSnapshot().draftSource.split("\n")[0]).toContain("z");
+    expect(lease.getSnapshot().draftSource.replace("z", "")).toBe(BASE);
+    await save();
+  });
+
   it.each(["remount", "chapter"] as const)(
     "keeps native Undo for Source input before Visual takes over in %s",
     async (mode) => {
@@ -1274,18 +1363,20 @@ describe("the LaTeX surface on a document session", () => {
       await mount(screen, mode === "chapter" ? "split" : "source");
       const textbox = page.getByRole("textbox").last();
       await expect.element(textbox).toHaveAttribute("contenteditable", "true");
+      // The textbox can render before Source attaches.
+      await expect.poll(() => sourcePane.editor?.getFile()?.contents).toBe(BASE);
       await userEvent.click(textbox, { position: { x: 72, y: 5 } });
       await userEvent.keyboard("{End}");
       await userEvent.keyboard("q");
       const typed = BASE.replace("{article}", "{article}q");
-      expect(lease.getSnapshot().draftSource).toBe(typed);
+      await expect.poll(() => lease.getSnapshot().draftSource).toBe(typed);
       const replay = vi.fn(() => false);
       const checkNativeHistory = async () => {
         await userEvent.keyboard("{ControlOrMeta>}z{/ControlOrMeta}");
         expect(replay).not.toHaveBeenCalled();
-        expect(lease.getSnapshot().draftSource).toBe(BASE);
+        await expect.poll(() => lease.getSnapshot().draftSource).toBe(BASE);
         await userEvent.keyboard("{ControlOrMeta>}{Shift>}z{/Shift}{/ControlOrMeta}");
-        expect(lease.getSnapshot().draftSource).toBe(typed);
+        await expect.poll(() => lease.getSnapshot().draftSource).toBe(typed);
         expect(replay).not.toHaveBeenCalled();
       };
       await act(() => visual.props!.liveHistory!(replay));
@@ -1328,7 +1419,7 @@ describe("the LaTeX surface on a document session", () => {
       await act(() => visual.props!.sourceSession!.visualEdited());
       await userEvent.keyboard("{ControlOrMeta>}z{/ControlOrMeta}");
       expect(replay).toHaveBeenCalledOnce();
-      expect(lease.getSnapshot().draftSource).toBe(typed);
+      await expect.poll(() => lease.getSnapshot().draftSource).toBe(typed);
       await save();
     },
   );

@@ -2,6 +2,12 @@ import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environ
 import { type EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 
+import "../../../test/scientWindowPackages";
+// Loaded here so the first transform does not count toward a test's time.
+import "../../rightPanelStore";
+import "./panelTabWindow";
+import "./previewHostOwnership";
+
 const threadRef = scopeThreadRef("env 1" as EnvironmentId, ThreadId.make("thread#1"));
 const APP_URL = "app://-/index.html";
 

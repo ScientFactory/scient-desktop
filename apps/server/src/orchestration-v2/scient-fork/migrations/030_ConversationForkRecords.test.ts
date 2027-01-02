@@ -32,7 +32,7 @@ const adapter: ProviderAdapter.ProviderAdapter["Service"] = {
   planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
   openSession: () => Effect.die("No provider runs in a migration test"),
 };
-const layerDatabase = SqlitePersistence.layerMemory;
+const layerDatabase = SqlitePersistence.layerMemoryMigratedHere;
 const layer = Layer.merge(
   layerDatabase,
   ProviderReplayHarness.layerWithRegistry(

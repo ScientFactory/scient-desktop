@@ -884,6 +884,8 @@ describe("DesktopBackendManager", () => {
         status: Ref.Ref<number>,
         onReady?: Effect.Effect<void>,
         stdout: string | Stream.Stream<Uint8Array> = "",
+        // SCIENT-FORK: how long the backend takes to answer a probe.
+        answering: Effect.Effect<void> = Effect.void,
       ) =>
         makeTestInstance({
           config: pollingConfig,
@@ -902,7 +904,11 @@ describe("DesktopBackendManager", () => {
             ),
           ),
           httpClientLayer: layerHttpClient((request) =>
-            Ref.get(status).pipe(Effect.map((code) => responseForRequest(request, code))),
+            Ref.get(status).pipe(
+              Effect.map((code) => responseForRequest(request, code)),
+              // SCIENT-FORK: see `answering`.
+              Effect.tap(() => answering),
+            ),
           ),
           backendOutputLog: {
             writeOutputChunk: () => Queue.offer(outputProcessed, undefined).pipe(Effect.asVoid),
@@ -936,6 +942,8 @@ describe("DesktopBackendManager", () => {
         migratingStatus,
         Deferred.succeed(migrated, undefined).pipe(Effect.asVoid),
         Stream.fromQueue(output),
+        // SCIENT-FORK: instant answers mean a probe every 35 ms, 27,000 in these 16 minutes.
+        Effect.sleep(Duration.millis(900)),
       );
       yield* writeOutput(`INFO ${DATABASE_MIGRATIONS_STARTED_MESSAGE}\n`);
       yield* TestClock.adjust(Duration.minutes(3));
@@ -974,7 +982,8 @@ describe("DesktopBackendManager", () => {
       );
       assert.deepStrictEqual(progress.at(-1), { current: 1, total: 1 });
       yield* Ref.set(migratingStatus, 200);
-      yield* TestClock.adjust(Duration.millis(100));
+      // SCIENT-FORK: the probe under way, then the one that finds the backend ready.
+      yield* TestClock.adjust(Duration.seconds(2));
       yield* Deferred.await(migrated);
       assert.isNull(progress.at(-1));
 

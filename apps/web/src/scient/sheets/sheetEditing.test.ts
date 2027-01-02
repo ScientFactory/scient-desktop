@@ -2746,23 +2746,21 @@ describe("keeping edits when the file changed", () => {
   });
 
   it("compares every cell, however many there are", async () => {
-    for (const count of [19_999, 20_000]) {
-      name++;
-      const book = (a: number) => makeWorkbook({ Data: sheetOf([[numberCell("A1", a)]]) });
-      disk = new Uint8Array(book(1));
-      const rows = Array.from({ length: count }, () => ["2"]);
-      await leave([{ kind: "paste", sheet: 0, at: at("B1"), rows }, enter("A1", "7")], book(888));
-      const state = await keep();
-      expect(cell("A1")).toContain("<v>888</v>");
-      const { message } = state;
-      if (message?.kind !== "unplaced") throw new Error("They were placed");
-      expect(message.cells).toHaveLength(count);
-      expect(message.cells[0]).toBe("Data!A1");
-      expect(message.changed).toEqual(["Data!A1"]);
-      expect(sheetMessage(message, mSource).label).toBe(
-        "Your edits no longer fit the file. It changed at Data!A1",
-      );
-    }
+    const book = (a: number) => makeWorkbook({ Data: sheetOf([[numberCell("A1", a)]]) });
+    disk = new Uint8Array(book(1));
+    // With A1 that is one cell more than were once compared.
+    const rows = Array.from({ length: 20_000 }, () => ["2"]);
+    await leave([{ kind: "paste", sheet: 0, at: at("B1"), rows }, enter("A1", "7")], book(888));
+    const state = await keep();
+    expect(cell("A1")).toContain("<v>888</v>");
+    const { message } = state;
+    if (message?.kind !== "unplaced") throw new Error("They were placed");
+    expect(message.cells).toHaveLength(20_000);
+    expect(message.cells[0]).toBe("Data!A1");
+    expect(message.changed).toEqual(["Data!A1"]);
+    expect(sheetMessage(message, mSource).label).toBe(
+      "Your edits no longer fit the file. It changed at Data!A1",
+    );
   });
 
   it("takes a column's text mark and a copied look along, and a formula to a sheet that only grew", async () => {

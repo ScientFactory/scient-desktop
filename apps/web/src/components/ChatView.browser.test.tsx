@@ -57,6 +57,10 @@ import { cdp, commands, page, userEvent } from "vite-plus/test/browser";
 // takes 6-11s; importing it here keeps that out of the test's timeout.
 import "~/components/ChatView";
 import { deriveTimelineWorking } from "~/components/ChatView.logic";
+// SCIENT-FORK:START
+import { useDelayedStatus } from "~/hooks/useDelayedStatus";
+import { useNowMinute } from "~/hooks/useNowMinute";
+// SCIENT-FORK:END
 import { environmentCatalog } from "~/connection/catalog";
 import {
   __resetClientSettingsPersistenceForTests,
@@ -1880,7 +1884,23 @@ vi.mock(import("~/components/ChatView.logic"), async (original) => {
   return { ...logic, deriveTimelineWorking: vi.fn(logic.deriveTimelineWorking) };
 });
 
+// SCIENT-FORK:START — the chat screen also renders on its own clocks: at each new minute, and when a
+// shown "Loading messages..." ends. The test below holds both still, so it counts tool updates only.
+vi.mock(import("~/hooks/useNowMinute"), async (original) => {
+  const actual = await original();
+  return { ...actual, useNowMinute: vi.fn(actual.useNowMinute) };
+});
+vi.mock(import("~/hooks/useDelayedStatus"), async (original) => {
+  const actual = await original();
+  return { ...actual, useDelayedStatus: vi.fn(actual.useDelayedStatus) as never };
+});
+// SCIENT-FORK:END
+
 it("a tool call's start and finish reach the timeline without rendering the chat screen", async () => {
+  // SCIENT-FORK:START
+  using _minute = vi.mocked(useNowMinute).mockReturnValue("2026-03-17T19:12");
+  using _status = vi.mocked(useDelayedStatus).mockReturnValue(null);
+  // SCIENT-FORK:END
   const history = threadWithHistory("tools", 1);
   const run = { ...history.runs[0]!, status: "running" as const, completedAt: null };
   const thread = {

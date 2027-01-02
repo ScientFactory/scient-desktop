@@ -13,7 +13,7 @@ import {
   type PreviewAutomationStatus,
 } from "@t3tools/contracts/previewAutomation";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { afterAll, beforeAll, expect, it } from "@effect/vitest";
+import { afterAll, beforeAll, expect, it, vi } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Redacted from "effect/Redacted";
@@ -35,6 +35,7 @@ import {
 } from "../agent/browserOperations.ts";
 import { authorizePreviewTab } from "../agent/previewProfileAccess.ts";
 import { signIn } from "./engine.ts";
+import { PrivacyRetryMs } from "./keepPrivate.ts";
 import { detectionScriptFor, hujiDetectionScript, hujiSignInStopScript } from "./detection.ts";
 import { TOTP } from "otpauth";
 
@@ -148,6 +149,44 @@ const tabBroker = (
 };
 
 /**
+ * Typing's ten seconds end at once when a dialog of `page` stalls it, and not before: a slow page
+ * keeps them all.
+ */
+const endTypingAtDialogs = (page: Page, dialogs: Dialog[]) =>
+  Effect.acquireRelease(
+    Effect.sync(() => {
+      const { setTimeout, clearTimeout } = globalThis;
+      const typing = new Map<unknown, () => void>();
+      page.on("dialog", (dialog) => {
+        dialogs.push(dialog);
+        for (const [timer, end] of typing) {
+          clearTimeout(timer as NodeJS.Timeout);
+          end();
+        }
+        typing.clear();
+      });
+      const started = vi.spyOn(globalThis, "setTimeout").mockImplementation(((
+        run: () => void,
+        ms?: number,
+      ) => {
+        if (ms !== 10_000) return setTimeout(run, ms);
+        const timer = setTimeout(run, dialogs.length ? 250 : ms);
+        typing.set(timer, run);
+        return timer;
+      }) as typeof setTimeout);
+      const stopped = vi.spyOn(globalThis, "clearTimeout").mockImplementation((timer) => {
+        typing.delete(timer);
+        clearTimeout(timer);
+      });
+      return () => {
+        started.mockRestore();
+        stopped.mockRestore();
+      };
+    }),
+    (restore) => Effect.sync(restore),
+  );
+
+/**
  * The person taps "Insert authenticator code" in their own tab; the site takes it and redraws
  * "Stay signed in?" with no reload, doing `redraw` to the code box. `script` runs as the code page
  * loads; `/home` is a page with no code. Given `dialogs`, the page's dialogs wait there.
@@ -162,7 +201,7 @@ const tapKeyIn = (
 ) =>
   Effect.gen(function* () {
     const page = yield* Effect.promise(() => on.newPage());
-    if (dialogs) page.on("dialog", (dialog) => void dialogs.push(dialog));
+    if (dialogs) yield* endTypingAtDialogs(page, dialogs);
     const cdp = yield* Effect.promise(() => page.context().newCDPSession(page));
     yield* Effect.promise(() =>
       page.route("https://**/*", (route) =>
@@ -240,6 +279,7 @@ document.getElementById("verify").addEventListener("submit", (event) => {
       },
       offerKey: Effect.succeed(Redacted.make("JBSWY3DPEHPK3PXP")),
     }).pipe(
+      Effect.provideService(PrivacyRetryMs, 50),
       Effect.provideService(AccountsService, service),
       Effect.provideService(PreviewAutomationBroker, broker),
       Effect.provideService(AgentInvocationContext, invocation),
@@ -260,6 +300,7 @@ document.getElementById("verify").addEventListener("submit", (event) => {
       .invoke<PreviewAutomationStatus>({ scope: invocation, operation: "status", input: {} })
       .pipe(
         Effect.flatMap((status) => authorizePreviewTab(scope, status, "tab-fixture")),
+        Effect.provideService(PrivacyRetryMs, 50),
         Effect.provideService(AccountsService, service),
         Effect.provideService(PreviewAutomationBroker, broker),
         Effect.exit,
@@ -412,7 +453,7 @@ it.live(
       expect(yield* stalled.agentMayRead).toBe(false);
       expect(dialogs.length).toBeGreaterThan(0);
       // The person dismisses it: the next try clears the box and shows the code gone.
-      yield* Effect.promise(() => Promise.all(dialogs.map((dialog) => dialog.dismiss())));
+      yield* Effect.promise(() => Promise.all(dialogs.splice(0).map((dialog) => dialog.dismiss())));
       yield* Queue.take(stalled.released);
       const landed = yield* Effect.promise(() => stalled.page.evaluate<string>("window.landed"));
       expect(landed).toMatch(/^\d{6}$/);

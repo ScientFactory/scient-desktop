@@ -327,28 +327,54 @@ describe("test:affected CLI", () => {
       return result.output.split("CI gates: ")[1]!.split("\n")[0];
     };
     expect(gates()).not.toContain("mobile_native");
+    // Without a commit to compare, the command above adds every gate; asking Git alone is faster.
+    const head = () => scopedGitInputs(repo.path).head;
+    const unchanged = () => expect(head()).toBe(repo.git("rev-parse", "HEAD"));
+    const manifest = "apps/web/package.json";
+    const original = NodeFS.readFileSync(NodePath.join(repo.path, manifest), "utf8");
     for (const [flag, unflag] of [
       ["--assume-unchanged", "--no-assume-unchanged"],
       ["--skip-worktree", "--no-skip-worktree"],
     ] as const) {
-      repo.git("update-index", flag, "apps/web/package.json");
-      expect(scopedGitInputs(repo.path).head, flag).toBe(repo.git("rev-parse", "HEAD"));
-      expect(gates(), flag).not.toContain("mobile_native");
-      repo.git("update-index", unflag, "apps/web/package.json");
+      repo.git("update-index", flag, manifest);
+      expect(scopedGitInputs(repo.path), flag).toEqual({
+        head: repo.git("rev-parse", "HEAD"),
+        hiddenChanges: [],
+      });
+      // Git's own status and diff leave these out.
+      repo.write(manifest, `${original}\n`);
+      const hidden = { head: undefined, hiddenChanges: [manifest] };
+      expect(scopedGitInputs(repo.path), `${flag}, changed`).toEqual(hidden);
+      if (flag === "--skip-worktree") {
+        const { output } = repo.run(base, "--dry-run");
+        expect(output).toContain("test:affected: 3 changed file(s)");
+        expect(output).toMatch(/Packages \(\d+\): .*@t3tools\/web/);
+        expect(output).toMatch(/CI gates: .*mobile_native/);
+      }
+      NodeFS.unlinkSync(NodePath.join(repo.path, manifest));
+      expect(scopedGitInputs(repo.path), `${flag}, deleted`).toEqual(hidden);
+      repo.write(manifest, original);
+      repo.git("update-index", unflag, manifest);
     }
     repo.git("config", "status.showUntrackedFiles", "no");
     repo.write("new folder/sub/package.json", "{}");
-    expect(gates()).toContain("mobile_native");
+    expect(head()).toBeUndefined();
     repo.git("add", "new folder");
-    expect(gates()).toContain("mobile_native");
+    expect(head()).toBeUndefined();
     repo.git("commit", "-qm", "nested manifest");
     repo.git("mv", "new folder/sub/package.json", "new folder/sub/renamed");
-    expect(gates()).toContain("mobile_native");
+    expect(head()).toBeUndefined();
     repo.git("commit", "-qm", "rename from scoped path");
-    expect(gates()).not.toContain("mobile_native");
+    unchanged();
     repo.git("mv", "new folder/sub/renamed", "new folder/sub/package.json");
-    expect(gates()).toContain("mobile_native");
+    expect(head()).toBeUndefined();
     repo.git("commit", "-qm", "rename to scoped path");
+    unchanged();
+    // At the root, only Git's record of the old name tells.
+    repo.git("mv", "package.json", "manifest.json");
+    expect(head()).toBeUndefined();
+    repo.git("mv", "manifest.json", "package.json");
+    unchanged();
     for (const path of [
       "pnpm-lock.yaml",
       "apps/server/vite.config.ts",

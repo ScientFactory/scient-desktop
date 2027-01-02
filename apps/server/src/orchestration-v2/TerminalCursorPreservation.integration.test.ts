@@ -18,7 +18,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { customModelSettingsSource, ScientServerSettings } from "../scientServerSettings.ts";
-import { layerFromPath as makeSqlitePersistenceLive } from "../persistence/Sqlite.ts";
+import { layerFromMigratedPath as makeSqlitePersistenceLive } from "../testUtils/migratedDatabaseFile.ts";
 import { makeOmpCustomModelsClientFactory } from "../provider/omp/OmpCustomModels.ts";
 import { layer as gateLayer } from "../provider/omp/OmpExecutableGate.ts";
 import { ompTarget } from "../provider/omp/OmpTarget.ts";

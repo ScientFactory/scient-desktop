@@ -2694,9 +2694,7 @@ Maintained source coverage includes projection/source syntax, native source step
 project assembly, authoring operations, macros/declarations, tables/layouts,
 references/bibliography, preparation/recovery and pure pagination. Browser fixtures
 cover math/selection participants, object fields, menus, Visual opening,
-presentation, reading position and full-canvas stability. The dedicated
-`latexSelection.vitest.config.ts` supports isolated selection qualification without
-a live profile; the file's existence is not proof of a run.
+presentation, reading position and full-canvas stability.
 
 The earlier document issue audit, at the revisions recorded in its logs, passed
 selected maintained tests and executed bounded source-model/planner probes.

@@ -118,6 +118,17 @@ lines.on("line", (line) => {
     );
     return;
   }
+  // SCIENT-FORK: Scient's probe also asks for the skills, and waits five seconds for them.
+  if (message.request?.subtype === "reload_skills") {
+    process.stdout.write(
+      JSON.stringify({
+        type: "control_response",
+        response: { subtype: "success", request_id: message.request_id, response: { skills: [] } },
+      }) + "\n",
+    );
+    return;
+  }
+  // SCIENT-FORK-END
   if (message.request?.subtype !== "initialize") return;
   process.stdout.write(
     JSON.stringify({

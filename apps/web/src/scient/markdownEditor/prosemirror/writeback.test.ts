@@ -606,10 +606,14 @@ function insideFirst(doc: ProseMirrorNode, type: string): number {
 /** `[1, count]`. */
 const seedsUpTo = (count: number) => Array.from({ length: count }, (_, index) => index + 1);
 
+/** The nightly runs every seed (SCIENT_RANDOM_SWEEPS=full); a pull request a few of each. */
+const seedsOf = (few: readonly number[], all: number) =>
+  process.env.SCIENT_RANDOM_SWEEPS === "full" ? seedsUpTo(all) : few;
+
 /** One test per seed: a random document of its own, then `edits` random edits to it. */
 const RANDOM_RUNS = {
   "agrees with a whole-document writeback, check and reference read on random edit runs": {
-    seeds: seedsUpTo(60),
+    seeds: seedsOf([1, 2], 60),
     scale: 7919,
     edits: 40,
     createSource: randomDocument,
@@ -624,14 +628,14 @@ const RANDOM_RUNS = {
     createEdit: randomEdit,
   },
   "agrees on random typing across table rows, cell ends and `$` runs before the table": {
-    seeds: seedsUpTo(40),
+    seeds: seedsOf([1, 24], 40),
     scale: 104_729,
     edits: 50,
     createSource: randomTable,
     createEdit: tableEdit,
   },
   "agrees on random typing in tables a `$` looks ahead into": {
-    seeds: seedsUpTo(30),
+    seeds: seedsOf([9, 13], 30),
     scale: 15_485_863,
     edits: 60,
     createSource: pendingTable,

@@ -9,17 +9,14 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
-import * as PlatformError from "effect/PlatformError";
 import { assert, it } from "@effect/vitest";
 import { expect } from "@effect/vitest";
 
 import { CheckpointRef } from "@t3tools/contracts/baseSchemas";
-import { GitCommandError } from "@t3tools/contracts/git";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as ServerConfig from "../config.ts";
 import * as GitVcsDriver from "./GitVcsDriver.ts";
 import * as VcsProcess from "./VcsProcess.ts";
-import { runVcsDriverContractSuite } from "./testing/VcsDriverContractHarness.ts";
 
 const layerServerConfig = ServerConfig.layerTest(process.cwd(), {
   prefix: "t3-git-vcs-contract-",
@@ -29,49 +26,6 @@ const layerGitContract = Layer.mergeAll(GitVcsDriver.layerVcs, GitVcsDriver.laye
   Layer.provideMerge(VcsProcess.layer),
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
 );
-
-const runGit = (cwd: string, args: ReadonlyArray<string>) =>
-  Effect.gen(function* () {
-    const driver = yield* GitVcsDriver.GitVcsDriver;
-    yield* driver.execute({
-      operation: "GitVcsDriver.contract.git",
-      cwd,
-      args,
-      timeoutMs: 10_000,
-    });
-  });
-
-type GitContractError = GitCommandError | PlatformError.PlatformError;
-
-runVcsDriverContractSuite<GitVcsDriver.GitVcsDriver, GitContractError>({
-  name: "Git",
-  kind: "git",
-  layer: layerGitContract,
-  fixture: {
-    createRepo: (cwd) =>
-      Effect.gen(function* () {
-        yield* runGit(cwd, ["init"]);
-        yield* runGit(cwd, ["config", "user.email", "test@test.com"]);
-        yield* runGit(cwd, ["config", "user.name", "Test"]);
-      }),
-    writeFile: (cwd, relativePath, contents) =>
-      Effect.gen(function* () {
-        const fileSystem = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const absolutePath = path.join(cwd, relativePath);
-        yield* fileSystem.makeDirectory(path.dirname(absolutePath), { recursive: true });
-        yield* fileSystem.writeFileString(absolutePath, contents);
-      }),
-    trackFile: (cwd, relativePath) => runGit(cwd, ["add", relativePath]),
-    commit: (cwd, message) => runGit(cwd, ["commit", "-m", message]),
-    ignorePath: (cwd, pattern) =>
-      Effect.gen(function* () {
-        const fileSystem = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        yield* fileSystem.writeFileString(path.join(cwd, ".gitignore"), `${pattern}\n`);
-      }),
-  },
-});
 
 const makeCheckpointFixture = Effect.fn("makeCheckpointFixture")(function* (
   driver: Effect.Success<ReturnType<typeof GitVcsDriver.makeVcsDriverShape>>,

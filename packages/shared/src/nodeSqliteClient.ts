@@ -1661,14 +1661,25 @@ const supportsSnapshots = (db: NodeSqlite.DatabaseSync): db is SnapshotDatabase 
   "deserialize" in db &&
   typeof db.deserialize === "function";
 
+// SCIENT-FORK:START — tests share the snapshot between processes.
+export type SharedSnapshot = {
+  readonly read: () => Uint8Array | undefined;
+  readonly publish: (image: Uint8Array) => void;
+};
+// SCIENT-FORK:END
+
 /**
  * Each scope gets a private database. Setup runs on every connection, including
  * restored ones, so it must be safe to repeat. Only seed data common to all
  * scopes belongs in the snapshot. Apply per-test writes after setup.
  */
-export const layerMemory = <E, R>(setup: Layer.Layer<never, E, R>) => {
+export const layerMemory = <E, R>(
+  setup: Layer.Layer<never, E, R>,
+  shared?: SharedSnapshot, // SCIENT-FORK
+) => {
   let image: Uint8Array | undefined;
   return Layer.suspend(() => {
+    image ??= shared?.read(); // SCIENT-FORK
     let fresh: SnapshotDatabase | undefined;
     const open = make({ filename: ":memory:" }, (db) => {
       if (!supportsSnapshots(db)) return;
@@ -1680,7 +1691,9 @@ export const layerMemory = <E, R>(setup: Layer.Layer<never, E, R>) => {
     return Layer.provideMerge(setup, client).pipe(
       Layer.tap(() =>
         Effect.sync(() => {
-          if (fresh) image ??= fresh.serialize();
+          if (!fresh || image) return;
+          image = fresh.serialize();
+          shared?.publish(image); // SCIENT-FORK
         }),
       ),
     );

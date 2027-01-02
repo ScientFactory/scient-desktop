@@ -17,6 +17,12 @@ inputs:
     description: Set to "false" when a concurrent job with the same install args saves the pnpm store
     required: false
     default: "true"
+  # SCIENT-FORK:START — a filtered install from the registry is faster than unpacking the store.
+  restore-pnpm-store:
+    description: Set to "false" to install from the registry, as Windows does. Such a job never saves a store.
+    required: false
+    default: "true"
+  # SCIENT-FORK:END
 runs:
   using: composite
   steps:
@@ -76,7 +82,13 @@ runs:
       run: vp pm cache dir
 
     - name: Save Vite+
-      if: steps.vp.outputs.version != '' && steps.vp_cache.outputs.cache-hit != 'true'
+      # SCIENT-FORK:START — every pull request and queue entry saved its own 155 MB Windows copy,
+      # which only its reruns can read, and evicted main's caches.
+      if: >-
+        steps.vp.outputs.version != '' && steps.vp_cache.outputs.cache-hit != 'true' &&
+        (runner.os != 'Windows' ||
+          (github.event_name != 'pull_request' && github.event_name != 'merge_group'))
+      # SCIENT-FORK:END
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ~/.vite-plus
@@ -111,7 +123,8 @@ runs:
     # packages (server install: 38s restored, 25s without).
     - name: Restore pnpm store
       id: pnpm_cache
-      if: inputs.install == 'true' && runner.os != 'Windows'
+      # SCIENT-FORK: a job can install without the store.
+      if: inputs.install == 'true' && inputs.restore-pnpm-store == 'true' && runner.os != 'Windows'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ steps.pnpm_store.outputs.path }}
@@ -163,7 +176,8 @@ runs:
     - name: Save pnpm store
       # SCIENT-FORK:START — merge-queue runs never save the store.
       if: >-
-        inputs.install == 'true' && inputs.save-pnpm-store == 'true' && runner.os != 'Windows' &&
+        inputs.install == 'true' && inputs.save-pnpm-store == 'true' &&
+        inputs.restore-pnpm-store == 'true' && runner.os != 'Windows' &&
         github.event_name != 'merge_group' && github.event_name != 'pull_request' &&
         steps.pnpm_cache.outputs.cache-hit != 'true' &&
         (steps.pnpm_store.outputs.namespace == 'full' ||

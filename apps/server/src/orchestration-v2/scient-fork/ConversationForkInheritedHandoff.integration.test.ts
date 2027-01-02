@@ -20,7 +20,7 @@ import { OrchestratorV2 } from "../Orchestrator.ts";
 import * as ProjectionReplay from "../../../testkit/ProjectionReplay.ts";
 import { layerFromAdapters as makeLayer } from "../ProviderAdapterRegistry.ts";
 import { layerWithRegistry as makeOrchestratorV2ReplayLayerWithRegistry } from "../../../testkit/ProviderReplayHarness.ts";
-import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
+import { plainWorkspace } from "../../../testkit/PlainWorkspace.ts";
 import { readForkBoundary } from "./ForkContextBoundary.ts";
 import { forkConversation } from "../../../testkit/ConversationForkCommand.ts";
 
@@ -60,7 +60,7 @@ it.live.each(
   Effect.scoped(
     Effect.gen(function* () {
       const name = `inherited-fork-handoff-${mode}`;
-      const cwd = yield* checkpointWorkspace(name);
+      const cwd = yield* plainWorkspace(name);
       const allocator = yield* IdAllocatorV2;
       const first = ProviderInstanceId.make("omp");
       const second = ProviderInstanceId.make("omp-secondary");

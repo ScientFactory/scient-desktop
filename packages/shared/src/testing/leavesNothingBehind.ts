@@ -8,6 +8,7 @@ const ADDED_BY_LIBRARIES = new Set([
   "globalThis.__BUILD_DISABLE_RHC__",
   "globalThis.__TSR_CACHE__",
   "globalThis.__clerkSharedModules",
+  "globalThis.__generaltranslation",
   "globalThis.Symbol(@cursor/sdk/inFlightLocalRuns)",
   "globalThis.Symbol(signal-exit emitter)",
   "globalThis.Symbol(ͼ)",

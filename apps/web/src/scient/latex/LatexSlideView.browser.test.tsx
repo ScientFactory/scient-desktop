@@ -12,10 +12,12 @@ vi.mock("./editorBackgroundTask", async (importOriginal) => {
   const { pausableTasks } = await import("./latexTypingPause.testkit");
   return pausableTasks(await importOriginal<typeof import("./editorBackgroundTask")>());
 });
+import { act } from "../../../test/render";
 import {
   article as articleDocument,
   mountVisual,
   SOON,
+  typeQuickly,
   type MountedVisual,
 } from "./latexVisualBrowser.testkit";
 import { LATEX_WRAPPER_MARK_NAMES } from "./latexBeamer";
@@ -496,22 +498,11 @@ it.each(["burst"] as const)(
   },
 );
 
-// Re-check R25-R28 and R40: a wrapper is a place, and stays one while it is empty. Typing or
-// pasting over a selection is that selection deleted, then the text entered. The fixtures
-// space their text as authors do, and every case compares the whole source.
-// One wrapper of each mark and spelling: `\uncover<+->` reads and writes as `\only<+->` does.
-const TABLE_WRAPPERS = [
-  "\\colorbox{red}",
-  "\\colorbox {red}  ",
-  "\\textcolor{red}",
-  "\\only<+->",
-  "\\alert",
-];
-/**
- * How text enters is the same for every wrapper: every way runs on the first. Each other
- * wrapper's writer sees its final text after one key, and its emptied text saved first.
- */
-const ENTRY_WRAPPER = TABLE_WRAPPERS[0];
+// Re-check R25-R28 and R40: a wrapper stays a place while it is empty; typing or pasting over a
+// selection deletes it, then enters the text. Every case compares the whole source. How text
+// enters is the same for every wrapper, so every way runs on one here, and the keys on the
+// others in "keeps %s %s a place, and its edges" below.
+const WRAPPER = "\\colorbox{red}";
 const TABLE_PLACES = {
   inline: (wrapper: string) => `A  ${wrapper}{AX}   tail`,
   first: (wrapper: string) => `A ${wrapper}{AX}${wrapper}{YB}  tail`,
@@ -519,32 +510,26 @@ const TABLE_PLACES = {
   alone: (wrapper: string) => `First\n\n${wrapper}{AX}\n\n\nLast`,
 };
 type Place = keyof typeof TABLE_PLACES;
-const TABLE_CASES = TABLE_WRAPPERS.flatMap((wrapper) =>
-  Object.keys(TABLE_PLACES).map((place) => [wrapper, place as Place] as const),
-);
+const PLACES = Object.keys(TABLE_PLACES) as Place[];
 /** Each action: what it selects around `AX`, its steps, and the target's saved replacement. */
-const WRITER_ACTIONS = {
+const TABLE_ACTIONS = {
   "type over all": ["Z"],
   "Backspace saved, then type": ["{Backspace}", SAVE, "Z"],
-} as const;
-const TABLE_ACTIONS = {
-  ...WRITER_ACTIONS,
   "paste over all": [PASTE("Z")],
   "Backspace then type": ["{Backspace}", "Z"],
   "Backspace then paste": ["{Backspace}", PASTE("Z")],
 } as const;
 
-it.each(TABLE_CASES)("keeps %s %s a place while it is empty", async (wrapper, place) => {
-  const input = overlayDeck(TABLE_PLACES[place](wrapper));
-  const actions = wrapper === ENTRY_WRAPPER ? TABLE_ACTIONS : WRITER_ACTIONS;
-  for (const [name, keys] of Object.entries(actions))
+it.each(PLACES)("keeps a wrapper %s a place while it is empty", async (place) => {
+  const input = overlayDeck(TABLE_PLACES[place](WRAPPER));
+  for (const [name, keys] of Object.entries(TABLE_ACTIONS))
     await checkEdit(input, "AX", keys, input.replace("{AX}", "{Z}"), name);
   // Alone in its paragraph too, exactly its command goes and the paragraph gaps stay.
   await checkEdit(
     input,
     "AX",
     ["{Backspace}", "{ArrowRight}"],
-    input.replace(wrapper + "{AX}", ""),
+    input.replace(WRAPPER + "{AX}", ""),
     "Backspace then move away",
   );
 });
@@ -559,12 +544,10 @@ const EDGE_SAVED: Record<Place, Record<"left" | "right", (w: string) => string>>
 
 // Typing or pasting over a selection that crosses one edge of a wrapper: the wrapper keeps the
 // rest of its text, and the text goes where it goes after Backspace on that selection.
-it.each(TABLE_CASES)("types over a selection across an edge of %s %s", async (wrapper, place) => {
-  const input = overlayDeck(TABLE_PLACES[place](wrapper));
+it.each(PLACES)("types over a selection across an edge of a wrapper %s", async (place) => {
+  const input = overlayDeck(TABLE_PLACES[place](WRAPPER));
   for (const edge of ["left", "right"] as const)
-    for (const keys of wrapper === ENTRY_WRAPPER
-      ? [["Z"], [PASTE("Z")], ["{Backspace}", "Z"], ["{Backspace}", SAVE, "Z"]]
-      : [["Z"], ["{Backspace}", SAVE, "Z"]]) {
+    for (const keys of [["Z"], [PASTE("Z")], ["{Backspace}", "Z"], ["{Backspace}", SAVE, "Z"]]) {
       const selection = (editor: Editor) => {
         const word = textRange(editor, "AX");
         // One letter outside the wrapper and one inside: across a paragraph's end when alone.
@@ -577,10 +560,50 @@ it.each(TABLE_CASES)("types over a selection across an edge of %s %s", async (wr
         input,
         selection,
         keys,
-        overlayDeck(EDGE_SAVED[place][edge](wrapper)),
+        overlayDeck(EDGE_SAVED[place][edge](WRAPPER)),
         edge + " " + keys.join(""),
       );
     }
+});
+
+// The other marks and spellings, each in every place. Opening a page is most of a case's time, so
+// a wrapper's edits share one: each starts from the same source, as the one before it is undone.
+// `\uncover<+->` reads and writes as `\only<+->` does.
+it.each(
+  ["\\colorbox {red}  ", "\\textcolor{red}", "\\only<+->", "\\alert"].flatMap((wrapper) =>
+    PLACES.map((place) => [wrapper, place] as const),
+  ),
+)("keeps %s %s a place, and its edges", async (wrapper, place) => {
+  const input = overlayDeck(TABLE_PLACES[place](wrapper));
+  await using visual = await mount(input);
+  const { editor } = visual;
+  const outside = place === "alone" ? 3 : 1;
+  const typed = input.replace("{AX}", "{Z}");
+  const left = overlayDeck(EDGE_SAVED[place].left(wrapper));
+  const right = overlayDeck(EDGE_SAVED[place].right(wrapper));
+  const later = ["{Backspace}", SAVE, "Z"];
+  const edits: [name: string, before: number, after: number, steps: string[], saved: string][] = [
+    ["type over all", 0, 0, ["Z"], typed],
+    ["Backspace saved, then type", 0, 0, later, typed],
+    ["move away", 0, 0, ["{Backspace}", "{ArrowRight}"], input.replace(wrapper + "{AX}", "")],
+    ["left edge", outside, -1, ["Z"], left],
+    ["left edge, Backspace saved", outside, -1, later, left],
+    ["right edge", -1, outside, ["Z"], right],
+    ["right edge, Backspace saved", -1, outside, later, right],
+  ];
+  for (const [name, before, after, steps, saved] of edits) {
+    const { from, to } = textRange(editor, "AX");
+    await select(editor, { from: from - before, to: to + after });
+    await pressKeys(visual, steps);
+    await expectSource(visual, saved, name);
+    await act(() => {
+      for (let step = 0; step < 9 && visual.source !== input; step++) {
+        editor.commands.undo();
+        typingPaused();
+      }
+    });
+    await expectSource(visual, input, `${name}, undone`);
+  }
 });
 
 // Re-check R31, the list writer's: an item's overlay stays when a wrapper in it is retyped.
@@ -663,7 +686,8 @@ it("preserves the space after a boxed word through forward deletion, replacement
   await using visual = await mount(input);
   const { editor } = visual;
   await select(editor, textRange(editor, "AX").from);
-  await userEvent.keyboard(`{${WORD_KEY}>}{Delete}{/${WORD_KEY}}Z`);
+  // One Undo takes back both keys, however slowly they arrive.
+  await typeQuickly(`{${WORD_KEY}>}{Delete}{/${WORD_KEY}}Z`);
   const replaced = input.replace("{AX}", "{Z}");
   await expect.poll(() => visual.source).toBe(replaced);
   await userEvent.keyboard("{ControlOrMeta>}z{/ControlOrMeta}");

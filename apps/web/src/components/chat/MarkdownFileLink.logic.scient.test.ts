@@ -1,7 +1,7 @@
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 
-import { canUseMarkdownFileShellActions } from "./chat/MarkdownFileLink.logic";
+import { canUseMarkdownFileShellActions } from "./MarkdownFileLink.logic";
 
 describe("canUseMarkdownFileShellActions", () => {
   const environmentId = EnvironmentId.make("environment-1");

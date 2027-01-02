@@ -887,6 +887,12 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
           '    process.stdout.write(JSON.stringify({ type: "control_response", response: { subtype: "success", request_id: message.request_id, response: { session: {}, subscription_type: "pro", rate_limits_available: true, rate_limits: { five_hour: { utilization: 12, resets_at: "2026-07-18T14:39:00Z" } } } } }) + "\\n");',
           "    return;",
           "  }",
+          // SCIENT-FORK:START — Scient's probe also asks for the skills, and waits five seconds for them.
+          '  if (subtype === "reload_skills") {',
+          '    process.stdout.write(JSON.stringify({ type: "control_response", response: { subtype: "success", request_id: message.request_id, response: { skills: [] } } }) + "\\n");',
+          "    return;",
+          "  }",
+          // SCIENT-FORK:END
           '  if (subtype === "get_settings") {',
           '    process.stdout.write(JSON.stringify({ type: "control_response", response: { subtype: "success", request_id: message.request_id, response: { effective: {}, sources: [] } } }) + "\\n");',
           "    return;",

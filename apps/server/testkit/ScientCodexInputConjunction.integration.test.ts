@@ -88,7 +88,7 @@ import { CommandReceiptStoreV2 } from "../src/orchestration-v2/CommandReceiptSto
 import { ProjectStoreV2 } from "../src/orchestration-v2/ProjectStore.ts";
 import { layerFromAdapters as makeLayer } from "../src/orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "./ProviderReplayHarness.ts";
-import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
+import { plainWorkspace } from "./PlainWorkspace.ts";
 
 const jsonSchema = Schema.fromJsonString(Schema.Unknown);
 const encodeJson = Schema.encodeSync(jsonSchema);
@@ -144,7 +144,7 @@ const runConjunction = (refusal = false) =>
   Effect.scoped(
     Effect.gen(function* () {
       const name = "codex-input-conjunction";
-      const cwd = yield* checkpointWorkspace(name);
+      const cwd = yield* plainWorkspace(name);
       yield* Effect.promise(() => initializeScientProject({ root: cwd }));
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
