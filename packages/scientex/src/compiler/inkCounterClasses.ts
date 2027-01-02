@@ -298,6 +298,8 @@ const CLASSES: readonly (readonly [RegExp, (options: ReadonlySet<string>) => Rul
 export function declaredClass(source: string) {
   const declared = /\\documentclass\s*(?:\[([^\]]*)\])?\s*\{([^{}]*)\}/u.exec(source);
   let name = declared?.[2]?.trim() ?? "";
+  // A template can define an environment while inheriting its counters.
+  let definitions = classDefinitions(name);
   let options = declared?.[1] ?? "";
   if (declared && source.includes("\\LoadClass")) {
     const start = declared.index + declared[0].length;
@@ -309,14 +311,15 @@ export function declaredClass(source: string) {
       const base = latexSourceArgument(source, args?.end ?? command.to)?.value.trim();
       if (!base || /[\\{}#,]/u.test(base)) break;
       name = base;
+      definitions = classDefinitions(base) + definitions;
       if (command.name === "LoadClass") options = args?.value ?? "";
     }
   }
-  return { name, options: new Set(options.split(",").map((option) => option.trim())) };
+  return { name, definitions, options: new Set(options.split(",").map((option) => option.trim())) };
 }
 
 /** What a class defines that bears on numbers, in LaTeX. */
-export function classDefinitions(documentClass: string): string {
+function classDefinitions(documentClass: string): string {
   // Frontiers' template writes its keywords as a `\section` inside the abstract.
   if (/^frontiers/iu.test(documentClass))
     return "\\newenvironment{abstract}{\\renewcommand{\\section}[1]{}}{}";

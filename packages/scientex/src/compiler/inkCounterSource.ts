@@ -1,7 +1,7 @@
 import { latexArgumentTest, latexOpensConditional } from "../latexDocumentOwnCommands";
 import { latexSourceArgument, maskLatexSource } from "../latexSourceSyntax";
 import { labelArgument, labelsIn, literalLabelKey } from "../latexLabelKeys";
-import { classDefinitions, declaredClass, HEADING_LEVELS } from "./inkCounterClasses";
+import { declaredClass, HEADING_LEVELS } from "./inkCounterClasses";
 import { COPIED } from "./inkCounterConditions";
 import { expandMathMacro } from "./inkMathExpansion";
 import type { EquationFilter, EquationReferences } from "./inkEquationReferences";
@@ -94,7 +94,7 @@ export function numberingShorthands(
   const source = text(preamble);
   const own: NumberingShorthands = { ...noShorthands(source), ...shorthands, references };
   // Reading the preamble installs its definitions. Its counters belong to `DocumentCounters`.
-  for (const _part of numberingParts(classDefinitions(declaredClass(source).name) + source, own));
+  for (const _part of numberingParts(declaredClass(source).definitions + source, own));
   own.unclosed = undefined;
   return own;
 }

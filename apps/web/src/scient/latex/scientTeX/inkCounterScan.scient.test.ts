@@ -813,6 +813,18 @@ describe("a package beside the paper", () => {
   ];
   const theorems = raw`\newtheorem{theorem}{Theorem}[section]`;
   check({
+    "loading a base class preserves the template's own abstract": [
+      {
+        class: "frontiersSCNS",
+        packages: { "frontiersSCNS.cls": raw`\LoadClass[twoside]{article}` },
+        body: [
+          raw`\begin{abstract}Text. \section{Keywords:} one\end{abstract}`,
+          heading("section", "s"),
+          equation("a"),
+        ],
+      },
+      "s=1 a=1",
+    ],
     "a local class inherits the numbering of the class it loads": [
       {
         class: "thesis",
