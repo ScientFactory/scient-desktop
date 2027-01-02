@@ -432,6 +432,13 @@ export function semanticRow(
     label.style.cssText =
       "font-family:system-ui,-apple-system,sans-serif;font-size:12px;color:#475569";
     label.textContent = b.protectedBlock.label;
+    if (b.equationNumber) {
+      const number = document.createElement("bdi");
+      number.dir = "ltr";
+      number.textContent = b.equationNumber;
+      label.style.overflowWrap = "anywhere";
+      label.append(" ", number);
+    }
     const preview = b.protectedBlock.formula && renderMath?.(b.protectedBlock.formula);
     if (preview) {
       const math = formulaElement(true);

@@ -10,7 +10,6 @@ import { EquationReferences } from "./inkEquationReferences";
 
 export interface NumberedBlock {
   source: string;
-  continued: boolean;
   parts: Iterable<NumberingPart>;
 }
 
@@ -30,14 +29,14 @@ export function counterBlocks(
 
   function read(block: LatexVisualSourceBlock): NumberedBlock {
     const source = input.read(block.source);
-    if (source !== block.source && !source.trim()) return { source, continued: false, parts: [] };
+    if (source !== block.source && !source.trim()) return { source, parts: [] };
     const { type } = block.node;
     // The author's own \be … \ee can span text blocks but never a heading.
     const pending = numbering.unclosed?.text;
     const continued =
       !!pending && pending.length <= 20_000 && (type === "paragraph" || type === "latexRawBlock");
     const parts = numberingParts(source, numbering, continued);
-    return { source, continued, parts: references ? Array.from(parts) : parts };
+    return { source, parts: references ? Array.from(parts) : parts };
   }
 
   const prepared = references && blocks.map(read);

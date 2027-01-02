@@ -1,5 +1,6 @@
 import { counterBlocks, type NumberedBlock } from "./inkCounterBlocks";
 import { numberDisplay } from "./inkEquationNumbers";
+import { displayOrigins, DisplayTags } from "./inkDisplayTags";
 import { abstractScope } from "./abstractScope";
 import { textSymbol, textAccent } from "./tokens";
 import { isBalancedLatexSlice, matchingEnvironmentEnd } from "./syntax";
@@ -113,8 +114,7 @@ export type InkContext = {
   pageLeads: Set<string>;
   headingSuccessors: Map<string, number>;
   figureNumbers: Map<string, string>;
-  equationRows: Map<string, readonly string[]>;
-  nestedNumbers: Map<string, string[]>;
+  displayTags: Map<string, DisplayTags>;
   headings: Map<string, string>;
   headingsList: readonly {
     readonly level: number;
@@ -184,8 +184,6 @@ export function counterCommands(value: string) {
   return changes.length ? changes : undefined;
 }
 
-export const numberedDisplays = new WeakSet<InkNode>();
-
 /** Environments with no counter, where a `\label` names whatever surrounds them. */
 const UNNUMBERED_ENVIRONMENT =
   /^(?:abstract|proof|center|flushleft|flushright|quote|quotation|verse|itemize|description|multicols\*?|minipage|widetext|sloppypar|landscape|framed|small|appendix|appendices)$/u;
@@ -206,8 +204,7 @@ export function inkContext(
     subfigures = new Map<string, string>(),
     tableNumbers = new Map<string, string>(),
     figureNumbers = new Map<string, string>(),
-    equationRows = new Map<string, readonly string[]>(),
-    nestedNumbers = new Map<string, string[]>(),
+    displayTags = new Map<string, DisplayTags>(),
     headings = new Map<string, string>();
   const headingsList: { level: number; number: string; label: string }[] = [];
   const labelsList: { key: string; number: string; kind: string }[] = [];
@@ -280,8 +277,8 @@ export function inkContext(
    * Follows everything in one block that changes, prints or labels a number, in source order.
    * Returns the numbers of the heading it is and of the statement that wraps it.
    */
-  function scan({ parts, continued }: NumberedBlock, blockId: string, whole: boolean) {
-    const nested: string[] = [];
+  function scan({ parts }: NumberedBlock, { id, source }: LatexVisualSourceBlock) {
+    const tags = new DisplayTags(source);
     const open: { env: string; outer: Place }[] = [];
     let heading = "";
     let statement: string | undefined;
@@ -314,9 +311,10 @@ export function inkContext(
           labels: numbers,
           label: equationLabel,
         });
-        if (whole && rows.some(Boolean)) equationRows.set(blockId, rows);
-        if (part.env === "equation" && !continued) nested.push(rows[0] ?? "");
-        continued = false;
+        if (part.at >= 0) {
+          tags.add(part.at, rows);
+          displayTags.set(id, tags);
+        }
       } else if (part.kind === "open") {
         const { env } = part;
         const outer = place;
@@ -335,7 +333,6 @@ export function inkContext(
       }
     }
     if (open.length) place = open[0]!.outer;
-    if (!whole && nested.length) nestedNumbers.set(blockId, nested);
     return { heading, statement };
   }
   for (const b of blocks) {
@@ -359,7 +356,7 @@ export function inkContext(
       skipped.add(b.id);
       continue;
     }
-    const scanned = scan(block, b.id, b.node.type === "latexDisplayMath");
+    const scanned = scan(block, b);
     if (startsPage) pageLeads.add(b.id);
     startsPage = /^\s*\\(?:newpage|clearpage)\s*$/u.test(b.source);
     if (b.source.includes("\\footnote") && b.node.attrs?.environment !== "lstlisting") {
@@ -559,8 +556,7 @@ export function inkContext(
     pageLeads,
     headingSuccessors,
     figureNumbers,
-    equationRows,
-    nestedNumbers,
+    displayTags,
     colors,
     customEnvs,
     fontScales,
@@ -667,7 +663,7 @@ function displayShorthands(preamble: string): DisplayShorthands {
 
 /** Whether a source may hold a numbered display, in full or through the author's own commands. */
 export function numbersDisplays(source: string, { open, hidden }: DisplayShorthands): boolean {
-  if (NUMBERED_DISPLAY.test(source)) return true;
+  if (NUMBERED_DISPLAY.test(source) || /\\tag(?![A-Za-z@])/u.test(source)) return true;
   if (!open.size && !hidden.size) return false;
   return Array.from(source.matchAll(/\\(?:begin\s*\{([A-Za-z]+\*?)\}|([A-Za-z]+))/gu)).some(
     (match) =>
@@ -902,14 +898,18 @@ export function inkProse(
       fixed(text.slice(at, last + close.length), last + close.length, { chip: true });
       return true;
     }
-    items.push({
-      kind: "row",
-      presentation: display ? "display" : "math",
-      items: [scoped(math, at, last + close.length)],
-    });
+    const formula = scoped(math, at, last + close.length);
+    if (display) pushDisplay(formula);
+    else items.push({ kind: "row", presentation: "math", items: [formula] });
     if (to !== last) fixed("\u25a1", last + close.length);
     at = last + close.length;
     return true;
+  }
+  // The number comes from the document's count, through the place where the display opens.
+  function pushDisplay(formula: InkNode) {
+    const display: InkNode = { kind: "row", presentation: "display", items: [formula] };
+    displayOrigins.set(display, { at });
+    items.push(display);
   }
   // An escaped dollar prints one, and a dollar inside a group opens text or math of its own.
   function mathEnd(close: string, from: number): number {
@@ -927,23 +927,19 @@ export function inkProse(
   }
   // A display Visual cannot read is set off by its own delimiters. Protect the formula alone,
   // and keep the prose around it editable. Its counter still advances.
-  function protectedDisplay(from: number, to: number, close: number, env?: string): boolean {
+  function protectedDisplay(from: number, to: number, close: number): boolean {
     if (!options?.allowProtectedChips || !isBalancedLatexSlice(text.slice(from, to))) return false;
     // A delimiter inside a comment closes nothing.
     if (maskLatexSource(text).slice(to, close) !== text.slice(to, close)) return false;
     options.onProtectedChip?.();
-    const label = env === "equation" && /\\label\{([^{}\\%\s]+)\}/u.exec(text.slice(from, to));
-    const number = label && context.numbers.get(label[1]!);
-    const display: InkNode = {
-      kind: "row",
-      presentation: "display",
-      ...(number ? { equationNumber: "(" + number + ")" } : {}),
-      items: [
-        { kind: "symbol", prose: true, chip: true, text: "\u2b1a Equation", from: at, to: close },
-      ],
-    };
-    if (env === "equation") numberedDisplays.add(display);
-    items.push(display);
+    pushDisplay({
+      kind: "symbol",
+      prose: true,
+      chip: true,
+      text: "\u2b1a Equation",
+      from: at,
+      to: close,
+    });
     at = close;
     return true;
   }
@@ -970,17 +966,8 @@ export function inkProse(
           context.setup?.math.macros ?? {},
           slideMathOptions(context, { ...options, display: true }),
         );
-      if (!math) return protectedDisplay(from, to, close, env);
-      const label = /\\label\{([^{}\\%\s]+)\}/u.exec(masked.slice(from, to));
-      const number = label && context.numbers.get(label[1]!);
-      const display: InkNode = {
-        kind: "row",
-        presentation: "display",
-        ...(number ? { equationNumber: "(" + number + ")" } : {}),
-        items: [math],
-      };
-      if (env === "equation") numberedDisplays.add(display);
-      items.push(display);
+      if (!math) return protectedDisplay(from, to, close);
+      pushDisplay(math);
       at = close;
       return true;
     }
@@ -1150,24 +1137,8 @@ export function inkProse(
         slideMathOptions(context, { ...options, display: true }),
       );
       if (!math)
-        return protectedDisplay(
-          at + envMath[0].length,
-          closeAt,
-          closeAt + closeTag.length,
-          envMath[1],
-        );
-      const label =
-        envMath[1] === "equation" &&
-        /\\label\{([^{}\\%\s]+)\}/u.exec(text.slice(mathStart, mathEnd));
-      const number = label && context.numbers.get(label[1]!);
-      const display: InkNode = {
-        kind: "row",
-        presentation: "display",
-        ...(number ? { equationNumber: "(" + number + ")" } : {}),
-        items: [math],
-      };
-      if (envMath[1] === "equation") numberedDisplays.add(display);
-      items.push(display);
+        return protectedDisplay(at + envMath[0].length, closeAt, closeAt + closeTag.length);
+      pushDisplay(math);
       at = closeAt + closeTag.length;
       return true;
     }
@@ -1500,9 +1471,13 @@ export function inkProse(
       },
     });
     if (!tree) return;
+    const displays: InkNode[] = [];
     const printed = projectProseExpansion(tree, expansion, { from: at, to }, (row, copy) => {
-      if (numberedDisplays.has(row)) numberedDisplays.add(copy);
+      if (displayOrigins.has(row)) displays.push(copy);
     });
+    // The definition has no place on the page. What it displays stands where it is called.
+    for (const [index, display] of displays.entries())
+      displayOrigins.set(display, { at, index, of: displays.length });
     // Part of an argument can stay protected in place. A part of the definition cannot.
     if (opaque) {
       if (printed.some((node) => hasChip(node, at, to))) return;

@@ -8,6 +8,7 @@ import type { LatexVisualSourceBlock } from "./model";
 import { type JSONContent } from "../nodes";
 import type { readSubBlock } from "./inkEmbedded";
 import { cell, proseCell, withTypedSpaces, type BlockState } from "./inkFields";
+import { tagDisplay } from "./inkDisplayTags";
 import { documentListLabel } from "./inkListLabels";
 import { protectedBlockLabel } from "./inkProtected";
 import { metadataText } from "./inline";
@@ -166,7 +167,23 @@ function readPart(
   const text = `⬚ ${label}`;
   const from = state.offset;
   state.offset += text.length + 1;
-  return { kind: "symbol", prose: true, chip: true, text, from, to: from + text.length };
+  const chip: InkNode = {
+    kind: "symbol",
+    prose: true,
+    chip: true,
+    text,
+    from,
+    to: state.offset - 1,
+  };
+  // A display that cannot be drawn still shows its tags. Those of other displays in the same
+  // protected source would have no place of their own.
+  const tags = state.displayTags;
+  if (!tags) return chip;
+  const rows = tags.at({ at: base });
+  if (!rows || rows !== tags.only(base, base + source.length)) return chip;
+  const display: InkNode = { kind: "row", presentation: "display", items: [chip] };
+  tagDisplay(display, rows);
+  return display;
 }
 
 // The parser includes whitespace through the next marker in an empty item's prefix.

@@ -526,7 +526,7 @@ function drawPresentation(n: Extract<InkNode, { kind: "row" }>, draw: DrawNode, 
       const display = document.createElement("span");
       display.style.display = "block";
       display.dataset.inkDisplay = "";
-      renderEquationNumber(display, draw, n.equationNumber, undefined, n.items[0]!);
+      renderEquationNumber(display, draw, n.equationNumber, n.equationRows, n.items[0]!);
       return display;
     }
     const m = formulaElement(style === "display");

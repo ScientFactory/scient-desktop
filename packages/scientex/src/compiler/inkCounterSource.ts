@@ -9,6 +9,8 @@ import { COUNTER_COMMANDS, counterCommandAt, type CounterChange } from "./inkCou
 export interface NumberedDisplay {
   readonly filter?: EquationFilter | undefined;
   readonly env: string;
+  /** Where it opens in the source, or where the author's command that prints it stands. */
+  readonly at: number;
   /** What stands between the delimiters, with comments blanked. */
   readonly body: string;
 }
@@ -420,16 +422,13 @@ export function* numberingParts(
   // `written` of it is the author's source. Before that stands the text of the call at `callAt`.
   let written = length;
   let callAt = 0;
-  /** Whether Visual draws the displays the call's text holds. */
-  let callDrawn = true;
   const inCall = (at: number) => source.length - at > written;
   const position = (at: number) => (inCall(at) ? callAt : length - (source.length - at));
+  /** What precedes this source in `value`. A display that opened there has a negative place. */
+  const carried = unclosed && continued ? unclosed.text.length + 1 : 0;
 
-  const replace = (from: number, end: number, expansion: string, drawn: boolean) => {
-    if (!inCall(from)) {
-      callAt = position(from);
-      callDrawn = drawn;
-    }
+  const replace = (from: number, end: number, expansion: string) => {
+    if (!inCall(from)) callAt = position(from);
     written = Math.min(written, source.length - end);
     // A space keeps the last name apart from the letter after it, as TeX's tokens are.
     const joint = /\\[A-Za-z@]+$/u.test(expansion) ? " " : "";
@@ -530,10 +529,7 @@ export function* numberingParts(
       const meaning = match[2] && own.commands.get(match[2]);
       if (!meaning || meaning.kind !== "macro" || meaning.parameters.length) continue;
       if (!ending.test(meaning.body) || ++calls > CALL_LIMIT) continue;
-      if (!inCall(match.index)) {
-        callAt = position(match.index);
-        callDrawn = false;
-      }
+      if (!inCall(match.index)) callAt = position(match.index);
       source = source.slice(0, match.index) + meaning.body + source.slice(close.lastIndex);
       written = Math.min(written, source.length - match.index - meaning.body.length);
       close.lastIndex = match.index;
@@ -566,7 +562,7 @@ export function* numberingParts(
       // `\AtBeginDocument` runs after everything else in the preamble.
       if (!deferred.length) break;
       const late = deferred.splice(0).join("\n");
-      replace(source.length, source.length, "\n" + late, false);
+      replace(source.length, source.length, "\n" + late);
       continue;
     }
     const at = match.index;
@@ -599,7 +595,13 @@ export function* numberingParts(
       if (!/\\tag(?![A-Za-z])/u.test(body)) continue;
       token.lastIndex = last + 2;
       own.references?.readInside(body);
-      yield { kind: "display", env: "equation*", body, filter: own.references?.filter };
+      yield {
+        kind: "display",
+        filter: own.references?.filter,
+        env: "equation*",
+        at: position(at) - carried,
+        body,
+      };
       continue;
     }
 
@@ -608,7 +610,7 @@ export function* numberingParts(
       const code = own.environments.get(env)?.end;
       if (group && code && !group.closed && ++calls <= CALL_LIMIT) {
         group.closed = true;
-        replace(at, end, `${code}\\end{${env}}`, false);
+        replace(at, end, `${code}\\end{${env}}`);
         continue;
       }
       const closed = yield* close(env);
@@ -641,7 +643,6 @@ export function* numberingParts(
       if (NUMBERED.test(display)) {
         const from = inner?.end ?? split?.end ?? end;
         const single = env === "subeqnarray";
-        const drawn = !single && !inner && !split && (!inCall(at) || callDrawn);
         const start = position(at);
         const ending = displayEnd(env, from);
         if (!ending) {
@@ -672,12 +673,11 @@ export function* numberingParts(
           !display.endsWith("*") ||
           /\\(?:tag(?![A-Za-z@])|(?:set|addto|(?:ref)?step)counter)/u.test(body)
         )
-          // Visual pairs the equations it draws with the `equation` displays here. One it does
-          // not draw goes by another name that numbers alike.
           yield {
             kind: "display",
             filter: own.references?.filter,
-            env: !drawn && display === "equation" ? "dmath" : display,
+            env: display,
+            at: start - carried,
             body,
           };
         if (split) {
@@ -720,7 +720,7 @@ export function* numberingParts(
       const code = !hidden && own.environments.get(env);
       if (code && relevant(code.begin, own) && ++calls <= CALL_LIMIT) {
         const expansion = expand(source, end, code.parameters, code.begin);
-        if (expansion) replace(at, expansion.end, expansion.text, false);
+        if (expansion) replace(at, expansion.end, expansion.text);
       }
       continue;
     }
@@ -750,7 +750,7 @@ export function* numberingParts(
         ownerEnd = end;
       } else if (counts || relevant(expansion.given, own)) {
         calls++;
-        replace(at, expansion.end, expansion.text, !counts || own.open.has(word));
+        replace(at, expansion.end, expansion.text);
       } else {
         token.lastIndex = expansion.end;
         owner = "";
@@ -896,7 +896,6 @@ export function* numberingParts(
           at,
           no?.end ?? yes.end,
           `\\${TEST.if} ${yes.value}\\${TEST.else} ${no?.value ?? ""}\\${TEST.fi} `,
-          true,
         );
       owner = "";
       continue;
@@ -941,7 +940,7 @@ export function* numberingParts(
       const chosen = star.test(source);
       const to = chosen ? star.lastIndex : second.end;
       const use = chosen === (name === "@ifstar") ? first : second;
-      if (++calls <= CALL_LIMIT) replace(at, to, use.value, !inCall(at) || callDrawn);
+      if (++calls <= CALL_LIMIT) replace(at, to, use.value);
       continue;
     }
     if (HEADING_LEVELS.has(name) || name === "@startsection") {

@@ -34,6 +34,7 @@ import {
   cell,
   proseCell,
   displayCell,
+  readSubequations,
 } from "./inkFields";
 import { readRawTabular } from "./inkFloats";
 import { listItems, readListBlock } from "./inkLists";
@@ -941,10 +942,12 @@ export function readSubBlock(
     const tree = displayCell(state, s, absBase);
     if (!tree)
       return { kind: "block", block: { protectedBlock: { label: "Equation" }, tree: null } };
-    const label = /^\s*\\begin\{equation\}[\s\S]*?\\label\{([^{}\\%\s]+)\}/u.exec(s);
-    const number = label && state.context.numbers.get(label[1]!);
-    const equationNumber = tree.equationNumber ?? (number && "(" + number + ")");
-    if (equationNumber) return { kind: "block", block: { tree, equationNumber } };
+    const { equationNumber, equationRows } = tree;
+    if (equationNumber)
+      return {
+        kind: "block",
+        block: { tree, equationNumber, ...(equationRows ? { equationRows } : {}) },
+      };
     return { kind: "row", presentation: "display", items: [tree] };
   }
   if (n.type === "orderedList" && a?.latexExamList) {
@@ -1245,6 +1248,9 @@ export function readSubBlock(
   if (a?.kind === "spacing") {
     return { kind: "block", block: { spacing: 0.6, tree: { kind: "row", items: [] } } };
   }
+  const equations =
+    n.type === "latexRawBlock" && !a?.lockedSource && readSubequations(state, s, absBase);
+  if (equations) return { kind: "row", items: [equations] };
   if (n.type === "latexRawBlock" && !/^\\begin\{/u.test(s.trim())) {
     const parsed = cell(state, s, absBase, true, false, true);
     if (hasEditableRun(parsed)) {

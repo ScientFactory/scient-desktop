@@ -15,6 +15,7 @@ import {
 } from "../latexSourceSyntax";
 import { latexVisualFontMetrics, latexVisualLayoutProfile } from "../latexVisualLayout";
 import { citationTarget, inkContext, numbersDisplays } from "./inkProse";
+import { sameDisplayTags } from "./inkDisplayTags";
 import { mayCite, sameCitations, type InkBibliography } from "./inkCitations";
 import { type InkDocument, type InkPoint } from "../display";
 import {
@@ -30,6 +31,7 @@ import {
 } from "../latexVisualDocument";
 import { openFrontMatter, plainTitle, splitsFrontMatter } from "./inkTitle";
 import {
+  changedOnlyWords,
   localInverse,
   localRequest,
   normalizeLocalInsertion,
@@ -98,9 +100,6 @@ const invocationEdits = new WeakSet<Step>();
 // Diffing equal adjacent text on the way back can choose a different
 // occurrence. Preserve the exact coordinates used by the saved history.
 const inverseDeltas = new WeakMap<HistoryStep, Delta>();
-function sameRows(a: readonly string[] | undefined, b: readonly string[] | undefined) {
-  return a === b || (!!a && a.length === b?.length && a.every((value, i) => value === b[i]));
-}
 
 function sameOwner(a: SourceOwner, b: SourceOwner) {
   return (
@@ -871,6 +870,28 @@ export function createInkSession(
     after: readonly Entry[],
     bibliographyChanged = false,
   ) {
+    // Moving an equation by typing in the surrounding text only changes
+    // where its tags attach. Keep positions current across successive edits
+    // on opposite sides of the display, including undo and redo.
+    if (!bibliographyChanged && before.length === 1 && after.length === 1) {
+      const current = before[0]!;
+      const next = after[0]!;
+      const { id, node } = current.block;
+      const tags = context.displayTags.get(id);
+      if (
+        tags &&
+        next.block.id === id &&
+        next.block.node.type === node.type &&
+        (current.view.list ||
+          current.view.statement ||
+          current.view.callout ||
+          node.type === "latexDisplayMath") &&
+        changedOnlyWords(current, next)
+      ) {
+        context.displayTags.set(id, tags.after(next.source));
+        return false;
+      }
+    }
     // A single equation contributes one counter and its label. Editing
     // its expression leaves both intact. Keep multiline displays on the
     // full path since row breaks and numbering directives affect counters.
@@ -938,9 +959,7 @@ export function createInkSession(
       /\\(?:begin\{(?:table|longtable)|footnote|clearpage|newpage|(?:set|addto|step|refstep)counter)\b/u.test(
         source,
       ) ||
-      (node.type === "paragraph" &&
-        source.includes("\\") &&
-        numbersDisplays(source, context.displayShorthands));
+      (source.includes("\\") && numbersDisplays(source, context.displayShorthands));
     if (
       !bibliographyChanged &&
       !before.some(contributes) &&
@@ -1015,9 +1034,7 @@ export function createInkSession(
         previous.pageLeads.has(id) === context.pageLeads.has(id) &&
         previous.headingSuccessors.get(id) === context.headingSuccessors.get(id) &&
         previous.tableNumbers.get(id) === context.tableNumbers.get(id) &&
-        !(countersChanged && /\\begin\{equation\}[\s\S]*?\\label\{/u.test(entry.source)) &&
-        sameRows(previous.equationRows.get(id), context.equationRows.get(id)) &&
-        sameRows(previous.nestedNumbers.get(id), context.nestedNumbers.get(id)) &&
+        sameDisplayTags(previous.displayTags.get(id), context.displayTags.get(id)) &&
         previous.algorithmNumbers.get(id) === context.algorithmNumbers.get(id) &&
         previous.slideNumbers.get(id) === context.slideNumbers.get(id)
       )

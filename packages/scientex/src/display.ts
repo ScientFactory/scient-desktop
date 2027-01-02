@@ -141,6 +141,8 @@ export type InkNode =
       stretchFences?: true;
       mathStyle?: "display" | "text" | "script" | "scriptscript";
       equationNumber?: string;
+      /** The tag of each row, when the display prints them one by one. */
+      equationRows?: readonly string[];
       mathGroup?: "roman" | "sans" | "mono" | "italic" | "bold" | "argument";
       /** A box moved up from the baseline, or down when negative. */
       raise?: InkLength;

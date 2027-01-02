@@ -219,6 +219,27 @@ export function samePatchedSource(
   return oldTail === old.length || next.slice(nextTail) === old.slice(oldTail);
 }
 
+// Only skip recounting if the *entire* patch is one ordinary, still
+// nonempty field. Positions alone can't distinguish typing from changing
+// a label, a command boundary, an alignment row or a generated argument.
+export function changedOnlyWords(before: Entry, after: Entry) {
+  const i = before.view.fields.findIndex((f, j) => f.text !== after.view.fields[j]?.text);
+  const a = before.view.fields[i];
+  const b = after.view.fields[i];
+  if (!a || !b || a.address || b.address || a.math !== b.math) return false;
+  const at = before.ranges[i];
+  if (at === undefined || at !== after.ranges[i] || before.source[at - 1] === "{") return false;
+  const words = /^[\p{L}\p{M}\p{N} .,!?+-]+$/u;
+  return (
+    words.test(a.text) &&
+    words.test(b.text) &&
+    a.text.trim() !== "" &&
+    b.text.trim() !== "" &&
+    before.source.startsWith(a.text, at) &&
+    samePatchedSource(after.source, before.source, at, a.text.length, b.text)
+  );
+}
+
 // TeX ends an unterminated input line at EOF. An edit which adds or
 // removes a final newline changes this synthetic separator too. Preserve
 // the empty paragraph and caret only if the full surrounding source agrees.

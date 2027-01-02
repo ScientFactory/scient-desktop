@@ -40,6 +40,7 @@ import {
   makeDisplaySymbol,
   unwrapEnvironment,
   hasEditableRun,
+  readSubequations,
   registerCell,
   withTypedSpaces,
 } from "./inkFields";
@@ -221,6 +222,11 @@ function readRaw(state: BlockState): InkNode | null | undefined {
     // A child may be unreadable while the wrapper and the surrounding prose are intact.
     if (state.node.attrs?.sourceMeta?.partialList)
       return applyEmbedded(state, readListBlock(state, state.block, 0, 0, readSubBlock));
+    const equations = readSubequations(state, state.source, 0);
+    if (equations) {
+      state.proseFlow = true;
+      return equations;
+    }
     if (
       (rawEnv === "quote" || rawEnv === "quotation") &&
       !state.context.customEnvs.has(rawEnv) &&
@@ -398,18 +404,8 @@ function readDisplay(state: BlockState): InkNode | null | undefined {
     }
     const tree = displayCell(state, state.source, 0);
     if (!tree) return null;
-    const rows = state.context.equationRows.get(state.block.id);
-    state.equationNumber = tree.equationNumber ?? rows?.find(Boolean);
-    if (
-      rows &&
-      rows.length > 1 &&
-      tree.kind === "row" &&
-      tree.items[0]?.kind === "grid" &&
-      tree.items[0].env === "aligned" &&
-      tree.items[0].rows.length === rows.length
-    ) {
-      state.equationRows = rows;
-    }
+    state.equationNumber = tree.equationNumber;
+    state.equationRows = tree.equationRows;
     if (state.equationNumber) state.rich = true;
     return tree;
   }
@@ -1239,11 +1235,16 @@ export function describe(
               Object.hasOwn(state.context.setup?.math.macros ?? {}, m[1]!),
             );
           const isPageBreak = /^\s*\\(?:newpage|clearpage)\s*$/u.test(state.source);
+          const equationNumber =
+            state.node.type === "latexDisplayMath"
+              ? state.displayTags?.only(0, state.source.length)?.filter(Boolean).join(", ")
+              : undefined;
           return {
             tree: null,
             fields: [],
             display: false,
             pageBreak: isPageBreak,
+            ...(equationNumber ? { equationNumber } : {}),
             ...(isPageBreak
               ? {}
               : {

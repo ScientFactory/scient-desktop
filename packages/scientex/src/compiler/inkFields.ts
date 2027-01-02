@@ -1,6 +1,8 @@
 import { slideMathOptions } from "./inkSlideMath";
 import { emptyTableMath } from "./fields";
-import { inkProse, numberedDisplays, type InkContext } from "./inkProse";
+import { matchingEnvironmentEnd } from "./syntax";
+import { inkProse, type InkContext } from "./inkProse";
+import { displayOrigins, tagDisplay, type DisplayTags } from "./inkDisplayTags";
 import { type InkBlock, type InkNode, type InkStyle } from "../display";
 import { type LatexVisualSourceBlock } from "../latexVisualDocument";
 import { selectionScopes, bareArguments, parseLine, scoped, structuredCells } from "./inkParse";
@@ -85,12 +87,14 @@ export class BlockState {
   readonly block: LatexVisualSourceBlock;
   readonly context: InkContext;
   readonly gapBefore: string;
+  readonly displayTags: DisplayTags | undefined;
   constructor(block: LatexVisualSourceBlock, context: InkContext, gapBefore: string) {
     this.block = block;
     this.context = block.listAccess ? { ...context, listAccess: block.listAccess } : context;
     this.gapBefore = gapBefore;
     this.node = block.node;
     this.source = block.source;
+    this.displayTags = context.displayTags.get(block.id)?.after(block.source);
   }
   readonly scopes: {
     first: number;
@@ -170,7 +174,6 @@ export class BlockState {
       (this.protectedRanges ??= []).push({ from, to });
   }
   offset = 0;
-  nestedDisplay = 0;
   invalid = false;
   /** Roll back registrations made by a reader that declined a child or cell. */
   mark(): () => void {
@@ -182,15 +185,7 @@ export class BlockState {
     const cells = sourceCells?.length ?? 0;
     const ranges = this.protectedRanges?.length ?? 0;
     const artworks = this.panelArtworks?.size ?? 0;
-    const {
-      offset,
-      nestedDisplay,
-      requiresMathLayout,
-      hasProtectedChip,
-      hasOpaqueChip,
-      rich,
-      invalid,
-    } = this;
+    const { offset, requiresMathLayout, hasProtectedChip, hasOpaqueChip, rich, invalid } = this;
     return () => {
       for (let i = fields; i < this.ranges.length; i++) {
         const start = this.ranges[i]!;
@@ -212,7 +207,6 @@ export class BlockState {
       }
       Object.assign(this, {
         offset,
-        nestedDisplay,
         requiresMathLayout,
         hasProtectedChip,
         hasOpaqueChip,
@@ -272,6 +266,7 @@ export function displayCell(state: BlockState, value: string, base: number) {
   const tree = parseFieldLine(state, value, base);
   if (tree.kind !== "row" || tree.items.some((item) => item.kind === "run" && !item.math))
     return null;
+  tagDisplay(tree, state.displayTags?.only(base, base + value.length));
   registerCell(state, tree, value, base);
   return tree;
 }
@@ -430,10 +425,8 @@ export function registerCell(
         break;
       }
       case "row": {
-        if (numberedDisplays.has(n)) {
-          const number = state.context.nestedNumbers.get(state.block.id)?.[state.nestedDisplay++];
-          if (number) n.equationNumber = number;
-        }
+        const origin = displayOrigins.get(n);
+        if (origin) tagDisplay(n, state.displayTags?.at({ ...origin, at: base + origin.at }));
         if (n.mathGroup) state.rich = true;
         // A macro can introduce an accent, a font or a fence without
         // spelling it in the source. Choose layout from the parsed shape.
@@ -581,6 +574,23 @@ export function registerCell(
     });
   }
   return tree;
+}
+/** Equations that share a number, with words or several displays between the delimiters. */
+export function readSubequations(
+  state: BlockState,
+  source: string,
+  base: number,
+): InkNode | undefined {
+  if (
+    !source.startsWith("\\begin{subequations}") ||
+    matchingEnvironmentEnd(source, 0) !== source.trimEnd().length
+  )
+    return;
+  const restore = state.mark();
+  const tree = cell(state, source, base, true, false, true);
+  if (!state.invalid && hasEditableRun(tree)) return tree;
+  restore();
+  return;
 }
 export function unwrapEnvironment(
   state: BlockState,
