@@ -605,6 +605,14 @@ export function readsUnprovedName(
     )
       return false;
     const found = meaning(call.name, call.at);
+    if (
+      found.kind !== "builtin" &&
+      call.environment &&
+      (node?.type === "bulletList" || node?.type === "orderedList") &&
+      names.forwardsList(call.name) &&
+      !/^\\begin\s*\{[^{}]*\}\s*\[/u.test(masked.slice(call.at))
+    )
+      return false;
     return (
       found.kind === "unknown" ||
       (found.kind === "defined" &&

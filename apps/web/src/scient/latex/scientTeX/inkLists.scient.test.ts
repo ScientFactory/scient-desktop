@@ -81,6 +81,33 @@ describe("item labels stay separate from prose", () => {
 });
 
 describe("one part the page cannot read", () => {
+  it("recognizes the original list opener followed by spacing only", () => {
+    const list = itemize("\\item First", "\\item Last");
+    const saved = "\\let\\saved\\itemize\n";
+    const start = "\\renewcommand{\\itemize}{\\saved\\setlength{\\itemsep}{1pt}";
+    const source = doc(list, saved + start + "\\setlength{\\parsep}{0pt}}\n");
+    const { paper, session, field, view } = open(list, source);
+    expect(view.list).toBe("bullet");
+    expect(
+      paper.replace(paper.revision, { block: 0, field: field("First"), caret: 3 }, "New"),
+    ).toBe(true);
+    expect(session.source()).toBe(source.replace("First", "New"));
+    for (const setup of [
+      saved + start + "Extra}",
+      saved + start + "}\\def\\saved{Other}",
+      "\\let\\saved\\enumerate\n" + start + "}",
+      "\\def\\setlength#1#2{Extra}" + saved + start + "}",
+    ]) {
+      expect(open(list, doc(list, setup + "\n")).view.protectedBlock, setup).toBeDefined();
+    }
+  });
+  it("does not treat a later stored definition as an earlier list opener", () => {
+    const list = itemize("\\item First", "\\item Last");
+    const change = "\\newcommand{\\change}{\\def\\item{Other}}";
+    expect(open(list + "\n\n" + change).view.list).toBe("bullet");
+    const { paper } = createScientexSession(doc(change + "\n\\change\n\n" + list));
+    expect(paper.block(paper.length - 1).protectedBlock).toBeDefined();
+  });
   it("keeps unrelated changes local but does not assume list syntax after a redefinition", () => {
     const body = enumerate("\\item First", "\\item Last");
     for (const before of [

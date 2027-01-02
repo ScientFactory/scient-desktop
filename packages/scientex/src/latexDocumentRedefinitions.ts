@@ -472,6 +472,8 @@ export interface LatexDocumentNames {
   forwardsHeading(name: string, short?: boolean): boolean;
   /** A caption formatter that still opens the standard figure float. */
   forwardsFigure(): boolean;
+  /** A wrapper around a saved list opener that changes only spacing. */
+  forwardsList(name: string): boolean;
   /** The body text whose offsets `meaning` reads. */
   readonly body: string;
   /** Every name the text may define, mapped to whether each definition stands as a statement. */
@@ -628,6 +630,20 @@ export function latexDocumentNames(preamble: string, body: string): LatexDocumen
   const forwarding = new Map<string, boolean>();
   const stable = (name: string) =>
     !local.has(name) && !patterns.some((pattern) => pattern.test(name));
+  const adjacentCopy = (alias: string, name: string, site: Site) => {
+    const copies = standing.get(alias);
+    const copy = copies?.[0];
+    return (
+      stable(alias) &&
+      copies?.length === 1 &&
+      copy?.segment === 0 &&
+      copy.form === "let" &&
+      copy.copies === name &&
+      copy.where === site.where &&
+      copy.end <= site.at &&
+      !segments[0].slice(copy.end, site.at).trim()
+    );
+  };
   const layoutOnly = (name: string, site: Site) => {
     if (!stable(name)) return false;
     const definitions = standing.get(name);
@@ -723,19 +739,7 @@ export function latexDocumentNames(preamble: string, body: string): LatexDocumen
             )
           )
             return false;
-          const alias = branch[2]!;
-          const saved = standing.get(alias);
-          const copy = saved?.[0];
-          return (
-            stable(alias) &&
-            saved?.length === 1 &&
-            copy?.segment === 0 &&
-            copy.form === "let" &&
-            copy.copies === name &&
-            copy.where === "standing" &&
-            copy.end <= site.at &&
-            !segments[0].slice(copy.end, site.at).trim()
-          );
+          return adjacentCopy(branch[2]!, name, site);
         });
       }
       const starred = /^\\@ifstar\s*\{\\([A-Za-z@]+)\*\}\s*\{(.*)\}$/u.exec(template);
@@ -744,23 +748,41 @@ export function latexDocumentNames(preamble: string, body: string): LatexDocumen
       const alias = call[2]!;
       if (starred && (starred[1] !== alias || names.has("@ifstar") || !stable("@ifstar")))
         return false;
-      const copies = standing.get(alias);
-      const copy = copies?.[0];
-      return (
-        stable(alias) &&
-        copies?.length === 1 &&
-        copy?.segment === 0 &&
-        copy.form === "let" &&
-        copy.copies === name &&
-        copy.where === site.where &&
-        copy.end <= site.at &&
-        !segments[0].slice(copy.end, site.at).trim()
-      );
+      return adjacentCopy(alias, name, site);
     });
   };
   const contained = (name: string, at: number) =>
     local.get(name)?.findLast((s) => s.segment === 1 && s.at <= at && at < s.close!);
   const result: LatexDocumentNames = {
+    forwardsList(name) {
+      const definitions = standing.get(name);
+      const site = definitions?.[0];
+      if (
+        (name !== "itemize" && name !== "enumerate") ||
+        !stable(name) ||
+        definitions?.length !== 1 ||
+        site?.segment !== 0 ||
+        site.where !== "standing" ||
+        site.form !== "renewcommand" ||
+        site.global
+      )
+        return false;
+      const template = segments[0].slice(site.at, site.end);
+      const match =
+        /^\\renewcommand\s*\{\\[A-Za-z]+\}\s*\{\s*\\([A-Za-z@]+)((?:\s*\\setlength\s*\{\\(?:itemsep|parsep|parskip|topsep|partopsep)\}\s*\{-?(?:\d+(?:\.\d+)?|\.\d+)(?:pt|em|ex)\})+)\s*\}$/u.exec(
+          template,
+        );
+      if (!match || !adjacentCopy(match[1]!, name, site)) return false;
+      if (
+        ["let", "renewcommand", "setlength", "end" + name].some((n) => !stable(n) || names.has(n))
+      )
+        return false;
+      // setlength itself records an assignment to each named register.
+      for (const [, length] of match[2]!.matchAll(/\{\\([A-Za-z]+)\}/gu))
+        if (!stable(length!) || standing.get(length!)?.some((s) => s.form !== "setlength"))
+          return false;
+      return true;
+    },
     forwardsFigure() {
       const sites = standing.get("figure");
       const site = sites?.[0];
@@ -869,6 +891,10 @@ export function latexDocumentNames(preamble: string, body: string): LatexDocumen
           : sites.some((site) => inside(site, at, at + 1))
       )
         return { kind: "unknown" };
+      // A definition stored in a later command cannot affect an earlier
+      // direct call. Keep unknown positions and computed names conservative.
+      if (at !== null && names.get(name) === false && stable(name) && !preceding(name, 1, at))
+        return { kind: "builtin" };
       const found = value(name, 1, at ?? 0);
       return found && "builtin" in found && found.builtin !== name
         ? { kind: "unknown" }
