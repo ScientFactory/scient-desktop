@@ -254,12 +254,10 @@ export function measureDocument(
   let measured: number[] = [];
   let hydrateTimer = 0;
   let lastHydration = 0;
-  let resumeTimer: number | undefined;
+  let resumeAt = 0;
 
   let cancelled = false;
   function cancelHydration() {
-    window.clearTimeout(resumeTimer);
-    resumeTimer = undefined;
     if (hydrateTimer) {
       cancelAnimationFrame(hydrateTimer);
       hydrateTimer = 0;
@@ -298,13 +296,19 @@ export function measureDocument(
   function hydrateNextChunk() {
     hydrateTimer = 0;
     if (cancelled) return;
+    // Do not even read the layer's bounds during the typing pause. That
+    // read can force layout of the entire editor after an input event.
+    const started = performance.now();
+    if (started < resumeAt) {
+      hydrateTimer = requestAnimationFrame(hydrateNextChunk);
+      return;
+    }
     // Visual stays mounted behind Source. A display:none ancestor makes every
     // native row measure zero. Leave the cursor on the first unmeasured row.
     if (!layer.getClientRects().length) {
       suspended = true;
       return;
     }
-    const started = performance.now();
     lastHydration = started;
     const pending: { index: number; el: HTMLElement }[] = [];
     for (; cursor < paper.length; cursor++) {
@@ -419,16 +423,12 @@ export function measureDocument(
     measureBlockParts,
     // Visible rows are measured during the edit. Avoid forcing layout for
     // distant rows in the same frame as typing. Keep making bounded progress
-    // even during continuous typing, without a timer per keystroke.
+    // even during continuous typing: a key never extends a pause, and starts
+    // none once 240 ms have passed without a batch.
     yieldToInput() {
-      if (!hydrateTimer || resumeTimer !== undefined || performance.now() - lastHydration >= 240)
-        return;
-      cancelAnimationFrame(hydrateTimer);
-      hydrateTimer = 0;
-      resumeTimer = window.setTimeout(() => {
-        resumeTimer = undefined;
-        if (!cancelled) hydrateTimer = requestAnimationFrame(hydrateNextChunk);
-      }, 120);
+      if (!hydrateTimer) return;
+      const now = performance.now();
+      if (now >= resumeAt) resumeAt = Math.min(now + 120, lastHydration + 240);
     },
     resume() {
       if (!cancelled && suspended && !hydrateTimer) {

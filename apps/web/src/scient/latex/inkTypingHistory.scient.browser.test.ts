@@ -185,6 +185,12 @@ it("reads only the blocks around the caret while typing in a long document", asy
   await userEvent.keyboard("bcdefgh");
   expect(f.source()).toContain("Leftabcdefgh");
   expect(Math.max(...f.reads)).toBeLessThan(60);
+  // Typing delays the background row measurement but cannot hold it off: a key
+  // 240 ms after the last batch lets it run to the end of the document. The time
+  // passes inside the key's own event, so no frame can run before the key.
+  f.host.addEventListener("beforeinput", () => f.pause(240), { capture: true, once: true });
+  await userEvent.keyboard("i");
+  await vi.waitFor(() => expect(f.reads).toContain(f.paper.length - 1), { timeout: 20_000 });
 });
 
 it("undoes one typed run in an included file and leaves its parent alone", async () => {
