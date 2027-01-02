@@ -168,6 +168,43 @@ it("waits for every file after closing and never records a half-saved project", 
   }
 });
 
+it("publishes undo only after an explicit retry of a failed chapter save", async () => {
+  const key = randomUUID();
+  let attempts = 0;
+  try {
+    using f = open(key);
+    f.transport.beforeWrite = (path) => {
+      if (path === "chapter.tex" && ++attempts === 1) throw new Error("Save failed");
+    };
+    const other = f.registry.acquire(f.chapter.target, null)!;
+    try {
+      editBoth(f);
+      f.close();
+      await expect.poll(() => !!other.getSnapshot().error).toBe(true);
+      await expect.poll(() => f.root.getSnapshot().baselineSource).toContain("Changed.");
+      expect(other.getSnapshot().baselineSource).toBe("Body.");
+      expect(await cacheHistory(key)).toBeUndefined();
+      expect(attempts).toBe(1);
+      expect(await other.retry()).toBe(true);
+      await expect
+        .poll(() => cacheHistory(key))
+        .toMatchObject({
+          project: { undo: [[expect.anything(), expect.anything()]] },
+        });
+      expect(attempts).toBe(2);
+    } finally {
+      other.release();
+    }
+    using next = open(key, ...saved(f));
+    await expect.poll(() => next.restored.mock.calls.length).toBe(1);
+    expect(next.session.paper.history(false)).toBe(true);
+    expect(next.root.getSnapshot().draftSource).toContain("Start.");
+    expect(next.chapter.getSnapshot().draftSource).toBe("Body.");
+  } finally {
+    await clearHistory(key);
+  }
+});
+
 it("keeps undo for a new include when the editor closes before the include is saved", async () => {
   const key = randomUUID();
   const initial = "\\documentclass{article}\n\\begin{document}\nStart.\n\\end{document}\n% notes\n";
@@ -556,12 +593,29 @@ it.each(["equation", "result"] as const)(
         ).toBe(true);
       }
       expect(drafts(f)).toEqual(desired);
+      if (kind === "result") {
+        // A subsequent correction in the same cell is a distinct undo step.
+        const before = session.current();
+        const at = before.source.indexOf("41 \\resultFitHr");
+        const correction = latexOwnedSourcePatch(before.source, at, at + 2, "42")!;
+        expect(session.editSource({ source: before.source, patches: [correction] }, before)).toBe(
+          true,
+        );
+        expect(drafts(f)).toEqual([desired[0], desired[1]!.replace("41", "42")]);
+        expect(paper.history(false)).toBe(true);
+        expect(drafts(f)).toEqual(desired);
+      }
       const edited = reading(f);
       f.track();
       f.close();
       await expect
         .poll(() => cacheHistory(key))
-        .toMatchObject({ project: { undo: [expect.anything()], redo: [] } });
+        .toMatchObject({
+          project: {
+            undo: [expect.anything()],
+            redo: kind === "result" ? [expect.anything()] : [],
+          },
+        });
       using fresh = open(key, ...saved(f));
       await expect.poll(() => fresh.restored.mock.calls.length).toBe(1);
       expect(reading(fresh)).toEqual(edited);
@@ -571,6 +625,10 @@ it.each(["equation", "result"] as const)(
       expect(fresh.session.paper.history(true)).toBe(true);
       expect(drafts(fresh)).toEqual(desired);
       expect(reading(fresh)).toEqual(edited);
+      if (kind === "result") {
+        expect(fresh.session.paper.history(true)).toBe(true);
+        expect(drafts(fresh)).toEqual([desired[0], desired[1]!.replace("41", "42")]);
+      }
     } finally {
       await clearHistory(key);
     }
