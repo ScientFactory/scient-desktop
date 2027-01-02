@@ -6,7 +6,7 @@ import { macroOrigins, projectBlockMacros } from "./inkBlockMacros";
 import { loopOffsets, projectInkBlocks } from "./inkLoopProjection";
 import { latexRunningPageStyle, latexRunningPageFields } from "../latexPageLayouts";
 import { latexGraphicsPaths } from "../latexGraphics";
-import { latexPreambleEnd, latexSourceArgument } from "../latexSourceSyntax";
+import { latexPreambleEnd, latexSourceArgument, latexStartsItemLabel } from "../latexSourceSyntax";
 import { latexVisualFontMetrics, latexVisualLayoutProfile } from "../latexVisualLayout";
 import { citationTarget, inkContext, numbersDisplays } from "./inkProse";
 import { mayCite, sameCitations, type InkBibliography } from "./inkCitations";
@@ -1404,7 +1404,12 @@ export function createInkSession(
       ((current.source[from - 1] === "$" && current.source[to] === "$") ||
         (current.source.slice(from - 2, from) === "\\(" &&
           current.source.slice(to, to + 2) === "\\)"));
-    const braces = group || separate || emptyInline || mode === "emptyMath";
+    const bracket =
+      editing &&
+      !field.math &&
+      !current.view.listing &&
+      latexStartsItemLabel(current.source.slice(0, from), text);
+    const braces = group || separate || emptyInline || bracket || mode === "emptyMath";
     const replacement = braces ? "{" + text + "}" : text;
     const value = current.source.slice(0, from) + replacement + current.source.slice(to);
     const cell = current.owners[k];

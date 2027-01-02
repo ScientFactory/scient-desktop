@@ -1,4 +1,4 @@
-import { latexNeedsCommandSeparator } from "../latexSourceSyntax";
+import { latexNeedsCommandSeparator, latexStartsItemLabel } from "../latexSourceSyntax";
 import { escapeText } from "./tokens";
 import {
   type InkNode,
@@ -1408,6 +1408,13 @@ export function createClipboard(
         !left.view.fields[to.field]?.math
       )
         text = proseReplacement(before, text, after);
+      if (
+        !group &&
+        !left.view.fields[from.field]?.math &&
+        !left.view.listing &&
+        latexStartsItemLabel(before, text, after)
+      )
+        text = "{}" + text;
       const value = before + (group?.text ?? (emptyMath ? "{}" : text)) + after;
       if (!isBalancedSource(value)) return false;
       let next = compile(left, value, false, left.gap, !cell);
@@ -1711,6 +1718,12 @@ export function createClipboard(
         ? groupArgument(left, from.field, expanded.from, expanded.to, markup)
         : undefined;
       if (group) markup = group.text;
+      else if (
+        !inMath &&
+        !left.view.listing &&
+        latexStartsItemLabel(expanded.prefix, markup, expanded.suffix)
+      )
+        markup = "{}" + markup;
       if (
         inMath &&
         /\\[a-zA-Z]+$/u.test(markup) &&

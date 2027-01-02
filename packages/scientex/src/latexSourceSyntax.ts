@@ -142,3 +142,9 @@ const COMMAND_SPACED = /(?<!\\)(?:\\\\)*\\[A-Za-z@]+[\t ]*(?:\r?\n[\t ]*)?$/u;
 export const latexNeedsCommandSeparator = (before: string, after: string) =>
   (COMMAND_END.test(before) && /^[A-Za-z@\s]/u.test(after)) ||
   (COMMAND_SPACED.test(before) && /^\s/u.test(after));
+
+/** A literal bracket exposed by typing, pasting or deleting the first word
+ * would otherwise be consumed as the optional argument of an unlabelled item. */
+export const latexStartsItemLabel = (before: string, text: string, suffix = "") =>
+  (text.trimStart() || suffix.trimStart()).startsWith("[") &&
+  /(?<!\\)(?:\\\\)*\\item(?:\s*<[^<>]*>)?\s*$/u.test(before);

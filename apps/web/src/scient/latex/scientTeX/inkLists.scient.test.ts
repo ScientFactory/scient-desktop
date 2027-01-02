@@ -46,6 +46,40 @@ function nestedMarkers(node: InkNode | null): string[][] {
   return [...(own ? [[...own]] : []), ...nestedMarkers(node.block.tree)];
 }
 
+describe("item labels stay separate from prose", () => {
+  it.each([
+    ["list", enumerate("\\item First [tail]", "\\item Last")],
+    [
+      "table note",
+      "\\begin{table}\n\\begin{tabular}{c}a\\end{tabular}\n\\begin{tablenotes}\n\\item First [tail]\n\\end{tablenotes}\n\\end{table}",
+    ],
+  ])("keeps literal brackets at the start of a %s", (_, body) => {
+    const { source, session, paper, field } = open(body);
+    const point = (caret: number) => ({ block: 0, field: field("First [tail]"), caret });
+    const start = point(0),
+      end = point("First [tail]".length);
+    const verify = (text: string) => {
+      const reopened = createScientexSession(session.source()).paper.block(0);
+      expect(reopened).toEqual(paper.block(0));
+      expect(reopened.fields.some((f) => f.text === text)).toBe(true);
+      expect(session.source()).not.toContain("\\item [");
+      expect(paper.history(false)).toBe(true);
+      expect(session.source()).toBe(source);
+    };
+    expect(paper.paste(paper.revision, start, end, { plain: "[q] z" })).toBe(true);
+    verify("[q] z");
+    expect(paper.paste(paper.revision, start, end, { plain: "[q] z", markup: "[q] z" })).toBe(true);
+    verify("[q] z");
+    expect(paper.replaceSelection(paper.revision, start, point(6), "")).toBe(true);
+    verify("[tail]");
+    expect(paper.replace(paper.revision, point(1), "[")).toBe(true);
+    verify("[");
+  });
+  it("leaves an existing explicit marker alone", () => {
+    retype(enumerate("\\item[L] First"), "First", "[q] z");
+  });
+});
+
 describe("one part the page cannot read", () => {
   it("keeps unrelated changes local but does not assume list syntax after a redefinition", () => {
     const body = enumerate("\\item First", "\\item Last");
