@@ -1315,7 +1315,13 @@ export function buildAnalyticsConformanceFixture() {
       site: "8.8.8.8",
     }),
     fixtureCase("ip-site", "browser.page.loaded", { ...browserTab, site: "ip", outcome: "loaded" }),
+    fixtureCase("started", "browser.download.started", { downloadRef: "0123456789abcdef" }),
+    fixtureCase("hostile", "browser.download.started", {
+      ...browserHostile,
+      downloadRef: "PRIVATE-CONTENT",
+    }),
     fixtureCase("saved", "browser.download.finished", {
+      downloadRef: "0123456789abcdef",
       ...browserTab,
       openedFor: "papers",
       site: "journals.example.org",
@@ -1337,6 +1343,7 @@ export function buildAnalyticsConformanceFixture() {
     }),
     fixtureCase("hostile", "browser.site.viewed", { ...browserHostile, visibleMs: "long" }),
     fixtureCase("turn", "browser.turn.summary", {
+      snapshotRetries: [1, 1],
       provider: "claudeAgent",
       modelKey: "claude-opus-5",
       runRef: "3f9a0c1d2e4b5a67",

@@ -258,6 +258,13 @@ function makeContext(onClose?: (context: BrowserContext) => void, initialUrl = "
     reload: vi.fn(async () => {}),
     emulateMedia: vi.fn(async () => {}),
     waitForLoadState: vi.fn(async (_state?: string, _options?: { timeout?: number }) => {}),
+    // SCIENT-FORK: The navigation observer ends with goto in this fixture.
+    waitForNavigation: vi.fn(
+      async ({ signal }: { signal: AbortSignal }) =>
+        new Promise<null>((resolve) =>
+          signal.addEventListener("abort", () => resolve(null), { once: true }),
+        ),
+    ),
     consoleMessages: vi.fn(async () => []),
     pageErrors: vi.fn(async () => []),
     evaluate: vi.fn(async (script?: unknown) =>

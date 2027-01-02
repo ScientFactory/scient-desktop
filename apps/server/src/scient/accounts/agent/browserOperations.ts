@@ -969,9 +969,22 @@ export async function typeAccountValue(
 
 export async function waitForAccountPage(page: Page, input: unknown, timeoutMs: number) {
   const { settleMs, loadMs } = decodeWait(input ?? {});
-  if (loadMs === undefined) await page.waitForLoadState("load", { timeout: timeoutMs });
-  else await page.waitForLoadState("load", { timeout: loadMs }).catch(() => undefined);
-  if (settleMs) await page.waitForTimeout(settleMs);
+  const deadline = performance.now() + timeoutMs;
+  // A zero Playwright timeout disables the timer. Here it means skip the optional wait.
+  if (loadMs === undefined || loadMs >= timeoutMs) {
+    await page.waitForLoadState("load", { timeout: timeoutMs });
+  } else if (loadMs > 0) {
+    try {
+      await page.waitForLoadState("load", { timeout: loadMs });
+    } catch (cause) {
+      if (!(cause instanceof Error && cause.name === "TimeoutError")) throw cause;
+    }
+  }
+  if (settleMs) {
+    if (performance.now() + settleMs > deadline)
+      throw new DOMException("The sign-in page needed more time to settle.", "TimeoutError");
+    await page.waitForTimeout(settleMs);
+  }
   return {};
 }
 

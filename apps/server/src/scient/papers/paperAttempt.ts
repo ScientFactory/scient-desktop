@@ -49,7 +49,7 @@ import {
 import { persistentOpen } from "../accounts/agent/persistentOpen.ts";
 import { checkAccounts, lookBeforeFetch } from "../accounts/checkAccounts.ts";
 import { throughUniversity } from "./universityFetches.ts";
-import { pdfVerdict, readPdfFacts } from "./pdfCheck.ts";
+import { fileVerdict, readPdfFacts } from "./pdfCheck.ts";
 import { readResearchKeys } from "../sources/researchKeys.ts";
 import { HANDOFF_WAIT_MS, ROUTE_DEADLINE_MS, withRouteDeadline } from "./paperRouteDeadline.ts";
 
@@ -320,12 +320,8 @@ const firstPdf = Effect.fn("Papers.firstPdf")(function* (
   return undefined;
 });
 
-const verdict = (paper: Paper, bytes: Uint8Array) =>
-  readPdfFacts(bytes).pipe(
-    Effect.map((facts) =>
-      facts === undefined ? ("the-paper" as const) : pdfVerdict(paper, facts),
-    ),
-  );
+const verdict = (paper: Paper, bytes: Uint8Array, amongOthers = false) =>
+  readPdfFacts(bytes).pipe(Effect.map((facts) => fileVerdict(paper, facts, amongOthers)));
 
 interface Reached extends Omit<RouteStep, "url"> {
   readonly signInTo?: AccountSummary;
@@ -520,7 +516,7 @@ const tryRoutes = Effect.fn("Papers.tryRoutes")(function* (
               underway.push(settled);
             },
           },
-          accept: (bytes) => verdict(paper, bytes),
+          accept: (bytes, amongOthers) => verdict(paper, bytes, amongOthers),
           afterSignIn: Effect.gen(function* () {
             yield* resumeTurn;
             const current = yield* allowedNow;
@@ -750,6 +746,41 @@ const canTryRegistered = ({ missed, checked }: Tried) => {
   );
 };
 
+const connectionLost = ({ result }: Reached) => result.reason === "unavailable";
+
+/**
+ * The publisher answered, but the connection was lost on every way through a university, where the
+ * access is. A publisher that refused is not asked again.
+ */
+const universityUnreached = ({ missed }: Tried) => {
+  const through = missed.filter(({ account }) => account);
+  return (
+    through.length > 0 &&
+    through.every(connectionLost) &&
+    !missed.some(({ result }) => result.reason === "refused")
+  );
+};
+
+/** An answer about this article, which no lost connection on another try takes back. */
+const settles = ({ account, result }: Reached) =>
+  result.reason === "refused" ||
+  (account !== undefined && (result.reason === "paywall" || result.reason === "preview"));
+
+/** A try's result with the answers an earlier or alternate one got. */
+const withAnswers = (
+  reached: Effect.Success<ReturnType<typeof tryRoutes>>,
+  other: Effect.Success<ReturnType<typeof tryRoutes>> | undefined,
+) =>
+  reached.tried && other?.tried
+    ? {
+        ...reached,
+        tried: {
+          ...reached.tried,
+          missed: [...reached.tried.missed, ...other.tried.missed.filter(settles)],
+        },
+      }
+    : reached;
+
 /** What the person is asked; it tells an agent the paper goes on by itself. */
 const waitsFor = (paper: Paper, needed: Needed, why: string) =>
   ({
@@ -937,15 +968,14 @@ export const fetchOnePaper = Effect.fn("Papers.fetchOne")(function* (
         true,
         onSignIn,
       );
-      if (
+      const decides =
         alternate.saved ||
         alternate.tried.checked ||
         alternate.tried.missed.some(
           ({ result, signInTo }) =>
             signInTo || result.reason === "bot-check" || result.reason === "terms",
-        )
-      )
-        reached = alternate;
+        );
+      reached = decides ? withAnswers(alternate, primary) : withAnswers(primary, alternate);
     }
   }
   const fallback = yield* Effect.cached(firstPdf(paper, otherCopies).pipe(lookups.withPermits(1)));
@@ -955,7 +985,7 @@ export const fetchOnePaper = Effect.fn("Papers.fetchOne")(function* (
     yield* Effect.all(primary.tried.underway, { concurrency: "unbounded", discard: true }).pipe(
       Effect.timeoutOption(HANDOFF_WAIT_MS + ROUTE_DEADLINE_MS),
     );
-    reached = yield* tryRoutes(paper, requester, asked.needed, true);
+    reached = withAnswers(yield* tryRoutes(paper, requester, asked.needed, true), reached);
   }
   if (reached?.saved)
     return {
@@ -983,21 +1013,23 @@ export const fetchOnePaper = Effect.fn("Papers.fetchOne")(function* (
       message: `DOI ${paper.doi} is not registered. Check the DOI and try again.`,
       paper,
     } satisfies PaperOutcome;
+  if (!reached)
+    return {
+      state: "no-access" as const,
+      paper,
+      message: "No free copy, and this conversation may not use the browser.",
+    } satisfies PaperOutcome;
+  const next = nextMove(paper, reached.tried);
   // Preserve the queue's bounded browser recovery after trying the other routes and free copies.
+  // A paper that waits for the person for another reason goes on waiting for them.
+  const { missed } = reached.tried;
   if (
-    reached &&
-    reached.tried.missed.length > 0 &&
-    reached.tried.missed.every(({ result }) => result.reason === "unavailable")
+    (missed.length > 0 && missed.every(connectionLost)) ||
+    (next.state === "no-access" && universityUnreached(reached.tried))
   )
     return yield* new AccountsError({
       reason: "unavailable",
       message: "The page could not be opened. Try again later.",
     });
-  return reached
-    ? nextMove(paper, reached.tried)
-    : ({
-        state: "no-access" as const,
-        paper,
-        message: "No free copy, and this conversation may not use the browser.",
-      } satisfies PaperOutcome);
+  return next;
 });

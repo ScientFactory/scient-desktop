@@ -8,6 +8,9 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as NodeEvents from "node:events";
+// SCIENT-FORK: Compare native download paths on Windows too.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- The host uses node:path on the shared disk.
+import * as NodePath from "node:path";
 import { vi } from "vite-plus/test";
 
 import * as DesktopBrowserHost from "./DesktopBrowserHost.ts";
@@ -1106,7 +1109,8 @@ describe("DesktopBrowserHost", () => {
       debuggee.emit("Page.downloadWillBegin", { guid: "guid-1", suggestedFilename: "r.csv" });
       expect(host.placeDownload(makeDebuggee().tab.webContents, item)).toBe(false);
       expect(host.placeDownload(debuggee.tab.webContents, item)).toBe(true);
-      expect(paths).toEqual(["/srv/downloads/guid-1"]);
+      // SCIENT-FORK: The browser saves to a native path.
+      expect(paths).toEqual([NodePath.normalize("/srv/downloads/guid-1")]);
       expect(host.placeDownload(debuggee.tab.webContents, item)).toBe(false);
     }),
   );
@@ -1137,7 +1141,8 @@ describe("DesktopBrowserHost", () => {
             debuggee.tab.webContents,
             item as unknown as Electron.DownloadItem,
             (source, name) => {
-              expect([source, name]).toEqual(["/srv/downloads/human", "r.csv"]);
+              // SCIENT-FORK: The browser saves to a native path.
+              expect([source, name]).toEqual([NodePath.normalize("/srv/downloads/human"), "r.csv"]);
               return Deferred.await(copied);
             },
           ),
@@ -1279,6 +1284,54 @@ describe("DesktopBrowserHost", () => {
         host.personTookPage(debuggee.tab.webContents);
         expect(host.humanStartedDownload(debuggee.tab.webContents, linkDownload)).toBe(true);
       }),
+  );
+
+  it.effect.each([
+    { method: "Input.dispatchMouseEvent", type: "mousePressed", release: "mouseReleased" },
+    { method: "Input.dispatchKeyEvent", type: "keyDown", release: "keyUp" },
+  ])("a refused $method leaves a slow download with the person", ({ method, type, release }) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const host = yield* makeDrawnHost;
+        const dispatched: string[] = [];
+        const debuggee = makeDebuggee({
+          answer: (name) => {
+            if (name.startsWith("Input.")) dispatched.push(name);
+            return {};
+          },
+        });
+        host.attach(key, debuggee.tab);
+        const replies = yield* watchReplies(host);
+        const page = debuggee.tab.webContents;
+        // A focused guest receives both keyboard and mouse commands via the debugger.
+        Object.assign(page, { focusedFrame: {} });
+        host.personInput(page);
+        yield* agentCommand(host, 1, method, { type });
+        // Playwright can queue the release before the press gets its answer.
+        yield* agentCommand(host, 2, method, { type: release });
+        yield* settle;
+        page.emit("did-start-navigation", {
+          isMainFrame: true,
+          isSameDocument: false,
+          url: "https://example.test/next",
+        });
+        yield* TestClock.adjust("1 second");
+        const answers = [yield* Queue.take(replies), yield* Queue.take(replies)];
+        expect(answers.sort()).toEqual([1, 2]);
+        expect(dispatched).toEqual([method]);
+        expect(host.humanStartedDownload(page, linkDownload)).toBe(true);
+        yield* agentCommand(host, 3, method, { type });
+        expect(yield* Queue.take(replies)).toBe(3);
+        expect(host.humanStartedDownload(page, linkDownload)).toBe(false);
+        yield* TestClock.adjust("1 second");
+        host.personInput(page);
+        yield* TestClock.adjust("1 second");
+        yield* agentCommand(host, 4, method, { type: release });
+        expect(yield* Queue.take(replies)).toBe(4);
+        expect(dispatched).toEqual([method, method, method]);
+        expect(host.humanStartedDownload(page, linkDownload)).toBe(false);
+      }),
+    ),
   );
 
   it.effect("never makes the person's click the agent's because the agent read the page", () =>

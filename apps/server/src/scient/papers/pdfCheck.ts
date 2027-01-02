@@ -76,6 +76,20 @@ export function pdfNamesPaper(
   );
 }
 
+/**
+ * What a downloaded file is. Alone, it is what its address was asked for, so only evidence refuses
+ * it. Among others, nothing says which one the address meant: its own text has to name the paper.
+ */
+export function fileVerdict(
+  paper: Pick<Paper, "doi" | "title" | "pages">,
+  facts: PdfFacts | undefined,
+  amongOthers: boolean,
+): ReturnType<typeof pdfVerdict> {
+  const verdict = facts === undefined ? "the-paper" : pdfVerdict(paper, facts);
+  if (!amongOthers || verdict !== "the-paper") return verdict;
+  return facts !== undefined && pdfNamesPaper(paper, facts) ? "the-paper" : "another-paper";
+}
+
 /** What a PDF says about itself; nothing when it can't be parsed. */
 export const readPdfFacts = (bytes: Uint8Array) =>
   Effect.tryPromise({

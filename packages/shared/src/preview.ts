@@ -76,6 +76,10 @@ export class PreviewUrlNormalizationError extends Schema.TaggedError<PreviewUrlN
 ) {
   override get message(): string {
     const protocol = this.protocol === undefined ? "" : `: ${this.protocol}`;
+    // SCIENT-FORK:START — only agents read this message, and they open their own pages by path.
+    if (this.protocol === "file:")
+      return `Invalid preview URL (${this.reason}${protocol}; input length ${this.inputLength}). The browser opens no local files. To look at an HTML file use html_preview, to show the user a file use scient_file_open, or serve its folder and open the http URL.`;
+    // SCIENT-FORK:END
     return `Invalid preview URL (${this.reason}${protocol}; input length ${this.inputLength}). Use an http(s) URL or a schemeless host such as localhost:5173. With preview_open, omit url when creating a new tab to open a blank tab.`;
   }
 }
@@ -295,12 +299,18 @@ function isLoopbackHostname(hostname: string): boolean {
   );
 }
 
+// SCIENT-FORK:START
+/** A file's path, which URL parsing would read as a host: `/Users/me/a.html` as `https://users`. */
+const LOCAL_PATH_PATTERN = /^(?:\/(?!\/)|~[\\/]|\.{1,2}[\\/]|[a-z]:[\\/]|\\\\)/i;
+// SCIENT-FORK:END
+
 export function normalizePreviewUrl(rawUrl: string): string {
   const trimmed = rawUrl.trim();
   if (trimmed.length === 0) {
     throw new PreviewUrlNormalizationError({ inputLength: rawUrl.length, reason: "empty" });
   }
-  const explicitProtocol = previewUrlProtocol(trimmed);
+  // SCIENT-FORK
+  const explicitProtocol = LOCAL_PATH_PATTERN.test(trimmed) ? "file:" : previewUrlProtocol(trimmed);
   if (explicitProtocol !== undefined && KNOWN_NON_WEB_SCHEMES.has(explicitProtocol)) {
     throw new PreviewUrlNormalizationError({
       inputLength: rawUrl.length,

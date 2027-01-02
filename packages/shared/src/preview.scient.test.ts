@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { resolveAddressBarInput } from "./preview.ts";
+import { normalizePreviewUrl, resolveAddressBarInput } from "./preview.ts";
 
 describe("resolveAddressBarInput (Scient)", () => {
   it("opens a pasted paper ID where that kind of ID lives", () => {
@@ -41,5 +41,35 @@ describe("resolveAddressBarInput (Scient)", () => {
     expect(resolveAddressBarInput("123456")).toBe("https://duckduckgo.com/?q=123456");
     expect(resolveAddressBarInput("nejm.org/doi/x")).toBe("https://nejm.org/doi/x");
     expect(resolveAddressBarInput("münchen.de")).toBe("https://xn--mnchen-3ya.de/");
+  });
+});
+
+describe("normalizePreviewUrl (Scient)", () => {
+  it.each([
+    "file:///Users/me/report.html",
+    "/Users/me/report.html",
+    "C:\\Users\\me\\report.html",
+    "c:/Users/me/report.html",
+    "\\\\server\\share\\report.html",
+    "~/report.html",
+    "./report.html",
+    "../site/index.html",
+  ])("never reads a local file's path as a site's address: %s", (path) => {
+    expect(() => normalizePreviewUrl(path)).toThrow(
+      expect.objectContaining({
+        reason: "unsupported-protocol",
+        protocol: "file:",
+        message: expect.stringMatching(/html_preview.*scient_file_open.*http/s),
+      }),
+    );
+    // The reason is shown to agents and logged, so it never repeats the path.
+    expect(() => normalizePreviewUrl(path)).not.toThrow(/report|Users|site/);
+  });
+
+  it("still opens hosts, ports and protocol-relative addresses", () => {
+    expect(normalizePreviewUrl("//example.com/a")).toBe("https://example.com/a");
+    expect(normalizePreviewUrl("c:8080/a")).toBe("https://c:8080/a");
+    expect(normalizePreviewUrl("devbox/a")).toBe("https://devbox/a");
+    expect(normalizePreviewUrl("localhost:5173/src/../a")).toBe("http://localhost:5173/a");
   });
 });

@@ -658,6 +658,27 @@ it("a Chrome click stays on the item it chose, and its reply says when that chan
   expect(await page.evaluate("sent")).toEqual(["B"]);
 });
 
+it("a Chrome click that was sent is never reported as one to try again", async () => {
+  await using loan = await localChromeLoan();
+  const { page, call, tabId } = loan;
+  const answer = Promise.withResolvers<void>();
+  let orders = 0;
+  await page.route("**/order", async (route) => {
+    orders += 1;
+    await answer.promise;
+    await route.fulfill({ contentType: "text/html", body: "<p>Ordered</p>" });
+  });
+  await page.evaluate(
+    `document.body.innerHTML = '<form method=post action=/order><button>Order</button></form>'`,
+  );
+  expect(
+    await call({ operation: "click", tabId, timeoutMs: 2_000, input: { selector: "button" } }),
+  ).toMatchObject({ observationWarning: expect.stringContaining("Do not click again") });
+  answer.resolve();
+  await page.waitForURL("**/order");
+  expect(orders).toBe(1);
+});
+
 it("Stop ends a running loan without pressing a key or closing its page", async () => {
   await using loan = await localChromeLoan();
   const { page, invoke, call, tabId, lifetime, released } = loan;
