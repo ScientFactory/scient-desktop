@@ -74,16 +74,19 @@ it.each([" % both arms\n", "{}", "\\label{group}", "\\rule{0pt}{2ex}", " suffix"
   },
 );
 
-it("preserves leading stars and brackets during rectangular paste", () => {
-  const { source, paper, session, point } = openTable(second);
-  expect(paper.replaceCells!(paper.revision, point("ee"), point("hh", 2), "A\tB\n[1] x\t*y")).toBe(
-    true,
-  );
-  expect(session.source()).toBe(source.replace("ee&ff\\\\ gg&hh", "A&B\\\\ {[1] x}&*y"));
-  expect(paper.block(0).fields.map((f) => f.text)).toEqual(["A", "B", "[1] x", "*y"]);
-  expect(paper.history(false)).toBe(true);
-  expect(session.source()).toBe(source);
-});
+it.each(["", "\\rowcolor{gray}", "\\rowcolor[rgb]{.5,.5,.5}[1pt]"])(
+  "preserves leading stars and brackets during rectangular paste after %s",
+  (color) => {
+    const { source, paper, session, point } = openTable(second.replace("gg", color + "gg"));
+    expect(
+      paper.replaceCells!(paper.revision, point("ee"), point("hh", 2), "A\tB\n[1] x\t*y"),
+    ).toBe(true);
+    expect(session.source()).toBe(source.replace("ee&ff", "A&B").replace("gg&hh", "{[1] x}&*y"));
+    expect(paper.block(0).fields.map((f) => f.text)).toEqual(["A", "B", "[1] x", "*y"]);
+    expect(paper.history(false)).toBe(true);
+    expect(session.source()).toBe(source);
+  },
+);
 
 it("does not add redundant guards to an existing optional row break or an ordinary cell", () => {
   const { source, paper, session, point } = openTable(second.replace("\\\\", "\\\\[3pt]"));
@@ -102,6 +105,8 @@ it.each([
   ["named row break", "\\tabularnewline", "[1] x"],
   ["booktabs rule", "\\\\ \\midrule", "[1] x"],
   ["rule spacing", "\\\\ \\addlinespace", "[1] x"],
+  ["colored row", "\\\\ \\rowcolor{gray}", "[1] x"],
+  ["color with one overhang", "\\\\ \\rowcolor[rgb]{.5,.5,.5}[1pt]", "[1] x"],
   ["note after a line break", "", "[1] x"],
   ["star in a note", "", "*"],
 ])(

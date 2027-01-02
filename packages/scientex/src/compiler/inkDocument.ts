@@ -1488,8 +1488,11 @@ export function createInkSession(
       !field.math &&
       !current.view.listing &&
       latexNeedsArgumentSeparator(current.source.slice(0, from), text, current.source.slice(to));
-    const braces = group || separate || emptyInline || optionalArgument || mode === "emptyMath";
-    const replacement = braces ? "{" + text + "}" : text;
+    const braces = group || separate || emptyInline || mode === "emptyMath";
+    // Keep the separator before the run. A closing brace after the caret
+    // would make the next inserted character non-contiguous in history.
+    const prefix = braces ? "{" : optionalArgument ? "{}" : "";
+    const replacement = prefix + text + (braces ? "}" : "");
     const value = current.source.slice(0, from) + replacement + current.source.slice(to);
     const cell = current.owners[k];
     if (
@@ -1575,7 +1578,7 @@ export function createInkSession(
           f.cell?.column !== old.cell?.column
         );
       }) ||
-      (!blankCell && !blankSlide && next.ranges[k] !== from + leading + Number(!!braces))
+      (!blankCell && !blankSlide && next.ranges[k] !== from + leading + prefix.length)
     )
       return null;
     return { from, to, next, replacement, leading };

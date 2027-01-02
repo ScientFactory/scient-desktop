@@ -94,6 +94,30 @@ describe("one typed run is one undo step", () => {
     expect(paper.canRedo).toBe(false);
   });
 
+  it.each([
+    ["\\begin{proof}Word\\end{proof}", "Word", 0, "[1] "],
+    ["\\begin{tabular}{cc}A&B\\\\ Word&C\\end{tabular}", "Word", 0, "[1] "],
+    ["\\begin{minipage}{5cm}Before\\\\ Word\\end{minipage}", " Word", 1, "*x"],
+    ["Text\\footnote{Before\\\\ Word}", " Word", 1, "[1] "],
+    [table("A").replace("Results", "Before\\\\ Word"), " Word", 1, "[1] "],
+  ] as const)(
+    "keeps the first guarded character with the rest of the typing in %s",
+    (body, word, start, typed) => {
+      const session = open(body);
+      const { paper } = session;
+      const original = session.current().source;
+      const at = fieldWith(paper, word);
+      type(paper, at, start, typed);
+      const edited = session.current().source;
+      expect(createScientexSession(edited).paper.block(at.block)).toEqual(paper.block(at.block));
+      expect(textOf(paper, at)).toBe(word.replace("Word", typed + "Word"));
+      expect(paper.history(false)).toBe(true);
+      expect(session.current().source).toBe(original);
+      expect(paper.history(true)).toBe(true);
+      expect(session.current().source).toBe(edited);
+    },
+  );
+
   it("keeps the text a typed character replaced in the same step", () => {
     const session = open(table("say hello now"));
     const { paper } = session;

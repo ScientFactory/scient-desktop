@@ -813,6 +813,12 @@ export function inkProse(
     // cannot be a literal run and must fail inside the current child.
     if (ch === "}") return null;
     if (ch === "{") {
+      // An empty group separating a command from the following literal
+      // text has no caret of its own. Keep a lone empty group editable.
+      if (at + 2 < end && text[at + 1] === "}" && !/[\\$%~\n\r\t{}]/u.test(text[at + 2]!)) {
+        at += 2;
+        continue;
+      }
       if (!readGroup()) return null;
       continue;
     }

@@ -1333,7 +1333,10 @@ export function createClipboard(
       return edit.splitRawProse(from);
     if (
       unit === undefined &&
-      (left.view.table || left.view.slide || left.block.node.type === "latexRawBlock")
+      (left.view.table ||
+        left.view.slide ||
+        left.view.statement ||
+        left.block.node.type === "latexRawBlock")
     ) {
       const result = literalEdit(left, from, to, text, typingGroup);
       if (result !== undefined) return result;
@@ -1421,6 +1424,27 @@ export function createClipboard(
       }
       const targetOffset = group?.caret ?? before.length + (emptyMath ? 1 : text.length);
       let dest = caretAt(next, targetOffset);
+      // A valid parse can still consume pasted text as an argument. Require
+      // the literal at its new source position before accepting a plain edit.
+      if (
+        !unit &&
+        !group &&
+        !quote &&
+        from.field === to.field &&
+        lines.length === 1 &&
+        !left.view.fields[from.field]?.math
+      ) {
+        const literal = lines[0]!.trim();
+        const at = targetOffset - lines[0]!.trimStart().length;
+        if (
+          literal &&
+          !next.view.fields.some((field, index) => {
+            const start = next.ranges[index]!;
+            return !field.math && at >= start && field.text.startsWith(literal, at - start);
+          })
+        )
+          return false;
+      }
       if (
         cell &&
         (next.owners[dest.field]?.row !== cell.row ||

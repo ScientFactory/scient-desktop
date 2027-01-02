@@ -5,6 +5,7 @@ import {
 } from "@scientfactory/scient-document/patches";
 
 import { latexWithoutComments, type LatexSourceRange } from "@scientfactory/scient-document/latex";
+import { readLatexSignature } from "./latexCommandSignatures";
 export {
   latexSourceArgument,
   latexSourceCommands,
@@ -150,10 +151,17 @@ export function latexNeedsArgumentSeparator(before: string, text: string, suffix
   if (next !== "[" && next !== "*") return false;
   const prefix = before.includes("%") ? latexWithoutComments(before) : before;
   if (/(?<!\\)(?:\\\\)*\\(?:\\|tabularnewline)\s*$/u.test(prefix)) return true;
-  return (
-    next === "[" &&
-    /(?<!\\)(?:\\\\)*\\(?:(?:\\|tabularnewline)\s*\*|item(?:\s*<[^<>]*>)?|toprule|midrule|bottomrule|addlinespace)\s*$/u.test(
+  if (next !== "[") return false;
+  if (
+    /(?<!\\)(?:\\\\)*\\(?:(?:\\|tabularnewline)\s*\*|item(?:\s*<[^<>]*>)?|begin\s*\{[^{}]*\}|toprule|midrule|bottomrule|addlinespace)\s*$/u.test(
       prefix,
     )
-  );
+  )
+    return true;
+  // The optional color model precedes the color, but up to two optional
+  // overhangs follow it. The cell text must start after both slots.
+  const color = prefix.lastIndexOf("\\rowcolor");
+  if (color < 0) return false;
+  const args = readLatexSignature(prefix, color + "\\rowcolor".length, "omoo");
+  return !!args?.open.length && args.end === prefix.trimEnd().length;
 }

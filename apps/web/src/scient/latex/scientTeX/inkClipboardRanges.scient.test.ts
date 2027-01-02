@@ -8,6 +8,30 @@ const session = (body: string) => createScientexSession(source(body));
 const point = (field: number, caret = 0, block = 0) => ({ block, field, caret });
 const replacement = { plain: "r", markup: "$r$" };
 
+it.each(["theorem", "abstract", "proof"])("keeps a leading bracket in the body of a %s", (name) => {
+  const body = `\\begin{${name}}Word\\end{${name}}`;
+  const original = source(body).replace(
+    "\\begin{document}",
+    "\\usepackage{amsthm}\n\\newtheorem{theorem}{Theorem}\n\\begin{document}",
+  );
+  const edit = createScientexSession(original);
+  const { paper } = edit;
+  const text = "[1] x";
+  expect(paper.block(0).fields.map((f) => f.text)).toEqual(["Word"]);
+  for (const apply of [
+    () => paper.replace(paper.revision, point(0, text.length), text),
+    () => paper.replaceSelection!(paper.revision, point(0), point(0, 4), text),
+    () => paper.paste!(paper.revision, point(0), point(0, 4), { plain: text }),
+  ]) {
+    expect(apply()).toBe(true);
+    const reopened = createScientexSession(edit.source()).paper.block(0);
+    expect(reopened).toEqual(paper.block(0));
+    expect(reopened.fields.map((field) => field.text)).toEqual([text]);
+    expect(paper.history(false)).toBe(true);
+    expect(edit.source()).toBe(original);
+  }
+});
+
 function verify(edit: ReturnType<typeof session>, before: string, after: string) {
   expect(edit.source()).toBe(source(after));
   const reopened = createScientexSession(edit.source());
