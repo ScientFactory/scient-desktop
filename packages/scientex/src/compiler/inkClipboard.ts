@@ -104,29 +104,23 @@ function proseReplacement(prefix: string, text: string, suffix: string) {
   return text;
 }
 
-// A protected child need not lock all its slide's siblings. Admit a
-// local paste only if recompilation finds exactly the old source spans,
-// shifted by the splice and with identical bytes. A newly opaque fragment
-// or a previously protected object that vanished must fail the edit.
-function preservesSlideSource(left: Entry, next: Entry, from: number, to: number) {
-  const before = left.protectedRanges;
-  const after = next.protectedRanges;
-  if (!left.view.slide || !next.view.slide || !before?.length || before.length !== after?.length)
+// A paste in one item must not turn its siblings into raw source. Slides
+// can also have opaque overlays without a registered source range.
+function preservesContainer(left: Entry, next: Entry, from: number, to: number) {
+  if (!(left.view.slide && next.view.slide) && !(left.view.list && next.view.list)) return false;
+  if (
+    left.view.slide &&
+    (left.hasOpaqueChip || next.hasOpaqueChip) &&
+    !left.protectedRanges?.length
+  )
     return false;
-  const delta = next.source.length - left.source.length;
-  return before.every((range, index) => {
-    const move = range.to <= from ? 0 : range.from >= to ? delta : null;
-    const mapped = after[index]!;
-    return (
-      move !== null &&
-      mapped.from === range.from + move &&
-      mapped.to === range.to + move &&
-      next.source.slice(mapped.from, mapped.to) === left.source.slice(range.from, range.to)
-    );
-  });
+  return (
+    !left.protectedRanges?.some((range) => range.from < to && range.to > from) &&
+    preservesUnselectedRanges(left, from, left, to, [next], "protectedRanges")
+  );
 }
 
-function editableSlideSpan(entry: Entry, from: number, to: number) {
+function editableCellSpan(entry: Entry, from: number, to: number) {
   return (
     from <= to &&
     entry.sourceCells?.some((cell) => cell.from <= from && to <= cell.to) &&
@@ -135,9 +129,9 @@ function editableSlideSpan(entry: Entry, from: number, to: number) {
   );
 }
 
-// Separate slide children can have a title delimiter, an overlay command
+// Separate children can have a title delimiter, an overlay command
 // or a list marker between them. Only whitespace is a paragraph seam.
-function crossesSlideCommand(entry: Entry, first: number, last: number) {
+function crossesCellBoundary(entry: Entry, first: number, last: number) {
   let previousEnd: number | undefined;
   for (const cell of entry.sourceCells ?? []) {
     if (cell.first > last) break;
@@ -445,8 +439,18 @@ export function createClipboard(
         from.field === to.field &&
         (unit === undefined || unit === "field")
       );
+    // Formatting can split a paragraph into runs. Separate item bodies,
+    // embedded displays and nested table cells are independent edit targets.
+    if (
+      left.view.list &&
+      from.block === to.block &&
+      from.field !== to.field &&
+      unit !== "block" &&
+      !left.sourceCells?.some((part) => part.first <= from.field && to.field <= part.last)
+    )
+      return false;
     if (left.sourceCells && from.block === to.block && unit !== "block") {
-      if (from.field !== to.field && crossesSlideCommand(left, from.field, to.field)) return false;
+      if (from.field !== to.field && crossesCellBoundary(left, from.field, to.field)) return false;
       // A formula can be selected by dragging or by expanding to a named
       // scope. Check its own bytes even when a sibling is opaque.
       if (typeof unit === "number" || (unit === undefined && from.field !== to.field)) {
@@ -460,7 +464,7 @@ export function createClipboard(
           left.view.fields[to.field]?.math &&
           (selected || insideMath(left, from, to, a, z))
         )
-          return !!editableSlideSpan(left, a, z);
+          return !!editableCellSpan(left, a, z);
       }
     }
     if (typeof unit === "number" && (writing ? left.hasProtectedChip : left.hasOpaqueChip))
@@ -1032,6 +1036,7 @@ export function createClipboard(
       if (
         whole &&
         !b.view.slide &&
+        !b.protectedRanges?.length &&
         !b.hasOpaqueChip &&
         !/(^|[^\\])(?:\\\\)*%/u.test(b.source) &&
         (b.block.node.type === "latexDisplayMath" ||
@@ -1060,7 +1065,7 @@ export function createClipboard(
             : undefined;
         // Expanding even one visible field to a whole formula can include
         // a hidden alternate. Validate the expanded bytes before copying.
-        if (scope && b.sourceCells && !editableSlideSpan(b, scope.from, scope.to)) return fallback;
+        if (scope && b.sourceCells && !editableCellSpan(b, scope.from, scope.to)) return fallback;
         const candidate = scope ? b.source.slice(scope.from, scope.to) : expanded.fragment;
         if (isBalancedLatexSlice(candidate)) {
           const formula =
@@ -1419,15 +1424,8 @@ export function createClipboard(
       }
       if (
         !next ||
-        (left.view.slide &&
-          (!next.view.slide ||
-            ((left.hasOpaqueChip || next.hasOpaqueChip) &&
-              !preservesSlideSource(
-                left,
-                next,
-                group?.from ?? expanded.from,
-                group?.to ?? expanded.to,
-              ))))
+        ((left.view.list || left.view.slide) &&
+          !preservesContainer(left, next, group?.from ?? expanded.from, group?.to ?? expanded.to))
       )
         return false;
       if (acrossRuns) {
@@ -1735,10 +1733,10 @@ export function createClipboard(
         // A complete paragraph brought into a different template may
         // contain unknown macros. Preserve them as protected chips only
         // when no surrounding source could be absorbed by the change.
-        ((next.hasOpaqueChip || (left.view.slide && left.hasOpaqueChip)) &&
+        ((next.hasOpaqueChip || ((left.view.slide || left.view.list) && left.hasOpaqueChip)) &&
           !(
             !spanning &&
-            preservesSlideSource(left, next, group?.from ?? expanded.from, group?.to ?? expanded.to)
+            preservesContainer(left, next, group?.from ?? expanded.from, group?.to ?? expanded.to)
           ) &&
           !(
             !spanning &&

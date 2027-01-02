@@ -40,7 +40,8 @@ import {
   unsafeFieldText,
   type SourceRange,
 } from "./inkFields";
-import { type Entry, protectedBlockLabel, describe } from "./inkProjection";
+import { type Entry, describe } from "./inkProjection";
+import { protectedBlockLabel } from "./inkProtected";
 import {
   restoredSteps,
   restoredProjectSteps,
@@ -1154,7 +1155,14 @@ export function createInkSession(
     if (
       !block ||
       extra ||
-      (!allowTypeChange && block.node.type !== current.block.node.type) ||
+      (!allowTypeChange &&
+        block.node.type !== current.block.node.type &&
+        !(
+          current.view.list &&
+          (block.node.type === "bulletList" ||
+            block.node.type === "orderedList" ||
+            block.node.attrs?.sourceMeta?.partialList)
+        )) ||
       (block.source !== value &&
         (block.node.type !== "paragraph" || block.source.trim() !== value.trim()))
     )
@@ -1344,7 +1352,9 @@ export function createInkSession(
   // structure when compiled alone. Reproject literal edits in that context.
   function needsWrapper(current: Entry) {
     return (
-      current.block.node.type === "latexRawBlock" ||
+      // Partial lists have source ranges for every item. Re-read those
+      // ranges when an edit shifts a later item, just as for a complete list.
+      (current.block.node.type === "latexRawBlock" && !current.view.list) ||
       current.block.node.attrs?.layout?.kind === "sourceColumns"
     );
   }

@@ -8,6 +8,7 @@ import type { parseLatexAlgorithm } from "./latexAlgorithm";
 
 type TableAttributes = { rowIds?: readonly string[]; [key: string]: unknown };
 type SourceMetadata = {
+  partialList?: JSONContent;
   imageAlias?: import("./compiler/figures").ImageAlias;
   captionLocked?: boolean;
   insertAt?: number;

@@ -292,6 +292,7 @@ export function createScientexCompiler(
     source: string,
     depth: number,
     setup = visualSetup(source),
+    onPartialList?: (list: JSONContent) => void,
   ): JSONContent | null {
     if (/^\\par(?:\{\})?$/u.test(source.trim())) return { type: "paragraph", content: [] };
     const length = /^\\(vspace\*?|rule)\s*/u.exec(source);
@@ -336,7 +337,7 @@ export function createScientexCompiler(
       parsePageLayoutStructure(source, depth, setup) ??
       parseScientificStructure(source, depth, setup) ??
       parseHeading(source) ??
-      parseList(source, depth, setup) ??
+      parseList(source, depth, setup, undefined, onPartialList) ??
       (() => {
         if (depth > 32 || !source.startsWith("\\begin{quote}") || !source.endsWith("\\end{quote}"))
           return null;
@@ -430,11 +431,12 @@ export function createScientexCompiler(
     if (ownSetup && !boundary) setup = { ...setup, standaloneFragment: true };
     const preamble = setup.standaloneFragment ? "" : setup.math.packages.preamble;
     const unread = depth === 0 ? latexUnreadEffects(preamble, body) : null;
-    let dynamicSyntax =
+    const unreadSyntax =
       !!unread?.preamble ||
       (bodyFrom > 0 &&
         /\\catcode\b/u.test(withoutVisualComments(source.slice(0, bodyFrom))) &&
         maskLatexSource(source.slice(0, boundary?.from)) !== maskLatexSource(preamble));
+    let dynamicSyntax = unreadSyntax;
     // Body definitions extend this copy; the returned setup stays the preamble's.
     let blockSetup: LatexVisualSetup = unread?.firstUse.size
       ? {
@@ -511,7 +513,8 @@ export function createScientexCompiler(
       }
       let rawEnd = Math.max(cursor + 1, relativeEnd);
       let raw = body.slice(cursor, rawEnd).replace(/[\r\n]+$/u, "");
-      if (!dynamicSyntax && unread?.stops.some((stop) => stop < rawEnd)) dynamicSyntax = true;
+      const unbounded = unreadSyntax || !!unread?.stops.some((stop) => stop < rawEnd);
+      if (unbounded) dynamicSyntax = true;
       const from = bodyFrom + cursor;
       let to = from + raw.length;
       // A paragraph terminator after content does not itself produce an empty
@@ -629,10 +632,14 @@ export function createScientexCompiler(
       }
       // Code settings in the body count for this block's code up to its end.
       const atPlace = <T>(read: () => T) => withLatexLiteralPlace(source, to, read);
+      let partialList: JSONContent | undefined;
+      const keepList = (list: JSONContent) => {
+        partialList = list;
+      };
       let classified =
         dynamicSyntax || conditional !== null
           ? null
-          : atPlace(() => classifyBlock(raw, depth, blockSetup));
+          : atPlace(() => classifyBlock(raw, depth, blockSetup, keepList));
       if (
         classified?.type === "latexDisplayMath" &&
         unsupportedMathOption(raw, blockSetup.math.macros)
@@ -688,6 +695,28 @@ export function createScientexCompiler(
       // including definitions in the body that the caption model skipped.
       const figure = environment === "figure" || environment === "figure*";
       const rawFigure = figure && canPreview && !opaqueUse && !preview && !container;
+      // A change to a named command earlier in the document (e.g. the footnote
+      // style) can leave this block raw even if the list does not use it. Read
+      // item boundaries only when syntax is known and every name still checks.
+      if (
+        dynamicSyntax &&
+        !unbounded &&
+        conditional === null &&
+        (environment === "itemize" || environment === "enumerate") &&
+        !usesOpaqueName(raw, blockSetup) &&
+        !usesLeakyName(raw, blockSetup)
+      ) {
+        const list = atPlace(() => parseList(raw, depth, blockSetup, undefined, keepList));
+        if (list) partialList = list;
+      }
+      if (
+        partialList &&
+        (opaqueUse ||
+          (environment && setup.declarations.unsupported.has(environment)) ||
+          !supportedColors(partialList) ||
+          readsUnprovedName(raw, partialList, place))
+      )
+        partialList = undefined;
       if (
         (rawFigure || (figure && preview?.attrs?.sourceMeta?.captionLocked)) &&
         readsUnprovedName(raw, { type: "latexRichPreview" }, place)
@@ -726,6 +755,7 @@ export function createScientexCompiler(
               raw,
               label: "Raw LaTeX",
               ...(rawFigure && !opaqueUse ? { sourceFigure: true } : {}),
+              ...(partialList ? { sourceMeta: { partialList } } : {}),
               reason:
                 dynamicSyntax || opaqueUse
                   ? "Visual cannot evaluate commands that change TeX syntax or definitions."

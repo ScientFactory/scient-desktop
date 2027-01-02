@@ -1,4 +1,4 @@
-import { listActions, editList } from "./inkListEditing";
+import { listActions, listConversion, editList } from "./inkListEditing";
 import { insertMathStructure } from "./inkMathInput";
 import { latexHeadingSource } from "../latexHeadingSource";
 import { editLatexTable, latexTableStructureEditable } from "../latexTableAuthoring";
@@ -135,12 +135,10 @@ export function createActions(edit: EditContext) {
         "toggleHeadingNumbered",
       );
     }
-    if (
-      item.view.list &&
-      !item.block.node.attrs?.latexListOptions &&
-      item.block.node.type !== "latexRichPreview"
-    ) {
-      a.push("paragraph", "bulletList", "orderedList");
+    const conversion = item.view.list && listConversion(item);
+    if (conversion) {
+      if (conversion.bodies) a.push("paragraph");
+      a.push("bulletList", "orderedList");
     }
     if ((item.view.list || item.view.slide) && !item.view.examList) listActions(item, p, a);
     // Escaped punctuation uses the rich text reader, but a literal cannot
@@ -391,14 +389,13 @@ export function createActions(edit: EditContext) {
         });
       }
       if (current.view.list) {
-        const meta = current.block.node.attrs?.sourceMeta;
-        if (!Array.isArray(meta?.items) || !meta.items.length) return false;
+        const bodies = listConversion(current)?.bodies;
+        if (!bodies) return false;
         const paras: Entry[] = [];
-        for (const [idx, entry] of meta.items.entries()) {
-          const body = current.source.slice(entry.bodyFrom, entry.bodyTo);
+        for (const [idx, body] of bodies.entries()) {
           const item = compileFresh(
             body,
-            idx === meta.items.length - 1 ? current.gap : eol + eol,
+            idx === bodies.length - 1 ? current.gap : eol + eol,
             "p" + idx,
           );
           if (!item?.view.fields.length) return false;
@@ -500,11 +497,16 @@ export function createActions(edit: EditContext) {
       const env = action === "orderedList" ? "enumerate" : "itemize";
       let value: string;
       if (current.view.list) {
-        const currentEnv = current.view.list === "ordered" ? "enumerate" : "itemize";
-        if (currentEnv === env) return true;
-        value = current.source
-          .replace("\\begin{" + currentEnv + "}", "\\begin{" + env + "}")
-          .replace("\\end{" + currentEnv + "}", "\\end{" + env + "}");
+        const conversion = listConversion(current);
+        if (!conversion) return false;
+        const { environment, close } = conversion;
+        if (environment === env) return true;
+        // A list inside can close the same environment first.
+        value =
+          `\\begin{${env}}` +
+          current.source.slice(`\\begin{${environment}}`.length, close) +
+          `\\end{${env}}` +
+          current.source.slice(close + `\\end{${environment}}`.length);
       } else {
         value = `\\begin{${env}}${eol}\\item ${current.source}${eol}\\end{${env}}`;
       }

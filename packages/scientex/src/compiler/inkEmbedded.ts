@@ -32,11 +32,11 @@ import {
   makeDisplaySymbol,
   cell,
   proseCell,
-  readListItems,
   displayCell,
 } from "./inkFields";
 import { readRawTabular } from "./inkFloats";
-import { protectedBlockLabel } from "./inkProjection";
+import { listItems, readListBlock } from "./inkLists";
+import { protectedBlockLabel } from "./inkProtected";
 
 function resolveCssColor(expr: string, colors: Readonly<Record<string, string>>): string {
   if (!expr) return "";
@@ -783,7 +783,7 @@ export function readFramedFigure(
   };
 }
 
-function readSubBlock(
+export function readSubBlock(
   state: BlockState,
   sub: LatexVisualSourceBlock,
   absBase: number,
@@ -904,12 +904,14 @@ function readSubBlock(
     )
       return cell(state, s, absBase, true, false, true);
     if (a?.layout?.kind === "contentGroup") return cell(state, s, absBase, true, false, true);
+    // A slide overlay can *contain* the item command. Its braces then
+    // belong to the overlay, outside the ordinary list item's body.
     if (
       n.type === "latexRawBlock" &&
-      /^\\begin\{(itemize|enumerate)\}[\s\S]*\\end\{\1\}$/u.test(s)
-    ) {
+      /^\\begin\{(itemize|enumerate)\}[\s\S]*\\end\{\1\}$/u.test(s) &&
+      /\\(?:only|uncover|visible|overlay)(?![A-Za-z@])/u.test(s)
+    )
       return cell(state, s, absBase, true, false, true);
-    }
   }
   if (n.type === "paragraph") {
     if (/\\begin\{(?:tabularx?|longtable)\}/u.test(s)) {
@@ -948,23 +950,25 @@ function readSubBlock(
     const ex = readExamListBlock(state, s, absBase, n, depth);
     if (ex) return { kind: "block", block: ex };
   }
-  if (n.type === "bulletList" || n.type === "orderedList") {
-    const meta = a?.sourceMeta;
-    if (meta?.raw === s && Array.isArray(meta.items)) {
-      const first = state.fields.length;
-      const items = readListItems(state, s, absBase, meta.items);
-      if (items) {
-        if (state.node.attrs?.layout?.kind === "slide") {
-          const list = { items: meta.items, base: absBase, close: absBase + s.length };
-          for (let i = first; i < state.fields.length; i++) slideLists.set(state.fields[i]!, list);
-        }
-        return {
-          kind: "row",
-          presentation: n.type === "orderedList" ? "orderedList" : "list",
-          items,
-        };
+  const items = listItems(sub);
+  if (items) {
+    const first = state.fields.length;
+    const block = readListBlock(state, sub, absBase, depth, readSubBlock);
+    if (!block || block.tree?.kind !== "row") return null;
+    if (state.node.attrs?.layout?.kind === "slide") {
+      const list = { items, base: absBase, close: absBase + s.length };
+      for (let i = first; i < state.fields.length; i++) {
+        const field = state.fields[i]!;
+        if (!slideLists.has(field)) slideLists.set(field, list);
       }
     }
+    return block.listMarkers
+      ? { kind: "block", block }
+      : {
+          kind: "row",
+          presentation: block.list === "ordered" ? "orderedList" : "list",
+          items: block.tree.items,
+        };
   }
   if (a?.kind === "description") {
     const desc = readDescriptionBlock(state, s, absBase);

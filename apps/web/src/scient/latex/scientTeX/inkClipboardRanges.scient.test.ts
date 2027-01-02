@@ -364,6 +364,55 @@ it("protects hidden anchors during rich paste, cut and replacement across contai
   }
 });
 
+it("a table cannot hide the surrounding list or authorize deleting an opaque container", () => {
+  const table = "\\begin{tabular}{cc}aa&bb\\end{tabular}";
+  const list =
+    "\\begin{enumerate}\n\\item Alpha\n" + table + "\n\\item Beta \\foo{hid}\n\\end{enumerate}";
+  for (const block of [list, "\\begin{unknown}Alpha " + table + " Beta\\end{unknown}"]) {
+    const body = "Before\n\n" + block + "\n\nAfter";
+    const edit = session(body);
+    const view = edit.paper.block(1);
+    expect(view.table).toBeUndefined();
+    if (block === list) {
+      expect(view.list).toBe("ordered");
+      expect(view.fields.map(({ text }) => text).join(" ")).toMatch(/Alpha.*aa.*bb.*Beta/su);
+    }
+    const [from, to] = selectWords(edit, "Before", "After");
+    expect(edit.paper.replaceSelection!(0, from, to, "")).toBe(false);
+    expect(edit.source()).toBe(source(body));
+    expect(edit.paper.canUndo).toBe(false);
+  }
+});
+
+it("never splices across a nested display, environment or table cell", () => {
+  for (const [child, first, last] of [
+    ["\\[x=1\\]", "have", "x"],
+    ["\\[x=1\\]", "x", "holds"],
+    ["\\begin{quote}quoted\\end{quote}", "have", "quoted"],
+    ["\\begin{tabular}{ll}apple & pear \\\\ peach & plum\\end{tabular}", "have", "pear"],
+    ["\\begin{tabular}{ll}apple & pear \\\\ peach & plum\\end{tabular}", "pear", "peach"],
+  ] as const) {
+    const body =
+      "\\begin{itemize}\n\\item We have\n" + child + "\nso it holds.\n\\item Last\n\\end{itemize}";
+    const edit = session(body);
+    const [from, to] = selectWords(edit, first, last);
+    const end = { ...to, caret: to.caret - last.length + 1 };
+    expect(edit.paper.replaceSelection!(0, from, end, ""), child).toBe(false);
+    expect(edit.paper.replaceSelection!(0, from, end, "z"), child).toBe(false);
+    expect(edit.paper.paste!(0, from, end, { plain: "z", markup: "\\emph{z}" }), child).toBe(false);
+    expect(edit.source()).toBe(source(body));
+    expect(edit.paper.history(false)).toBe(false);
+  }
+});
+
+it("allows a selection between styled runs of one item", () => {
+  const body = "\\begin{itemize}\\item First \\textbf{two} words.\\item Next\\end{itemize}";
+  const edit = session(body);
+  const [from, to] = selectWords(edit, "two", "words");
+  expect(edit.paper.replaceSelection!(0, from, to, "part")).toBe(true);
+  verify(edit, body, body.replace("\\textbf{two} words", "part"));
+});
+
 it.each([
   ["Alpha beta\ngamma delta.\n% a note\nFinal words.", "beta\ngamma"],
   ["Alpha beta\r\ngamma delta.\r\n% open { $\r\nEnd.", "beta\r\ngamma"],

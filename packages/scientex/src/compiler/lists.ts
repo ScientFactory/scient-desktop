@@ -19,6 +19,7 @@ import {
   latexExamListCounter,
 } from "../latexExamLists";
 import {
+  latexListOption,
   parseLatexListOptions,
   latexListLabelPresentation,
   latexListBullet,
@@ -113,6 +114,25 @@ export function itemOpening(
   return { length: end - cursor, label: argument.source };
 }
 
+const LAYOUT_OPTION =
+  /^(?:(?:top|partop|item|par|label)sep|(?:left|right)margin|label(?:width|indent)|itemindent|listparindent|wide|align|ref)$/u;
+
+/**
+ * The options that decide a list's markers. A length Visual cannot draw, such as a negative
+ * `itemsep` or `labelwidth=!`, moves the items and changes nothing they say. `ref` changes only
+ * what a reference to an item prints.
+ */
+export function listNumberingOptions(source: string) {
+  const all = parseLatexListOptions(source);
+  if (all) return all;
+  const options = source.match(/(?:[^,{}]|\{[^{}]*\})+/gu);
+  // The pieces must be the whole source: a deeper group could hide a comma.
+  if (!options || options.join(",") !== source) return null;
+  return parseLatexListOptions(
+    options.filter((text) => !LAYOUT_OPTION.test(latexListOption(text).key)).join(","),
+  );
+}
+
 export function createListReader(compileScientex: CompileSource) {
   /** An item's body as Visual reads it: one starting with a blank line has an empty first slot. */
   function projectLatexItemBody(
@@ -149,6 +169,9 @@ export function createListReader(compileScientex: CompileSource) {
     depth: number,
     setup: LatexVisualSetup,
     sourceRanges?: { from: number; to: number }[],
+    // Report proved item boundaries even when only some of the contents can be read.
+    // The full-document reader still treats that list as raw.
+    onPartial?: (list: JSONContent) => void,
   ): JSONContent | null {
     if (depth > 32) return null;
     // The exam class's questions, parts and choices are ordered lists with their own items.
@@ -157,7 +180,10 @@ export function createListReader(compileScientex: CompileSource) {
     if (!opening && !exam) return null;
     const environment = exam?.kind ?? opening![1]!;
     const optionRange = exam ? null : optionalArgumentRange(source, opening![0].length);
-    const options = parseLatexListOptions(optionRange?.source ?? "");
+    const optionText = optionRange?.source ?? "";
+    const strict = parseLatexListOptions(optionText);
+    const options = strict ?? (onPartial && !exam ? listNumberingOptions(optionText) : null);
+    let partial = !strict;
     // Beamer's default overlay for the items (`[<+->]`) must leave them printed in this mode.
     const overlay = /^\s*</u.test(optionRange?.source ?? "");
     if (
@@ -206,6 +232,9 @@ export function createListReader(compileScientex: CompileSource) {
       } else if (scan[cursor] === "{") {
         const close = closingBrace(scan, cursor);
         if (close === null) return null;
+        // A group is not a list boundary. It can step this list's counter even
+        // when we cannot tell which of its commands actually execute.
+        if (/\\item(?![A-Za-z@])/u.test(scan.slice(cursor + 1, close))) hidden.push(cursor);
         cursor = close;
       } else if (scan.startsWith("\\begin{", cursor)) {
         const close = matchingEnvironmentEnd(body, cursor);
@@ -276,11 +305,10 @@ export function createListReader(compileScientex: CompileSource) {
       // that opens with a formula or a box gets an empty first line, which writes nothing.
       const firstType = projected.blocks[0]?.node.type;
       const lead = firstType === "latexDisplayMath" || (!!exam && firstType !== "paragraph");
-      if (
-        (projected.rawBlocks > 0 && !exam) ||
-        (!lead && projected.blocks[0]?.node.type !== "paragraph")
-      )
-        return null;
+      if ((projected.rawBlocks > 0 && !exam) || (!lead && firstType !== "paragraph")) {
+        if (!onPartial || exam) return null;
+        partial = true;
+      }
       const range: LatexListItemSource = {
         from: bodyFrom + matches[index]!.index,
         to: bodyFrom + end,
@@ -329,7 +357,7 @@ export function createListReader(compileScientex: CompileSource) {
         content: [...(lead ? [ITEM_LEAD.node] : []), ...(projected.content.content ?? [])],
       });
     }
-    return {
+    const list: JSONContent = {
       type: environment === "itemize" ? "bulletList" : "orderedList",
       attrs: {
         sourceMeta: {
@@ -350,6 +378,9 @@ export function createListReader(compileScientex: CompileSource) {
       },
       content: items,
     };
+    if (!partial) return list;
+    onPartial?.(list);
+    return null;
   }
   return { parseList, projectLatexItemBody };
 }

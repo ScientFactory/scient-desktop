@@ -1,0 +1,419 @@
+import { createScientexSession, type InkNode } from "@scientfactory/scientex";
+import { describe, expect, it } from "vite-plus/test";
+
+// Each source is reduced from a list that arXiv papers showed as one closed box.
+const doc = (body: string, setup = "") =>
+  `\\documentclass{article}\n\\usepackage{enumitem,hyperref}\n\\newcommand{\\Fig}[1]{Figure~\\ref{#1}}\n${setup}\\begin{document}\n${body}\n\\end{document}\n`;
+const list = (environment: string, ...lines: string[]) =>
+  `\\begin{${environment}}\n${lines.join("\n")}\n\\end{${environment}}`;
+const itemize = (...lines: string[]) => list("itemize", ...lines);
+const enumerate = (...lines: string[]) => list("enumerate", ...lines);
+
+function open(body: string, source = doc(body)) {
+  const session = createScientexSession(source);
+  expect(session.source()).toBe(source);
+  const { paper } = session;
+  const view = paper.block(0);
+  const field = (text: string) => {
+    const index = paper.block(0).fields.findIndex((item) => item.text === text);
+    expect(index, text).toBeGreaterThanOrEqual(0);
+    return index;
+  };
+  return { source, session, paper, view, field };
+}
+
+/** Types over the field that holds `before`, and undoes it. */
+function retype(body: string, before: string, after: string) {
+  const { source, session, paper, field } = open(body);
+  const point = { block: 0, field: field(before), caret: after.length };
+  expect(paper.replace(paper.revision, point, after)).toBe(true);
+  expect(session.source()).toBe(source.replace(before, () => after));
+  expect(paper.history(false)).toBe(true);
+  expect(session.source()).toBe(source);
+}
+
+function symbols(node: InkNode | null): string[] {
+  if (!node) return [];
+  if (node.kind === "symbol") return [node.text];
+  if (node.kind === "row") return node.items.flatMap(symbols);
+  if (node.kind === "grid") return node.rows.flat().flatMap(symbols);
+  return node.kind === "block" ? symbols(node.block.tree) : [];
+}
+function nestedMarkers(node: InkNode | null): string[][] {
+  if (node?.kind === "row") return node.items.flatMap(nestedMarkers);
+  if (node?.kind !== "block") return [];
+  const own = node.block.listMarkers?.labels;
+  return [...(own ? [[...own]] : []), ...nestedMarkers(node.block.tree)];
+}
+
+describe("one part the page cannot read", () => {
+  it("keeps unrelated changes local but does not assume list syntax after a redefinition", () => {
+    const body = enumerate("\\item First", "\\item Last");
+    for (const before of [
+      "\\renewcommand{\\item}{Different}",
+      "\\renewenvironment{enumerate}{}{}",
+      "\\input{missing}",
+      "\\catcode\\$=12",
+    ]) {
+      const { paper } = createScientexSession(doc(before + "\n\n" + body));
+      expect(paper.block(paper.length - 1).protectedBlock, before).toBeDefined();
+    }
+    const source = doc("\\let\\thefootnote\\relax\\footnote{}\n\n" + body);
+    const session = createScientexSession(source);
+    const { paper } = session;
+    const block = paper.length - 1;
+    const field = paper.block(block).fields.findIndex((item) => item.text === "Last");
+    expect(paper.replace(paper.revision, { block, field, caret: 3 }, "End")).toBe(true);
+    expect(session.source()).toBe(source.replace("Last", "End"));
+    expect(createScientexSession(session.source()).paper.block(block)).toEqual(paper.block(block));
+  });
+  it.each([
+    ["a command", "\\item \\foo{x}", "\\foo{x}"],
+    ["a command inside text", "\\item Some \\foo{x} text", "⬚"],
+    ["a float", "\\item See\n\\begin{figure}\\includegraphics{a}\\end{figure}", "Figure"],
+  ])("keeps the other items open beside %s", (_, item, shown) => {
+    const body = itemize("\\item First", item, "\\item Last");
+    const { view } = open(body);
+    expect(view.protectedBlock).toBeUndefined();
+    expect(view.list).toBe("bullet");
+    expect(view.tree).toMatchObject({ kind: "row", items: { length: 3 } });
+    // The command is marked, and named when it is the whole item.
+    expect(symbols(view.tree).join("\n")).toContain(shown);
+    retype(body, "First", "Changed");
+    retype(body, "Last", "Changed");
+  });
+
+  it("edits link text and address segments while preserving their target and punctuation", () => {
+    const body = itemize("\\item see \\url{https://a.b/c_d} now", "\\item \\hyperref[sec:a]{PM1}");
+    const { view } = open(body);
+    expect(view.protectedBlock).toBeUndefined();
+    expect(symbols(view.tree)).toContain("_");
+    expect(view.fields.map(({ text }) => text)).toEqual([
+      "see ",
+      "https://a.b/c",
+      "d",
+      " now",
+      "PM1",
+      "",
+    ]);
+    retype(body, "https://a.b/c", "https://a.b/other");
+    retype(body, "PM1", "New label");
+    retype(body, " now", " later");
+  });
+
+  it("keeps trailing comments out of the fields", () => {
+    const body = itemize("\\item dipole % note\n more", "\\item Next");
+    expect(
+      open(body)
+        .view.fields.map((field) => field.text)
+        .join("|"),
+    ).not.toContain("note");
+    retype(body, " more", " less");
+  });
+
+  it("opens a child block and a display between text", () => {
+    for (const [body, before, after] of [
+      [itemize("\\item Text\n\\begin{quote}Said\\end{quote}", "\\item B"), "Said", "Told"],
+      [itemize("\\item Text\n\\begin{tabular}{cc}aa&bb\\end{tabular}"), "bb", "cc"],
+      [enumerate("\\item{ text \\begin{equation}\nx=1\n\\end{equation} more}"), " more", " less"],
+    ] as const) {
+      expect(open(body).view.protectedBlock).toBeUndefined();
+      retype(body, before, after);
+    }
+  });
+
+  it("maps fields exactly after CRLF line endings", () => {
+    const body = itemize("\\item One", "\\item \\foo{x}", "\\item Two");
+    const source = doc(body).replaceAll("\n", "\r\n");
+    const { session, paper, field } = open(body, source);
+    expect(
+      paper.replace(paper.revision, { block: 0, field: field("Two"), caret: 5 }, "Three"),
+    ).toBe(true);
+    expect(session.source()).toBe(source.replace("Two", "Three"));
+  });
+
+  it("leaves a list closed when its setup is not understood", () => {
+    for (const body of [
+      "\\begin{enumerate}[series=x]\n\\item A\n\\end{enumerate}",
+      "\\begin{itemize}\n\\def\\item{x}\n\\item A\n\\end{itemize}",
+    ])
+      expect(open(body).view.protectedBlock, body).toBeDefined();
+  });
+});
+
+describe("markers", () => {
+  it.each([
+    [
+      "item labels",
+      enumerate("\\item[(a)] A", "\\item B", "\\item[\\textbf{x}] C", "\\item D"),
+      ["(a)", "1.", "x", "2."],
+    ],
+    [
+      "counter commands",
+      enumerate(
+        "\\setcounter{enumi}{3}",
+        "\\item A",
+        "\\item B \\addtocounter{enumi}{2}",
+        "\\item C",
+      ),
+      ["4.", "5.", "8."],
+    ],
+    [
+      "an option label beside layout options",
+      "\\begin{enumerate}[label=(\\roman*),itemsep=-2mm,wide]\n\\item A\n\\item B\n\\end{enumerate}",
+      ["(i)", "(ii)"],
+    ],
+    ["an empty label", enumerate("\\item A", "\\item[] B"), ["1.", ""]],
+  ])("prints %s", (_, body, labels) => {
+    expect(open(body).view.listMarkers?.labels).toEqual(labels);
+  });
+
+  it("leaves plain lists to the page", () => {
+    expect(open(enumerate("\\item A", "\\item B")).view.listMarkers).toBeUndefined();
+  });
+
+  it("withholds subsequent numbers when a group can introduce an item", () => {
+    for (const group of [
+      "{\\bf \\item Mid}",
+      "\\textcolor{blue}{\\item Mid}",
+      "\\rev{\\item Mid}",
+    ]) {
+      const body = enumerate("\\item One", group, "\\item Last");
+      const { view } = open(body);
+      expect(view.listMarkers?.labels, body).toEqual(["1.", ""]);
+      retype(body, "Last", "End");
+    }
+  });
+
+  it("prints the markers of a nested list, also beside an unknown command", () => {
+    const body = enumerate(
+      "\\item A \\foo{a}",
+      "\\begin{enumerate}\\setcounter{enumii}{2}",
+      "\\item Inner",
+      "\\item[--] Dash",
+      "\\end{enumerate}",
+      "\\item B",
+    );
+    const { view } = open(body);
+    expect(view.protectedBlock).toBeUndefined();
+    expect(nestedMarkers(view.tree)).toEqual([["(c)", "–"]]);
+    retype(body, "Inner", "Changed");
+  });
+});
+
+describe("markers by depth", () => {
+  const nest = (environment: string, depth: number): string =>
+    list(environment, "\\item A", ...(depth > 1 ? [nest(environment, depth - 1)] : []));
+
+  it("prints the standard label of each level", () => {
+    expect(nestedMarkers(open(nest("enumerate", 4)).view.tree)).toEqual([["(a)"], ["i."], ["A."]]);
+    // The page already draws a dash at the second level of itemize.
+    expect(nestedMarkers(open(nest("itemize", 4)).view.tree)).toEqual([["∗"], ["·"]]);
+  });
+
+  it("counts itemize and enumerate apart", () => {
+    const body = enumerate("\\item A", itemize("\\item B", enumerate("\\item C", "\\item D")));
+    expect(nestedMarkers(open(body).view.tree)).toEqual([["∙"], ["(a)", "(b)"]]);
+  });
+
+  it("keeps a level's own mark beside an item label", () => {
+    const body = itemize("\\item A", itemize("\\item B", "\\item[z] C"));
+    expect(nestedMarkers(open(body).view.tree)).toEqual([["–", "z"]]);
+    retype(body, "B", "Changed");
+  });
+
+  const two = enumerate("\\item A", enumerate("\\item B", "\\item C"));
+  it.each([
+    ["\\renewcommand{\\labelenumi}{(\\theenumi)}", ["(1)"], ["(a)", "(b)"]],
+    ["\\renewcommand\\theenumii{\\roman{enumii}}", undefined, ["(i)", "(ii)"]],
+    ["\\def\\labelenumii{\\Alph{enumii}:}", undefined, ["A:", "B:"]],
+    // A label that prints the parent's number, and one that may not run.
+    ["\\renewcommand{\\labelenumii}{\\theenumi.\\theenumii}", undefined, ["", ""]],
+    ["\\AtBeginDocument{\\renewcommand{\\labelenumii}{x}}", undefined, ["", ""]],
+    ["\\setlist{nosep,}", undefined, ["(a)", "(b)"]],
+    ["\\setlist[enumerate]{label=\\roman*),ref=\\roman*,leftmargin=*}", ["i)"], ["i)", "ii)"]],
+    ["\\setlist[enumerate,2]{label=\\Alph*.}", undefined, ["A.", "B."]],
+    [
+      "\\setlist[enumerate,1]{label=\\Alph*.}\\setlist[enumerate]{label=\\roman*.}",
+      ["A."],
+      ["i.", "ii."],
+    ],
+    ["\\setlist[enumerate]{label=\\roman*.}\\setlist[enumerate]{nosep}", undefined, ["(a)", "(b)"]],
+    ["\\setlist[enumerate]{label=\\roman*.}\\setlist*[enumerate]{nosep}", ["i."], ["i.", "ii."]],
+    ["\\setlist[enumerate]{label*=\\arabic*.}", [""], ["", ""]],
+    ["\\setlist[2]{label=\\Alph*.}", undefined, ["", ""]],
+    ["\\setlist[itemize]{label=--}% \\setlist[enumerate]{label=x}", undefined, ["(a)", "(b)"]],
+    ["\\ifdefined\\x\\setlist[enumerate]{label=\\roman*.}\\fi", [""], ["", ""]],
+    ["\\newif\\ifdraft\\ifdraft\\setlist[enumerate]{label=x}\\fi", undefined, ["(a)", "(b)"]],
+  ])("follows the preamble: %s", (setup, outer, inner) => {
+    const { view } = open(two, doc(two, `${setup}\n`));
+    expect(view.protectedBlock).toBeUndefined();
+    expect(view.listMarkers?.labels).toEqual(outer);
+    expect(nestedMarkers(view.tree)).toEqual([inner]);
+  });
+
+  it("follows the preamble's bullets, and leaves an unknown one blank", () => {
+    const body = itemize("\\item A");
+    const marks = (setup: string) => open(body, doc(body, `${setup}\n`)).view.listMarkers?.labels;
+    expect(marks("\\renewcommand{\\labelitemi}{--}")).toEqual(["–"]);
+    expect(marks("\\setlist[itemize]{label=$\\circ$}")).toEqual(["◦"]);
+    expect(marks("\\renewcommand{\\labelitemi}{\\ding{111}}")).toEqual([""]);
+  });
+
+  it("does not guess a number a Beamer theme prints", () => {
+    const body = enumerate("\\item A", enumerate("\\setcounter{enumii}{2}", "\\item B"));
+    const source = `\\documentclass{beamer}\n\\begin{document}\n${body}\n\\end{document}\n`;
+    expect(nestedMarkers(open(body, source).view.tree)).toEqual([[""]]);
+  });
+});
+
+describe("turning a list into something else", () => {
+  const at = (text: string, field: (text: string) => number) => ({
+    block: 0,
+    field: field(text),
+    caret: 0,
+  });
+
+  it.each([
+    ["a label", enumerate("\\item[(a)] First", "\\item Last")],
+    ["a comment", enumerate("% why", "\\item First", "\\item Last")],
+    ["a closing comment", enumerate("\\item First", "% why", "\\item Last")],
+    ["setup", enumerate("\\setlength{\\itemsep}{0pt}", "\\item First", "\\item Last")],
+    ["an item with no text", enumerate("\\item First", "\\item \\foo{x}", "\\item Last")],
+    ["a counter", enumerate("\\setcounter{enumi}{3}", "\\item First", "\\item Last")],
+    ["an option", "\\begin{enumerate}[wide]\n\\item First\n\\item Last\n\\end{enumerate}"],
+  ])("does not offer paragraphs that would lose %s", (_, body) => {
+    const { source, session, paper, field } = open(body);
+    const point = at("First", field);
+    expect(paper.actions!(point)).not.toContain("paragraph");
+    expect(paper.transform!(paper.revision, point, 0, "paragraph")).toBe(false);
+    expect(session.source()).toBe(source);
+  });
+
+  it.each([
+    ["a readable list", "Some text"],
+    ["a list with an unknown command", "Some \\foo{x} text"],
+  ])("writes %s as paragraphs, and undoes it", (_, last) => {
+    const body = itemize("\\item First", `\\item ${last}`);
+    const { source, session, paper, field } = open(body);
+    const point = at("First", field);
+    expect(paper.actions!(point)).toContain("paragraph");
+    expect(paper.transform!(paper.revision, point, 0, "paragraph")).toBe(true);
+    const changed = doc(`First\n\n${last}`);
+    expect(session.source()).toBe(changed);
+    expect(createScientexSession(changed).paper.block(1).protectedBlock).toBeUndefined();
+    expect(paper.history(false)).toBe(true);
+    expect(session.source()).toBe(source);
+  });
+
+  it("changes the outer environment only, and keeps labels", () => {
+    const inner = itemize("\\item Inner");
+    const body = itemize("\\item[(a)] First", inner, "\\item Last");
+    const { source, session, paper, field } = open(body);
+    const point = at("Last", field);
+    expect(paper.transform!(paper.revision, point, 0, "orderedList")).toBe(true);
+    const changed = doc(enumerate("\\item[(a)] First", inner, "\\item Last"));
+    expect(session.source()).toBe(changed);
+    const reopened = createScientexSession(changed).paper.block(0);
+    expect(reopened.listMarkers?.labels).toEqual(["(a)", "1."]);
+    expect(paper.block(0).listMarkers).toEqual(reopened.listMarkers);
+    expect(nestedMarkers(paper.block(0).tree)).toEqual(nestedMarkers(reopened.tree));
+    expect(paper.history(false)).toBe(true);
+    expect(session.source()).toBe(source);
+  });
+
+  it("does not renumber a list with counter commands", () => {
+    const body = enumerate("\\item First", "\\setcounter{enumi}{3}", "\\item Last");
+    const { source, session, paper, field } = open(body);
+    const point = at("First", field);
+    expect(paper.actions!(point)).not.toContain("bulletList");
+    expect(paper.transform!(paper.revision, point, 0, "bulletList")).toBe(false);
+    expect(session.source()).toBe(source);
+  });
+});
+
+describe("splitting and joining", () => {
+  it("keeps an item's label on the first half, and its siblings' labels", () => {
+    const body = enumerate("\\item[(a)] First words", "\\item[(b)] Last");
+    const { source, session, paper, field } = open(body);
+    const point = { block: 0, field: field("First words"), caret: 5 };
+    expect(paper.transform!(paper.revision, point, 5, "split")).toBe(true);
+    expect(session.source()).toMatch(
+      /\\item\[\(a\)\] First\s*\n\\item\s+words\n\\item\[\(b\)\] Last/u,
+    );
+    expect(paper.block(0).listMarkers?.labels).toEqual(["(a)", "1.", "(b)"]);
+    expect(createScientexSession(session.source()).paper.block(0).listMarkers?.labels).toEqual([
+      "(a)",
+      "1.",
+      "(b)",
+    ]);
+    expect(paper.history(false)).toBe(true);
+    expect(session.source()).toBe(source);
+  });
+
+  it.each([
+    ["a label", enumerate("\\item First", "\\item[(b)] Last")],
+    ["a comment", enumerate("\\item First", "% why", "\\item Last")],
+  ])("does not offer a join that would lose %s", (_, body) => {
+    const { source, session, paper, field } = open(body);
+    const end = { block: 0, field: field("First"), caret: 5 };
+    const start = { block: 0, field: field("Last"), caret: 0 };
+    expect(paper.actions!(end)).not.toContain("joinNext");
+    expect(paper.actions!(start)).not.toContain("joinPrevious");
+    expect(paper.transform!(paper.revision, end, 5, "joinNext")).toBe(false);
+    expect(paper.transform!(paper.revision, start, 0, "joinPrevious")).toBe(false);
+    expect(session.source()).toBe(source);
+  });
+
+  it.each([
+    ["a labelled item", enumerate("\\item First", "\\item[(b)] ")],
+    ["a list with a comment", enumerate("% why", "\\item ")],
+    ["a list with a counter", enumerate("\\setcounter{enumi}{3}", "\\item ")],
+  ])("does not leave %s by deleting it", (_, body) => {
+    const { source, session, paper } = open(body);
+    const point = { block: 0, field: paper.block(0).fields.length - 1, caret: 0 };
+    expect(paper.actions!(point)).not.toContain("split");
+    expect(paper.transform!(paper.revision, point, 0, "split")).toBe(false);
+    expect(session.source()).toBe(source);
+  });
+
+  it("splits and rejoins an item beside an unreadable one", () => {
+    const body = itemize("\\item First words", "\\item \\foo{x}", "\\item Last");
+    const { source, session, paper, field } = open(body);
+    const point = { block: 0, field: field("First words"), caret: 5 };
+    expect(paper.actions!(point)).toContain("split");
+    expect(paper.transform!(paper.revision, point, 5, "split")).toBe(true);
+    expect(session.source()).toMatch(/\\item First\s*\n\\item\s+words\n\\item \\foo\{x\}/u);
+    expect(paper.block(0).tree).toMatchObject({ items: { length: 4 } });
+    const second = { block: 0, field: field("words"), caret: 0 };
+    expect(paper.transform!(paper.revision, second, 0, "joinPrevious")).toBe(true);
+    expect(paper.block(0).tree).toMatchObject({ items: { length: 3 } });
+    expect(paper.history(false)).toBe(true);
+    expect(paper.history(false)).toBe(true);
+    expect(session.source()).toBe(source);
+  });
+
+  it.each([
+    ["a footnote", itemize("\\item Text\\footnote{Some note} end"), "Some note"],
+    ["bold text", itemize("\\item Text \\textbf{Some note} end"), "Some note"],
+    ["a quotation", itemize("\\item Text\n\\begin{quote}Some note\\end{quote}"), "Some note"],
+  ])("never writes an item inside %s", (_, body, text) => {
+    const { source, session, paper, field } = open(body);
+    const point = { block: 0, field: field(text), caret: 4 };
+    expect(paper.actions!(point) ?? []).not.toContain("split");
+    expect(paper.transform!(paper.revision, point, 4, "split")).toBe(false);
+    expect(session.source()).toBe(source);
+  });
+
+  it("refuses an edit made against an older revision", () => {
+    const body = itemize("\\item First", "\\item \\foo{x}");
+    const { source, session, paper, field } = open(body);
+    const point = { block: 0, field: field("First"), caret: 2 };
+    const stale = paper.revision;
+    expect(paper.replace(stale, point, "Firsts")).toBe(true);
+    const changed = session.source();
+    expect(changed).not.toBe(source);
+    expect(paper.transform!(stale, point, 2, "split")).toBe(false);
+    expect(session.source()).toBe(changed);
+  });
+});

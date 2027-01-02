@@ -5,13 +5,7 @@ import { latexDirectionOpening } from "../latexLanguage";
 import { latexLengthInches } from "../latexVisualLayout";
 import { macroOrigins } from "./inkBlockMacros";
 import { latexListingDefaults } from "../latexLiteral";
-import { latexCounterLabel, latexDocumentCommand } from "../latexDocumentStructure";
-import {
-  latexListBullet,
-  latexListLabelPresentation,
-  parseLatexListOptions,
-} from "../latexListOptions";
-import { LATEX_COUNTER_STYLES } from "../latexListNumbering";
+import { latexDocumentCommand } from "../latexDocumentStructure";
 import { latexSourceArgument, latexSourceCommands } from "../latexSourceSyntax";
 import { latexHeadingSource } from "../latexHeadingSource";
 import {
@@ -44,7 +38,6 @@ import {
   unwrapEnvironment,
   hasEditableRun,
   registerCell,
-  readListItems,
   withTypedSpaces,
 } from "./inkFields";
 import {
@@ -55,6 +48,7 @@ import {
 } from "./inkFloats";
 import {
   readDescriptionBlock,
+  readSubBlock,
   readAlgorithmBlock,
   readInnerSequence,
   readColorBoxBlock,
@@ -65,6 +59,8 @@ import {
   readBasicBox,
   readFramedFigure,
 } from "./inkEmbedded";
+import { protectedBlockLabel } from "./inkProtected";
+import { readListBlock } from "./inkLists";
 
 export interface Entry {
   view: InkBlock;
@@ -87,34 +83,10 @@ export interface Entry {
   title: TitleSource | undefined;
 }
 
-export function protectedBlockLabel(block: LatexVisualSourceBlock): string {
-  const { node, source } = block;
-  const attrs = node.attrs;
-  if (attrs?.kind === "title") return "Title block";
-  if (attrs?.kind === "table" || /\\begin\{(?:table|tabular|longtable)\b/u.test(source))
-    return "Table";
-  if (
-    attrs?.kind === "figure" ||
-    attrs?.kind === "figureLayout" ||
-    /\\begin\{figure\b/u.test(source)
-  )
-    return "Figure";
-  if (attrs?.kind === "slide" || attrs?.environment === "frame" || /\\begin\{frame\b/u.test(source))
-    return "Slide";
-  if (attrs?.kind === "algorithm" || /\\begin\{algorithm/u.test(source)) return "Algorithm";
-  if (
-    node.type === "latexDisplayMath" ||
-    /\\begin\{(?:equation|align|eqnarray|gather|multline|subequations)/u.test(source)
-  )
-    return "Equation";
-  if (typeof attrs?.environment === "string" && attrs.environment)
-    return `Source block (${attrs.environment})`;
-  const env = /\\begin\{([A-Za-z][A-Za-z0-9*]*)\}/u.exec(source);
-  if (env) return `Source block (${env[1]})`;
-  return "LaTeX source block";
-}
 function applyEmbedded(state: BlockState, embedded: InkEmbeddedBlock | null): InkNode | null {
   if (!embedded) return null;
+  if (embedded.list) state.list = embedded.list;
+  if (embedded.listMarkers) state.listMarkers = embedded.listMarkers;
   if (embedded.description) state.description = embedded.description;
   if (embedded.examList) state.examList = embedded.examList;
   if (embedded.algorithm) state.algorithm = embedded.algorithm;
@@ -231,6 +203,9 @@ function readRaw(state: BlockState): InkNode | null | undefined {
       return readHeading(state);
     const desc = state.context.statements.get(state.block.id);
     const rawEnv = /^\\begin\{([A-Za-z]+\*?)\}/u.exec(state.source.trim())?.[1];
+    // A child may be unreadable while the wrapper and the surrounding prose are intact.
+    if (state.node.attrs?.sourceMeta?.partialList)
+      return applyEmbedded(state, readListBlock(state, state.block, 0, 0, readSubBlock));
     if (
       (rawEnv === "quote" || rawEnv === "quotation") &&
       !state.context.customEnvs.has(rawEnv) &&
@@ -314,24 +289,6 @@ function readRaw(state: BlockState): InkNode | null | undefined {
     if (/^\\begin\{algorithm(?:ic)?\b/u.test(state.source.trim())) {
       const alg = applyEmbedded(state, readAlgorithmBlock(state, state.source, 0, state.block.id));
       if (alg) return alg;
-    }
-    // Mixed verbatim/prose and multi-paragraph list items can arrive without
-    // block metadata. Require a complete flow parse before exposing any fields.
-    const rawList = /^\\begin\{(itemize|enumerate)\}\s*\\item(?![A-Za-z])[\s\S]*\\end\{\1\}$/u.test(
-      state.source.trim(),
-    );
-    if (rawList && !/\\item\s*\[|\\begin\{(?:itemize|enumerate)\}\s*\[/u.test(state.source)) {
-      const trimmed = state.source.trim();
-      const parsed = cell(state, trimmed, state.source.indexOf(trimmed), true);
-      const list = parsed.kind === "row" && parsed.items.length === 1 && parsed.items[0];
-      if (
-        !list ||
-        list.kind !== "row" ||
-        (list.presentation !== "list" && list.presentation !== "orderedList")
-      )
-        return null;
-      state.list = list.presentation === "orderedList" ? "ordered" : "bullet";
-      return { kind: "row", items: list.items };
     }
     if (/^\\begin\{verbatim\*?\}/u.test(state.source.trim()))
       return cell(state, state.source, 0, true);
@@ -817,64 +774,8 @@ function readText(state: BlockState): InkNode | null | undefined {
   if (state.node.type === "orderedList" && attrs?.latexExamList) {
     return applyEmbedded(state, readExamListBlock(state, state.source, 0, state.node, 0));
   }
-  if (state.node.type === "bulletList" || state.node.type === "orderedList") {
-    const meta = attrs?.sourceMeta;
-    if (
-      meta?.raw !== state.source ||
-      !Array.isArray(meta.items) ||
-      attrs?.resume ||
-      !/^\\begin\{(?:itemize|enumerate)\}/u.test(state.source)
-    )
-      return null;
-    state.list = state.node.type === "orderedList" ? "ordered" : "bullet";
-    if (attrs?.latexListOptions) {
-      const options = parseLatexListOptions(attrs.latexListOptions);
-      if (!options || options.resume) return null;
-      const format =
-        options.label && state.list === "ordered"
-          ? latexListLabelPresentation(options.label)
-          : null;
-      const bullet =
-        options.label && state.list === "bullet" ? latexListBullet(options.label) : null;
-      if (options.label && !format && !bullet) return null;
-      if (format || bullet || options.start !== 1) {
-        // Do not invent counter values for a list with an explicit step or label.
-        if (
-          state.node.content?.some(
-            (child) =>
-              child.attrs?.latexCounterStep ||
-              child.attrs?.latexItemNumbers ||
-              child.attrs?.sourceMeta?.itemSource !== undefined,
-          )
-        )
-          return null;
-        const counter =
-          Object.entries(LATEX_COUNTER_STYLES).find(([, v]) => v === format?.style)?.[0] ??
-          "arabic";
-        const font = format?.font;
-        state.listMarkers = {
-          labels: meta.items.map(
-            (_, j) =>
-              bullet ??
-              (format?.prefix ?? "") +
-                latexCounterLabel(options.start + j, counter) +
-                (format?.suffix ?? "."),
-          ),
-          style:
-            font === "textbf"
-              ? "bold"
-              : font === "textsc"
-                ? "small-caps"
-                : font === "textit" || font === "emph"
-                  ? "italic"
-                  : "normal",
-        };
-      }
-    }
-    const items = readListItems(state, state.source, 0, meta.items);
-    if (!items) return null;
-    return { kind: "row", items };
-  }
+  if (state.node.type === "bulletList" || state.node.type === "orderedList")
+    return applyEmbedded(state, readListBlock(state, state.block, 0, 0, readSubBlock));
 }
 
 function readFigure(state: BlockState, attrs = state.node.attrs): InkNode | null | undefined {

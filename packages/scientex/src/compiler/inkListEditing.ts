@@ -1,7 +1,9 @@
 import type { InkAction, InkPoint } from "../display";
 import type { EditContext, EditTarget } from "./inkEditContext";
 import type { Entry } from "./inkProjection";
+import { listItems } from "./inkLists";
 import type { LatexListItemSource } from "./lists";
+import { isBalancedLatexSlice } from "./syntax";
 
 type Item = {
   items: readonly LatexListItemSource[];
@@ -23,7 +25,7 @@ function itemAt(entry: Entry, p: InkPoint) {
   if (!field) return;
   const start = entry.ranges[p.field]!;
   const slideList = slideLists.get(field);
-  const meta = entry.view.slide ? slideList : entry.block.node.attrs?.sourceMeta;
+  const meta = entry.view.slide ? slideList : { items: listItems(entry.block) };
   if (
     !meta?.items ||
     field.math ||
@@ -51,15 +53,23 @@ function itemAt(entry: Entry, p: InkPoint) {
         return;
       return here;
     }
+    const origin = base + item.bodyFrom;
     const child = item.blocks.find(
-      (b) =>
-        b.node.attrs?.sourceMeta?.items &&
-        start >= base + item.bodyFrom + b.from &&
-        start < base + item.bodyFrom + b.to,
+      (b) => listItems(b) && start >= origin + b.from && start < origin + b.to,
     );
-    const nested = child?.node.attrs?.sourceMeta?.items;
-    if (!child || !nested) {
-      if (start < base + item.bodyFrom && item.bodyFrom !== item.bodyTo) return;
+    const nested = child && listItems(child);
+    if (!nested) {
+      if (item.bodyFrom === item.bodyTo) return here;
+      // Only text directly in the item can take a new \item. An argument, a quotation
+      // or a table cell inside it cannot.
+      const text = item.blocks.find((b) => start >= origin + b.from && start <= origin + b.to);
+      if (
+        !text ||
+        (text.node.type !== "paragraph" &&
+          (text.node.type !== "latexRawBlock" || /^\\begin\s*\{/u.test(text.source))) ||
+        !isBalancedLatexSlice(entry.source.slice(origin + text.from, start))
+      )
+        return;
       return here;
     }
     base += item.bodyFrom + child.from;
@@ -67,6 +77,69 @@ function itemAt(entry: Entry, p: InkPoint) {
     items = nested;
     parent = here;
   }
+}
+
+// What lies between two joined items is deleted. Keep them apart when that is more than a marker.
+function joinRange(entry: Entry, here: Item, field: number, previous: boolean) {
+  const { items, index, base } = here;
+  const j = previous ? index : index + 1;
+  // A slide join has two verified, single-field items. Use their live
+  // edges so an empty item keeps the newline before the closing command.
+  const right = previous ? field : field + 1;
+  const from = entry.view.slide
+    ? entry.ranges[right - 1]! + entry.view.fields[right - 1]!.text.length
+    : base + items[j - 1]!.bodyTo;
+  const to = entry.view.slide ? entry.ranges[right]! : base + items[j]!.bodyFrom;
+  return /^\s*\\item\s*$/u.test(entry.source.slice(from, to)) ? { from, to } : null;
+}
+
+// Splitting an empty last item leaves the list. The item goes, and with its only item the list.
+function leavesList(entry: Entry, { items, index, base }: Item) {
+  const item = items[index]!;
+  if (item.bodyFrom !== item.bodyTo || index < items.length - 1) return null;
+  const from = base + item.from,
+    to = base + item.to;
+  const lead = index
+    ? ""
+    : entry.source
+        .slice(base, from)
+        .replace(/^\\begin\{(?:itemize|enumerate)\}\s*(?:\[(?:[^[\]{}%]|\{[^{}%]*\})*\])?/u, "");
+  return {
+    from,
+    to,
+    allowed: !entry.view.slide && !lead.trim() && /^\\item\s*$/u.test(entry.source.slice(from, to)),
+  };
+}
+
+/** What a whole list can become without losing a label, a comment or a counter command. */
+export function listConversion(entry: Entry) {
+  const { source } = entry;
+  const opening = /^\\begin\{(itemize|enumerate)\}(?!\s*\[)/u.exec(source);
+  const items = listItems(entry.block);
+  if (!opening || !items?.length || /counter\s*\{\s*enum/u.test(source)) return null;
+  const environment = opening[1] as "itemize" | "enumerate";
+  const end = `\\end{${environment}}`;
+  const close = source.lastIndexOf(end);
+  if (source.slice(close).trimEnd() !== end) return null;
+  let at = opening[0].length;
+  let bodies: string[] | null = [];
+  for (const item of items) {
+    const outside = source.slice(at, item.from) + source.slice(item.bodyTo, item.to);
+    // Each body must be one block with text to hold the caret.
+    if (
+      outside.trim() ||
+      !/^\\item\s*$/u.test(source.slice(item.from, item.bodyFrom)) ||
+      (item.bodyFrom !== item.bodyTo &&
+        (item.blocks.length !== 1 ||
+          !entry.ranges.some((start) => start >= item.bodyFrom && start <= item.bodyTo)))
+    ) {
+      bodies = null;
+      break;
+    }
+    bodies.push(source.slice(item.bodyFrom, item.bodyTo));
+    at = item.to;
+  }
+  return { environment, close, bodies };
 }
 
 export function listActions(entry: Entry, p: InkPoint, actions: InkAction[]) {
@@ -86,9 +159,15 @@ export function listActions(entry: Entry, p: InkPoint, actions: InkAction[]) {
     if (p.caret === field.text.length && adjacent(1)) actions.push("joinNext");
     return;
   }
-  actions.push("split");
-  if (index && at === base + current.bodyFrom) actions.push("joinPrevious");
-  if (index + 1 < items.length && at === base + current.bodyTo) actions.push("joinNext");
+  if (leavesList(entry, here)?.allowed !== false) actions.push("split");
+  if (index && at === base + current.bodyFrom && joinRange(entry, here, p.field, true))
+    actions.push("joinPrevious");
+  if (
+    index + 1 < items.length &&
+    at === base + current.bodyTo &&
+    joinRange(entry, here, p.field, false)
+  )
+    actions.push("joinNext");
 }
 
 export function editList(edit: EditContext, target: EditTarget, action: InkAction) {
@@ -105,7 +184,8 @@ export function editList(edit: EditContext, target: EditTarget, action: InkActio
       ? source.slice(source.lastIndexOf("\n", pos - 1) + 1, pos)
       : "";
   const line = (pos: number) => eol + indent(pos) + "\\item ";
-  function replace(value: string, offset: number) {
+  // `count` is how many items the list at `offset` must then have.
+  function replace(value: string, offset: number, count: number) {
     const next = compile(current, value);
     if (!next || (current.view.slide ? !next.view.slide : !next.view.list)) return false;
     const field = next.ranges.findIndex(
@@ -115,35 +195,22 @@ export function editList(edit: EditContext, target: EditTarget, action: InkActio
         !next.view.fields[j]!.math,
     );
     if (field < 0) return false;
-    if (current.view.slide) {
-      const list = slideLists.get(next.view.fields[field]!);
-      if (list?.base !== base || list.items.length !== items.length + (action === "split" ? 1 : -1))
-        return false;
-    }
-    return commit({
-      at: i,
-      before,
-      after: { items: [next], point: { block: i, field, caret: offset - next.ranges[field]! } },
-    });
+    const point = { block: i, field, caret: offset - next.ranges[field]! };
+    if (current.view.slide && slideLists.get(next.view.fields[field]!)?.base !== base) return false;
+    if (itemAt(next, point)?.items.length !== count) return false;
+    return commit({ at: i, before, after: { items: [next], point } });
   }
   if (action !== "split") {
     if (end !== p.caret) return false;
-    const j = action === "joinPrevious" ? index : index + 1;
-    // A slide join has two verified, single-field items. Use their live
-    // edges so an empty item keeps the newline before the closing command.
-    const right = action === "joinPrevious" ? k : k + 1;
-    const from = current.view.slide
-      ? current.ranges[right - 1]! + current.view.fields[right - 1]!.text.length
-      : base + items[j - 1]!.bodyTo;
-    const to = current.view.slide ? current.ranges[right]! : base + items[j]!.bodyFrom;
-    if (!/^\s*\\item\s*$/u.test(source.slice(from, to))) return false;
-    return replace(source.slice(0, from) + source.slice(to), from);
+    const range = joinRange(current, here, k, action === "joinPrevious");
+    if (!range) return false;
+    const { from, to } = range;
+    return replace(source.slice(0, from) + source.slice(to), from, items.length - 1);
   }
-  if (item.bodyFrom === item.bodyTo && index === items.length - 1) {
-    if (current.view.slide) return false;
-    const from = base + item.from,
-      to = base + item.to;
-    if (!/^\\item\s*$/u.test(source.slice(from, to))) return false;
+  const leaving = leavesList(current, here);
+  if (leaving) {
+    if (!leaving.allowed) return false;
+    const { from, to } = leaving;
     // Drop just the empty item's line, leaving the closing command's indent intact.
     const cut = from - indent(from).length;
     const until = Math.max(from + 5, to - indent(to).length);
@@ -153,7 +220,11 @@ export function editList(edit: EditContext, target: EditTarget, action: InkActio
       const prefix = index
         ? keptSource.slice(0, close - (until - cut))
         : source.slice(0, base).trimEnd();
-      return replace(prefix + insert + source.slice(close), prefix.length + insert.length);
+      return replace(
+        prefix + insert + source.slice(close),
+        prefix.length + insert.length,
+        parent.items.length + 1,
+      );
     }
     const empty = compileFresh("", gap, "after-list");
     const kept = index ? compile(current, keptSource, false, eol + eol) : null;
@@ -173,5 +244,5 @@ export function editList(edit: EditContext, target: EditTarget, action: InkActio
   const tail = source.slice(start + end);
   // Whitespace immediately after the item marker is syntax, not a field.
   const spaces = target.field.text.slice(end).match(/^[ \t]*/u)![0].length;
-  return replace(prefix + tail, prefix.length + spaces);
+  return replace(prefix + tail, prefix.length + spaces, items.length + 1);
 }

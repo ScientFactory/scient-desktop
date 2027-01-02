@@ -1,5 +1,3 @@
-import { latexListOverlayShown, withLatexBeamerSetup } from "../latexBeamer";
-import { itemOpening } from "./lists";
 import { slideMathOptions } from "./inkSlideMath";
 import { emptyTableMath } from "./fields";
 import { inkProse, numberedDisplays, type InkContext } from "./inkProse";
@@ -115,6 +113,11 @@ export class BlockState {
   table: InkBlock["table"];
   heading: InkBlock["heading"];
   list: InkBlock["list"];
+  itemizeDepth = 0;
+  enumerateDepth = 0;
+  get inList() {
+    return this.itemizeDepth > 0 || this.enumerateDepth > 0;
+  }
   listMarkers: InkBlock["listMarkers"];
   description: InkBlock["description"];
   examList: InkBlock["examList"];
@@ -153,13 +156,14 @@ export class BlockState {
   figure = false;
   hasProtectedChip = false;
   hasOpaqueChip = false;
-  // Slide displays keep their children outside view.tree. Record the
-  // registered roots in field order for selection and clipboard traversal.
+  // In a list or slide, adjacent fields can belong to different source
+  // objects. Keep the registered roots in field order for range edits.
   sourceCells?: { tree: InkNode; first: number; last: number; from: number; to: number }[];
   protectedRanges?: { from: number; to: number }[];
   protect(from: number, to: number) {
     this.hasProtectedChip = this.hasOpaqueChip = true;
-    if (this.node.attrs?.layout?.kind === "slide") (this.protectedRanges ??= []).push({ from, to });
+    if (this.sourceCells || this.inList || this.node.attrs?.layout?.kind === "slide")
+      (this.protectedRanges ??= []).push({ from, to });
   }
   offset = 0;
   nestedDisplay = 0;
@@ -268,6 +272,26 @@ export function displayCell(state: BlockState, value: string, base: number) {
   return tree;
 }
 
+// With no text beside it, a bare placeholder says nothing. Show the command it stands for.
+function nameChips(node: InkNode, value: string): void {
+  if (node.kind === "row") for (const item of node.items) nameChips(item, value);
+  if (node.kind !== "symbol" || !node.chip || node.text !== "⬚") return;
+  node.text += " " + value.slice(node.from, node.to).replace(/\s+/gu, " ");
+}
+
+// A URL or a label key prints characters that are commands elsewhere. Typing cannot write
+// them back unchanged, so show them as fixed text between the fields around them.
+function fixLiterals(node: InkNode, depth = 0): InkNode {
+  if (node.kind === "row") {
+    node.items = node.items.map((item) => fixLiterals(item, depth + 1));
+    return node;
+  }
+  // Depth 1 is the running text itself. Only an argument holds literal characters.
+  return depth > 1 && node.kind === "run" && !node.math && unsafeFieldText(node, node.text)
+    ? { kind: "symbol", prose: true, text: node.text, from: node.from, to: node.to }
+    : node;
+}
+
 export function cell(
   state: BlockState,
   value: string,
@@ -275,7 +299,8 @@ export function cell(
   flow = false,
   proof = false,
   // `atoms` also takes a field that holds only references or chips, with no text to edit.
-  allowChips: boolean | "atoms" = false,
+  // `literals` also shows a URL or key that cannot be typed into.
+  allowChips: boolean | "atoms" | "literals" = false,
   tableCell = false,
 ): InkNode {
   // Recover an empty inline slot at its actual source position. Do not
@@ -310,7 +335,7 @@ export function cell(
           if (kind !== "reference") opaque = true;
         },
       });
-      if (fallback && (allowChips === "atoms" || hasEditableRun(fallback))) {
+      if (fallback && (typeof allowChips === "string" || hasEditableRun(fallback))) {
         tree = fallback;
         if (usedChip) state.hasProtectedChip = true;
         if (opaque) state.protect(base, base + value.length);
@@ -321,6 +346,10 @@ export function cell(
       return { kind: "row", items: [] };
     }
     state.rich = true;
+    if (allowChips === "literals") {
+      tree = fixLiterals(tree);
+      if (!hasEditableRun(tree)) nameChips(tree, value);
+    }
   }
   return registerCell(state, tree, value, base, flow, tableCell);
 }
@@ -497,7 +526,7 @@ export function registerCell(
   const last = tree.kind === "row" ? tree.items.at(-1) : undefined;
   if (
     (state.node.type === "paragraph" ||
-      state.list ||
+      state.inList ||
       (flow && last?.kind === "row" && last.presentation === "math") ||
       (tableCell && /\$\{[^$]*\}\$$/u.test(value))) &&
     tree.kind === "row" &&
@@ -515,7 +544,7 @@ export function registerCell(
   }
   const first = state.fields.length;
   visit(tree);
-  if (state.node.attrs?.layout?.kind === "slide") {
+  if (state.sourceCells || state.inList || state.node.attrs?.layout?.kind === "slide") {
     (state.sourceCells ??= []).push({
       tree,
       first,
@@ -544,95 +573,18 @@ export function unwrapEnvironment(
 // Beamer slots and list items end at the last non-space token. Keep a space
 // typed after it in the same editable run while leaving line breaks, indentation
 // and the following command outside the field.
-export function proseCell(state: BlockState, value: string, base: number, flow = true) {
+export function proseCell(
+  state: BlockState,
+  value: string,
+  base: number,
+  flow = true,
+  allowChips: true | "literals" = true,
+) {
   if (state.node.attrs?.layout?.kind === "slide" && value) {
     const end = base + value.length;
     let to = end;
     while (state.source[to] === " ") to++;
     if (to > end) value += state.source.slice(end, to);
   }
-  return cell(state, value, base, flow, false, true);
-}
-
-export function readListItems(
-  state: BlockState,
-  listSource: string,
-  baseOffset: number,
-  listItems: readonly {
-    from: number;
-    bodyFrom: number;
-    bodyTo: number;
-    blocks?: readonly {
-      node: LatexVisualSourceBlock["node"];
-      from: number;
-      to: number;
-      source: string;
-    }[];
-  }[],
-): InkNode[] | null {
-  const result: InkNode[] = [];
-  for (const item of listItems) {
-    const prefix = listSource.slice(item.from, item.bodyFrom);
-    if (!/^\\item(?:\s*\[[^\]\r\n]*\])?\s*$/u.test(prefix)) {
-      const deck = state.context.setup?.beamer;
-      if (!deck?.enabled) return null;
-      const opening = withLatexBeamerSetup(deck, () => itemOpening(prefix, 0));
-      if (!opening || opening === "unread" || opening.length !== prefix.length) return null;
-      for (const [spec] of prefix.matchAll(/<[^<>{}\r\n]*>/gu))
-        if (!latexListOverlayShown(spec, deck)) return null;
-    }
-    // An empty item owns whitespace up to the next command. Insert before
-    // the newline so typing doesn't consume the separator or indent the body.
-    if (item.bodyFrom === item.bodyTo) {
-      const lead = listSource.slice(item.from, item.bodyFrom);
-      const newline = lead.search(/[\r\n]/u);
-      const insertion = newline < 0 ? item.bodyFrom : item.from + newline;
-      result.push(cell(state, "", baseOffset + insertion));
-      continue;
-    }
-    if (!item.blocks?.length) return null;
-    if (item.blocks.length === 1 && item.blocks[0]!.node.type === "paragraph") {
-      result.push(
-        proseCell(
-          state,
-          listSource.slice(item.bodyFrom, item.bodyTo),
-          baseOffset + item.bodyFrom,
-          false,
-        ),
-      );
-      continue;
-    }
-    const parts: InkNode[] = [];
-    let cursor = item.bodyFrom;
-    for (const child of item.blocks) {
-      const idx = listSource.indexOf(child.source, cursor);
-      if (idx < 0 || idx + child.source.length > item.bodyTo) return null;
-      if (child.node.type === "paragraph") {
-        parts.push(proseCell(state, child.source.trimEnd(), baseOffset + idx));
-      } else if (
-        !child.node.attrs?.lockedSource &&
-        (child.node.type === "latexDisplayMath" || /^\\begin\{verbatim\*?\}/u.test(child.source))
-      ) {
-        // An item can contain prose, then a display or literal, then prose again.
-        // Keep the child delimiters for the flow reader and map every field
-        // against the original list, including indentation and line endings.
-        parts.push(cell(state, child.source, baseOffset + idx, true, false, true));
-      } else if (child.node.type === "bulletList" || child.node.type === "orderedList") {
-        const childMeta = child.node.attrs?.sourceMeta;
-        if (!Array.isArray(childMeta?.items)) return null;
-        const nested = readListItems(state, child.source, baseOffset + idx, childMeta.items);
-        if (!nested) return null;
-        parts.push({
-          kind: "row",
-          presentation: child.node.type === "orderedList" ? "orderedList" : "list",
-          items: nested,
-        });
-      } else {
-        return null;
-      }
-      cursor = idx + child.source.length;
-    }
-    result.push(parts.length === 1 ? parts[0]! : { kind: "row", items: parts });
-  }
-  return result;
+  return cell(state, value, base, flow, false, allowChips);
 }
