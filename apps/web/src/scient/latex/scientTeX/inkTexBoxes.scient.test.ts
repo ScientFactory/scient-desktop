@@ -98,7 +98,16 @@ it.each([
   // Finite stretch leaves a natural width. Math units belong to \mskip alone.
   [raw`a\hskip 1em plus 2pt minus.5pt b`, `"a"<1text em>"b"`],
   [raw`a\mskip 9mu plus 1mu b`, `"a"<0.5em>"b"`],
-  [raw`a\hskip 0pt plus 1fil b`, "unread"],
+  [raw`a\hskip 0pt plus 1fil b`, `"a""b"`],
+  [raw`a\hskip 1,5pt plus 2filll minus .5em b`, `"a"<1.5pt>"b"`],
+  [raw`a\hspace*{- 1truecm}b`, `"a"<-28.453pt>"b"`],
+  [raw`a\hspace{1000 pt minus 1fil}b`, `"a"<1000pt>"b"`],
+  [raw`a\mskip 9mu plus 1fill b`, `"a"<0.5em>"b"`],
+  [raw`a\mspace{-\thinmuskip}b`, `"a"<-0.167em>"b"`],
+  [raw`a\hskip 12pt plus \unknown b`, "unread"],
+  [raw`a\hskip 2\em b`, "unread"],
+  [raw`a\hskip 2fil b`, "unread"],
+  [raw`a\kern 7\unknown b`, "unread"],
   [raw`a\hskip 3mu b`, "unread"],
   [raw`a\mskip 1em b`, "unread"],
   [raw`a\hskip\parindent b`, "unread"],
@@ -162,6 +171,36 @@ function open(body: string, preamble = "") {
     paper.replace(paper.revision, { block: 0, field: at(text), caret: next.length }, next);
   return { source, session, paper, at, type };
 }
+
+it("measures spacing against the document and keeps custom lengths with the formula", () => {
+  for (const [length, width] of [
+    [raw`.5\textwidth`, "172.5"],
+    [raw`0.1\linewidth`, "34.5"],
+    [raw`2\baselineskip`, "24"],
+    [raw`\fill`, ""],
+    [raw`\mylength`, ""],
+    [raw`\dimexpr3em+2pt\relax`, ""],
+  ] as const) {
+    const { source, session, paper, type } = open(
+      raw`\begin{equation}a\hspace{${length}}b\end{equation}`,
+    );
+    const block = paper.block(0);
+    expect(block.protectedBlock, length).toBeUndefined();
+    expect(print(block.tree!), length).toEqual(`"a"${width ? `<${width}pt>` : ""}"b"`);
+    expect(type("b", "bc")).toBe(true);
+    expect(session.source()).toBe(source.replace("}b", "}bc"));
+    expect(paper.history(false)).toBe(true);
+    expect(session.source()).toBe(source);
+  }
+});
+
+it("uses the same document dimensions inside a macro and in the formula", () => {
+  const { paper } = open(
+    raw`Let $a\gap b\hspace{.5\textwidth}c$ hold.`,
+    raw`\newcommand{\gap}{\hspace{.5\textwidth}}`,
+  );
+  expect(print(paper.block(0).tree!)).toContain(`"a"<172.5pt>"b"<172.5pt>"c"`);
+});
 
 it("edits the text of a box and the argument of a mathchoice, and restores the source", () => {
   const body = raw`Let $\vec{p}+a\raise .5ex\hbox{$q$}\rlap/s$ hold.`;

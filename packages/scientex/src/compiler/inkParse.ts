@@ -671,6 +671,7 @@ function spansAlignment(
 }
 
 export interface ParseMathOptions {
+  readonly lengths?: ReadonlyMap<string, number>;
   /** Undefined for an ordinary command, null for an unsupported overlay. */
   overlay?: (
     source: string,
@@ -1196,11 +1197,14 @@ export function parseMath(
       const group = skipBalanced("{", "}");
       if (!group) return;
       const arg = source.slice(group.from, group.to);
-      const read = readMathLength(arg, name);
+      const read = readMathLength(arg, name, options?.lengths);
       if (read && !arg.slice(read.end).trim()) return read.length;
+      // A private length may have no preview. The braces still delimit
+      // its source exactly, so adjoining math can be edited independently.
+      if (name === "hspace" || name === "mspace") return { width: 0, unit: "pt" };
       return;
     }
-    const read = readMathLength(source.slice(pos, end), name);
+    const read = readMathLength(source.slice(pos, end), name, options?.lengths);
     if (!read) return;
     pos += read.end;
     return read.length;
@@ -1358,6 +1362,7 @@ export function parseMath(
         following: followingToken(source, pos, end, options?.expansion?.following),
       },
       display,
+      ...(options?.lengths ? { lengths: options.lengths } : {}),
       ...(options?.overlay ? { overlay: options.overlay } : {}),
       ...(boundary
         ? {

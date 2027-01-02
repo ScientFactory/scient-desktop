@@ -48,7 +48,8 @@ import {
 import { SCIENTIFIC_ENVIRONMENTS } from "./rich";
 import { latexDocumentColors } from "../latexColorBoxes";
 import { plainTitle } from "./inkTitle";
-import { latexFrontMatterFields } from "../latexFrontMatterFields";
+import type { LatexVisualLayoutProfile } from "../latexVisualLayout";
+import { documentLengths } from "./inkMathLength";
 import { latexHeadingLevel, latexHeadingSource } from "../latexHeadingSource";
 import type { DocumentMathMacro } from "../latexDocumentMacros";
 import { inlineLatexLiteral, latexInlineLiteralLocked } from "../latexLiteral";
@@ -91,6 +92,8 @@ export type InkContext = {
   skipped: ReadonlySet<string>;
   fontScales: Readonly<Record<string, number>>;
   fontSizePt: number;
+  documentClass: string;
+  lengths: ReadonlyMap<string, number>;
   destinations: Map<string, number>;
   equationTargets: Map<string, string>;
   bibliography?: CitationIndex;
@@ -195,10 +198,9 @@ export function inkContext(
   blocks: readonly LatexVisualSourceBlock[],
   preamble: string,
   fontScales: InkContext["fontScales"],
-  fontSizePt: number,
+  layout: LatexVisualLayoutProfile,
   setup?: LatexVisualSetup,
   external?: InkBibliography,
-  ruledTitle = false,
 ): InkContext {
   const colors = latexDocumentColors(preamble);
   const customEnvs = parseCustomEnvironments(preamble, colors, fontScales);
@@ -555,7 +557,9 @@ export function inkContext(
     colors,
     customEnvs,
     fontScales,
-    fontSizePt,
+    fontSizePt: layout.fontSizePt,
+    documentClass: layout.documentClass,
+    lengths: documentLengths(layout, preamble),
     preamble,
     setup,
     statements,
@@ -568,7 +572,7 @@ export function inkContext(
     headingsList,
     labelsList,
     citationsList,
-    title: plainTitle(preamble, blocks, ruledTitle),
+    title: plainTitle(preamble, blocks, layout.ruledTitle ?? false),
   };
 }
 
@@ -1677,7 +1681,7 @@ export function inkProse(
   }
   // `\keywords{One \and Two}` where the class prints it in place.
   function readKeywords(cursor: number): boolean | undefined {
-    const title = SPRINGER_KEYWORDS.get(latexFrontMatterFields(context.preamble).documentClass);
+    const title = SPRINGER_KEYWORDS.get(context.documentClass);
     const list = title ? latexSourceArgument(text, cursor) : undefined;
     if (!title || !list || list.end > end) return;
     const heading = boldProse({ kind: "symbol", prose: true, text: title, from: at, to: cursor });

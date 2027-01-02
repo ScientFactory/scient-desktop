@@ -216,15 +216,7 @@ export function createInkSession(
     source: string,
     setup: Parameters<typeof inkContext>[4],
   ) {
-    const next = inkContext(
-      list,
-      preamble,
-      fontScales,
-      profile.fontSizePt,
-      setup,
-      bibliography,
-      profile.ruledTitle,
-    );
+    const next = inkContext(list, preamble, fontScales, profile, setup, bibliography);
     // A title from another file's preamble, or one a macro or loop produced, has no bytes here.
     const owner = next.title?.edit?.owner;
     const block = owner === undefined ? undefined : list.find(({ id }) => id === owner);

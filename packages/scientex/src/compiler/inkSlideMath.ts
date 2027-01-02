@@ -10,7 +10,11 @@ export function slideMathOptions(
   options?: ParseMathOptions,
 ): ParseMathOptions | undefined {
   const setup = context.setup;
-  options = { ...options, referenceNumber: (key) => context.numbers.get(key) };
+  options = {
+    ...options,
+    lengths: context.lengths,
+    referenceNumber: (key) => context.numbers.get(key),
+  };
   if (!setup?.beamer.enabled) return options;
   const power = setup.math.packages.loaded.has("beamertexpower");
   return {
