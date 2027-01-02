@@ -556,6 +556,18 @@ describe("LatexBuildService printed pages", () => {
 
   it.live.each([
     {
+      because: "long distinct keys would bloat every SyncTeX lookup",
+      run: {
+        rootAux:
+          ROOT_AUX +
+          Array.from(
+            { length: 1800 },
+            (_, i) => `\\newlabel{${"x".repeat(90)}${i}}{{1}{2}}\n`,
+          ).join(""),
+      },
+      reason: "too-large",
+    },
+    {
       because: "the last pass read older page numbers",
       run: { readAux: ROOT_AUX.replace("{iv}", "{iii}") },
       reason: "not-settled",

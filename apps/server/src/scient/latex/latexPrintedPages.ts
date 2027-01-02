@@ -21,6 +21,9 @@ import type { LatexEngine, LatexInvocation, LatexToolchainKind } from "./latexCo
 
 const MAX_CHILD_AUXILIARIES = 64;
 const MAX_LABELS = 20_000;
+// SyncTeX reads the shared receipt for each source lookup. Limit the total
+// addition, including tool inputs and escaped paths, even below MAX_LABELS.
+const MAX_PAGE_RECEIPT_BYTES = 128 * 1024;
 /** For every file one capture reads, together. */
 const MAX_CAPTURE_BYTES = 32_000_000;
 
@@ -363,7 +366,12 @@ export const captureLatexPrintedPages = Effect.fn("latexPrintedPages.captureLate
       reason,
     });
     return yield* capture(input).pipe(
-      Effect.map((found): LatexPrintedPages => ({ ...base, status: "candidate", ...found })),
+      Effect.map((found): LatexPrintedPages => {
+        const candidate = { ...base, status: "candidate" as const, ...found };
+        return Buffer.byteLength(JSON.stringify(candidate)) <= MAX_PAGE_RECEIPT_BYTES
+          ? candidate
+          : rejected("too-large");
+      }),
       Effect.catch((error) => Effect.succeed(rejected(error.reason))),
       Effect.catchDefect(() => Effect.succeed(rejected("capture-failed"))),
     );
