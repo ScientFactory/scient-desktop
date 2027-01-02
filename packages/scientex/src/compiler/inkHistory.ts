@@ -101,7 +101,7 @@ export function createHistory(previous?: HistoryState) {
   const undo = previous?.undo.slice() ?? [];
   const redo = previous?.redo.slice() ?? [];
   let burst: { group: object; step: HistoryStep } | undefined;
-  let last: HistoryAction = "edit";
+  let last: HistoryAction | "reset" = "edit";
   let change: Delta | undefined;
   let prefix: string | undefined;
 
@@ -197,6 +197,11 @@ export function createHistory(previous?: HistoryState) {
 
   return {
     accept,
+    reset() {
+      undo.length = redo.length = 0;
+      burst = change = prefix = undefined;
+      last = "reset";
+    },
     rebuilt,
     peek: (forward: boolean) => (forward ? redo : undo).at(-1),
     state: (): HistoryState => ({ undo, redo }),

@@ -52,6 +52,44 @@ function open(key: string, ...args: Parameters<typeof multiOwnerFixture>) {
   };
 }
 
+it("drops stale undo offsets when a listener edits during a deletion, including on disk", async () => {
+  const key = randomUUID();
+  try {
+    using f = open(key);
+    const { paper } = f.session;
+    const at = { block: 0, field: 0, caret: 0 };
+    expect(paper.replace(paper.revision, { ...at, caret: 7 }, "Start.!")).toBe(true);
+    const stop = f.root.subscribe(() => {
+      const { editVersion, draftSource } = f.root.getSnapshot();
+      if (editVersion !== 2) return;
+      stop();
+      f.root.change("% listener\r\n" + draftSource, editVersion);
+    });
+    const before = f.root.getSnapshot().draftSource;
+    expect(paper.replaceSelection!(paper.revision, at, { ...at, caret: 5 }, "")).toBe(true);
+    const expected = "% listener\r\n" + before.replace("Start.", ".");
+    expect(f.session.current().rootSource).toBe(expected);
+    expect(paper.history(false)).toBe(false);
+    expect(f.root.getSnapshot().draftSource).toBe(expected);
+    expect(paper.canUndo || paper.canRedo).toBe(false);
+    expect(paper.replace(paper.revision, { ...at, caret: 1 }, "X.!")).toBe(true);
+    expect(await f.root.flushNow()).toBe(true);
+    const root = f.root.getSnapshot();
+    const chapter = f.chapter.getSnapshot();
+    await expect.poll(async () => !!(await cacheHistory(key))).toBe(true);
+    using reopened = open(key, root.draftSource, chapter.draftSource, {
+      root: root.baselineRevision,
+      chapter: chapter.baselineRevision,
+    });
+    await expect.poll(() => reopened.restored.mock.calls.length).toBe(1);
+    expect(reopened.session.paper.history(false)).toBe(true);
+    expect(reopened.root.getSnapshot().draftSource).toBe(expected);
+    expect(reopened.session.paper.canUndo).toBe(false);
+  } finally {
+    await clearHistory(key);
+  }
+});
+
 it("binds multi-file undo and redo to fresh leases only after both files are saved", async () => {
   const key = randomUUID();
   try {

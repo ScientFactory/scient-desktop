@@ -1,7 +1,6 @@
 import type { MarkdownPersistenceTransport } from "../markdownEditor/persistence/markdownPersistenceTransport";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  applyDocumentEditBatch,
   documentTracksSourceChanges,
   documentReconcileStrategy,
   MarkdownPersistenceRegistry,
@@ -9,10 +8,10 @@ import {
 } from "../markdownEditor/persistence/markdownPersistenceRegistry";
 import type { MarkdownDraftCheckpoint } from "../markdownEditor/persistence/markdownDraftCheckpoint";
 import { assembleLatexProject } from "./latexProjectContext";
-import { planVisualProjectEdit, type VisualProjectFile } from "./latexProjectVisual";
+import { commitProjectEdit, type ProjectSessions } from "./latexProjectTransaction";
+import type { VisualProjectFile } from "./latexProjectVisual";
 import {
   createLatexEditorSourceSnapshot,
-  invertLatexSourcePatches,
   type LatexVisualEditOutcome,
   type LatexVisualEditRequest,
 } from "./latexSourceEditPlan";
@@ -85,13 +84,16 @@ export function multiOwnerFixture(
       owner: { documentId: lease.documentId, editVersion },
     };
   }
+  const assembleFiles = (files: ReadonlyMap<string, VisualProjectFile>) =>
+    assembleLatexProject("main.tex", files, { absent: { has: (path) => !files.has(path) } });
   function assemble() {
-    const files = new Map([...byPath].map(([path, lease]) => [path, file(lease)]));
-    const { document, context } = assembleLatexProject("main.tex", files, {
-      absent: { has: (path) => !files.has(path) },
-    });
+    const files: ReadonlyMap<string, VisualProjectFile> = new Map(
+      [...byPath].map(([path, lease]) => [path, file(lease)]),
+    );
+    const { document, context } = assembleFiles(files);
     return {
       document,
+      context,
       files,
       editorSnapshot: createLatexEditorSourceSnapshot(
         document.source,
@@ -109,43 +111,45 @@ export function multiOwnerFixture(
       }
     return current;
   }
-  function write({
-    snapshot,
-    edit,
-    expectedTarget,
-  }: LatexVisualEditRequest): LatexVisualEditOutcome {
-    const before = read();
-    if (snapshot !== before.editorSnapshot) return { accepted: false, reason: "Stale project" };
-    const plan = planVisualProjectEdit(
-      before.document,
-      edit,
-      before.files,
-      "main.tex",
-      expectedTarget,
+  const assemblies: string[][] = [];
+  /** Real sessions for the production writer; `assemblies` lists the readings it makes. */
+  const sessions: ProjectSessions = {
+    lease: (path) => byPath.get(path),
+    assemble: (files) => {
+      assemblies.push([...files.values()].map(({ contents }) => contents));
+      return assembleFiles(files);
+    },
+  };
+  function write(request: LatexVisualEditRequest): LatexVisualEditOutcome {
+    const { document, context, files, editorSnapshot } = read();
+    const result = commitProjectEdit(
+      { root: "main.tex", project: { document, context }, files, editorSnapshot },
+      request,
+      sessions,
     );
-    if (plan.error) return { accepted: false, reason: plan.error };
-    const batch = [...plan.edits].map(([path, edit]) => ({ lease: byPath.get(path)!, edit }));
-    const result = applyDocumentEditBatch(batch);
     if (!result.accepted) return result;
-    const next = read();
+    const { project, ...reading } = result.reading;
+    current = { ...project, ...reading };
     return {
       accepted: true,
-      snapshot: next.editorSnapshot,
-      inverseEdit: {
-        source: next.document.source,
-        patches: [],
-        physical: [...plan.edits].map(([path, edit]) => ({
-          path,
-          documentId: edit.documentId,
-          source: next.files.get(path)!.contents,
-          patches: invertLatexSourcePatches(before.files.get(path)!.contents, edit.patches),
-        })),
-      },
+      snapshot: reading.editorSnapshot,
+      inverseEdit: result.inverseEdit,
+      ...(result.reusedAssembly ? { reusedAssembly: true } : {}),
     };
   }
   const dispose = () => {
     root.release();
     chapter.release();
   };
-  return { root, chapter, registry, read, write, dispose, [Symbol.dispose]: dispose };
+  return {
+    root,
+    chapter,
+    registry,
+    read,
+    write,
+    sessions,
+    assemblies,
+    dispose,
+    [Symbol.dispose]: dispose,
+  };
 }

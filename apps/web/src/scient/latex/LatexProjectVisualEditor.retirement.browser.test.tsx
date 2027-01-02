@@ -8,7 +8,7 @@ import type * as MarkdownCheckpointModule from "~/scient/markdownEditor/persiste
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ProjectReadFileResult } from "@t3tools/contracts/project";
 import type { MarkdownSaveIntent } from "@scientfactory/scient-markdown";
-import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useState, useSyncExternalStore } from "react";
 
 import { describe, expect, it, vi } from "vite-plus/test";
 import {
@@ -122,9 +122,7 @@ vi.mock("./scientTeX/LatexVisualEditor", () => ({
 }));
 
 import {
-  applyDocumentEditBatch,
   markdownPersistenceRegistry,
-  type DocumentLeaseEdit,
   type MarkdownPersistenceLease,
 } from "~/scient/markdownEditor/persistence/markdownPersistenceRegistry";
 import { createMarkdownPersistenceTransport } from "~/scient/markdownEditor/persistence/markdownPersistenceTransport";
@@ -132,7 +130,6 @@ import { createMarkdownPersistenceTransport } from "~/scient/markdownEditor/pers
 import { assembleVisualProject } from "./latexProjectVisual";
 import { bibliographyChangePublished } from "./latexBibliographyModel";
 import { LatexProjectVisualEditor } from "./scientTeX/LatexProjectVisualEditor";
-import { applyVisualFileEdit } from "./latexVisualFileEdit";
 import type { LatexVisualEditorProps } from "./scientTeX/LatexVisualEditor";
 
 const latexBlockReplacement = (source: string, from: number, to: number, replacement: string) => ({
@@ -172,10 +169,12 @@ function replaceVisualText(
 function expectAccepted(outcome: LatexVisualEditOutcome) {
   expect(outcome.accepted).toBe(true);
   if (!outcome.accepted) throw new Error(outcome.reason);
-  return outcome;
+  if (!outcome.inverseEdit) throw new Error("Missing inverse");
+  return { ...outcome, inverseEdit: outcome.inverseEdit };
 }
 
 function undo(history: Extract<LatexVisualEditOutcome, { accepted: true }>) {
+  if (!history.inverseEdit) throw new Error("Missing inverse");
   return visual.props!.onEdit({ snapshot: history.snapshot, edit: history.inverseEdit });
 }
 
@@ -250,41 +249,6 @@ describe("retiring the project's recovery copy", () => {
             snapshot: createLatexEditorSourceSnapshot(snapshot.draftSource),
           };
     if (rendered !== stored) setStored(rendered);
-    // The binding an accepted edit made, before the render that shows it.
-    const binding = useRef(rendered);
-    useLayoutEffect(() => {
-      binding.current = rendered;
-    });
-    const edit = (
-      request: LatexVisualEditRequest,
-      companions?: readonly DocumentLeaseEdit[],
-    ): LatexVisualEditOutcome => {
-      const bound = binding.current;
-      const current = props.lease.getSnapshot();
-      if (
-        !bound ||
-        request.snapshot.id !== bound.snapshot.id ||
-        bound.version !== current.editVersion ||
-        request.edit.source !== current.draftSource
-      )
-        return { accepted: false, reason: "The fixture source changed." };
-      // The production surface's step: plan against the open file's owner, then apply.
-      const outcome = applyVisualFileEdit(
-        props.lease,
-        bound.version,
-        request,
-        companions
-          ? (owned) => applyDocumentEditBatch([{ lease: props.lease, edit: owned }, ...companions])
-          : undefined,
-      );
-      if (!outcome.accepted || outcome.snapshot === request.snapshot) return outcome;
-      binding.current = {
-        version: props.lease.getSnapshot().editVersion,
-        snapshot: outcome.snapshot,
-      };
-      setStored(binding.current);
-      return outcome;
-    };
     return (
       <LatexProjectVisualEditor
         environmentId={environmentId}
@@ -298,8 +262,6 @@ describe("retiring the project's recovery copy", () => {
         selectedPending={snapshot.pending}
         draftKey="unused"
         disabled={false}
-        onEdit={edit}
-        onProjectEdit={edit}
         flushReferenceEdits={props.lease.flushNow}
         sourceSession={props.history}
         documentPersistence={[props.lease]}
@@ -321,7 +283,7 @@ describe("retiring the project's recovery copy", () => {
     return null;
   }
   /** A surface whose open file is fixed text, for tests that only vary its includes. */
-  function FixedSurface(props: { source: string; onEdit?: () => boolean }) {
+  function FixedSurface(props: { source: string }) {
     const [sourceSnapshot, setSourceSnapshot] = useState(() =>
       createLatexEditorSourceSnapshot(props.source),
     );
@@ -342,10 +304,6 @@ describe("retiring the project's recovery copy", () => {
         flushReferenceEdits={() => Promise.resolve(true)}
         disabled={false}
         registerSaveProject={(save) => (saveProject.current = save)}
-        onEdit={() => {
-          props.onEdit?.();
-          return { accepted: false, reason: "The fixture root is read-only." };
-        }}
         onEditingChange={() => {}}
         onOpenSource={() => {}}
         onOpenFileSource={() => {}}
@@ -768,12 +726,18 @@ describe("retiring the project's recovery copy", () => {
     expect(unready.paper.history(false)).toBe(false);
 
     const session = open();
-    await act(() => expect(insert(session)).toBe(true));
+    // Each edit reads the project it leaves once, before any file is written.
+    const once = async (edit: () => boolean) => {
+      vi.mocked(assembleVisualProject).mockClear();
+      await act(() => expect(edit()).toBe(true));
+      expect(vi.mocked(assembleVisualProject)).toHaveBeenCalledTimes(1);
+    };
+    await once(() => insert(session));
     expect(drafts()).toEqual(inserted);
     expect(visual.props!.source).toContain("{0.72}");
-    await act(() => expect(session.paper.history(false)).toBe(true));
+    await once(() => session.paper.history(false));
     expect(drafts()).toEqual([original, "Ratio"]);
-    await act(() => expect(session.paper.history(true)).toBe(true));
+    await once(() => session.paper.history(true));
     expect(drafts()).toEqual(inserted);
   });
 
@@ -1327,16 +1291,13 @@ describe("retiring the project's recovery copy", () => {
     const edited = (from: string, to: string) => visual.props!.source.replace(from, to);
     async function showChapter(fixture: AsyncDisposableStack, source: string, chapter: string) {
       disk.set("chapter.tex", { source: chapter, revision: "c1" });
-      const rootEdits = vi.fn(() => true);
-      await mount(fixture, <FixedSurface source={source} onEdit={rootEdits} />);
+      await mount(fixture, <FixedSurface source={source} />);
       await settle(20);
-      return rootEdits;
     }
 
     async function mountRootWithChapter(fixture: AsyncDisposableStack) {
-      const rootEdits = await showChapter(fixture, root, "Chapter text.\n");
+      await showChapter(fixture, root, "Chapter text.\n");
       expect(visual.props!.source).toContain("Chapter text.");
-      return rootEdits;
     }
 
     function format(edit: LatexVisualEditRequest["edit"], quiet = false) {
@@ -1352,7 +1313,7 @@ describe("retiring the project's recovery copy", () => {
 
     it("refuses a root declaration plus chapter edit before changing either file", async () => {
       await using fixture = await setup();
-      const rootEdits = await mountRootWithChapter(fixture);
+      await mountRootWithChapter(fixture);
 
       const chapter = acquire("chapter.tex");
       const before = visual.props!.source;
@@ -1377,7 +1338,6 @@ describe("retiring the project's recovery copy", () => {
           }).accepted,
         ).toBe(false);
       });
-      expect(rootEdits).not.toHaveBeenCalled();
       expect(chapter.getSnapshot().draftSource).toBe("Chapter text.\n");
       expect(visual.props!.source).toBe(before);
       expect(writePaths.length).toBe(0);
@@ -1388,7 +1348,7 @@ describe("retiring the project's recovery copy", () => {
 
       // A typed prefix's conversion of a paragraph that continues into the chapter.
       const root = tex("Alpha \\input{chapter}");
-      const rootEdits = await showChapter(fixture, root, "Beta.");
+      await showChapter(fixture, root, "Beta.");
       const chapter = acquire("chapter.tex");
       const source = visual.props!.source;
       const from = source.indexOf("Alpha");
@@ -1397,7 +1357,6 @@ describe("retiring the project's recovery copy", () => {
       const edit = latexBlockReplacement(source, from, to, `\\section{${source.slice(from, to)}}`);
       expect(await format(edit, true)).toBe(false);
       expect(visual.props!.sourceError).toBeNull();
-      expect(rootEdits).not.toHaveBeenCalled();
       expect(chapter.getSnapshot().draftSource).toBe("Beta.");
       expect(visual.props!.source).toBe(source);
       // The same edit asked for directly is still reported.
@@ -1409,7 +1368,7 @@ describe("retiring the project's recovery copy", () => {
       await using fixture = await setup();
 
       const root = tex("\\input{chapter}\n\n\\input{chapter}");
-      const rootEdits = await showChapter(fixture, root, "Alpha.\n\nBeta.");
+      await showChapter(fixture, root, "Alpha.\n\nBeta.");
       const chapter = acquire("chapter.tex");
       const source = visual.props!.source;
       const wrap = (from: number, to: number) =>
@@ -1438,7 +1397,6 @@ describe("retiring the project's recovery copy", () => {
       expect(chapter.getSnapshot().draftSource).toBe(
         "Alpha.\n\n\\begin{flushleft}\nBeta.\n\\end{flushleft}",
       );
-      expect(rootEdits).not.toHaveBeenCalled();
     });
 
     it("keeps the project's recovery copy until that file's save lands", async () => {

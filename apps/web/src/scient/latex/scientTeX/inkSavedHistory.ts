@@ -106,10 +106,14 @@ export function mergeInkTyping<T extends Delta>(
 
 export function advanceInkHistory(
   steps: Steps,
-  change: "undo" | "redo" | "edit",
+  change: ReturnType<Session["historyChange"]>,
   applied: Delta,
   prefix?: string,
 ) {
+  if (change === "reset") {
+    steps.undo.length = steps.redo.length = 0;
+    return;
+  }
   const undoing = change === "undo";
   const delta = undoing
     ? { start: applied.start, removed: applied.inserted, inserted: applied.removed }
@@ -225,12 +229,13 @@ export function trackInkHistory(
   const unsubscribe = lease.subscribe(save);
   const detach = session.paper.subscribe(() => {
     const next = session.current();
-    if (next.source === record.source) return;
+    if (next.source === record.source && session.historyChange() !== "reset") return;
     const old = record.source;
     record.source = next.source;
     const now = lease.getSnapshot();
     record.version = now.editVersion;
     if (
+      session.historyChange() === "reset" ||
       !session.valid() ||
       now.draftSource !== next.source ||
       (next.rootSource != null && next.rootSource !== next.source)

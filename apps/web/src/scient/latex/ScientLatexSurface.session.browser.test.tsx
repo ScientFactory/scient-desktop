@@ -289,6 +289,7 @@ import {
 } from "@scientfactory/document-artifacts";
 
 import {
+  applyDocumentEditBatch,
   documentReconcileStrategy,
   markdownPersistenceRegistry,
   MarkdownPersistenceRegistry,
@@ -323,17 +324,20 @@ const notFound = (target: { readonly cwd: string; readonly relativePath: string 
     osErrorCode: "ENOENT",
   });
 
-/** This fixture owns one complete native file, not an assembled project. */
-function editVisualSource(
-  expected: string,
-  next: string,
-  snapshot = visual.props!.sourceSnapshot,
-): boolean {
+/** Visual writes the open file through the session the surface hands it, never through a callback. */
+function editVisualSource(expected: string, next: string, basedOnVersion?: number): boolean {
+  const lease = visual.props!.documentPersistence![0]!;
   const patch = latexOwnedSourcePatch(expected, 0, expected.length, next);
-  return visual.props!.onEdit({
-    snapshot,
-    edit: { source: expected, patches: patch ? [patch] : [] },
-  }).accepted;
+  return applyDocumentEditBatch([
+    {
+      lease,
+      edit: {
+        documentId: lease.documentId,
+        basedOnVersion: basedOnVersion ?? lease.getSnapshot().editVersion,
+        patches: patch ? [patch] : [],
+      },
+    },
+  ]).accepted;
 }
 
 type Mode = "source" | "split" | "visual";
@@ -1100,11 +1104,11 @@ describe("the LaTeX surface on a document session", () => {
     expect(visual.props!.selectedPending).toBe(false);
   });
 
-  it("rejects an earlier Visual snapshot after Source changes away and back to identical bytes", async () => {
+  it("rejects an earlier Visual version after Source changes away and back to identical bytes", async () => {
     await using screen = await setup();
 
     await mount(screen, "visual");
-    const stale = visual.props!.sourceSnapshot;
+    const stale = lease.getSnapshot().editVersion;
     await act(async () => {
       lease.change(typed("Temporary."), lease.getSnapshot().editVersion);
       lease.change(BASE, lease.getSnapshot().editVersion);

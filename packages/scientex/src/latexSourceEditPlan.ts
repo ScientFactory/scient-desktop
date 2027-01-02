@@ -77,7 +77,8 @@ export type LatexVisualEditOutcome =
       readonly accepted: true;
       readonly reusedAssembly?: boolean;
       readonly snapshot: LatexEditorSourceSnapshot;
-      readonly inverseEdit: LatexSourceEdit;
+      /** A synchronous listener may already have superseded the accepted edit. */
+      readonly inverseEdit: LatexSourceEdit | null;
     }
   | { readonly accepted: false; readonly reason: string };
 let nextSnapshot = 0;

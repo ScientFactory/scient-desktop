@@ -564,7 +564,7 @@ export function createInkSession(
   function installSource(
     next: LatexEditorSourceSnapshot,
     nextDoc: LatexVisualDocument,
-    inverse: LatexSourceEdit,
+    inverse: LatexSourceEdit | null,
     action: HistoryAction,
     exact?: Delta,
     caretTail?: number,
@@ -585,8 +585,10 @@ export function createInkSession(
       const patch = latexOwnedSourcePatch(snapshot.source, 0, snapshot.source.length, next.source);
       if (patch) lastDelta = patchDelta(snapshot.source, patch);
     }
-    journal.rebuilt(action, snapshot.source, next.source);
-    journal.accept(action, inverse, lastDelta, { caretTail });
+    if (inverse) {
+      journal.rebuilt(action, snapshot.source, next.source);
+      journal.accept(action, inverse, lastDelta, { caretTail });
+    } else journal.reset();
     doc = nextDoc;
     snapshot = next;
     ({ preamble, profile, fontScales, page, supportedLayout, running, graphicsPaths } =
@@ -654,7 +656,7 @@ export function createInkSession(
     if (next === snapshot) return action === "edit" && !local;
     if (owner.history) retained.delete(owner.history);
     const old = snapshot.source;
-    if (local && delta) {
+    if (inverseEdit && local && delta) {
       const { at, original, value, before, after, step } = local;
       if (
         (samePatchedSource(next.source, old, at, original.length, value) ||
@@ -667,7 +669,7 @@ export function createInkSession(
     }
     const [patch] = request.edit.patches;
     const exact = delta ?? (typing && patch && patchDelta(old, patch));
-    if (exact && installTitle(next, exact, inverseEdit, action, typing)) return true;
+    if (inverseEdit && exact && installTitle(next, exact, inverseEdit, action, typing)) return true;
     return installSource(
       next,
       compileScientex(next.source, 0, next.setupSource),

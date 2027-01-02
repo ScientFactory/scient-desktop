@@ -100,10 +100,14 @@ function changesBetween(before: VisualProjectSource, after: VisualProjectSource,
 
 export function advanceProjectHistory(
   steps: Steps,
-  action: "edit" | "undo" | "redo",
+  action: ReturnType<Session["historyChange"]>,
   changes: Change[],
   prefix?: string,
 ) {
+  if (action === "reset") {
+    steps.undo.length = steps.redo.length = 0;
+    return;
+  }
   const target = action === "undo" ? steps.redo : steps.undo;
   if (action === "edit") steps.redo.length = 0;
   else steps[action].pop();
