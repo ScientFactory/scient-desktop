@@ -8,85 +8,45 @@ function edit(file, pairs) {
   }
   writeFileSync(file, text);
 }
-const router = "const router = startAppServices();";
-const load = "const initialRouteLoad = router.load();";
-const root = "ReactDOM.createRoot(";
-const auth = "const authGateState = await resolveInitialServerAuthGateState();";
-const route = "const nextOpenKey =";
-const mount = 'renderState === "ready" || renderState === "loading"';
-const key = "const routeThreadKey = scopedThreadKey(routeThreadRef);";
-const data = "const serverLatestRun = serverRunState?.latestRun ?? null;";
-for (const name of ["candidate", "reference"]) {
-  const dir = name + "/apps/web/src/";
-  const scient = name === "candidate";
-  edit(dir + "main.tsx", [
-    [
-      router,
-      (scient
-        ? 'import { LazyThreadRouteView as ProbeView } from "./components/LazyThreadRouteView";\n'
-        : "") +
-        'globalThis.__note?.("start-services");\n' +
-        router,
-    ],
-    [
-      load,
-      'globalThis.__note?.("router-start");\n' +
-        load +
-        '\nvoid initialRouteLoad.then(()=>globalThis.__note?.("router-done"),()=>{});' +
-        (scient
-          ? `
-      if(globalThis.__trial==="warm") {
-        globalThis.__note?.("preload");
-        void ProbeView.preload();
-      }`
-          : ""),
-    ],
-    [root, 'globalThis.__note?.("root");\n' + root],
-  ]);
-  edit(dir + "routes/__root.tsx", [
-    [auth, 'globalThis.__note?.("auth-start");\n' + auth + '\nglobalThis.__note?.("auth-done");'],
-  ]);
-  edit(dir + "components/ThreadRouteView.tsx", [
-    [
-      route,
-      `globalThis.__note?.("route-"+renderState+(serverThreadShell ? "-shell":"-no-shell")+(unlistedThread ? "-detail":""), serverThreadRef ? scopedThreadKey(serverThreadRef) : null);
-    ` + route,
-    ],
-    ...(scient
-      ? [
-          [
-            mount,
-            'renderState === "ready" || (renderState === "loading" && (globalThis.__trial !== "gate" || serverThreadShell !== null))',
-          ],
-        ]
-      : []),
-  ]);
-  edit(dir + "components/ChatView.tsx", [
-    [key, key + '\nglobalThis.__note?.("chat-render", routeThreadKey);'],
-    [
-      data,
-      'globalThis.__note?.(activeThread ? "has-thread" : "no-thread", routeThreadKey);\n' + data,
-    ],
-  ]);
-  const state =
-    "const state = AsyncResult.getOrElse(result, () => EMPTY_ENVIRONMENT_THREAD_STATE);";
-  edit(dir + "state/threads.ts", [
-    [
-      state,
-      state +
-        '\nif(threadId) globalThis.__note?.("detail-"+state.status,environmentId+":"+threadId);',
-    ],
-  ]);
-}
-// Counterfactual only on the hub document. No files are edited in this fixture.
-// The registration and navigation blockers still run. Only remove route notifications.
-edit("candidate/apps/web/src/scient/fileSurfaces/useChatSurfaceSaveGuards.ts", [
+
+// No saved reading position, find, or user-message target on a fresh default open.
+const file = "candidate/apps/web/src/components/chat/MessagesTimeline.tsx";
+edit(file, [
   [
-    "const location = useLocation({ structuralSharing: false });",
-    `const observe = globalThis.__trial !== "quiet";
-   const selected = useLocation({ structuralSharing: false, select: (next) => observe ? next : null });
-   const location = selected ?? router.state.location;
-   globalThis.__note?.(observe?"guard-normal":"guard-quiet");`,
+    "const hiddenForOpening =",
+    `const probeEnd = globalThis.__trial === "native" && !rememberedPosition && !findActive &&
+    !openAtLastUserMessageAtOpening && citationRequest === null && !positionHistoryLoading && !anchorMessageId;
+  const hiddenForOpening = !probeEnd &&`,
+  ],
+  ["initialScrollAtEnd={false}", "initialScrollAtEnd={probeEnd}"],
+  [
+    "onAligned: anchorLastUserMessage ?",
+    'onAligned: (anchorLastUserMessage || globalThis.__trial === "aligned") ?',
+  ],
+]);
+edit("candidate/apps/web/src/components/chat/useTimelinePositionRestore.ts", [
+  [
+    "const settlesAtEnd = target === null && scrolling !== undefined;",
+    `const settlesAtEnd = target === null && scrolling !== undefined;
+    // Observe where the existing restore actually lands. Keep the original hold,
+    // two-frame settling, cancellation and follow logic completely intact.
+    if(globalThis.__trial==="aligned" && !releaseForFind && !anchorLastUserMessage){
+      const view=viewport.scrollNode.ownerDocument.defaultView;
+      const showWhenAligned=()=>{
+        if(cancelled || !view) return;
+        const element=list.getScrollableNode();
+        const s=list.getState();
+        if(!element || s.data!==rows || !element.clientHeight) return;
+        const end=measuredEndOffset(element);
+        const desired = target ? rowTargetOffset(list,element,target) : end;
+        const last=target ? true : !!s.elementAtIndex(rows.length-1);
+        if(last && desired !== undefined && Math.abs(element.scrollTop-Math.min(end,desired))<=1) {
+          globalThis.__note?.(target ? "saved-aligned":"end-aligned");
+          onAligned();
+        } else view.requestAnimationFrame(showWhenAligned);
+      };
+      view?.requestAnimationFrame(showWhenAligned);
+    }`,
   ],
 ]);
 const page = 'const page = yield* browserPromise("page", () => context.newPage());';
@@ -105,7 +65,7 @@ edit("candidate/scripts/metrics/web/client-metrics.ts", [
       `
     const probeCode="(() => {const direct=decodeURIComponent(location.pathname).endsWith("+
       JSON.stringify("/"+seeded.threads.medium)+");(" +install.toString()+ ")(direct?"+
-      JSON.stringify(process.env.TRIAL)+":" + JSON.stringify(process.env.TRIAL==="warm"?"quiet":"normal")+
+      JSON.stringify(process.env.TRIAL)+":" + JSON.stringify(process.env.TRIAL)+
       ");if(direct) window.__measure("+
       JSON.stringify(rowKeyOf(seeded,"medium"))+",0);})();";
     yield* browserPromise("install visibility probe",()=>page.addInitScript(probeCode));`,

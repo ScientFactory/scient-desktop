@@ -3,7 +3,7 @@ set -euo pipefail
 root="$PWD"
 cd candidate
 failed=0
-for sample in reference-1 normal-1 warm-1 gate-1 gate-2 warm-2 normal-2 reference-2; do
+for sample in reference-1 normal-1 aligned-1 native-1 native-2 aligned-2 normal-2 reference-2; do
   tree=candidate
   export TRIAL="${sample%-*}"
   if [[ "$TRIAL" == reference ]]; then tree=reference; fi
@@ -17,10 +17,6 @@ for sample in reference-1 normal-1 warm-1 gate-1 gate-2 warm-2 normal-2 referenc
     failed=1
   fi
   jq -s '.' "$RESULTS" > "$prefix-stages.json"
-  jq -e 'length==16 and all(.[]; (.visibility.following != null) and (.visibility.uncovered != null))' "$prefix-stages.json" || failed=1
-  if [[ "$TRIAL" == warm ]]; then
-    jq -e 'all(.[] | select(.action=="load"); any(.visibility.events[]; .name=="preload"))' "$prefix-stages.json" || failed=1
-    jq -e 'all(.[] | select(.action=="switch"); any(.visibility.events[]; .name=="guard-quiet"))' "$prefix-stages.json" || failed=1
-  fi
+  jq -e --arg trial "$TRIAL" 'length==16 and all(.[]; .visibility.trial==$trial and .visibility.following!=null and .visibility.final!=null and .visibility.visibleFrames>=3)' "$prefix-stages.json" || failed=1
 done
 exit "$failed"
