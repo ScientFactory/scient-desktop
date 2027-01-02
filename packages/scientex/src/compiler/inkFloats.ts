@@ -10,7 +10,7 @@ import {
 import { latexVisualTablePresentation, tableRowRules } from "./tables";
 import { tableAnnotation, tableFrame } from "./inkTableFrame";
 import { longTableSections, longTableVisibleBody } from "../latexLongTable";
-import { latexSourceArgument } from "../latexSourceSyntax";
+import { latexSourceArgument, latexWithoutComments } from "../latexSourceSyntax";
 import { type InkBlock, type InkCell, type InkFigurePanel, type InkNode } from "../display";
 import { BlockState, cell, withTypedSpaces } from "./inkFields";
 
@@ -312,16 +312,20 @@ function readGrid(
         if (mcMatch) {
           const specA = latexSourceArgument(src, cf + mcMatch[0].length);
           const bodyA = specA && latexSourceArgument(src, specA.end);
-          if (specA && bodyA && bodyA.end <= ct && !src.slice(bodyA.end, ct).trim()) {
+          if (specA && bodyA && bodyA.end <= ct) {
             colSpan = Number(mcMatch[1]);
             if (!Number.isSafeInteger(colSpan) || colSpan < 1 || colSpan > 1000) return null;
             if (specA.value.includes("c")) align = "center";
             else if (specA.value.includes("r")) align = "right";
             else if (specA.value.includes("l")) align = "left";
-            cf = bodyA.from;
-            ct = bodyA.to;
-            while (cf < ct && /\s/u.test(src[cf]!)) cf++;
-            while (ct > cf && /\s/u.test(src[ct - 1]!)) ct--;
+            // The span determines the position of the next column, even when
+            // extra content prevents editing just the header's argument.
+            if (!latexWithoutComments(src.slice(bodyA.end, ct)).trim()) {
+              cf = bodyA.from;
+              ct = bodyA.to;
+              while (cf < ct && /\s/u.test(src[cf]!)) cf++;
+              while (ct > cf && /\s/u.test(src[ct - 1]!)) ct--;
+            }
           }
         }
         if ((covered.get(colCursor) ?? 0) > rIndex && !src.slice(cf, ct).trim()) {

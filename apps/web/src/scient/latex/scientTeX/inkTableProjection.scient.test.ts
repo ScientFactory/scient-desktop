@@ -20,6 +20,9 @@ const second = "\\begin{tabular}{cc}ee&ff\\\\ gg&hh\\end{tabular}";
 
 it.each([
   "Scores lie in [0, 1).",
+  "Scores: \\textbf{Range} [0, 1).",
+  "Scores: \\textit{p} [0, 1).",
+  "Scores: \\{a\\} [0, 1).",
   "Smith et al.\\ (2020) report values.",
   "Smith et al.\\\n(2020) report values.",
   "Scores\\quad agree.",
@@ -47,6 +50,27 @@ it.each(["quote", "raggedright", "tablenotes", "tabbing", "tikzpicture"])(
     expect(session.source()).toBe(source.replace("ee&ff", "New&ff"));
     expect(paper.history(false)).toBe(true);
     expect(session.source()).toBe(source);
+  },
+);
+
+it.each([" % both arms\n", "{}", "\\label{group}", "\\rule{0pt}{2ex}", " suffix"])(
+  "keeps the column span and the following column with %s after a header",
+  (tail) => {
+    const { view, paper, session, source, point } = openTable(
+      `\\begin{tabular}{lccc} & \\multicolumn{2}{r}{Treatment}${tail}&Control \\\\ & Low & High & None \\end{tabular}`,
+    );
+    expect(view.table?.cells[0]).toMatchObject([
+      { column: 0 },
+      { column: 1, colSpan: 2, alignment: "right" },
+      { column: 3 },
+    ]);
+    if (tail.includes("%")) {
+      expect(paper.replace(paper.revision, point("Treatment"), "Arms")).toBe(true);
+      expect(session.source()).toBe(source.replace("Treatment", "Arms"));
+      expect(paper.history(false)).toBe(true);
+    }
+    expect(paper.replace(paper.revision, point("Control"), "Placebo")).toBe(true);
+    expect(session.source()).toBe(source.replace("Control", "Placebo"));
   },
 );
 

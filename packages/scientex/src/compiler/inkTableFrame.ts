@@ -13,6 +13,7 @@ import {
 } from "../latexSourceSyntax";
 import { findDelimiter, matchingEnvironmentEnd } from "./syntax";
 import { proseDefinition } from "./inkProseExpansion";
+import { proseMarks } from "./inkProse";
 import { TEXT_SYMBOLS } from "./tokens";
 import { type InkNode } from "../display";
 import { type BlockState, cell } from "./inkFields";
@@ -129,7 +130,7 @@ function textEnd(gap: string, start: number): number | null {
       if (/^(?:def|newcommand|newenvironment|includegraphics|input|include|item)$/u.test(cmd[1]!))
         return null;
       at += cmd[0].length;
-      option = true;
+      option = /^[A-Za-z@]/u.test(cmd[1]!) && !proseMarks.has(cmd[1]!);
     } else {
       if (!/[\s*]/u.test(char)) option = false;
       at++;
