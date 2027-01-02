@@ -1,4 +1,4 @@
-name: Verify early timeline reveal without list end pinning
+name: Compare startup with deferred tools and external icons
 on:
   push:
     branches: [perf/position-diagnostic-0102]
@@ -21,7 +21,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           path: candidate
-          ref: b47af495066574a9a36f4652d8ef4be40fc6163a
+          ref: 1651c7546a5e457f0f9831fa59ae1d48c7fc4629
           persist-credentials: false
           sparse-checkout: &sources |
             /*
@@ -54,25 +54,25 @@ jobs:
             (cd "$tree" && vp install --frozen-lockfile --filter=. --filter=t3... --filter=@t3tools/web... --filter=@t3tools/scripts...)
             (cd "$tree/apps/web" && ./node_modules/.bin/vp build)
           done
+          mv candidate/apps/web/dist candidate/apps/web/dist-normal
+          for mode in split icons; do
+            node probes/.github/navigation-probe/split.mjs "$mode"
+            (cd candidate/apps/web && ./node_modules/.bin/vp build)
+            label="split"
+            if [[ "$mode" == icons ]]; then label="light"; fi
+            mv candidate/apps/web/dist "candidate/apps/web/dist-$label"
+          done
+          for label in normal split light; do
+            cp "candidate/apps/web/dist-$label/.vite/manifest.json" "measurements/$label-manifest.json"
+            (cd "candidate/apps/web/dist-$label" && find assets -type f -name "*.js" -printf "%P %s\n") | jq -Rn '[inputs | split(" ") | {key: ("assets/" + .[0]), value: (.[1]|tonumber)}] | from_entries' > "measurements/$label-sizes.json"
+          done
           node candidate/scripts/node_modules/playwright-core/cli.js install --with-deps --only-shell chromium
-      - name: Time direct page loads and switches to uncovered rows
+      - name: Measure startup to visible conversation and editable home
         run: bash probes/.github/navigation-probe/measure.sh
-      - name: Check restore, navigation and live follow in the guarded variant
-        if: "!cancelled() && steps.builds.outcome == 'success'"
-        working-directory: candidate/apps/web
-        env:
-          NODE_OPTIONS: --max-old-space-size=5120
-          RAYON_NUM_THREADS: "2"
-        run: |
-          ./node_modules/.bin/vp test run --maxWorkers=1 \
-            src/components/chat/MessagesTimeline.browser.test.tsx \
-            src/components/chat/useTimelinePositionRestore.test.ts \
-            src/components/chat/useTimelineFollow.policy.browser.test.tsx \
-            src/components/chat/responseFollow.browser.test.tsx
       - name: Retain measurements
         if: "!cancelled()"
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: guarded-diagnostics
+          name: startup-diagnostics
           path: measurements/*.json
           retention-days: 14
