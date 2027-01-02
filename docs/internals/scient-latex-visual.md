@@ -688,7 +688,10 @@ clicks enter a cell. Whole-table selection is available through scope expansion
 
 Menu/popup ownership follows portals back to the active object. Menus retain the
 caret or rectangle selection, restore it before a deferred command and release
-it before a new pointer choice in the paper. Dismissal must not insert a
+it before a new pointer choice in the paper. After one of a selected block's own
+tools that opened no field, the caret goes after the block, so the next key cannot
+replace it; an arrow back selects it again. Insert and other commands, and a tool
+that deletes the block, leave the selection they made. Dismissal must not insert a
 paragraph, take focus back from Source or collapse a deliberate range. Object
 action failures use the document notice; field validation stays by its input.
 Property controls never enter the measured paper or resize it on activation.

@@ -90,7 +90,14 @@ import {
 import { labelKeys } from "../keyboard/keys";
 import { commandEdit, mathCommand } from "../math/input/catalog";
 import { WritingShortcutsDialog } from "../keyboard/WritingShortcutsDialog";
-import { Extension, Mark, Node, type Editor, type NodeViewRenderer } from "@tiptap/core";
+import {
+  Extension,
+  Mark,
+  Node,
+  type Editor,
+  type EditorEvents,
+  type NodeViewRenderer,
+} from "@tiptap/core";
 import {
   NodeViewWrapper,
   NodeViewContent,
@@ -10647,14 +10654,49 @@ function LatexVisualEditorReady(
     if (!editor) return;
     const scope = editor.view.dom.closest(".scient-latex-visual-workspace") ?? editor.view.dom;
     // A menu command is one undo step, apart from typing before and after it.
-    const starts = () => closeUndoStep(editor);
+    const selectedBlock = () => {
+      const { selection } = editor.state;
+      return selection instanceof NodeSelection && selection.node.isBlock ? selection : null;
+    };
+    // The selected object whose own tools run the command, where its edits leave it.
+    let commandBlock: { from: number; to: number } | null = null;
+    const starts = (event: Event) => {
+      closeUndoStep(editor);
+      const block =
+        event.target instanceof Element && event.target.closest(".scient-latex-context-tools")
+          ? selectedBlock()
+          : null;
+      commandBlock = block && { from: block.from, to: block.to };
+    };
+    const follow = ({ transaction, appendedTransactions }: EditorEvents["transaction"]) => {
+      if (!commandBlock) return;
+      let { from, to } = commandBlock;
+      for (const { mapping } of [transaction, ...appendedTransactions]) {
+        from = mapping.map(from, -1);
+        to = mapping.map(to, 1);
+      }
+      // A replaced object keeps a place of its own; a deleted one leaves none.
+      commandBlock = from < to ? { from, to } : null;
+    };
     const ran = () => {
       closeUndoStep(editor);
       if (editor.isDestroyed || !editor.isEditable) return;
       const active = document.activeElement;
+      // An object selected from the keyboard keeps the editor focused through its command, and
+      // the next key would replace it: the caret goes after it there too. A block selected by
+      // going to it, or by deleting the object before it, stays selected.
+      const block = selectedBlock();
+      const objectFocused =
+        active === editor.view.dom &&
+        commandBlock !== null &&
+        block !== null &&
+        block.from >= commandBlock.from &&
+        block.to <= commandBlock.to;
+      commandBlock = null;
       if (
-        isTextTarget(active) ||
-        (active && active !== document.body && !active.closest("[role=menu]"))
+        !objectFocused &&
+        (isTextTarget(active) ||
+          (active && active !== document.body && !active.closest("[role=menu]")))
       )
         return;
       // Let a command that opened a field take focus before falling back to prose.
@@ -10664,15 +10706,15 @@ function LatexVisualEditorReady(
           return {
             dom: editor.view.dom,
             focus() {
-              const selection = editor.state.selection;
-              if (selection instanceof NodeSelection && selection.node.isBlock) {
-                const edge = selection.$to;
+              const edge = selectedBlock()?.$to;
+              if (edge)
                 editor.view.dispatch(
                   editor.state.tr.setSelection(
-                    Selection.findFrom(edge, 1, true) ?? new GapCursor(edge),
+                    caretBetweenObjects(editor.view, edge) ??
+                      Selection.findFrom(edge, 1, true) ??
+                      new GapCursor(edge),
                   ),
                 );
-              }
               editor.view.focus();
             },
           };
@@ -10682,9 +10724,11 @@ function LatexVisualEditorReady(
     };
     scope.addEventListener(WRITING_COMMAND_STARTS, starts);
     scope.addEventListener(WRITING_COMMAND_RAN, ran);
+    editor.on("transaction", follow);
     return () => {
       scope.removeEventListener(WRITING_COMMAND_STARTS, starts);
       scope.removeEventListener(WRITING_COMMAND_RAN, ran);
+      editor.off("transaction", follow);
     };
   }, [editor]);
   const registerBackgroundCommit = props.registerBackgroundCommit;

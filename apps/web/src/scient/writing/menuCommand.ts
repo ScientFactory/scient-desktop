@@ -3,7 +3,7 @@ import { flushSync } from "react-dom";
 
 /** Sent from a menu's trigger before its command runs, so the editor starts an undo step. */
 export const WRITING_COMMAND_STARTS = "scient-writing-command-starts";
-/** Sent from a menu's trigger after its command ran, so the editor can take focus nobody took. */
+/** Sent from a menu's place after its command ran, so the editor can take focus nobody took. */
 export const WRITING_COMMAND_RAN = "scient-writing-command-ran";
 
 /**
@@ -12,6 +12,11 @@ export const WRITING_COMMAND_RAN = "scient-writing-command-ran";
  * places focus; keys typed next reach that place natively.
  */
 export function runMenuCommand(owner: HTMLElement | null, close: () => void, command: () => void) {
+  // The command may remove its own menu, as when focus returning to the page puts the selected
+  // object's tools away: its end is then announced from what is left around the menu.
+  const around: Element[] = [];
+  for (let element: Element | null = owner; element; element = element.parentElement)
+    around.push(element);
   flushSync(close);
   queueMicrotask(() => {
     // Outside the click's handler React would render the command's state a task later;
@@ -23,7 +28,9 @@ export function runMenuCommand(owner: HTMLElement | null, close: () => void, com
       owner?.dispatchEvent(new CustomEvent(WRITING_COMMAND_STARTS, { bubbles: true }));
       command();
     });
-    owner?.dispatchEvent(new CustomEvent(WRITING_COMMAND_RAN, { bubbles: true }));
+    around
+      .find((element) => element.isConnected)
+      ?.dispatchEvent(new CustomEvent(WRITING_COMMAND_RAN, { bubbles: true }));
   });
 }
 
