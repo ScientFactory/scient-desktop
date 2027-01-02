@@ -9,6 +9,15 @@ import {
 } from "../latexBeamer";
 import { latexFrontMatterText } from "../latexFrontMatter";
 import { slideMathOptions } from "./inkSlideMath";
+import {
+  bibliographyFor,
+  citationLabels,
+  readCitationCall,
+  renderCitation,
+  type CitationIndex,
+  type CitationLabel,
+  type InkBibliography,
+} from "./inkCitations";
 import { crossReferenceText } from "./inkCrossReference";
 import {
   DocumentCounters,
@@ -28,13 +37,7 @@ import { latexSourceArgument, latexWithoutComments, maskLatexSource } from "../l
 import type { LatexVisualSourceBlock } from "../latexVisualDocument";
 import type { LatexVisualSetup } from "./model";
 import { scoped, parseMath, type ParseMathOptions } from "./inkParse";
-import type {
-  InkBlock,
-  InkCitation,
-  InkNode,
-  InkRowPresentation,
-  InkReferenceEntry,
-} from "../display";
+import type { InkBlock, InkCitation, InkNode, InkRowPresentation } from "../display";
 
 // Keep targets tied to their exact occurrence even when labels are identical.
 const citationsByView = new WeakMap<
@@ -56,92 +59,13 @@ export interface CustomEnvironmentStyle {
   readonly scale?: number;
 }
 
-export interface InkBibliography {
-  readonly records: readonly (Omit<InkReferenceEntry, "label"> & { label?: string })[];
-  readonly compiled?: readonly (Omit<InkReferenceEntry, "label"> & { label?: string })[];
-}
-
-// Keep the invalidation check and the bibliography reader on the same
-// citation grammar, including optional locators and commented-out commands.
-function citationCommands(source: string) {
-  return latexWithoutComments(source).matchAll(
-    /\\(nocite|cite[pt]?|parencite|textcite|autocite|footcite)\s*(?:\[[^\]]*\]\s*){0,2}\{([^{}]+)\}/gu,
-  );
-}
-
-export function sameCitations(before: string, after: string) {
-  if (!before.includes("cite") && !after.includes("cite")) return true;
-  const prior = citationCommands(before);
-  for (const match of citationCommands(after)) {
-    const other = prior.next();
-    if (other.done || other.value[1] !== match[1] || other.value[2] !== match[2]) return false;
-  }
-  return !!prior.next().done;
-}
-
-// Use actual citation order for the numeric preview. Generated bibliography
-// entries are presentation data, never offsets into the editable source.
-function bibliographyFor(
-  blocks: readonly LatexVisualSourceBlock[],
-  data: InkBibliography,
-  resolveLabel: ReturnType<typeof citationLabels>,
-) {
-  const wanted = new Set<string>();
-  let all = false;
-  for (const block of blocks) {
-    if (!block.source.includes("cite") || block.node.attrs?.environment === "lstlisting") continue;
-    for (const match of citationCommands(block.source)) {
-      for (const item of match[2]!.split(",")) {
-        const key = item.trim();
-        if (key === "*" && match[1] === "nocite") all = true;
-        else if (key) wanted.add(key);
-      }
-    }
-  }
-  const byKey = new Map(data.records.map((entry) => [entry.key, entry]));
-  if (all) for (const key of byKey.keys()) wanted.add(key);
-  const compiled = data.compiled;
-  const entries =
-    compiled?.length &&
-    (all || compiled.length === wanted.size) &&
-    compiled.every(({ key }) => all || wanted.has(key))
-      ? compiled
-      : Array.from(wanted).flatMap((key) => byKey.get(key) ?? []);
-  return entries.map((entry, index) => ({
-    ...entry,
-    ...resolveLabel(entry.label || String(index + 1), index),
-  }));
-}
-
-type CitationLabel = Pick<InkReferenceEntry, "label" | "authorYear">;
-
-// Parse the package options once for both inline and generated bibliographies.
-function citationLabels(preamble: string) {
-  // natbib records the short author, date and optional full author list in
-  // the label. Numeric modes ignore that metadata for the printed number.
-  const setup = latexWithoutComments(preamble);
-  const natbib = /\\usepackage\s*(?:\[([^\]]*)\])?\s*\{[^{}]*\bnatbib\b[^{}]*\}/u.exec(setup);
-  const numeric =
-    /\b(?:numbers|super)\b/u.test(natbib?.[1] ?? "") ||
-    /\\setcitestyle\{[^{}]*\b(?:numbers|super)\b/u.test(setup);
-  return (label: string, index: number): CitationLabel => {
-    if (!natbib || !label) return { label };
-    if (numeric) return { label: String(index + 1) };
-    const match = /^(.+?)\((\d{4}[a-z]?)\)/u.exec(label);
-    if (!match) return { label };
-    const author = match[1]!.trim(),
-      year = match[2]!;
-    return { authorYear: { author, year }, label: author + ", " + year };
-  };
-}
-
 export type InkContext = {
   preamble: string;
   fontScales: Readonly<Record<string, number>>;
   fontSizePt: number;
   destinations: Map<string, number>;
   equationTargets: Map<string, string>;
-  bibliography?: { block: number; entries: readonly InkReferenceEntry[] };
+  bibliography?: CitationIndex;
   title: ReturnType<typeof plainTitle>;
   setup: LatexVisualSetup | undefined;
   colors: Readonly<Record<string, string>>;
@@ -502,7 +426,7 @@ export function inkContext(
       !bibliography
     ) {
       const entries = bibliographyFor(blocks, external, resolveLabel);
-      bibliography = { block: destination, entries };
+      bibliography = { block: destination, entries, keys: new Set(entries.map((e) => e.key)) };
       for (const entry of entries) {
         citations.set(entry.key, entry);
         citationsList.push({ key: entry.key, number: entry.label });
@@ -1593,25 +1517,31 @@ export function inkProse(
       }
     }
 
+    const call = readCitationCall(text, name, cursor);
+    if (call !== undefined && name !== "nocite") {
+      if (!call || call.end > end) return false;
+      const { citation, complete } = renderCitation(call, context.citations, context.bibliography);
+      if (!complete) {
+        if (!options?.allowProtectedChips) return false;
+        options.onProtectedChip?.("reference");
+      }
+      const position = at;
+      citationsByView.set(citation, {
+        keys: call.keys,
+        notes: call.notes,
+        before: () => text.slice(0, position).replace(/\\([%&_#$])/gu, "$1"),
+      });
+      const { prefix, labels, suffix } = citation;
+      fixed(prefix + labels.join(", ") + suffix, call.end, { reference: true, citation });
+      return true;
+    }
+
     // Commands with optional [...] then {...}
-    let optArg: { value: string; end: number } | null = null;
     if (text[cursor] === "[") {
       const opt = latexSourceArgument(text, cursor, "[", "]");
       if (opt && opt.end <= end) {
-        optArg = opt;
         cursor = opt.end;
       }
-    }
-    const citationCommand = /^(?:cite|citep|citet|parencite|textcite|autocite|footcite)$/u.test(
-      name,
-    );
-    let prenote = "";
-    if (citationCommand && optArg && text[cursor] === "[") {
-      const post = latexSourceArgument(text, cursor, "[", "]");
-      if (!post || post.end > end) return false;
-      prenote = optArg.value.trim();
-      optArg = post;
-      cursor = post.end;
     }
     // hyperref and cleveref star a reference to print it without a link.
     if (/^(?:eq|c|C|auto)?ref$/u.test(name) && text[cursor] === "*") cursor++;
@@ -1817,45 +1747,6 @@ export function inkProse(
         destination: context.destinations.get(arg.value),
         equationTarget: context.equationTargets.get(arg.value),
       });
-      return true;
-    }
-    if (citationCommand) {
-      const keys = arg.value.split(",").map((k) => k.trim());
-      const labels = keys.map((key) => context.citations.get(key)?.label);
-      if (!labels.every(Boolean)) {
-        if (!options?.allowProtectedChips) return false;
-        options.onProtectedChip?.("reference");
-      }
-      const resolved = labels.map((v, i) => v || keys[i]!);
-      const bibliography = context.bibliography;
-      const textual =
-        keys.length === 1 && (name === "citet" || name === "cite")
-          ? context.citations.get(keys[0]!)?.authorYear
-          : undefined;
-      const prefix = (textual ? textual.author + " " : "") + (prenote ? "[" + prenote + " " : "[");
-      const suffix = (optArg?.value.trim() ? ", " + optArg.value.trim() : "") + "]";
-      if (textual) resolved[0] = textual.year;
-      const citation = {
-        prefix,
-        labels: resolved,
-        suffix,
-        ...(bibliography
-          ? {
-              local: keys.map((key) =>
-                bibliography.entries.some((entry) => entry.key === key)
-                  ? { block: bibliography.block, key }
-                  : undefined,
-              ),
-            }
-          : {}),
-      };
-      const position = at;
-      citationsByView.set(citation, {
-        keys: arg.value,
-        notes: optArg ? [optArg.value] : [],
-        before: () => text.slice(0, position).replace(/\\([%&_#$])/gu, "$1"),
-      });
-      fixed(prefix + resolved.join(", ") + suffix, arg.end, { reference: true, citation });
       return true;
     }
     if (declared && !declared.optional && declared.args === 1) {

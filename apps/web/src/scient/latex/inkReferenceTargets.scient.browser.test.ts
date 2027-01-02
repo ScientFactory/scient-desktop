@@ -97,6 +97,40 @@ it("reuses citation order while typing and refreshes it on insertion and undo", 
   expect(keys()).toEqual(["first"]);
 });
 
+it("collects capitalized citations and ignores a literal command and a comment", () => {
+  using p = paper(
+    "See \\Citet[see][{p. [4]}]{first}.\r\n\r\n" +
+      "\\verb|\\cite{second}| % \\cite{unused}\r\n\r\n\\bibliography{refs}",
+    {},
+    "\\usepackage{natbib}\r\n",
+  );
+  p.update([bib]);
+  expect(p.session.citations().map((c) => c.key)).toEqual(["first"]);
+  expect(p.host.querySelector("[data-ink-bibliography-key]")?.textContent).toContain("Writer");
+});
+
+it("keeps the latest compiled labels when undo restores prose edited before the bibliography arrived", async () => {
+  using p = paper(
+    "See \\citep{first}.\r\n\r\n\\bibliography{refs}",
+    {},
+    "\\usepackage{natbib}\r\n",
+  );
+  const label = () => p.host.querySelector("[data-ink-citation]")?.textContent;
+  const compiled = (year: string) =>
+    `\\begin{thebibliography}{1}\n\\bibitem[Writer(${year})]{first}A. Writer.\n\\end{thebibliography}`;
+  await userEvent.click(p.host.querySelector<HTMLElement>('[data-ink-field="0"]')!);
+  await userEvent.keyboard("{Home}A");
+  expect(p.session.current().source).toBe(p.f.initial.replace("See", "ASee"));
+  p.update([bib], compiled("2024"));
+  expect(label()).toBe("[Writer, 2024]");
+  expect(p.session.paper.history(false)).toBe(true);
+  expect(p.session.current().source).toBe(p.f.initial);
+  expect(label()).toBe("[Writer, 2024]");
+  p.update([bib], compiled("2026"));
+  expect(p.session.paper.history(true)).toBe(true);
+  expect(label()).toBe("[Writer, 2026]");
+});
+
 it("uses the current compiled order and rejects compiled output with a different citation set", () => {
   using p = paper("See \\cite{first,second}.\r\n\r\n\\bibliography{refs}");
   const output =

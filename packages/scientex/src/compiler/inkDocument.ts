@@ -8,13 +8,8 @@ import { latexRunningPageStyle, latexRunningPageFields } from "../latexPageLayou
 import { latexGraphicsPaths } from "../latexGraphics";
 import { latexPreambleEnd, latexSourceArgument } from "../latexSourceSyntax";
 import { latexVisualFontMetrics, latexVisualLayoutProfile } from "../latexVisualLayout";
-import {
-  citationTarget,
-  inkContext,
-  numbersDisplays,
-  sameCitations,
-  type InkBibliography,
-} from "./inkProse";
+import { citationTarget, inkContext, numbersDisplays } from "./inkProse";
+import { mayCite, sameCitations, type InkBibliography } from "./inkCitations";
 import { type InkDocument, type InkPoint } from "../display";
 import {
   latexOwnedSourcePatch,
@@ -448,7 +443,7 @@ export function createInkSession(
       (forward ? redo : undo).pop();
       (forward ? undo : redo).push(step);
     }
-    return publishEdit(after.point, step.at, before.items, after.items);
+    return publishEdit(after.point, step.at, before.items, after.items, action !== "edit");
   }
   // Typing in the title changes its declaration, which can be in the preamble. Here the
   // declared text stands for the block that prints it, so a field keeps its usual checks.
@@ -810,8 +805,16 @@ export function createInkSession(
     at: number,
     before: readonly Entry[],
     after: readonly Entry[],
+    replay = false,
   ) {
     const derived = refreshContextIfStructural(before, after);
+    // A history entry can miss a bibliography update while detached.
+    // Restore its source with the current labels.
+    if (replay) {
+      after.forEach((entry, i) => {
+        if (entry.view.referenceList || mayCite(entry.source)) refreshEntry(at + i);
+      });
+    }
     if (!derived) return publish(point, at, after.length);
     // The entry list has already been spliced. Only stable indexes can be
     // sent individually, including the literal edit as well as derived views.
@@ -826,6 +829,19 @@ export function createInkSession(
     if (before.length !== after.length && after.length <= 64)
       return publish(point, at, after.length, derived);
     return publish(point, 0, blocks.length);
+  }
+  function refreshEntry(j: number) {
+    const entry = blocks[j]!;
+    // Retained history checks entry identity. Refresh ranges and ownership along with the view.
+    Object.assign(
+      entry,
+      describe(
+        entry.block,
+        entry.gap,
+        context,
+        j ? blocks[j - 1]!.gap : snapshot.source.slice(bodyStart, first),
+      ),
+    );
   }
   function refreshContextIfStructural(
     before: readonly Entry[],
@@ -844,9 +860,8 @@ export function createInkSession(
         const { node, id } = entry.block;
         if (next.block.id !== id || node.type !== next.block.node.type) return false;
         if (node.type === "latexDisplayMath") {
-          const sensitive =
-            /\\(?:footnote|nocite|cite[pt]?|parencite|textcite|autocite|footcite)\b/u;
-          if (sensitive.test(entry.source) || sensitive.test(next.source)) return false;
+          const sensitive = (source: string) => mayCite(source) || /\\footnote\b/u.test(source);
+          if (sensitive(entry.source) || sensitive(next.source)) return false;
           const equation = /^\s*\\begin\{equation\}/u;
           if (equation.test(entry.source) && equation.test(next.source)) {
             const label = /\\label\{([^{}\\%\s]+)\}/u;
@@ -880,8 +895,7 @@ export function createInkSession(
         })
       );
     const contributes = ({ block: { node, source } }: Entry) =>
-      (checkCitations &&
-        /\\(?:nocite|cite[pt]?|parencite|textcite|autocite|footcite)\b/u.test(source)) ||
+      (checkCitations && mayCite(source)) ||
       node.type === "heading" ||
       node.type === "latexScientific" ||
       node.attrs?.kind === "figure" ||
@@ -960,9 +974,8 @@ export function createInkSession(
         !(
           countersChanged &&
           (view.referenceList ||
-            /\\(?:ref|[cC]ref|autoref|eqref|pageref|subref|cite[pt]?|parencite|textcite|autocite|footcite)\b/u.test(
-              entry.source,
-            ))
+            mayCite(entry.source) ||
+            /\\(?:ref|[cC]ref|autoref|eqref|pageref|subref)\b/u.test(entry.source))
         ) &&
         !(view.heading && view.heading.number !== (context.headings.get(id) ?? "")) &&
         view.statement?.label === context.statements.get(id)?.label &&
@@ -978,16 +991,7 @@ export function createInkSession(
         previous.slideNumbers.get(id) === context.slideNumbers.get(id)
       )
         continue;
-      // Retained history checks entry identity. Refresh ranges and ownership along with the view.
-      Object.assign(
-        entry,
-        describe(
-          entry.block,
-          entry.gap,
-          context,
-          j ? blocks[j - 1]!.gap : snapshot.source.slice(bodyStart, first),
-        ),
-      );
+      refreshEntry(j);
       changed.push(j);
     }
     return changed.length ? changed : false;
