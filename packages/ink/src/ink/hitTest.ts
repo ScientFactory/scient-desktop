@@ -19,29 +19,13 @@ export function pointBefore(a: InkPoint, b: InkPoint) {
   );
 }
 
-// Nested math positions have explicit vertical neighbors. Prose stops
-// share a baseline on each wrapped line, independent of the hidden input.
-export function verticalStop(plan: Paragraph, offset: number, up: boolean, column?: number) {
+// Canvas rows are display formulas. Their nested positions have explicit
+// vertical neighbors; without one the caret leaves the formula.
+export function verticalStop(plan: Paragraph, offset: number, up: boolean, x: number) {
   const origin = plan.stops.find((stop) => stop.offset === offset);
-  if (!origin) return;
-  const x = column ?? origin.x;
-  const siblings = up ? origin.above : origin.below;
-  if (siblings?.length) {
-    const stop = siblings.reduce((a, b) => (Math.abs(a.x - x) < Math.abs(b.x - x) ? a : b));
-    return { stop, x };
-  }
-  if (origin.math) return;
-  let stop: Stop | undefined;
-  for (const candidate of plan.stops) {
-    if (candidate.math || (up ? candidate.y >= origin.y : candidate.y <= origin.y)) continue;
-    if (
-      !stop ||
-      (up ? candidate.y > stop.y : candidate.y < stop.y) ||
-      (candidate.y === stop.y && Math.abs(candidate.x - x) < Math.abs(stop.x - x))
-    )
-      stop = candidate;
-  }
-  return stop ? { stop, x } : undefined;
+  const neighbors = up ? origin?.above : origin?.below;
+  if (!neighbors?.length) return;
+  return neighbors.reduce((a, b) => (Math.abs(a.x - x) < Math.abs(b.x - x) ? a : b));
 }
 
 export function pointAtStop(paper: InkDocument, i: number, s: Stop): InkPoint | null {

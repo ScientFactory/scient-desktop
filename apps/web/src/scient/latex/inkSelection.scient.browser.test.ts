@@ -65,7 +65,7 @@ const expand = "{Control>}a{/Control}";
 const shrink = "{Alt>}{Shift>}{ArrowDown}{/Shift}{/Alt}";
 it("climbs from a numerator through fraction and inline math, then restores each smaller selection", async () => {
   using f = author("Before $\\frac{12}{34}+x$ after\n\nTail");
-  await userEvent.keyboard("{End}{ArrowRight}{ArrowRight}");
+  await userEvent.keyboard("{ArrowRight>9/}");
   const caret = f.input.selectionStart;
   for (const expected of [
     "$12$",
@@ -87,7 +87,7 @@ it("climbs from a numerator through fraction and inline math, then restores each
 });
 it("distinguishes a radical from its one-letter argument for cut and undo", async () => {
   using f = author("Before $\\sqrt{x}+1$ after");
-  await userEvent.keyboard("{End}{ArrowRight}");
+  await userEvent.keyboard("{ArrowRight>8/}");
   await userEvent.keyboard(expand);
   expect(copy(f.input)).toBe("$x$");
   await userEvent.keyboard("{Alt>}{Shift>}{ArrowUp}{/Shift}{/Alt}");
@@ -112,7 +112,7 @@ it("selects the complete table on Alt-click and cuts it independently of the adj
 });
 it("retains inline delimiters when pasting over an explicitly selected formula", async () => {
   using f = author("Before $x$ after");
-  await userEvent.keyboard("{End}{ArrowRight}");
+  await userEvent.keyboard("{ArrowRight>8/}");
   await userEvent.keyboard(expand + expand);
   const data = new DataTransfer();
   data.setData("application/x-scientex", "$y$");
@@ -196,7 +196,7 @@ it("double-clicks a composite matrix cell and triple-clicks the whole grid", () 
 
 it("keeps an empty inline slot after cutting only the variable", async () => {
   using f = author("Before $x$ after");
-  await userEvent.keyboard("{End}{ArrowRight}" + expand);
+  await userEvent.keyboard("{ArrowRight>8/}" + expand);
   expect(transfer(f.input, "cut").getData("application/x-scientex")).toBe("$x$");
   expect(f.source()).toBe(f.initial.replace("$x$", () => "${}$"));
   expect(f.paper.history(false)).toBe(true);

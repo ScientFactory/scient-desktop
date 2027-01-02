@@ -13,7 +13,6 @@ it.each(["Target", "Plain"])("types words after %s with the keyboard", async (wo
   host.style.cssText = "height:560px;width:720px";
   document.body.append(host);
   const view = mountInk(host, doc.paper, {
-    browserProse: true,
     writing: "Text",
     formula: "Formula",
     protectedContent: "Protected",

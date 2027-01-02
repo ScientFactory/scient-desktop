@@ -18,7 +18,6 @@ function mounted(body: string, doc = documentFor(body), onInspectBlock?: (block:
   document.body.append(host);
   const view = mountInk(host, doc.paper, {
     ...(onInspectBlock ? { onInspectBlock } : {}),
-    browserProse: true,
     renderMath: createMathRenderer(),
     writing: "Text",
     formula: "Formula",

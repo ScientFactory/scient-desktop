@@ -43,7 +43,7 @@ function author(body: string, declarations = "") {
 function selected(input: HTMLTextAreaElement) {
   return input.value.slice(input.selectionStart, input.selectionEnd);
 }
-function mouse(field: Element, offset: number, type: string, detail = 0) {
+function mouse(field: Element, offset: number, type: string, detail = 0, shiftKey = false) {
   const range = document.createRange();
   range.setStart(field.firstChild!, offset);
   range.collapse(true);
@@ -54,6 +54,7 @@ function mouse(field: Element, offset: number, type: string, detail = 0) {
       bubbles: true,
       cancelable: true,
       pointerType: "mouse",
+      shiftKey,
       buttons: type === "pointerup" ? 0 : 1,
       clientX: rect.left,
       clientY: rect.top + rect.height / 2,
@@ -61,6 +62,20 @@ function mouse(field: Element, offset: number, type: string, detail = 0) {
     }),
   );
 }
+
+it("uses the new column after extending a selection with Shift-click", async () => {
+  const line = "Alpha beta gamma delta";
+  using f = author(Array(4).fill(line).join("\n\n"));
+  await userEvent.keyboard("{ArrowRight>2/}{ArrowDown}");
+  const field = f.host.querySelector('[data-block="2"] [data-ink-field="0"]')!;
+  mouse(field, 18, "pointerdown", 1, true);
+  mouse(field, 18, "pointerup", 1, true);
+  expect(f.view.readSelection().selectedText).toBe(line.slice(2) + "\n\n" + line.slice(0, 18));
+  await userEvent.keyboard("{Shift>}{ArrowDown}{/Shift}");
+  expect(f.view.readSelection().selectedText).toBe(
+    [line.slice(2), line, line.slice(0, 18)].join("\n\n"),
+  );
+});
 
 it.each([true, false])(
   "materializes a multi-row drag once on release (backward %s)",
@@ -140,7 +155,7 @@ it("uses painted lines for vertical movement and reverses Shift selection within
 
 it("returns to the original field when reversing a Shift selection at a formatting boundary", async () => {
   using f = author("Before \\textbf{bold} after");
-  await userEvent.keyboard("{End}{Shift>}{ArrowRight}{ArrowLeft}{/Shift}");
+  await userEvent.keyboard("{ArrowRight>7/}{Shift>}{ArrowRight}{ArrowLeft}{/Shift}");
   expect(f.input.value).toBe("Before ");
   expect(f.input.selectionStart).toBe("Before ".length);
   await userEvent.keyboard("x");

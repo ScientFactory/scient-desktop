@@ -32,7 +32,6 @@ function mount(title: string) {
       },
     },
     {
-      browserProse: true,
       writing: "Text",
       formula: "Formula",
       protectedContent: "Protected",
@@ -68,8 +67,15 @@ it("types in the printed title with the mouse and keyboard, and leaves the other
     const before = look();
     expect(line(0).getAttribute("role")).toBe("heading");
     expect(line(0).textContent).toBe("A new result");
-    await userEvent.click(line(0).querySelector("em")!);
-    await userEvent.keyboard("{End} today");
+    const word = line(0).querySelector("em")!;
+    await userEvent.click(word);
+    await userEvent.keyboard("{End}");
+    expect(view.readSelection().active).toMatchObject({ field: 2, caret: " result".length });
+    // End goes to the end of the printed line. Click just inside the
+    // emphasized word to extend it without changing the following text.
+    const { width, height } = word.getBoundingClientRect();
+    await userEvent.click(word, { position: { x: width - 1, y: height / 2 } });
+    await userEvent.keyboard(" today");
     expect(doc.source()).toBe(source.replace("{new}", "{new today}"));
     expect(line(0).textContent).toBe("A new today result");
     expect(look()).toEqual(before);

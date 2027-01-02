@@ -3,10 +3,15 @@ import { createNodeRenderer, type MathRenderer, formulaElement } from "./nodes";
 import { renderBody } from "./blocks";
 import { renderSlideOutline, renderSlideTitle } from "./slides";
 
-// Let the browser shape bidirectional runs and compute table spans. A field
-// index addresses a display run even inside a fraction in a merged cell.
-export function nativeLayout(b: InkBlock, browserProse = false) {
-  if (browserProse && (b.paragraph || b.richParagraph)) return true;
+// The browser shapes, wraps and edits all prose, and computes table spans.
+// Only a display formula with no structure around it is drawn on canvas.
+export function nativeLayout(b: InkBlock) {
+  return !!b.paragraph || !!b.richParagraph || structuredLayout(b);
+}
+
+// A field index addresses a display run even inside a fraction in a merged
+// cell. Canvas advances cannot estimate the height of these blocks.
+export function structuredLayout(b: InkBlock) {
   return (
     !!b.statement ||
     !!b.spacing ||
@@ -696,7 +701,7 @@ function caretAt(x: number, y: number) {
   return range && { node: range.startContainer, offset: range.startOffset };
 }
 
-export function nativeHit(el: HTMLElement, x: number, y: number, requireCaret = false) {
+export function nativeHit(el: HTMLElement, x: number, y: number) {
   // Captured drags can leave the viewport. Resolve the innermost cell
   // in the same client coordinates even when hit testing returns null.
   const hit = document.elementFromPoint(x, y);
@@ -767,7 +772,6 @@ export function nativeHit(el: HTMLElement, x: number, y: number, requireCaret = 
   if (!best) return null;
   const position = caretAt(x, y);
   const exact = position && best.contains(position.node);
-  if (requireCaret && !exact) return null;
   let caret = x > best.getBoundingClientRect().left ? best.textContent!.length : 0;
   if (exact) {
     const prefix = document.createRange();

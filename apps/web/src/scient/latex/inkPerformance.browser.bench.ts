@@ -27,7 +27,6 @@ it("edits and scrolls a long Visual paper without changing adjacent source", asy
   host.style.cssText = "position:relative;width:816px;height:720px;overflow:auto";
   document.body.append(host);
   const view = mountInk(host, paper, {
-    browserProse: true,
     renderMath: createMathRenderer(),
     scrollContainer: host,
     toolbar: false,
@@ -86,6 +85,14 @@ it("edits and scrolls a long Visual paper without changing adjacent source", asy
       expected[index + 2] = "q".repeat(count) + expected[index + 2]!;
       expect(session.source()).toBe(expected.join("\n\n"));
     }
+    // Each step measures painted lines and crosses into the next paragraph.
+    view.goToBlock(6);
+    const lines = 12;
+    const down = await bench("Visual line by line with Down", { async: true }, async () => {
+      await userEvent.keyboard("{ArrowDown}");
+    }).run({ ...options, iterations: lines });
+    expect(down.latency.samples).toHaveLength(lines);
+    expect(view.readSelection().active?.block).toBe(6 + lines);
     const distance = host.scrollHeight - host.clientHeight;
     expect(distance).toBeGreaterThan(0);
     let step = 0;

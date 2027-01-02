@@ -155,7 +155,7 @@ it.each(["cite", "ref", "eqref"] as const)(
 
 it("places the insertion point before the following line break", async () => {
   using f = author("First\nSecond");
-  await userEvent.keyboard("{End}");
+  await userEvent.keyboard("{ArrowRight>5/}");
   expect(f.view.command({ kind: "insertCitation", key: "paper" })).toBe(true);
   await userEvent.keyboard("!");
   expect(f.source()).toBe(f.initial.replace("First", "First\\cite{paper}!"));

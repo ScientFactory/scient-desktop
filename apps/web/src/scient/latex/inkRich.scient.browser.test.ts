@@ -78,6 +78,11 @@ function mounted(text: string, reads?: Set<number>) {
     history: session.paper.history,
     source: () => session.current().source,
     initial: f.initial,
+    selected: () => input.value.slice(input.selectionStart, input.selectionEnd),
+    rows: () =>
+      [...host.querySelectorAll<HTMLElement>("[data-block]")]
+        .sort((a, b) => Number(a.dataset.block) - Number(b.dataset.block))
+        .map((row) => row.textContent),
     [Symbol.dispose]() {
       view.unmount();
       host.remove();
@@ -85,12 +90,13 @@ function mounted(text: string, reads?: Set<number>) {
   };
 }
 
-it("keeps the canvas during typing and undoes a paragraph split, join and formula insertion", async () => {
+it("keeps the row during typing and undoes a paragraph split, join and formula insertion", async () => {
   using f = mounted("AlphaBeta\r\n\r\nLast");
-  const first = f.host.querySelector("canvas");
+  const first = f.host.querySelector('[data-block="0"]');
+  expect(first?.textContent).toBe("AlphaBeta");
   f.input.focus();
   await userEvent.keyboard("z");
-  expect(f.host.querySelector("canvas")).toBe(first);
+  expect(f.host.querySelector('[data-block="0"]')).toBe(first);
   await userEvent.keyboard("{Control>}z{/Control}");
   f.input.setSelectionRange(5, 5);
   await userEvent.keyboard("{Enter}");
@@ -106,7 +112,7 @@ it("keeps the canvas during typing and undoes a paragraph split, join and formul
   expect(f.source()).toBe(f.initial.replace("Beta", "$\\frac{Beta}{2}$"));
   await userEvent.keyboard("{Control>}zzzz{/Control}");
   expect(f.source()).toBe(f.initial);
-  expect(f.host.querySelectorAll("canvas")).toHaveLength(2);
+  expect(f.rows()).toEqual(["AlphaBeta", "Last"]);
 });
 
 it("uses native bidirectional layout and accessible cell and fraction addresses", async () => {
@@ -173,7 +179,7 @@ it.each([10, 300, 3000])(
   },
 );
 
-it("reuses a returning page and invalidates the detached copy on history changes", async () => {
+it("shows the current text on a returning page after typing and undo", async () => {
   using f = mounted(
     Array.from({ length: 32 }, (_, i) => "Line " + i + ".").join("\r\n\r\n\\newpage\r\n\r\n"),
   );
@@ -182,20 +188,19 @@ it("reuses a returning page and invalidates the detached copy on history changes
     scroll.scrollTop = top;
     scroll.dispatchEvent(new Event("scroll"));
   }
-  const canvas = () => f.host.querySelector<HTMLCanvasElement>('canvas[data-block="0"]');
+  const row = () => f.host.querySelector('[data-block="0"]');
   f.input.focus();
   await userEvent.keyboard("x");
   f.input.blur();
-  const first = canvas();
-  expect(first?.getAttribute("aria-label")).toBe("xLine 0.");
+  expect(row()?.textContent).toBe("xLine 0.");
   jump(29 * 1080);
-  expect(canvas()).toBeNull();
+  expect(row()).toBeNull();
   jump(0);
-  expect(canvas()).toBe(first);
+  expect(row()?.textContent).toBe("xLine 0.");
   jump(29 * 1080);
   expect(f.history(false)).toBe(true);
   jump(0);
-  expect(canvas()?.getAttribute("aria-label")).toBe("Line 0.");
+  expect(row()?.textContent).toBe("Line 0.");
 });
 
 it("extends a selection across paragraphs and replaces it through the native clipboard input", async () => {
@@ -209,7 +214,7 @@ it("extends a selection across paragraphs and replaces it through the native cli
   expect(f.source()).toBe(f.initial.replace("Alpha\r\n\r\nBeta", "AlOne\r\n\r\nTwota"));
   expect(f.input.value).toBe("Twota");
   expect(f.input.selectionStart).toBe(3);
-  expect(f.host.querySelector('[data-block="0"]')?.getAttribute("aria-label")).toBe("AlOne");
+  expect(f.host.querySelector('[data-block="0"]')?.textContent).toBe("AlOne");
   await userEvent.keyboard("{Control>}z{/Control}");
   expect(f.source()).toBe(f.initial);
   await userEvent.keyboard("{Control>}a{/Control}");
@@ -218,7 +223,7 @@ it("extends a selection across paragraphs and replaces it through the native cli
   expect(f.source()).toBe(f.initial.replace("Alpha\r\n\r\nBeta\r\n\r\nGamma", "X"));
   await userEvent.keyboard("{Control>}z{/Control}");
   expect(f.source()).toBe(f.initial);
-  expect(f.host.querySelectorAll("canvas")).toHaveLength(3);
+  expect(f.rows()).toEqual(["Alpha", "Beta", "Gamma"]);
 });
 it("renders semantic headings, list items, references and inline emphasis", () => {
   using f = mounted(
@@ -242,11 +247,11 @@ it("places the caret before the old suffix when pasting lines into one paragraph
   expect(f.source()).toBe(f.initial.replace("Alpha", "AlOne\r\n\r\nTwoXha"));
 });
 it("highlights native bidirectional selections across paragraphs and clears highlights on collapse", async () => {
-  using f = mounted("\u05d0\u05d1\u05d2\u05d3\r\n\r\n\u05d4\u05d5\u05d6");
+  using f = mounted("\u05d0\u05d1\u05d2\u05d3\r\n\r\n\u05d0\u05d1\u05d4");
   f.input.focus();
   f.input.setSelectionRange(2, 2);
   await userEvent.keyboard("{Shift>}{ArrowDown}{/Shift}");
-  expect(f.input.value).toBe("\u05d2\u05d3\n\n\u05d4\u05d5");
+  expect(f.input.value).toBe("\u05d2\u05d3\n\n\u05d0\u05d1");
   const highlights = () => f.host.querySelectorAll("[data-ink-selection]");
   expect(highlights().length).toBeGreaterThanOrEqual(2);
   await userEvent.keyboard("{ArrowLeft}");
@@ -402,32 +407,32 @@ it("keeps a large replacement within one history slot and restricts typing searc
   expect(f.source()).toBe(f.initial);
 });
 
-it("reuses evicted canvases with the new row's accessible text and math on a long scroll", () => {
+it("reuses evicted canvases with the new formula on a long scroll past prose", () => {
   using f = mounted(
     Array.from({ length: 360 }, (_, j) =>
-      j % 3 === 0 ? "Math " + j + " $x$" : "Paragraph " + j,
+      j % 3 === 0 ? "\\[x_{" + j + "}\\]" : "Paragraph " + j,
     ).join("\r\n\r\n"),
   );
-  const seen = new Map<HTMLCanvasElement, boolean>();
-  let switched = 0;
+  const seen = new Map<HTMLCanvasElement, number>();
+  let reused = 0;
   for (let block = 0; block < 360; block += 9) {
     f.view.goToBlock(block);
-    for (const canvas of f.host.querySelectorAll<HTMLCanvasElement>("canvas[data-block]")) {
-      const j = Number(canvas.dataset.block);
-      const math = j % 3 === 0;
-      if (seen.has(canvas) && seen.get(canvas) !== math) switched++;
-      seen.set(canvas, math);
-      if (math) {
-        expect(canvas.hasAttribute("aria-label")).toBe(false);
-        expect(canvas.textContent).toContain("Math " + j + " ");
-      } else {
-        expect(canvas.getAttribute("aria-label")).toBe("Paragraph " + j);
-        expect(canvas.firstChild).toBeNull();
+    for (const row of f.host.querySelectorAll<HTMLElement>("[data-block]")) {
+      const j = Number(row.dataset.block);
+      if (j % 3) {
+        expect(row.textContent).toBe("Paragraph " + j);
+        continue;
       }
+      expect(row).toBeInstanceOf(HTMLCanvasElement);
+      expect(row.hasAttribute("aria-label")).toBe(false);
+      expect(row.querySelector("math")?.textContent).toBe("x" + j);
+      const canvas = row as HTMLCanvasElement;
+      if (seen.has(canvas) && seen.get(canvas) !== j) reused++;
+      seen.set(canvas, j);
     }
   }
-  expect(switched).toBeGreaterThan(0);
-  expect(seen.size).toBeLessThan(150);
+  expect(reused).toBeGreaterThan(0);
+  expect(seen.size).toBeLessThan(100);
 });
 
 it.each(["\\begin{equation}\r\nx+\r\n\\end{equation}", "$x+$", "$\\frac{x+}{2}$"])(
@@ -474,14 +479,17 @@ it("cancels an unfinished symbol, preserves unknown commands, and delimits adjac
 it("extends from prose into adjacent styled and math fields without skipping to the next paragraph", async () => {
   using f = mounted("Before \\textbf{bold} and $xy$.\r\n\r\nNext");
   f.input.focus();
-  await userEvent.keyboard("{End}{Shift>}{ArrowRight}{ArrowRight}{/Shift}");
-  expect(f.input.value).toBe("bo");
+  await userEvent.keyboard("{ArrowRight>7/}{Shift>}{ArrowRight}{ArrowRight}{/Shift}");
+  expect(f.selected()).toBe("bo");
   await userEvent.keyboard("{Shift>}{ArrowLeft}{ArrowLeft}{/Shift}");
   expect(f.input.selectionStart).toBe(f.input.selectionEnd);
-  await userEvent.keyboard("{ArrowRight}{End}{Shift>}{ArrowRight}{/Shift}");
-  expect(f.input.value).toBe(" ");
-  await userEvent.keyboard("{ArrowRight}{End}{Shift>}{ArrowRight}{/Shift}");
-  expect(f.input.value).toBe("x");
+  await userEvent.keyboard("{ArrowRight>4/}{Shift>}{ArrowRight}{/Shift}");
+  expect(f.selected()).toBe(" ");
+  await userEvent.keyboard("{ArrowRight>5/}{Shift>}{ArrowRight}{/Shift}");
+  // From the text a formula is one object. Within it each symbol counts.
+  expect(f.selected()).toBe("xy");
+  await userEvent.keyboard("{Shift>}{ArrowLeft}{/Shift}{ArrowRight}{Shift>}{ArrowRight}{/Shift}");
+  expect(f.selected()).toBe("x");
   expect(f.source()).toBe(f.initial);
 });
 
@@ -707,7 +715,7 @@ it("extends through unmounted paragraphs, copies rich content, pastes and undoes
 it("extends a captured selection while the pointer stays below the editor and stops on release", async () => {
   using f = mounted(Array.from({ length: 250 }, (_, idx) => "Line " + idx + ".").join("\r\n\r\n"));
   const scroll = f.host.querySelector<HTMLElement>("[data-scient-ink]")!;
-  const row = f.host.querySelector<HTMLCanvasElement>('canvas[data-block="0"]')!;
+  const row = f.host.querySelector<HTMLElement>('[data-block="0"]')!;
   const layer = row.parentElement!;
   const rect = row.getBoundingClientRect();
   row.dispatchEvent(
@@ -815,10 +823,6 @@ it("keeps separated footnote text editable and undoable", async () => {
   f.input.setSelectionRange(0, 7);
   await userEvent.keyboard("More");
   expect(f.source()).toBe(f.initial.replace("Details", "More"));
-  for (const text of ["Mor", "Mo", "M"]) {
-    expect(f.history(false)).toBe(true);
-    expect(f.source()).toBe(f.initial.replace("Details", text));
-  }
   expect(f.history(false)).toBe(true);
   expect(f.source()).toBe(f.initial);
 });

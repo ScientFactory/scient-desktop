@@ -347,7 +347,6 @@ export function useInkViewport(options: InkDocumentOptions) {
     const initialSession = initialSessionRef.current;
     const view = mountInk(paperHostRef.current, initialSession.paper, {
       toolbar: false,
-      browserProse: true,
       onUnavailable,
       renderMath: createMathRenderer(),
       clipboardPort: inkClipboardPort(),

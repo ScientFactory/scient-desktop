@@ -1,11 +1,13 @@
 import { mountInk } from "@scientfactory/ink";
 import { createScientexSession } from "@scientfactory/scientex";
 import { expect, it } from "vite-plus/test";
+import { userEvent } from "vitest/browser";
 import "../scient-latex.css";
 
-it("reuses row bitmaps without carrying text, math, or selection into a different paragraph", async () => {
+it("reuses formula bitmaps without carrying math or selection into a different row", async () => {
+  // Only unnumbered display math is still drawn as a bitmap.
   const paragraphs = Array.from({ length: 240 }, (_, i) =>
-    i % 4 === 0 ? "Formula $\\frac{1}{2}$ for row " + i + "." : "Ordinary paragraph " + i + ".",
+    i % 4 === 0 ? "\\[\\frac{1}{2}+x_{" + i + "}\\]" : "Ordinary paragraph " + i + ".",
   );
   const session = createScientexSession(
     ["\\documentclass{article}", "\\begin{document}", ...paragraphs, "\\end{document}"].join(
@@ -40,44 +42,53 @@ it("reuses row bitmaps without carrying text, math, or selection into a differen
     host.querySelector<HTMLCanvasElement>('canvas[data-block="' + i + '"]')!;
   try {
     await document.fonts.ready;
-    const first = canvas(1);
+    const first = canvas(0);
     const bitmap = first.toDataURL();
-    const formula = canvas(0).toDataURL();
+    const neighbor = canvas(4).toDataURL();
+    expect(neighbor).not.toBe(bitmap);
     const seen = new Set<HTMLCanvasElement>();
     for (let y = 0; y < host.scrollHeight; y += 300) {
       view.setScrollTop(y);
-      for (const row of host.querySelectorAll<HTMLCanvasElement>("canvas[data-block]")) {
-        seen.add(row);
+      for (const row of host.querySelectorAll<HTMLElement>("[data-block]")) {
         const index = Number(row.dataset.block);
         if (index % 4 === 0) {
+          expect(row).toBeInstanceOf(HTMLCanvasElement);
+          seen.add(row as HTMLCanvasElement);
           expect(row.getAttribute("aria-label")).toBeNull();
-          expect(row.querySelector("math")).toBeTruthy();
-          expect(row.textContent).toContain("for row " + index + ".");
+          expect(row.querySelector("math")?.textContent).toBe("12+x" + index);
         } else {
-          expect(row.getAttribute("aria-label")).toBe(paragraphs[index]);
-          expect(row.childElementCount).toBe(0);
+          expect(row.textContent).toBe(paragraphs[index]);
+          expect(row.querySelector("math")).toBeNull();
         }
       }
     }
-    expect(seen.size).toBeLessThan(paragraphs.length);
+    expect(seen.size).toBeLessThan(paragraphs.length / 4);
     view.setScrollTop(0);
-    expect(canvas(1).toDataURL()).toBe(bitmap);
-    expect(canvas(0).toDataURL()).toBe(formula);
-    view.goToBlock(1);
+    expect(canvas(0).toDataURL()).toBe(bitmap);
+    expect(canvas(4).toDataURL()).toBe(neighbor);
+    view.goToBlock(0);
     view.focus();
+    await userEvent.keyboard("{ArrowRight}");
     const input = host.querySelector("textarea")!;
-    expect(input.value).toBe(paragraphs[1]);
-    input.setSelectionRange(2, 9);
+    expect(input.value).toBe("1");
+    input.setSelectionRange(0, 1);
     input.dispatchEvent(new Event("selectionchange"));
-    const selected = canvas(1).toDataURL();
+    const selected = canvas(0).toDataURL();
     expect(selected).not.toBe(bitmap);
     view.setScrollTop(host.scrollHeight);
     view.setScrollTop(0);
-    expect(canvas(1).toDataURL()).toBe(selected);
-    expect(session.paper.replace(0, { block: 1, field: 0, caret: 3 }, "New")).toBe(true);
-    expect(canvas(1).getAttribute("aria-label")).toBe("New");
+    expect(canvas(0).toDataURL()).toBe(selected);
+    expect(canvas(4).toDataURL()).toBe(neighbor);
+    expect(session.paper.replace(0, { block: 0, field: 1, caret: 1 }, "7")).toBe(true);
+    expect(canvas(0).querySelector("math")?.textContent).toBe("72+x0");
+    // A bitmap kept while its row is away must not survive an undo.
+    const away = canvas(4);
+    view.setScrollTop(host.scrollHeight);
+    expect(away.isConnected).toBe(false);
     expect(view.history(false)).toBe(true);
-    expect(canvas(1).getAttribute("aria-label")).toBe(paragraphs[1]);
+    view.setScrollTop(0);
+    expect(canvas(0).querySelector("math")?.textContent).toBe("12+x0");
+    expect(canvas(4).toDataURL()).toBe(neighbor);
   } finally {
     view.unmount();
     host.remove();

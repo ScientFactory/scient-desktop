@@ -1,7 +1,7 @@
 import type { MathRenderer } from "./nodes";
 import type { InkDocument } from "@scientfactory/scientex/display";
 import type { createLayout } from "./layout";
-import { nativeLayout, semanticRow } from "./semantic";
+import { nativeLayout, semanticRow, structuredLayout } from "./semantic";
 import { slideHeight } from "./slides";
 
 // Use the same entry boundaries for measuring and painting page gaps.
@@ -11,7 +11,6 @@ export const continuationEntries =
 interface MeasurementOptions {
   paper: InkDocument;
   embedded?: boolean;
-  browserProse?: boolean | undefined;
   renderMath?: MathRenderer | undefined;
   layer: HTMLElement;
   width: number;
@@ -20,14 +19,13 @@ interface MeasurementOptions {
   protectedContent: string;
   tops: readonly number[];
   viewportTop: () => number;
-  onResize: (deltaAbove: number, first: number, last: number) => void;
+  onResize: (first: number, last: number) => void;
 }
 
 export function measureDocument(
   {
     paper,
     embedded,
-    browserProse,
     renderMath,
     layer,
     width,
@@ -196,7 +194,7 @@ export function measureDocument(
     for (let slot = 0; slot < count; slot++) {
       const block = paper.block(start + slot);
       noteHeights[start + slot] = 0;
-      if (nativeLayout(block, browserProse) || runInWidth(start + slot - 1)) {
+      if (nativeLayout(block) || runInWidth(start + slot - 1)) {
         const el = styleRow(
           start + slot,
           semanticRow(block, width, protectedContent, size, undefined, renderMath),
@@ -245,7 +243,7 @@ export function measureDocument(
     if (block.pageBreak) return 0;
     // Reuse Ink's text advances as an estimate for newly browser-shaped
     // paragraphs. The DOM still supplies the final height during hydration.
-    if (!nativeLayout(block) && !runInWidth(i - 1)) {
+    if (!structuredLayout(block) && !runInWidth(i - 1)) {
       return block.tree
         ? layout.measureHeight(block.tree, width, size, block.display, paragraphLayout(i))
         : 36;
@@ -287,7 +285,7 @@ export function measureDocument(
       if (pending.length >= batchSize || (pending.length && performance.now() - started >= 3))
         break;
       const block = paper.block(i);
-      if (nativeLayout(block, browserProse) || runInWidth(i - 1)) {
+      if (nativeLayout(block) || runInWidth(i - 1)) {
         const el = styleRow(
           i,
           semanticRow(block, width, protectedContent, size, undefined, renderMath),
@@ -306,16 +304,12 @@ export function measureDocument(
     }
     let first = paper.length,
       last = -1;
-    let deltaAbove = 0;
     if (pending.length) {
       for (const { el } of pending) layer.append(el);
       for (const { index, el } of pending) {
         const actual = el.offsetHeight;
         measured[index] = 1;
         if (measureBlockParts(index, el) || actual !== heights[index]) {
-          if (tops[index] !== undefined && tops[index]! + heights[index]! <= viewportTop()) {
-            deltaAbove += actual - heights[index]!;
-          }
           heights[index] = actual;
           first = Math.min(first, index);
           last = index;
@@ -324,7 +318,7 @@ export function measureDocument(
       for (const { el } of pending) el.remove();
     }
 
-    if (last >= 0) onResize(deltaAbove, first, last);
+    if (last >= 0) onResize(first, last);
     // Include forced layout, pagination and the viewport update in the cost.
     // Reduce the next batch when native rows are expensive, recover gradually.
     if (pending.length) {
@@ -342,7 +336,7 @@ export function measureDocument(
     const len = paper.length;
     let nativeCount = 0;
     for (let i = 0; i < len; i++) {
-      if (nativeLayout(paper.block(i), browserProse) || runInWidth(i - 1)) {
+      if (nativeLayout(paper.block(i)) || runInWidth(i - 1)) {
         nativeCount++;
         if (nativeCount > SYNC_NATIVE_BUDGET) break;
       }
@@ -358,7 +352,7 @@ export function measureDocument(
     const sameCount = prevHeights?.length === len;
     for (let i = 0; i < len; i++) {
       const block = paper.block(i);
-      if (nativeLayout(block, browserProse) || runInWidth(i - 1)) {
+      if (nativeLayout(block) || runInWidth(i - 1)) {
         heights[i] = estimateBlockHeight(i, sameCount ? prevHeights[i] : undefined, prevWidth);
         measured[i] = 0;
       } else {

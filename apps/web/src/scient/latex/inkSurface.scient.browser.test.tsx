@@ -114,7 +114,7 @@ it("jumps directly to page 30, edits the second denominator, saves, recovers ref
     expect(root.textContent).not.toContain("Use standard Visual");
 
     const scroll = root.querySelector<HTMLElement>("[data-scient-ink]")!;
-    expect(scroll.querySelectorAll("canvas").length).toBeLessThan(40);
+    expect(scroll.querySelectorAll("[data-block]").length).toBeLessThan(40);
     expect(root.querySelectorAll(".ProseMirror")).toHaveLength(1);
     const input = scroll.querySelector("textarea")!;
 
@@ -191,7 +191,7 @@ it("jumps directly to page 30, edits the second denominator, saves, recovers ref
     await userEvent.keyboard("{Enter}");
     expect(sent).toEqual(["helloworld"]);
     await expect.poll(() => chat.textContent).toBe("");
-    expect(scroll.querySelectorAll("canvas").length).toBeLessThan(40);
+    expect(scroll.querySelectorAll("[data-block]").length).toBeLessThan(40);
     expect(input.value).toBe("271234567890");
     console.info("Ink synchronous click and input handlers (ms)", click, times);
     input.focus();
