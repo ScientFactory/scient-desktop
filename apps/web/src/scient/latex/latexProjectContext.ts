@@ -22,6 +22,7 @@ import {
   latexFileSpelling,
   latexLoopEnd,
   latexPreambleEnd,
+  latexSourceCommands,
   latexSpacesEnd,
   maskLatexSource,
 } from "./latexSourceSyntax";
@@ -94,6 +95,22 @@ function loadArgument(text: string, clean: string, after: number, name: string) 
     at,
   );
   return bare ? { names: bare[1]!.replace(/^"|"$/gu, ""), end: at + bare[0].length } : null;
+}
+
+/** A file can already be requested even if we could not read its definitions. */
+export function latexPreambleRequestsInput(source: string, line: string): boolean {
+  const path = (name: string) => resolveLatexPath("", name.replace(/\.tex$/u, ""));
+  const requested = /^\\input(?![A-Za-z@])/u.exec(line);
+  const target =
+    requested && path(loadArgument(line, line, requested[0].length, "input")?.names ?? "");
+  if (!target) return false;
+  const text = source.slice(0, latexPreambleEnd(source));
+  const clean = maskLatexSource(text, { literals: true });
+  return latexSourceCommands(clean).some(({ name, to }) => {
+    if (!INPUTS.has(name)) return false;
+    const argument = loadArgument(text, clean, to, name);
+    return !!argument && path(argument.names) === target;
+  });
 }
 
 // Text registered to run at `\\begin{document}`, after the whole preamble: up to its brace.

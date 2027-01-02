@@ -368,7 +368,7 @@ export function InkEditor({
       next.end === resultCaret.end
     );
   });
-  const readResultSetup = useStableCallback(() => session.current().setupSource);
+  const readResultSource = useStableCallback(() => session.current());
   const insertResult = useStableCallback((result: SourceInsertion) => {
     const view = binding.current;
     if (settings.canEditRoot === false && (result.preamble || result.packages.length)) return false;
@@ -1431,7 +1431,7 @@ export function InkEditor({
                   environmentId={settings.environmentId}
                   cwd={settings.cwd}
                   rootPath={settings.rootRelativePath}
-                  setup={readResultSetup}
+                  read={readResultSource}
                   canEditPreamble={settings.canEditRoot !== false}
                   prepareFiles={settings.prepareIncludedFiles ?? (() => Promise.resolve(true))}
                   caretKept={resultCaretKept}

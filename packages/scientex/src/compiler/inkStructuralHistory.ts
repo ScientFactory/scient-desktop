@@ -13,6 +13,8 @@ export type StructuralStep = {
   // A live transaction always replays the owner's exact inverse, including
   // physical files that disappeared from the assembled view after deletion.
   replay: LatexSourceEdit | Delta | { changes: BoundChange[] };
+  // The unchanged suffix after a value survives both its insertion and its removal.
+  caretTail?: number;
   // Only adjacent in-memory field steps need the original Entry identities.
   resume?: { first: number; blocks: Entry[] };
 };

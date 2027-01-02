@@ -275,19 +275,49 @@ it("leaves the paper alone when its paragraph changed while the result was place
   expect(f.writes).toEqual([]);
 });
 
-it("keeps the next keystroke in the cell that received the value", async () => {
-  const table = String.raw`\begin{tabular}{lr}Drug & 41 \\ Arm & 12 \\\end{tabular}`;
-  const f = await open({ "main.tex": article(table) });
+it.each(["", input + "\n"])(
+  "keeps the next keystroke in the result cell with preamble %j",
+  async (preamble) => {
+    const table = String.raw`\begin{table}\caption{Patients}\begin{tabular}{lr}Drug & 41 \\ Arm & 12 \\\end{tabular}\end{table}`;
+    const f = await open({ "main.tex": article(table, preamble) });
+    await using _screen = f.resources;
+    await f.caretAfter("Drug");
+    await f.openPicker();
+    await f.pickValue();
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+    await expect.poll(() => f.container.textContent).toContain("0.72");
+    await userEvent.keyboard("7");
+    expect(f.texts.get("main.tex")).toBe(
+      article(table.replace("Drug", "Drug {\\resultFitHr}7"), input + "\n"),
+    );
+  },
+);
+
+it.each([
+  ["\\input{\\texdir/macros}\n" + input, values],
+  ["\\input {./results/fit/values}", values.replace("resultFitHr", "resultOld")],
+])("does not add a second input if %j has not provided the value yet", async (preamble, file) => {
+  const main = article("First.\n\nSecond", preamble + "\n");
+  const f = await open({ "main.tex": main, "results/fit/values.tex": file });
   await using _screen = f.resources;
-  await f.caretAfter("Drug");
+  await f.caretAfter("Second");
   await f.openPicker();
   await f.pickValue();
-  await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
-  await expect.poll(() => f.container.textContent).toContain("0.72");
-  await userEvent.keyboard("7");
-  expect(f.texts.get("main.tex")).toBe(
-    article(table.replace("Drug", "Drug {\\resultFitHr}7"), input + "\n"),
-  );
+  await expect.element(page.getByText(/could not be read yet/u)).toBeVisible();
+  expect(f.texts.get("main.tex")).toBe(main);
+  expect(f.writes).toEqual([]);
+});
+
+it("adds an active input when the old one is only a comment", async () => {
+  const commented = "% " + input + "\n";
+  const f = await open({ "main.tex": article("Ratio", commented) });
+  await using _screen = f.resources;
+  await f.caretAfter("Ratio");
+  await f.openPicker();
+  await f.pickValue();
+  await expect
+    .poll(() => f.texts.get("main.tex"))
+    .toBe(article("Ratio {\\resultFitHr}", commented + input + "\n"));
 });
 
 it.each([false, true])(

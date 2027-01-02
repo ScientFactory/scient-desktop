@@ -48,7 +48,7 @@ export function planSourceInsertion(
   place: { point: InkPoint; end: number },
   insertion: SourceInsertion,
   paragraphSuffix: (i: number, newline: string) => string,
-): LatexSourceEdit | null {
+): { edit: LatexSourceEdit; caretTail?: number } | null {
   const { blocks, snapshot } = edit;
   const inTitle = insertion.display && blocks[place.point.block]?.title;
   const point = inTitle ? bodyPoint(edit) : place.point;
@@ -118,7 +118,10 @@ export function planSourceInsertion(
     declared =
       declared.slice(0, before) + lead + insertion.preamble + newline + declared.slice(before);
   }
-  if (declared === root) return { source: snapshot.source, patches: [body] };
+  // A minimal text diff can slide across equal whitespace into the next cell.
+  // Count from the end so that setup changes before the body do not move the target.
+  const caret = insertion.display ? {} : { caretTail: snapshot.source.length - to };
+  if (declared === root) return { edit: { source: snapshot.source, patches: [body] }, ...caret };
   const boundary = latexDocumentBoundary(root);
   if (!boundary) return null;
   const setup = latexOwnedSourcePatch(
@@ -128,7 +131,9 @@ export function planSourceInsertion(
     declared.slice(0, declared.length - root.length + boundary.from),
   );
   if (!setup) return null;
-  return root === snapshot.source
-    ? { source: root, patches: [setup, body] }
-    : { source: snapshot.source, patches: [body], root: { source: root, patches: [setup] } };
+  const plan =
+    root === snapshot.source
+      ? { source: root, patches: [setup, body] }
+      : { source: snapshot.source, patches: [body], root: { source: root, patches: [setup] } };
+  return { edit: plan, ...caret };
 }

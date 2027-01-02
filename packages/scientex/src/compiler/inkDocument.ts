@@ -501,9 +501,8 @@ export function createInkSession(
           splice(preamble, title.from),
           blocks.map(({ block }) => block),
         ) &&
-        writeSource({ source: snapshot.source, patches: [patch] }, "edit", undefined, {
-          point: step.after.point,
-          group,
+        writeSource({ source: snapshot.source, patches: [patch] }, "edit", {
+          typing: { point: step.after.point, group },
         })
       );
     }
@@ -703,9 +702,11 @@ export function createInkSession(
     inverse: LatexSourceEdit,
     action: "edit" | "undo" | "redo",
     step?: StructuralStep,
+    caretTail = step?.caretTail,
   ) {
     if (action === "edit") redo.length = 0;
     const reverse = recordReplay(inverse, action);
+    if (caretTail !== undefined) reverse.caretTail = caretTail;
     const exact = step && ("start" in step.replay ? step.replay : inverseDeltas.get(step));
     if (
       exact &&
@@ -757,18 +758,27 @@ export function createInkSession(
     }
     index();
     revision++;
-    return publish(
-      pointAtSource(lastDelta ? lastDelta.start + lastDelta.inserted.length : first),
-      0,
-      blocks.length,
-    );
+    const at =
+      caretTail !== undefined
+        ? next.source.length - caretTail
+        : lastDelta
+          ? lastDelta.start + lastDelta.inserted.length
+          : first;
+    return publish(pointAtSource(at), 0, blocks.length);
   }
 
   function writeSource(
     edit: LatexSourceEdit,
     action: "edit" | "undo" | "redo",
-    step?: StructuralStep,
-    typing?: { point: InkPoint; group: object | undefined },
+    {
+      step,
+      typing,
+      caretTail,
+    }: {
+      step?: StructuralStep;
+      typing?: { point: InkPoint; group: object | undefined };
+      caretTail?: number | undefined;
+    } = {},
   ) {
     if (stale || writing || edit.source !== snapshot.source) return false;
     const project = owner.read?.();
@@ -800,6 +810,7 @@ export function createInkSession(
         result.inverseEdit,
         action,
         step,
+        caretTail,
       );
     } finally {
       writing = false;
@@ -2277,7 +2288,7 @@ export function createInkSession(
           step.replay,
           "changes" in step.replay ? owner.read?.() : undefined,
         );
-        return !!edit && writeSource(edit, forward ? "redo" : "undo", step);
+        return !!edit && writeSource(edit, forward ? "redo" : "undo", { step });
       }
       return write(step, forward ? "redo" : "undo");
     },
@@ -2381,7 +2392,7 @@ export function createInkSession(
     ): boolean {
       if (expected !== snapshot || stale || writing) return false;
       const plan = planSourceInsertion(edit, place, insertion, paragraphSuffix);
-      return !!plan && writeSource(plan, "edit");
+      return !!plan && writeSource(plan.edit, "edit", { caretTail: plan.caretTail });
     },
     adoptSource(
       next: LatexEditorSourceSnapshot,

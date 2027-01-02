@@ -156,6 +156,35 @@ it("leaves a place to type when the value replaces all the words in its field", 
   }
 });
 
+it.each([
+  ["Ratio here.", "Ratio"],
+  [
+    String.raw`\begin{table}\caption{Patients}\begin{tabular}{ll}Drug & 41 \\\end{tabular}\end{table}`,
+    "Drug",
+  ],
+  [
+    String.raw`\begin{table}\caption{Patients}\begin{tabular}{ll}Drug & 41 \\\end{tabular}\end{table}`,
+    "41",
+  ],
+])("keeps the caret before existing space in %j after inserting another value", (body, word) => {
+  const preamble = value.preamble + "\n";
+  const f = project({ "main.tex": article(body, preamble) });
+  const points: InkPoint[] = [];
+  f.paper.subscribe((point) => points.push(point));
+  expect(f.insert(f.at(word), { ...value, preamble: undefined })).toBe(true);
+  const position = () => f.session.offsetOfPoint(points.at(-1)!)!.from;
+  const end = f.session.current().source.lastIndexOf(value.source) + value.source.length;
+  expect(f.texts.get("main.tex")).toBe(
+    article(body.replace(word, word + " " + value.source), preamble),
+  );
+  expect(position()).toBe(end);
+  expect(f.paper.history(false)).toBe(true);
+  expect(position()).toBe(end - value.source.length - 1);
+  expect(f.paper.history(true)).toBe(true);
+  expect(position()).toBe(end);
+  f.reopens();
+});
+
 it("declares a value once", () => {
   const f = project({
     "main.tex": article("One.\n\nTwo.", "\\input{results/fit/values.tex}\n"),
