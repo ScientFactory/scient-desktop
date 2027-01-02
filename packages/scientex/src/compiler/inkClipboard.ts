@@ -13,6 +13,15 @@ import { compileScientex, latexVisualTableCellsClipboard } from "../latexVisualD
 import { isBalancedLatexSlice, latexCommentRanges } from "./syntax";
 import { rawCellRange } from "./inkFloats";
 import { unsafe } from "./inkFields";
+import {
+  locatesChips,
+  keepsUnselectedSource,
+  isProse,
+  isBalancedSource,
+  visibleSource,
+  preservesUnselectedRanges,
+  splitRange,
+} from "./inkSelectionSource";
 import { type Entry, describe } from "./inkProjection";
 import { canSplitRawProse, plain, type EditContext } from "./inkEditContext";
 
@@ -93,52 +102,6 @@ function proseReplacement(prefix: string, text: string, suffix: string) {
   )
     return "{}" + text;
   return text;
-}
-
-// An unresolved reference can be replaced only when the text selection
-// includes the entire command. Check the original endpoints, before any
-// expansion to style boundaries, and verify all other references byte for byte.
-function preservesUnselectedRanges(
-  left: Entry,
-  start: number,
-  right: Entry,
-  end: number,
-  items: readonly Entry[],
-  ranges: "references" | "protectedRanges",
-) {
-  if (left === right && start > end) return false;
-  // The prefix stays at its original offset. Suffix offsets are relative to
-  // the end of the last output paragraph, even when the two edges join.
-  const first = items[0],
-    last = items.at(-1);
-  const expected = [];
-  for (const ref of left[ranges] ?? []) {
-    if (ref.from >= start) continue;
-    if (ref.to > start) return false;
-    expected.push({ item: first, from: ref.from, text: left.source.slice(ref.from, ref.to) });
-  }
-  for (const ref of right[ranges] ?? []) {
-    if (ref.to <= end) continue;
-    if (ref.from < end || !last) return false;
-    expected.push({
-      item: last,
-      from: last.source.length - (right.source.length - ref.from),
-      text: right.source.slice(ref.from, ref.to),
-    });
-  }
-  let index = 0;
-  for (const item of items) {
-    for (const ref of item[ranges] ?? []) {
-      const match = expected[index++];
-      if (
-        match?.item !== item ||
-        match.from !== ref.from ||
-        match.text !== item.source.slice(ref.from, ref.to)
-      )
-        return false;
-    }
-  }
-  return index === expected.length;
 }
 
 // A protected child need not lock all its slide's siblings. Admit a
@@ -253,53 +216,6 @@ export function pointByteOffset(entry: Entry, fieldIdx: number, caret: number): 
   if (!field || base === undefined) return null;
   if (caret < 0 || caret > field.text.length) return null;
   return base + caret;
-}
-
-// A range can start and end in different style groups. Close the prefix
-// and reopen the suffix independently, or their text will silently inherit
-// one another's formatting. A fully selected edge carries its own wrapper.
-function splitRange(src: string, from: number, to: number) {
-  let openLeft = "",
-    closeLeft = "",
-    openRight = "",
-    closeRight = "";
-  if (from < to && !isBalancedLatexSlice(src.slice(from, to))) {
-    const stack: { at: number; body: number; command: string }[] = [];
-    const tokens =
-      /\\(?:textbf|textit|emph|underline|texttt|sout|textsf|textrm|textup|textsc)\s*\{|\\[\s\S]|%[^\n]*|[{}]/gu;
-    for (const match of src.matchAll(tokens)) {
-      const token = match[0],
-        at = match.index;
-      if (token === "{" || (token.length > 2 && token.endsWith("{") && token.startsWith("\\"))) {
-        stack.push({ at, body: at + token.length, command: token });
-      } else if (token === "}") {
-        const group = stack.pop();
-        if (!group || group.command === "{") continue;
-        if (group.body <= from && from <= at && at < to) {
-          if (group.body === from) from = group.at;
-          else if (from === at) from = at + 1;
-          else {
-            openLeft = group.command + openLeft;
-            closeLeft += "}";
-          }
-        } else if (from <= group.at && group.body <= to && to <= at) {
-          if (to === at) to = at + 1;
-          else if (to === group.body) to = group.at;
-          else {
-            openRight = group.command + openRight;
-            closeRight += "}";
-          }
-        }
-      }
-    }
-  }
-  return {
-    from,
-    to,
-    prefix: src.slice(0, from) + closeLeft,
-    fragment: openLeft + src.slice(from, to) + closeRight,
-    suffix: openRight + src.slice(to),
-  };
 }
 
 export function createClipboard(
@@ -475,6 +391,19 @@ export function createClipboard(
     return `<p>${inner}</p>`;
   }
 
+  // Whether a range across the runs of one paragraph takes only what the page
+  // shows as selected. Check the bytes to remove, including any style wrapper.
+  function selectsVisibleSource(entry: Entry, from: InkPoint, to: InkPoint) {
+    const a = edgeOffset(from, to, true);
+    const z = edgeOffset(to, from, false);
+    if (a === null || z === null || a > z) return false;
+    const span = splitRange(entry.source, a, z);
+    return (
+      !/(^|[^\\])(?:\\\\)*%/u.test(entry.source.slice(span.from, span.to)) &&
+      !entry.protectedRanges?.some((range) => range.from < span.to && range.to > span.from)
+    );
+  }
+
   function validRange(
     version: number,
     from: InkPoint,
@@ -539,6 +468,19 @@ export function createClipboard(
     for (let i = from.block; i <= to.block; i++) {
       const entry = blocks[i]!;
       if (entry.view.protectedBlock) return false;
+      // Inside one paragraph only the selected bytes matter. What lies beside
+      // them is verified after recompilation.
+      if (
+        (mode === "copy" || mode === "replace") &&
+        unit === undefined &&
+        from.block === to.block &&
+        from.field !== to.field &&
+        isProse(entry) &&
+        locatesChips(entry, !!edit.context.setup?.beamer.enabled)
+      ) {
+        if (selectsVisibleSource(entry, from, to)) continue;
+        if (writing) return false;
+      }
       // A whole block carries its reference commands even when a citation
       // or forward reference has not resolved yet. Partial cuts must not
       // implicitly discard a chip, and opaque source is always protected.
@@ -900,20 +842,6 @@ export function createClipboard(
     }
     finish();
     return grids.join("\n\n");
-  }
-
-  // Keep the line-joining effect of a percent sign without putting private
-  // comments on the clipboard or fusing two control words across lines.
-  function visibleSource(source: string) {
-    if (!source.includes("%")) return source;
-    let result = "",
-      cursor = 0;
-    for (const { from, to } of latexCommentRanges(source)) {
-      result +=
-        source.slice(cursor, from) + "%" + (/\r?\n$/u.exec(source.slice(from, to))?.[0] ?? "");
-      cursor = to;
-    }
-    return result + source.slice(cursor);
   }
 
   function clipboard(
@@ -1313,12 +1241,14 @@ export function createClipboard(
     if (text.length > 1000000 || !validRange(version, from, to, "replace", unit)) return false;
     const left = blocks[from.block]!,
       right = blocks[to.block]!;
+    const acrossRuns =
+      unit === undefined && from.block === to.block && from.field !== to.field && isProse(left);
     // Quote only literal prose. Keep command input, math and rich clipboard
     // payloads separate. Quoted lines must be parsed, even in plain text.
     const quote =
       unit === undefined &&
-      left.block.node.type === "paragraph" &&
-      right.block.node.type === "paragraph" &&
+      (acrossRuns ||
+        (left.block.node.type === "paragraph" && right.block.node.type === "paragraph")) &&
       !left.view.fields[from.field]?.math &&
       !right.view.fields[to.field]?.math &&
       /[%&_#${}^~]/u.test(text);
@@ -1435,14 +1365,25 @@ export function createClipboard(
       if (
         !group &&
         !unit &&
-        left.block.node.type === "paragraph" &&
+        (acrossRuns || left.block.node.type === "paragraph") &&
         !left.view.fields[from.field]?.math &&
         !left.view.fields[to.field]?.math
       )
         text = proseReplacement(before, text, after);
       const value = before + (group?.text ?? (emptyMath ? "{}" : text)) + after;
-      if (!isBalancedLatexSlice(value)) return false;
-      const next = compile(left, value, false, left.gap, !cell);
+      if (!isBalancedSource(value)) return false;
+      let next = compile(left, value, false, left.gap, !cell);
+      // The source around a raw paragraph can be what makes it raw. Keep its
+      // type when it does not survive being compiled alone.
+      if (
+        next &&
+        acrossRuns &&
+        left.block.node.type === "latexRawBlock" &&
+        !compile(left, left.source)
+      ) {
+        next = compile(left, value, true);
+        if (!next?.view.tree) return false;
+      }
       if (
         !next ||
         (left.view.slide &&
@@ -1456,18 +1397,13 @@ export function createClipboard(
               ))))
       )
         return false;
-      if (
-        left.hasProtectedChip &&
-        left.block.node.type === "paragraph" &&
-        from.field !== to.field
-      ) {
+      if (acrossRuns) {
         const start = pointByteOffset(left, from.field, from.caret);
         const end = pointByteOffset(left, to.field, to.caret);
         if (
           start === null ||
           end === null ||
-          next.hasOpaqueChip ||
-          !preservesUnselectedRanges(left, start, left, end, [next], "references")
+          !keepsUnselectedSource(left, start, end, [next], !!edit.context.setup?.beamer.enabled)
         )
           return false;
       }
@@ -1500,10 +1436,8 @@ export function createClipboard(
           },
         },
         undefined,
-        left.block.node.type === "paragraph" &&
+        acrossRuns &&
           !cell &&
-          !unit &&
-          from.field !== to.field &&
           !left.view.fields[from.field]?.math &&
           !left.view.fields[to.field]?.math
           ? typingGroup
@@ -1571,7 +1505,16 @@ export function createClipboard(
     }
     const left = blocks[from.block]!,
       right = blocks[to.block]!;
-    if (left.references?.length || right.references?.length) {
+    if (left === right && from.field !== to.field) {
+      const start = pointByteOffset(left, from.field, from.caret);
+      const end = pointByteOffset(left, to.field, to.caret);
+      if (
+        start === null ||
+        end === null ||
+        !keepsUnselectedSource(left, start, end, items, !!edit.context.setup?.beamer.enabled)
+      )
+        return false;
+    } else if (left.references?.length || right.references?.length) {
       const start = pointByteOffset(left, from.field, from.caret);
       const end = pointByteOffset(right, to.field, to.caret);
       if (

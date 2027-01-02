@@ -305,3 +305,59 @@ it("keeps unknown commands protected when a paragraph also contains a citation",
   ).toBe(false);
   expect(edit.source()).toBe(source(body));
 });
+
+// Selects from the first `start` to the end of the last `end`.
+function across(edit: ReturnType<typeof session>, start: string, end: string) {
+  const { fields } = edit.paper.block(0);
+  const a = fields.findIndex((f) => f.text.includes(start));
+  const z = fields.findLastIndex((f) => f.text.includes(end));
+  expect(z).toBeGreaterThan(a);
+  return [
+    point(a, fields[a]!.text.indexOf(start)),
+    point(z, fields[z]!.text.lastIndexOf(end) + end.length),
+  ] as const;
+}
+
+it.each([
+  ["Alpha beta\ngamma delta.\n% a note\nFinal words.", "beta\ngamma"],
+  ["Alpha beta\r\ngamma delta.\r\n% open { $\r\nEnd.", "beta\r\ngamma"],
+  ["Alpha \\emph{beta} gamma delta. \\simba{} End.", "\\emph{beta} gamma"],
+  [
+    "\\simba{k} \u05d0\u05dc\u05e4\u05d0 beta \\textbf{5\\% $x$ gamma} delta. % b",
+    "beta \\textbf{5\\% $x$ gamma}",
+  ],
+])("edits a selection beside hidden or protected source in %j", (body, range) => {
+  const edit = session(body);
+  const p = edit.paper;
+  const [from, to] = across(edit, "beta", "gamma");
+  expect(p.clipboard!(0, from, to)?.markup).toBe(range);
+  for (const [text, written] of [
+    ["", ""],
+    ["5% x", "5\\% x"],
+  ] as const) {
+    expect(p.replaceSelection!(p.revision, from, to, text)).toBe(true);
+    const after = p.block(0);
+    verify(edit, body, body.replace(range, written));
+    expect(p.history(true)).toBe(true);
+    expect(edit.source()).toBe(source(body.replace(range, written)));
+    expect(p.block(0)).toEqual(after);
+    expect(p.history(false)).toBe(true);
+    expect(p.block(0)).toEqual(session(body).paper.block(0));
+  }
+});
+
+it.each([
+  ["a comment", "Alpha beta % note\ngamma delta."],
+  ["an unknown command", "Alpha \\emph{beta} \\simba{k} gamma delta."],
+  ["a label", "Alpha \\emph{beta}\\label{k} gamma delta."],
+  ["an index entry in a style", "Alpha \\emph{beta\\index{topic}} gamma delta."],
+  // Joining these would hand the following group to the command.
+  ["a neighbor's argument", "Alpha \\simba\\emph{beta} gamma{ delta}."],
+  // The paragraph would end in a comment and reopen as locked source.
+  ["the text after a comment", "Alpha.\n% note\n\\emph{beta} gamma"],
+])("never deletes or hides %s with a selection", (_, body) => {
+  const edit = session(body + "\n\nNext.");
+  const [from, to] = across(edit, "beta", "gamma");
+  expect(edit.paper.replaceSelection!(0, from, to, "")).toBe(false);
+  expect(edit.source()).toBe(source(body + "\n\nNext."));
+});

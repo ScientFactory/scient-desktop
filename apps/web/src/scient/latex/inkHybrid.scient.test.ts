@@ -588,3 +588,23 @@ it("edits prose before a display whose closing command lies outside the block", 
   expect(p.history(false)).toBe(true);
   expect(doc.source()).toBe(source);
 });
+
+it("replaces across runs as a reopened file shows it when a definition makes the paragraph raw", () => {
+  const doc = open(
+    "\\def\\sp#1{#1} \\sp{1}\n\nAlpha \\emph{beta} gamma delta.\n% a note\nEnd.\n\nNext.",
+  );
+  const p = doc.paper;
+  const before = doc.source();
+  const block = Array.from({ length: p.length }, (_, i) => p.block(i)).findIndex(
+    ({ fields }) => fields[0]?.text === "Alpha ",
+  );
+  const from = { block, field: 1, caret: 0 };
+  const to = { block, field: 2, caret: 6 };
+  for (const text of ["", "Q"]) {
+    expect(p.replaceSelection!(p.revision, from, to, text)).toBe(true);
+    expect(doc.source()).toBe(before.replace("\\emph{beta} gamma", text));
+    expect(p.block(block)).toEqual(createScientexSession(doc.source()).paper.block(block));
+    expect(p.history(false)).toBe(true);
+    expect(doc.source()).toBe(before);
+  }
+});
