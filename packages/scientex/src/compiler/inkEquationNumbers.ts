@@ -106,8 +106,18 @@ export function numberDisplay(
       if (number) target = "(" + number + ")";
     }
     printed.push(tag && !requested && !filter?.manual ? "" : target);
-    // A label without a number goes to the next numbered row, even across a \notag.
-    if (!tag && !automatic) continue;
+    // In equation and eqnarray the counter already stepped. \nonumber
+    // retracts that increment, but the label and child resets survive.
+    // An align row instead carries the label to the next numbered row.
+    if (!tag && !automatic) {
+      if (filter || !row.suppressed || !/^(?:equation|eqnarray)$/u.test(display.env)) continue;
+      const count = counters.value("equation");
+      const reference = counters.step("equation") ?? "";
+      if (count !== undefined) counters.set("equation", count);
+      for (const key of pending) label(key, reference);
+      pending = [];
+      continue;
+    }
     for (const key of pending) label(key, show || tag ? value : undefined, target);
     pending = [];
   }

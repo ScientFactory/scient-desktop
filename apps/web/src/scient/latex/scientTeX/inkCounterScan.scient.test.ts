@@ -593,6 +593,46 @@ y&=&2\label{c}
       },
       "a=1 b=2a c=2b d=3",
     ],
+    "a label on a row that drops its number names the next one": [
+      {
+        body: [
+          equation("a"),
+          raw`\begin{equation}x\nonumber\label{b}\end{equation}`,
+          equation("c"),
+          raw`\begin{eqnarray}x&=&y\label{d}\\x&=&y\nonumber\label{e}\end{eqnarray}`,
+          equation("f"),
+        ],
+      },
+      "a=1 b=2 c=2 d=3 e=4 f=4",
+    ],
+    "a shorthand display with a command on its own line, or a display inside it": [
+      {
+        preamble: raw`\newcommand{\be}{\begin{equation}}\newcommand{\ee}{\end{equation}}
+\newcommand{\bsub}{\begin{subequations}}\newcommand{\esub}{\end{subequations}}`,
+        body: [
+          raw`\be\label{a}
+x
+\vspace{2mm}
++y
+\ee`,
+          equation("b"),
+          raw`\bsub\label{s}
+\begin{align}
+x&=y\label{c}
+\end{align}
+\esub`,
+          equation("d"),
+        ],
+      },
+      "a=1 b=2 s=3 c=3a d=4",
+    ],
+    "a shorthand display that is never closed": [
+      {
+        preamble: raw`\newcommand{\be}{\begin{equation}}`,
+        body: [heading("section", "s"), raw`\be x`, equation("a"), heading("section", "t")],
+      },
+      "s=1 a=? t=2",
+    ],
     "rows in the argument of a command": [
       {
         preamble: raw`\newcommand{\paq}[1]{\left[#1\right]}`,
