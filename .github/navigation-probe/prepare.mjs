@@ -16,37 +16,47 @@ edit(file, [
     "const hiddenForOpening =",
     `const probeEnd = globalThis.__trial === "hybrid" && !rememberedPosition && !findActive &&
     !openAtLastUserMessageAtOpening && citationRequest === null && !positionHistoryLoading && !anchorMessageId;
-  const hiddenForOpening = globalThis.__trial !== "exposed" && !probeEnd &&`,
+  const hiddenForOpening = !probeEnd &&`,
   ],
   ["initialScrollAtEnd={false}", "initialScrollAtEnd={probeEnd}"],
   [
     "onAligned: anchorLastUserMessage ?",
-    'onAligned: (anchorLastUserMessage || globalThis.__trial === "hybrid") ?',
+    `onAligned: (anchorLastUserMessage || (globalThis.__trial !== "normal" &&
+        !findOpenAtOpening && !citationRequest && !anchorMessageId && !opensAtLastUserMessage)) ?`,
   ],
 ]);
 edit("candidate/apps/web/src/components/chat/useTimelinePositionRestore.ts", [
   [
     "const settlesAtEnd = target === null && scrolling !== undefined;",
     `const settlesAtEnd = target === null && scrolling !== undefined;
+    // Default to guarded when running the ordinary browser tests.
+    const trial = globalThis.__trial ?? "guarded";
     // Observe where the existing restore actually lands. Keep the original hold,
     // two-frame settling, cancellation and follow logic completely intact.
-    if(globalThis.__trial==="hybrid" && !releaseForFind && !anchorLastUserMessage){
+    if((trial==="guarded"||trial==="hybrid") && !releaseForFind && !anchorLastUserMessage &&
+        (target===null || index>=0)){
+      let remaining=4;
       const view=viewport.scrollNode.ownerDocument.defaultView;
       const showWhenAligned=()=>{
         if(cancelled || !view) return;
         const element=list.getScrollableNode();
         const s=list.getState();
-        if(!element || s.data!==rows || !element.clientHeight) return;
+        if(!element || s.data!==rows || !element.clientHeight || element!==viewport.scrollNode) return;
         const end=measuredEndOffset(element);
         const desired = target ? rowTargetOffset(list,element,target) : end;
         const last=target ? true : !!s.elementAtIndex(rows.length-1);
-        if(last && desired !== undefined && Math.abs(element.scrollTop-Math.min(end,desired))<=1) {
+        if(last && desired !== undefined && (trial==="hybrid" || desired<=end+1) && Math.abs(element.scrollTop-Math.min(end,desired))<=1) {
           globalThis.__note?.(target ? "saved-aligned":"end-aligned");
           onAligned();
-        } else view.requestAnimationFrame(showWhenAligned);
+        } else if(trial==="hybrid" || --remaining>0) view.requestAnimationFrame(showWhenAligned);
       };
       view?.requestAnimationFrame(showWhenAligned);
     }`,
+  ],
+  [
+    "settled = await settleListScroll(list, measuredEndOffset, () => cancelled);",
+    `settled = await settleListScroll(list, measuredEndOffset, () => cancelled,
+        (trial==="settle" || trial==="guarded") && !releaseForFind ? onAligned : undefined);`,
   ],
 ]);
 const page = 'const page = yield* browserPromise("page", () => context.newPage());';
@@ -98,7 +108,7 @@ edit("candidate/scripts/metrics/web/client-metrics.ts", [
         const box=await pane.boundingBox();
         if(!box) throw Error("Long thread missing");
         await page.mouse.move(box.x+box.width*0.45,box.y+box.height*0.45);
-        for(let i=0;i<12;i++){
+        for(let i=0;i<Number(process.env.WHEELS);i++){
           await page.mouse.wheel(0,-240);
           await page.waitForTimeout(40);
         }
