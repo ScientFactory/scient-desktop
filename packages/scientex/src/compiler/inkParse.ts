@@ -81,11 +81,11 @@ const ACCENT_MARKS: Readonly<Record<string, string>> = {
   widetilde: "~",
   bar: "\u00af",
   overline: "\u00af",
-  vec: "\u2192",
+  vec: "\u20d7",
   dot: "\u02d9",
   ddot: "\u00a8",
-  dddot: "\u20db",
-  ddddot: "\u20dc",
+  dddot: "\u02d9\u02d9\u02d9",
+  ddddot: "\u02d9\u02d9\u02d9\u02d9",
   utilde: "~",
   check: "\u02c7",
   breve: "\u02d8",
@@ -104,7 +104,7 @@ const ACCENT_MARKS: Readonly<Record<string, string>> = {
   Hat: "^",
   Tilde: "~",
   Bar: "\u00af",
-  Vec: "\u2192",
+  Vec: "\u20d7",
   Dot: "\u02d9",
   Ddot: "\u00a8",
   Check: "\u02c7",
@@ -485,6 +485,23 @@ function holdsBox(node: InkNode): boolean {
     node.kind === "row" &&
     (!!node.raise || !!node.lap || !!node.formula || node.items.some(holdsBox))
   );
+}
+
+const relationSign =
+  /^[=<>:\u2190-\u21ff\u2208-\u220d\u221d\u2223-\u2226\u2236-\u223d\u2241-\u228b\u228f-\u2292\u22a2-\u22b8\u22c8-\u22cd\u22d0\u22d1\u22d4-\u22ed\u27c2\u27f5-\u27ff\u2a7d-\u2ae0]+$/u;
+const binarySign =
+  /^[+\-*\u00b1\u00b7\u00d7\u00f7\u2020\u2021\u2022\u2212-\u2219\u2227-\u222a\u2240\u228c-\u228e\u2293-\u22a1\u22c4-\u22c7\u22ce\u22cf\u22d2\u22d3]$/u;
+
+/** How TeX spaces an expression that is one operator. */
+function operatorClass(node: InkNode): "relation" | "binary" | undefined {
+  if (node.kind === "symbol" || (node.kind === "run" && !node.upright)) {
+    const sign = node.text.trim();
+    return relationSign.test(sign) ? "relation" : binarySign.test(sign) ? "binary" : undefined;
+  }
+  if (node.kind !== "row" || node.raise || node.lap) return;
+  if (node.mathClass) return node.mathClass;
+  const [item, ...others] = node.items.filter((v) => v.kind !== "run" || v.text.trim());
+  return item && !others.length ? operatorClass(item) : undefined;
 }
 
 const mathStyles = {
@@ -1337,7 +1354,7 @@ export function parseMath(
       skipSpace();
       const item = textArg(depth + 1) ?? argument(depth + 1);
       if (!item) return null;
-      return { kind: "row", presentation: "sans", items: [item] };
+      return { kind: "row", mathGroup: "sans", items: [item] };
     }
     // The matrix cells belong to the invocation, even when its fences
     // and environment are supplied by the definition.
@@ -1869,6 +1886,7 @@ export function parseMath(
           kind: "row",
           presentation: "accent",
           accent: ACCENT_MARKS[name]!,
+          ...(/^u(?:nder|tilde)/u.test(name) ? { under: true } : {}),
           items: [item],
         };
       }
@@ -1886,9 +1904,8 @@ export function parseMath(
           items: [body],
         };
         // `\stackrel` makes a relation of any base. The other two keep the class of theirs.
-        return name === "stackrel" && holdsBox(body)
-          ? { kind: "row", mathClass: "relation", items: [stack] }
-          : stack;
+        const mathClass = name === "stackrel" ? "relation" : operatorClass(body);
+        return mathClass ? { kind: "row", mathClass, items: [stack] } : stack;
       }
       if (
         name === "xrightarrow" ||
@@ -1915,9 +1932,15 @@ export function parseMath(
                   : "\u2192";
         return {
           kind: "row",
-          presentation: "overset",
-          annotation: above,
-          items: [glyph(arrowChar)],
+          mathClass: "relation",
+          items: [
+            {
+              kind: "row",
+              presentation: "overset",
+              annotation: above,
+              items: [glyph(arrowChar)],
+            },
+          ],
         };
       }
       if (name === "not") {

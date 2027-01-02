@@ -4,6 +4,7 @@ import type {
   InkEmbeddedBlock,
   InkLength,
   InkNode,
+  InkRowPresentation,
 } from "@scientfactory/scientex/display";
 
 import { alphabetWithin, letterClass, applyFace, type Alphabet } from "./mathAlphabets";
@@ -373,7 +374,33 @@ function singleAccentGlyph(node: InkNode): boolean {
   );
 }
 
-function drawPresentation(n: Extract<InkNode, { kind: "row" }>, draw: DrawNode) {
+/** TeX suppresses binary and relation glue at script sizes. */
+function tightenScript(script: Element) {
+  for (const op of script.querySelectorAll("mo")) {
+    if (!op.closest("mfrac,mtable") && /^[+−=<>±×÷≥≤∈→←↔]$/u.test(op.textContent ?? "")) {
+      op.setAttribute("lspace", "0");
+      op.setAttribute("rspace", "0");
+    }
+  }
+  for (const op of script.querySelectorAll<MathMLElement>("[data-ink-operator]"))
+    op.style.marginInline = "0";
+}
+
+/** A rule as wide as the contents. Its character has no size and only names it to a reader. */
+function ruled(body: MathMLElement, under: boolean) {
+  const wrap = math(under ? "munder" : "mover");
+  const side = under ? "Bottom" : "Top";
+  body.style[`border${side}`] = ".04em solid";
+  body.style[`padding${side}`] = ".12em";
+  const rule = math("mo");
+  rule.textContent = under ? "_" : "\u00af";
+  rule.setAttribute("stretchy", "false");
+  rule.style.fontSize = "0";
+  wrap.append(body, rule);
+  return wrap;
+}
+
+function drawPresentation(n: Extract<InkNode, { kind: "row" }>, draw: DrawNode, inMath: boolean) {
   const style = n.presentation;
   if (style === "alphabet") {
     const group = math("mrow");
@@ -418,12 +445,12 @@ function drawPresentation(n: Extract<InkNode, { kind: "row" }>, draw: DrawNode) 
     return group;
   }
   if (style === "boxed") {
-    const group = math("mrow");
+    const group = inMath ? math("mrow") : document.createElement("span");
     group.setAttribute(
       "style",
       "border:1px solid currentColor;padding:1px 4px;display:inline-block",
     );
-    for (const item of n.items) group.append(draw(item, true));
+    for (const item of n.items) group.append(draw(item, inMath));
     return group;
   }
   if (style === "cancel") {
@@ -433,22 +460,26 @@ function drawPresentation(n: Extract<InkNode, { kind: "row" }>, draw: DrawNode) 
     return group;
   }
   if (style === "accent") {
-    const over = math("mover");
-    over.setAttribute("accent", "true");
+    const over = math(n.under ? "munder" : "mover");
+    over.setAttribute(n.under ? "accentunder" : "accent", "true");
     const body = math("mrow");
     for (const item of n.items) body.append(draw(item, true));
     const mark = math("mo");
     mark.textContent = n.accent ?? "\u00af";
+    const single = n.items.length === 1 && singleAccentGlyph(n.items[0]!);
+    const arrow = n.accent === "\u20d7";
     // The TeX text face has the narrow accent for a single nucleus.
     // Let the extensible math face cover wider expressions.
-    if (
-      (n.accent === "^" || n.accent === "~") &&
-      n.items.length === 1 &&
-      singleAccentGlyph(n.items[0]!)
-    ) {
+    if (arrow || (single && /^[\^~\u00af]$/u.test(mark.textContent))) {
       mark.setAttribute("stretchy", "false");
       mark.style.fontFamily = "KaTeX_Main,'Latin Modern Math',math";
     }
+    if (n.under) mark.style.paddingTop = ".1em";
+    // The arrow is a combining glyph, which draws to the left of its origin.
+    if (arrow) mark.style.marginInline = ".235em -.235em";
+    // Any other accent can be wider than its letter without moving the neighbours.
+    else if (single && /^[^\u2190-\u21ff\u2322]$/u.test(mark.textContent))
+      mark.style.marginInline = "-.5em";
     over.append(body, mark);
     return over;
   }
@@ -457,17 +488,14 @@ function drawPresentation(n: Extract<InkNode, { kind: "row" }>, draw: DrawNode) 
     const body = math("mrow");
     for (const item of n.items) body.append(draw(item, true));
     const note = n.annotation ? draw(n.annotation, true) : math("mrow");
+    tightenScript(note);
     wrap.append(body, note);
     return wrap;
   }
-  if (style === "overline") {
-    const over = math("mover");
+  if (style === "overline" || (inMath && style === "underline")) {
     const body = math("mrow");
     for (const item of n.items) body.append(draw(item, true));
-    const bar = math("mo");
-    bar.textContent = "\u00af";
-    over.append(body, bar);
-    return over;
+    return ruled(body, style === "underline");
   }
   if (style === "underbrace" || style === "overbrace") {
     const tag = style === "underbrace" ? "munder" : "mover";
@@ -601,15 +629,38 @@ function drawPresentation(n: Extract<InkNode, { kind: "row" }>, draw: DrawNode) 
   return part;
 }
 
+/** Notation that only a formula can hold. */
+const mathNotation: ReadonlySet<InkRowPresentation | undefined> = new Set([
+  "vector",
+  "alphabet",
+  "blackboard",
+  "calligraphic",
+  "fraktur",
+  "script",
+  "cancel",
+  "accent",
+  "overset",
+  "underset",
+  "overline",
+  "underbrace",
+  "overbrace",
+]);
+
 function mathContent(item: InkNode): boolean {
   if (item.kind === "run") return item.math;
   if (item.kind === "symbol") return !item.prose && !item.reference && !item.chip;
-  if (item.kind === "row")
+  if (item.kind === "row") {
+    const { presentation: style } = item;
+    // Only a formula can place a box, whatever styles its contents have.
+    if (item.raise || item.lap || item.mathClass || mathNotation.has(style)) return true;
+    // Text can also be underlined or framed.
     return (
-      // Only a formula can place a box, whatever styles its contents have.
-      !!(item.raise || item.lap || item.mathClass) ||
-      (!item.presentation && !item.color && item.items.length > 0 && item.items.every(mathContent))
+      (!style || style === "underline" || style === "boxed") &&
+      !item.color &&
+      item.items.length > 0 &&
+      item.items.every(mathContent)
     );
+  }
   return item.kind !== "block";
 }
 
@@ -669,6 +720,13 @@ export function createNodeRenderer(
       gap.textContent = n.text;
       return gap;
     }
+    // Untagged math in a cell still forms one equation. Splitting it into
+    // separate inline formulas loses spacing at every operator and script.
+    if (!inMath && mathContent(n)) {
+      const m = formulaElement(n === b.tree && !!b.display && !b.table);
+      m.append(draw(n, true));
+      return m;
+    }
     if (n.kind === "symbol" && n.uprightOperator && !face) {
       const rendered = renderMath?.(n.text, true);
       if (rendered && rendered.textContent === n.text) return rendered;
@@ -700,27 +758,13 @@ export function createNodeRenderer(
       part.textContent = n.text;
       return part;
     }
-    if (
-      !inMath &&
-      n.kind === "row" &&
-      (n.presentation === "vector" ||
-        n.presentation === "alphabet" ||
-        n.presentation === "blackboard" ||
-        n.presentation === "fraktur" ||
-        n.presentation === "calligraphic" ||
-        n.presentation === "script")
-    ) {
-      const m = formulaElement(false);
-      m.append(drawPresentation(n, draw));
-      return m;
-    }
     if (inMath && n.kind === "row" && (n.presentation === "math" || n.presentation === "display")) {
       const row = math("mrow");
       for (const item of n.items) row.append(draw(item, true));
       return row;
     }
     if (n.kind === "row" && (n.presentation || n.color || n.scale !== undefined)) {
-      return drawPresentation(n, draw);
+      return drawPresentation(n, draw, inMath);
     }
     if (n.kind === "symbol" && n.reference) {
       if (n.citation) return renderCitation(n.citation);
@@ -737,13 +781,6 @@ export function createNodeRenderer(
         link.style.color = "var(--scient-latex-link-color,inherit)";
       }
       return link;
-    }
-    // Untagged math in a cell still forms one equation. Splitting it into
-    // separate inline formulas loses spacing at every operator and script.
-    if (!inMath && mathContent(n)) {
-      const m = formulaElement(n === b.tree && !!b.display && !b.table);
-      m.append(draw(n, true));
-      return m;
     }
     if (inMath && n.kind === "run" && (n.cellBoundary || n.exit)) {
       // A zero-width inline box still has a line height. Inside an
@@ -782,6 +819,8 @@ export function createNodeRenderer(
         if (
           !alphabet &&
           index !== undefined &&
+          // Drawn alone, a leading sign would be unary.
+          !(b.display && prior && n.text.startsWith("+")) &&
           n.text.length <= 128 &&
           /^[a-zA-Z0-9+=.(),]+$/u.test(n.text)
         ) {
@@ -1168,15 +1207,7 @@ export function createNodeRenderer(
         if (part === n.sup && !n.sub && n.base.kind === "run" && /^[A-Za-z0-9]$/u.test(n.base.text))
           child.style.transform = "translateY(.12em)";
       }
-      // TeX suppresses binary and relation glue at script sizes.
-      for (const op of child.querySelectorAll("mo")) {
-        if (!op.closest("mfrac,mtable") && /^[+−=<>±×÷≥≤∈→←↔]$/u.test(op.textContent ?? "")) {
-          op.setAttribute("lspace", "0");
-          op.setAttribute("rspace", "0");
-        }
-      }
-      for (const op of child.querySelectorAll<MathMLElement>("[data-ink-operator]"))
-        op.style.marginInline = "0";
+      tightenScript(child);
       r.append(child);
     }
     return r;

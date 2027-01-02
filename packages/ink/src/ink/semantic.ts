@@ -1,3 +1,4 @@
+import { lineCaret } from "./lineNavigation";
 import { fieldOffset, fieldText } from "./fieldRange";
 import type { InkBlock, InkCodeTheme, InkEmbeddedBlock } from "@scientfactory/scientex/display";
 import { createNodeRenderer, type MathRenderer, formulaElement } from "./nodes";
@@ -773,7 +774,9 @@ export function nativeHit(el: HTMLElement, x: number, y: number) {
   if (!best) return null;
   const position = caretAt(x, y);
   const exact = position && best.contains(position.node);
-  let caret = x > best.getBoundingClientRect().left ? best.textContent!.length : 0;
+  const field = Number(best.getAttribute("data-ink-field"));
+  const box = best.getBoundingClientRect();
+  let caret = x > box.left ? best.textContent.length : 0;
   if (exact) {
     const prefix = document.createRange();
     prefix.selectNodeContents(best);
@@ -786,6 +789,9 @@ export function nativeHit(el: HTMLElement, x: number, y: number) {
     const run = document.createRange();
     run.selectNodeContents(best);
     caret = run.comparePoint(position.node, position.offset) < 0 ? 0 : best.textContent.length;
+  } else if (best instanceof MathMLElement) {
+    // The browser can answer with the base of a stack for a point in its label.
+    return { field, caret: lineCaret(best, box, x) };
   }
-  return { field: Number(best.getAttribute("data-ink-field")), caret: fieldOffset(best, caret) };
+  return { field, caret: fieldOffset(best, caret) };
 }

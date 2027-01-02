@@ -5,9 +5,9 @@ import { mountInk } from "@scientfactory/ink";
 import "./scient-latex.css";
 import "katex/dist/katex-swap.min.css";
 
-function render(body: string) {
-  const initial =
-    "\\documentclass{article}\n\\begin{document}\n\\[" + body + "\\]\n\\end{document}";
+function render(body: string, inline = false) {
+  const shown = inline ? "Let $" + body + "$ hold." : "\\[" + body + "\\]";
+  const initial = "\\documentclass{article}\n\\begin{document}\n" + shown + "\n\\end{document}";
   const session = createScientexSession(initial);
   const host = document.createElement("div");
   host.style.cssText = "height:540px;width:720px";
@@ -111,4 +111,99 @@ it("preserves spaces on both sides of text in a formula", async () => {
   expect(inner.left - outer.left).toBeGreaterThan(1);
   expect(outer.right - inner.right).toBeGreaterThan(1);
   expect(f.source()).toBe(f.initial);
+});
+
+/** The first atom that prints this text. */
+function atom(f: { host: HTMLElement }, text: string) {
+  const found = [...f.host.querySelectorAll("mi,mn,mo,mtext")].find((n) => n.textContent === text);
+  if (!found) throw new Error(`No ${text} in ${f.host.textContent}`);
+  return found;
+}
+
+// From the left edge of one letter to the left edge of the other, in pdfTeX at 10pt.
+it.each([
+  ["x\\stackrel{k}{=}z", "x", "z", 1.905],
+  ["x\\stackrel{a}{b}z", "x", "z", 1.561],
+  ["x\\overset{a}{+}z", "x", "z", 1.794],
+  ["x\\overset{a}{b}z", "x", "z", 1.001],
+  ["x+\\hat{y}", "x", "y", 1.794],
+  ["\\mathbf{x}+\\underline{y}", "x", "y", 1.835],
+  ["\\hat{i}j+\\vec{v}", "i", "j", 0.345],
+])("sets %s on one line, as one formula", async (body, from, to, distance) => {
+  for (const inline of [false, true]) {
+    using f = render(body, inline);
+    await Promise.all([...document.fonts].map((face) => face.load().catch(() => undefined)));
+    const [math, ...others] = f.host.querySelectorAll("math");
+    expect(others).toEqual([]);
+    for (const part of f.host.querySelectorAll("mrow,mover,munder"))
+      expect(math!.contains(part)).toBe(true);
+    const em = parseFloat(getComputedStyle(math!).fontSize);
+    const across =
+      atom(f, to).getBoundingClientRect().left - atom(f, from).getBoundingClientRect().left;
+    expect(Math.abs(across / em - distance)).toBeLessThan(0.03);
+  }
+});
+
+it("leaves the space of a relation outside a label wider than its sign", async () => {
+  using f = render("x\\stackrel{n\\to m}{=}z");
+  await document.fonts.ready;
+  const em = parseFloat(getComputedStyle(f.host.querySelector("math")!).fontSize);
+  const edge = (text: string, side: "left" | "right") =>
+    atom(f, text).getBoundingClientRect()[side] / em;
+  expect(edge("n", "left") - edge("x", "right")).toBeCloseTo(0.278, 1);
+  expect(edge("z", "left") - edge("m", "right")).toBeCloseTo(0.278, 1);
+});
+
+it("keeps a formula whole in a framed piece of text", () => {
+  using f = render("x$ and \\fbox{word $x+\\hat{y}$} in $z", true);
+  const frame = [...f.host.querySelectorAll("span")].find((n) => n.style.borderWidth === "1px")!;
+  expect(frame.querySelectorAll("math")).toHaveLength(1);
+  expect(frame.querySelector("math mover")).not.toBeNull();
+  expect(frame.querySelector(":scope > mrow, :scope > mi")).toBeNull();
+});
+
+it("draws rules and lower accents where they belong, around visible contents", async () => {
+  using f = render("\\overline{a+b}=\\underline{c+d}+\\underrightarrow{pq}");
+  await document.fonts.ready;
+  const [over] = f.host.querySelectorAll("mover");
+  const [line, arrow] = f.host.querySelectorAll("munder");
+  const spans = (part: Element, first: string, last: string) => {
+    const box = part.firstElementChild!.getBoundingClientRect();
+    expect(box.left).toBeLessThanOrEqual(atom(f, first).getBoundingClientRect().left + 0.5);
+    expect(box.right).toBeGreaterThanOrEqual(atom(f, last).getBoundingClientRect().right - 0.5);
+  };
+  spans(over!, "a", "b");
+  spans(line!, "c", "d");
+  expect(parseFloat(getComputedStyle(over!.firstElementChild!).borderTopWidth)).toBeGreaterThan(0);
+  expect(parseFloat(getComputedStyle(line!.firstElementChild!).borderBottomWidth)).toBeGreaterThan(
+    0,
+  );
+  // Assistive technology reads the rule from its character.
+  expect([over, line].map((part) => part!.lastElementChild!.textContent)).toEqual(["¯", "_"]);
+  expect(arrow!.lastElementChild!.getBoundingClientRect().top).toBeGreaterThan(
+    atom(f, "p").getBoundingClientRect().top,
+  );
+  // An HTML element inside a formula has no box.
+  expect(f.host.querySelector("math :is(span,u)")).toBeNull();
+});
+
+it("types on the side of a stacked label that is clicked", async () => {
+  for (const [side, typed] of [
+    [0.2, "{7k}"],
+    [0.8, "{k7}"],
+  ] as const) {
+    using f = render("x\\stackrel{k}{=}z");
+    await document.fonts.ready;
+    const target = atom(f, "k");
+    const { width, height } = target.getBoundingClientRect();
+    // The box of the base covers its label, so Playwright would wait for it to move.
+    await userEvent.click(target, {
+      position: { x: width * side, y: height / 2 },
+      force: true,
+    });
+    await userEvent.keyboard("7");
+    expect(f.source()).toBe(f.initial.replace("{k}", typed));
+    expect(f.view.history(false)).toBe(true);
+    expect(f.source()).toBe(f.initial);
+  }
 });

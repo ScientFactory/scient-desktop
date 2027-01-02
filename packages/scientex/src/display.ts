@@ -154,6 +154,8 @@ export type InkNode =
       scale?: number;
       level?: number;
       accent?: string;
+      /** The accent goes below the contents. */
+      under?: true;
       annotation?: InkNode;
       items: InkNode[];
     }
