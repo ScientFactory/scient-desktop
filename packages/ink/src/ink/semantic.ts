@@ -1,3 +1,4 @@
+import { fieldOffset, fieldText } from "./fieldRange";
 import type { InkBlock, InkCodeTheme, InkEmbeddedBlock } from "@scientfactory/scientex/display";
 import { createNodeRenderer, type MathRenderer, formulaElement } from "./nodes";
 import { renderBody } from "./blocks";
@@ -728,7 +729,7 @@ export function nativeHit(el: HTMLElement, x: number, y: number) {
     if (outside?.hasAttribute("data-ink-field")) {
       return {
         field: Number(outside.getAttribute("data-ink-field")),
-        caret: outside.textContent.length,
+        caret: fieldText(outside).length,
       };
     }
   }
@@ -786,5 +787,5 @@ export function nativeHit(el: HTMLElement, x: number, y: number) {
     run.selectNodeContents(best);
     caret = run.comparePoint(position.node, position.offset) < 0 ? 0 : best.textContent.length;
   }
-  return { field: Number(best.getAttribute("data-ink-field")), caret };
+  return { field: Number(best.getAttribute("data-ink-field")), caret: fieldOffset(best, caret) };
 }

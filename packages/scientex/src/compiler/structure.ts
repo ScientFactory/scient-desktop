@@ -5,6 +5,7 @@ import { SCIENTIFIC_ENVIRONMENTS } from "./rich";
 import { optionalArgumentRange } from "./syntax";
 import { parseInline, documentDefines } from "./inline";
 import { editableTableCell } from "./fields";
+import { MATH_ALPHABET_COMMANDS } from "../mathAlphabets";
 import { MATH_SYMBOLS } from "../mathSymbols";
 import { type JSONContent } from "../nodes";
 import { STRUCTURED_MATH_ENVIRONMENT, parseLatexVisualDisplayMath } from "./math";
@@ -94,6 +95,7 @@ const scientificMathCommands = new Set([
   "bm",
   "boldsymbol",
   "mathbf",
+  ...MATH_ALPHABET_COMMANDS,
   "rightarrow",
   "leftarrow",
   "hookrightarrow",

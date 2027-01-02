@@ -481,7 +481,7 @@ export function* latexAliasedDefinitions(masked: string, aliases: ReadonlySet<st
 }
 
 const DEFINERS =
-  /\\(?:[egx]?def|let|newcommand|renewcommand|providecommand|DeclareRobustCommand|(?:New|Renew|Provide|Declare)(?:Expandable)?DocumentCommand|DeclareMathOperator|DeclarePairedDelimiter[A-Za-z]*|NewCommandCopy|RenewCommandCopy|DeclareCommandCopy|newrobustcmd|renewrobustcmd|providerobustcmd|letcs|x?(?:patch|preto|appto)cmd|robustify|cs_(?:(?:new|set|gset)(?:_protected)?(?:_nopar)?(?::N[A-Za-z]*|_eq:NN)|generate_variant:Nn))\*?\s*\{?\s*\\([A-Za-z@]+)/gu;
+  /\\(?:[egx]?def|let|newcommand|renewcommand|providecommand|DeclareRobustCommand|(?:New|Renew|Provide|Declare)(?:Expandable)?DocumentCommand|DeclareMathOperator|DeclarePairedDelimiter[A-Za-z]*|[bh]mdefine|DeclareBoldMathCommand(?:\s*\[[^\]]*\])?|NewCommandCopy|RenewCommandCopy|DeclareCommandCopy|newrobustcmd|renewrobustcmd|providerobustcmd|letcs|x?(?:patch|preto|appto)cmd|robustify|cs_(?:(?:new|set|gset)(?:_protected)?(?:_nopar)?(?::N[A-Za-z]*|_eq:NN)|generate_variant:Nn))\*?\s*\{?\s*\\([A-Za-z@]+)/gu;
 
 // etoolbox and the kernel also name the command as letters: `\csdef{name}`, `\cslet{name}`,
 // `\@namedef{name}`, and `\expandafter\def\csname name\endcsname`.

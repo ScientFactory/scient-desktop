@@ -1,38 +1,10 @@
+import { fieldRange, fieldText } from "./fieldRange";
 import type { InkDocument, InkSelection } from "@scientfactory/scientex/display";
 import type { createSearch } from "./search";
 import type { Paragraph } from "./layout";
 
 type Rows = ReadonlyMap<number, { element: HTMLElement; plan: Paragraph | null }>;
 type Span = InkSelection;
-
-// A single editable field may contain several MathML tokens. Keep offsets
-// in the original UTF-16 text for caret, search and selection alike.
-export function fieldRange(field: Element, from: number, to: number) {
-  const range = document.createRange();
-  const first = field.firstChild;
-  if (first?.nodeType === Node.TEXT_NODE) {
-    const length = first.textContent?.length ?? 0;
-    range.setStart(first, Math.min(from, length));
-    range.setEnd(first, Math.min(to, length));
-    return range;
-  }
-  const walker = document.createTreeWalker(field, NodeFilter.SHOW_TEXT);
-  let at = 0,
-    started = false;
-  for (let text = walker.nextNode(); text; text = walker.nextNode()) {
-    const end = at + (text.textContent?.length ?? 0);
-    if (!started && (from < end || (from === end && from === to))) {
-      range.setStart(text, from - at);
-      started = true;
-    }
-    if (started && to <= end) {
-      range.setEnd(text, to - at);
-      return range;
-    }
-    at = end;
-  }
-  return null;
-}
 
 // Delimiters have no editable field. Include them when a drag leaves
 // their grid, keeping selections within the same grid local to its cells.
@@ -137,7 +109,7 @@ export function createHighlights(
       for (const el of row.element.querySelectorAll("[data-ink-field]")) {
         const f = Number(el.getAttribute("data-ink-field"));
         if (f < sf || f > ef) continue;
-        const len = el.textContent?.length ?? 0;
+        const len = fieldText(el).length;
         const startOffset = Math.min(
           len,
           i === selection.from.block && f === sf ? selection.from.caret : 0,

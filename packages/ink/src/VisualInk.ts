@@ -6,7 +6,8 @@ import { caretBounds, editingBounds, guideMargin } from "./ink/mathGuides";
 import { adjacentLine, caretEdge, lineBoundary, lineCaret } from "./ink/lineNavigation";
 import { verticalMathField } from "./ink/mathNavigation";
 import { citationAt, type MathRenderer } from "./ink/nodes";
-import { createHighlights, fieldRange } from "./ink/highlights";
+import { createHighlights } from "./ink/highlights";
+import { fieldRange } from "./ink/fieldRange";
 import { readViewState, type InkViewState } from "./ink/viewState";
 import { bindClipboard } from "./ink/clipboard";
 import { measureDocument } from "./ink/measure";
@@ -859,6 +860,7 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
           ? [caretBounds(range, field, scale)]
           : range.getClientRects()) {
           const mark = document.createElement("div");
+          if (!range.collapsed) mark.dataset.inkSelection = "";
           mark.style.cssText =
             "position:absolute;left:" +
             (rect.left - base.left) / scale +

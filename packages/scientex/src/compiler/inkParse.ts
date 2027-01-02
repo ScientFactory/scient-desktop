@@ -22,6 +22,7 @@ import {
   structuredCells,
   type MacroArgument,
 } from "./inkMathExpansion";
+import { mathAlphabet, mathAlphabetCommand } from "../mathAlphabets";
 export { bareArguments, scoped, selectionScopes, structuredCells };
 // All positions are half-open UTF-16 offsets in the original paragraph.
 function run(source: string, from: number, to: number, math: boolean): InkNode {
@@ -1347,7 +1348,7 @@ export function parseMath(
       const from = pos++;
       while (pos < end && /[a-zA-Z]/u.test(source[pos]!)) pos++;
       const written = source.slice(from + 1, pos);
-      const name = macros ? aliasedCommand(written, macros) : written;
+      let name = macros ? aliasedCommand(written, macros) : written;
       const overlay = options?.overlay?.(source, from, end);
       if (overlay === null) return;
       if (overlay) {
@@ -1389,6 +1390,14 @@ export function parseMath(
         options.onProtectedChip?.();
         return { ...callGlyph(from, "\u2b1a"), chip: true };
       }
+      const alphabet = mathAlphabet(name);
+      if (alphabet) {
+        if (depth >= maxDepth) return;
+        skipSpace();
+        const item = argument(depth + 1);
+        return item && { kind: "row", presentation: "alphabet", alphabet, items: [item] };
+      }
+      name = mathAlphabetCommand(name);
       if (macros && name === "substack" && depth < maxDepth) {
         skipSpace();
         if (source[pos] !== "{") return;
@@ -1602,8 +1611,6 @@ export function parseMath(
       }
       if (
         name === "mathbb" ||
-        name === "mathds" ||
-        name === "mathbbm" ||
         name === "EuScript" ||
         name === "mathcal" ||
         name === "mathfrak" ||
@@ -1616,7 +1623,7 @@ export function parseMath(
         return {
           kind: "row",
           presentation:
-            name === "mathbb" || name === "mathds" || name === "mathbbm"
+            name === "mathbb"
               ? "blackboard"
               : name === "mathfrak"
                 ? "fraktur"
@@ -2228,7 +2235,8 @@ export function parseMath(
             base.presentation === "calligraphic" ||
             base.presentation === "fraktur" ||
             base.presentation === "script" ||
-            base.presentation === "vector") &&
+            base.presentation === "vector" ||
+            base.presentation === "alphabet") &&
           source[baseStart] === "\\"
         ) {
           base.mathGroup ??= source.startsWith("\\mathbf{", baseStart) ? "bold" : "argument";

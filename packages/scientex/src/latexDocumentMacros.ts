@@ -5,6 +5,7 @@ import { installQuantityMacros } from "./mathQuantities";
 import { latexCommands, maskLatexSource } from "./latexSourceSyntax";
 import { MATH_SYMBOLS } from "./mathSymbols";
 import { mathLiveFontDeclarations } from "./mathLiveFontDeclarations";
+import { MATH_ALPHABET_COMMANDS, unicodeMathStyles } from "./mathAlphabets";
 import {
   declaredDelimiters,
   unscaledDelimiters,
@@ -81,6 +82,13 @@ function group(source: string, from: number) {
   return null;
 }
 
+/** An argument taken without braces. */
+function singleToken(source: string, from: number) {
+  const at = skipSpace(source, from);
+  const token = /^(?:\\[A-Za-z]+|[^\\{}\s])/u.exec(source.slice(at));
+  return token ? { body: token[0], end: at + token[0].length } : null;
+}
+
 function macroName(source: string, from: number) {
   const at = skipSpace(source, from);
   const braced = group(source, at);
@@ -105,6 +113,8 @@ function optionalArgumentEnd(source: string, from: number): number | null {
 export const writtenMathDefinitions = new WeakMap<DocumentMathMacro, string>();
 
 type Macros = Readonly<Record<string, DocumentMathMacro>>;
+const maxExpansionSize = 16_384;
+const maxExpansionDepth = 32;
 interface MathBindings {
   readonly unread: ReadonlySet<string>;
   readonly physics: ReadonlyMap<string, PhysicsCommand>;
@@ -176,6 +186,16 @@ export function latexDocumentMathSetup(source: string) {
   );
   const unsupported = new Set<string>();
   const declared = new Set<string>();
+  // A font package or a class can load it. Only it defines its setup command.
+  if (
+    packages.loaded.has("unicode-math") ||
+    /\\unimathsetup(?![A-Za-z@])/u.test(packages.preamble)
+  ) {
+    for (const name of MATH_ALPHABET_COMMANDS) predefined.add(name);
+    for (const [name, def] of unicodeMathStyles(packages))
+      if (def) candidates.set(name, { def, args: 1, expand: false, captureSelection: true });
+      else unsupported.add(name);
+  }
   // REVTeX 4.2 author guide, table III. Other classes (notably beamer)
   // give \alt a different meaning. Local definitions take precedence.
   const classHead = packages.preamble.slice(packages.documentClass ?? packages.preamble.length);
@@ -204,6 +224,29 @@ export function latexDocumentMathSetup(source: string) {
   // `\let\x\phi` copies the symbol's meaning. Written as a call, the copy is only
   // right while nothing redefines the symbol.
   const copied = new Map<string, string>();
+  // `\bmdefine\x{\phi}` keeps the meaning its commands have there. Written as a call to
+  // `\bm`, it is only right while nothing redefines them.
+  const captured = new Map<DocumentMathMacro, ReadonlyMap<string, DocumentMathMacro | boolean>>();
+  const meaning = (name: string) => candidates.get(name) ?? declared.has(name);
+  const captureBold = (argument: string) => {
+    const uses = new Map<string, DocumentMathMacro | boolean>([["bm", meaning("bm")]]);
+    // Capture happens before expansion is checked. A chain of earlier
+    // declarations must respect the same limits even if it never prints.
+    let remaining = maxExpansionSize;
+    function capture(text: string, depth: number): boolean {
+      remaining -= text.length;
+      if (remaining < 0 || depth >= maxExpansionDepth) return false;
+      for (const command of latexCommands(text)) {
+        const name = command[1]!;
+        if (uses.has(name)) continue;
+        const value = meaning(name);
+        uses.set(name, value);
+        if (typeof value !== "boolean" && !capture(value.def, depth + 1)) return false;
+      }
+      return true;
+    }
+    return capture(argument, 0) ? uses : undefined;
+  };
   let depth = 0;
   let conditional = 0;
   const tokens = /\\([A-Za-z]+|[^\r\n])|[{}]/gu;
@@ -266,10 +309,21 @@ export function latexDocumentMathSetup(source: string) {
         "DeclarePairedDelimiter",
         "DeclarePairedDelimiterX",
         "DeclarePairedDelimiterXPP",
+        "bmdefine",
+        "hmdefine",
+        "DeclareBoldMathCommand",
       ].includes(command)
     )
       continue;
     let at = skipSpace(preamble, tokens.lastIndex);
+    const bold = ["bmdefine", "hmdefine", "DeclareBoldMathCommand"].includes(command);
+    let version = command === "hmdefine" ? "heavy" : "bold";
+    if (command === "DeclareBoldMathCommand" && preamble[at] === "[") {
+      const end = optionalArgumentEnd(preamble, at);
+      if (end === null) continue;
+      version = preamble.slice(at + 1, end - 1).trim();
+      at = skipSpace(preamble, end);
+    }
     const starred = preamble[at] === "*";
     if (starred) at++;
     const named = macroName(preamble, at);
@@ -310,7 +364,10 @@ export function latexDocumentMathSetup(source: string) {
       candidates.delete(name);
       // Equation counting reads only a definition of an unnumbered row, never a copy.
       if (known && !unnumberedRow.test(known.def)) {
-        candidates.set(name, { ...known });
+        const copy = { ...known };
+        candidates.set(name, copy);
+        const uses = captured.get(known);
+        if (uses) captured.set(copy, uses);
         unsupported.delete(name);
       } else {
         unsupported.add(name);
@@ -356,7 +413,10 @@ export function latexDocumentMathSetup(source: string) {
     }
     let args = 0;
     let fallback: string | undefined;
-    let supported = conditional === 0 && !["edef", "xdef"].includes(command);
+    let supported =
+      conditional === 0 &&
+      !["edef", "xdef"].includes(command) &&
+      (!bold || (version === "bold" && packages.loaded.has("bm")));
     at = skipSpace(preamble, named.end);
     if (["def", "gdef", "edef", "xdef"].includes(command)) {
       const opening = preamble.indexOf("{", at);
@@ -368,7 +428,7 @@ export function latexDocumentMathSetup(source: string) {
         args <= 9 &&
         parameters === Array.from({ length: args }, (_, index) => `#${index + 1}`).join("");
       at = opening;
-    } else if (preamble[at] === "[") {
+    } else if (!bold && preamble[at] === "[") {
       const count = /^\[\s*([0-9])\s*\]/u.exec(preamble.slice(at));
       if (!count) {
         unsupported.add(name);
@@ -390,7 +450,7 @@ export function latexDocumentMathSetup(source: string) {
         at = skipSpace(preamble, end);
       }
     }
-    const body = group(preamble, at);
+    const body = group(preamble, at) ?? (bold ? singleToken(preamble, at) : null);
     if (!body) {
       unsupported.add(name);
       declared.add(name);
@@ -401,9 +461,12 @@ export function latexDocumentMathSetup(source: string) {
     if (
       !wasRelaxed &&
       declared.has(name) &&
+      !bold &&
       !["renewcommand", "def", "gdef", "edef", "xdef"].includes(command)
     )
       supported = false;
+    const uses = bold && supported ? captureBold(body.body) : undefined;
+    if (bold && !uses) supported = false;
     declared.add(name);
     const optional =
       fallback === undefined ? null : optionalMathDefinition(body.body, fallback, args);
@@ -411,13 +474,16 @@ export function latexDocumentMathSetup(source: string) {
       supported &&= !!optional && !source.includes("\\" + optionalPrefix);
       args = 1;
     }
-    const symbol = args === 0 && command !== "DeclareMathOperator" ? nativeSymbol(body.body) : null;
+    const symbol =
+      args === 0 && !bold && command !== "DeclareMathOperator" ? nativeSymbol(body.body) : null;
     const definition =
       symbol ??
       optional?.def ??
       (command === "DeclareMathOperator"
         ? `\\operatorname${starred ? "*" : ""}{${body.body}}`
-        : body.body);
+        : bold
+          ? `\\bm{${body.body}}`
+          : body.body);
     // Accept the forms equation counting follows, or the row would print a number it lacks.
     const unnumbered =
       unnumberedRow.test(definition) &&
@@ -445,6 +511,7 @@ export function latexDocumentMathSetup(source: string) {
         captureSelection: true,
       };
       if (macro.def !== definition) writtenMathDefinitions.set(macro, definition);
+      if (uses) captured.set(macro, uses);
       candidates.set(name, macro);
     } else unsupported.add(name);
   }
@@ -468,12 +535,21 @@ export function latexDocumentMathSetup(source: string) {
       unsupported.add(name);
     }
   }
+  for (const [name, macro] of candidates) {
+    const uses = captured.get(macro);
+    if (!uses) continue;
+    // `\bmdefine` runs the package's `\bm`, whatever the document makes of that name.
+    if (uses.get("bm") !== false || [...uses].some(([use, kept]) => meaning(use) !== kept)) {
+      candidates.delete(name);
+      unsupported.add(name);
+    }
+  }
   // Bound expansion and reject both recursive definitions and aliases to them.
   const costs = new Map<string, number>();
   const cost = (name: string, path: Set<string>): number => {
     const cached = costs.get(name);
     if (cached !== undefined) return cached;
-    if (unsupported.has(name) || path.has(name) || path.size >= 32) return Infinity;
+    if (unsupported.has(name) || path.has(name) || path.size >= maxExpansionDepth) return Infinity;
     const macro = candidates.get(name);
     if (!macro) return 0;
     const nextPath = new Set(path).add(name);
@@ -482,14 +558,14 @@ export function latexDocumentMathSetup(source: string) {
       // Equation counting does not look for an unnumbered row inside another definition.
       const inner = candidates.get(command[1]!);
       size += inner && unnumberedRow.test(inner.def) ? Infinity : cost(command[1]!, nextPath);
-      if (size > 16384) break;
+      if (size > maxExpansionSize) break;
     }
     costs.set(name, size);
     return size;
   };
   const macros: Record<string, DocumentMathMacro> = {};
   for (const [name, macro] of candidates) {
-    if (cost(name, new Set()) > 16384) unsupported.add(name);
+    if (cost(name, new Set()) > maxExpansionSize) unsupported.add(name);
     else macros[name] = macro;
   }
   if (packages.loaded.has("siunitx") && !/\\(?:sisetup|DeclareSIUnit)\b/u.test(preamble))

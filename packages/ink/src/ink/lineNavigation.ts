@@ -1,4 +1,4 @@
-import { fieldRange } from "./highlights";
+import { fieldRange, fieldText } from "./fieldRange";
 import { caretBounds } from "./mathGuides";
 
 // Each paragraph is its own editing host, so the browser clamps a vertical
@@ -33,7 +33,7 @@ function characterAt(field: Element, offset: number, length: number) {
 // End key leaves the caret on the upper line. Every other move leaves it at
 // the start of the lower one.
 export function caretEdge(field: Element, caret: number, scale: number, lineEnd = false) {
-  const text = field.textContent ?? "";
+  const text = fieldText(field);
   const range = fieldRange(field, caret, caret);
   const rect = range && caretBounds(range, field, scale);
   if (!rect || field.closest("math") || !caret || caret >= text.length) return rect;
@@ -138,7 +138,7 @@ const vacant = (text: string) => !text.replace(/\u200b/gu, "");
 // Exclude the separator of a wrapped line. The offset after it is painted
 // at the start of the next one.
 function lineOffsets(field: Element, line: Edges) {
-  const text = field.textContent ?? "";
+  const text = fieldText(field);
   if (vacant(text)) return { start: 0, end: 0, wrapped: 0 };
   // Lines follow logical order, even where the characters within one do not.
   function first(past: (rect: DOMRect) => boolean) {
@@ -164,7 +164,7 @@ function lineOffsets(field: Element, line: Edges) {
 
 /** The offset nearest to `x` among the characters of `field` on one line. */
 export function lineCaret(field: Element, line: Edges, x: number) {
-  const text = field.textContent ?? "";
+  const text = fieldText(field);
   if (vacant(text)) return 0;
   const { start, end, wrapped } = lineOffsets(field, line);
   let best: { from: number; to: number; rect: DOMRect } | undefined;

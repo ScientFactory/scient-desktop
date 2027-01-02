@@ -32,6 +32,24 @@ export interface InkCodeTheme {
 
 export type InkStyle = "bold" | "italic" | "underline" | "code" | "strike";
 
+/** A math alphabet that restyles only the letters, Greek and digits it has. */
+export type MathAlphabet =
+  | "bb"
+  | "bbit"
+  | "up"
+  | "it"
+  | "bf"
+  | "bfup"
+  | "bfit"
+  | "sf"
+  | "sfit"
+  | "bfsf"
+  | "bfsfit"
+  | "tt"
+  | "bfscr"
+  | "bfcal"
+  | "bffrak";
+
 export type InkRowPresentation =
   | "math"
   | "display"
@@ -47,6 +65,7 @@ export type InkRowPresentation =
   | "proofTitle"
   | "procedureName"
   | "vector"
+  | "alphabet"
   | "blackboard"
   | "calligraphic"
   | "fraktur"
@@ -108,6 +127,8 @@ export type InkNode =
   | {
       kind: "row";
       presentation?: InkRowPresentation;
+      /** The alphabet of an `alphabet` presentation. */
+      alphabet?: MathAlphabet;
       /** Delimiters paired by the author for automatic sizing. */
       stretchFences?: true;
       mathStyle?: "display" | "text" | "script" | "scriptscript";

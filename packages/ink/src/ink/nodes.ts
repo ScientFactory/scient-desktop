@@ -5,6 +5,9 @@ import type {
   InkNode,
 } from "@scientfactory/scientex/display";
 
+import { alphabetWithin, letterClass, applyFace, type Alphabet } from "./mathAlphabets";
+import { mapAlphabetField } from "./fieldRange";
+
 const citationTargets = new WeakMap<Element, { citation: InkCitation; index: number | null }>();
 
 export function citationAt(target: EventTarget | null) {
@@ -44,7 +47,7 @@ function renderCitation(citation: InkCitation) {
 
 /** Optional renderer. Only exact text matches may become editable fields. */
 export type MathRenderer = (expression: string, upright?: boolean) => MathMLElement | null;
-export type DrawNode = (node: InkNode, inMath?: boolean) => Element;
+export type DrawNode = (node: InkNode, inMath?: boolean, prior?: InkNode) => Element;
 const math = (tag: string) => document.createElementNS("http://www.w3.org/1998/Math/MathML", tag);
 
 // MathML normally maps a lone identifier to a mathematical Unicode
@@ -306,6 +309,12 @@ function singleAccentGlyph(node: InkNode): boolean {
 
 function drawPresentation(n: Extract<InkNode, { kind: "row" }>, draw: DrawNode) {
   const style = n.presentation;
+  if (style === "alphabet") {
+    const group = math("mrow");
+    group.setAttribute("data-ink-argument", "");
+    for (const item of n.items) group.append(draw(item, true));
+    return group;
+  }
   if (style === "vector") {
     const group = math("mrow");
     group.style.fontWeight = "bold";
@@ -543,7 +552,26 @@ export function createNodeRenderer(
   renderMath?: MathRenderer,
 ): DrawNode {
   const indices = new Map(b.fields.map((f, i) => [f.from, i]));
-  function draw(n: InkNode, inMath = false, prior?: InkNode): Element {
+  // A change of alphabet is local to a group, including its fractions
+  // and scripts. Reuse the same renderer until another group changes it.
+  function drawIn(outer?: Alphabet): DrawNode {
+    return function render(n, inMath = false, prior) {
+      const face = n.kind === "row" ? alphabetWithin(n, outer) : outer;
+      return drawNode(n, inMath, prior, face, face === outer ? render : drawIn(face));
+    };
+  }
+  function drawNode(
+    n: InkNode,
+    inMath: boolean,
+    prior: InkNode | undefined,
+    alphabet: Alphabet | undefined,
+    draw: DrawNode,
+  ): Element {
+    const letter =
+      inMath && alphabet && (n.kind === "symbol" || (n.kind === "run" && !n.upright))
+        ? letterClass(n.text)
+        : undefined;
+    const face = letter && alphabet?.[letter];
     if (n.kind === "block") {
       const box = document.createElement("div");
       box.dir = "auto";
@@ -573,7 +601,7 @@ export function createNodeRenderer(
       gap.textContent = n.text;
       return gap;
     }
-    if (n.kind === "symbol" && n.uprightOperator) {
+    if (n.kind === "symbol" && n.uprightOperator && !face) {
       const rendered = renderMath?.(n.text, true);
       if (rendered && rendered.textContent === n.text) return rendered;
       const upright = math("mi");
@@ -608,6 +636,7 @@ export function createNodeRenderer(
       !inMath &&
       n.kind === "row" &&
       (n.presentation === "vector" ||
+        n.presentation === "alphabet" ||
         n.presentation === "blackboard" ||
         n.presentation === "fraktur" ||
         n.presentation === "calligraphic" ||
@@ -684,7 +713,12 @@ export function createNodeRenderer(
         /[a-zA-Zα-ω\s=+\-<>(),;:/|]/u.test(n.text)
       ) {
         const index = indices.get(n.from);
-        if (index !== undefined && n.text.length <= 128 && /^[a-zA-Z0-9+=.(),]+$/u.test(n.text)) {
+        if (
+          !alphabet &&
+          index !== undefined &&
+          n.text.length <= 128 &&
+          /^[a-zA-Z0-9+=.(),]+$/u.test(n.text)
+        ) {
           const rendered = renderMath?.(n.text);
           if (rendered && rendered.textContent === n.text) {
             rendered.setAttribute("data-ink-field", String(index));
@@ -709,6 +743,9 @@ export function createNodeRenderer(
           );
           atom.textContent = token === "-" ? "\u2212" : token;
           typesetAtom(atom, atom.textContent);
+          const kind = alphabet && letterClass(token);
+          const own = kind && alphabet?.[kind];
+          if (own) applyFace(atom, own);
           if (token === "+" || token === "-") spaceSign(atom, !!b.display, prior, previous);
           if (definition) {
             atom.style.fontFamily = "KaTeX_Main,math";
@@ -722,13 +759,14 @@ export function createNodeRenderer(
           }
           group.append(atom);
         }
+        if (alphabet && index !== undefined) mapAlphabetField(group, n.text);
         return group;
       }
       const r = inMath
         ? math(
             n.kind === "run" && n.upright
               ? "mtext"
-              : (n.kind === "symbol" && !/^\p{Letter}$/u.test(n.text)) ||
+              : (n.kind === "symbol" && !/^\p{Letter}$/u.test(n.text) && letter !== "digit") ||
                   /^[()[\]|/=+\-<>\u2264\u2265\u2212\u00d7\u2248\u2208,;]$/u.test(n.text)
                 ? "mo"
                 : /^\d+$/u.test(n.text)
@@ -756,6 +794,10 @@ export function createNodeRenderer(
       r.textContent =
         inMath && n.kind === "run" && !n.upright && n.text === "-" ? "\u2212" : n.text || "\u200b";
       if (inMath && r instanceof MathMLElement) typesetAtom(r, r.textContent);
+      if (face && r instanceof MathMLElement) {
+        applyFace(r, face);
+        if (index !== undefined) mapAlphabetField(r, n.text);
+      }
       // Each text atom is a separate MathML box. Keep its word spaces at the edges.
       if (inMath && n.kind === "run" && n.upright && /^ | $/u.test(n.text))
         r.style.whiteSpace = "pre";
@@ -1063,5 +1105,5 @@ export function createNodeRenderer(
     return r;
   }
 
-  return draw;
+  return drawIn();
 }
