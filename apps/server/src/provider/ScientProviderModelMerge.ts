@@ -1,6 +1,6 @@
 /**
  * Scient's model-merge policy for providers whose catalogs are authoritative:
- * the live inventories of Droid, Pi, Oh My Pi and Scient Agent.
+ * the live inventories of Droid, Oh My Pi and Scient Agent.
  */
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
@@ -13,7 +13,6 @@ export const scientRetainMissingProviderModels = (
   // disappear. Retain models only through pending initial or failed installed probes.
   if (
     provider.driver === ProviderDriverKind.make("droid") ||
-    provider.driver === ProviderDriverKind.make("pi") ||
     provider.driver === ProviderDriverKind.make("omp") ||
     provider.driver === ProviderDriverKind.make("scient")
   ) {
@@ -60,12 +59,9 @@ export const mergeScientProviderModel = (
   model: ServerProvider["models"][number],
   previousBySlug: ReadonlyMap<string, ServerProvider["models"][number]>,
 ): ServerProvider["models"][number] | undefined => {
-  // A successful Pi or Scient Agent inventory explicitly describes the
+  // A successful Scient Agent inventory explicitly describes the
   // current model's options, including that it has none.
-  if (
-    provider.driver === ProviderDriverKind.make("pi") ||
-    provider.driver === ProviderDriverKind.make("scient")
-  ) {
+  if (provider.driver === ProviderDriverKind.make("scient")) {
     return model;
   }
   if (provider.driver === ProviderDriverKind.make("droid")) {

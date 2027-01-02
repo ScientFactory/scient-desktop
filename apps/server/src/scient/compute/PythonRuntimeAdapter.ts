@@ -1,8 +1,7 @@
-// oxlint-disable effecttsgo/node-builtin-import -- fingerprints hash and configured paths are host paths.
+// oxlint-disable effecttsgo/node-builtin-import -- fingerprints hash the selected interpreter.
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as NodeCrypto from "node:crypto";
-import * as NodePath from "node:path";
 
 import {
   ComputeEnvironmentFingerprint,
@@ -34,6 +33,7 @@ import {
   discoveryContext,
   enumeratePythonRuntimes,
   pathMatches,
+  pathModule,
   type DiscoveredRuntime,
   type DiscoveryContext,
 } from "./RuntimeDiscovery.ts";
@@ -383,7 +383,7 @@ const REQUIRED_PACKAGES = ["jupyter_client", "ipykernel"] as const;
  */
 export function pythonCandidates(
   found: ReadonlyArray<DiscoveredRuntime>,
-  configuredExecutable: string | null,
+  configured: DiscoveredRuntime | null,
   managed: ManagedPythonCandidate | null,
 ): ReadonlyArray<DiscoveredRuntime> {
   const managedCandidate =
@@ -397,20 +397,10 @@ export function pythonCandidates(
             problem: managed.available === false ? (managed.problem ?? MANAGED_REPAIR) : null,
           },
         ];
-  const configured = configuredExecutable?.trim()
-    ? [
-        {
-          executable: configuredExecutable.trim(),
-          source: "configured" as const,
-          origin: null,
-          problem: null,
-        },
-      ]
-    : [];
   const seen = new Set<string>();
   return [
     ...(managed?.selected === true ? managedCandidate : []),
-    ...configured,
+    ...(configured === null ? [] : [configured]),
     ...found,
     ...(managed?.selected === true ? [] : managedCandidate),
   ].filter((candidate) => {
@@ -526,10 +516,74 @@ export function makePythonRuntimeAdapter(
           problem: null,
         })),
     ];
+    const available = [...pythonCandidates([], null, managed), ...found];
+    const configured = request.configuredExecutable?.trim();
+    const path = pathModule(context.platform);
+    const resolved = !configured
+      ? null
+      : path.isAbsolute(configured)
+        ? configured
+        : (pathMatches(
+            context,
+            context.platform === "win32" && !configured.toLowerCase().endsWith(".exe")
+              ? [configured + ".exe"]
+              : [configured],
+          )[0] ?? null);
+    // A nested worktree can have its own venv backed by the same base interpreter.
+    // Match paths before considering aliases.
+    const exact =
+      resolved === null
+        ? undefined
+        : available.find(
+            ({ executable }) =>
+              executable === resolved ||
+              (context.platform === "win32" && path.relative(executable, resolved) === ""),
+          );
+    // A venv's python3 may also appear separately on PATH. Only treat it as
+    // an alias when it points to the same interpreter in the same bin folder.
+    let match = exact;
+    if (
+      resolved !== null &&
+      context.platform !== "win32" &&
+      exact?.source !== "managed" &&
+      exact?.source !== "project" &&
+      /^python3(?:\.\d+)?$/u.test(path.basename(resolved))
+    ) {
+      const target = context.host.realPath(resolved);
+      if (target !== null) {
+        match =
+          found.find(
+            ({ source, executable }) =>
+              source === "project" &&
+              path.dirname(executable) === path.dirname(resolved) &&
+              context.host.realPath(executable) === target,
+          ) ?? exact;
+      }
+    }
+    const choice: DiscoveredRuntime | null = !configured
+      ? null
+      : {
+          executable: resolved ?? configured,
+          source:
+            match?.source === "project" || match?.source === "managed"
+              ? match.source
+              : "configured",
+          origin: match?.origin ?? null,
+          problem:
+            match?.problem ??
+            (resolved === null || !context.host.isExecutable(resolved)
+              ? "The selected Python executable was not found."
+              : null),
+        };
     return {
       managed,
-      found: [...pythonCandidates([], null, managed), ...found],
-      candidates: pythonCandidates(found, request.configuredExecutable, managed),
+      choice,
+      match,
+      candidates: pythonCandidates(
+        found.filter((row) => row !== exact),
+        choice,
+        managed,
+      ),
     };
   });
 
@@ -574,15 +628,17 @@ export function makePythonRuntimeAdapter(
     function* (request) {
       if (request.refresh === true) probes.clear();
       const context = yield* discoveryContext;
-      const { candidates, managed } = yield* candidatesFor(request);
+      const { candidates, managed, choice } = yield* candidatesFor(request);
       const profiles = candidates.flatMap((candidate) => {
-        if (candidate.problem === null) {
-          problems.delete(candidate.executable);
-          return [profileFromFiles(context, candidate, managed?.version ?? null)];
-        }
-        return keepsUnusableProfile(candidate)
-          ? [unusableProfile(candidate, candidate.problem)]
-          : [];
+        if (candidate.problem !== null && !keepsUnusableProfile(candidate)) return [];
+        if (candidate.problem === null) problems.delete(candidate.executable);
+        const profile =
+          candidate.problem === null
+            ? profileFromFiles(context, candidate, managed?.version ?? null)
+            : unusableProfile(candidate, candidate.problem);
+        return [
+          candidate.executable === choice?.executable ? { ...profile, configured: true } : profile,
+        ];
       });
       const seen = new Set<string>();
       const found = profiles.filter((profile) => {
@@ -787,44 +843,21 @@ export function makePythonRuntimeAdapter(
     }),
     listInstallations: Effect.fn("PythonRuntimeAdapter.listInstallations")(function* (request) {
       const context = yield* discoveryContext;
-      const { managed, found, candidates } = yield* candidatesFor(request);
-      const configured = request.configuredExecutable?.trim() || null;
-      const configuredFound =
-        configured === null
-          ? null
-          : NodePath.isAbsolute(configured)
-            ? configured
-            : (pathMatches(context, [configured])[0] ?? null);
+      const { managed, candidates, choice, match } = yield* candidatesFor(request);
       const installations: ComputeRuntimeInstallation[] = [];
-      const seen = new Set<string>();
       for (const candidate of candidates) {
-        const resolved =
-          candidate.source === "configured"
-            ? (configuredFound ?? candidate.executable)
-            : candidate.executable;
-        if (seen.has(resolved)) continue;
-        seen.add(resolved);
-        // A chosen executable keeps the provenance it was discovered with.
-        const discovered =
-          candidate.source === "configured"
-            ? found.find((other) => other.executable === resolved)
-            : undefined;
-        const source = discovered?.source ?? candidate.source;
-        const origin = discovered?.origin ?? candidate.origin;
-        const missing =
-          candidate.source === "configured" &&
-          (configuredFound === null || !context.host.isExecutable(configuredFound));
+        const configured = choice?.executable === candidate.executable;
+        const source = configured ? (match?.source ?? candidate.source) : candidate.source;
+        const { executable, origin } = candidate;
         installations.push({
-          executable: resolved,
+          executable,
           source,
-          ...(resolved === configuredFound || (missing && candidate.source === "configured")
-            ? { configured: true }
-            : {}),
+          ...(configured ? { configured: true } : {}),
           version:
             source === "managed"
               ? (managed?.version ?? null)
-              : (readPythonFacts(context, resolved).version ?? null),
-          problem: missing ? "The selected Python executable was not found." : candidate.problem,
+              : (readPythonFacts(context, executable).version ?? null),
+          problem: candidate.problem,
           ...(origin === null ? {} : { origin }),
         });
       }

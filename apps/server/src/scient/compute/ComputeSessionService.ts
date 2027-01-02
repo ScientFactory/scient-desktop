@@ -168,7 +168,12 @@ import { withComputeWorkspaceReservation } from "./ComputeWorkspaceLifetime.ts";
 import { makeRuntimeProbeCache } from "./RuntimeProbeCache.ts";
 import { PYTHON_LIBRARIES_VARIABLE, privateKernelFolder } from "./KernelSpecs.ts";
 import type { PythonLibraries } from "./PythonLibraries.ts";
-import { chooseRuntime, orderByChoice, type RuntimeChoice } from "./RuntimeSelection.ts";
+import {
+  chooseRuntime,
+  orderByChoice,
+  requestedRuntime,
+  type RuntimeChoice,
+} from "./RuntimeSelection.ts";
 import { discoveryContext, pathModule } from "./RuntimeDiscovery.ts";
 import { ToolDiscovery } from "./ToolDiscovery.ts";
 import type {
@@ -308,7 +313,8 @@ export interface ComputeRuntimeInspectionRequest {
   readonly configuredExecutables: Readonly<Record<string, string | null>>;
   /** Languages whose configured executable was chosen for this project, not this machine. */
   readonly chosenForProject?: ReadonlySet<string>;
-  readonly refresh: boolean;
+  /** "snapshot" reads fresh discovery files without clearing interpreter probes for other projects. */
+  readonly refresh: boolean | "snapshot";
   /** Absent means every language. */
   readonly languageIds?: ReadonlySet<string>;
 }
@@ -1096,9 +1102,9 @@ const make = Effect.gen(function* () {
             workingDirectory,
             configuredExecutable,
             chosenForProject: input.chosenForProject?.has(languageId) === true,
-            refresh: input.refresh,
+            refresh: input.refresh === true,
           }),
-          input.refresh,
+          input.refresh !== false,
         );
       },
       { concurrency: "unbounded" },
@@ -1346,9 +1352,7 @@ const make = Effect.gen(function* () {
             computeError("verify", "runtime-unusable", cause.message, cause),
           ),
         );
-      const profile =
-        profiles.find((candidate) => candidate.executable === input.executable) ??
-        profiles.find((candidate) => candidate.source === "configured");
+      const profile = requestedRuntime(profiles, input.executable);
       if (profile === undefined) {
         return yield* computeError(
           "verify",
@@ -3418,8 +3422,7 @@ const make = Effect.gen(function* () {
     const requested =
       input.requestedExecutable === undefined
         ? null
-        : (profiles.find((profile) => profile.executable === input.requestedExecutable) ??
-          profiles.find((profile) => profile.source === "configured"));
+        : requestedRuntime(profiles, input.requestedExecutable);
     if (input.requestedExecutable !== undefined && requested == null) {
       return yield* startError(
         live,

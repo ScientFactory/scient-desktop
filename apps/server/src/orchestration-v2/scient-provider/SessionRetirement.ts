@@ -33,6 +33,27 @@ export const disposeRetiredEventConsumer = Effect.fn(
   yield* entry.eventConsumer.dispose;
 });
 
+/** A shared provider can still own a turn after the session leaves the registry. */
+export const interruptBounded = (input: {
+  readonly runtime: ProviderAdapterSessionRuntime;
+  readonly request: ProviderAdapterInterruptInput;
+  readonly interruptTimeoutMs: number;
+}) =>
+  input.runtime.interruptTurn(input.request).pipe(
+    Effect.timeoutOrElse({
+      duration: input.interruptTimeoutMs,
+      orElse: () =>
+        Effect.fail(
+          new ProviderAdapterInterruptTimeoutError({
+            driver: input.runtime.driver,
+            providerThreadId: input.request.providerThread.id,
+            providerTurnId: input.request.providerTurnId,
+            timeoutMs: input.interruptTimeoutMs,
+          }),
+        ),
+    }),
+  );
+
 /** Join this exact sealed pump only after native interruption has released its permits. */
 export const interruptAndJoinRetirement = Effect.fn("SessionRetirement.interruptAndJoinRetirement")(
   function* <E, R>(input: {
@@ -45,20 +66,7 @@ export const interruptAndJoinRetirement = Effect.fn("SessionRetirement.interrupt
     readonly joinRetainedClose: () => Effect.Effect<void, E, R>;
   }) {
     const entry = yield* input.readEntry;
-    yield* input.runtime.interruptTurn(input.request).pipe(
-      Effect.timeoutOrElse({
-        duration: input.interruptTimeoutMs,
-        orElse: () =>
-          Effect.fail(
-            new ProviderAdapterInterruptTimeoutError({
-              driver: input.runtime.driver,
-              providerThreadId: input.request.providerThread.id,
-              providerTurnId: input.request.providerTurnId,
-              timeoutMs: input.interruptTimeoutMs,
-            }),
-          ),
-      }),
-    );
+    yield* interruptBounded(input);
     if (input.runtime.providerSession.status !== "stopped") return;
     yield* Effect.gen(function* () {
       if (entry?.runtime === input.runtime && entry.eventPump.fiber)

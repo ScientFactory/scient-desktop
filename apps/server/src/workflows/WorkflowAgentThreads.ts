@@ -15,7 +15,7 @@ import {
   subagentResultForRun,
 } from "@t3tools/provider-core/server/subagentProjection";
 import { latestRootProviderFailure } from "@t3tools/shared/orchestrationV2ThreadError";
-import { replaceHiddenModel } from "@t3tools/shared/listedModels";
+import { firstListedModel, replaceHiddenModel } from "@t3tools/shared/listedModels";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { replaceUnavailableDefault } from "@t3tools/shared/model"; // SCIENT-FORK
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
@@ -241,7 +241,8 @@ const make = Effect.gen(function* () {
           ? (resolveNewThreadModelSelection({
               // SCIENT-FORK: a step also skips a default known not to run.
               defaultSelection: replaceUnavailableDefault(
-                replaceHiddenModel(models, projectId, defaults.defaultModelSelection),
+                replaceHiddenModel(models, projectId, defaults.defaultModelSelection) ??
+                  firstListedModel(models, projectId, null),
                 models.providers,
                 defaults,
               ),

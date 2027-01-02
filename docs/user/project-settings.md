@@ -427,7 +427,7 @@ In **Settings → Source Control & Issues**, turn on **Automatically pull** to k
 Choose an environment to set the default or a project to override it.
 Scient checks in the background and when the server starts. It uses the branch's configured
 upstream and only performs a fast-forward pull when the checkout has no working-tree changes,
-untracked files, or local commits.
+untracked files, or local commits. Scient also skips the pull if it would overwrite an ignored local file.
 On mobile, use **Settings → Source Control & Issues** to change selected environment defaults or project overrides.
 
 The pull is skipped if the checkout is on another branch, has no upstream, or contains local work.

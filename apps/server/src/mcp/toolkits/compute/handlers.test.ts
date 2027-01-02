@@ -8,10 +8,14 @@ import * as Layer from "effect/Layer";
 import { vi } from "vite-plus/test";
 
 import * as AgentInvocationContext from "../../../scient/operations/AgentInvocationContext.ts";
-import { WorkspaceBindingResolutionError } from "../../../scient/projectScope/WorkspaceBinding.ts";
+import {
+  WorkspaceBindingResolutionError,
+  type ResolvedThreadWorkspaceBinding,
+} from "../../../scient/projectScope/WorkspaceBinding.ts";
 import { WorkspaceBindingResolver } from "../../../scient/projectScope/WorkspaceBindingResolver.ts";
 import { ComputeMcpGateway } from "./ComputeMcpGateway.ts";
 import type { AgentScope } from "./agentComputeScope.ts";
+import { inventorySummary } from "./inventorySummary.ts";
 import { addPythonPackage, listScientComputeInventory } from "./handlers.ts";
 
 it.effect("lets an agent without the compute grant read what is installed", () => {
@@ -100,6 +104,187 @@ it.effect("lets an agent without the compute grant read what is installed", () =
     });
   });
 });
+
+it("shows why full inventory cannot use the machine fallback for a blocked choice", () => {
+  const descriptor = {
+    languageId: ComputeLanguageId.make("python"),
+    displayName: "Python",
+    sourceExtensions: [],
+    capabilities: [],
+  };
+  const common = {
+    descriptor,
+    enabled: true,
+    configuredExecutable: null,
+    managedRuntime: null,
+    toolkits: [],
+  };
+  const result = inventorySummary(
+    {
+      languages: [
+        {
+          ...common,
+          failureMessage: null,
+          installations: [
+            { executable: "/usr/bin/python3", source: "path", version: "3.12", problem: null },
+          ],
+        },
+      ],
+    },
+    {
+      contractVersion: 1,
+      scope: "project",
+      languages: [
+        {
+          ...common,
+          runtimes: [],
+          selection: { mode: "project", executable: null, problem: "Broken project Python" },
+        },
+      ],
+    },
+  );
+  expect(result.languages[0]).toMatchObject({ default: null, status: "Broken project Python" });
+});
+
+it.effect("refreshes only the thread checkout's Python and keeps a broken choice visible", () => {
+  const environmentId = EnvironmentId.make("environment-compute-handler-test");
+  const cwd = "/path with spaces/worktree";
+  const executable = cwd + "/.venv/bin/python";
+  let selected: string | null = executable;
+  let source: "project" | "path" | "managed" | "configured" = "project";
+  let origin = ".venv";
+  const candidate = (path: string) => {
+    const profile = {
+      languageId: ComputeLanguageId.make("python"),
+      executable: path,
+      source,
+      origin,
+      languageVersion: "3.12",
+      architecture: null,
+      displayName: "Python",
+    };
+    return {
+      profile,
+      verification: {
+        profile,
+        readiness: "ready" as const,
+        message: null,
+        missingRequirements: [],
+        packages: [],
+      },
+      toolkits: [],
+    };
+  };
+  const inspectRuntimes = vi.fn(() =>
+    Effect.succeed({
+      contractVersion: 1 as const,
+      scope: "project" as const,
+      languages: [
+        {
+          descriptor: {
+            languageId: ComputeLanguageId.make("python"),
+            displayName: "Python",
+            sourceExtensions: [],
+            capabilities: [],
+          },
+          managedRuntime: null,
+          configuredExecutable: null,
+          runtimes: selected ? [candidate(selected)] : [],
+          toolkits: [],
+          enabled: true,
+          selection: {
+            mode: source === "project" ? ("project" as const) : ("automatic" as const),
+            executable: selected,
+            problem: selected ? null : "broken venv",
+          },
+        },
+      ],
+    }),
+  );
+  const request = listScientComputeInventory({ pythonOnly: true }).pipe(
+    Effect.provideService(AgentInvocationContext.AgentInvocationContext, {
+      environmentId,
+      threadId: ThreadId.make("thread-compute-handler-test"),
+      providerSessionId: "provider-session-compute-handler-test",
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      capabilities: new Set<AgentInvocationContext.OperationCapability>(),
+      issuedAt: 1,
+      workspace: {
+        binding: { environmentId, canonicalRoot: cwd, trustState: "verified", supersededBy: null },
+      } as ResolvedThreadWorkspaceBinding,
+    }),
+    Effect.provide(
+      Layer.mergeAll(
+        Layer.mock(ComputeMcpGateway)({ inspectRuntimes }),
+        Layer.mock(WorkspaceBindingResolver)({}),
+      ),
+    ),
+  );
+  return Effect.gen(function* () {
+    const first = yield* request;
+    expect(first.languages[0]).toMatchObject({
+      default: executable,
+      shell: { cwd, selection: "project", environment: "project", problem: null },
+    });
+    expect(first.languages[0]?.shell?.packages).toContain("only in Compute");
+    selected = null;
+    expect((yield* request).languages[0]).toMatchObject({
+      default: null,
+      shell: {
+        cwd,
+        problem: "broken venv",
+        packages: expect.stringContaining("Do not run the script with another Python"),
+      },
+    });
+    selected = cwd + "/.conda/bin/python";
+    origin = ".conda";
+    expect((yield* request).languages[0]?.shell?.packages).toContain("conda or pixi");
+    selected = "/usr/bin/python3";
+    source = "path";
+    origin = "System";
+    expect((yield* request).languages[0]).toMatchObject({
+      default: selected,
+      status: expect.stringContaining("Machine Python"),
+      shell: { environment: "machine", packages: expect.stringContaining("Do not install") },
+    });
+    source = "configured";
+    expect((yield* request).languages[0]?.shell?.environment).toBe("configured");
+    source = "managed";
+    expect((yield* request).languages[0]?.shell?.environment).toBe("scient");
+    expect(inspectRuntimes).toHaveBeenCalledTimes(6);
+    expect(inspectRuntimes).toHaveBeenLastCalledWith({
+      cwd,
+      refresh: "snapshot",
+      languageIds: ["python"],
+    });
+  });
+});
+
+it.effect("reports a changed checkout before inspecting any runtime", () =>
+  Effect.gen(function* () {
+    const inspectRuntimes = vi.fn(() => Effect.die("unexpected inspection"));
+    const error = yield* listScientComputeInventory({ pythonOnly: true }).pipe(
+      Effect.provideService(AgentInvocationContext.AgentInvocationContext, {
+        environmentId: EnvironmentId.make("environment-compute-handler-test"),
+        threadId: ThreadId.make("thread-compute-handler-test"),
+        providerSessionId: "provider-session-compute-handler-test",
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        capabilities: new Set<AgentInvocationContext.OperationCapability>(),
+        issuedAt: 1,
+        workspace: { binding: { trustState: "revoked" } } as ResolvedThreadWorkspaceBinding,
+      }),
+      Effect.provide(
+        Layer.mergeAll(
+          Layer.mock(ComputeMcpGateway)({ inspectRuntimes }),
+          Layer.mock(WorkspaceBindingResolver)({}),
+        ),
+      ),
+      Effect.flip,
+    );
+    expect(error.code).toBe("project-changed");
+    expect(inspectRuntimes).not.toHaveBeenCalled();
+  }),
+);
 
 describe("adding a Python package for an agent", () => {
   const record = (overrides: Partial<ComputeSessionRecord>) =>

@@ -838,6 +838,12 @@ renderers. SQLite durability, immutable migration history, analytics consent and
 allowlists, and cloud/mobile/publication holds remain. Release remains separate.
 
 The current committed alignment through
+`ff787d1fedbdee3a9a6ffdf13bff893941e2c8b0` is recorded in
+[the 2027-01-02 alignment receipt](docs/internals/t3-upstream-sync-20270102-ff787d1fedb.md), Scient PR #1805.
+Literal merge `02cb9dc8068851e8617a797fbfe3680b415feb23` retains the 200 official commits after
+`9ed15ebc47d` from owned base `4a2b6af92bfa5583c3ad98a073e1247325496591`.
+
+The 2027-01-01 alignment through
 `9ed15ebc47d9f639541004bb7aa436b7636d6439` is recorded in
 [the 2027-01-01 alignment receipt](docs/internals/t3-upstream-sync-20270101-9ed15ebc47d.md), Scient PR #1786.
 Literal merge `174ec32e24a6cf9659b621b1e83a36bcfa70c035` retains the 48 official commits after

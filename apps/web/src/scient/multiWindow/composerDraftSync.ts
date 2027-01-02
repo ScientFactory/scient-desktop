@@ -1904,6 +1904,17 @@ export function createComposerDraftCrossWindowSync<
     mergePromotedSettings,
     attach,
     readStored,
+    hasDraftFromAnotherTab(key: string) {
+      try {
+        const raw = baseStorage.getItem(options.key);
+        const stored = parseStored(raw);
+        if (!stored) return raw !== null;
+        const saved = stored.draftsByThreadKey[key];
+        return hasContent(saved) && !sameJson(saved, synced.draftsByThreadKey.get(key));
+      } catch {
+        return true;
+      }
+    },
     restoreHydration,
     shouldKeepDraftSession,
     shouldSaveFallback: (key: string) => !uploads.get(key)?.erased,
