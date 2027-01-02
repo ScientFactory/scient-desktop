@@ -22,7 +22,11 @@ describe("SessionControl (Scient)", () => {
   it("answers a queued action at its deadline, and never runs it after", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
     onTestFinished(() => void vi.useRealTimers());
-    const control = new SessionControl("agent");
+    const wake = vi.fn();
+    const control = new SessionControl("agent", undefined, (run) => {
+      wake();
+      return run();
+    });
     const ahead = Promise.withResolvers<string>();
     const events: string[] = [];
     const running = control.agent("agent", () => ahead.promise, 60_000);
@@ -40,5 +44,6 @@ describe("SessionControl (Scient)", () => {
     expect(await running).toBe("finished");
     await control.agent("agent", async () => events.push("next"), 120_000);
     expect(events).toEqual(["TimeoutError", "next"]);
+    expect(wake).toHaveBeenCalledTimes(2); // The expired entry never wakes the page.
   });
 });

@@ -42,13 +42,20 @@ export class BrowserWaitTimeout extends DOMException {
  */
 export const startDeadline = (deadlineMs: number, stage: "queue" | "handback" = "queue") => {
   const { promise: passed, reject } = Promise.withResolvers<never>();
-  const deadline = { passed, expired: false, clear: () => clearTimeout(timer) };
+  let fired = false;
   // oxlint-disable-next-line effecttsgo/global-timers -- The action queue runs outside the Effect runtime.
   const timer = setTimeout(() => {
-    deadline.expired = true;
+    fired = true;
     reject(new BrowserWaitTimeout(stage));
   }, deadlineMs - performance.now());
-  return deadline;
+  return {
+    passed,
+    clear: () => clearTimeout(timer),
+    // A timer can fire slightly early or run late after the computer sleeps.
+    get expired() {
+      return fired || performance.now() >= deadlineMs;
+    },
+  };
 };
 // SCIENT-FORK:END
 
@@ -60,6 +67,7 @@ export class SessionControl {
     run: () => Promise<A>,
     agent: boolean,
     leavesPage: boolean,
+    expired?: Promise<never>, // SCIENT-FORK: includes the wait for a page to wake.
   ) => Promise<A>;
   private tail: Promise<unknown> = Promise.resolve();
   private latestHuman: {
@@ -76,8 +84,7 @@ export class SessionControl {
     agentId: string | null,
     onGenerationChange: () => void = () => {},
     /** Wraps each piece of work once its turn comes, so the page paints for it. */
-    around: <A>(run: () => Promise<A>, agent: boolean, leavesPage: boolean) => Promise<A> = (run) =>
-      run(),
+    around: SessionControl["around"] = (run) => run(), // SCIENT-FORK
   ) {
     this.agentId = agentId;
     this.onGenerationChange = onGenerationChange;
@@ -106,9 +113,19 @@ export class SessionControl {
   }
   // SCIENT-FORK:END
 
-  private enqueue<A>(run: () => Promise<A>, agent = false, leavesPage = false): Promise<A> {
+  // SCIENT-FORK:START — an expired entry must not wake the page when it reaches the front.
+  private enqueue<A>(
+    run: () => Promise<A>,
+    agent = false,
+    leavesPage = false,
+    deadline?: ReturnType<typeof startDeadline>,
+  ): Promise<A> {
     this.latestHuman = null;
-    const result = this.tail.then(() => this.around(run, agent, leavesPage));
+    const result = this.tail.then(() => {
+      if (deadline?.expired) throw new BrowserWaitTimeout();
+      return this.around(run, agent, leavesPage, deadline?.passed);
+    });
+    // SCIENT-FORK:END
     this.tail = result.then(
       () => this.pending,
       () => this.pending,
@@ -168,15 +185,17 @@ export class SessionControl {
         deadline?.clear();
         this.assertOpen();
         if (epoch !== this.epoch || !allowed()) throw new BrowserControlInterrupted();
-        // A timer can fire a fraction early by this clock, so its word counts too.
-        if (deadline?.expired || (deadlineMs !== undefined && performance.now() >= deadlineMs))
-          throw new BrowserWaitTimeout();
+        // The deadline can also pass while the page wakes.
+        if (deadline?.expired) throw new BrowserWaitTimeout();
         return run();
       },
       agent,
       leavesPage,
+      deadline,
     );
-    return deadline === undefined ? work : Promise.race([work, deadline.passed]);
+    return deadline === undefined
+      ? work
+      : Promise.race([work, deadline.passed]).finally(deadline.clear);
     // SCIENT-FORK:END
   }
 

@@ -1931,7 +1931,7 @@ const make = Effect.gen(function* () {
     const control = new SessionControl(
       snapshot.automationOwner ?? null,
       () => ServerBrowserPage.invalidateRefs(page),
-      (run, agent, leavesPage) => whilePainting(tab, run, agent, leavesPage),
+      (run, agent, leavesPage, expired) => whilePainting(tab, run, agent, leavesPage, expired), // SCIENT-FORK
     );
     let pendingFileChooserOffer = Promise.resolve();
     const tab: ServerTab = {
@@ -3117,13 +3117,17 @@ const make = Effect.gen(function* () {
     run: () => Promise<A>,
     agent: boolean,
     leavesPage: boolean,
+    expired?: Promise<never>, // SCIENT-FORK
   ): Promise<A> => {
     tab.working += 1;
     if (agent) tab.usedAt = Date.now();
     syncPainting(tab);
     try {
       // `run` then checks that the request has time left and the tab still the same owner.
-      if (agent && !leavesPage && !tab.dialog) await tab.caughtUp;
+      // SCIENT-FORK: Release this action's painting claim at its deadline. Another action
+      // may still need the same catch-up, so leave that shared promise alone.
+      if (agent && !leavesPage && !tab.dialog)
+        await (expired ? Promise.race([tab.caughtUp, expired]) : tab.caughtUp);
       return await run();
     } finally {
       tab.working -= 1;
