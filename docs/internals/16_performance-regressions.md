@@ -26,7 +26,9 @@ groups setup loads by destination and shows unmatched rows as `n/a`. Older sampl
 without a destination appear under `setup-unrecorded`. Use the thread load for a shared task. The home load
 opens `/` and waits for the editable composer in the seeded project.
 
-The summary flags possible regressions. Download the `performance` artifact for the raw
+On opt-in PRs the comparison fails when the reporter flags a regression in cold script
+count or decoded JavaScript size against the PR base. Timing changes and manual comparisons
+remain advisory. Download the `performance` artifact for the raw
 samples, revisions and machine load. For each page, the first cold sample of each run
 includes `scriptAssetBytes`, the decoded bytes received per local JavaScript asset.
 Compare the names and sizes to distinguish a split into many small files from a new

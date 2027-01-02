@@ -19,8 +19,14 @@ for file in "$out"/{a,b}.json; do
   jq -r --arg side "$(basename "$file")" '[.runs[].loads[]?.landingPath // empty] | unique[] | "\($side) setup landed on \(.)"' "$file" >> "$GITHUB_STEP_SUMMARY"
 done
 if [[ "$status" == 1 ]] && grep -q '^Worse: ' "$out/progress.log"; then
-  echo "::warning::Potential regression. Check the comparison and repeat on a quiet runner."
   grep '^Worse: ' "$out/progress.log" >> "$GITHUB_STEP_SUMMARY"
+  # Gate repeatable bundle growth against the PR base. Manual comparisons can span different products.
+  if [[ "${GITHUB_EVENT_NAME:-}" == pull_request ]] &&
+    grep -Eq '^Worse: .*\.cold\.(scripts|scriptKiB)(,|$)' "$out/progress.log"; then
+    echo "::error::Cold script count or size regressed. Inspect the bundle manifests and page loads."
+    exit 1
+  fi
+  echo "::warning::Potential regression. Check the comparison and repeat on a quiet runner."
 else
   exit "$status"
 fi
