@@ -18,8 +18,8 @@ const PREVIEW_AUTOMATION_URL_MAX_LENGTH = 32_768;
 const BoundedUrl = Schema.String.check(Schema.isTrimmed())
   .check(Schema.isNonEmpty())
   .check(Schema.isMaxLength(PREVIEW_AUTOMATION_URL_MAX_LENGTH));
+const URL_GUIDANCE = "Absolute http(s) URL or a bare host (https; http for loopback).";
 // SCIENT-FORK:END
-const URL_GUIDANCE = "Absolute http(s) URL, or a bare host (https; http for loopback).";
 const PROFILE_GUIDANCE =
   "Profile id or name from preview_status, for a new tab. Default: the user's. A tab keeps its profile.";
 const OptionalTimeoutMs = Schema.optional(
