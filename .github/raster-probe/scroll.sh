@@ -18,6 +18,8 @@ for sample in reference-1 normal-1 nomask-1 bare-1 canvas-1 inset-1 grain-1 cont
     failed=1
   fi
   node "$root/probes/.github/raster-probe/geometry.mjs" "$GESTURE_LOG" "$prefix-geometry.json" || failed=1
-  node "$root/probes/.github/raster-probe/scroll-window.mjs" "$prefix-artifacts/trace.json" > "$prefix-window.json" || failed=1
+  node "$root/probes/.github/raster-probe/scroll-window.mjs" "$prefix-artifacts/trace.json" > "$RUNNER_TEMP/window.json"
+  jq -e '.wheelEvents == 25 and .frames > 0 and .windowMs > 0 and .rasterMs != null' "$RUNNER_TEMP/window.json"
+  mv "$RUNNER_TEMP/window.json" "$prefix-window.json"
 done
 exit "$failed"

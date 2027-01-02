@@ -22,10 +22,6 @@ edit(harness, [
     'const VIEWPORT = { width: process.env.TRIAL==="wide" ? 1516 : process.env.TRIAL==="narrow" ? 1508 : 1512, height: 900 };',
   ],
   [
-    '"disabled-by-default-devtools.timeline.stack",',
-    '"disabled-by-default-devtools.timeline.stack", "disabled-by-default-devtools.timeline.invalidationTracking",',
-  ],
-  [
     "import * as NodeHttp from",
     'import {applyTreatment,inspectLayers,restoreNavigation} from "./treatment.mjs";\nimport {appendFileSync} from "node:fs";\nimport * as NodeHttp from',
   ],
@@ -77,3 +73,11 @@ edit(harness, [
     const layers = stopInspect ? yield* browserPromise("map layers",stopInspect) : null;\n    appendFileSync(process.env.GESTURE_LOG, JSON.stringify({mode,treatment,motion,layers,heights,travelled,gesture,scrollable:start.scrollable})+"\\n");`,
   ],
 ]);
+
+
+// Check the actual category list before either build starts. Per-node invalidation
+// events can exhaust Chromium's trace buffer during the long conversation.
+const categories = readFileSync(harness, "utf8").match(/const TRACE_CATEGORIES = \[([^\]]+)\]/)?.[1];
+if (!categories?.includes('"blink.user_timing"') || categories.includes("invalidationTracking")) {
+  throw Error("Expected the regular client-metrics timing categories");
+}
