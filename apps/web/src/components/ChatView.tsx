@@ -593,10 +593,9 @@ import type { RightPanelTabsHandle } from "./RightPanelTabs";
 import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
 import { useDraftEnvironmentRouting } from "./chat/useDraftEnvironmentRouting";
 import { branchMismatchBannerItem, extensionStatusBannerItem } from "./chat/ThreadActivityBanners";
-import { ThreadNow, ThreadSyncStatus } from "./chat/ThreadNow";
+import { ThreadNow } from "./chat/ThreadNow";
 import { threadRuntimeIsActive, type ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import { resolveUnstartedThreadModelSelection } from "@t3tools/client-runtime/state/unstarted-thread-model";
-import { useDelayedStatus } from "../hooks/useDelayedStatus";
 import { useReadingFollow } from "./chat/useReadingFollow";
 import { useQueuedRunsInView } from "./chat/queuedRunsInView";
 import { useCodexCliNotice } from "./chat/useCodexCliNotice";
@@ -959,20 +958,6 @@ function ChatViewContent(props: ChatViewProps) {
     threadSyncPhase === "failed" && serverProjection === null ? threadSyncError : null;
   // After a failed load the detail is still missing, and a send would treat the thread as empty.
   const threadDetailLoading = threadSyncPhase === "loading" || threadLoadError !== null;
-  // Held back briefly, so a quick sync does not flash a status line at the end of the timeline.
-  // SCIENT-FORK:START — while cached messages show, catching up is announced only after 2s;
-  // an empty thread's "Loading messages..." keeps the short delay.
-  const delayedThreadLoading = useDelayedStatus(
-    routeThreadKey,
-    threadSyncPhase === "loading" ? threadSyncPhase : null,
-  );
-  const delayedThreadSyncing = useDelayedStatus(
-    routeThreadKey,
-    threadSyncPhase === "syncing" ? threadSyncPhase : null,
-    2_000,
-  );
-  const delayedThreadSyncPhase = delayedThreadLoading ?? delayedThreadSyncing;
-  // SCIENT-FORK:END
   const activeProviderThread = serverProjection?.providerThreads.find(
     (thread) => thread.id === serverProjection.thread.activeProviderThreadId,
   );
@@ -4973,11 +4958,6 @@ function ChatViewContent(props: ChatViewProps) {
   });
   const onForkFromRunStable = useStableCallback(onForkFromRun);
   // SCIENT-FORK:END
-  // SCIENT-FORK: a landing fork hides its sync status until its rows are positioned.
-  const shownThreadSyncPhase =
-    activeEnvironmentUnavailable || forkLandingReveal.syncStatusHidden
-      ? null
-      : delayedThreadSyncPhase;
   const hasThreadNow = attentionNow !== null || workNow !== null || goalNow !== null;
   const queuedRunCount = serverProjection ? getUserQueuedThreadRuns(serverProjection).length : 0;
   // The queue control is mounted for every server thread but joins the footer only while it shows
@@ -5496,7 +5476,12 @@ function ChatViewContent(props: ChatViewProps) {
                   entriesInput={timelineEntriesInput}
                   draftEntries={isServerThread ? null : draftTimelineEntries}
                   activeThreadKey={activeThreadKey}
-                  syncing={threadSyncPhase !== null}
+                  syncStatus={{
+                    key: routeThreadKey,
+                    phase: threadSyncPhase,
+                    loadError: threadLoadError,
+                    hidden: activeEnvironmentUnavailable || forkLandingReveal.syncStatusHidden,
+                  }}
                   detailLoading={threadDetailLoading}
                   citationRequest={citationRequest}
                   citationHistory={citationHistory}
@@ -5544,11 +5529,6 @@ function ChatViewContent(props: ChatViewProps) {
                   {...(onOpenWorktreeSetupTerminal ? { onOpenWorktreeSetupTerminal } : {})}
                   isPreparingWorktree={isPreparingWorktree}
                   footer={timelineFooter}
-                  footerStatus={
-                    shownThreadSyncPhase === null ? null : (
-                      <ThreadSyncStatus phase={shownThreadSyncPhase} loadError={threadLoadError} />
-                    )
-                  }
                   listRef={legendListRef}
                   runs={serverProjection?.runs ?? []}
                   latestRun={activeActivityRun}
