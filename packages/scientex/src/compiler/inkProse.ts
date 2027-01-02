@@ -25,7 +25,7 @@ import {
   type InkBibliography,
 } from "./inkCitations";
 import { crossReferenceText } from "./inkCrossReference";
-import { captionCounter } from "./inkCounterCommands";
+import { captionCounter, captionKind } from "./inkCounterCommands";
 import { DocumentCounters, numberingInput, type DisplayShorthands } from "./inkCounters";
 import { sampleParagraphs } from "./inkSampleText";
 import { macroOrigins } from "./inkBlockMacros";
@@ -107,7 +107,6 @@ export type InkContext = {
   setup: LatexVisualSetup | undefined;
   colors: Readonly<Record<string, string>>;
   statements: Map<string, NonNullable<InkBlock["statement"]>>;
-  algorithmNumbers: Map<string, string>;
   slideNumbers: Map<string, number>;
   slideTitles: Map<string, ReadonlyMap<string, string>>;
   customEnvs: Map<string, CustomEnvironmentStyle>;
@@ -224,10 +223,8 @@ export function inkContext(
   let priorHeading: HeadingPosition | undefined;
   let noteNumber = 1;
   let startsPage = true;
-  let algorithmCounter = 0;
   let slideCounter = 0;
   const statements: InkContext["statements"] = new Map();
-  const algorithmNumbers = new Map<string, string>();
   const slideNumbers = new Map<string, number>();
   const slideTitles = new Map<string, ReadonlyMap<string, string>>();
   let titleFields = new Map<string, string>();
@@ -300,7 +297,7 @@ export function inkContext(
         if (change.kind === "step" && change.labels)
           place = {
             number: counters.reference(change.name) ?? "",
-            kind: /^(?:equation|figure|table)$/u.test(change.name) ? change.name : "heading",
+            kind: change.name === "equation" ? "equation" : (captionKind(change.name) ?? "heading"),
             type: change.name,
           };
       } else if (part.kind === "appendix") {
@@ -327,7 +324,7 @@ export function inkContext(
         if (caption.number)
           captionNumbers.set(
             id,
-            (caption.float === "table" ? "Table " : "Figure ") + caption.number,
+            caption.float[0]!.toUpperCase() + caption.float.slice(1) + " " + caption.number,
           );
       } else if (part.kind === "uncounted") counters.forget("equation");
       else if (part.kind === "display") {
@@ -463,15 +460,6 @@ export function inkContext(
     if (b.node.type === "latexScientific" && attrs) {
       const env = attrs.environment ?? "";
       const layoutKind = attrs.layout?.kind as string | undefined;
-      if (layoutKind === "algorithm" && attrs.layout?.floating !== false) {
-        algorithmCounter++;
-        algorithmNumbers.set(b.id, "Algorithm " + algorithmCounter);
-        const algLabel =
-          typeof attrs.layout?.label === "string" && attrs.layout.label
-            ? attrs.layout.label
-            : /\\label\{([^{}\\%\s]+)\}/u.exec(b.source)?.[1];
-        if (algLabel) record(algLabel, { number: String(algorithmCounter), kind: "algorithm" });
-      }
       if (layoutKind === "slide") {
         slideCounter++;
         slideNumbers.set(b.id, slideCounter);
@@ -502,7 +490,6 @@ export function inkContext(
     preamble,
     setup,
     statements,
-    algorithmNumbers,
     slideNumbers,
     slideTitles,
     citations,

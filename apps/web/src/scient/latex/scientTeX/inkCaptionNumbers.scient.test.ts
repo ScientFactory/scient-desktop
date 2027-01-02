@@ -66,6 +66,48 @@ const document = (body: readonly string[], preamble = "", name = "article") =>
 
 type Paper = [name: string, body: readonly string[], expected: string, preamble?: string];
 
+it.each([
+  [
+    raw`\usepackage[section]{algorithm}\usepackage{algorithmic}`,
+    "algorithm",
+    raw`\begin{algorithmic}\STATE Stop.\end{algorithmic}`,
+  ],
+  [raw`\usepackage[algosection,ruled]{algorithm2e}`, "algocf", raw`Stop.\;`],
+])(
+  "numbers captions independently of the algorithm renderer with %s",
+  (preamble, counter, lines) => {
+    const algorithm = (key: string) => raw`\begin{algorithm}${caption(key)}${lines}\end{algorithm}`;
+    const { views, references, edit, paper } = open(
+      document(
+        [
+          raw`\section{One}`,
+          algorithm("a"),
+          raw`\begin{algorithm}Plain\end{algorithm}`,
+          algorithm("b"),
+          raw`\setcounter{${counter}}{8}`,
+          algorithm("c"),
+          raw`\section{Two}`,
+          algorithm("d"),
+        ],
+        preamble,
+      ),
+    );
+    const headings = () => views().flatMap((b) => b.algorithm?.heading ?? []);
+    expect(references()).toEqual(["a=1.1", "b=1.2", "c=1.9", "d=2.1"]);
+    expect(headings()).toEqual([
+      "Algorithm 1.1",
+      "Algorithm",
+      "Algorithm 1.2",
+      "Algorithm 1.9",
+      "Algorithm 2.1",
+    ]);
+    expect(edit(caption("a"), "")).toBe(true);
+    expect(references()).toEqual(["b=1.1", "c=1.9", "d=2.1"]);
+    expect(paper.history(false)).toBe(true);
+    expect(references()).toEqual(["a=1.1", "b=1.2", "c=1.9", "d=2.1"]);
+  },
+);
+
 // Every number below is what LaTeX writes for the same source, apart from each `?`.
 const SECTIONS = [
   heading("section", "s"),
@@ -163,6 +205,12 @@ describe("what a document changes", () => {
 
 describe("only a caption takes a number", () => {
   const papers: readonly Paper[] = [
+    [
+      "algorithm2e can share the figure sequence",
+      [fig("a"), raw`\begin{algorithm}\caption{Stop}\label{b}Stop.\;\end{algorithm}`, fig("c")],
+      "a=1 b=2 c=3",
+      raw`\usepackage[figure]{algorithm2e}`,
+    ],
     [
       "a float without one, a starred one and several",
       [

@@ -14,6 +14,7 @@ import {
 import { numberingParts, UNREADABLE } from "./inkCounterSource";
 import {
   captionCounter,
+  captionKind,
   LONG_TABLE,
   type CounterChange,
   type NumberedCaption,
@@ -25,7 +26,6 @@ export type { DisplayShorthands } from "./inkCounterSource";
 
 const MAX_LABEL_LENGTH = 1024;
 const FLOATS = ["figure", "table"] as const;
-const floatOf = (counter = "") => /^(?:sub)?(figure|table)$/u.exec(counter)?.[1];
 
 function roman(value: number): string {
   let rest = value;
@@ -144,12 +144,13 @@ export class DocumentCounters {
   private readonly sharedStatements = new Map<string, string>();
   private readonly resetsLabels: boolean;
   private readonly stepsForPanels: boolean;
+  private readonly algorithm2e?: { env: string; counter: string };
 
   constructor(active: string, setup: LatexVisualSetup | undefined, chapterHeadings: boolean) {
     const source = maskLatexSource(active, { literals: true });
     const { name, options } = declaredClass(source);
     const numbering = classNumbering(name, options, chapterHeadings);
-    const { loaded } = latexPackageInventory(active);
+    const { loaded, declarations } = latexPackageInventory(active);
     this.numbering = numbering;
     this.chapters = numbering.chapters;
     const { values } = this.state;
@@ -160,6 +161,29 @@ export class DocumentCounters {
     const levels = [...HEADING_LEVELS.keys()].slice(this.chapters ? 1 : 2);
     for (const [index, name] of levels.entries()) if (index) this.restart(name, levels[index - 1]!);
     this.setFormats(numbering.formats);
+    // The packages can coexist. With the algo2e option only the
+    // algorithm2e environment uses its counter. Otherwise it owns algorithm.
+    const optionsFor = (pkg: string) =>
+      declarations
+        .find((d) => d.name === pkg)
+        ?.options.split(",")
+        .map((v) => v.trim());
+    const ordinary = optionsFor("algorithm");
+    this.addAlgorithmCounter(
+      "algorithm",
+      ordinary?.find((key) => /^(?:part|chapter|section|subsection|subsubsection)$/u.test(key)),
+    );
+    const two = optionsFor("algorithm2e");
+    if (two) {
+      this.algorithm2e = {
+        env: two.includes("algo2e") ? "algorithm2e" : "algorithm",
+        counter: two.includes("figure") ? "figure" : "algocf",
+      };
+      this.addAlgorithmCounter(
+        "algocf",
+        two.find((key) => /^algo(part|chapter|section)$/u.test(key))?.slice(4),
+      );
+    }
     for (const [name, parent] of Object.entries(numbering.within ?? {})) this.restart(name, parent);
     for (const float of FLOATS) this.restart(`sub${float}`, float);
     // The caption package, and a class that loads it, give a label before its caption no number.
@@ -214,6 +238,11 @@ export class DocumentCounters {
         this.apply(part.change.kind === "depth" ? { ...part.change, lasting: true } : part.change);
     this.conditions.length = 0;
     this.state.scopes.length = 0;
+  }
+
+  private addAlgorithmCounter(name: string, within: string | undefined) {
+    this.apply({ kind: "new", name, within, grouped: false });
+    if (within) this.setFormats({ [name]: `\\the${within}.\\arabic{${name}}` });
   }
 
   /** Whether `\appendix` has been read. */
@@ -450,9 +479,9 @@ export class DocumentCounters {
     return this.state.scopes.findLast((scope) => scope.captions);
   }
 
-  /** The figure or table that stands here, or whose panel does. */
+  /** The kind of float that stands here, or whose panel does. */
   get float(): string | undefined {
-    return floatOf(this.captions?.captions);
+    return captionKind(this.captions?.captions);
   }
 
   /**
@@ -463,7 +492,7 @@ export class DocumentCounters {
     const name = captionCounter(env)!;
     const { float } = this;
     const scope = this.state.scopes.at(-1)!;
-    scope.captions = name;
+    scope.captions = name === this.algorithm2e?.env ? this.algorithm2e.counter : name;
     if (name === "sub") {
       scope.captions += float ?? "";
       this.numberAhead(float);
@@ -495,22 +524,22 @@ export class DocumentCounters {
     if (float) this.forget(`sub${float}`);
   }
 
-  /** The number a caption takes. Undefined where it is not a figure's or a table's. */
+  /** The number a caption takes. Undefined for an unknown float. */
   stepCaption({ name, panel, starred }: NumberedCaption): CaptionNumber | undefined {
     if (name) this.state.number = undefined;
     const counter = name ?? this.captions?.captions;
-    const float = floatOf(counter);
+    const float = captionKind(counter);
     if (!counter) for (const float of FLOATS) this.forget(float);
-    if (!float) return;
-    const inside = panel || counter !== float;
-    const own = inside ? `sub${float}` : float;
+    if (!float || !counter) return;
+    const inside = panel || counter.startsWith("sub");
+    const own = inside ? `sub${float}` : counter;
     if (inside) this.numberAhead(float);
     if (starred) return { float, panel: inside, number: undefined, reference: undefined };
     if (inside) this.step(own);
     else if (!this.captions?.long) {
       const { number } = this.state;
       const waiting = number === "ahead" || number === "continued";
-      if (!waiting) this.step(float);
+      if (!waiting) this.step(own);
       this.state.number = number === "ahead" ? "both" : "printed";
     }
     return { float, panel: inside, number: this.printed(own), reference: this.reference(own) };

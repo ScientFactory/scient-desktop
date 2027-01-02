@@ -884,7 +884,6 @@ export function createInkSession(
         previous.captionNumbers.get(id) === context.captionNumbers.get(id) &&
         previous.noteStarts.get(id) === context.noteStarts.get(id) &&
         sameDisplayTags(previous.displayTags.get(id), context.displayTags.get(id)) &&
-        previous.algorithmNumbers.get(id) === context.algorithmNumbers.get(id) &&
         previous.slideNumbers.get(id) === context.slideNumbers.get(id)
       )
         continue;

@@ -92,7 +92,13 @@ export function captionCounter(env: string): string | undefined {
   if (float) return float;
   if (/^(?:longtab(?:le|u)|xltabular|(?:long)?deluxetable)\*?$/u.test(env)) return "table";
   if (/^sub(?:figure|table|caption(?:block|group))\*?$/u.test(env)) return "sub";
-  return /^(?:algorithm(?:2e)?|listing)\*?$/u.exec(env)?.[0];
+  return /^(algorithm(?:2e)?|listing)\*?$/u.exec(env)?.[1];
+}
+
+/** The kind that a reference names. Two packages use different counters for algorithms. */
+export function captionKind(counter = "") {
+  if (counter === "algorithm" || counter === "algocf") return "algorithm";
+  return /^(?:sub)?(figure|table)$/u.exec(counter)?.[1];
 }
 /** These take a table's number as they open, and every caption inside prints that one. */
 export const LONG_TABLE = /^(?:longtab(?:le|u)|xltabular)$/u;

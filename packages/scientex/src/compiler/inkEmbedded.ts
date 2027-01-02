@@ -320,7 +320,7 @@ export function readAlgorithmBlock(
   const floating = parsed.layout.floating !== false;
   const fontSize = parsed.layout.fontSize;
   const headingText = floating
-    ? ((blockId ? state.context.algorithmNumbers.get(blockId) : undefined) ?? "Algorithm")
+    ? ((blockId ? state.context.captionNumbers.get(blockId) : undefined) ?? "Algorithm")
     : undefined;
   state.rich = true;
   return {
