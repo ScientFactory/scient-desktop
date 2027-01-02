@@ -33,8 +33,7 @@ import {
   cell,
   proseCell,
   readListItems,
-  parseFieldLine,
-  registerCell,
+  displayCell,
 } from "./inkFields";
 import { readRawTabular } from "./inkFloats";
 import { protectedBlockLabel } from "./inkProjection";
@@ -958,19 +957,13 @@ function readSubBlock(
     };
   }
   if (n.type === "latexDisplayMath") {
-    const parsed = parseFieldLine(state, s, absBase);
-    if (
-      parsed.kind === "row" &&
-      parsed.items.length === 1 &&
-      parsed.items[0]!.kind === "run" &&
-      !parsed.items[0]!.math &&
-      /[\\$]/u.test(parsed.items[0]!.text)
-    )
+    const tree = displayCell(state, s, absBase);
+    if (!tree)
       return { kind: "block", block: { protectedBlock: { label: "Equation" }, tree: null } };
-    const tree = registerCell(state, parsed, s, absBase);
     const label = /^\s*\\begin\{equation\}[\s\S]*?\\label\{([^{}\\%\s]+)\}/u.exec(s);
     const number = label && state.context.numbers.get(label[1]!);
-    if (number) return { kind: "block", block: { tree, equationNumber: "(" + number + ")" } };
+    const equationNumber = tree.equationNumber ?? (number && "(" + number + ")");
+    if (equationNumber) return { kind: "block", block: { tree, equationNumber } };
     return { kind: "row", presentation: "display", items: [tree] };
   }
   if (n.type === "orderedList" && a?.latexExamList) {

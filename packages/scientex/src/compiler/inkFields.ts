@@ -194,15 +194,23 @@ export function makeDisplaySymbol(state: BlockState, text: string, bold = false)
   state.offset += text.length + 1;
   return bold ? { kind: "row", presentation: "bold", items: [sym] } : sym;
 }
-export function parseFieldLine(state: BlockState, value: string, base: number) {
-  const options = state.context.setup?.beamer.enabled
-    ? slideMathOptions(state.context, {
-        onOverlayBoundary(from, to) {
-          state.protect(base + from, base + to);
-        },
-      })
-    : undefined;
+function parseFieldLine(state: BlockState, value: string, base: number) {
+  const options = slideMathOptions(state.context, {
+    onOverlayBoundary(from, to) {
+      state.protect(base + from, base + to);
+    },
+  });
   return parseLine(value, state.context.setup?.math.macros ?? {}, options);
+}
+
+// Register exactly the tree that passed validation. A display the parser left
+// literal must stay protected, both on its own and inside another block.
+export function displayCell(state: BlockState, value: string, base: number) {
+  const tree = parseFieldLine(state, value, base);
+  if (tree.kind !== "row" || tree.items.some((item) => item.kind === "run" && !item.math))
+    return null;
+  registerCell(state, tree, value, base);
+  return tree;
 }
 
 export function cell(
@@ -215,10 +223,6 @@ export function cell(
   allowChips: boolean | "atoms" = false,
   tableCell = false,
 ): InkNode {
-  const semanticMath =
-    /\\(?:left|right|text|mathrm|mathit|mathsf|mathtt|operatorname|mbox|mathbb|mathds|mathcal|mathfrak|mathscr|underbrace|overbrace|overline|underline|bm|mathbf|boldsymbol|pmb|mathbfit|textsf|textcolor|binom|dbinom|tbinom|cfrac|nicefrac|boxed|cancel|bcancel|xcancel|overset|underset|stackrel|xrightarrow|xleftarrow|hat|widehat|tilde|widetilde|bar|vec|dot|ddot|dddot|check|breve|acute|grave|mathring|overrightarrow|overleftarrow|overleftrightarrow|sqrt\s*\[)\b/u.test(
-      value,
-    ) && !value.trimStart().startsWith("\\begin{");
   // Recover an empty inline slot at its actual source position. Do not
   // normalize the file on open or reinterpret display math in prose.
   const emptyCell = tableCell && emptyTableMath(value);
@@ -230,7 +234,7 @@ export function cell(
           scoped({ kind: "run", math: true, from: middle, to: middle, text: "" }, 0, value.length),
         ],
       }
-    : flow || semanticMath
+    : flow
       ? null
       : parseFieldLine(state, value, base);
   if (
@@ -317,7 +321,9 @@ export function registerCell(
           if (number && !n.equationNumber) n.equationNumber = number;
         }
         if (n.mathGroup) state.rich = true;
-        if (structuredCells.has(n) || n.mathStyle || n.stretchFences)
+        // A macro can introduce an accent, a font or a fence without
+        // spelling it in the source. Choose layout from the parsed shape.
+        if (structuredCells.has(n) || n.mathStyle || n.stretchFences || n.presentation || n.color)
           state.requiresMathLayout = true;
         const p = n.presentation;
         const nextStyles =
@@ -360,12 +366,16 @@ export function registerCell(
         for (const row of n.rows) for (const item of row) visit(item, part, styles);
         break;
       case "frac":
+        if (n.binom) state.requiresMathLayout = true;
         visit(n.top, "numerator", styles);
         split = state.fields.length;
         visit(n.bottom, "denominator", styles);
         break;
       case "root":
-        if (n.index) visit(n.index, part, styles);
+        if (n.index) {
+          state.requiresMathLayout = true;
+          visit(n.index, part, styles);
+        }
         visit(n.body, part, styles);
         break;
       case "block":

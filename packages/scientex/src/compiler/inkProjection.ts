@@ -32,13 +32,13 @@ import {
 } from "../display";
 import { type LatexTableCellLayout, latexVisualTablePresentation, tableRowRules } from "./tables";
 import { type LatexVisualSourceBlock } from "../latexVisualDocument";
-import { parseLine } from "./inkParse";
 import { type FieldRange } from "./fields";
 import { figureCaptionRanges, readRawFigureLayout } from "./figures";
 import {
   BlockState,
   listingTheme,
   cell,
+  displayCell,
   makeDisplaySymbol,
   unwrapEnvironment,
   hasEditableRun,
@@ -420,22 +420,11 @@ function readDisplay(state: BlockState): InkNode | null | undefined {
         return tab.tree;
       }
     }
-    state.equationNumber = state.context.equationNumbers.get(state.block.id);
-    const macros = state.context.setup?.math.macros ?? {};
-    const parsed = parseLine(state.source, macros);
-    if (parsed.kind === "row" && parsed.equationNumber)
-      state.equationNumber = parsed.equationNumber;
-    // Verify the display math actually parsed (not left as literal text with backslashes).
-    if (
-      parsed.kind === "row" &&
-      parsed.items.length === 1 &&
-      parsed.items[0]!.kind === "run" &&
-      !parsed.items[0]!.math &&
-      /[\\$]/u.test(parsed.items[0]!.text)
-    )
-      return null;
+    const tree = displayCell(state, state.source, 0);
+    if (!tree) return null;
+    state.equationNumber = tree.equationNumber ?? state.context.equationNumbers.get(state.block.id);
     if (state.equationNumber) state.rich = true;
-    return cell(state, state.source, 0);
+    return tree;
   }
   if (state.node.type === "blockquote") {
     const env = state.source.startsWith("\\begin{quotation}") ? "quotation" : "quote";

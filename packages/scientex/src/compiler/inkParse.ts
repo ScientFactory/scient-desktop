@@ -4,6 +4,7 @@ import {
   type DocumentMathMacro,
 } from "../latexDocumentMacros";
 import type { InkNode } from "../display";
+import { maskLatexSource } from "../latexSourceSyntax";
 import mathSymbolCatalog from "../mathSymbolCatalog.json";
 import { unsupportedQuantity } from "../mathQuantities";
 import {
@@ -2266,7 +2267,7 @@ export function parseMath(
 
 /** Plain TeX's number for a display: a group, a box or the bare characters before its end. */
 const equationTag =
-  /\\l?eqno\s*(?:\{\s*([A-Za-z0-9()*.+\- ]+)\}|\\(?:hbox|mbox|text|rm)\s*\{([A-Za-z0-9()*.+\- ]+)\}|([A-Za-z0-9()*.+-]+))\s*$/u;
+  /(?<!\\)\\l?eqno(?![A-Za-z])\s*(?:\{\s*([A-Za-z0-9()*.+\- ]+)\}|\\(?:hbox|mbox|text|rm)\s*\{([A-Za-z0-9()*.+\- ]+)\}|([A-Za-z0-9()*.+-]+))\s*$/u;
 
 /** Unsupported formulas stay in the surrounding literal text, delimiters included. */
 export function parseLine(
@@ -2328,7 +2329,14 @@ export function parseLine(
   }
   if (macros && source.startsWith("$$", first) && source.endsWith("$$", end) && end > first + 4) {
     const body = source.slice(first + 2, end - 2);
-    const tag = body.includes("%") ? null : equationTag.exec(body);
+    // Mask only for locating a tag. Parse the original bytes so comments,
+    // escaped percent signs, and edit offsets survive unchanged.
+    const suffix = body.includes("eqno") ? equationTag.exec(maskLatexSource(body)) : null;
+    const command = suffix?.[0].startsWith("\\leqno") ? "leqno" : "eqno";
+    const tag =
+      suffix && !Object.hasOwn(macros, command) && !unreadMathNames.get(macros)?.has(command)
+        ? suffix
+        : null;
     const math = parseMath(
       source,
       first + 2,
