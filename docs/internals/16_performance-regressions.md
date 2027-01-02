@@ -42,6 +42,11 @@ In `bundles/`, each Vite manifest (`reference.json`, `candidate.json`) has a mat
 `.sizes` file with the raw byte count and relative path of each built script.
 Follow `imports` from an entry and count each output file once to check its static cost.
 Use the browser measurements to identify which dynamic imports actually loaded.
+For cold and cached thread loads, `threadResources` records the first matching layout
+script, chat script, shell request and requested thread snapshot when present.
+Compare `startMs` and `endMs` to `readyMs` on the same navigation clock. Response end
+does not include module evaluation or rendering. A missing entry can mean a renamed
+chunk, a socket path or an unavailable timing entry. It does not mean zero cost.
 After the timed interactions, the opt-in job traces one additional round per run.
 Inspect `runs[].trace` in `web/a.json` and `web/b.json` for forced layout, long tasks
 and sampled CPU time by source. The raw Chrome traces stay on the runner.

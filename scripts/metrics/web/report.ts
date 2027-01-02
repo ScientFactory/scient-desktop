@@ -104,10 +104,20 @@ export function scriptAssetName(assetRoot: string, url: string) {
   return /^([\w.-]+\.m?js)(?:[?#]|$)/.exec(url.slice(assetRoot.length))?.[1];
 }
 
+// SCIENT-FORK: navigation-relative Resource Timing values, absent on older runs.
+const ResourceWindow = Schema.Struct({ startMs: Schema.Number, endMs: Schema.Number });
 const Load = Schema.Struct({
   page: Schema.Literals(["thread", "welcome", "home"]),
   landingPath: Schema.optional(Schema.String),
   scriptAssetBytes: Schema.optional(Schema.Record(Schema.String, Schema.Number)),
+  threadResources: Schema.optional(
+    Schema.Struct({
+      layout: Schema.optional(ResourceWindow),
+      chat: Schema.optional(ResourceWindow),
+      shell: Schema.optional(ResourceWindow),
+      snapshot: Schema.optional(ResourceWindow),
+    }),
+  ),
   cache: Schema.Literals(["cold", "cached"]),
   readyMs: Schema.Number,
   blockedMs: Schema.Number,

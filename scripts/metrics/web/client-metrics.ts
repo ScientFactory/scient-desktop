@@ -35,7 +35,14 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { chromium, type Browser, type CDPSession, type Page } from "playwright-core";
 
-import { DOM_CENSUS, Census, ProbeReading, RENDER_PROBE, rendersOf } from "./probes.ts";
+import {
+  DOM_CENSUS,
+  Census,
+  ProbeReading,
+  RENDER_PROBE,
+  rendersOf,
+  threadResourceTimings,
+} from "./probes.ts";
 import { combineSoak, MIN_SOAK } from "./scient-soak.ts";
 import {
   CASES,
@@ -605,6 +612,7 @@ const sampleLoad = Effect.fn("clientMetrics.sampleLoad")(function* (
   selector: string,
   cache: Load["cache"],
   recordAssets: boolean,
+  threadId?: string,
 ) {
   const cdp = yield* Effect.acquireRelease(
     browserPromise("CDP session", () => page.context().newCDPSession(page)),
@@ -615,6 +623,7 @@ const sampleLoad = Effect.fn("clientMetrics.sampleLoad")(function* (
     if (cache === "cold") await cdp.send("Network.clearBrowserCache");
     await cdp.send("Network.enable");
     await using _probe = await page.addInitScript(`(() => {
+      performance.setResourceTimingBufferSize(512);
       const load = window.__pageLoad = { ready: null, long: [] };
       new MutationObserver(() => {
         if (load.ready === null && document.querySelector(${JSON.stringify(selector)}))
@@ -675,11 +684,17 @@ const sampleLoad = Effect.fn("clientMetrics.sampleLoad")(function* (
       await page.waitForTimeout(100);
     }
     const network = { requests, scripts, scriptKiB: Math.round(bytes / 1024) };
-    const timing = await page.evaluate<{ readyMs: number; blockedMs: number }>(`(() => {
+    const timing = await page.evaluate<
+      Pick<Load, "readyMs" | "blockedMs" | "threadResources">
+    >(`(() => {
       const {ready, long} = window.__pageLoad;
       const blocked = long.reduce(
         (sum, [start, duration]) => sum + Math.max(0, Math.min(duration, ready - start) - 50), 0);
-      return { readyMs: Math.round(ready), blockedMs: Math.round(blocked) };
+      return {
+        readyMs: Math.round(ready),
+        blockedMs: Math.round(blocked),
+        ${threadId === undefined ? "" : `threadResources: ${threadResourceTimings(threadId)}`}
+      };
     })()`);
     return { ...timing, ...network, ...(scriptAssetBytes ? { scriptAssetBytes } : {}) };
   });
@@ -709,6 +724,7 @@ export const measureLoads = Effect.fn("clientMetrics.measureLoads")(function* (
           selector,
           cache,
           round === 0 && cache === "cold",
+          name === "thread" ? seeded.threads.medium : undefined,
         );
         // SCIENT-FORK: authenticated setup may redirect. Omit pairing data and synthetic thread IDs.
         const landingPath = name === "welcome" ? new URL(page.url()).pathname : undefined;
