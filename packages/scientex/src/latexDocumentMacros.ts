@@ -1,8 +1,16 @@
 import { latexPackageInventory } from "./latexPackages";
+import { latexDefinitionSites } from "@scientfactory/scient-document/latex";
+import { braketMacros, physicsCommands, type PhysicsCommand } from "./mathPhysics";
 import { installQuantityMacros } from "./mathQuantities";
 import { latexCommands, maskLatexSource } from "./latexSourceSyntax";
 import { MATH_SYMBOLS } from "./mathSymbols";
 import { mathLiveFontDeclarations } from "./mathLiveFontDeclarations";
+import { MATH_ALPHABET_COMMANDS, unicodeMathStyles } from "./mathAlphabets";
+import {
+  declaredDelimiters,
+  unscaledDelimiters,
+  type MathDelimiters,
+} from "./mathPairedDelimiters";
 import {
   optionalMathDefinition,
   optionalPrefix,
@@ -14,6 +22,10 @@ export interface DocumentMathMacro {
   quantity?: boolean;
   unit?: boolean;
   optional?: OptionalMathForm;
+  /** Fences that a star or a size after the command scales. */
+  delimiters?: MathDelimiters;
+  /** Replacement as written when MathLive needs an adapted definition. */
+  written?: string;
   def: string;
   args: number;
   expand: false;
@@ -72,6 +84,13 @@ function group(source: string, from: number) {
   return null;
 }
 
+/** An argument taken without braces. */
+function singleToken(source: string, from: number) {
+  const at = skipSpace(source, from);
+  const token = /^(?:\\[A-Za-z]+|[^\\{}\s])/u.exec(source.slice(at));
+  return token ? { body: token[0], end: at + token[0].length } : null;
+}
+
 function macroName(source: string, from: number) {
   const at = skipSpace(source, from);
   const braced = group(source, at);
@@ -92,6 +111,52 @@ function optionalArgumentEnd(source: string, from: number): number | null {
   return null;
 }
 
+const maxExpansionSize = 16_384;
+const maxExpansionDepth = 32;
+
+/** The entire scope crosses the worker boundary. Object identity is local to one compile. */
+export type DocumentMath = ReturnType<typeof latexDocumentMathSetup>;
+
+// A package shorthand resolves its long name when called. All dependencies in
+// the table are direct or flattened, so no recursive evaluation is needed.
+function checkShorthands(unread: Set<string>, physics: ReadonlyMap<string, PhysicsCommand>) {
+  for (const [name, command] of physics)
+    if (command.uses.some((target) => !physics.has(target) || unread.has(target))) unread.add(name);
+}
+
+/** Hide ambiguous names, preserving all other grammar and redefinition information. */
+export function withoutMathNames(math: DocumentMath, names: ReadonlySet<string>): DocumentMath {
+  const macros = Object.fromEntries(
+    Object.entries(math.macros).filter(([name]) => !names.has(name)),
+  );
+  const unsupported = new Set([...math.unsupported, ...names]);
+  checkShorthands(unsupported, math.physics);
+  return { ...math, macros, unsupported };
+}
+
+/** Package definitions take effect in source order. Comma lists load left to right,
+ * and the second load of a package is a no-op. */
+function mathPackageLoads(packages: ReturnType<typeof latexPackageInventory>, preamble: string) {
+  const loads = new Map<number, Map<string, DocumentMathMacro | PhysicsCommand | null>>();
+  if (!packages.loaded.has("physics") && !packages.loaded.has("braket")) return loads;
+  // Removing TeX comments may have changed the offsets used by the definition reader.
+  const inventory =
+    packages.preamble.length === preamble.length ? packages : latexPackageInventory(preamble);
+  const seen = new Set<string>();
+  for (const { name, from, options } of inventory.declarations) {
+    if (seen.has(name) || (name !== "braket" && name !== "physics")) continue;
+    seen.add(name);
+    const at = loads.get(from) ?? new Map<string, DocumentMathMacro | PhysicsCommand | null>();
+    for (const [key, command] of name === "physics" ? physicsCommands(options) : braketMacros())
+      at.set(key, command);
+    loads.set(from, at);
+  }
+  return loads;
+}
+
+/** The author's own name for an unnumbered row, such as `\nn`. */
+const unnumberedRow = /^\s*\\(nonumber|notag)\s*$/u;
+
 /** Literal preamble definitions only; this adapter does not execute TeX or package code. */
 export function latexDocumentMathSetup(source: string) {
   const packages = latexPackageInventory(source);
@@ -111,6 +176,16 @@ export function latexDocumentMathSetup(source: string) {
   );
   const unsupported = new Set<string>();
   const declared = new Set<string>();
+  // A font package or a class can load it. Only it defines its setup command.
+  if (
+    packages.loaded.has("unicode-math") ||
+    /\\unimathsetup(?![A-Za-z@])/u.test(packages.preamble)
+  ) {
+    for (const name of MATH_ALPHABET_COMMANDS) predefined.add(name);
+    for (const [name, def] of unicodeMathStyles(packages))
+      if (def) candidates.set(name, { def, args: 1, expand: false, captureSelection: true });
+      else unsupported.add(name);
+  }
   // REVTeX 4.2 author guide, table III. Other classes (notably beamer)
   // give \alt a different meaning. Local definitions take precedence.
   const classHead = packages.preamble.slice(packages.documentClass ?? packages.preamble.length);
@@ -126,7 +201,42 @@ export function latexDocumentMathSetup(source: string) {
       predefined.add(name);
     }
   }
+  const loads = mathPackageLoads(packages, preamble);
+  const physics = new Map<string, PhysicsCommand>();
+  // Hook bodies and other nested declarations may run later, in any order.
+  // Remove only sites the literal reader below can account for.
+  const unseen = new Map(
+    latexDefinitionSites(maskLatexSource(preamble, { literals: true }))
+      .filter((site) => site.overrides)
+      .map(({ name, index }) => [index, name]),
+  );
   const relaxed = new Set<string>();
+  // `\let\x\phi` copies the symbol's meaning. Written as a call, the copy is only
+  // right while nothing redefines the symbol.
+  const copied = new Map<string, string>();
+  // `\bmdefine\x{\phi}` keeps the meaning its commands have there. Written as a call to
+  // `\bm`, it is only right while nothing redefines them.
+  const captured = new Map<DocumentMathMacro, ReadonlyMap<string, DocumentMathMacro | boolean>>();
+  const meaning = (name: string) => candidates.get(name) ?? declared.has(name);
+  const captureBold = (argument: string) => {
+    const uses = new Map<string, DocumentMathMacro | boolean>([["bm", meaning("bm")]]);
+    // Capture happens before expansion is checked. A chain of earlier
+    // declarations must respect the same limits even if it never prints.
+    let remaining = maxExpansionSize;
+    function capture(text: string, depth: number): boolean {
+      remaining -= text.length;
+      if (remaining < 0 || depth >= maxExpansionDepth) return false;
+      for (const command of latexCommands(text)) {
+        const name = command[1]!;
+        if (uses.has(name)) continue;
+        const value = meaning(name);
+        uses.set(name, value);
+        if (typeof value !== "boolean" && !capture(value.def, depth + 1)) return false;
+      }
+      return true;
+    }
+    return capture(argument, 0) ? uses : undefined;
+  };
   let depth = 0;
   let conditional = 0;
   const tokens = /\\([A-Za-z]+|[^\r\n])|[{}]/gu;
@@ -142,6 +252,21 @@ export function latexDocumentMathSetup(source: string) {
       continue;
     }
     if (depth !== 0) continue;
+    const load = loads.get(token.index);
+    if (load) {
+      for (const [name, binding] of load) {
+        predefined.add(name);
+        relaxed.delete(name);
+        copied.delete(name);
+        physics.delete(name);
+        candidates.delete(name);
+        unsupported.delete(name);
+        if (!binding || conditional) unsupported.add(name);
+        else if ("reader" in binding) physics.set(name, binding);
+        else candidates.set(name, binding);
+      }
+      continue;
+    }
     if (command === "newif") {
       const name = macroName(preamble, tokens.lastIndex);
       if (name) tokens.lastIndex = name.end;
@@ -174,16 +299,38 @@ export function latexDocumentMathSetup(source: string) {
         "DeclarePairedDelimiter",
         "DeclarePairedDelimiterX",
         "DeclarePairedDelimiterXPP",
+        "bmdefine",
+        "hmdefine",
+        "DeclareBoldMathCommand",
       ].includes(command)
     )
       continue;
     let at = skipSpace(preamble, tokens.lastIndex);
+    const bold = ["bmdefine", "hmdefine", "DeclareBoldMathCommand"].includes(command);
+    let version = command === "hmdefine" ? "heavy" : "bold";
+    if (command === "DeclareBoldMathCommand" && preamble[at] === "[") {
+      const end = optionalArgumentEnd(preamble, at);
+      if (end === null) continue;
+      version = preamble.slice(at + 1, end - 1).trim();
+      at = skipSpace(preamble, end);
+    }
     const starred = preamble[at] === "*";
     if (starred) at++;
     const named = macroName(preamble, at);
     if (!named) continue;
     const { name } = named;
+    unseen.delete(token.index);
     const wasRelaxed = relaxed.delete(name);
+    if (
+      !wasRelaxed &&
+      (command === "providecommand" || command === "ProvideDocumentCommand") &&
+      (declared.has(name) || predefined.has(name))
+    ) {
+      tokens.lastIndex = named.end;
+      continue;
+    }
+    physics.delete(name);
+    copied.delete(name);
     if (command === "let") {
       // A literal \let copies the current meaning, even if the target is
       // redefined later. Never resolve a forward reference or run a primitive.
@@ -191,11 +338,26 @@ export function latexDocumentMathSetup(source: string) {
       const rhs = preamble[start] === "=" ? skipSpace(preamble, start + 1) : start;
       const token = /^\\([A-Za-z]+)(?![A-Za-z@])/u.exec(preamble.slice(rhs));
       const target = !starred && preamble[at] === "\\" && !conditional ? token?.[1] : undefined;
-      const known = target && candidates.get(target);
+      const symbol =
+        target &&
+        !declared.has(target) &&
+        predefined.has(target) &&
+        !physics.has(target) &&
+        !unsupported.has(target) &&
+        !candidates.has(target);
+      const known = symbol
+        ? { def: "\\" + target, args: 0, expand: false as const, captureSelection: true as const }
+        : target && candidates.get(target);
+      const origin = symbol ? target : target && copied.get(target);
+      if (origin) copied.set(name, origin);
       declared.add(name);
       candidates.delete(name);
-      if (known) {
-        candidates.set(name, { ...known });
+      // Equation counting reads only a definition of an unnumbered row, never a copy.
+      if (known && !unnumberedRow.test(known.def)) {
+        const copy = { ...known };
+        candidates.set(name, copy);
+        const uses = captured.get(known);
+        if (uses) captured.set(copy, uses);
         unsupported.delete(name);
       } else {
         unsupported.add(name);
@@ -215,15 +377,36 @@ export function latexDocumentMathSetup(source: string) {
         "DeclarePairedDelimiterXPP",
       ].includes(command)
     ) {
-      unsupported.add(name);
+      const pair =
+        command === "DeclarePairedDelimiter" ? declaredDelimiters(preamble, named.end) : null;
+      // The declaration fails for a name in use, and a custom wrapper changes what it prints.
+      const supported =
+        pair &&
+        !starred &&
+        !conditional &&
+        (wasRelaxed || (!declared.has(name) && !predefined.has(name))) &&
+        !preamble.includes("DeclarePairedDelimiterInnerWrapper");
       declared.add(name);
       candidates.delete(name);
-      tokens.lastIndex = named.end;
+      unsupported.delete(name);
+      if (supported)
+        candidates.set(name, {
+          def: unscaledDelimiters(pair.fences),
+          args: 1,
+          delimiters: pair.fences,
+          expand: false,
+          captureSelection: true,
+        });
+      else unsupported.add(name);
+      tokens.lastIndex = pair?.end ?? named.end;
       continue;
     }
     let args = 0;
     let fallback: string | undefined;
-    let supported = conditional === 0 && !["edef", "xdef"].includes(command);
+    let supported =
+      conditional === 0 &&
+      !["edef", "xdef"].includes(command) &&
+      (!bold || (version === "bold" && packages.loaded.has("bm")));
     at = skipSpace(preamble, named.end);
     if (["def", "gdef", "edef", "xdef"].includes(command)) {
       const opening = preamble.indexOf("{", at);
@@ -235,7 +418,7 @@ export function latexDocumentMathSetup(source: string) {
         args <= 9 &&
         parameters === Array.from({ length: args }, (_, index) => `#${index + 1}`).join("");
       at = opening;
-    } else if (preamble[at] === "[") {
+    } else if (!bold && preamble[at] === "[") {
       const count = /^\[\s*([0-9])\s*\]/u.exec(preamble.slice(at));
       if (!count) {
         unsupported.add(name);
@@ -257,7 +440,7 @@ export function latexDocumentMathSetup(source: string) {
         at = skipSpace(preamble, end);
       }
     }
-    const body = group(preamble, at);
+    const body = group(preamble, at) ?? (bold ? singleToken(preamble, at) : null);
     if (!body) {
       unsupported.add(name);
       declared.add(name);
@@ -266,19 +449,14 @@ export function latexDocumentMathSetup(source: string) {
     }
     tokens.lastIndex = body.end;
     if (
-      command === "providecommand" &&
-      !wasRelaxed &&
-      (declared.has(name) || predefined.has(name))
-    ) {
-      declared.add(name);
-      continue;
-    }
-    if (
       !wasRelaxed &&
       declared.has(name) &&
+      !bold &&
       !["renewcommand", "def", "gdef", "edef", "xdef"].includes(command)
     )
       supported = false;
+    const uses = bold && supported ? captureBold(body.body) : undefined;
+    if (bold && !uses) supported = false;
     declared.add(name);
     const optional =
       fallback === undefined ? null : optionalMathDefinition(body.body, fallback, args);
@@ -286,61 +464,111 @@ export function latexDocumentMathSetup(source: string) {
       supported &&= !!optional && !source.includes("\\" + optionalPrefix);
       args = 1;
     }
-    const symbol = args === 0 && command !== "DeclareMathOperator" ? nativeSymbol(body.body) : null;
+    const symbol =
+      args === 0 && !bold && command !== "DeclareMathOperator" ? nativeSymbol(body.body) : null;
     const definition =
       symbol ??
       optional?.def ??
       (command === "DeclareMathOperator"
         ? `\\operatorname${starred ? "*" : ""}{${body.body}}`
-        : body.body);
+        : bold
+          ? `\\bm{${body.body}}`
+          : body.body);
+    // Accept the forms equation counting follows, or the row would print a number it lacks.
+    const unnumbered =
+      unnumberedRow.test(definition) &&
+      ["newcommand", "renewcommand", "providecommand", "def"].includes(command) &&
+      preamble[skipSpace(preamble, named.end)] === "{";
     const parameters = definition.replace(/\\(?:[A-Za-z]+|[^\r\n])/gu, "");
     supported &&=
       definition.length <= 4096 &&
-      !/\\(?:if[A-Za-z]*|else|fi|csname|endcsname|catcode|let|newcommand|renewcommand|providecommand|def|gdef|edef|xdef|input|include|usepackage|RequirePackage|label|tag|notag|nonumber|setcounter|addtocounter)\b/u.test(
-        definition,
-      ) &&
+      (unnumbered ||
+        !/\\(?:if[A-Za-z]*|else|fi|csname|endcsname|catcode|let|newcommand|renewcommand|providecommand|def|gdef|edef|xdef|input|include|usepackage|RequirePackage|label|tag|notag|nonumber|setcounter|addtocounter)\b/u.test(
+          definition,
+        )) &&
       !/\\(?:begin|end)\s*\{(?:equation|align|gather|multline|document)\*?\}/u.test(definition) &&
       !/#(?![1-9])/u.test(parameters) &&
       ![...parameters.matchAll(/#([1-9])/gu)].some((match) => Number(match[1]) > args);
     candidates.delete(name);
     unsupported.delete(name);
-    if (supported)
-      candidates.set(name, {
+    if (supported) {
+      const macro: DocumentMathMacro = {
         ...(symbol && { nativeSymbol: true }),
         ...(optional && { optional: optional.optional }),
         def: mathLiveFontDeclarations(definition),
         args,
         expand: false,
         captureSelection: true,
-      });
-    else unsupported.add(name);
+      };
+      if (macro.def !== definition) macro.written = definition;
+      if (uses) captured.set(macro, uses);
+      candidates.set(name, macro);
+    } else unsupported.add(name);
+  }
+  for (const name of unseen.values()) {
+    candidates.delete(name);
+    declared.add(name);
+    unsupported.add(name);
+  }
+  for (const [name, target] of copied)
+    if (
+      (declared.has(target) || physics.has(target) || unsupported.has(target)) &&
+      candidates.get(name)?.def === "\\" + target
+    ) {
+      candidates.delete(name);
+      unsupported.add(name);
+    }
+  for (const [name, macro] of candidates) {
+    const target = unnumberedRow.exec(macro.def)?.[1];
+    if (target && declared.has(target)) {
+      candidates.delete(name);
+      unsupported.add(name);
+    }
+  }
+  for (const [name, macro] of candidates) {
+    const uses = captured.get(macro);
+    if (!uses) continue;
+    // `\bmdefine` runs the package's `\bm`, whatever the document makes of that name.
+    if (uses.get("bm") !== false || [...uses].some(([use, kept]) => meaning(use) !== kept)) {
+      candidates.delete(name);
+      unsupported.add(name);
+    }
   }
   // Bound expansion and reject both recursive definitions and aliases to them.
   const costs = new Map<string, number>();
   const cost = (name: string, path: Set<string>): number => {
     const cached = costs.get(name);
     if (cached !== undefined) return cached;
-    if (unsupported.has(name) || path.has(name) || path.size >= 32) return Infinity;
+    if (unsupported.has(name) || path.has(name) || path.size >= maxExpansionDepth) return Infinity;
     const macro = candidates.get(name);
     if (!macro) return 0;
     const nextPath = new Set(path).add(name);
     let size = macro.def.length;
     for (const command of latexCommands(macro.def)) {
-      size += cost(command[1]!, nextPath);
-      if (size > 16384) break;
+      // Equation counting does not look for an unnumbered row inside another definition.
+      const inner = candidates.get(command[1]!);
+      size += inner && unnumberedRow.test(inner.def) ? Infinity : cost(command[1]!, nextPath);
+      if (size > maxExpansionSize) break;
     }
     costs.set(name, size);
     return size;
   };
   const macros: Record<string, DocumentMathMacro> = {};
   for (const [name, macro] of candidates) {
-    if (cost(name, new Set()) > 16384) unsupported.add(name);
+    if (cost(name, new Set()) > maxExpansionSize) unsupported.add(name);
     else macros[name] = macro;
   }
   if (packages.loaded.has("siunitx") && !/\\(?:sisetup|DeclareSIUnit)\b/u.test(preamble))
-    installQuantityMacros(macros, declared);
-  return { macros, unsupported: [...unsupported], declarations: [...declared], packages };
+    // siunitx leaves \qty to physics when both are loaded.
+    installQuantityMacros(
+      macros,
+      packages.loaded.has("physics") ? new Set(declared).add("qty") : declared,
+    );
+  checkShorthands(unsupported, physics);
+  return { macros, unsupported, physics, declarations: [...declared], packages };
 }
+
+export const emptyMath = latexDocumentMathSetup("");
 
 export interface LatexBodyDefinition {
   readonly name: string;

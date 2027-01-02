@@ -1,38 +1,13 @@
+import { lineCaret } from "./lineNavigation";
+import { fieldOffset, fieldText } from "./fieldRange";
 import type { InkBlock, InkCodeTheme, InkEmbeddedBlock } from "@scientfactory/scientex/display";
-import { createNodeRenderer } from "./nodes";
+import { createNodeRenderer, type MathRenderer, formulaElement } from "./nodes";
 import { renderBody } from "./blocks";
 import { renderSlideOutline, renderSlideTitle } from "./slides";
 
-// Let the browser shape bidirectional runs and compute table spans. A field
-// index addresses a display run even inside a fraction in a merged cell.
-export function nativeLayout(b: InkBlock) {
-  return (
-    !!b.statement ||
-    !!b.spacing ||
-    !!b.table ||
-    !!b.list ||
-    !!b.description ||
-    !!b.examList ||
-    !!b.algorithm ||
-    !!b.colorBox ||
-    !!b.slide ||
-    !!b.slideBlock ||
-    !!b.framedBox ||
-    !!b.title ||
-    !!b.heading ||
-    !!b.rich ||
-    !!b.figure ||
-    !!b.figureLayout ||
-    !!b.placeholder ||
-    !!b.equationNumber ||
-    !!b.alignment ||
-    !!b.callout ||
-    !!b.columns ||
-    !!b.contents ||
-    !!b.referenceList ||
-    !!b.protectedBlock ||
-    b.fields.some((f) => /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufeff]/u.test(f.text))
-  );
+// The browser lays out every row with content: prose, formulas and tables.
+export function hasSemanticRow(b: InkBlock) {
+  return !!b.tree || !!b.protectedBlock;
 }
 
 function renderTitle(
@@ -42,6 +17,9 @@ function renderTitle(
   noteCount = 0,
   band?: InkBlock["titleBand"],
   artwork?: InkBlock["titleArtworks"],
+  parts?: InkBlock["titleParts"],
+  renderMath?: MathRenderer,
+  typed?: Node,
 ) {
   el.style.textAlign = "center";
   if (root) {
@@ -58,7 +36,7 @@ function renderTitle(
   for (const [i, line] of title.entries()) {
     if (i >= title.length - noteCount) break;
     const part = document.createElement("div");
-    if (root) part.dataset.inkTitleLine = "";
+    if (root) part.dataset.inkTitleLine = String(i);
     part.textContent = line;
     const author = i === 1 && band?.authors;
     if (band && i > 0) {
@@ -143,6 +121,40 @@ function renderTitle(
       part.style.paddingBlock = ".75em";
       part.style.fontVariantCaps = "small-caps";
       part.style.marginBottom = ".55em";
+    }
+    const pieces = parts?.[i];
+    if (i === 0 && typed) {
+      const empty = !typed.textContent?.replace(/\u200b/gu, "").trim();
+      part.replaceChildren(typed);
+      if (empty) {
+        const hint = document.createElement("span");
+        hint.textContent = line;
+        hint.style.opacity = ".4";
+        hint.setAttribute("aria-hidden", "true");
+        part.append(hint);
+      }
+      part.dir = "auto";
+      part.style.cursor = "text";
+      part.style.minHeight = "1lh";
+      part.style.whiteSpace = "pre-wrap";
+      part.style.overflowWrap = "anywhere";
+    } else if (pieces) {
+      part.replaceChildren();
+      part.dir = "auto";
+      part.style.whiteSpace = "pre-line";
+      part.style.overflowWrap = "anywhere";
+      for (const piece of pieces) {
+        if (piece.kind === "text") {
+          part.append(piece.text);
+          continue;
+        }
+        const preview = piece.kind === "math" && renderMath?.(piece.expression);
+        const token = preview ? formulaElement(false) : document.createElement("code");
+        token.setAttribute("dir", "ltr");
+        if (preview) token.append(preview);
+        else token.textContent = piece.text;
+        part.append(token);
+      }
     }
     el.append(part);
     if (i === 0 && band?.label) {
@@ -267,6 +279,7 @@ export function semanticRow(
   protectedContent: string,
   size = 21,
   highlightListing?: (element: HTMLElement, theme: InkCodeTheme) => void,
+  renderMath?: MathRenderer,
 ) {
   const el = document.createElement("div");
   el.dir = "auto";
@@ -386,6 +399,21 @@ export function semanticRow(
     label.style.cssText =
       "font-family:system-ui,-apple-system,sans-serif;font-size:12px;color:#475569";
     label.textContent = b.protectedBlock.label;
+    if (b.equationNumber) {
+      const number = document.createElement("bdi");
+      number.dir = "ltr";
+      number.textContent = b.equationNumber;
+      label.style.overflowWrap = "anywhere";
+      label.append(" ", number);
+    }
+    const preview = b.protectedBlock.formula && renderMath?.(b.protectedBlock.formula);
+    if (preview) {
+      const math = formulaElement(true);
+      math.append(preview);
+      label.replaceChildren(math);
+      label.style.cssText = "min-width:0;overflow:auto";
+      label.setAttribute("aria-label", b.protectedBlock.formula!);
+    }
     const actions = document.createElement("span");
     actions.style.cssText = "display:inline-flex;align-items:center;gap:6px";
     const inspectBtn = document.createElement("button");
@@ -406,7 +434,19 @@ export function semanticRow(
 
   decorateBlock(el, b, size);
   if (b.title) {
-    renderTitle(el, b.title, true, b.titleNoteCount, b.titleBand, b.titleArtworks);
+    renderTitle(
+      el,
+      b.title,
+      true,
+      b.titleNoteCount,
+      b.titleBand,
+      b.titleArtworks,
+      b.titleParts,
+      renderMath,
+      b.fields.length && b.tree
+        ? createNodeRenderer(b, protectedContent, () => {}, renderMath)(b.tree)
+        : undefined,
+    );
     if (b.titleNoteCount) {
       const aside = noteArea(el);
       for (const line of b.title.slice(-b.titleNoteCount)) {
@@ -420,20 +460,25 @@ export function semanticRow(
   }
   if (b.heading) {
     el.setAttribute("role", "heading");
-    el.setAttribute("aria-level", String(b.heading.level));
+    el.setAttribute("aria-level", String(Math.max(1, b.heading.level)));
+    const chapter = b.heading.level === 0;
     const section = b.heading.level === 1;
     if (b.heading.level <= 2) el.style.fontFamily = "var(--ink-heading-font,inherit)";
     const key = section ? "section" : b.heading.level === 2 ? "subsection" : "subsubsection";
     const fallback = size * (section ? 1.32 : b.heading.level === 2 ? 1.1 : 1);
-    el.style.fontSize = "var(--scient-latex-" + key + "-size," + fallback + "px)";
+    el.style.fontSize = chapter
+      ? size * 2.07 + "px"
+      : "var(--scient-latex-" + key + "-size," + fallback + "px)";
     el.style.fontWeight = "bold";
     el.style.textAlign = "start";
     el.style.lineHeight = b.heading.startsPage ? "1.07" : "1.18";
     const before = (level: number) =>
-      level === 1
-        ? "var(--scient-latex-section-before, calc(3.5 * var(--scient-latex-normal-ex, .325em)))"
-        : "calc(3.25 * var(--scient-latex-normal-ex, .39em))";
-    const after = section ? "var(--scient-latex-section-after,.56em)" : ".59em";
+      level === 0
+        ? "2em"
+        : level === 1
+          ? "var(--scient-latex-section-before, calc(3.5 * var(--scient-latex-normal-ex, .325em)))"
+          : "calc(3.25 * var(--scient-latex-normal-ex, .39em))";
+    const after = chapter ? "1.6em" : section ? "var(--scient-latex-section-after,.56em)" : ".59em";
     el.style.paddingBlockStart = b.heading.startsPage ? "0" : before(b.heading.level);
     // Consecutive headings share the larger skip. The next heading owns
     // its leading space so pagination can still remove it at a page top.
@@ -491,15 +536,21 @@ export function semanticRow(
     }
   }
 
-  const draw = createNodeRenderer(b, protectedContent, (target, block) => {
-    if (b.slide && block.slideTitleRoles) return renderSlideTitle(target, block, b.slide);
-    if (b.slide && block.contents?.items.length) return renderSlideOutline(target, block.contents);
-    if (b.slide && block.slideScale) target.style.fontSize = block.slideScale + "em";
-    // Column order follows the slide. An English algorithm in the second
-    // column of an RTL frame must not reverse the grid itself.
-    if (b.slide && block.columns) target.removeAttribute("dir");
-    if (prepareEmbedded(target, block, protectedContent)) appendBody(target, block, false);
-  });
+  const draw = createNodeRenderer(
+    b,
+    protectedContent,
+    (target, block) => {
+      if (b.slide && block.slideTitleRoles) return renderSlideTitle(target, block, b.slide);
+      if (b.slide && block.contents?.items.length)
+        return renderSlideOutline(target, block.contents);
+      if (b.slide && block.slideScale) target.style.fontSize = block.slideScale + "em";
+      // Column order follows the slide. An English algorithm in the second
+      // column of an RTL frame must not reverse the grid itself.
+      if (b.slide && block.columns) target.removeAttribute("dir");
+      if (prepareEmbedded(target, block, protectedContent)) appendBody(target, block, false);
+    },
+    renderMath,
+  );
   function appendBody(target: HTMLElement, block: InkEmbeddedBlock, root: boolean) {
     if (block.statement?.environment === "abstract" && block.tree) {
       // A block-level heading consumes CSS text-indent. Start the abstract
@@ -542,8 +593,21 @@ export function semanticRow(
     }
   }
   appendBody(el, b, true);
+  // HTML dir=auto looks through MathML. Isolate inline formulas before
+  // measuring so a leading symbol cannot set the direction of the prose.
+  if (b.paragraph || b.richParagraph)
+    for (const formula of el.querySelectorAll("math[data-ink-inline]")) {
+      const wrapper = document.createElement("span");
+      wrapper.dir = "ltr";
+      formula.replaceWith(wrapper);
+      wrapper.append(formula);
+    }
   if (b.statement?.environment === "proof") el.dataset.inkProof = "";
   if (b.display && !b.equationNumber && el.firstElementChild?.localName === "math") {
+    // Halfway between TeX's short and full skips. The choice depends on where
+    // the line above ends, which is unknown here.
+    el.style.paddingBlock = ".5em";
+    el.style.setProperty("--ink-align-padding", ".24em");
     el.dataset.inkScrollable = "";
     el.style.overflowX = "auto";
     el.style.scrollbarWidth = "none";
@@ -611,6 +675,17 @@ function cellTarget(cell: Element, x: number): Element {
   return cell;
 }
 
+// caretRangeFromPoint truncates its coordinates to whole pixels, so just past
+// the middle of a space or period it still returns the position before it.
+function caretAt(x: number, y: number) {
+  if ("caretPositionFromPoint" in document) {
+    const position = document.caretPositionFromPoint(x, y);
+    return position && { node: position.offsetNode, offset: position.offset };
+  }
+  const range = (document as Document).caretRangeFromPoint(x, y);
+  return range && { node: range.startContainer, offset: range.startOffset };
+}
+
 export function nativeHit(el: HTMLElement, x: number, y: number) {
   // Captured drags can leave the viewport. Resolve the innermost cell
   // in the same client coordinates even when hit testing returns null.
@@ -638,7 +713,7 @@ export function nativeHit(el: HTMLElement, x: number, y: number) {
     if (outside?.hasAttribute("data-ink-field")) {
       return {
         field: Number(outside.getAttribute("data-ink-field")),
-        caret: outside.textContent.length,
+        caret: fieldText(outside).length,
       };
     }
   }
@@ -654,6 +729,17 @@ export function nativeHit(el: HTMLElement, x: number, y: number) {
   const fields = target.hasAttribute("data-ink-field")
     ? [target]
     : target.querySelectorAll("[data-ink-field]");
+  // In a paragraph indent the next line can be closer in Euclidean
+  // distance than the first letter. Prefer a run on the clicked line.
+  // So does an inline object such as a citation. A field under the pointer
+  // can overlap a nearby fraction, so distance still decides there.
+  const inLine =
+    hit === el ||
+    (!!hit &&
+      el.contains(hit) &&
+      !hit.closest("[data-ink-field]") &&
+      getComputedStyle(hit).display === "inline");
+  let onLine = false;
   let best: Element | undefined,
     distance = Infinity;
   for (const f of fields)
@@ -661,20 +747,34 @@ export function nativeHit(el: HTMLElement, x: number, y: number) {
       const dx = Math.max(0, rect.left - x, x - rect.right),
         dy = Math.max(0, rect.top - y, y - rect.bottom);
       const d = dx * dx + dy * dy;
-      if (d < distance) {
+      const sameLine = inLine && dy === 0 && f instanceof HTMLSpanElement;
+      if (sameLine === onLine ? d < distance : sameLine) {
+        onLine = sameLine;
         best = f;
         distance = d;
       }
     }
   if (!best) return null;
-  const range = document.caretRangeFromPoint(x, y);
-  const exact = range && best.contains(range.startContainer);
-  let caret = x > best.getBoundingClientRect().left ? best.textContent!.length : 0;
+  const position = caretAt(x, y);
+  const exact = position && best.contains(position.node);
+  const field = Number(best.getAttribute("data-ink-field"));
+  const box = best.getBoundingClientRect();
+  let caret = x > box.left ? best.textContent.length : 0;
   if (exact) {
     const prefix = document.createRange();
     prefix.selectNodeContents(best);
-    prefix.setEnd(range.startContainer, range.startOffset);
+    prefix.setEnd(position.node, position.offset);
     caret = prefix.toString().length;
+  } else if (position && best instanceof HTMLSpanElement && el.contains(position.node)) {
+    // Beside a formula, citation or adjacent run, use the end of this run
+    // that meets it in the text. Left and right depend on the script, and
+    // the run's bounding box can cover several lines.
+    const run = document.createRange();
+    run.selectNodeContents(best);
+    caret = run.comparePoint(position.node, position.offset) < 0 ? 0 : best.textContent.length;
+  } else if (best instanceof MathMLElement) {
+    // The browser can answer with the base of a stack for a point in its label.
+    return { field, caret: lineCaret(best, box, x) };
   }
-  return { field: Number(best.getAttribute("data-ink-field")), caret };
+  return { field, caret: fieldOffset(best, caret) };
 }

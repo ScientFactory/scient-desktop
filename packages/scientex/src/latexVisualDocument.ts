@@ -161,7 +161,7 @@ import {
   withoutEdgeSpaces,
   parseRichPreview,
 } from "./compiler/rich";
-import { latexTableRowTerminator } from "./latexTableAuthoring";
+import { latexTableRowTerminator, requiresNumber, acceptsNumber } from "./latexTableSyntax";
 import {
   type LatexFigurePanel,
   panelCaptionParts,
@@ -1267,34 +1267,6 @@ function latexTrailingComment(source: string): string | null {
 
 function serializeTableCellValue(value: string): string {
   return latexTableInlineContent(value) ? value : escapeText(value);
-}
-
-const SIUNITX_NUMBER = String.raw`[+-]?(?:\d+(?:[.,]\d*)?|[.,]\d+)`;
-
-/** The number siunitx reads in an S column, with optional uncertainty and exponent. */
-const SIUNITX_CELL = new RegExp(
-  String.raw`^\s*${SIUNITX_NUMBER}\s*(?:\(\d+(?:[.,]\d+)?\))?(?:\s*\\pm\s*${SIUNITX_NUMBER})?(?:\s*[eEdD]\s*[+-]?\d+)?\s*$`,
-  "u",
-);
-
-/**
- * siunitx stops the document when the number in an S column cell does not
- * parse (3.0.1, or "ee" in "three"), unless the cell is braced. A finished
- * edit there must keep a readable number or stay grouped text.
- */
-export function numericCellRefuses(
-  columnKinds: readonly string[] | undefined,
-  column: number,
-  source: string,
-  range: { readonly from: number; readonly to: number },
-  value: string,
-): boolean {
-  if (columnKinds?.[column] !== "S") return false;
-  if (source[range.from - 1] === "{" && source[range.to] === "}") return false;
-  if (/^\s*\{[\s\S]*\}\s*$/u.test(value)) return false;
-  // Text before and after the number is printed as is; the number itself must parse.
-  const number = value.replace(/^[^\d.,+\-eEdD()\\]*/u, "").replace(/[^\d.,+\-eEdD()]*$/u, "");
-  return number.trim() !== "" && !SIUNITX_CELL.test(number);
 }
 
 /**
@@ -3983,7 +3955,8 @@ function serializeTablePreview(node: JSONContent, raw: string): string | null {
       );
       if (escaped === null) return null;
       if (longtable) {
-        if (numericCellRefuses(columnKinds, cellIndex, cellSource, range, escaped)) return null;
+        if (requiresNumber(columnKinds?.[cellIndex], cellSource, range) && !acceptsNumber(escaped))
+          return null;
         replacements.push(replaceField(range, escaped));
         continue;
       }
@@ -3993,7 +3966,8 @@ function serializeTablePreview(node: JSONContent, raw: string): string | null {
         !String(sourceMeta.originalCells?.[rowIndex]?.[cellIndex]?.raw ?? "").startsWith(
           "\\multicolumn",
         ) &&
-        numericCellRefuses(columnKinds, cellIndex, raw, range, escaped)
+        requiresNumber(columnKinds?.[cellIndex], raw, range) &&
+        !acceptsNumber(escaped)
       )
         return null;
       // Without a separator an empty final row of one cell would vanish on readback.
@@ -4544,6 +4518,46 @@ function setPreambleCommandArgument(
 /** A title block's front matter entries; none for any other node. */
 function frontMatterEntries(node: JSONContent | undefined): LatexFrontMatterEntry[] {
   return Array.isArray(node?.attrs?.frontMatter) ? node.attrs.frontMatter : [];
+}
+
+/** A single-line control can edit one plain field. Keep compound declarations
+ * with their owner, including optional arguments, comments and author notes. */
+export function openTitleField(source: string, field: "title" | "author" | "date") {
+  const before = titleMetadata(source);
+  const entries = before.frontMatter.filter((entry) => entry.name === field);
+  const entry = entries[0];
+  const piece = entry?.pieces[0];
+  if (entries.length > 1 || (entry && (entry.pieces.length !== 1 || !piece?.editable))) return null;
+  const value = piece?.text ?? before[field];
+  if (value === null || /[\r\n]/u.test(value)) return null;
+  return {
+    field,
+    value,
+    edit(current: string, next: string): LatexSourceEdit | null {
+      if (current !== source || /[\r\n]/u.test(next)) return null;
+      if (value === next) return { source, patches: [] };
+      // Retain the spelling of untouched TeX units, including literal curly quotes.
+      const { prefix, suffix } = matchingEnds(
+        value.length,
+        next.length,
+        (i, j) => value[i] === next[j],
+      );
+      const edit = { base: value, same: latexKeptEnds(prefix, suffix, value.length, next.length) };
+      const after = entry
+        ? {
+            ...before,
+            frontMatter: before.frontMatter.map((item) =>
+              item === entry ? { ...entry, pieces: [{ editable: true, text: next, edit }] } : item,
+            ),
+          }
+        : { ...before, [field]: next };
+      const stages: (readonly DocumentSourcePatch[])[] = [];
+      const changed = updateTitleMetadata(source, { attrs: before }, { attrs: after }, (patches) =>
+        stages.push(patches),
+      );
+      return changed === null ? null : { source, patches: declarationPatches(source, stages) };
+    },
+  };
 }
 
 function updateTitleMetadata(

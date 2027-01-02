@@ -1,5 +1,5 @@
 import { type JSONContent } from "../nodes";
-import { latexHeadingSource } from "../latexHeadingSource";
+import { standaloneHeading } from "../latexHeadingSource";
 import { parseInline, commentEnd, sourcePieceNode } from "./inline";
 import {
   LATEX_HEADING_STYLES,
@@ -43,6 +43,7 @@ import {
   READER_INTERNALS,
   visualInterpretsCommand,
   readsUnprovedName,
+  unprovedListSyntax,
   nextBlockEnd,
   opaqueUsesInPieces,
   isLatexBodyDefinition,
@@ -105,8 +106,8 @@ export function createScientexCompiler(
   const { parsePageLayoutStructure, parseEnvironmentContainer, parseScientificStructure } =
     createLayoutReader(compileScientex);
   function parseHeading(source: string): JSONContent | null {
-    const heading = latexHeadingSource(source);
-    if (!heading || source.slice(heading.end).trim()) return null;
+    const heading = standaloneHeading(source);
+    if (!heading) return null;
     // `\section*[Short]{Long}` does not print as a heading in standard classes.
     if (heading.starred && heading.shortTitle) return null;
     const content = parseInline(source.slice(heading.title.from, heading.title.to));
@@ -292,6 +293,7 @@ export function createScientexCompiler(
     source: string,
     depth: number,
     setup = visualSetup(source),
+    onPartialList?: (list: JSONContent) => void,
   ): JSONContent | null {
     if (/^\\par(?:\{\})?$/u.test(source.trim())) return { type: "paragraph", content: [] };
     const length = /^\\(vspace\*?|rule)\s*/u.exec(source);
@@ -336,7 +338,7 @@ export function createScientexCompiler(
       parsePageLayoutStructure(source, depth, setup) ??
       parseScientificStructure(source, depth, setup) ??
       parseHeading(source) ??
-      parseList(source, depth, setup) ??
+      parseList(source, depth, setup, undefined, onPartialList) ??
       (() => {
         if (depth > 32 || !source.startsWith("\\begin{quote}") || !source.endsWith("\\end{quote}"))
           return null;
@@ -430,11 +432,12 @@ export function createScientexCompiler(
     if (ownSetup && !boundary) setup = { ...setup, standaloneFragment: true };
     const preamble = setup.standaloneFragment ? "" : setup.math.packages.preamble;
     const unread = depth === 0 ? latexUnreadEffects(preamble, body) : null;
-    let dynamicSyntax =
-      !!unread?.preamble ||
-      (bodyFrom > 0 &&
-        /\\catcode\b/u.test(withoutVisualComments(source.slice(0, bodyFrom))) &&
-        maskLatexSource(source.slice(0, boundary?.from)) !== maskLatexSource(preamble));
+    const otherPreamble =
+      bodyFrom > 0 &&
+      /\\catcode\b/u.test(withoutVisualComments(source.slice(0, bodyFrom))) &&
+      maskLatexSource(source.slice(0, boundary?.from)) !== maskLatexSource(preamble);
+    const unreadSyntax = !!unread?.preamble || otherPreamble;
+    let dynamicSyntax = unreadSyntax;
     // Body definitions extend this copy; the returned setup stays the preamble's.
     let blockSetup: LatexVisualSetup = unread?.firstUse.size
       ? {
@@ -511,7 +514,8 @@ export function createScientexCompiler(
       }
       let rawEnd = Math.max(cursor + 1, relativeEnd);
       let raw = body.slice(cursor, rawEnd).replace(/[\r\n]+$/u, "");
-      if (!dynamicSyntax && unread?.stops.some((stop) => stop < rawEnd)) dynamicSyntax = true;
+      const unbounded = unreadSyntax || (unread?.runsFrom ?? Infinity) < rawEnd;
+      if (unbounded) dynamicSyntax = true;
       const from = bodyFrom + cursor;
       let to = from + raw.length;
       // A paragraph terminator after content does not itself produce an empty
@@ -629,10 +633,14 @@ export function createScientexCompiler(
       }
       // Code settings in the body count for this block's code up to its end.
       const atPlace = <T>(read: () => T) => withLatexLiteralPlace(source, to, read);
+      let partialList: JSONContent | undefined;
+      const keepList = (list: JSONContent) => {
+        partialList = list;
+      };
       let classified =
         dynamicSyntax || conditional !== null
           ? null
-          : atPlace(() => classifyBlock(raw, depth, blockSetup));
+          : atPlace(() => classifyBlock(raw, depth, blockSetup, keepList));
       if (
         classified?.type === "latexDisplayMath" &&
         unsupportedMathOption(raw, blockSetup.math.macros)
@@ -663,13 +671,14 @@ export function createScientexCompiler(
         ) && (node.content ?? []).every(supportedColors);
       if (classified && !supportedColors(classified)) classified = null;
       const environment = /^\\begin\{([A-Za-z*]+)\}/u.exec(raw)?.[1];
-      const candidate =
+      const canPreview =
         classified === null &&
         !dynamicSyntax &&
         !opaqueUse &&
-        !(environment && setup.declarations.unsupported.has(environment))
-          ? atPlace(() => parseRichPreview(raw, source, blockSetup))
-          : null;
+        !(environment && setup.declarations.unsupported.has(environment));
+      const candidate = canPreview
+        ? atPlace(() => parseRichPreview(raw, source, blockSetup))
+        : null;
       let preview = candidate?.attrs?.editable === true ? candidate : null;
       let container =
         classified === null &&
@@ -680,6 +689,48 @@ export function createScientexCompiler(
           : null;
       if ((preview ?? container) && readsUnprovedName(raw, preview ?? container, place)) {
         preview = container = null;
+        opaqueUse = true;
+      }
+      // The visual reader can open a raw panel layout or parse a locked
+      // caption as prose. Check its commands in the actual document scope,
+      // including definitions in the body that the caption model skipped.
+      const figure = environment === "figure" || environment === "figure*";
+      const rawFigure = figure && canPreview && !opaqueUse && !preview && !container;
+      // An unread file can change the numbering. Keep literal item spans
+      // separate from the proof of their markers. A syntax change that reaches
+      // it or a redefinition of the list itself still closes the whole list.
+      const listEnvironment = environment === "itemize" || environment === "enumerate";
+      const containsList = listEnvironment || /\\begin\{(?:itemize|enumerate)\}/u.test(raw);
+      const protectList =
+        containsList &&
+        (otherPreamble ||
+          unread?.syntax.some(([start, end]) => start < rawEnd && cursor < end) ||
+          unprovedListSyntax(raw, place));
+      if (
+        dynamicSyntax &&
+        !protectList &&
+        conditional === null &&
+        listEnvironment &&
+        !usesOpaqueName(raw, blockSetup) &&
+        !usesLeakyName(raw, blockSetup)
+      ) {
+        const list = atPlace(() => parseList(raw, depth, blockSetup, undefined, keepList));
+        if (list) partialList = list;
+      }
+      if (
+        partialList &&
+        (protectList ||
+          opaqueUse ||
+          (environment && setup.declarations.unsupported.has(environment)) ||
+          !supportedColors(partialList) ||
+          readsUnprovedName(raw, partialList, place))
+      )
+        partialList = undefined;
+      if (
+        (rawFigure || (figure && preview?.attrs?.sourceMeta?.captionLocked)) &&
+        readsUnprovedName(raw, { type: "latexRichPreview" }, place)
+      ) {
+        preview = null;
         opaqueUse = true;
       }
       // The grid's cell previews have their own math reader. A drawing macro
@@ -712,6 +763,8 @@ export function createScientexCompiler(
             attrs: {
               raw,
               label: "Raw LaTeX",
+              ...(rawFigure && !opaqueUse ? { sourceFigure: true } : {}),
+              ...(partialList ? { sourceMeta: { partialList } } : {}),
               reason:
                 dynamicSyntax || opaqueUse
                   ? "Visual cannot evaluate commands that change TeX syntax or definitions."
@@ -730,6 +783,11 @@ export function createScientexCompiler(
         to,
         node,
         source: raw,
+        ...(protectList
+          ? { listAccess: "source" }
+          : containsList && unbounded
+            ? { listAccess: "items" }
+            : {}),
         editable: classified !== null || preview?.attrs?.editable === true || container !== null,
       });
       cursor = rawEnd;

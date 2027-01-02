@@ -1,6 +1,10 @@
 import { latexAliasedDefinitions, latexDefinerAliases } from "@scientfactory/scient-document/latex";
 import { latexBodyDefinitionRun, type LatexBodyDefinition } from "./latexDocumentMacros";
-import { latexSourceArgument, maskLatexSource } from "./latexSourceSyntax";
+import {
+  latexSourceArgument,
+  latexStandardSectionStyle,
+  maskLatexSource,
+} from "./latexSourceSyntax";
 
 // Forms that define or change the control word after them, braced or not.
 const NAMED_FORMS =
@@ -472,6 +476,8 @@ export interface LatexDocumentNames {
   forwardsHeading(name: string, short?: boolean): boolean;
   /** A caption formatter that still opens the standard figure float. */
   forwardsFigure(): boolean;
+  /** A wrapper around a saved list opener that changes only spacing. */
+  forwardsList(name: string): boolean;
   /** The body text whose offsets `meaning` reads. */
   readonly body: string;
   /** Every name the text may define, mapped to whether each definition stands as a statement. */
@@ -628,6 +634,20 @@ export function latexDocumentNames(preamble: string, body: string): LatexDocumen
   const forwarding = new Map<string, boolean>();
   const stable = (name: string) =>
     !local.has(name) && !patterns.some((pattern) => pattern.test(name));
+  const adjacentCopy = (alias: string, name: string, site: Site) => {
+    const copies = standing.get(alias);
+    const copy = copies?.[0];
+    return (
+      stable(alias) &&
+      copies?.length === 1 &&
+      copy?.segment === 0 &&
+      copy.form === "let" &&
+      copy.copies === name &&
+      copy.where === site.where &&
+      copy.end <= site.at &&
+      !segments[0].slice(copy.end, site.at).trim()
+    );
+  };
   const layoutOnly = (name: string, site: Site) => {
     if (!stable(name)) return false;
     const definitions = standing.get(name);
@@ -682,21 +702,9 @@ export function latexDocumentNames(preamble: string, body: string): LatexDocumen
         .exec(text)?.[1]
         ?.trim();
       if (!template) return false;
-      const start =
-        /^\\@startsection\s*\{([a-z]+)\}\s*\{(\d)\}\s*\{\\z@\}\s*\{([^{}]+)\}\s*\{([^{}]+)\}\s*\{((?:\s*\\(?:raggedright|normalfont|[lL]arge|LARGE|bfseries|itshape|sffamily))+\s*)\}$/u.exec(
-          template,
-        );
-      if (start) {
-        const glue =
-          /^-?(?:\d+(?:\.\d+)?|\.\d+)ex(?:\s*\\@plus\s*-?[\d.]+ex)?(?:\s*\\@minus\s*-?[\d.]+ex)?$/u;
-        return (
-          start[1] === name &&
-          Number(start[2]) === ["section", "subsection", "subsubsection"].indexOf(name) + 1 &&
-          glue.test(start[3]!) &&
-          glue.test(start[4]!) &&
-          [...template.matchAll(/\\([A-Za-z@]+)/gu)].every(
-            (m) => stable(m[1]!) && !names.has(m[1]!),
-          )
+      if (latexStandardSectionStyle(name, template)) {
+        return [...template.matchAll(/\\([A-Za-z@]+)/gu)].every(
+          (m) => stable(m[1]!) && !names.has(m[1]!),
         );
       }
       const dispatch = /^\\@ifstar\s*\{\\([A-Za-z@]+)\}\s*\{\\([A-Za-z@]+)\}$/u.exec(template);
@@ -723,19 +731,7 @@ export function latexDocumentNames(preamble: string, body: string): LatexDocumen
             )
           )
             return false;
-          const alias = branch[2]!;
-          const saved = standing.get(alias);
-          const copy = saved?.[0];
-          return (
-            stable(alias) &&
-            saved?.length === 1 &&
-            copy?.segment === 0 &&
-            copy.form === "let" &&
-            copy.copies === name &&
-            copy.where === "standing" &&
-            copy.end <= site.at &&
-            !segments[0].slice(copy.end, site.at).trim()
-          );
+          return adjacentCopy(branch[2]!, name, site);
         });
       }
       const starred = /^\\@ifstar\s*\{\\([A-Za-z@]+)\*\}\s*\{(.*)\}$/u.exec(template);
@@ -744,23 +740,41 @@ export function latexDocumentNames(preamble: string, body: string): LatexDocumen
       const alias = call[2]!;
       if (starred && (starred[1] !== alias || names.has("@ifstar") || !stable("@ifstar")))
         return false;
-      const copies = standing.get(alias);
-      const copy = copies?.[0];
-      return (
-        stable(alias) &&
-        copies?.length === 1 &&
-        copy?.segment === 0 &&
-        copy.form === "let" &&
-        copy.copies === name &&
-        copy.where === site.where &&
-        copy.end <= site.at &&
-        !segments[0].slice(copy.end, site.at).trim()
-      );
+      return adjacentCopy(alias, name, site);
     });
   };
   const contained = (name: string, at: number) =>
     local.get(name)?.findLast((s) => s.segment === 1 && s.at <= at && at < s.close!);
   const result: LatexDocumentNames = {
+    forwardsList(name) {
+      const definitions = standing.get(name);
+      const site = definitions?.[0];
+      if (
+        (name !== "itemize" && name !== "enumerate") ||
+        !stable(name) ||
+        definitions?.length !== 1 ||
+        site?.segment !== 0 ||
+        site.where !== "standing" ||
+        site.form !== "renewcommand" ||
+        site.global
+      )
+        return false;
+      const template = segments[0].slice(site.at, site.end);
+      const match =
+        /^\\renewcommand\s*\{\\[A-Za-z]+\}\s*\{\s*\\([A-Za-z@]+)((?:\s*\\setlength\s*\{\\(?:itemsep|parsep|parskip|topsep|partopsep)\}\s*\{-?(?:\d+(?:\.\d+)?|\.\d+)(?:pt|em|ex)\})+)\s*\}$/u.exec(
+          template,
+        );
+      if (!match || !adjacentCopy(match[1]!, name, site)) return false;
+      if (
+        ["let", "renewcommand", "setlength", "end" + name].some((n) => !stable(n) || names.has(n))
+      )
+        return false;
+      // setlength itself records an assignment to each named register.
+      for (const [, length] of match[2]!.matchAll(/\{\\([A-Za-z]+)\}/gu))
+        if (!stable(length!) || standing.get(length!)?.some((s) => s.form !== "setlength"))
+          return false;
+      return true;
+    },
     forwardsFigure() {
       const sites = standing.get("figure");
       const site = sites?.[0];
@@ -869,6 +883,10 @@ export function latexDocumentNames(preamble: string, body: string): LatexDocumen
           : sites.some((site) => inside(site, at, at + 1))
       )
         return { kind: "unknown" };
+      // A definition stored in a later command cannot affect an earlier
+      // direct call. Keep unknown positions and computed names conservative.
+      if (at !== null && names.get(name) === false && stable(name) && !preceding(name, 1, at))
+        return { kind: "builtin" };
       const found = value(name, 1, at ?? 0);
       return found && "builtin" in found && found.builtin !== name
         ? { kind: "unknown" }
@@ -883,6 +901,9 @@ export function latexDocumentNames(preamble: string, body: string): LatexDocumen
 // Changes to how TeX reads characters and paragraphs, which Visual never follows.
 const SYNTAX_CHANGE =
   /\\(?:catcode|globaldefs|obeylines|obeyspaces|obeycr|obeytabs|endlinechar|everypar|active)(?![A-Za-z@])|\\(?:[egx]?def|let)\s*~/gu;
+// Restoring ordinary punctuation to category 12 keeps character boundaries.
+// Category 11 would extend the names of control words and is never equivalent.
+const ORDINARY_PUNCTUATION = /^\\catcode\s*`\\?[!"'()*+,./:;<=>?[\]|-]\s*=?\s*12(?!\d)/u;
 // An input still in the text is one the project did not resolve.
 const UNREAD_INPUT =
   /\\(?:(?:sub)?(?:input|include|import)(?:from)?|subfile(?:include)?|InputIfFileExists|@@?input|@iinput)(?![A-Za-z@])/gu;
@@ -950,6 +971,10 @@ const LOOKUP =
 
 /** Where effects the text cannot name stop drawing (Rule U). */
 export interface LatexUnreadEffects {
+  /** Where an unread input or name first runs, directly or through a macro. */
+  readonly runsFrom: number;
+  /** Body ranges where a character syntax change may hold: to its group's close, or to the end. */
+  readonly syntax: readonly (readonly [number, number])[];
   /** Whether the preamble sets one up: the body is source. */
   readonly preamble: boolean;
   /** Body offsets where drawing stops. */
@@ -957,6 +982,9 @@ export interface LatexUnreadEffects {
   /** Names that carry one and stop drawing at their first body mention. */
   readonly firstUse: ReadonlySet<string>;
 }
+
+/** A change to how TeX reads characters, or text and names Visual cannot read. */
+type EffectKind = "syntax" | "unread";
 
 /** Where each offset of a segment stands, read in one pass. */
 function placesOf(reading: Reading, segment: 0 | 1, offsets: readonly number[]) {
@@ -987,25 +1015,36 @@ export function latexUnreadEffects(preamble: string, body: string): LatexUnreadE
     sites.some(
       (site) => site.segment === segment && site.at <= at && at < (site.stored?.[0] ?? site.end),
     );
+  const spans: ReturnType<typeof groupSpans>[] = [];
+  const closeOf = (segment: 0 | 1, at: number) =>
+    containedUntil(segments[segment], (spans[segment] ??= groupSpans(segments[segment])), at);
   const stops: { segment: number; at: number }[] = [];
-  const carriers = new Set<string>();
-  const queue: string[] = [];
-  const carry = (site: Site) => {
-    for (const name of definedNames(site))
-      if (!carriers.has(name)) {
-        carriers.add(name);
-        queue.push(name);
-      }
+  const syntax: [number, number][] = [];
+  const stopAt = (segment: number, at: number, kind: EffectKind) => {
+    stops.push({ segment, at });
+    if (kind === "syntax") syntax.push([segment === 0 ? 0 : at, Infinity]);
+  };
+  // A name can carry both kinds.
+  const carriers = { syntax: new Set<string>(), unread: new Set<string>() };
+  const carry = (site: Site, kind: EffectKind) => {
+    for (const name of definedNames(site)) carriers[kind].add(name);
   };
   segments.forEach((masked, index) => {
     const segment = index as 0 | 1;
+    const effectAt = (at: number, local = false, kind: EffectKind = "unread") => ({
+      at,
+      local,
+      kind,
+    });
     const effects = [
-      ...Array.from(masked.matchAll(SYNTAX_CHANGE), (match) => ({ at: match.index, local: true })),
-      ...Array.from(masked.matchAll(UNREAD_INPUT), (match) => ({ at: match.index, local: false })),
+      ...Array.from(masked.matchAll(SYNTAX_CHANGE), ({ index: at }) =>
+        effectAt(at, true, ORDINARY_PUNCTUATION.test(masked.slice(at)) ? "unread" : "syntax"),
+      ),
+      ...Array.from(masked.matchAll(UNREAD_INPUT), (match) => effectAt(match.index)),
       ...sites
         .filter((site) => site.segment === segment && site.target === null)
         .filter((site) => !CREATING.test(site.form))
-        .map((site) => ({ at: site.at, local: false })),
+        .map((site) => effectAt(site.at)),
     ];
     const tests = segment === 0 && effects.length ? fileTestInputs(reading) : null;
     const places = placesOf(
@@ -1013,11 +1052,13 @@ export function latexUnreadEffects(preamble: string, body: string): LatexUnreadE
       segment,
       effects.map((effect) => tests?.get(effect.at) ?? effect.at),
     );
-    let groups: ReturnType<typeof groupSpans> | undefined;
     for (const effect of effects) {
       const holder = holderOf(segment, effect.at);
-      if (holder) carry(holder);
-      else if (
+      if (holder) {
+        carry(holder, effect.kind);
+        continue;
+      }
+      if (
         segment === 0 &&
         places.get(tests?.get(effect.at) ?? effect.at) === "standing" &&
         packageInput(reading, effect.at)
@@ -1025,25 +1066,28 @@ export function latexUnreadEffects(preamble: string, body: string): LatexUnreadE
         continue;
       // Group depth alone says nothing about a global assignment or an
       // unclosed group. Use the same containment proof as local definitions.
-      else if (
-        !effect.local ||
-        places.get(effect.at) !== "local" ||
-        containedUntil(masked, (groups ??= groupSpans(masked)), effect.at) === null
-      )
-        stops.push({ segment, at: effect.at });
+      const close =
+        effect.local && places.get(effect.at) === "local" ? closeOf(segment, effect.at) : null;
+      if (close === null) stopAt(segment, effect.at, effect.kind);
+      else if (segment === 1 && effect.kind === "syntax") syntax.push([effect.at, close]);
     }
   });
-  // Once the entire body is source, no first use or later stop can affect the projection.
-  if (stops.some((stop) => stop.segment === 0))
-    return { preamble: true, stops: [], firstUse: new Set() };
+  // Once the entire body is source, only a syntax change still matters: it also closes lists.
+  if (stops.some((stop) => stop.segment === 0)) {
+    carriers.unread.clear();
+    if (!carriers.syntax.size)
+      return { preamble: true, stops: [], firstUse: new Set(), runsFrom: 0, syntax };
+  }
   const anytime = new Set<string>();
   const lookups = segments.flatMap((masked, segment) =>
     Array.from(masked.matchAll(LOOKUP))
       .filter((match) => !inHead(segment, match.index))
       .map((match) => classify(match[1] ?? match[2] ?? "")),
   );
-  for (let name = queue.shift(); name !== undefined; name = queue.shift()) {
-    const defining = sites.filter((site) => definedNames(site).includes(name!));
+  // The definitions that pass a carrier's effect on, and the body offsets where it runs.
+  const trace = (name: string) => {
+    const uses: number[] = [];
+    const defining = sites.filter((site) => definedNames(site).includes(name));
     // An existing name might be called by a package. A private helper
     // referenced exclusively by a new environment's own definition carries
     // the effect to that environment. Copies, lookups and hooks still stop.
@@ -1062,7 +1106,7 @@ export function latexUnreadEffects(preamble: string, body: string): LatexUnreadE
     const existing = defining.some(
       (site) => site.form !== "providecommand" && !CREATING.test(site.form),
     );
-    for (const site of sites) if (site.copies === name) carry(site);
+    const passing = sites.filter((site) => site.copies === name);
     const literal = name.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
     const environment = literal.startsWith("end") ? literal.slice(3) : literal;
     const createdEnvironment =
@@ -1089,10 +1133,14 @@ export function latexUnreadEffects(preamble: string, body: string): LatexUnreadE
         )
           owned = true;
         else other = true;
-        if (holder) carry(holder);
+        if (holder) {
+          passing.push(holder);
+          continue;
+        }
+        if (places) uses.push(at);
         // Stop at the first complete invocation. Its own end is inside
         // the unproved environment and cannot move that stop earlier.
-        else if (
+        if (
           places &&
           createdEnvironment &&
           masked.startsWith("\\begin", at) &&
@@ -1104,31 +1152,58 @@ export function latexUnreadEffects(preamble: string, body: string): LatexUnreadE
           !places ||
           (places.get(at) === "stored" && !(invoked && /^\\end\s*\{/u.test(masked.slice(at))))
         )
-          anytime.add(name!);
+          anytime.add(name);
       }
     });
     if (existing && (!owned || other)) anytime.add(name);
     if (
       lookups.some(
         (target) =>
-          target === null || ("name" in target ? target.name === name : target.pattern.test(name!)),
+          target === null || ("name" in target ? target.name === name : target.pattern.test(name)),
       )
     )
       anytime.add(name);
-  }
+    return { passing, uses };
+  };
   const firstUse = new Set<string>();
-  for (const name of carriers)
-    if (!anytime.has(name)) firstUse.add(name);
-    else {
-      const first = sites.find((site) => definedNames(site).includes(name));
-      if (first) stops.push(first);
+  const traced = new Map<string, ReturnType<typeof trace>>();
+  const uses: Record<EffectKind, number[]> = { syntax: [], unread: [] };
+  for (const kind of ["syntax", "unread"] as const) {
+    // The loop also visits the carriers it adds.
+    for (const name of carriers[kind]) {
+      const found = traced.get(name) ?? trace(name);
+      traced.set(name, found);
+      for (const site of found.passing) carry(site, kind);
+      for (const at of found.uses) uses[kind].push(at);
     }
+    for (const name of carriers[kind]) {
+      if (!anytime.has(name)) firstUse.add(name);
+      else {
+        const first = sites.find((site) => definedNames(site).includes(name));
+        if (first) stopAt(first.segment, first.at, kind);
+      }
+    }
+  }
+  // A group around a use holds the change only if no carrier's own text can escape a group.
+  const escapes =
+    uses.syntax.length > 0 &&
+    holders.some(
+      (site) =>
+        definedNames(site).some((name) => carriers.syntax.has(name)) &&
+        ESCAPE.test(segments[site.segment].slice(...site.stored!)),
+    );
+  // Read just past the use's start, where `\begin` has opened its own group.
+  for (const at of uses.syntax)
+    syntax.push([at, (escapes ? null : closeOf(1, at + 1)) ?? Infinity]);
+  const bodyStops = stops
+    .filter((stop) => stop.segment === 1)
+    .map((stop) => stop.at)
+    .sort((a, b) => a - b);
   return {
+    runsFrom: uses.unread.reduce((first, at) => Math.min(first, at), bodyStops[0] ?? Infinity),
+    syntax,
     preamble: stops.some((stop) => stop.segment === 0),
-    stops: stops
-      .filter((stop) => stop.segment === 1)
-      .map((stop) => stop.at)
-      .sort((a, b) => a - b),
+    stops: bodyStops,
     firstUse,
   };
 }

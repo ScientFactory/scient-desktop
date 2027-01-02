@@ -1,4 +1,5 @@
 import { compileScientTeX } from "../latexVisualDocument";
+import { estimateProjectionBytes } from "../visualProjectionCache";
 import { bibliographyChoices, documentReferenceChoices } from "../latexAuthoringModel";
 import type { VisualProcessingRequest, VisualProcessingReply } from "./visualProcessingProtocol";
 
@@ -11,7 +12,7 @@ self.addEventListener("message", (event: MessageEvent<VisualProcessingRequest>) 
       reply.output = {
         kind: "project",
         projection,
-        projectionBytes: 2 * JSON.stringify(projection).length,
+        projectionBytes: estimateProjectionBytes(projection),
       };
     } else if (input.kind === "references") {
       reply.output = { kind: "references", choices: documentReferenceChoices(input.source) };

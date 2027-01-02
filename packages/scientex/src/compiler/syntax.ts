@@ -146,3 +146,22 @@ export function optionalArgumentRange(
   const value = latexSourceArgument(source, cursor, "[", "]");
   return value ? { source: value.value, from: value.from, to: value.to, end: value.end } : null;
 }
+
+export function isBalancedLatexSlice(slice: string): boolean {
+  let depth = 0;
+  let inMath = false;
+  for (let i = 0; i < slice.length; i++) {
+    const ch = slice[i]!;
+    if (ch === "\\" && i + 1 < slice.length) {
+      i++;
+      continue;
+    }
+    if (ch === "$") inMath = !inMath;
+    else if (ch === "{") depth++;
+    else if (ch === "}") {
+      depth--;
+      if (depth < 0) return false;
+    }
+  }
+  return depth === 0 && !inMath;
+}

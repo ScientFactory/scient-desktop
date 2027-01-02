@@ -1,18 +1,26 @@
+import { hasEditableRun } from "./inkRuns";
+import { hasTableGrid } from "../latexTableAuthoring";
+import { projectionLimit, structuredBlockLimit } from "./model";
+import { matchingEnvironmentEnd } from "./syntax";
 import { guidanceText } from "../latexGuidanceText";
+import { readEnclosedAbstract } from "./inkAbstract";
 import { latexDirectionOpening } from "../latexLanguage";
 import { latexLengthInches } from "../latexVisualLayout";
 import { macroOrigins } from "./inkBlockMacros";
 import { latexListingDefaults } from "../latexLiteral";
-import { latexCounterLabel, latexDocumentCommand } from "../latexDocumentStructure";
+import { latexDocumentCommand } from "../latexDocumentStructure";
+import { latexSourceArgument, latexSourceCommands } from "../latexSourceSyntax";
+import { latexHeadingLevel, standaloneHeading } from "../latexHeadingSource";
 import {
-  latexListBullet,
-  latexListLabelPresentation,
-  parseLatexListOptions,
-} from "../latexListOptions";
-import { LATEX_COUNTER_STYLES } from "../latexListNumbering";
-import { latexSourceArgument } from "../latexSourceSyntax";
-import { latexHeadingSource } from "../latexHeadingSource";
-import { counterCommands, statementBody, statementStyle, type InkContext } from "./inkProse";
+  counterCommands,
+  inkProse,
+  placesProofEnd,
+  statementBody,
+  statementStyle,
+  type InkContext,
+} from "./inkProse";
+import type { TitleSource } from "./inkTitle";
+import { latexFrontMatterText } from "../latexFrontMatter";
 import {
   type InkBlock,
   type InkCell,
@@ -22,15 +30,19 @@ import {
 } from "../display";
 import { type LatexTableCellLayout, latexVisualTablePresentation, tableRowRules } from "./tables";
 import { type LatexVisualSourceBlock } from "../latexVisualDocument";
-import { parseLine } from "./inkParse";
 import { type FieldRange } from "./fields";
+import { readManualBibliography } from "./inkBibliography";
+import { figureCaptionRanges, readRawFigureLayout } from "./figures";
 import {
   BlockState,
   listingTheme,
   cell,
+  displayCell,
   makeDisplaySymbol,
   unwrapEnvironment,
-  readListItems,
+  readSubequations,
+  registerCell,
+  withTypedSpaces,
 } from "./inkFields";
 import {
   readRawTikzFigure,
@@ -38,8 +50,10 @@ import {
   tablePresentation,
   verticalCellLabel,
 } from "./inkFloats";
+import { uncertainTable } from "./inkTableFrame";
 import {
   readDescriptionBlock,
+  readSubBlock,
   readAlgorithmBlock,
   readInnerSequence,
   readColorBoxBlock,
@@ -50,8 +64,11 @@ import {
   readBasicBox,
   readFramedFigure,
 } from "./inkEmbedded";
+import { protectedBlockLabel } from "./inkProtected";
+import { readListBlock } from "./inkLists";
 
 export interface Entry {
+  reads: InkContext["reads"];
   view: InkBlock;
   scopes: BlockState["scopes"];
   ranges: number[];
@@ -67,37 +84,15 @@ export interface Entry {
   hasProtectedChip: boolean;
   hasOpaqueChip: boolean;
   protectedRanges?: BlockState["protectedRanges"];
-  slideCells?: BlockState["slideCells"];
+  sourceCells?: BlockState["sourceCells"];
+  /** The fields belong to this declaration. Their ranges count from its start, not the block's. */
+  title: TitleSource | undefined;
 }
 
-export function protectedBlockLabel(block: LatexVisualSourceBlock): string {
-  const { node, source } = block;
-  const attrs = node.attrs;
-  if (attrs?.kind === "title") return "Title block";
-  if (attrs?.kind === "table" || /\\begin\{(?:table|tabular|longtable)\b/u.test(source))
-    return "Table";
-  if (
-    attrs?.kind === "figure" ||
-    attrs?.kind === "figureLayout" ||
-    /\\begin\{figure\b/u.test(source)
-  )
-    return "Figure";
-  if (attrs?.kind === "slide" || attrs?.environment === "frame" || /\\begin\{frame\b/u.test(source))
-    return "Slide";
-  if (attrs?.kind === "algorithm" || /\\begin\{algorithm/u.test(source)) return "Algorithm";
-  if (
-    node.type === "latexDisplayMath" ||
-    /\\begin\{(?:equation|align|eqnarray|gather|multline|subequations)/u.test(source)
-  )
-    return "Equation";
-  if (typeof attrs?.environment === "string" && attrs.environment)
-    return `Source block (${attrs.environment})`;
-  const env = /\\begin\{([A-Za-z][A-Za-z0-9*]*)\}/u.exec(source);
-  if (env) return `Source block (${env[1]})`;
-  return "LaTeX source block";
-}
 function applyEmbedded(state: BlockState, embedded: InkEmbeddedBlock | null): InkNode | null {
   if (!embedded) return null;
+  if (embedded.list) state.list = embedded.list;
+  if (embedded.listMarkers) state.listMarkers = embedded.listMarkers;
   if (embedded.description) state.description = embedded.description;
   if (embedded.examList) state.examList = embedded.examList;
   if (embedded.algorithm) state.algorithm = embedded.algorithm;
@@ -113,29 +108,12 @@ function applyEmbedded(state: BlockState, embedded: InkEmbeddedBlock | null): In
 }
 
 function readHeading(state: BlockState): InkNode | null {
-  const h = latexHeadingSource(state.source);
-  if (
-    !h ||
-    state.source.slice(h.end).trim() ||
-    !["section", "subsection", "subsubsection", "paragraph", "subparagraph"].includes(h.command)
-  )
-    return null;
+  const h = standaloneHeading(state.source);
+  if (!h) return null;
   state.heading = {
-    level:
-      h.command === "paragraph"
-        ? 4
-        : h.command === "subparagraph"
-          ? 5
-          : Number(
-              state.node.attrs?.level ??
-                (h.command === "section" ? 1 : h.command === "subsection" ? 2 : 3),
-            ),
-    number: state.context.headings.get(state.block.id) ?? "",
+    level: latexHeadingLevel(h.command),
     numbered: !h.starred,
-    ...(state.context.headingSuccessors.get(state.block.id)
-      ? { nextLevel: state.context.headingSuccessors.get(state.block.id)! }
-      : {}),
-    ...(state.context.pageLeads.has(state.block.id) ? { startsPage: true } : {}),
+    ...(state.context.headings.get(state.block.id) ?? { number: "" }),
   };
   return cell(state, state.source.slice(h.title.from, h.title.to), h.title.from, true, false, true);
 }
@@ -176,12 +154,23 @@ function framedRules(state: BlockState): InkNode | undefined {
   return { kind: "row", items: [caption] };
 }
 
+function withinProjectionLimit({ node, source }: BlockState): boolean {
+  if (source.length <= projectionLimit) return true;
+  if (source.length > structuredBlockLimit) return false;
+  return (
+    node.type === "orderedList" ||
+    node.type === "bulletList" ||
+    !!node.attrs?.sourceMeta?.partialList ||
+    !!node.attrs?.sourceMeta?.bibliographySource
+  );
+}
+
 function readRaw(state: BlockState): InkNode | null | undefined {
   // Handle raw-block theorems/proofs, TikZ figures, and wrapped tables cleanly before fallback.
   if (
     state.node.type === "latexRawBlock" &&
     !state.node.attrs?.lockedSource &&
-    state.source.length <= 24000
+    withinProjectionLimit(state)
   ) {
     if (/^\\keywords(?![A-Za-z@])/u.test(state.source)) {
       const body = latexSourceArgument(state.source, "\\keywords".length);
@@ -214,6 +203,21 @@ function readRaw(state: BlockState): InkNode | null | undefined {
       return readHeading(state);
     const desc = state.context.statements.get(state.block.id);
     const rawEnv = /^\\begin\{([A-Za-z]+\*?)\}/u.exec(state.source.trim())?.[1];
+    // A child may be unreadable while the wrapper and the surrounding prose are intact.
+    if (state.node.attrs?.sourceMeta?.partialList)
+      return applyEmbedded(state, readListBlock(state, state.block, 0, 0, readSubBlock));
+    const equations = readSubequations(state, state.source, 0);
+    if (equations) {
+      state.proseFlow = true;
+      return equations;
+    }
+    if (
+      (rawEnv === "quote" || rawEnv === "quotation") &&
+      !state.context.customEnvs.has(rawEnv) &&
+      !state.context.setup?.opaque?.commands.has(rawEnv) &&
+      matchingEnvironmentEnd(state.source, 0) === state.source.length
+    )
+      return readQuote(state, rawEnv);
     if ((desc && desc.environment) || rawEnv) {
       const envName = desc?.environment ?? rawEnv!;
       const lead = state.source.length - state.source.trimStart().length;
@@ -236,21 +240,15 @@ function readRaw(state: BlockState): InkNode | null | undefined {
             items.push({
               kind: "row",
               presentation: envName === "proof" ? "proofTitle" : "note",
-              items: [cell(state, arg.value, lead + arg.from, true, false, true)],
+              items: [cell(state, arg.value, lead + arg.from, true, false, "atoms")],
             });
           }
-          state.placeholder = envGuide;
-          state.placeholderReplace = { from: lead + body.from, to: lead + body.to };
-          const fieldFrom = state.offset;
-          state.fields.push({ from: fieldFrom, text: "", math: false });
-          state.ranges.push(lead + body.from);
-          state.offset = fieldFrom + 1;
-          items.push({ kind: "run", text: "", from: fieldFrom, to: fieldFrom, math: false });
+          items.push(guidedRun(state, envGuide, { from: lead + body.from, to: lead + body.to }));
           state.rich = true;
           return { kind: "row", items };
         }
         if (desc && desc.environment) {
-          const qed = desc.end && /\\qedhere\s*\\\]\s*$/u.test(bodySlice);
+          const qed = desc.end && placesProofEnd(bodySlice);
           state.statement = qed ? { ...desc, end: false } : desc;
           const items: InkNode[] = [];
           if (body.title) {
@@ -259,13 +257,17 @@ function readRaw(state: BlockState): InkNode | null | undefined {
             items.push({
               kind: "row",
               presentation: desc.environment === "proof" ? "proofTitle" : "note",
-              items: [cell(state, arg.value, lead + arg.from, true, false, true)],
+              items: [cell(state, arg.value, lead + arg.from, true, false, "atoms")],
             });
           }
           items.push(cell(state, bodySlice, lead + body.from, true, qed, true));
           return { kind: "row", items };
         }
       }
+    }
+    if (state.source.startsWith("\\begin{figure") && state.context.setup) {
+      const layout = readRawFigureLayout(state.node, state.source, state.context.setup);
+      if (layout) return readFigure(state, layout.attrs);
     }
     if (
       state.source.includes("\\begin{tikzpicture}") &&
@@ -274,7 +276,7 @@ function readRaw(state: BlockState): InkNode | null | undefined {
       const fig = readRawTikzFigure(state);
       if (fig) return fig;
     }
-    if (/\\begin\{(?:tabularx?|longtable)\}/u.test(state.source)) {
+    if (hasTableGrid(state.source)) {
       const tab = readRawTabular(state);
       if (tab) {
         state.table = tab.table;
@@ -293,24 +295,6 @@ function readRaw(state: BlockState): InkNode | null | undefined {
       const alg = applyEmbedded(state, readAlgorithmBlock(state, state.source, 0, state.block.id));
       if (alg) return alg;
     }
-    // Mixed verbatim/prose and multi-paragraph list items can arrive without
-    // block metadata. Require a complete flow parse before exposing any fields.
-    const rawList = /^\\begin\{(itemize|enumerate)\}\s*\\item(?![A-Za-z])[\s\S]*\\end\{\1\}$/u.test(
-      state.source.trim(),
-    );
-    if (rawList && !/\\item\s*\[|\\begin\{(?:itemize|enumerate)\}\s*\[/u.test(state.source)) {
-      const trimmed = state.source.trim();
-      const parsed = cell(state, trimmed, state.source.indexOf(trimmed), true);
-      const list = parsed.kind === "row" && parsed.items.length === 1 && parsed.items[0];
-      if (
-        !list ||
-        list.kind !== "row" ||
-        (list.presentation !== "list" && list.presentation !== "orderedList")
-      )
-        return null;
-      state.list = list.presentation === "orderedList" ? "ordered" : "bullet";
-      return { kind: "row", items: list.items };
-    }
     if (/^\\begin\{verbatim\*?\}/u.test(state.source.trim()))
       return cell(state, state.source, 0, true);
     // Plain prose raw blocks (e.g. a paragraph containing an unknown inline macro):
@@ -327,7 +311,7 @@ function readRaw(state: BlockState): InkNode | null | undefined {
   if (
     state.node.attrs?.kind === "description" &&
     !state.node.attrs?.lockedSource &&
-    state.source.length <= 24000
+    state.source.length <= projectionLimit
   ) {
     const desc = applyEmbedded(state, readDescriptionBlock(state, state.source, 0));
     if (desc) return desc;
@@ -335,7 +319,7 @@ function readRaw(state: BlockState): InkNode | null | undefined {
   if (
     state.node.type === "paragraph" &&
     !state.node.attrs?.lockedSource &&
-    state.source.length <= 24000
+    state.source.length <= projectionLimit
   ) {
     if (state.source.trim() === "\\par") {
       const guide = guidanceText(state.gapBefore);
@@ -348,7 +332,7 @@ function readRaw(state: BlockState): InkNode | null | undefined {
         return { kind: "row", items: [{ kind: "run", text: "", from: 0, to: 0, math: false }] };
       }
     }
-    if (/\\begin\{(?:tabularx?|longtable)\}/u.test(state.source)) {
+    if (hasTableGrid(state.source)) {
       const tab = readRawTabular(state);
       if (tab) {
         state.table = tab.table;
@@ -360,7 +344,7 @@ function readRaw(state: BlockState): InkNode | null | undefined {
 }
 
 function readDisplay(state: BlockState): InkNode | null | undefined {
-  if (!state.block.editable || state.node.attrs?.lockedSource || state.source.length > 24000)
+  if (!state.block.editable || state.node.attrs?.lockedSource || !withinProjectionLimit(state))
     return null;
   const scientificLayoutKind =
     state.node.type === "latexScientific"
@@ -382,7 +366,7 @@ function readDisplay(state: BlockState): InkNode | null | undefined {
       "algorithm",
       "framedFigure",
     ].includes(scientificLayoutKind ?? "") &&
-    /\\begin\{(?:tabularx?|longtable)\}/u.test(state.source)
+    hasTableGrid(state.source)
   ) {
     const tab = readRawTabular(state);
     if (tab) {
@@ -402,31 +386,41 @@ function readDisplay(state: BlockState): InkNode | null | undefined {
         return tab.tree;
       }
     }
-    state.equationNumber = state.context.equationNumbers.get(state.block.id);
-    const macros = state.context.setup?.math.macros ?? {};
-    const parsed = parseLine(state.source, macros);
-    if (parsed.kind === "row" && parsed.equationNumber)
-      state.equationNumber = parsed.equationNumber;
-    // Verify the display math actually parsed (not left as literal text with backslashes).
-    if (
-      parsed.kind === "row" &&
-      parsed.items.length === 1 &&
-      parsed.items[0]!.kind === "run" &&
-      !parsed.items[0]!.math &&
-      /[\\$]/u.test(parsed.items[0]!.text)
-    )
-      return null;
+    const tree = displayCell(state, state.source, 0);
+    if (!tree) return null;
+    state.equationNumber = tree.equationNumber;
+    state.equationRows = tree.equationRows;
     if (state.equationNumber) state.rich = true;
-    return cell(state, state.source, 0);
+    return tree;
   }
   if (state.node.type === "blockquote") {
     const env = state.source.startsWith("\\begin{quotation}") ? "quotation" : "quote";
-    const range = unwrapEnvironment(state, env);
-    if (!range) return null;
-    state.callout = { kind: env };
-    state.rich = true;
-    return cell(state, state.source.slice(range.from, range.to), range.from, true);
+    return readQuote(state, env);
   }
+}
+
+function readQuote(state: BlockState, env: "quote" | "quotation") {
+  const range = unwrapEnvironment(state, env);
+  if (!range) return null;
+  state.callout = { kind: env };
+  state.rich = true;
+  return calloutBody(state, range);
+}
+
+function calloutBody(state: BlockState, range: { from: number; to: number }): InkNode {
+  const body = state.source.slice(range.from, range.to);
+  const guide = guidanceText(body);
+  if (!guide) return cell(state, body, range.from, true, false, true);
+  return { kind: "row", items: [guidedRun(state, guide, range)] };
+}
+
+function guidedRun(state: BlockState, guide: string, range: { from: number; to: number }): InkNode {
+  state.placeholder = guide;
+  state.placeholderReplace = range;
+  const from = state.offset++;
+  state.fields.push({ from, text: "", math: false });
+  state.ranges.push(range.from);
+  return { kind: "run", text: "", from, to: from, math: false };
 }
 
 function readScientific(state: BlockState): InkNode | null | undefined {
@@ -494,8 +488,11 @@ function readScientific(state: BlockState): InkNode | null | undefined {
       return { kind: "row", items: innerItems };
     }
     if (layoutKind === "contentGroup") {
+      // A leading \noindent affects one paragraph. Unlike a braced wrapper,
+      // it can split into two independently owned blocks.
+      state.proseFlow = /^\\noindent\b/u.test(state.source);
       state.rich = true;
-      return cell(state, state.source, 0, true);
+      return cell(state, state.source, 0, true, false, true);
     }
     if (layoutKind === "alignment") {
       const env = String(attrs.environment ?? "");
@@ -503,7 +500,7 @@ function readScientific(state: BlockState): InkNode | null | undefined {
       if (!range) return null;
       state.alignment = env === "flushleft" ? "left" : env === "flushright" ? "right" : "center";
       state.rich = true;
-      return cell(state, state.source.slice(range.from, range.to), range.from, true);
+      return cell(state, state.source.slice(range.from, range.to), range.from, true, false, true);
     }
     if (
       layoutKind === "small" ||
@@ -516,7 +513,7 @@ function readScientific(state: BlockState): InkNode | null | undefined {
         scale: state.context.fontScales[attrs.environment ?? "small"] ?? 1,
       };
       state.rich = true;
-      return cell(state, state.source.slice(range.from, range.to), range.from, true);
+      return cell(state, state.source.slice(range.from, range.to), range.from, true, false, true);
     }
     if (layoutKind === "environment" && !state.context.statements.has(state.block.id)) {
       const env = String(attrs.environment ?? "");
@@ -531,7 +528,7 @@ function readScientific(state: BlockState): InkNode | null | undefined {
         return null;
       }
       state.rich = true;
-      return cell(state, state.source.slice(range.from, range.to), range.from, true);
+      return calloutBody(state, range);
     }
     if (layoutKind === "columns" && attrs.environment === "multicols") {
       const openMatch = /^\\begin\{multicols\}\{(\d+)\}\s*/u.exec(state.source);
@@ -585,20 +582,14 @@ function readScientific(state: BlockState): InkNode | null | undefined {
         items.push({
           kind: "row",
           presentation: environment === "proof" ? "proofTitle" : "note",
-          items: [cell(state, arg.value, arg.from, true)],
+          items: [cell(state, arg.value, arg.from, true, false, "atoms")],
         });
       }
-      state.placeholder = envGuide;
-      state.placeholderReplace = { from: body.from, to: body.to };
-      const fieldFrom = state.offset;
-      state.fields.push({ from: fieldFrom, text: "", math: false });
-      state.ranges.push(body.from);
-      state.offset = fieldFrom + 1;
-      items.push({ kind: "run", text: "", from: fieldFrom, to: fieldFrom, math: false });
+      items.push(guidedRun(state, envGuide, { from: body.from, to: body.to }));
       state.rich = true;
       return { kind: "row", items };
     }
-    const qed = description.end && /\\qedhere\s*\\\]\s*$/u.test(bodySlice);
+    const qed = description.end && placesProofEnd(bodySlice);
     state.statement = qed ? { ...description, end: false } : description;
     const items: InkNode[] = [];
     if (body.title) {
@@ -607,7 +598,7 @@ function readScientific(state: BlockState): InkNode | null | undefined {
       items.push({
         kind: "row",
         presentation: environment === "proof" ? "proofTitle" : "note",
-        items: [cell(state, arg.value, arg.from, true)],
+        items: [cell(state, arg.value, arg.from, true, false, "atoms")],
       });
     }
     items.push(cell(state, bodySlice, body.from, true, qed, true));
@@ -746,102 +737,24 @@ function readText(state: BlockState): InkNode | null | undefined {
     state.rich = true;
     return { kind: "row", items: [] };
   }
-  if (attrs?.kind === "bibliography" && attrs.sourceMeta?.bibliographySource) {
-    const meta = attrs.sourceMeta;
-    if (
-      !Array.isArray(meta.entries) ||
-      !meta.entries.length ||
-      typeof meta.header !== "string" ||
-      !state.source.startsWith(meta.header)
-    )
-      return null;
-    let pos = meta.header.length;
-    const items: InkNode[] = [];
-    for (const entry of meta.entries) {
-      if (
-        !entry.editable ||
-        entry.displayLabel !== null ||
-        entry.source.slice(entry.bodyFrom, entry.bodyTo) !== entry.body
-      )
-        return null;
-      const found = state.source.indexOf(entry.source, pos);
-      if (found < 0 || state.source.slice(pos, found).trim() !== "") return null;
-      items.push(cell(state, entry.body, found + entry.bodyFrom, true));
-      pos = found + entry.source.length;
-    }
-    if (state.source.slice(pos).trim() !== "\\end{thebibliography}") return null;
-    state.list = "ordered";
-    return { kind: "row", items };
-  }
+  if (attrs?.kind === "bibliography" && attrs.sourceMeta?.bibliographySource)
+    return readManualBibliography(state, attrs.sourceMeta.header, attrs.sourceMeta.entries);
   if (state.node.type === "heading") return readHeading(state);
   if (state.node.type === "orderedList" && attrs?.latexExamList) {
     return applyEmbedded(state, readExamListBlock(state, state.source, 0, state.node, 0));
   }
-  if (state.node.type === "bulletList" || state.node.type === "orderedList") {
-    const meta = attrs?.sourceMeta;
-    if (
-      meta?.raw !== state.source ||
-      !Array.isArray(meta.items) ||
-      attrs?.resume ||
-      !/^\\begin\{(?:itemize|enumerate)\}/u.test(state.source)
-    )
-      return null;
-    state.list = state.node.type === "orderedList" ? "ordered" : "bullet";
-    if (attrs?.latexListOptions) {
-      const options = parseLatexListOptions(attrs.latexListOptions);
-      if (!options || options.resume) return null;
-      const format =
-        options.label && state.list === "ordered"
-          ? latexListLabelPresentation(options.label)
-          : null;
-      const bullet =
-        options.label && state.list === "bullet" ? latexListBullet(options.label) : null;
-      if (options.label && !format && !bullet) return null;
-      if (format || bullet || options.start !== 1) {
-        // Do not invent counter values for a list with an explicit step or label.
-        if (
-          state.node.content?.some(
-            (child) =>
-              child.attrs?.latexCounterStep ||
-              child.attrs?.latexItemNumbers ||
-              child.attrs?.sourceMeta?.itemSource !== undefined,
-          )
-        )
-          return null;
-        const counter =
-          Object.entries(LATEX_COUNTER_STYLES).find(([, v]) => v === format?.style)?.[0] ??
-          "arabic";
-        const font = format?.font;
-        state.listMarkers = {
-          labels: meta.items.map(
-            (_, j) =>
-              bullet ??
-              (format?.prefix ?? "") +
-                latexCounterLabel(options.start + j, counter) +
-                (format?.suffix ?? "."),
-          ),
-          style:
-            font === "textbf"
-              ? "bold"
-              : font === "textsc"
-                ? "small-caps"
-                : font === "textit" || font === "emph"
-                  ? "italic"
-                  : "normal",
-        };
-      }
-    }
-    const items = readListItems(state, state.source, 0, meta.items);
-    if (!items) return null;
-    return { kind: "row", items };
-  }
+  if (state.node.type === "bulletList" || state.node.type === "orderedList")
+    return applyEmbedded(state, readListBlock(state, state.block, 0, 0, readSubBlock));
 }
 
-function readFigure(state: BlockState): InkNode | null | undefined {
-  const attrs = state.node.attrs;
+function readFigure(state: BlockState, attrs = state.node.attrs): InkNode | null | undefined {
+  // Caption text in the model is decoded. Read the command's own bytes, and keep an
+  // unsupported command as a protected chip beside the text that can be edited.
+  const caption = ({ from, to }: { from: number; to: number }) =>
+    cell(state, state.source.slice(from, to), from, true, false, true);
   if (attrs?.kind === "figure" && attrs.raw === state.source && attrs.path && attrs.editable) {
-    const cap = attrs.sourceMeta?.captionRange as FieldRange | null;
-    if (!cap || state.source.slice(cap.from, cap.to) !== cap.original) return null;
+    const cap = figureCaptionRanges(state.source)[0];
+    if (!cap) return null;
     state.figure = true;
     const wMatch =
       /\\includegraphics\s*\[[^\]]*\bwidth\s*=\s*(\d*(?:\.\d+)?)\s*\\(?:linewidth|textwidth|columnwidth)\b/u.exec(
@@ -850,7 +763,7 @@ function readFigure(state: BlockState): InkNode | null | undefined {
     state.figureWidth = wMatch
       ? Math.max(20, Math.min(100, Math.round(Number(wMatch[1] || "1") * 100)))
       : 80;
-    return cell(state, cap.original, cap.from);
+    return caption(cap);
   }
   if (
     attrs?.kind === "figureLayout" &&
@@ -858,6 +771,9 @@ function readFigure(state: BlockState): InkNode | null | undefined {
     Array.isArray(attrs.sourceMeta?.panels)
   ) {
     const meta = attrs.sourceMeta;
+    const captions = figureCaptionRanges(state.source);
+    const captionAt = (range: FieldRange | null | undefined) =>
+      range && captions.find(({ from, to }) => from <= range.to && range.from <= to);
     const panels: InkFigurePanel[] = [];
     const treeItems: InkNode[] = [];
     state.panelArtworks = new Map();
@@ -869,17 +785,15 @@ function readFigure(state: BlockState): InkNode | null | undefined {
         subfigure?: boolean;
         textRange?: FieldRange | null;
         captionRange?: FieldRange | null;
+        graphicsOptions?: string;
         labelRange?: FieldRange | null;
       }[]
     ).entries()) {
       const panelId = `p${idx}`;
       let panelCaption: InkNode | undefined;
-      if (
-        panel.captionRange &&
-        state.source.slice(panel.captionRange.from, panel.captionRange.to) ===
-          panel.captionRange.original
-      ) {
-        panelCaption = cell(state, panel.captionRange.original, panel.captionRange.from, true);
+      const panelCap = captionAt(panel.captionRange);
+      if (panelCap) {
+        panelCaption = caption(panelCap);
         treeItems.push(panelCaption);
       }
       if (panel.tikz && panel.textRange?.original) {
@@ -889,8 +803,9 @@ function readFigure(state: BlockState): InkNode | null | undefined {
           kind: "image",
           path: panel.path,
           alt: panel.captionRange?.original ?? "",
-          options: "",
-          width: panel.panelWidth ?? "",
+          // The slot has the panel's width. The image keeps its own size within it.
+          options: panel.graphicsOptions ?? "",
+          width: "",
         });
       }
       panels.push({
@@ -901,9 +816,9 @@ function readFigure(state: BlockState): InkNode | null | undefined {
       });
     }
     let outerCaption: InkNode | undefined;
-    const cap = meta.captionRange as FieldRange | null;
-    if (cap && state.source.slice(cap.from, cap.to) === cap.original) {
-      outerCaption = cell(state, cap.original, cap.from, true);
+    const cap = captionAt(meta.captionRange as FieldRange | null);
+    if (cap) {
+      outerCaption = caption(cap);
       treeItems.push(outerCaption);
     }
     state.figureLayout = {
@@ -915,9 +830,11 @@ function readFigure(state: BlockState): InkNode | null | undefined {
   }
 }
 
+const foldSpaces = (text: string) => text.replace(/[\t\n\v\f\r ]+/gu, " ");
+
 function readTable(state: BlockState): InkNode | null {
   const attrs = state.node.attrs;
-  if (attrs?.kind !== "table") return null;
+  if (attrs?.kind !== "table" || uncertainTable(state.source)) return null;
   if (attrs.raw !== state.source || !Array.isArray(attrs.cellRanges)) {
     const tab = readRawTabular(state);
     if (tab) {
@@ -952,10 +869,30 @@ function readTable(state: BlockState): InkNode | null {
     }
     const from = range.from + shift,
       to = range.to + shift;
-    return state.source.slice(from, to) === range.original ? { from, to } : null;
+    // The model folds each run of spaces or line breaks into one space.
+    return foldSpaces(state.source.slice(from, to)) === foldSpaces(range.original)
+      ? withTypedSpaces(state, { from, to })
+      : null;
+  }
+  // A serializer that would have to rewrite a whole cell cannot safely open
+  // an author-defined command. The prose reader can keep the call intact and
+  // edit only the text around it. Require its exact, unexpanded location.
+  function declaredCell(row: number, column: number) {
+    const source = meta?.originalCells?.[row]?.[column];
+    const macros = state.context.setup?.math.macros;
+    if (source?.bodyOffset === undefined || !macros) return null;
+    const body = source.raw.slice(source.from, source.to);
+    if (
+      !body.includes("\\") ||
+      !latexSourceCommands(body).some(({ name }) => Object.hasOwn(macros, name))
+    )
+      return null;
+    const original = body.trim();
+    const from = source.bodyOffset + body.length - body.trimStart().length;
+    return address({ from, to: from + original.length, original });
   }
   const captionRange = address(meta?.captionRange ?? null);
-  if (attrs.caption && !captionRange) {
+  if ((attrs.caption && !captionRange) || style.notes.length || /\\caption\*/u.test(state.source)) {
     const tab = readRawTabular(state);
     if (tab) {
       state.table = tab.table;
@@ -980,34 +917,31 @@ function readTable(state: BlockState): InkNode | null {
       const span = layout?.[r]?.[c];
       const column = style.columnEdges[c];
       if (span && (span.row !== r || span.column !== c)) continue;
-      const loc = address(range);
+      const locked = typeof meta?.lockedCells?.[r]?.[c] === "string";
+      const loc = locked ? declaredCell(r, c) : address(range);
       const start = state.fields.length;
-      const saved = state.offset;
-      const prior = state.invalid;
-      state.invalid = false;
       let content: InkNode | null = null;
-      if (loc && typeof meta?.lockedCells?.[r]?.[c] !== "string") {
+      if (loc) {
+        const restore = state.mark();
+        const prior = state.invalid;
+        state.invalid = false;
         content = cell(
           state,
           state.source.slice(loc.from, loc.to),
           loc.from,
+          locked,
           false,
-          false,
-          true,
+          !locked,
           true,
         );
         if (state.invalid) {
           content = null;
-          while (state.scopes.length && state.scopes.at(-1)!.first >= start) state.scopes.pop();
-          state.fields.length = state.ranges.length = start;
-          state.offset = saved;
-        } else
-          for (let j = start; j < state.fields.length; j++) {
-            state.owners[j] = { row: r, column: c, loc };
-            state.fields[j] = { ...state.fields[j]!, cell: { row: r, column: c } };
-          }
+          restore();
+        } else {
+          state.invalid = prior;
+          state.ownTableCell(start, r, c, loc, meta?.columnKinds?.[c]);
+        }
       }
-      state.invalid = prior;
       details.push({
         column: c,
         ...(span
@@ -1052,17 +986,58 @@ function readTable(state: BlockState): InkNode | null {
   return rows.length ? { kind: "grid", env: "table", rows } : null;
 }
 
+// The title prints here but its bytes are in its declaration. A command prose cannot read
+// keeps its printed form, and nothing is editable if some text has no exact place.
+function readTitleLine(state: BlockState): InkNode | null {
+  const title = state.context.title?.edit;
+  if (!title || state.context.setup?.beamer.enabled || /\\footnote(?![A-Za-z@])/u.test(title.value))
+    return null;
+  const { value } = title;
+  // Prose shows only the arguments of the author's own commands, not the words they add.
+  const macros = state.context.setup?.math.macros ?? {};
+  for (const { name } of latexSourceCommands(value.replace(/\$[^$]*\$/gu, "")))
+    if (Object.hasOwn(macros, name) && (macros[name]!.args || macros[name]!.optional)) return null;
+  const tree = inkProse(value, state.context, 0, value.length, 0, false, {
+    allowProtectedChips: true,
+  });
+  if (!tree || (value.trim() && !hasEditableRun(tree))) return null;
+  let notes = title.notes;
+  const print = (node: InkNode): InkNode => {
+    if (node.kind === "row") return { ...node, items: node.items.map(print) };
+    if (node.kind !== "symbol" || !node.chip) return node;
+    const { from, to } = node;
+    const source = value.slice(from, to);
+    const fixed = (text: string): InkNode => ({ kind: "symbol", prose: true, text, from, to });
+    if (notes === undefined) return { kind: "row", presentation: "code", items: [fixed(source)] };
+    return /^\\thanks(?![A-Za-z@])/u.test(source)
+      ? { kind: "row", presentation: "superscript", items: [fixed("*".repeat(++notes))] }
+      : fixed(latexFrontMatterText(source));
+  };
+  const line = registerCell(state, print(tree), value, 0, true);
+  if (!state.invalid) return line;
+  state.fields.length = state.ranges.length = 0;
+  state.offset = 0;
+  state.invalid = false;
+  return null;
+}
+
 // Undefined means another reader may handle the block. Null protects the original source.
 function read(state: BlockState): InkNode | null {
   if (
+    state.context.skipped.has(state.block.id) ||
     state.context.title?.declarations.includes(state.block.id) ||
     (state.node.attrs?.kind === "switch" && /^\\nocite\s*\{[^{}]+\}\s*$/u.test(state.source))
   ) {
-    // These declarations print through a later title or bibliography.
+    // These declarations print through a later title or bibliography. A
+    // selection between their neighbours cannot implicitly remove them.
+    state.protectedRanges = [{ from: 0, to: state.source.length }];
     state.spacing = 0.05;
     return { kind: "row", items: [] };
   }
-  if (state.context.title?.printId === state.block.id) return { kind: "row", items: [] };
+  if (state.context.title?.printId === state.block.id) {
+    if (state.context.title.parts) state.hasProtectedChip = true;
+    return readTitleLine(state) ?? { kind: "row", items: [] };
+  }
   const raw = readRaw(state);
   if (raw !== undefined) return raw;
   const display = readDisplay(state);
@@ -1129,14 +1104,33 @@ function argumentFields(state: BlockState, view: InkBlock) {
   return { view: { ...view, tree, fields, rich: true, generatedInvocation: true }, ranges };
 }
 
+export function hasBlankLine(gap: string) {
+  return /\n[ \t]*\r?\n/u.test(gap);
+}
+
+// A structural edit can keep a paragraph's fields but change its trailing
+// whitespace. Refresh that part of the view without parsing its text again.
+export function refreshParagraphBreak(entry: Entry, last: boolean) {
+  if (entry.block.node.type !== "paragraph" || !entry.view.tree) return false;
+  const separated = !last && hasBlankLine(entry.gap);
+  if (separated === !!entry.view.paragraphBreak) return false;
+  const { paragraphBreak: _, ...rest } = entry.view;
+  entry.view = Object.freeze(separated ? { ...rest, paragraphBreak: true as const } : rest);
+  return true;
+}
+
 export function describe(
   block: LatexVisualSourceBlock,
   gap: string,
   context: InkContext,
   gapBefore = "",
 ): Entry {
-  const state = new BlockState(block, context, gapBefore);
-  const tree = read(state);
+  let state = new BlockState(block, context, gapBefore);
+  let tree = read(state);
+  if (!tree || state.invalid || !state.fields.length || state.table) {
+    const enclosed = readEnclosedAbstract(block, context, gapBefore);
+    if (enclosed) ({ state, tree } = enclosed);
+  }
   const titleImages = context.title?.printId === block.id ? context.title.artwork : undefined;
   if (titleImages?.length) {
     state.panelArtworks = new Map();
@@ -1144,21 +1138,27 @@ export function describe(
       state.panelArtworks.set(id, { kind: "image", path, options, width: "", alt: "" });
     }
   }
-  const number =
-    state.figure || state.figureLayout ? context.figureNumbers.get(block.id) : undefined;
-  const figurePrefix = number ? "Figure " + number + ": " : undefined;
+  const number = context.captionNumbers.get(block.id);
+  const captionPrefix = number && number + ": ";
   const view: InkBlock =
     tree && !state.invalid
       ? {
           tree,
           fields: state.fields,
           paragraph: state.node.type === "paragraph" && !state.rich,
-          ...(state.node.type === "paragraph" && /\n[ \t]*\r?\n/u.test(gap)
-            ? { paragraphBreak: true }
+          ...((state.node.type === "paragraph" && state.rich) || state.proseFlow
+            ? { richParagraph: true }
             : {}),
+          ...(state.node.type === "paragraph" && hasBlankLine(gap) ? { paragraphBreak: true } : {}),
           ...(state.context.title?.printId === state.block.id
             ? {
                 title: state.context.title.lines,
+                ...(state.context.title.parts
+                  ? {
+                      titleParts: state.context.title.parts,
+                      titleTargets: state.context.title.targets,
+                    }
+                  : {}),
                 ...(titleImages?.length
                   ? {
                       titleArtworks: titleImages.map(({ id, line, offset, gapInches }) => ({
@@ -1181,7 +1181,7 @@ export function describe(
           ...(state.heading ? { heading: state.heading } : {}),
           // Typeset structured math natively without disabling split and join
           // in the surrounding paragraph.
-          ...(state.rich || state.requiresMathLayout ? { rich: true } : {}),
+          ...(state.rich ? { rich: true } : {}),
           ...(state.placeholder ? { placeholder: state.placeholder } : {}),
           ...(state.list ? { list: state.list } : {}),
           ...(state.listMarkers ? { listMarkers: state.listMarkers } : {}),
@@ -1193,30 +1193,19 @@ export function describe(
           ...(state.slideBlock ? { slideBlock: state.slideBlock } : {}),
           ...(state.framedBox ? { framedBox: state.framedBox } : {}),
           ...(state.figure
-            ? { figure: state.figure, ...(figurePrefix ? { figurePrefix } : {}) }
+            ? { figure: state.figure, ...(captionPrefix ? { figurePrefix: captionPrefix } : {}) }
             : {}),
           ...(state.figureWidth !== undefined ? { figureWidth: state.figureWidth } : {}),
           ...(state.figureLayout
             ? {
                 figureLayout: {
                   ...state.figureLayout,
-                  ...(figurePrefix ? { prefix: figurePrefix } : {}),
+                  ...(captionPrefix ? { prefix: captionPrefix } : {}),
                 },
               }
             : {}),
           ...(state.equationNumber ? { equationNumber: state.equationNumber } : {}),
-          ...(state.equationNumber &&
-          /^\s*\\begin\{subequations\}/u.test(state.source) &&
-          tree.kind === "row" &&
-          tree.items[0]?.kind === "grid" &&
-          tree.items[0].env === "aligned"
-            ? {
-                equationRows: tree.items[0].rows.map(
-                  (_, index) =>
-                    state.equationNumber!.slice(0, -1) + String.fromCharCode(97 + index) + ")",
-                ),
-              }
-            : {}),
+          ...(state.equationRows ? { equationRows: state.equationRows } : {}),
           ...(state.alignment ? { alignment: state.alignment } : {}),
           ...(/^\s*\\noindent\b/u.test(state.source) ? { noIndent: true } : {}),
           ...(state.context.noteStarts.has(state.block.id)
@@ -1229,11 +1218,8 @@ export function describe(
           ...(state.table
             ? {
                 table:
-                  state.table.caption && state.context.tableNumbers.has(state.block.id)
-                    ? {
-                        ...state.table,
-                        prefix: "Table " + state.context.tableNumbers.get(state.block.id) + ": ",
-                      }
+                  state.table.caption && captionPrefix
+                    ? { ...state.table, prefix: captionPrefix }
                     : state.table,
               }
             : {}),
@@ -1241,36 +1227,64 @@ export function describe(
           pageBreak: false,
         }
       : (() => {
+          // Only unnumbered delimiters have no counter or alignment state.
+          // Declared commands require their original scope, so leave them in Source.
+          const body =
+            state.node.type === "latexDisplayMath" && state.source.length <= 2048
+              ? /^(?:\\\[([\s\S]+)\\\]|\$\$([\s\S]+)\$\$)$/u.exec(state.source.trim())
+              : null;
+          const formula = body?.[1] ?? body?.[2];
+          const preview =
+            formula &&
+            !Array.from(formula.matchAll(/\\([a-zA-Z]+)/gu)).some((m) =>
+              Object.hasOwn(state.context.setup?.math.macros ?? {}, m[1]!),
+            );
           const isPageBreak = /^\s*\\(?:newpage|clearpage)\s*$/u.test(state.source);
+          const equationNumber =
+            state.node.type === "latexDisplayMath"
+              ? state.displayTags?.only(0, state.source.length)?.filter(Boolean).join(", ")
+              : undefined;
           return {
             tree: null,
             fields: [],
             display: false,
             pageBreak: isPageBreak,
-            ...(isPageBreak ? {} : { protectedBlock: { label: protectedBlockLabel(state.block) } }),
+            ...(equationNumber ? { equationNumber } : {}),
+            ...(isPageBreak
+              ? {}
+              : {
+                  protectedBlock: {
+                    label: protectedBlockLabel(state.block),
+                    ...(preview ? { formula } : {}),
+                  },
+                }),
           };
         })();
   const origin = macroOrigins.get(block);
+  const title =
+    context.title?.printId === block.id && view.fields.length ? context.title.edit : undefined;
   const generated = argumentFields(state, view);
   const output = generated?.view ?? view;
   for (const field of output.fields) Object.freeze(field);
   Object.freeze(output.fields);
   return {
     view: Object.freeze(output),
-    scopes: origin ? [] : state.scopes,
-    ranges: generated?.ranges ?? state.ranges,
-    ...(state.references ? { references: state.references } : {}),
+    reads: state.reads.empty ? undefined : state.reads,
+    scopes: origin || title || !output.fields.length ? [] : state.scopes,
+    ranges: output.fields.length ? (generated?.ranges ?? state.ranges) : [],
+    ...(state.references && !title ? { references: state.references } : {}),
     singleTokenRanges: state.singleTokenRanges,
     textArgumentRanges: state.textArgumentRanges,
     placeholderReplace: state.placeholderReplace,
     source: origin?.source ?? state.source,
-    owners: origin ? [] : state.owners,
+    owners: origin || !output.fields.length ? [] : state.owners,
     block: state.block,
     gap,
     panelArtworks: state.panelArtworks,
     hasProtectedChip: state.hasProtectedChip,
     hasOpaqueChip: state.hasOpaqueChip,
     protectedRanges: origin ? undefined : state.protectedRanges,
-    slideCells: origin || state.invalid ? undefined : state.slideCells,
+    sourceCells: origin || state.invalid ? undefined : state.sourceCells,
+    title,
   };
 }

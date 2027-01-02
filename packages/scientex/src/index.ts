@@ -4,6 +4,8 @@ import { compileScientex } from "./latexVisualDocument";
 import { createLatexEditorSourceSnapshot, invertLatexSourcePatches } from "./latexSourceEditPlan";
 
 export type * from "./display";
+export type { FileDelta as HistoryFileChange } from "./compiler/inkHistory";
+export type { SourceInsertion } from "./compiler/inkSourceInsertion";
 export {
   compileScientex,
   applyLatexVisualDocumentChange as applyScientexChange,

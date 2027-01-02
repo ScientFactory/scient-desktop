@@ -32,6 +32,24 @@ export interface InkCodeTheme {
 
 export type InkStyle = "bold" | "italic" | "underline" | "code" | "strike";
 
+/** A math alphabet that restyles only the letters, Greek and digits it has. */
+export type MathAlphabet =
+  | "bb"
+  | "bbit"
+  | "up"
+  | "it"
+  | "bf"
+  | "bfup"
+  | "bfit"
+  | "sf"
+  | "sfit"
+  | "bfsf"
+  | "bfsfit"
+  | "tt"
+  | "bfscr"
+  | "bfcal"
+  | "bffrak";
+
 export type InkRowPresentation =
   | "math"
   | "display"
@@ -40,12 +58,15 @@ export type InkRowPresentation =
   | "underline"
   | "code"
   | "strike"
+  | "superscript"
+  | "subscript"
   | "sans"
   | "serif"
   | "note"
   | "proofTitle"
   | "procedureName"
   | "vector"
+  | "alphabet"
   | "blackboard"
   | "calligraphic"
   | "fraktur"
@@ -65,11 +86,21 @@ export type InkRowPresentation =
   | "list"
   | "orderedList";
 
+/** A distance in the formula. Points are TeX points. */
+export interface InkLength {
+  readonly width: number;
+  readonly unit: "em" | "ex" | "pt";
+  /** `em` and `ex` of the text font, which scripts do not shrink. */
+  readonly text?: true;
+}
+
 export type InkEmbeddedBlock = Omit<InkBlock, "fields" | "display" | "pageBreak">;
 
 export type InkNode =
   | {
       kind: "run";
+      /** Only a direct URL can accept TeX punctuation verbatim. */
+      address?: "literal" | "argument";
       upright?: boolean;
       /** A caret stop just past a closing brace, with no printable width. */
       exit?: boolean;
@@ -86,17 +117,17 @@ export type InkNode =
       kind: "symbol";
       /** A generated operator immediately preceding an editable argument. */
       operatorPrefix?: true;
+      uprightOperator?: true;
       prose?: boolean;
       reference?: boolean;
       destination?: number;
       equationTarget?: string;
-      pageReference?: boolean;
       citation?: InkCitation;
       chip?: boolean;
       footnote?: boolean;
       /** Fixed delimiter height in em. Automatic pairs are sized by their row. */
       delimiterSize?: number;
-      space?: { width: number; unit: "em" | "ex" | "pt" };
+      space?: InkLength;
       text: string;
       from: number;
       to: number;
@@ -104,15 +135,39 @@ export type InkNode =
   | {
       kind: "row";
       presentation?: InkRowPresentation;
+      /** The alphabet of an `alphabet` presentation. */
+      alphabet?: MathAlphabet;
       /** Delimiters paired by the author for automatic sizing. */
       stretchFences?: true;
       mathStyle?: "display" | "text" | "script" | "scriptscript";
+      /** Length of a shortened underline, relative to its contents. */
+      ruleWidth?: "short" | "wide";
       equationNumber?: string;
+      /** The tag of each row, when the display prints them one by one. */
+      equationRows?: readonly string[];
       mathGroup?: "roman" | "sans" | "mono" | "italic" | "bold" | "argument";
+      /** A box moved up from the baseline, or down when negative. */
+      raise?: InkLength;
+      /** A box without a width of its own, which prints over what is on this side of it. */
+      lap?: "left" | "right" | "center";
+      /** The class of the one atom that TeX makes of these contents. It decides their spacing. */
+      mathClass?:
+        | "ordinary"
+        | "operator"
+        | "binary"
+        | "relation"
+        | "opening"
+        | "closing"
+        | "punctuation"
+        | "inner";
+      /** A whole formula inside text. Its first and last operators have no outer space. */
+      formula?: true;
       color?: string;
       scale?: number;
       level?: number;
       accent?: string;
+      /** The accent goes below the contents. */
+      under?: true;
       annotation?: InkNode;
       items: InkNode[];
     }
@@ -146,7 +201,9 @@ export type InkNode =
       base: InkNode;
       sup?: InkNode;
       sub?: InkNode;
-      placement?: "stacked" | "side" | "auto";
+      /** "before" puts the pair to the left of the base. A stretchable relation
+       * keeps its labels above and below even inline. */
+      placement?: "stacked" | "stretch" | "side" | "before" | "auto";
     }
   | { kind: "block"; block: InkEmbeddedBlock };
 
@@ -170,12 +227,7 @@ export type InkAction =
   | "strike"
   | "clearFormatting"
   | "paragraph"
-  | "heading1"
-  | "heading2"
-  | "heading3"
-  | "heading1Unnumbered"
-  | "heading2Unnumbered"
-  | "heading3Unnumbered"
+  | `heading${0 | 1 | 2 | 3 | 4 | 5}${"" | "Unnumbered"}`
   | "toggleHeadingNumbered"
   | "quote"
   | "quotation"
@@ -368,6 +420,10 @@ export interface InkSlide {
   readonly subtitle?: InkNode;
   readonly items: readonly InkNode[];
 }
+export type InkTitlePart =
+  | { kind: "text" | "literal"; text: string }
+  | { kind: "math"; text: string; expression: string };
+
 export interface InkBlock {
   /** Inspect this group through its originating invocation. */
   readonly generatedInvocation?: boolean;
@@ -387,6 +443,10 @@ export interface InkBlock {
   readonly slideTitleRoles?: readonly ("title" | "subtitle" | "author" | "institute" | "date")[];
   readonly slideTitleArtwork?: string;
   readonly slideScale?: number;
+  /** Unresolved title tokens stay visible alongside text and inline math. */
+  readonly titleParts?: readonly (readonly InkTitlePart[])[];
+  /** Corresponding body declaration, when the line came from one. */
+  readonly titleTargets?: readonly (number | undefined)[];
   readonly titleNoteCount?: number;
   readonly titleArtworks?: readonly {
     readonly id: string;
@@ -398,6 +458,7 @@ export interface InkBlock {
   readonly noteStart?: number;
   readonly noIndent?: boolean;
   readonly heading?: {
+    /** 0 for a chapter, 1 for a section, and so on. */
     level: number;
     number: string;
     numbered?: boolean;
@@ -465,7 +526,7 @@ export interface InkBlock {
     readonly widths?: readonly (string | undefined)[];
     readonly parts: readonly InkNode[];
   };
-  readonly protectedBlock?: { readonly label: string };
+  readonly protectedBlock?: { readonly label: string; readonly formula?: string };
   readonly contents?: {
     readonly heading: string;
     readonly items: readonly {
@@ -481,6 +542,8 @@ export interface InkBlock {
   };
   readonly table?: {
     readonly cells: InkCell[][];
+    /** Material before a row or after the final row, outside rectangular selections. */
+    readonly annotations?: ReadonlyMap<number, readonly InkNode[]>;
     readonly presentation?: {
       readonly columnWidths: readonly (number | null)[];
       readonly naturalColumns?: readonly boolean[];
@@ -504,6 +567,8 @@ export interface InkBlock {
     readonly borderless?: boolean;
   };
   readonly paragraph?: boolean;
+  /** A prose paragraph with inline structure that requires semantic layout. */
+  readonly richParagraph?: true;
   /** Blank line separating this prose from the next paragraph. */
   readonly paragraphBreak?: true;
 
@@ -514,6 +579,7 @@ export interface InkBlock {
     from: number;
     text: string;
     math: boolean;
+    address?: "literal" | "argument";
     cellBoundary?: true;
     part?: "numerator" | "denominator";
     cell?: { row: number; column: number };
@@ -531,6 +597,9 @@ export interface InkSelection {
   matrix?: "cell" | "grid";
   from: InkPoint;
   to: InkPoint;
+  /** Display offsets of fixed symbols selected beyond the editable endpoints. */
+  printedFrom?: number;
+  printedTo?: number;
   cells?: { top: number; bottom: number; left: number; right: number };
 }
 export interface InkClipboardPayload {
@@ -574,6 +643,8 @@ export interface InkDocument {
   readonly revision: number;
   readonly canUndo?: boolean;
   readonly canRedo?: boolean;
+  /** Opaque equality key across fresh projections. May have duplicates. */
+  blockIdentity?(index: number): string;
   block(index: number): InkBlock;
   /** A pending input is displayed at the caret until the compiler can commit it. */
   typeText?(
@@ -588,12 +659,17 @@ export interface InkDocument {
     point: InkPoint,
     text: string,
   ): { preview: string; choices?: readonly InkChoice[] } | boolean;
-  replace(revision: number, point: InkPoint, text: string): boolean;
+  replace(revision: number, point: InkPoint, text: string, typingGroup?: object): boolean;
   /** One atomic change, with one update per field in document order. */
   replaceFields?(revision: number, updates: readonly { point: InkPoint; text: string }[]): boolean;
   selectionSteps?(point: InkPoint): readonly InkSelection[];
   selectionBounds?(from: InkPoint, to: InkPoint): InkSelection;
-  selection?(version: number, from: InkPoint, to: InkPoint): string | null;
+  selection?(
+    version: number,
+    from: InkPoint,
+    to: InkPoint,
+    unit?: InkSelection["unit"],
+  ): string | null;
   replaceCells?(
     version: number,
     from: InkPoint,
@@ -607,6 +683,7 @@ export interface InkDocument {
     to: InkPoint,
     value: string,
     unit?: InkSelection["unit"],
+    typingGroup?: object,
   ): boolean;
   /** Resolve an original private copy only for a direct same-origin transfer. */
   localClipboardSource?(payload: InkClipboardPayload): string | undefined;
@@ -628,8 +705,9 @@ export interface InkDocument {
   command?(revision: number, point: InkPoint, end: number, command: InkCommand): boolean;
   history(redo: boolean): boolean;
   subscribe(
-    // When supplied, dirty lists the exact changed rows in a same-length
-    // document. The range remains a conservative fallback for older views.
+    // With a length change the range is the splice and dirty contains
+    // additional dependent rows in post-splice coordinates. With no length
+    // change dirty contains all affected rows and overrides the range.
     listener: (
       point: InkPoint,
       changedAt?: number,

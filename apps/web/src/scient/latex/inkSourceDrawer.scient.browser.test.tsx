@@ -96,22 +96,37 @@ it("keeps ordinary prose full width and opens a preview for inline math", async 
       .poll(() => root.querySelector('[aria-label="Local preview"]')?.textContent)
       .toContain("predicted");
     await userEvent.keyboard("{Escape}");
-    expect(document.activeElement).toBe(input());
-    input()!.setSelectionRange(8, 8);
+    async function selectRun(start: number, end: number) {
+      const run = root.querySelector('[contenteditable="true"]');
+      expect(run).toBeTruthy();
+      expect(document.activeElement).toBe(run);
+      document
+        .getSelection()!
+        .setBaseAndExtent(
+          run!.querySelector('[data-ink-field="0"]')!.firstChild!,
+          start,
+          run!.querySelector('[data-ink-field="0"]')!.firstChild!,
+          end,
+        );
+      await expect
+        .poll(() => [input()!.selectionStart, input()!.selectionEnd])
+        .toEqual([start, end]);
+    }
+    await selectRun(8, 8);
     open()!.click();
     await expect.poll(() => drawer()?.selectionStart).toBe(8);
     action("Open in Source")!.click();
     expect(revealed).toBe(initial.indexOf("The predicted") + 8);
     await expect.poll(drawer).toBeNull();
     input()!.focus();
-    input()!.setSelectionRange(4, 13);
+    await selectRun(4, 13);
     open()!.click();
     await expect.poll(() => drawer()?.value).toBe("predicted");
     expect([drawer()!.selectionStart, drawer()!.selectionEnd]).toEqual([0, 9]);
     expect(action("Delete block")).toBeNull();
     await userEvent.keyboard("{Escape}");
     expect([input()!.selectionStart, input()!.selectionEnd]).toEqual([4, 13]);
-    input()!.setSelectionRange(0, 0);
+    await selectRun(0, 0);
     await userEvent.keyboard("{Tab}");
     open()!.click();
     await expect.poll(() => drawer()?.value).toBe("\\frac{a+b}{c}");

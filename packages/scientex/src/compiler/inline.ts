@@ -140,6 +140,9 @@ export function commentEnd(source: string, from: number): number {
 // Stop all inline readers at the same depth and let the block retain its source.
 export const MAX_INLINE_DEPTH = 64;
 
+/** Maximum size of a replacement template and growth over the written call. */
+const MAX_REPLACEMENT_LENGTH = 16_384;
+
 /** Rendering and source mapping use the same supported inline grammar. */
 export function inlinePiece(
   source: string,
@@ -438,7 +441,11 @@ function drawnMacroAt(
   if (!call || opaque.has(call[1]!)) return null;
   const definition = preambleLiteralDefinitions(setup).get(call[1]!);
   // A line break in the read (comment-masked) body may be a comment that joins the lines.
-  if (!definition?.args || definition.body.length > 16_384 || /[\r\n]/u.test(definition.body))
+  if (
+    !definition?.args ||
+    definition.body.length > MAX_REPLACEMENT_LENGTH ||
+    /[\r\n]/u.test(definition.body)
+  )
     return null;
   const read = readLatexSignature(source, at + call[0].length, "m".repeat(definition.args));
   if (!read) return null;
@@ -483,9 +490,10 @@ function drawnMacroAt(
       (/\\+$/u.exec(expansion)?.[0].length ?? 0) % 2
     )
       return null;
+    if (expansion.length + value.length > raw.length + MAX_REPLACEMENT_LENGTH) return null;
     expansion += value;
   }
-  const content = parseInline(expansion, setup, depth + 1);
+  const content = readInline(expansion, setup, depth + 1, { replacement: true });
   if (!content || !drawableProse(content)) return null;
   return {
     end: read.end,
@@ -752,9 +760,17 @@ export function readInline(
   source: string,
   setup?: LatexVisualSetup,
   depth = 0,
-  marks: readonly string[] = [],
-  scoped = false,
-  runs: LatexWrapperRuns = new Map(),
+  {
+    marks = [],
+    scoped = false,
+    runs = new Map(),
+    replacement = false,
+  }: {
+    marks?: readonly string[];
+    scoped?: boolean;
+    runs?: LatexWrapperRuns;
+    replacement?: boolean;
+  } = {},
 ): JSONContent[] | null | undefined {
   if (depth > MAX_INLINE_DEPTH) return undefined;
   const nodes: JSONContent[] = [];
@@ -772,7 +788,12 @@ export function readInline(
       const { value, end } = wrapper.body;
       if (!value) nodes.push(wrappedInlineNode(wrapper, currentMarks));
       else {
-        const content = readInline(value, setup, depth + 1, currentMarks, scoped, runs);
+        const content = readInline(value, setup, depth + 1, {
+          marks: currentMarks,
+          scoped,
+          runs,
+          replacement,
+        });
         if (!content) return content;
         for (const child of content) nodes.push(wrappedInlineNode(wrapper, currentMarks, child));
       }
@@ -791,13 +812,16 @@ export function readInline(
         end: piece.end,
         node: sourcePieceNode(source.slice(at, piece.end), "", "", currentMarks),
       };
+    // The readers below give calls and source pieces, which a drawn replacement cannot hold.
+    // Expanding them first would repeat the work for every copy of a nested argument.
+    if (!piece && replacement) return null;
     if (!piece) piece = conditionalPieceAt(source, at, setup, currentMarks);
     if (!piece && setup) {
       const call = LATEX_CONTROL_WORD.exec(source.slice(at));
       const macro =
         call && !setup.opaque?.commands.has(call[1]!) ? setup.math.macros[call[1]!] : undefined;
       const body =
-        macro?.args === 0 && macro.def.length <= 16_384
+        macro?.args === 0 && macro.def.length <= MAX_REPLACEMENT_LENGTH
           ? parseInline(macro.def, undefined, depth + 1)
           : null;
       if (call && macro && body && drawableProse(body)) {
@@ -836,14 +860,12 @@ export function readInline(
       continue;
     }
     const children = piece.group
-      ? readInline(
-          source.slice(piece.group.from, piece.group.to),
-          setup,
-          depth + 1,
-          piece.group.marks,
-          true,
+      ? readInline(source.slice(piece.group.from, piece.group.to), setup, depth + 1, {
+          marks: piece.group.marks,
+          scoped: true,
           runs,
-        )
+          replacement,
+        })
       : [piece.node!];
     if (!children) return children;
     for (const node of children) {

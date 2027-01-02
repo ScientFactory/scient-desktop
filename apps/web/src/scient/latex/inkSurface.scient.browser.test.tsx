@@ -17,8 +17,7 @@ import { assembleLatexProject } from "./latexProjectContext";
 import { planVisualProjectEdit } from "./latexProjectVisual";
 import { createLatexEditorSourceSnapshot, invertLatexSourcePatches } from "./latexSourceEditPlan";
 import { rangeFixture } from "./scientTeXRangeFixture";
-import { createInkSession } from "./scientTeX/inkDocument";
-import { createLayout } from "@scientfactory/ink/ink/layout";
+
 import { readStoredRecovery, removeRecovery } from "./scientTeX/visualRecovery";
 import {
   clearVisualDraft,
@@ -27,12 +26,6 @@ import {
 } from "./scientTeX/visualDrafts";
 import { parkUnappliedInput } from "./scientTeX/visualRecovery";
 import { compileScientTeX } from "./latexVisualDocument";
-import {
-  CSS_PIXELS_PER_INCH,
-  latexVisualLayoutProfile,
-  TEX_POINTS_PER_INCH,
-} from "./latexVisualLayout";
-
 function Chat({ send }: { send: (text: string, elapsed: number) => void }) {
   const editorRef = useRef<ComposerPromptEditorHandle>(null);
   const [draft, setDraft] = useState({ value: "", cursor: 0 });
@@ -121,30 +114,9 @@ it("jumps directly to page 30, edits the second denominator, saves, recovers ref
     expect(root.textContent).not.toContain("Use standard Visual");
 
     const scroll = root.querySelector<HTMLElement>("[data-scient-ink]")!;
-    expect(scroll.querySelectorAll("canvas").length).toBeLessThan(40);
+    expect(scroll.querySelectorAll("[data-block]").length).toBeLessThan(40);
     expect(root.querySelectorAll(".ProseMirror")).toHaveLength(1);
-    const layer = scroll.querySelector("textarea")!.parentElement!;
     const input = scroll.querySelector("textarea")!;
-
-    // Compute exact stop position using Visual's real layout profile and zoom scale.
-    const profile = latexVisualLayoutProfile(f.read().editorSnapshot.setupSource);
-    const contentWidth = Math.round(
-      (profile.paperWidthIn - profile.marginLeftIn - profile.marginRightIn) * CSS_PIXELS_PER_INCH,
-    );
-    const fontSize = Math.round((profile.fontSizePt * CSS_PIXELS_PER_INCH) / TEX_POINTS_PER_INCH);
-    const paper = createInkSession(f.doc, f.read().editorSnapshot, {
-      write: f.write,
-      reveal: () => {},
-    }).paper;
-    const display = paper.block(target);
-    const plan = createLayout(document.createElement("canvas").getContext("2d")!).layout(
-      display.tree!,
-      contentWidth,
-      fontSize,
-      display.display,
-      paper.paragraphLayout?.(target),
-    );
-    const stop = plan.stops.find((s) => s.offset === display.fields[8]!.from + 1)!;
 
     // Jump directly to the sheet containing block `target`.
     const start = performance.now();
@@ -161,14 +133,16 @@ it("jumps directly to page 30, edits the second denominator, saves, recovers ref
       targetEl = scroll.querySelector<HTMLElement>('[data-block="' + target + '"]');
     }
     expect(targetEl).toBeTruthy();
-    const blockRect = targetEl!.getBoundingClientRect();
-    const scale =
-      layer.offsetWidth > 0 ? layer.getBoundingClientRect().width / layer.offsetWidth : 1;
-    layer.dispatchEvent(
+    // Use the actual typeset denominator, including the current zoom.
+    const denominator = targetEl!.querySelector('[data-ink-field="8"]')!;
+    expect(denominator.textContent).toBe("2");
+    denominator.scrollIntoView({ block: "center" });
+    const rect = denominator.getBoundingClientRect();
+    denominator.dispatchEvent(
       new PointerEvent("pointerdown", {
         bubbles: true,
-        clientX: blockRect.left + stop.x * scale,
-        clientY: blockRect.top + (stop.y - 4) * scale,
+        clientX: rect.right - 1,
+        clientY: rect.top + rect.height / 2,
       }),
     );
     expect(document.activeElement === input).toBe(true);
@@ -217,7 +191,7 @@ it("jumps directly to page 30, edits the second denominator, saves, recovers ref
     await userEvent.keyboard("{Enter}");
     expect(sent).toEqual(["helloworld"]);
     await expect.poll(() => chat.textContent).toBe("");
-    expect(scroll.querySelectorAll("canvas").length).toBeLessThan(40);
+    expect(scroll.querySelectorAll("[data-block]").length).toBeLessThan(40);
     expect(input.value).toBe("271234567890");
     console.info("Ink synchronous click and input handlers (ms)", click, times);
     input.focus();
@@ -294,7 +268,7 @@ it("connects Visual toolbar, shortcuts, outline, search, zoom and table tools to
     expect(root.querySelector('[role="toolbar"][aria-label="Writing tools"]')).toBeTruthy();
     expect(root.querySelector(".scient-latex-page-sheet")).toBeTruthy();
 
-    // Focus the paragraph ("Hello world") and format via Visual's keyboard shortcut (Ctrl+B).
+    // Focus the paragraph ("Hello world") and format via Visual's platform shortcut.
     const input = root.querySelector<HTMLTextAreaElement>("[data-scient-ink] textarea")!;
     input.focus();
     await userEvent.keyboard("{Tab}");
@@ -307,7 +281,9 @@ it("connects Visual toolbar, shortcuts, outline, search, zoom and table tools to
       root.querySelector('.scient-latex-reader-footer [aria-label="Edit LaTeX"] svg'),
     ).toBeTruthy();
     input.setSelectionRange(0, 5);
-    await userEvent.keyboard("{Control>}b{/Control}");
+    await userEvent.keyboard(
+      isMacPlatform(navigator.platform) ? "{Meta>}b{/Meta}" : "{Control>}b{/Control}",
+    );
     expect(f.read().document.source).toContain("\\textbf{Hello} world");
 
     await expect
@@ -325,6 +301,22 @@ it("connects Visual toolbar, shortcuts, outline, search, zoom and table tools to
     await expect.poll(() => redoBtn.disabled).toBe(false);
     redoBtn.click();
     await expect.poll(() => f.read().document.source).toContain("\\textbf{Hello} world");
+    undoBtn.click();
+    await expect.poll(() => f.read().document.source).toBe(f.initial);
+
+    // The deeper heading levels in the Text menu must be actual commands.
+    input.focus();
+    await userEvent.click(root.querySelector<HTMLButtonElement>('button[aria-label="Text"]')!);
+    const menuItem = (role: string, label: string) =>
+      [...document.querySelectorAll<HTMLElement>(`[role="${role}"]`)].find(
+        (el) => el.textContent?.trim() === label,
+      );
+    await expect.poll(() => menuItem("menuitem", "Paragraph style")).toBeTruthy();
+    await userEvent.hover(menuItem("menuitem", "Paragraph style")!);
+    await expect.poll(() => menuItem("menuitemradio", "Paragraph heading")).toBeTruthy();
+    expect(menuItem("menuitemradio", "Chapter")).toBeUndefined();
+    await userEvent.click(menuItem("menuitemradio", "Paragraph heading")!);
+    await expect.poll(() => f.read().document.source).toContain("\\paragraph{Hello world}");
     undoBtn.click();
     await expect.poll(() => f.read().document.source).toBe(f.initial);
 
@@ -986,7 +978,14 @@ it("renders unsupported blocks as in-place protected cards in Ink, handles read-
       Worker.prototype.postMessage = post;
     }
     retry()!.click();
-    await expect.poll(() => input.value, { timeout: 15000 }).toBe("Fresh paragraph");
+    // The original paragraph no longer exists. Verify the new view before
+    // explicitly focusing it, so typing cannot land in a replacement field.
+    await expect
+      .poll(() => root.querySelector('[data-block="0"]')?.textContent, { timeout: 15000 })
+      .toContain("Fresh paragraph");
+    expect(document.activeElement).not.toBe(input);
+    input.focus();
+    expect(input.value).toBe("Fresh paragraph");
     expect(input.readOnly).toBe(false);
     expect(retry()).toBeUndefined();
 
@@ -1618,7 +1617,10 @@ it("opens only the clicked Library source without moving the editing caret", asy
     );
     const input = root.querySelector<HTMLTextAreaElement>("[data-scient-ink] textarea")!;
     input.focus();
-    input.setSelectionRange(2, 2);
+    const run = root.querySelector('[contenteditable="true"]');
+    expect(document.activeElement).toBe(run);
+    document.getSelection()!.collapse(run!.querySelector('[data-ink-field="0"]')!.firstChild, 2);
+    await expect.poll(() => input.selectionStart).toBe(2);
     const modified = {
       modifiers: [isMacPlatform(navigator.platform) ? ("Meta" as const) : ("Control" as const)],
     };
@@ -1629,6 +1631,7 @@ it("opens only the clicked Library source without moving the editing caret", asy
       expect.anything(),
     );
     expect(input.selectionStart).toBe(2);
+    expect(document.getSelection()?.focusOffset).toBe(2);
     await userEvent.click(second!, modified);
     expect(open).toHaveBeenLastCalledWith([{ key: "two", locator: null }], null, expect.anything());
     await userEvent.click(second!);

@@ -6,5 +6,5 @@ export function latexDocumentHeadingStyles(documentClass: string) {
     (style) =>
       style.command !== "chapter" ||
       /^(?:report|book|memoir|scrreprt|scrbook)$/u.test(documentClass),
-  );
+  ).map((style) => (style.command === "chapter" ? { ...style, level: 0 as const } : style));
 }

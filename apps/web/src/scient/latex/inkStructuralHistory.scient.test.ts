@@ -1,3 +1,4 @@
+import { savedProjectHistory } from "./scientTeX/inkProjectHistory";
 import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
 import { expect, it } from "vite-plus/test";
 import type { MarkdownPersistenceLease } from "../markdownEditor/persistence/markdownPersistenceRegistry";
@@ -93,6 +94,9 @@ function open(body: string, declarations = "") {
       Array.from({ length: live.paper.length }, (_, i) => ({
         range: live.blockSource(i),
         fields: live.paper.block(i).fields.map((field) => field.text),
+        heading: live.paper.block(i).heading,
+        statement: live.paper.block(i).statement?.label,
+        separated: !!live.paper.block(i).paragraphBreak,
         generated: live.paper.block(i).generatedInvocation,
       }));
     expect(inspect(session)).toEqual(inspect(fresh));
@@ -103,6 +107,10 @@ function open(body: string, declarations = "") {
     history,
     lease,
     identity,
+    project: () => ({
+      ...identity(),
+      files: [{ ...identity(), contents: f.read().files.get(path)!.contents }],
+    }),
     mount,
     check,
     edit,
@@ -215,6 +223,125 @@ it("keeps ordinary edits on both sides of a structural replacement undoable in o
   expect(f.writes).toHaveLength(9);
 });
 
+it("restores a mixed line ending exactly before inserting deleted text at an older offset", () => {
+  const f = rangeFixture("Alpha.\r\n\r\nBeta.\n\nGamma delta epsilon.\n\nLast.");
+  const initial = f.initial.replaceAll("\r\n", "\n").replace("Alpha.\n\n", "Alpha.\r\n\r\n");
+  f.editSource(0, f.initial.length, initial);
+  const snap = f.read().editorSnapshot;
+  const session = createInkSession(compileScientTeX(initial), snap, {
+    read: f.read,
+    reveal: () => {},
+    write: f.write,
+  });
+  const p = session.paper;
+  const at = { block: 2, field: 0, caret: 6 };
+  expect(p.replaceSelection!(p.revision, at, { ...at, caret: 12 }, "")).toBe(true);
+  const first = initial.replace("delta ", "");
+  expect(session.current().source).toBe(first);
+  expect(
+    p.replaceSelection!(
+      p.revision,
+      { ...at, block: 0, caret: 3 },
+      { ...at, block: 1, caret: 2 },
+      "",
+    ),
+  ).toBe(true);
+  const second = session.current().source;
+  expect(second).not.toContain("\r");
+  for (const [redo, expected] of [
+    [false, first],
+    [false, initial],
+    [true, first],
+    [true, second],
+  ] as const) {
+    expect(p.history(redo)).toBe(true);
+    expect(session.current().source).toBe(expected);
+  }
+});
+
+it("does not reuse old block IDs when undo restores a deletion after a source rebuild", () => {
+  const f = open(["One", "Two", "Three"].map((t) => `\\section{${t}}`).join(gap) + gap + "End.");
+  const { paper } = f.session;
+  expect(paper.command!(0, { block: 1, field: 0, caret: 0 }, 0, { kind: "deleteBlock" })).toBe(
+    true,
+  );
+  const removed = f.session.current().source;
+  expect(f.edit("End.", "End." + gap + "More.")).toBe(true);
+  expect(paper.history(false)).toBe(true);
+  f.check(removed);
+  expect(paper.history(false)).toBe(true);
+  f.check(f.initial);
+  expect(paper.history(true)).toBe(true);
+  f.check(removed);
+});
+
+it("accepts a pending bibliography when the last keystroke has been published", () => {
+  const f = open("Intro." + gap + "See \\cite{k}." + gap + "\\bibliography{refs}");
+  const { paper } = f.session;
+  let applied = false;
+  const cancel = paper.subscribe(() => {
+    cancel();
+    applied = f.session.setBibliography({ records: [{ key: "k", label: "77", body: "Ref." }] });
+  });
+  expect(paper.replace(0, { block: 0, field: 0, caret: 1 }, "XIntro.")).toBe(true);
+  expect(applied).toBe(true);
+  expect(JSON.stringify(paper.block(1).tree)).toContain("77");
+  expect(paper.history(false)).toBe(true);
+  expect(f.session.current().source).toBe(f.initial);
+});
+
+function normalizingHost(before: string) {
+  const f = rangeFixture("One." + gap + "Two.");
+  const session = createInkSession(f.doc, f.read().editorSnapshot, {
+    read: f.read,
+    reveal: () => {},
+    write(request) {
+      const result = f.write(request);
+      if (!result.accepted || f.writes.length !== 3) return result;
+      const end = result.snapshot.source.indexOf(before);
+      expect(end).toBeGreaterThanOrEqual(0);
+      f.editSource(end, end, "\r\n");
+      const snapshot = f.read().editorSnapshot;
+      const { source } = snapshot;
+      const inverse = latexOwnedSourcePatch(source, 0, source.length, request.snapshot.source)!;
+      return { accepted: true, snapshot, inverseEdit: { source, patches: [inverse] } };
+    },
+  });
+  return { session, p: session.paper, initial: f.initial };
+}
+
+it("refuses a saved insertion when the host shifts its offset during an earlier undo", () => {
+  const { session, p, initial } = normalizingHost("ne.");
+  expect(p.replace(0, { block: 0, field: 0, caret: 0 }, "ne.")).toBe(true);
+  expect(p.replace(1, { block: 1, field: 0, caret: 1 }, "YTwo.")).toBe(true);
+  const edited = session.current().source;
+  expect(p.history(false)).toBe(true);
+  expect(p.canUndo).toBe(false);
+  expect(p.canUndo).toBe(false);
+  expect(p.canRedo).toBe(true);
+  expect(p.history(false)).toBe(false);
+  expect(session.current().source).toBe(initial.replace("One.", "\r\nne."));
+  expect(p.history(true)).toBe(true);
+  expect(session.current().source).toBe(edited);
+});
+
+it("replays the earlier edit if the host normalizes the last paragraph break during undo", () => {
+  const { session, p, initial } = normalizingHost("\\end{document}");
+  expect(p.replace(0, { block: 0, field: 0, caret: 1 }, "XOne.")).toBe(true);
+  expect(p.replace(1, { block: 1, field: 0, caret: 1 }, "YTwo.")).toBe(true);
+  const edited = session.current().source;
+  expect(p.history(false)).toBe(true);
+  const normalized = initial.replace("Two.", "Two.\r\n");
+  expect(session.current().source).toBe(normalized.replace("One.", "XOne."));
+  expect(p.canUndo).toBe(true);
+  expect(p.history(false)).toBe(true);
+  expect(session.current().source).toBe(normalized);
+  expect(p.canUndo).toBe(false);
+  expect(p.history(true)).toBe(true);
+  expect(p.history(true)).toBe(true);
+  expect(session.current().source).toBe(edited);
+});
+
 it("replaces one generated invocation with multiple blocks without serializing its expansion", () => {
   const f = open("\\entry{A}" + gap + "Tail.", macro);
   expect(f.session.paper.block(1).generatedInvocation).toBe(true);
@@ -261,6 +388,23 @@ it("records a multi-patch edit atomically and preserves redo across a denied wri
   expect(f.history.replay(true)).toBe(false);
   f.check(source.replace(opaque, "Accepted"));
   expect(f.writes).toHaveLength(5);
+});
+
+it("adopts an edit of protected text without indexing discarded fields", () => {
+  // An explicit direction mark has no editable slot. Comments alone are safe prose.
+  const f = open("Body. \u200f");
+  const { session, history } = f;
+  expect(session.paper.block(0).fields).toHaveLength(0);
+  const previous = f.identity();
+  const old = f.lease.getSnapshot();
+  const at = old.draftSource.indexOf("Body.");
+  f.editSource(at, at + 5, "Bod.");
+  history.accepted(f.lease, old, f.read().document.source);
+  const next = f.read().editorSnapshot;
+  expect(session.adopt(next, previous, f.identity())).toBe(false);
+  expect(session.adoptSource(next, previous, f.identity())).toBe(true);
+  expect(history.replay(false)).toBe(true);
+  expect(session.current().source).toBe(old.draftSource);
 });
 
 it("adopts a verified multi-block Source edit once and retains the chain on remount", () => {
@@ -314,8 +458,9 @@ it("restores undo and redo in their original order without reapplying saved chan
   const middle = "One." + gap + table;
   const delta = (before: string, after: string) => {
     expect(original.edit(before, after)).toBe(true);
-    expect(original.session.historyChange()).toBe("edit");
-    return original.session.historyDelta()!;
+    const { undo, redo } = savedProjectHistory(original.session, [original.lease]);
+    expect(redo).toEqual([]);
+    return undo.at(-1)!;
   };
   const first = delta("Start.", opaque);
   const second = delta(opaque, middle);
@@ -323,14 +468,14 @@ it("restores undo and redo in their original order without reapplying saved chan
   const fourth = delta("One.", "Fourth.");
   const f = open(middle);
   const { session } = f;
-  expect(session.restoreHistory([first, second], [fourth, third])).toBe(true);
+  expect(session.restoreProjectHistory(f.project(), [first, second], [fourth, third])).toBe(true);
   expect(f.writes).toHaveLength(0);
   expect(session.paper.canUndo).toBe(true);
   expect(session.paper.canRedo).toBe(true);
-  expect(session.restoreHistory([first, second], [])).toBe(false);
+  expect(session.restoreProjectHistory(f.project(), [first, second], [])).toBe(false);
   for (const body of [opaque, "Start."]) {
     expect(f.history.replay(false)).toBe(true);
-    expect(session.historyChange()).toBe("undo");
+    expect(session.paper.canRedo).toBe(true);
     f.check(f.initial.replace(middle, body));
   }
   expect(session.paper.history(false)).toBe(false);
@@ -341,7 +486,7 @@ it("restores undo and redo in their original order without reapplying saved chan
     "Fourth." + gap + "\\section{Three}",
   ]) {
     expect(session.paper.history(true)).toBe(true);
-    expect(session.historyChange()).toBe("redo");
+    expect(session.paper.canUndo).toBe(true);
     f.check(f.initial.replace(middle, body));
   }
   expect(session.paper.history(true)).toBe(false);
@@ -352,23 +497,27 @@ it("rejects a damaged stored chain as a unit without hiding newer edits", () => 
   const f = open("Text \u{1F4D6}" + gap + "Tail.");
   const { session } = f;
   const start = f.initial.indexOf("Text");
-  const valid = { start, removed: "Old", inserted: "Text" };
-  const stale = { start, removed: "Older", inserted: "Wrong" };
-  expect(session.restoreHistory([stale, valid], [])).toBe(false);
+  const valid = [{ path, start, removed: "Old", inserted: "Text" }];
+  const stale = [{ path, start, removed: "Older", inserted: "Wrong" }];
+  expect(session.restoreProjectHistory(f.project(), [stale, valid], [])).toBe(false);
   for (const offset of [
     f.initial.indexOf(gap) + 1,
     f.initial.indexOf("\u{1F4D6}") + 1,
     f.initial.length + 1,
   ]) {
-    expect(session.restoreHistory([valid], [{ start: offset, removed: "", inserted: "x" }])).toBe(
-      false,
-    );
+    expect(
+      session.restoreProjectHistory(
+        f.project(),
+        [valid],
+        [[{ path, start: offset, removed: "", inserted: "x" }]],
+      ),
+    ).toBe(false);
   }
   expect(session.paper.canUndo).toBe(false);
   expect(session.paper.canRedo).toBe(false);
   expect(f.writes).toHaveLength(0);
   expect(f.edit("Tail.", opaque)).toBe(true);
-  expect(session.restoreHistory([valid], [])).toBe(false);
+  expect(session.restoreProjectHistory(f.project(), [valid], [])).toBe(false);
   expect(session.paper.history(false)).toBe(true);
   f.check(f.initial);
   expect(session.paper.history(false)).toBe(false);

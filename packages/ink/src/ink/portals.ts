@@ -2,7 +2,7 @@ import type { InkControls } from "../VisualInk";
 
 export function observePortals(
   controls: Pick<InkControls, "figures" | "artworks">,
-  painted: ReadonlyMap<number, { element: HTMLElement; plan: unknown }>,
+  painted: ReadonlyMap<number, HTMLElement>,
   heightsForPaper: () => number[],
   resize: (first: number, last: number) => void,
 ) {
@@ -43,8 +43,7 @@ export function observePortals(
     if (controls.figures) {
       const next = new Map<number, HTMLElement>();
       for (const [i, row] of painted) {
-        if (row.plan) continue;
-        const target = row.element.querySelector<HTMLElement>("[data-ink-figure]");
+        const target = row.querySelector<HTMLElement>("[data-ink-figure]");
         if (target) next.set(i, target);
       }
       if (next.size !== figures.size || Array.from(next).some(([i, el]) => figures.get(i) !== el)) {
@@ -57,8 +56,7 @@ export function observePortals(
     if (controls.artworks) {
       const next = new Map<string, HTMLElement>();
       for (const [i, row] of painted) {
-        if (row.plan) continue;
-        for (const target of row.element.querySelectorAll<HTMLElement>("[data-ink-artwork]")) {
+        for (const target of row.querySelectorAll<HTMLElement>("[data-ink-artwork]")) {
           const panelId = target.dataset.inkArtwork;
           if (panelId) next.set(i + ":" + panelId, target);
         }

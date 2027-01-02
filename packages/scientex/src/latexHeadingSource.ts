@@ -1,5 +1,20 @@
 import { latexSourceArgument } from "./latexSourceSyntax";
 
+export const LATEX_HEADING_COMMANDS: readonly string[] = [
+  "chapter",
+  "section",
+  "subsection",
+  "subsubsection",
+  "paragraph",
+  "subparagraph",
+];
+const HEADING = new RegExp(`^\\\\(${LATEX_HEADING_COMMANDS.join("|")})(?![A-Za-z@])(\\*?)`, "u");
+
+/** How deep a heading command stands: 0 for `\chapter`, 1 for `\section`, and so on. */
+export function latexHeadingLevel(command: string): number {
+  return LATEX_HEADING_COMMANDS.indexOf(command);
+}
+
 interface Range {
   readonly from: number;
   readonly to: number;
@@ -27,16 +42,19 @@ function argumentGap(source: string, at: number): number {
   return at + gap.length;
 }
 
+/** A heading the display can treat as one block, without losing following prose. */
+export function standaloneHeading(source: string) {
+  const heading = latexHeadingSource(source);
+  return heading && !source.slice(heading.end).trim() ? heading : null;
+}
+
 /**
  * Reads `\section*[Short]{Title}\label{key}` with the whitespace TeX allows
  * between those parts. Short titles stay authored bytes; only the long title
  * is projected. Comments between parts, and blank lines, are not headings.
  */
 export function latexHeadingSource(source: string, from = 0): LatexHeadingSource | null {
-  const match =
-    /^\\(chapter|section|subsection|subsubsection|paragraph|subparagraph)(?![A-Za-z@])(\*?)/u.exec(
-      source.slice(from),
-    );
+  const match = HEADING.exec(source.slice(from));
   if (!match) return null;
   const name = { from: from + 1, to: from + 1 + match[1]!.length };
   let at = argumentGap(source, from + match[0].length);

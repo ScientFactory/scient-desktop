@@ -1,6 +1,6 @@
+import { createMathRenderer } from "./mathRenderer";
 import "../mathCommandCompletion.css";
 import { trackProjectHistory } from "./inkProjectHistory";
-import { trackInkHistory } from "./inkSavedHistory";
 import { inkClipboardPort } from "./inkClipboardPort";
 import { highlightListing } from "./inkListing";
 import { useInkSourceDrawer } from "./useInkSourceDrawer";
@@ -27,6 +27,11 @@ import {
   latexCitationOpenItems,
   latexQuoteBefore,
 } from "../latexCitationOpen";
+import {
+  projectSelectionRange,
+  sameProjectFile,
+  type VisualProjectSource,
+} from "../latexProjectRanges";
 import { uploadLatexImage } from "../imageUpload";
 import { readerValue } from "./readerValue";
 import { isRecoveryUnstored, parkUnappliedInput } from "./visualRecovery";
@@ -37,6 +42,7 @@ import {
   whenInkClean,
   type InkDocumentOptions,
 } from "./useInkDocument";
+import { useInkInsertion } from "./useInkInsertion";
 import { useInkPaper } from "./useInkPaper";
 const EMPTY_INK_STATE: InkViewState = {
   active: null,
@@ -182,6 +188,7 @@ export function useInkViewport(options: InkDocumentOptions) {
   const { settings, setNotice } = options;
   const gt = useGT();
   const doc = useInkDocument(options);
+  const { prepareCommand, prepareResult } = useInkInsertion(options, doc);
   const { session, readOnly, bindingRef, canOpen } = doc;
   const { handleBlockFocus, handlePointFocus, handleDoubleClickPoint } = useInkSourceNavigation(
     settings,
@@ -285,7 +292,9 @@ export function useInkViewport(options: InkDocumentOptions) {
     const cwd = settings.cwd;
     const docPath = settings.rootRelativePath;
     void (async () => {
-      for (const file of files) {
+      let pending = prepareCommand();
+      for (const [index, file] of files.entries()) {
+        if (!pending) return;
         try {
           const uploaded = await uploadLatexImage(envId, {
             cwd,
@@ -293,13 +302,14 @@ export function useInkViewport(options: InkDocumentOptions) {
             file,
           });
           const caption = file.name.replace(/\.[^.]+$/u, "").replace(/[_-]+/gu, " ");
-          const ok = bindingRef.current?.command({
+          const ok = pending.insert({
             kind: "insertFigure",
             path: uploaded.relativePath,
             caption,
             width: "0.8\\linewidth",
           });
-          if (!ok) setNotice(gt`This change is unavailable here.`);
+          if (!ok) return;
+          if (index + 1 < files.length) pending = prepareCommand();
         } catch {
           setNotice(gt`Could not import the image. Use a PNG or JPEG under 20 MB.`);
         }
@@ -331,9 +341,21 @@ export function useInkViewport(options: InkDocumentOptions) {
 
   // An in-place rename changes the recovery key without replacing the
   // document. Keep the live selection, composition and scroll container.
+  const onUnavailable = useStableCallback(() => setNotice(labels.failed));
   const recoveryKey = useStableCallback(() => draftKey);
   const initialSessionRef = useRef(session);
   const mountedSessionRef = useRef<typeof session | null>(null);
+  // The host can be ahead of the displayed paper during a worker refresh.
+  // Keep the span map that actually supplied the live selection.
+  const mountedProject = useRef<VisualProjectSource | null>(null);
+  const readProject = doc.read;
+  const inProject = !!settings.readLiveProject;
+  const rememberProject = useStableCallback(() => {
+    const id = mountedSessionRef.current?.current().id;
+    if (!id || !inProject || mountedProject.current?.editorSnapshot.id === id) return;
+    const project = readProject();
+    if (project?.editorSnapshot.id === id) mountedProject.current = project;
+  });
 
   useImperativeHandle(settings.focusProse, () => () => bindingRef.current?.focus(), [bindingRef]);
 
@@ -345,6 +367,8 @@ export function useInkViewport(options: InkDocumentOptions) {
     const initialSession = initialSessionRef.current;
     const view = mountInk(paperHostRef.current, initialSession.paper, {
       toolbar: false,
+      onUnavailable,
+      renderMath: createMathRenderer(),
       clipboardPort: inkClipboardPort(),
       scrollContainer: visualScroll.current,
       pageMetrics: initialPageMetrics.current,
@@ -384,6 +408,7 @@ export function useInkViewport(options: InkDocumentOptions) {
     livePage.set(view.page());
     const unsubscribe = view.subscribe(() => {
       const next = view.snapshot();
+      if (next.active) rememberProject();
       setInkState((prev) => (sameToolbarInkState(prev, next) ? prev : next));
       setPageCount((current) => (current === next.pageCount ? current : next.pageCount));
     });
@@ -393,6 +418,7 @@ export function useInkViewport(options: InkDocumentOptions) {
       unsubscribe();
       bindingRef.current = null;
       mountedSessionRef.current = null;
+      mountedProject.current = null;
       view.unmount();
       if (held && !isRecoveryUnstored(held)) draft(false);
       editing(false);
@@ -400,10 +426,12 @@ export function useInkViewport(options: InkDocumentOptions) {
   }, [
     bindingRef,
     initialPageMetrics,
+    rememberProject,
     visualScroll,
     watchPosition,
     canOpen,
     recoveryKey,
+    onUnavailable,
     editing,
     draft,
     opened,
@@ -430,11 +458,24 @@ export function useInkViewport(options: InkDocumentOptions) {
     const view = bindingRef.current;
     if (!canOpen || !view || mountedSessionRef.current === session) return;
     return whenInkClean(view, () => {
+      const previous = mountedSessionRef.current;
+      const before = mountedProject.current;
+      const after = readProject();
+      mountedProject.current = null;
       mountedSessionRef.current = session;
       // A worker may have been projecting for a while. Keep the position
       // the reader reached in the meantime, even after a failed retry.
       const top = view.scrollTop();
-      view.replaceDocument(session.paper);
+      view.replaceDocument(session.paper, (oldIndex, newIndex) => {
+        if (!before && !inProject) return true;
+        if (!previous || !before || !after) return false;
+        const first = previous.blockSource(oldIndex);
+        const second = session.blockSource(newIndex);
+        if (!first || !second) return false;
+        const a = projectSelectionRange(before, previous.current().id, first)?.physical;
+        const b = projectSelectionRange(after, session.current().id, second)?.physical;
+        return sameProjectFile(a, b);
+      });
       syncZoomFrame();
       view.setScrollTop(top);
       const nextSnap = view.snapshot();
@@ -442,7 +483,7 @@ export function useInkViewport(options: InkDocumentOptions) {
       setPageCount(view.pageCount());
       livePage.set(view.page());
     });
-  }, [bindingRef, canOpen, session, syncZoomFrame, livePage]);
+  }, [bindingRef, canOpen, session, syncZoomFrame, livePage, readProject, inProject]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keep Ink's read-only state synchronized with document permissions and recovery offers
   useLayoutEffect(() => {
@@ -494,31 +535,15 @@ export function useInkViewport(options: InkDocumentOptions) {
   ]);
 
   const historyOwner = settings.sourceSession;
-  const historyLease =
-    settings.singleFileDocument === true && settings.sourceOwner
-      ? settings.documentPersistence?.find(
-          (lease) => lease.documentId === settings.sourceOwner?.documentId,
-        )
-      : undefined;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- bind durable history to the current physical lease for a single-file paper
-  useLayoutEffect(() => {
-    if (canOpen && historyOwner && historyLease)
-      return trackInkHistory(draftKey, session, historyOwner, historyLease, () => {
-        if (mountedSessionRef.current === session) bindingRef.current?.refreshHistory();
-      });
-  }, [bindingRef, canOpen, draftKey, historyLease, historyOwner, session]);
-
   // A new array of leases is supplied on every publication. Keep the
   // subscription across typing, rebind only when actual membership changes.
-  const members =
-    settings.singleFileDocument === false && settings.sourceOwner?.files
-      ? JSON.stringify(settings.sourceOwner.files.map(({ path, documentId }) => [path, documentId]))
-      : null;
+  const members = settings.sourceOwner?.files
+    ? JSON.stringify(settings.sourceOwner.files.map(({ path, documentId }) => [path, documentId]))
+    : null;
   const projectInputs = useStableCallback(() => ({
     identity: settings.sourceOwner,
     leases: settings.documentPersistence,
   }));
-  const readProject = doc.read;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- follow the active physical project and its save acknowledgements
   useLayoutEffect(() => {
     if (!canOpen || !members || !historyOwner) return;
@@ -556,6 +581,8 @@ export function useInkViewport(options: InkDocumentOptions) {
     inkState,
     editing,
     handlePaperDrop,
+    prepareCommand,
+    prepareResult,
     connectPaper,
   };
 }

@@ -1,13 +1,36 @@
 import { type InkCommand, type InkDocument, type InkPoint } from "../display";
 import { statementStyle } from "./inkProse";
+import { canInsertLabelKey } from "../latexLabelKeys";
 import { type Entry } from "./inkProjection";
 import { plain, editTarget, type EditContext, type EditTarget } from "./inkEditContext";
 
+// The title holds only its own text. A new block asked for there goes to the start of the body.
+const insertsBlock = (cmd: InkCommand) =>
+  /^insert(?:Table|Block|Statement|Bibliography|Figure)$/u.test(cmd.kind) ||
+  ("display" in cmd && !!cmd.display);
+
+/** The first place in the body that takes a caret, past the title. */
+export function bodyPoint({ blocks, context }: EditContext): InkPoint | null {
+  const after = context.title?.bodyAfter;
+  const boundary = blocks.findIndex(({ block }) => block.id === after);
+  if (boundary < 0) return null;
+  const body = blocks.findIndex(
+    ({ title, view }, j) => j > boundary && !title && view.fields.length,
+  );
+  return body < 0 ? null : { block: body, field: 0, caret: 0 };
+}
+
 export function createCommand(edit: EditContext, transform: NonNullable<InkDocument["transform"]>) {
-  const { blocks, eol, compile, compileFresh, insertBlocksAt, commit } = edit;
+  const { blocks, compile, compileFresh, insertBlocksAt, commit } = edit;
   function command(version: number, p: InkPoint, end: number, cmd: InkCommand) {
     if (version !== edit.revision) return false;
 
+    if (blocks[p.block]?.title && insertsBlock(cmd)) {
+      const body = bodyPoint(edit);
+      if (!body) return false;
+      p = body;
+      end = 0;
+    }
     const targetEdit = editTarget(blocks, p, end);
     if (!targetEdit) return false;
     // A matched handler may refuse an edit. Only undefined continues dispatch.
@@ -23,6 +46,7 @@ export function createCommand(edit: EditContext, transform: NonNullable<InkDocum
 
   function insertStructure(targetEdit: EditTarget, cmd: InkCommand): boolean | undefined {
     const { i, current, p, end, before } = targetEdit;
+    const eol = edit.lineEnd(i);
     if (cmd.kind === "insertTable") {
       const rows = Math.max(1, Math.min(20, Math.floor(cmd.rows)));
       const cols = Math.max(1, Math.min(10, Math.floor(cmd.columns)));
@@ -188,7 +212,9 @@ export function createCommand(edit: EditContext, transform: NonNullable<InkDocum
     if (cmd.kind === "insertReference" || cmd.kind === "insertCitation") {
       if (field.math || !cmd.key) return false;
       if (
-        cmd.kind === "insertReference" ? /[{}%\\\s]/u.test(cmd.key) : /[{}%\\\r\n]/u.test(cmd.key)
+        cmd.kind === "insertReference"
+          ? !canInsertLabelKey(cmd.key, edit.context.labels.has(cmd.key))
+          : /[{}%\\\r\n]/u.test(cmd.key)
       )
         return false;
       const commandName = cmd.kind === "insertReference" ? cmd.command : "cite";
@@ -210,6 +236,7 @@ export function createCommand(edit: EditContext, transform: NonNullable<InkDocum
 
   function editObject(targetEdit: EditTarget, cmd: InkCommand): boolean | undefined {
     const { i, k, current, p, before } = targetEdit;
+    const eol = edit.lineEnd(i);
     if (cmd.kind === "insertFigure") {
       if (!cmd.path || /[{}%\\\r\n]/u.test(cmd.path)) return false;
       const width = cmd.width ? `[width=${cmd.width}]` : "";
@@ -352,6 +379,7 @@ export function createCommand(edit: EditContext, transform: NonNullable<InkDocum
 
   function insertMath(targetEdit: EditTarget, cmd: InkCommand): boolean | undefined {
     const { i, k, current, field, p, end, before } = targetEdit;
+    const eol = edit.lineEnd(i);
     if (cmd.kind === "insertMatrix") {
       const rows = Math.max(1, Math.min(10, Math.floor(cmd.rows)));
       const cols = Math.max(1, Math.min(10, Math.floor(cmd.columns)));

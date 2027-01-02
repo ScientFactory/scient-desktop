@@ -3,6 +3,16 @@ import {
   type DocumentSourcePatch,
 } from "@scientfactory/scient-document/patches";
 
+/**
+ * New text with the line end of the file it goes into. The writer reads the assembled paper, which
+ * looks like CRLF as soon as one of its files is.
+ */
+export function withFileLineEnds(contents: string, text: string): string {
+  return contents.includes("\n") && !contents.includes("\r\n")
+    ? text.replaceAll("\r\n", "\n")
+    : text;
+}
+
 /** Boundary inserts name the side they own; synthetic project text has no owner. */
 export interface LatexOwnedSourcePatch extends DocumentSourcePatch {
   readonly insertionAffinity?: "before" | "after";
@@ -12,6 +22,8 @@ export interface LatexOwnedSourcePatch extends DocumentSourcePatch {
 export interface LatexSourceEdit {
   readonly source: string;
   readonly patches: readonly LatexOwnedSourcePatch[];
+  /** A replay restores the file's exact prior bytes, including mixed line endings. */
+  readonly preserveLineEndings?: true;
   /** One explicit, untrimmed selection. Insert at its leading physical byte and
    * delete the remaining selected bytes without deleting include directives. */
   readonly projectSelection?: true;
@@ -39,7 +51,9 @@ export interface LatexEditorSourceSnapshot {
 export interface LatexVisualEditRequest {
   readonly snapshot: LatexEditorSourceSnapshot;
   readonly edit: LatexSourceEdit;
-  /** A verified plain paragraph in the old projection. Never authorizes a write. */
+  /** Check the assembled paper and its actual includes before any project file is written. */
+  readonly acceptsProjection?: (source: string, setupSource: string) => boolean;
+  /** A paragraph edited within one literal prose field. Never authorizes a write. */
   readonly paragraph?: { readonly from: number; readonly to: number };
   /** Extra assertion for a known live field. Never a substitute for planning. */
   readonly expectedTarget?: {
@@ -63,7 +77,8 @@ export type LatexVisualEditOutcome =
       readonly accepted: true;
       readonly reusedAssembly?: boolean;
       readonly snapshot: LatexEditorSourceSnapshot;
-      readonly inverseEdit: LatexSourceEdit;
+      /** A synchronous listener may already have superseded the accepted edit. */
+      readonly inverseEdit: LatexSourceEdit | null;
     }
   | { readonly accepted: false; readonly reason: string };
 let nextSnapshot = 0;
@@ -83,13 +98,15 @@ export function createLatexEditorSourceSnapshot(
 
 const letter = (code: number) => (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
 
-/** Whether the offset falls after a command's backslash or between letters of its name. */
-function insideCommandName(source: string, offset: number): boolean {
+/** Back up to the command's backslash only when the offset splits its name. */
+export function latexCommandBoundaryBefore(source: string, offset: number): number {
   let start = offset;
   while (start > 0 && letter(source.charCodeAt(start - 1))) start--;
   let slashes = 0;
   while (start - slashes > 0 && source[start - slashes - 1] === "\\") slashes++;
-  return slashes % 2 === 1 && (start === offset || letter(source.charCodeAt(offset)));
+  return slashes % 2 === 1 && (start === offset || letter(source.charCodeAt(offset)))
+    ? start - 1
+    : offset;
 }
 
 function safeBoundary(source: string, offset: number): boolean {
@@ -99,17 +116,22 @@ function safeBoundary(source: string, offset: number): boolean {
   return !(
     (before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff) ||
     (before === 13 && after === 10) ||
-    insideCommandName(source, offset)
+    latexCommandBoundaryBefore(source, offset) !== offset
   );
 }
 
-/** Minimize a replacement only inside a range the producer already owns. Never infer its file. */
+/**
+ * Minimize a replacement only inside a range the producer already owns. Never infer its file.
+ * `tail` counts the characters after the caret. Typing a letter next to the same letter reads
+ * as an insertion on either side of it, and only the caret tells which one the writer made.
+ */
 export function latexOwnedSourcePatch(
   source: string,
   from: number,
   to: number,
   replacement: string,
   insertionAffinity?: LatexOwnedSourcePatch["insertionAffinity"],
+  tail?: number,
 ): LatexOwnedSourcePatch | null {
   if (
     !Number.isInteger(from) ||
@@ -121,17 +143,22 @@ export function latexOwnedSourcePatch(
     throw new RangeError("Invalid owned LaTeX source range");
   const original = source.slice(from, to);
   if (original === replacement) return null;
+  const kept =
+    tail !== undefined &&
+    Number.isInteger(tail) &&
+    tail >= 0 &&
+    tail <= replacement.length &&
+    original.endsWith(replacement.slice(replacement.length - tail))
+      ? tail
+      : undefined;
+  const limit = Math.min(original.length, replacement.length) - (kept ?? 0);
   let prefix = 0;
-  while (
-    prefix < original.length &&
-    prefix < replacement.length &&
-    original[prefix] === replacement[prefix]
-  )
-    prefix += 1;
+  while (prefix < limit && original[prefix] === replacement[prefix]) prefix += 1;
   while (prefix > 0 && (!safeBoundary(original, prefix) || !safeBoundary(replacement, prefix)))
     prefix -= 1;
-  let suffix = 0;
+  let suffix = kept ?? 0;
   while (
+    kept === undefined &&
     suffix < original.length - prefix &&
     suffix < replacement.length - prefix &&
     original[original.length - suffix - 1] === replacement[replacement.length - suffix - 1]

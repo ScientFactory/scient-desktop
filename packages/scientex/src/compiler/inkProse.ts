@@ -1,3 +1,10 @@
+import { hasCaretStop } from "./inkRuns";
+import { counterBlocks, type NumberedBlock } from "./inkCounterBlocks";
+import { numberDisplay } from "./inkEquationNumbers";
+import { displayOrigins, DisplayTags } from "./inkDisplayTags";
+import { abstractScope } from "./abstractScope";
+import { textSymbol, textAccent } from "./tokens";
+import { isBalancedLatexSlice, matchingEnvironmentEnd } from "./syntax";
 import { latexDocumentCommand } from "../latexDocumentStructure";
 import {
   latexListOverlayShown,
@@ -7,24 +14,59 @@ import {
 } from "../latexBeamer";
 import { latexFrontMatterText } from "../latexFrontMatter";
 import { slideMathOptions } from "./inkSlideMath";
+import type { LabelTarget, ReferenceReads } from "./inkReferenceReads";
+import {
+  bibliographyFor,
+  citationLabels,
+  readCitationCall,
+  renderCitation,
+  type CitationIndex,
+  type CitationLabel,
+  type InkBibliography,
+} from "./inkCitations";
+import { crossReferenceText } from "./inkCrossReference";
+import { captionCounter, captionKind } from "./inkCounterCommands";
+import { DocumentCounters, numberingInput, type DisplayShorthands } from "./inkCounters";
 import { sampleParagraphs } from "./inkSampleText";
 import { macroOrigins } from "./inkBlockMacros";
+import { expandMathMacro, type MacroArgument } from "./inkMathExpansion";
+import { latexConditionalEnd } from "../latexConditionalSpans";
+import { latexKnownConditional } from "@scientfactory/scient-document/latex";
+import { latexConditionalHere, latexOwnTextOf } from "../latexOwnText";
+import {
+  PROSE_EXPANSION_LIMIT,
+  fillProseWrapper,
+  openProseStyle,
+  printsProse,
+  projectProseExpansion,
+  proseCommands,
+  proseDefinition,
+  proseWordEnd,
+  proseWrapper,
+  readProseSwitches,
+  styledProse,
+  type ProseStyle,
+} from "./inkProseExpansion";
 import { SCIENTIFIC_ENVIRONMENTS } from "./rich";
-import { latexDocumentColors } from "../latexColorBoxes";
+import { latexDocumentColors, resolveLatexColor } from "../latexColorBoxes";
 import { plainTitle } from "./inkTitle";
-import { latexHeadingSource } from "../latexHeadingSource";
+import type { LatexVisualLayoutProfile } from "../latexVisualLayout";
+import { documentLengths } from "./inkMathLength";
+import { latexHeadingLevel, standaloneHeading } from "../latexHeadingSource";
+import { emptyMath, type DocumentMathMacro } from "../latexDocumentMacros";
 import { inlineLatexLiteral, latexInlineLiteralLocked } from "../latexLiteral";
-import { latexSourceArgument, latexWithoutComments, maskLatexSource } from "../latexSourceSyntax";
+import {
+  latexSourceArgument,
+  latexDelimitedOption,
+  latexVerbatimArgumentEnd,
+  latexWithoutComments,
+  maskLatexSource,
+} from "../latexSourceSyntax";
+import { leadingLabel } from "../latexLabelKeys";
 import type { LatexVisualSourceBlock } from "../latexVisualDocument";
 import type { LatexVisualSetup } from "./model";
 import { scoped, parseMath, type ParseMathOptions } from "./inkParse";
-import type {
-  InkBlock,
-  InkCitation,
-  InkNode,
-  InkRowPresentation,
-  InkReferenceEntry,
-} from "../display";
+import type { InkBlock, InkCitation, InkNode, InkRowPresentation } from "../display";
 
 // Keep targets tied to their exact occurrence even when labels are identical.
 const citationsByView = new WeakMap<
@@ -46,86 +88,39 @@ export interface CustomEnvironmentStyle {
   readonly scale?: number;
 }
 
-export interface InkBibliography {
-  readonly records: readonly (Omit<InkReferenceEntry, "label"> & { label?: string })[];
-  readonly compiled?: readonly (Omit<InkReferenceEntry, "label"> & { label?: string })[];
-}
-
-// Use actual citation order for the numeric preview. Generated bibliography
-// entries are presentation data, never offsets into the editable source.
-function bibliographyFor(
-  blocks: readonly LatexVisualSourceBlock[],
-  data: InkBibliography,
-  preamble: string,
-) {
-  const wanted = new Set<string>();
-  let all = false;
-  for (const block of blocks) {
-    if (!block.source.includes("cite") || block.node.attrs?.environment === "lstlisting") continue;
-    const text = latexWithoutComments(block.source);
-    for (const match of text.matchAll(
-      /\\(nocite|cite[pt]?|parencite|textcite|autocite|footcite)\s*(?:\[[^\]]*\]\s*){0,2}\{([^{}]+)\}/gu,
-    )) {
-      for (const item of match[2]!.split(",")) {
-        const key = item.trim();
-        if (key === "*" && match[1] === "nocite") all = true;
-        else if (key) wanted.add(key);
-      }
-    }
-  }
-  const byKey = new Map(data.records.map((entry) => [entry.key, entry]));
-  if (all) for (const key of byKey.keys()) wanted.add(key);
-  const compiled = data.compiled;
-  const entries =
-    compiled?.length &&
-    (all || compiled.length === wanted.size) &&
-    compiled.every(({ key }) => all || wanted.has(key))
-      ? compiled
-      : Array.from(wanted).flatMap((key) => byKey.get(key) ?? []);
-  // natbib records the short author, date and optional full author list in
-  // the label. Numeric modes ignore that metadata for the printed number.
-  const setup = latexWithoutComments(preamble);
-  const natbib = /\\usepackage\s*(?:\[([^\]]*)\])?\s*\{[^{}]*\bnatbib\b[^{}]*\}/u.exec(setup);
-  const numeric =
-    /\b(?:numbers|super)\b/u.test(natbib?.[1] ?? "") ||
-    /\\setcitestyle\{[^{}]*\b(?:numbers|super)\b/u.test(setup);
-  return entries.map((entry, index) => {
-    const match = natbib && entry.label && /^(.+?)\((\d{4}[a-z]?)\)/u.exec(entry.label);
-    if (match && !numeric) {
-      const author = match[1]!.trim(),
-        year = match[2]!;
-      return { ...entry, authorYear: { author, year }, label: author + ", " + year };
-    }
-    return { ...entry, label: (!match && entry.label) || String(index + 1) };
-  });
-}
+type HeadingPosition = { number: string; nextLevel?: number; startsPage?: boolean };
 
 export type InkContext = {
+  readonly reads?: ReferenceReads;
+  readonly listAccess?: LatexVisualSourceBlock["listAccess"];
   preamble: string;
+  abstractScope: ReturnType<typeof abstractScope>;
+  skipped: ReadonlySet<string>;
   fontScales: Readonly<Record<string, number>>;
   fontSizePt: number;
-  destinations: Map<string, number>;
-  equationTargets: Map<string, string>;
-  bibliography?: { block: number; entries: readonly InkReferenceEntry[] };
+  documentClass: string;
+  lengths: ReadonlyMap<string, number>;
+  /** A duplicate key has no unambiguous target. */
+  readonly labels: ReadonlyMap<string, LabelTarget | null>;
+  bibliography?: CitationIndex;
   title: ReturnType<typeof plainTitle>;
   setup: LatexVisualSetup | undefined;
   colors: Readonly<Record<string, string>>;
   statements: Map<string, NonNullable<InkBlock["statement"]>>;
-  algorithmNumbers: Map<string, string>;
   slideNumbers: Map<string, number>;
   slideTitles: Map<string, ReadonlyMap<string, string>>;
   customEnvs: Map<string, CustomEnvironmentStyle>;
-  citations: Map<string, string>;
-  numbers: Map<string, string>;
-  subfigures: Map<string, string>;
-  tableNumbers: Map<string, string>;
+  resolveLabel: ReturnType<typeof citationLabels>;
+  citations: Map<string, CitationLabel>;
+  /** Commands that stand for `\\begin` or `\\end` of a display, with its environment. */
+  displayShorthands: DisplayShorthands;
+  tracksEquationReferences: boolean;
   noteStarts: Map<string, number>;
-  pageLeads: Set<string>;
-  headingSuccessors: Map<string, number>;
-  figureNumbers: Map<string, string>;
-  equationNumbers: Map<string, string>;
-  nestedNumbers: Map<string, string[]>;
-  headings: Map<string, string>;
+  /** What a block prints before its caption, such as `Figure 2.1`. */
+  captionNumbers: Map<string, string>;
+  displayTags: Map<string, DisplayTags>;
+  headings: ReadonlyMap<string, HeadingPosition>;
+  readonly chapters: boolean;
   headingsList: readonly {
     readonly level: number;
     readonly number: string;
@@ -183,7 +178,7 @@ export function counterCommands(value: string) {
   const changes = [];
   let at = 0;
   const command =
-    /\s*\\(setcounter|addtocounter)\s*\{(section|subsection|subsubsection|equation|figure|table)\}\s*\{\s*([+-]?\d{1,9})\s*\}/uy;
+    /\s*\\(setcounter|addtocounter)\s*\{(chapter|section|subsection|subsubsection|equation|figure|table)\}\s*\{\s*([+-]?\d{1,9})\s*\}/uy;
   while (at < value.length) {
     command.lastIndex = at;
     const match = command.exec(value);
@@ -194,283 +189,261 @@ export function counterCommands(value: string) {
   return changes.length ? changes : undefined;
 }
 
-export const numberedDisplays = new WeakSet<InkNode>();
+/** Environments with no counter, where a `\label` names whatever surrounds them. */
+const UNNUMBERED_ENVIRONMENT =
+  /^(?:\{|begingroup|abstract|proof|center|flushleft|flushright|quote|quotation|verse|itemize|description|multicols\*?|minipage|widetext|sloppypar|landscape|framed|tiny|scriptsize|footnotesize|small|tabular[*xy]?|array|ruledtabular|threeparttable|adjustbox|appendix|appendices)$/u;
 
 export function inkContext(
   blocks: readonly LatexVisualSourceBlock[],
   preamble: string,
   fontScales: InkContext["fontScales"],
-  fontSizePt: number,
+  layout: LatexVisualLayoutProfile,
   setup?: LatexVisualSetup,
   external?: InkBibliography,
-  ruledTitle = false,
 ): InkContext {
   const colors = latexDocumentColors(preamble);
   const customEnvs = parseCustomEnvironments(preamble, colors, fontScales);
-  const numbers = new Map<string, string>(),
-    subfigures = new Map<string, string>(),
-    tableNumbers = new Map<string, string>(),
-    figureNumbers = new Map<string, string>(),
-    equationNumbers = new Map<string, string>(),
-    nestedNumbers = new Map<string, string[]>(),
-    headings = new Map<string, string>();
+  const labels = new Map<string, LabelTarget | null>();
+  const captionNumbers = new Map<string, string>(),
+    displayTags = new Map<string, DisplayTags>(),
+    headings = new Map<string, HeadingPosition>();
   const headingsList: { level: number; number: string; label: string }[] = [];
   const labelsList: { key: string; number: string; kind: string }[] = [];
   const citationsList: { key: string; number: string }[] = [];
-  const counters = [0, 0, 0];
-  let appendix = false;
-  let eqCounter = 0;
-  let eqPrefix = "";
-  let tableCounter = 0;
+  const input = numberingInput(preamble);
+  const skipped = new Set<string>();
+  const counters = new DocumentCounters(
+    input.preamble,
+    setup,
+    blocks.some((block) => block.source.trimStart().startsWith("\\chapter")),
+  );
+  const shorthands = displayShorthands(input.preamble);
+  const numbered = counterBlocks(blocks, input, shorthands);
   const noteStarts = new Map<string, number>();
-  const pageLeads = new Set<string>();
-  const headingSuccessors = new Map<string, number>();
+  let priorHeading: HeadingPosition | undefined;
   let noteNumber = 1;
   let startsPage = true;
-  let figureCounter = 0;
-  let algorithmCounter = 0;
   let slideCounter = 0;
   const statements: InkContext["statements"] = new Map();
-  const algorithmNumbers = new Map<string, string>();
   const slideNumbers = new Map<string, number>();
   const slideTitles = new Map<string, ReadonlyMap<string, string>>();
   let titleFields = new Map<string, string>();
-  const counts = new Map<string, number>();
-  const citations = new Map<string, string>();
-  const destinations = new Map<string, number>();
-  const equationTargets = new Map<string, string>();
+  const citations = new Map<string, CitationLabel>();
+  const resolveLabel = citationLabels(preamble);
   let bibliography: InkContext["bibliography"];
   let destination = -1;
-  const record = (key: string, value: string, kind: string) => {
-    if (numbers.has(key)) destinations.delete(key);
-    else destinations.set(key, destination);
-    numbers.set(key, numbers.has(key) ? "" : value);
-    if (kind === "equation") equationTargets.set(key, "(" + value + ")");
-    labelsList.push({ key, number: value, kind });
+  /** What a `\label` names where it stands. Undefined where a list or float has its own number. */
+  type Place =
+    | {
+        number: string;
+        kind: string;
+        type?: string;
+        subfigure?: string | undefined;
+        equationTarget?: string | undefined;
+      }
+    | undefined;
+  let place: Place = { number: "", kind: "heading" };
+  const record = (key: string, at: Place) => {
+    // A reference still leads to a label in a float whose number Visual cannot tell.
+    at ??= counters.float ? { number: "", kind: counters.float } : undefined;
+    if (!at) return;
+    const { kind, number, type = kind, subfigure, equationTarget } = at;
+    if (labels.has(key)) labels.set(key, null);
+    else
+      labels.set(key, {
+        number,
+        type,
+        destination,
+        subfigure,
+        equationTarget:
+          equationTarget ?? (kind === "equation" && number ? "(" + number + ")" : undefined),
+      });
+    labelsList.push({ key, number, kind });
   };
-
-  function scanEquationLabels(source: string, blockId?: string) {
-    const trimmed = source.trim();
-    if (trimmed.startsWith("\\begin{subequations}")) {
-      eqCounter++;
-      const base = eqPrefix + eqCounter;
-      if (blockId) equationNumbers.set(blockId, "(" + base + ")");
-      const outer = /^\\begin\{subequations\}\s*\\label\{([^{}\\%\s]+)\}/u.exec(trimmed);
-      if (outer) record(outer[1]!, base, "equation");
-      let sub = 0;
-      for (const m of trimmed.matchAll(/\\label\{([^{}\\%\s]+)\}/gu)) {
-        if (outer && m[1] === outer[1] && m.index < outer[0].length) continue;
-        sub++;
-        record(m[1]!, base + String.fromCharCode(96 + sub), "equation");
-      }
-      return;
+  const equationLabel = (key: string, value?: string, target?: string) => {
+    if (value === undefined) return record(key, place);
+    record(key, { number: value, kind: "equation", equationTarget: target });
+  };
+  const numberFor = (key: string) => labels.get(key)?.number;
+  /** Counts a heading and resolves the labels in its title. */
+  function numberHeading(command: string, keys: readonly string[]) {
+    const printed = counters.stepHeading(command);
+    if (printed) {
+      // cleveref calls everything after `\appendix` an appendix. hyperref names only its first level so.
+      const type = !counters.appendix
+        ? command
+        : command === "chapter" || (command === "section" && !counters.chapters)
+          ? "appendix"
+          : "appendix-" + command;
+      place = { number: printed.reference ?? "", kind: "heading", type };
     }
-    if (trimmed.startsWith("\\begin{equation}")) {
-      eqCounter++;
-      const num = eqPrefix + eqCounter;
-      if (blockId) equationNumbers.set(blockId, "(" + num + ")");
-      const label = /\\label\{([^{}\\%\s]+)\}/u.exec(trimmed);
-      if (label) record(label[1]!, num, "equation");
-      return;
-    }
-    if (
-      trimmed.startsWith("\\begin{align}") ||
-      trimmed.startsWith("\\begin{eqnarray}") ||
-      trimmed.startsWith("\\begin{gather}") ||
-      trimmed.startsWith("\\begin{multline}")
-    ) {
-      const lines = trimmed.split(/\\\\/u);
-      const firstEq = eqCounter + 1;
-      for (const line of lines) {
-        if (/\\(?:notag|nonumber)\b/u.test(line)) continue;
-        eqCounter++;
-        const num = eqPrefix + eqCounter;
-        const label = /\\label\{([^{}\\%\s]+)\}/u.exec(line);
-        if (label) record(label[1]!, num, "equation");
-      }
-      if (blockId && eqCounter >= firstEq)
-        equationNumbers.set(blockId, "(" + eqPrefix + firstEq + ")");
-    }
+    for (const label of keys) record(label, place);
+    return printed?.number ?? "";
   }
-
-  function scanNested(id: string, value: string) {
-    scanEquationLabels(value);
-    if (!value.startsWith("\\begin{equation}")) return;
-    const list = nestedNumbers.get(id) ?? [];
-    list.push("(" + eqPrefix + eqCounter + ")");
-    nestedNumbers.set(id, list);
+  /**
+   * Follows everything in one block that changes, prints or labels a number, in source order.
+   * Returns the numbers of the heading it is and of the statement that wraps it.
+   */
+  function scan({ parts }: NumberedBlock, { id, source }: LatexVisualSourceBlock) {
+    const tags = new DisplayTags(source);
+    const open: { env: string; outer: Place }[] = [];
+    let heading = "";
+    let statement: string | undefined;
+    let captioned = false;
+    for (const part of parts) {
+      if (part.kind === "change") {
+        const { change } = part;
+        counters.apply(change);
+        if (change.kind === "step" && change.labels)
+          place = {
+            number: counters.reference(change.name) ?? "",
+            kind: change.name === "equation" ? "equation" : (captionKind(change.name) ?? "heading"),
+            type: change.name,
+          };
+      } else if (part.kind === "appendix") {
+        const number = counters.startAppendix(part.command, part.starred);
+        if (number !== undefined) place = { number, kind: "heading", type: "appendix" };
+      } else if (part.kind === "matter") counters.startMatter(part.main);
+      else if (part.kind === "heading") heading = numberHeading(part.command, part.labels);
+      else if (part.kind === "label") {
+        if (!part.grouped || counters.float) record(part.key, part.grouped ? undefined : place);
+      } else if (part.kind === "continued") counters.continueFloat();
+      else if (part.kind === "panel") counters.skipPanel();
+      else if (part.kind === "caption") {
+        const caption = counters.stepCaption(part);
+        if (!part.starred)
+          place = caption && {
+            number: caption.reference ?? "",
+            kind: caption.float,
+            ...(caption.panel ? { subfigure: caption.number } : {}),
+          };
+        for (const label of part.labels) record(label, place);
+        // The page draws the first caption of a block as its own.
+        if (!caption || caption.panel || captioned) continue;
+        captioned = true;
+        if (caption.number)
+          captionNumbers.set(
+            id,
+            caption.float[0]!.toUpperCase() + caption.float.slice(1) + " " + caption.number,
+          );
+      } else if (part.kind === "uncounted") counters.forget("equation");
+      else if (part.kind === "display") {
+        const rows = numberDisplay(part, {
+          counters,
+          numberFor,
+          label: equationLabel,
+        });
+        if (part.at >= 0) {
+          tags.add(part.at, rows);
+          displayTags.set(id, tags);
+        }
+      } else if (part.kind === "open") {
+        const { env } = part;
+        const outer = place;
+        if (env === "subequations") {
+          place = { number: counters.startSubequations(), kind: "equation" };
+        } else {
+          const declaration = setup?.declarations.environments.get(env);
+          const number = counters.stepStatement(env, declaration?.counter);
+          if (!open.length) statement ??= number ?? "";
+          if (number !== undefined) place = { number, kind: "theorem", type: env };
+          else if (declaration?.kind === "theorem") {
+            if (!declaration.unnumbered) place = undefined;
+          } else if (captionCounter(env)) {
+            const inside = counters.openFloat(env);
+            if (!counters.float) place = undefined;
+            else if (inside !== undefined) place = { number: inside, kind: counters.float };
+          } else if (!UNNUMBERED_ENVIRONMENT.test(env)) place = undefined;
+        }
+        open.push({ env, outer });
+      } else {
+        const at = open.findLastIndex(({ env }) => env === part.env);
+        if (at >= 0) place = open.splice(at)[0]!.outer;
+      }
+    }
+    if (open.length) place = open[0]!.outer;
+    return { heading, statement };
   }
   for (const b of blocks) {
     destination++;
     const prologue = macroOrigins.get(b)?.prologue;
     if (prologue) {
-      eqPrefix = prologue.prefix ?? eqPrefix;
-      for (const [name, value] of prologue.counters) {
-        const level = ["section", "subsection", "subsubsection"].indexOf(name);
-        if (level >= 0) counters[level] = value;
-        else if (name === "equation") eqCounter = value;
-        else counts.set(name, value);
-      }
+      if (prologue.prefix !== undefined)
+        counters.apply({
+          kind: "format",
+          name: "equation",
+          value: prologue.prefix + "\\arabic{equation}",
+          global: false,
+          grouped: false,
+        });
+      for (const [name, value] of prologue.counters) counters.set(name, value);
     }
-    if (b.node.attrs?.kind === "documentCommand") {
-      const commands = counterCommands(b.source);
-      if (commands) {
-        for (const { name, add, value } of commands) {
-          const next = (current: number) => (add ? current + value : value);
-          if (name === "equation") eqCounter = next(eqCounter);
-          else if (name === "figure") figureCounter = next(figureCounter);
-          else if (name === "table") tableCounter = next(tableCounter);
-          else {
-            const level = ["section", "subsection", "subsubsection"].indexOf(name);
-            counters[level] = next(counters[level]!);
-          }
-        }
-        continue;
-      }
+    const block = numbered.read(destination);
+    const { source } = block;
+    // LaTeX never reads this block.
+    if (source !== b.source && !source.trim()) {
+      skipped.add(b.id);
+      continue;
     }
-    if (b.source.trim() === "\\appendix") {
-      appendix = true;
-      counters.fill(0);
-    }
-    if (startsPage) pageLeads.add(b.id);
+    const scanned = scan(block, b);
+    // A heading recovered from a raw block has the same number, neighbours
+    // and contents entry as one the inline parser could read on its own.
+    const info =
+      b.node.type === "heading" || b.node.type === "latexRawBlock"
+        ? standaloneHeading(b.source)
+        : null;
+    if (info) {
+      const level = latexHeadingLevel(info.command);
+      if (priorHeading && level) priorHeading.nextLevel = level;
+      const listed = !info.starred && level <= 3;
+      const number = listed ? scanned.heading : "";
+      priorHeading = { number, ...(startsPage && { startsPage: true }) };
+      headings.set(b.id, priorHeading);
+      if (listed)
+        headingsList.push({
+          level,
+          number,
+          label: b.source.slice(info.title.from, info.title.to).trim(),
+        });
+    } else priorHeading = undefined;
     startsPage = /^\s*\\(?:newpage|clearpage)\s*$/u.test(b.source);
     if (b.source.includes("\\footnote") && b.node.attrs?.environment !== "lstlisting") {
       noteStarts.set(b.id, noteNumber);
       noteNumber += b.source.match(/\\footnote\s*\{/gu)?.length ?? 0;
     }
     if (b.node.type === "latexRawBlock") {
-      const trimmedRaw = b.source.trim();
-      // Register labels inside raw blocks so cross-references in editable prose still resolve.
-      if (/^\\begin\{table\b/u.test(trimmedRaw)) {
-        tableCounter++;
-        tableNumbers.set(b.id, String(tableCounter));
-        const label = /\\label\{([^{}\\%\s]+)\}/u.exec(b.source);
-        if (label) record(label[1]!, String(tableCounter), "table");
-      } else if (/^\\begin\{figure\b/u.test(trimmedRaw)) {
-        figureCounter++;
-        const figNum = String(figureCounter);
-        figureNumbers.set(b.id, figNum);
-        const subRe = /\\begin\{subfigure\}[\s\S]*?\\end\{subfigure\}/gu;
-        const subLabels = new Set<string>();
-        let subIdx = 0;
-        for (const subMatch of b.source.matchAll(subRe)) {
-          const sl = /\\label\{([^{}\\%\s]+)\}/u.exec(subMatch[0]);
-          if (sl) {
-            subLabels.add(sl[1]!);
-            const letter = String.fromCharCode(97 + subIdx);
-            subfigures.set(sl[1]!, letter);
-            record(sl[1]!, figNum + letter, "figure");
-          }
-          subIdx++;
-        }
-        for (const lm of b.source.matchAll(/\\label\{([^{}\\%\s]+)\}/gu)) {
-          if (!subLabels.has(lm[1]!)) record(lm[1]!, figNum, "figure");
-        }
-      } else {
-        // Also index any figures nested inside a proof/statement raw block.
-        for (const figMatch of b.source.matchAll(/\\begin\{figure\b[\s\S]*?\\end\{figure\}/gu)) {
-          figureCounter++;
-          const fl = /\\label\{([^{}\\%\s]+)\}/u.exec(figMatch[0]);
-          if (fl) record(fl[1]!, String(figureCounter), "figure");
-        }
-        const envMatch = /^\\begin\{([A-Za-z]+)\}/u.exec(trimmedRaw);
-        const declaration = envMatch
-          ? setup?.declarations.environments.get(envMatch[1]!)
-          : undefined;
-        if (declaration?.kind === "theorem" && declaration.counter) {
-          const prefix = declaration.within === "section" ? counters[0] + "." : "";
-          const key = prefix + declaration.counter;
-          const count = (counts.get(key) ?? 0) + 1;
-          counts.set(key, count);
-          const num = prefix + count;
-          const label = statementBody(b.source, envMatch![1]!)?.label;
-          if (label) record(label, num, "theorem");
-          statements.set(b.id, {
-            label: declaration.title + (num ? " " + num : ""),
-            italic: declaration.style === "plain",
-            end: false,
-            environment: envMatch![1]!,
-          });
-        } else if (envMatch && (envMatch[1] === "proof" || envMatch[1] === "abstract")) {
-          const env = envMatch[1];
-          statements.set(b.id, {
-            label: env === "abstract" ? "Abstract" : "Proof",
-            italic: false,
-            end: env === "proof" && !!setup?.declarations.defaultProofEnd,
-            environment: env,
-          });
-        }
-        for (const eqMatch of b.source.matchAll(
-          /\\begin\{(equation|align|eqnarray|gather|subequations)\}[\s\S]*?\\end\{\1\}/gu,
-        )) {
-          scanNested(b.id, eqMatch[0]);
-        }
+      const env = /^\\begin\{([A-Za-z]+\*?)\}/u.exec(b.source.trim())?.[1];
+      const statement = env && existingStatementStyle(env, setup, scanned.statement);
+      if (statement) statements.set(b.id, statement);
+      else if (env === "proof" || env === "abstract") {
+        statements.set(b.id, {
+          label: env === "abstract" ? "Abstract" : "Proof",
+          italic: false,
+          end: env === "proof" && !!setup?.declarations.defaultProofEnd,
+          environment: env,
+        });
       }
       continue;
     }
     const attrs = b.node.attrs;
-    if (b.node.type === "latexDisplayMath") {
-      scanEquationLabels(b.source, b.id);
-    }
-    if (
-      attrs?.kind === "table" ||
-      ((b.node.type === "paragraph" || b.node.type === "latexScientific") &&
-        /\\begin\{(?:table|longtable)\b/u.test(b.source))
-    ) {
-      tableCounter++;
-      tableNumbers.set(b.id, String(tableCounter));
-      const label = /\\label\{([^{}\\%]+)\}/u.exec(b.source);
-      if (label) record(label[1]!.trim(), String(tableCounter), "table");
-    }
-    if (attrs?.kind === "figure" || attrs?.kind === "figureLayout") {
-      figureCounter++;
-      const figNum = String(figureCounter);
-      figureNumbers.set(b.id, figNum);
-      const panels = Array.isArray(attrs.sourceMeta?.panels) ? attrs.sourceMeta.panels : [];
-      const subLabels = new Set<string>();
-      panels.forEach(
-        (
-          panel: { labelRange?: { original?: string } | null; subfigure?: boolean },
-          idx: number,
-        ) => {
-          const key = panel?.labelRange?.original;
-          if (key) {
-            subLabels.add(key);
-            const letter = String.fromCharCode(97 + idx);
-            subfigures.set(key, letter);
-            record(key, figNum + letter, "figure");
-          }
-        },
-      );
-      if (typeof attrs.label === "string" && attrs.label) {
-        record(attrs.label, figNum, "figure");
-      } else {
-        for (const m of b.source.matchAll(/\\label\{([^{}\\%\s]+)\}/gu)) {
-          if (!subLabels.has(m[1]!)) record(m[1]!, figNum, "figure");
-        }
-      }
-    }
     if (
       attrs?.kind === "bibliography" &&
       attrs.sourceMeta?.externalBibliography &&
       external &&
       !bibliography
     ) {
-      const entries = bibliographyFor(blocks, external, preamble);
-      bibliography = { block: destination, entries };
+      const entries = bibliographyFor(blocks, external, resolveLabel);
+      bibliography = { block: destination, entries, keys: new Set(entries.map((e) => e.key)) };
       for (const entry of entries) {
-        citations.set(entry.key, entry.label);
+        citations.set(entry.key, entry);
         citationsList.push({ key: entry.key, number: entry.label });
       }
     }
     if (attrs?.kind === "bibliography" && attrs.sourceMeta?.bibliographySource) {
-      for (const [j, entry] of (attrs.sourceMeta.entries ?? []).entries()) {
-        const num = String(j + 1);
-        citations.set(
-          entry.key,
-          citations.has(entry.key) || entry.displayLabel !== null ? "" : num,
-        );
-        citationsList.push({ key: entry.key, number: num });
+      for (const [index, entry] of (attrs.sourceMeta.entries ?? []).entries()) {
+        const citation = resolveLabel(entry.displayLabel ?? "", index);
+        citations.set(entry.key, citations.has(entry.key) ? { label: "" } : citation);
+        citationsList.push({ key: entry.key, number: citation.label });
       }
     }
     // A graphic containing a figure can itself be classified as a protected float.
@@ -490,112 +463,45 @@ export function inkContext(
     if (b.node.type === "latexScientific" && attrs) {
       const env = attrs.environment ?? "";
       const layoutKind = attrs.layout?.kind as string | undefined;
-      if (layoutKind === "algorithm" && attrs.layout?.floating !== false) {
-        algorithmCounter++;
-        algorithmNumbers.set(b.id, "Algorithm " + algorithmCounter);
-        const algLabel =
-          typeof attrs.layout?.label === "string" && attrs.layout.label
-            ? attrs.layout.label
-            : /\\label\{([^{}\\%\s]+)\}/u.exec(b.source)?.[1];
-        if (algLabel) record(algLabel, String(algorithmCounter), "algorithm");
-      }
       if (layoutKind === "slide") {
         slideCounter++;
         slideNumbers.set(b.id, slideCounter);
         if (titleFields.size && /\\(?:titlepage|maketitle)\b/u.test(b.source))
           slideTitles.set(b.id, titleFields);
       }
-      if (layoutKind === "framedFigure") {
-        figureCounter++;
-        const figLabel =
-          typeof attrs.label === "string" && attrs.label
-            ? attrs.label
-            : /\\label\{([^{}\\%\s]+)\}/u.exec(b.source)?.[1];
-        if (figLabel) record(figLabel, String(figureCounter), "figure");
-      }
-      const declaration = setup?.declarations.environments.get(env);
-      let number = "";
-      if (declaration?.kind === "theorem" && declaration.within !== "chapter") {
-        if (declaration.counter) {
-          const prefix = declaration.within === "section" ? counters[0] + "." : "";
-          const key = prefix + declaration.counter;
-          const count = (counts.get(key) ?? 0) + 1;
-          counts.set(key, count);
-          number = prefix + count;
-          const label = statementBody(b.source, env)?.label;
-          if (label) record(label, number, "theorem");
-        }
-      }
-      const statement = existingStatementStyle(env, setup, number);
+      const statement = existingStatementStyle(env, setup, scanned.statement);
       if (statement) statements.set(b.id, statement);
-      // Also scan equations/headings nested inside multicols or statement bodies.
-      for (const eqMatch of b.source.matchAll(
-        /\\begin\{(equation|align|eqnarray|gather|subequations)\}[\s\S]*?\\end\{\1\}/gu,
-      )) {
-        scanNested(b.id, eqMatch[0]);
-      }
     }
-    if (b.node.type !== "heading") continue;
-    const next = blocks[destination + 1]?.node;
-    const nextHeading =
-      next?.type === "heading" ? latexHeadingSource(blocks[destination + 1]!.source) : undefined;
-    const levelAfter =
-      nextHeading?.command === "paragraph"
-        ? 4
-        : nextHeading?.command === "subparagraph"
-          ? 5
-          : next?.type === "heading"
-            ? Number(next.attrs?.level)
-            : 0;
-    headingSuccessors.set(b.id, levelAfter >= 1 && levelAfter <= 5 ? levelAfter : 0);
-    const info = latexHeadingSource(b.source);
-    if (!info || info.starred) continue;
-    const level = ["section", "subsection", "subsubsection"].indexOf(info.command);
-    if (level < 0) continue;
-    counters[level] = counters[level]! + 1;
-    counters.fill(0, level + 1);
-    const parts = counters.slice(0, level + 1).map(String);
-    if (appendix && counters[0]! > 0 && counters[0]! <= 26)
-      parts[0] = String.fromCharCode(64 + counters[0]!);
-    const number = parts.join(".");
-    headings.set(b.id, number);
-    headingsList.push({
-      level: level + 1,
-      number,
-      label: b.source.slice(info.title.from, info.title.to).trim(),
-    });
-    const key = info.label?.value;
-    if (key) record(key, number, "heading");
   }
   return {
-    numbers,
-    destinations,
-    equationTargets,
+    abstractScope: abstractScope(blocks, preamble, setup?.math.packages.loaded),
+    skipped,
+    labels,
+    displayShorthands: shorthands,
+    chapters: counters.chapters,
+    tracksEquationReferences: numbered.tracksReferences,
     ...(bibliography ? { bibliography } : {}),
-    subfigures,
-    tableNumbers,
     noteStarts,
-    pageLeads,
-    headingSuccessors,
-    figureNumbers,
-    equationNumbers,
-    nestedNumbers,
+    captionNumbers,
+    displayTags,
     colors,
     customEnvs,
     fontScales,
-    fontSizePt,
+    fontSizePt: layout.fontSizePt,
+    documentClass: layout.documentClass,
+    lengths: documentLengths(layout, preamble),
     preamble,
     setup,
     statements,
-    algorithmNumbers,
     slideNumbers,
     slideTitles,
     citations,
+    resolveLabel,
     headings,
     headingsList,
     labelsList,
     citationsList,
-    title: plainTitle(preamble, blocks, ruledTitle),
+    title: plainTitle(preamble, blocks, layout.ruledTitle ?? false),
   };
 }
 
@@ -610,26 +516,16 @@ export const proseMarks: ReadonlyMap<string, InkRowPresentation> = new Map([
   ["textrm", "serif"],
   ["textup", "serif"],
   ["textsc", "serif"],
+  ["textnormal", "serif"],
+  ["textmd", "serif"],
+  ["textsl", "italic"],
 ]);
-
-const ACCENTS: Readonly<Record<string, string>> = {
-  "'": "\u0301",
-  "`": "\u0300",
-  "^": "\u0302",
-  '"': "\u0308",
-  "~": "\u0303",
-  "=": "\u0304",
-  H: "\u030b",
-  c: "\u0327",
-  v: "\u030c",
-  u: "\u0306",
-};
 
 // A newly authored statement has no document counter until the edit commits.
 // Its editable body and styling still come from the document declaration.
 export function statementStyle(env: string, setup?: LatexVisualSetup, number = "") {
   const declaration = setup?.declarations.environments.get(env);
-  if (declaration?.kind === "theorem" && declaration.within !== "chapter") {
+  if (declaration?.kind === "theorem") {
     return {
       label: declaration.title + (number ? " " + number : ""),
       italic: declaration.style === "plain",
@@ -668,6 +564,46 @@ export function existingStatementStyle(env: string, setup?: LatexVisualSetup, nu
   }
 }
 
+const DISPLAY_SHORTHAND =
+  /\\(?:(?:re)?newcommand\*?|providecommand\*?|def)\s*\{?\s*\\([A-Za-z]+)\s*\}?\s*\{\s*\\(begin|end)\{((?:equation|align|eqnarray|gather|multline|displaymath)\*?)\}\s*\}/gu;
+
+const NUMBERED_DISPLAY =
+  /\\(?:begin\s*\{(?:equation|align|alignat|flalign|eqnarray|gather|multline|dmath|subequations)\}|equation(?![A-Za-z]))/u;
+
+/** Commands that only open or only close a display environment, and those that hide a whole one. */
+function displayShorthands(preamble: string): DisplayShorthands {
+  const source = latexWithoutComments(preamble);
+  const open = new Map<string, string>();
+  const close = new Map<string, string>();
+  const hidden = new Set<string>();
+  for (const match of source.matchAll(DISPLAY_SHORTHAND))
+    (match[2] === "begin" ? open : close).set(match[1]!, match[3]!);
+  if (NUMBERED_DISPLAY.test(source))
+    for (const match of source.matchAll(
+      /\\(?:((?:re)?newenvironment)|(?:re)?newcommand|providecommand|def)(?![A-Za-z])\s*\*?\s*\{?\s*\\?([A-Za-z]+)\s*\}?[^{}\\]*(?=\{)/gu,
+    )) {
+      const body = latexSourceArgument(source, match.index + match[0].length)?.value;
+      if (body && !open.has(match[2]!) && NUMBERED_DISPLAY.test(body))
+        hidden.add((match[1] ? "{" : "\\") + match[2]);
+    }
+  return { open, close, hidden };
+}
+
+/** Whether a source may hold a numbered display, in full or through the author's own commands. */
+export function numbersDisplays(source: string, { open, hidden }: DisplayShorthands): boolean {
+  if (NUMBERED_DISPLAY.test(source) || /\\tag(?![A-Za-z@])/u.test(source)) return true;
+  if (!open.size && !hidden.size) return false;
+  return Array.from(source.matchAll(/\\(?:begin\s*\{([A-Za-z]+\*?)\}|([A-Za-z]+))/gu)).some(
+    (match) =>
+      match[1] ? hidden.has("{" + match[1]) : open.has(match[2]!) || hidden.has("\\" + match[2]),
+  );
+}
+
+/** `\\qedhere` prints the end mark where it stands, so the proof prints none after its last line. */
+export function placesProofEnd(body: string) {
+  return /\\qedhere(?![A-Za-z@])/u.test(latexWithoutComments(body));
+}
+
 export function statementBody(source: string, env: string) {
   const open = "\\begin{" + env + "}",
     close = "\\end{" + env + "}";
@@ -675,18 +611,58 @@ export function statementBody(source: string, env: string) {
   let from = open.length;
   const title = latexSourceArgument(source, from, "[", "]");
   if (title) from = title.end;
-  const match = /^\s*\\label\{([^{}\\%\s]+)\}/u.exec(source.slice(from));
-  if (match) from += match[0].length;
+  const label = leadingLabel(source, from, source.length - close.length);
+  if (label) from = label.end;
   const body = source.slice(from, -close.length);
   return {
     title,
-    label: match?.[1],
+    label: label?.key,
     // Only the wrapper line breaks are structural. A space can temporarily
     // become the first or last character of a field during ordinary typing.
     from: from + (/^\r?\n/u.exec(body)?.[0].length ?? 0),
     to: source.length - close.length - (/\r?\n$/u.exec(body)?.[0].length ?? 0),
   };
 }
+
+function hasChip(node: InkNode, from: number, to: number): boolean {
+  if (node.kind === "symbol") return !!node.chip && node.from === from && node.to === to;
+  return node.kind === "row" && node.items.some((item) => hasChip(item, from, to));
+}
+
+// A citation printed by a macro follows the words before the call, not those in the definition.
+function placeCitations(nodes: readonly InkNode[], text: string, position: number) {
+  for (const node of nodes) {
+    if (node.kind === "row") placeCitations(node.items, text, position);
+    const target = node.kind === "symbol" && node.citation && citationsByView.get(node.citation);
+    if (target)
+      citationsByView.set(node.citation!, {
+        ...target,
+        before: () => text.slice(0, position).replace(/\\([%&_#$])/gu, "$1"),
+      });
+  }
+}
+
+/**
+ * Springer's classes print `\keywords` where it stands, after this name. Others keep the list for
+ * a place of their own, or print it only on request, as REVTeX's `showkeys` does.
+ */
+const SPRINGER_KEYWORDS: ReadonlyMap<string, string> = new Map([
+  ["llncs", "Keywords:"],
+  ["svjour", "Keywords"],
+  ["svjour3", "Keywords"],
+]);
+const boldProse = (node: InkNode): InkNode => ({
+  kind: "row",
+  presentation: "bold",
+  items: [node],
+});
+const proseGap = (from: number, to: number): InkNode => ({
+  kind: "symbol",
+  prose: true,
+  text: "\u2002",
+  from,
+  to,
+});
 
 function skipBalancedGroup(
   text: string,
@@ -720,11 +696,18 @@ export function inkProse(
   end = text.length,
   depth = 0,
   proof = false,
-  options?: ParseMathOptions,
+  options?: ParseMathOptions & {
+    readonly literalUrls?: boolean;
+    /** Inside `\keywords`, where `\and` stands between two of them. */
+    readonly keywords?: boolean;
+    /** Widens trimmed text over the spaces typed at its edges. */
+    readonly typedEdges?: (range: { from: number; to: number }) => { from: number; to: number };
+  },
 ): InkNode | null {
   if (depth >= 24 || start > end) return null;
   const items: InkNode[] = [];
   let at = start;
+  const commands = proseCommands(context.preamble, context.setup?.math, context);
   const fixed = (
     value: string,
     to: number,
@@ -733,11 +716,15 @@ export function inkProse(
       reference?: boolean;
       destination?: number | undefined;
       equationTarget?: string | undefined;
-      pageReference?: boolean;
       chip?: boolean;
       footnote?: boolean;
     },
   ) => {
+    // A tie followed by a citation is two separately selectable objects.
+    // Deleting one must not consume the other.
+    const previous = items.at(-1);
+    if (opts?.reference && previous?.kind === "symbol" && previous.text === "\u00a0")
+      items.push({ kind: "run", math: false, text: "", from: at, to: at });
     items.push({
       kind: "symbol",
       text: value,
@@ -747,7 +734,6 @@ export function inkProse(
       ...(opts?.citation ? { citation: opts.citation } : {}),
       ...(opts?.reference ? { reference: true } : {}),
       ...(opts?.destination !== undefined ? { destination: opts.destination } : {}),
-      ...(opts?.pageReference ? { pageReference: true } : {}),
       ...(opts?.equationTarget ? { equationTarget: opts.equationTarget } : {}),
       ...(opts?.chip ? { chip: true } : {}),
       ...(opts?.footnote ? { footnote: true } : {}),
@@ -758,7 +744,12 @@ export function inkProse(
       items.push({ kind: "run", math: false, text: "", from: to, to });
     at = to;
   };
+  // Every successful reader must consume source, including commands that
+  // print nothing. Never let a stalled reader spin on the same command.
+  let previous = start - 1;
   while (at < end) {
+    if (at <= previous) return null;
+    previous = at;
     const ch = text[at]!;
     if (ch === "%") {
       const nl = text.indexOf("\n", at);
@@ -780,6 +771,12 @@ export function inkProse(
     // cannot be a literal run and must fail inside the current child.
     if (ch === "}") return null;
     if (ch === "{") {
+      // An empty group separating a command from the following literal
+      // text has no caret of its own. Keep a lone empty group editable.
+      if (at + 2 < end && text[at + 1] === "}" && !/[\\$%~\n\r\t{}]/u.test(text[at + 2]!)) {
+        at += 2;
+        continue;
+      }
       if (!readGroup()) return null;
       continue;
     }
@@ -808,79 +805,25 @@ export function inkProse(
       const overlay = /^\s*\\overlay\s*\d+\s*/u.exec(text.slice(inner, grp.to));
       if (overlay) inner += overlay[0].length;
     }
-    let sans = false;
-    let pres: InkRowPresentation | undefined;
-    let color: string | undefined;
-    let scale: number | undefined;
-    while (inner < grp.to) {
-      while (inner < grp.to && /\s/u.test(text[inner]!)) inner++;
-      const sw = /^\\([A-Za-z]+)(?![A-Za-z])/u.exec(text.slice(inner, grp.to));
-      if (!sw) break;
-      const cmd = sw[1]!;
-      if (cmd === "bf" || cmd === "bfseries") {
-        pres = "bold";
-        inner += sw[0].length;
-      } else if (cmd === "em" || cmd === "it" || cmd === "itshape" || cmd === "sl") {
-        pres = "italic";
-        inner += sw[0].length;
-      } else if (cmd === "sffamily" || cmd === "sf") {
-        sans = true;
-        if (!pres) pres = "sans";
-        inner += sw[0].length;
-      } else if (cmd === "rmfamily" || cmd === "rm" || cmd === "normalfont" || cmd === "upshape") {
-        if (!pres) pres = "serif";
-        inner += sw[0].length;
-      } else if (cmd === "ttfamily" || cmd === "tt") {
-        pres = "code";
-        inner += sw[0].length;
-      } else if (cmd === "fontsize") {
-        // Keep the size declaration and the separator after any following
-        // switches outside the run. Inserting before that separator would
-        // extend the control word instead of editing the first letter.
-        const size =
-          /^\\fontsize\s*\{\s*(\d+(?:\.\d+)?)(?:pt)?\s*\}\s*\{\s*\d+(?:\.\d+)?(?:pt)?\s*\}\s*\\selectfont(?![A-Za-z])/u.exec(
-            text.slice(inner, grp.to),
-          );
-        if (!size || Number(size[1]) <= 0 || !Number.isFinite(Number(size[1]))) break;
-        scale = Number(size[1]) / context.fontSizePt;
-        inner += size[0].length;
-      } else if (Object.hasOwn(context.fontScales, cmd)) {
-        scale = context.fontScales[cmd];
-        inner += sw[0].length;
-      } else if (cmd === "color") {
-        const arg = latexSourceArgument(text, inner + sw[0].length);
-        if (!arg || arg.end > grp.to) break;
-        color = context.colors[arg.value.trim()] ?? color;
-        inner = arg.end;
-      } else {
-        break;
-      }
-      // Skip single separator space after a switch command.
-      if (inner < grp.to && text[inner] === " ") inner++;
-    }
-    const body = inkProse(text, context, inner, grp.to, depth + 1, proof, options);
+    const { style, end: from } = readProseSwitches(text, inner, grp.to, commands, {
+      lenient: true,
+    });
+    // A typed space before the first word can be consumed as the end of
+    // the last style command. Preserve the run while the user is typing.
+    const bodyFrom = options?.typedEdges?.({ from, to: grp.to }).from ?? from;
+    const body = inkProse(text, context, bodyFrom, grp.to, depth + 1, proof, options);
     if (!body) return false;
-    if (pres || color || scale !== undefined) {
-      items.push({
-        kind: "row",
-        ...(pres ? { presentation: pres } : {}),
-        ...(color ? { color } : {}),
-        ...(scale !== undefined ? { scale } : {}),
-        items: [
-          sans && pres === "bold" ? { kind: "row", presentation: "sans", items: [body] } : body,
-        ],
-      });
-    } else {
-      items.push(body);
-    }
+    items.push(styledProse(style, body));
     at = grp.end;
+    // `{\result}` prints only the command's words, so nothing inside holds the caret.
+    if (!hasCaretStop(body)) stopAfterArgument();
     return true;
   }
   function readMath(ch: string): boolean {
     const close =
       ch === "$" ? (text[at + 1] === "$" ? "$$" : "$") : text[at + 1] === "[" ? "\\]" : "\\)";
     const from = at + close.length;
-    const last = text.indexOf(close, from);
+    const last = mathEnd(close, from);
     if (last <= from || last + close.length > end) return false;
     const display = close === "\\]" || close === "$$";
     let to = last;
@@ -892,21 +835,188 @@ export function inkProse(
       text,
       from,
       to,
-      context.setup?.math.macros ?? {},
-      slideMathOptions(context, options),
+      context.setup?.math ?? emptyMath,
+      slideMathOptions(context, { ...options, display }),
     );
-    if (!math) return false;
-    items.push({
-      kind: "row",
-      presentation: display ? "display" : "math",
-      items: [scoped(math, at, last + close.length)],
-    });
+    if (!math && display) return protectedDisplay(from, last, last + close.length);
+    if (!math) {
+      // Keep a complete but unsupported inline expression visible verbatim.
+      // Ambiguous delimiters or comments could turn the following prose into
+      // part of the expression, so leave the whole block protected then.
+      if (!options?.allowProtectedChips) return false;
+      const body = text.slice(from, last);
+      if (
+        /%|\\(?:[()[\]]|begin\b|end\b|verb\b)|\\$/u.test(body.replace(/\\[%$]/gu, "")) ||
+        text[last + close.length] === "$" ||
+        !isBalancedLatexSlice(body)
+      )
+        return false;
+      options.onProtectedChip?.();
+      fixed(text.slice(at, last + close.length), last + close.length, { chip: true });
+      return true;
+    }
+    const formula = scoped(math, at, last + close.length);
+    if (display) pushDisplay(formula);
+    else items.push({ kind: "row", presentation: "math", items: [formula] });
     if (to !== last) fixed("\u25a1", last + close.length);
     at = last + close.length;
     return true;
   }
+  // The number comes from the document's count, through the place where the display opens.
+  function pushDisplay(formula: InkNode) {
+    const display: InkNode = { kind: "row", presentation: "display", items: [formula] };
+    displayOrigins.set(display, { at });
+    items.push(display);
+  }
+  // An escaped dollar prints one, and a dollar inside a group opens text or math of its own.
+  function mathEnd(close: string, from: number): number {
+    for (let index = from, braces = 0; index < end; index++) {
+      if (!braces && text.startsWith(close, index)) return index;
+      const ch = text[index];
+      if (ch === "\\") index++;
+      else if (ch === "%") {
+        index = text.indexOf("\n", index);
+        if (index < 0) return -1;
+      } else if (ch === "{") braces++;
+      else if (ch === "}" && --braces < 0) return -1;
+    }
+    return -1;
+  }
+  // A display Visual cannot read is set off by its own delimiters. Protect the formula alone,
+  // and keep the prose around it editable. Its counter still advances.
+  function protectedDisplay(from: number, to: number, close: number): boolean {
+    if (!options?.allowProtectedChips || !isBalancedLatexSlice(text.slice(from, to))) return false;
+    // A delimiter inside a comment closes nothing.
+    if (maskLatexSource(text).slice(to, close) !== text.slice(to, close)) return false;
+    options.onProtectedChip?.();
+    pushDisplay({
+      kind: "symbol",
+      prose: true,
+      chip: true,
+      text: "\u2b1a Equation",
+      from: at,
+      to: close,
+    });
+    at = close;
+    return true;
+  }
+  // `\\be … \\ee` for `\\begin{equation} … \\end{equation}`. What stands between them is math, so
+  // it must never read as prose, even when Visual cannot draw it.
+  function readShorthand(tail: string): boolean | undefined {
+    const name = /^\\([A-Za-z]+)/u.exec(tail)?.[1];
+    const env = name && context.displayShorthands.open.get(name);
+    if (!env) return;
+    const from = at + name.length + 1;
+    const masked = maskLatexSource(text);
+    const command = /(?<!\\)(?:\\\\)*\\([A-Za-z]+)/gu;
+    command.lastIndex = from;
+    for (let match; (match = command.exec(masked)) && command.lastIndex <= end;) {
+      if (context.displayShorthands.close.get(match[1]!) !== env) continue;
+      const close = command.lastIndex,
+        to = close - match[1]!.length - 1;
+      const math =
+        /^(?:equation\*?|displaymath)$/u.test(env) &&
+        parseMath(
+          text,
+          from,
+          to,
+          context.setup?.math ?? emptyMath,
+          slideMathOptions(context, { ...options, display: true }),
+        );
+      if (!math) return protectedDisplay(from, to, close);
+      pushDisplay(math);
+      at = close;
+      return true;
+    }
+    // The block reader may place the closing macro on a separate line
+    // in the next block. Keep this fragment opaque and unnumbered while
+    // leaving any preceding prose editable.
+    return protectedDisplay(from, end, end);
+  }
+  // A bare switch lasts until the group or argument around it closes.
+  function readSwitch(name: string, cursor: number): boolean | undefined {
+    if (/^(?:rm|rmfamily|normalfont|upshape|mdseries|sc|scshape)$/u.test(name)) {
+      at = cursor;
+      while (at < end && text[at] === " ") at++;
+      return true;
+    }
+    // In running text a visible switch can reach past the block, so it stays a chip there.
+    if (!depth) return;
+    const { style, end: to, found } = readProseSwitches(text, at, end, commands, { limit: 1 });
+    return found ? readStyled(style, to) : undefined;
+  }
+  function readStyled(style: ProseStyle, cursor: number): boolean {
+    while (cursor < end && text[cursor] === " ") cursor++;
+    const body = inkProse(text, context, cursor, end, depth + 1, proof, options);
+    if (!body) return false;
+    items.push(styledProse(style, body));
+    at = end;
+    return true;
+  }
+  // `\\begingroup … \\endgroup`, and an environment named after a switch, hold a style as braces do.
+  function readScope(tail: string): boolean | undefined {
+    const open = /^\\(?:(begin|b)group(?![A-Za-z@])|begin\{([A-Za-z]+)\})/u.exec(tail);
+    if (!open) return;
+    const env = open[2];
+    const switches = env
+      ? readProseSwitches("\\" + env, 0, env.length + 1, commands, { limit: 1 })
+      : undefined;
+    if (env && (!switches!.found || context.customEnvs.has(env))) return;
+    const pair = env
+      ? new RegExp(`\\\\(?:(begin)|end)\\{${env}\\}`, "gu")
+      : open[1] === "b"
+        ? /\\(?:(bgroup)|egroup)(?![A-Za-z@])[ \t]*/gu
+        : /\\(?:(begingroup)|endgroup)(?![A-Za-z@])[ \t]*/gu;
+    const masked = maskLatexSource(text, { literals: true });
+    pair.lastIndex = at;
+    let nested = 0;
+    for (let match; (match = pair.exec(masked)) && pair.lastIndex <= end;) {
+      if (match[1]) nested++;
+      else if (--nested === 0) {
+        const from = at + open[0].length;
+        if (!isBalancedLatexSlice(text.slice(from, match.index))) return;
+        if (!env) return readGroup({ from, to: match.index, end: pair.lastIndex });
+        const body = inkProse(text, context, from, match.index, depth + 1, proof, options);
+        if (!body) return false;
+        items.push(styledProse(switches!.style, body));
+        at = pair.lastIndex;
+        return true;
+      }
+    }
+    return;
+  }
+  // Which branch of a conditional prints is unknown, and the test before them is not text at all.
+  function readConditional(name: string): boolean | undefined {
+    const after = at + name.length + 1;
+    const own = latexOwnTextOf(() => context.preamble);
+    if (
+      Object.hasOwn(commands.macros, name) ||
+      latexConditionalHere(name, text, after, own) === false
+    )
+      return;
+    const close = latexConditionalEnd(text, at, own);
+    // An unknown word beginning with "if" followed by an explicit word boundary
+    // can name a unit such as \ifb\ . Keep the rest of that sentence readable.
+    if (
+      close === null &&
+      !latexKnownConditional(name, context.preamble) &&
+      (commands.own(name) ||
+        (/^(?:\\ | ?\{\})/u.test(text.slice(after)) &&
+          !/\\(?:else|or|fi)(?![A-Za-z@])/u.test(text.slice(after))))
+    )
+      return;
+    if (!options?.allowProtectedChips) return false;
+    options.onProtectedChip?.();
+    fixed("\u2b1a", close === null || close > end ? end : close, { chip: true });
+    return true;
+  }
   function readEscape(): boolean {
     const tail = text.slice(at, end);
+    const name = /^\\([A-Za-z]+|[^])/u.exec(tail)?.[1];
+    const conditional = name?.startsWith("if") ? readConditional(name) : undefined;
+    if (conditional !== undefined) return conditional;
+    // Every reader below knows a command by LaTeX's meaning for its name.
+    if (name && commands.own(name)) return readShorthand(tail) ?? readOwnCommand(name);
     // A verse is a group too. Its leading font declarations apply to
     // the lines inside it, and only those lines own editable ranges.
     if (
@@ -945,53 +1055,73 @@ export function inkProse(
       return true;
     }
     // Display math environments embedded inside statement/proof bodies.
-    const envMath = /^\\begin\{(equation\*?|align\*?|eqnarray\*?|gather\*?|multline\*?)\}/u.exec(
-      tail,
-    );
+    const envMath =
+      /^\\begin\{((?:equation|align|eqnarray|gather|multline|alignat|flalign|dmath)\*?|displaymath|subequations)\}/u.exec(
+        tail,
+      );
     if (envMath) {
       const closeTag = `\\end{${envMath[1]!}}`;
       const closeAt = text.indexOf(closeTag, at + envMath[0].length);
       if (closeAt < 0 || closeAt + closeTag.length > end) return false;
       let mathStart = at;
       let mathEnd = closeAt + closeTag.length;
-      if (envMath[1]!.startsWith("equation")) {
+      if (/^(?:equation|displaymath)/u.test(envMath[1]!)) {
         mathStart = at + envMath[0].length;
         mathEnd = closeAt;
+      }
+      // The group can hold sentences between its equations. Only its delimiters are fixed, and each
+      // equation inside takes its own number.
+      if (envMath[1] === "subequations") {
+        const body = inkProse(
+          text,
+          context,
+          at + envMath[0].length,
+          closeAt,
+          depth + 1,
+          proof,
+          options,
+        );
+        if (!body) return false;
+        items.push(body);
+        at = closeAt + closeTag.length;
+        return true;
       }
       const math = parseMath(
         text,
         mathStart,
         mathEnd,
-        context.setup?.math.macros ?? {},
-        slideMathOptions(context, options),
+        context.setup?.math ?? emptyMath,
+        slideMathOptions(context, { ...options, display: true }),
       );
-      if (!math) return false;
-      const label =
-        envMath[1] === "equation" &&
-        /\\label\{([^{}\\%\s]+)\}/u.exec(text.slice(mathStart, mathEnd));
-      const number = label && context.numbers.get(label[1]!);
-      const display: InkNode = {
-        kind: "row",
-        presentation: "display",
-        ...(number ? { equationNumber: "(" + number + ")" } : {}),
-        items: [math],
-      };
-      if (envMath[1] === "equation") numberedDisplays.add(display);
-      items.push(display);
+      if (!math)
+        return protectedDisplay(at + envMath[0].length, closeAt, closeAt + closeTag.length);
+      pushDisplay(math);
       at = closeAt + closeTag.length;
       return true;
     }
-    // Nested itemize / enumerate lists inside statements or proofs stay natively editable.
-    const envList = /^\\begin\{(itemize|enumerate)\}(?:\[[^\]]*\])?/u.exec(tail);
-    if (envList) return readList(envList) ?? readWord(tail);
+    const shorthand = readShorthand(tail);
+    if (shorthand !== undefined) return shorthand;
+    // Nested lists inside statements, abstracts or proofs stay natively editable.
+    const envList = /^\\begin\{(itemize|enumerate|description)\}(?:\[[^\]]*\])?/u.exec(tail);
+    if (envList) {
+      if (context.listAccess === "source") {
+        const finish = matchingEnvironmentEnd(text, at);
+        if (!finish || finish > end) return false;
+        fixed("\u2b1a " + envList[1], finish, { chip: true });
+        return true;
+      }
+      return readList(envList) ?? readWord(tail);
+    }
     // Inline TikZ / figure / center / tabular environments inside proofs stay protected as inline chips.
-    const envChip = /^\\begin\{(tikzpicture|figure\*?|center|tabular|array)\}(?:\[[^\]]*\])?/u.exec(
-      tail,
-    );
+    const envChip =
+      /^\\begin\{(tikzpicture|tikzcd|(?:figure|table|tabular|algorithm)\*?|center|array|tabularx|longtable|wrapfigure|algorithmic|lstlisting|minted|prooftree)\}(?:\[[^\]]*\])?/u.exec(
+        tail,
+      );
     if (envChip) {
       const closeTag = `\\end{${envChip[1]!}}`;
-      const closeAt = text.indexOf(closeTag, at + envChip[0].length);
-      if (closeAt < 0 || closeAt + closeTag.length > end) return false;
+      const finish = matchingEnvironmentEnd(text, at);
+      if (finish === null || finish > end) return false;
+      const closeAt = finish - closeTag.length;
       if (envChip[1] === "center") {
         const inner = inkProse(
           text,
@@ -1004,14 +1134,14 @@ export function inkProse(
         );
         if (inner) {
           items.push(inner);
-          at = closeAt + closeTag.length;
+          at = finish;
           return true;
         }
       }
-      fixed("\u2b1a", closeAt + closeTag.length, { chip: true });
+      fixed("\u2b1a " + envChip[1], finish, { chip: true });
       return true;
     }
-    return readSymbol(tail);
+    return readScope(tail) ?? readSymbol(tail);
   }
   function seminarOverlays() {
     return (
@@ -1028,12 +1158,17 @@ export function inkProse(
     const syntax = maskLatexSource(text, { literals: true });
     const beamer = context.setup?.beamer;
     const marker =
-      /\\(?:(begin|end)\{(enumerate|itemize)\}|item(?![A-Za-z])|(uncover|visible|only)(?![A-Za-z]))|(\{\s*\\overlay\s*\d+\s*\\item(?![A-Za-z@]))/gu;
+      /\\(?:(begin|end)\{(enumerate|itemize|description)\}|item(?![A-Za-z])|(uncover|visible|only)(?![A-Za-z]))|(\{\s*\\overlay\s*\d+\s*\\item(?![A-Za-z@]))/gu;
     marker.lastIndex = innerFrom;
     const stack = [listEnv];
     let closeAt = -1;
     let closeEnd = -1;
-    const itemStarts: { from: number; bodyFrom: number; bodyTo?: number }[] = [];
+    const itemStarts: {
+      from: number;
+      bodyFrom: number;
+      bodyTo?: number;
+      label?: { readonly from: number; readonly to: number };
+    }[] = [];
     for (let match; (match = marker.exec(syntax)) && marker.lastIndex <= end;) {
       if (match[4]) {
         if (!seminarOverlays()) {
@@ -1086,13 +1221,15 @@ export function inkProse(
           if (!spec || !latexListOverlayShown(spec[0], beamer)) return false;
           bodyFrom += spec[0].length;
         }
-        if (text[bodyFrom] === "[") {
-          const opt = latexSourceArgument(text, bodyFrom, "[", "]");
-          if (!opt || opt.end > end) return false;
+        let label: { from: number; to: number } | undefined;
+        const opt = latexDelimitedOption(text, bodyFrom);
+        if (opt) {
+          if (opt.end > end) return false;
+          label = opt;
           bodyFrom = opt.end;
           while (bodyFrom < end && /[ \t]/u.test(text[bodyFrom]!)) bodyFrom++;
-        }
-        itemStarts.push({ from: match.index, bodyFrom });
+        } else if (text[bodyFrom] === "[") return false;
+        itemStarts.push({ from: match.index, bodyFrom, ...(label ? { label } : {}) });
         marker.lastIndex = bodyFrom;
       }
     }
@@ -1129,6 +1266,8 @@ export function inkProse(
       // Inter-item whitespace belongs to the list, not an empty paragraph.
       while (itemFrom < itemTo && /\s/u.test(text[itemFrom]!)) itemFrom++;
       while (itemTo > itemFrom && /\s/u.test(text[itemTo - 1]!)) itemTo--;
+      if (options?.typedEdges)
+        ({ from: itemFrom, to: itemTo } = options.typedEdges({ from: itemFrom, to: itemTo }));
       const itemNode = inkProse(text, context, itemFrom, itemTo, depth + 1, proof, options);
       if (itemNode)
         listItems.push(trailing ? { kind: "row", items: [itemNode, trailing] } : itemNode);
@@ -1148,6 +1287,25 @@ export function inkProse(
       } else return false;
     }
     if (listItems.length) {
+      if (listEnv === "description") {
+        for (const [index, body] of listItems.entries()) {
+          const { label, bodyFrom } = itemStarts[index]!;
+          const term =
+            label && inkProse(text, context, label.from, label.to, depth + 1, proof, options);
+          if (term === null) return false;
+          const parts = term ? [boldProse(term), proseGap(label!.to, bodyFrom), body] : [body];
+          items.push({ kind: "row", presentation: "paragraph", items: parts });
+        }
+        at = closeEnd;
+        return true;
+      }
+      if (context.listAccess === "items") {
+        // An unread input can change the marker. Keep the text separated.
+        for (const item of listItems)
+          items.push({ kind: "row", presentation: "paragraph", items: [item] });
+        at = closeEnd;
+        return true;
+      }
       items.push({
         kind: "row",
         presentation: listEnv === "enumerate" ? "orderedList" : "list",
@@ -1165,27 +1323,25 @@ export function inkProse(
       fixed("\n", at + lb[0].length);
       return true;
     }
-    // Diacritic accents: \"a, \'e, \H{o}, \c{c}, etc.
-    const accent = /^\\(['`^"~]|(?:H|c|v|u)(?=\{))(?:\{(\\[ij]|[A-Za-z])\}|([A-Za-z]))/u.exec(tail);
+    const accent = textAccent(tail);
     if (accent) {
-      const mark = ACCENTS[accent[1]!];
-      if (mark) {
-        const letter = (accent[2] ?? accent[3])!.replace(/^\\/u, "");
-        fixed((letter + mark).normalize("NFC"), at + accent[0].length);
-        return true;
-      }
+      fixed(accent.text, at + accent.source.length);
+      return true;
     }
-    if (/^\\(?:\r?\n|[ \t#%&_${},;:!])/u.test(tail)) {
+    // An escaped punctuation token has a literal caret on either side,
+    // even when adjacent tokens leave no editable text between them.
+    const literal = /^\\(?:([%&_#${}])|textascii(circum|tilde)\{\})/u.exec(tail);
+    if (literal) {
+      if (items.at(-1)?.kind !== "run")
+        items.push({ kind: "run", math: false, text: "", from: at, to: at });
+      fixed(literal[1] ?? (literal[2] === "circum" ? "^" : "~"), at + literal[0].length);
+      // Keep the caret on this side of the next command or separator.
+      if (at === end || /[\\$%~\r\n\t{}]/u.test(text[at]!))
+        items.push({ kind: "run", math: false, text: "", from: at, to: at });
+      return true;
+    }
+    if (/^\\(?:\r?\n|[ \t,;:!])/u.test(tail)) {
       const c = text[at + 1]!;
-      // Keep a typing position on each side of an escaped literal, including
-      // at paragraph edges and between adjacent literals.
-      if (/^[%&_#$]$/u.test(c)) {
-        if (items.at(-1)?.kind !== "run")
-          items.push({ kind: "run", math: false, text: "", from: at, to: at });
-        fixed(c, at + 2);
-        if (at === end) items.push({ kind: "run", math: false, text: "", from: at, to: at });
-        return true;
-      }
       if (c === "\r" || c === "\n") {
         const step = c === "\r" && text[at + 2] === "\n" ? 3 : 2;
         fixed(" ", at + step);
@@ -1207,15 +1363,31 @@ export function inkProse(
       }
       return true;
     }
+    // Discretionary hyphens, italic corrections and `\\@` print nothing here.
+    if (/^\\[-/@]/u.test(tail)) {
+      fixed("", at + 2);
+      return true;
+    }
+    const skip =
+      /^\\[hv]skip\s*-?(?:\d+\.?\d*|\.\d+)\s*(?:pt|em|ex|cm|mm|in|pc|bp)(?![A-Za-z])(?:\s*(?:plus|minus)\s*(?:\d+\.?\d*|\.\d+)\s*(?:pt|em|ex|cm|mm|in|pc|bp|fil+)(?![A-Za-z]))*/u.exec(
+        tail,
+      );
+    if (skip) {
+      fixed(tail[1] === "h" ? " " : "", at + skip[0].length);
+      return true;
+    }
     // Word-level spacing / control commands without braces
     const simpleWord =
-      /^\\(noindent|par|quad|qquad|smallskip|medskip|bigskip|centering|raggedright|raggedleft|newline|linebreak|pagebreak|qedhere|qed|dots|ldots|hline|toprule|midrule|bottomrule|addlinespace)(?![A-Za-z])/u.exec(
+      /^\\(noindent|indent|leavevmode|protect|par|quad|qquad|smallskip|medskip|bigskip|centering|raggedright|raggedleft|newline|linebreak|pagebreak|qedhere|qed|dots|ldots|hline|toprule|midrule|bottomrule|addlinespace)(?![A-Za-z])/u.exec(
         tail,
       );
     if (simpleWord) {
       const cmd = simpleWord[1]!;
       if (
         cmd === "noindent" ||
+        cmd === "indent" ||
+        cmd === "leavevmode" ||
+        cmd === "protect" ||
         cmd === "par" ||
         cmd === "centering" ||
         cmd === "raggedright" ||
@@ -1245,14 +1417,222 @@ export function inkProse(
     }
     return readWord(tail);
   }
+  // Print what the author's own macro prints. Undefined leaves the call to the readers below.
+  function readOwnMacro(macro: DocumentMathMacro, cursor: number): boolean | undefined {
+    const { macros } = commands;
+    const definition = proseDefinition(macro);
+    if (definition === undefined) return;
+    const args: MacroArgument[] = [];
+    let to = cursor;
+    while (args.length < macro.args) {
+      const arg = latexSourceArgument(text, to);
+      if (!arg || arg.end > end) return;
+      args.push({ from: arg.from, to: arg.to, bare: false });
+      to = arg.end;
+    }
+    const word = args.length ? undefined : proseWordEnd(text, to, end, definition, macros);
+    if (word) to = word.to;
+    const budget = options?.expansion?.budget ?? { characters: PROSE_EXPANSION_LIMIT };
+    const expansion = expandMathMacro(definition, text, args, budget.characters);
+    budget.characters -= expansion ? expansion.text.length + 1 : Infinity;
+    if (!expansion || budget.characters < 0) return;
+    let opaque = false,
+      unresolved = false;
+    const tree = inkProse(expansion.text, context, 0, expansion.text.length, depth + 1, false, {
+      expansion: { depth: (options?.expansion?.depth ?? 0) + 1, budget },
+      allowProtectedChips: true,
+      onProtectedChip(kind) {
+        if (kind === "reference") unresolved = true;
+        else opaque = true;
+      },
+    });
+    if (!tree) return;
+    const displays: InkNode[] = [];
+    const printed = projectProseExpansion(tree, expansion, { from: at, to }, (row, copy) => {
+      if (displayOrigins.has(row)) displays.push(copy);
+    });
+    // The definition has no place on the page. What it displays stands where it is called.
+    for (const [index, display] of displays.entries())
+      displayOrigins.set(display, { at, index, of: displays.length });
+    // Part of an argument can stay protected in place. A part of the definition cannot.
+    if (opaque) {
+      if (printed.some((node) => hasChip(node, at, to))) return;
+      if (!options?.allowProtectedChips) return false;
+      options.onProtectedChip?.();
+    }
+    const open = openProseStyle(expansion, commands, depth > 0);
+    // A call that hides the author's words must not vanish from the page.
+    if (args.length && !open && !printsProse(printed)) return;
+    // In running text the style can reach past the block, so the call stays visible there.
+    if (open && !depth && !options?.allowProtectedChips) return false;
+    if (unresolved) {
+      if (!options?.allowProtectedChips) return false;
+      options.onProtectedChip?.("reference");
+    }
+    placeCitations(printed, text, at);
+    const previous = items.at(-1);
+    // A leading or trailing generated word is part of a selection only
+    // when its outer edge is selected. It has no editable bytes of its own.
+    if (
+      (!depth && at === start && !previous) ||
+      (previous?.kind === "symbol" && previous.text === "\u00a0")
+    )
+      items.push({ kind: "run", math: false, text: "", from: at, to: at });
+    items.push(...printed);
+    if (open) {
+      if (depth) return readStyled(open, to);
+      options?.onProtectedChip?.();
+      fixed("\u2b1a", to, { chip: true });
+      return true;
+    }
+    if (!printed.length || word?.space) {
+      const value = word?.space ? " " : "";
+      items.push({ kind: "symbol", prose: true, text: value, from: at, to });
+    }
+    at = to;
+    if (!depth && at === end && text[at - 1] !== "}")
+      items.push({ kind: "run", math: false, text: "", from: at, to: at });
+    else stopAfterArgument();
+    return true;
+  }
+  // No text follows to hold the caret, and a closing brace ends the command before it.
+  function stopAfterArgument() {
+    if (text[at - 1] === "}" && (at === end || /[\\$%~\n\r\t{}]/u.test(text[at]!)))
+      items.push({ kind: "run", math: false, text: "", from: at, to: at });
+  }
+  // A command that prints a formula without its own dollar signs.
+  function readPrintedMath(from: number, to: number, callEnd: number): boolean {
+    const settings = slideMathOptions(context, { ...options, display: false });
+    const math = parseMath(text, from, to, context.setup?.math ?? emptyMath, settings);
+    if (!math) return false;
+    items.push({ kind: "row", presentation: "math", items: [scoped(math, at, callEnd)] });
+    at = callEnd;
+    return true;
+  }
+  // A direct URL is read verbatim. A macro argument is tokenized before the
+  // URL reader sees it, so keep its original escapes and punctuation fixed.
+  function readUrl(name: string, from: number, to: number): InkNode {
+    const parts: InkNode[] = [];
+    const token = /\\[%#&_~{}]|[\r\n\t]+|[\\{}^_$%&#~]|[^\\{}^_$%&#~\r\n\t]+/gu;
+    const source = text.slice(from, to);
+    if (name === "url" && !depth && options?.literalUrls && !/[\\{}\r\n\t]/u.test(source))
+      return { kind: "run", math: false, address: "literal", text: source, from, to };
+    if (!source) parts.push({ kind: "run", math: false, address: "argument", text: "", from, to });
+    for (const match of source.matchAll(token)) {
+      const value = match[0],
+        start = from + match.index,
+        range = { from: start, to: start + value.length };
+      const plain = /^[^\\{}^_$%&#~\r\n\t]/u.test(value);
+      parts.push(
+        plain
+          ? { kind: "run", math: false, address: "argument", text: value, ...range }
+          : {
+              kind: "symbol",
+              prose: true,
+              text: /^\s/u.test(value) ? "" : value.slice(value.length > 1 ? 1 : 0),
+              ...range,
+            },
+      );
+    }
+    return { kind: "row", items: parts };
+  }
+  // A command the document defines prints what it defines, or stays a chip.
+  function readOwnCommand(name: string): boolean {
+    const cursor = at + name.length + 1;
+    const declared = Object.hasOwn(commands.macros, name) ? commands.macros[name]! : undefined;
+    if (declared?.quantity) {
+      const unit = latexSourceArgument(text, latexSourceArgument(text, cursor)?.end ?? end);
+      if (unit && unit.end <= end && readPrintedMath(at, unit.end, unit.end)) return true;
+    } else if (declared) {
+      const read = readOwnMacro(declared, cursor);
+      if (read !== undefined) return read;
+    }
+    const known = commands.standsFor(name);
+    if (known) return readCommand(known, cursor);
+    if (!declared || declared.optional) return protectCall(cursor);
+    const arg = latexSourceArgument(text, cursor);
+    if (!arg || arg.end > end) return protectCall(cursor);
+    const wrapper = options?.expansion ? undefined : proseWrapper(declared, commands);
+    if (wrapper) {
+      // A style Visual cannot draw still wraps words of the author's.
+      let opaque = false;
+      const frame = inkProse(wrapper, context, 0, wrapper.length, depth + 1, false, {
+        expansion: { depth: 1, budget: { characters: PROSE_EXPANSION_LIMIT } },
+        allowProtectedChips: true,
+        onProtectedChip: () => (opaque = true),
+      });
+      if (frame && !opaque) {
+        const body = inkProse(text, context, arg.from, arg.to, depth + 1, proof, options);
+        if (!body) return false;
+        const filled = fillProseWrapper(frame, body);
+        if (filled) {
+          items.push(filled);
+          at = arg.end;
+          return true;
+        }
+      }
+    }
+    if (declared.args < 2) return protectCall(cursor);
+    let to = arg.end;
+    for (let count = 1; count < declared.args; count++) {
+      while (to < end && /\s/u.test(text[to]!)) to++;
+      const extra = skipBalancedGroup(text, to, end);
+      if (!extra) return false;
+      to = extra.end;
+    }
+    options?.onProtectedChip?.();
+    fixed("\u2b1a", to, { chip: true });
+    return true;
+  }
+  // A call nobody here can read keeps its arguments, which may be keys or settings.
+  function protectCall(cursor: number): boolean {
+    if (!options?.allowProtectedChips) return false;
+    let to =
+      cursor + /^(?:\*(?=\s*[[{]))?(?:<[^<>{}\r\n]*>)?/u.exec(text.slice(cursor, end))![0].length;
+    if (text[to] === "[") {
+      const option = latexSourceArgument(text, to, "[", "]");
+      if (option && option.end <= end) to = option.end;
+    }
+    const arg = latexSourceArgument(text, to);
+    if (arg && arg.end <= end) {
+      to = arg.end;
+      for (;;) {
+        let next = to;
+        while (next < end && /[ \t]/u.test(text[next]!)) next++;
+        const extra = skipBalancedGroup(text, next, end);
+        if (!extra) break;
+        to = extra.end;
+      }
+    }
+    options.onProtectedChip?.();
+    fixed("\u2b1a", to, { chip: true });
+    return true;
+  }
   function readWord(tail: string): boolean {
     // Control word with optional/required arguments
     const wordMatch = /^\\([A-Za-z]+)(?![A-Za-z])/u.exec(tail);
-    if (!wordMatch) return false;
-    const name = wordMatch[1]!;
-    let cursor = at + wordMatch[0].length;
-
-    if (name === "lipsum" && text.length <= 24000 && items.length < 32) {
+    return !!wordMatch && readCommand(wordMatch[1]!, at + wordMatch[0].length);
+  }
+  // `\keywords{One \and Two}` where the class prints it in place.
+  function readKeywords(cursor: number): boolean | undefined {
+    const title = SPRINGER_KEYWORDS.get(context.documentClass);
+    const list = title ? latexSourceArgument(text, cursor) : undefined;
+    if (!title || !list || list.end > end) return;
+    const heading = boldProse({ kind: "symbol", prose: true, text: title, from: at, to: cursor });
+    const settings = { ...options, keywords: true };
+    const body = inkProse(text, context, list.from, list.to, depth + 1, proof, settings);
+    if (!body) return false;
+    const parts = [heading, proseGap(cursor, list.from), body];
+    items.push({ kind: "row", presentation: "paragraph", items: parts });
+    at = list.end;
+    return true;
+  }
+  // `name` is the command LaTeX provides. The source may call it by another name.
+  function readCommand(name: string, cursor: number): boolean {
+    const callFrom = cursor;
+    const tail = text.slice(at, end);
+    const renamed = text.slice(at, cursor) !== "\\" + name;
+    if (!renamed && name === "lipsum" && text.length <= 24000 && items.length < 32) {
       const sample = sampleParagraphs(tail, context.preamble);
       if (sample) {
         fixed(sample.text, at + sample.length);
@@ -1260,27 +1640,45 @@ export function inkProse(
       }
     }
 
-    // Zero-argument declared prose macros (e.g. \etal)
-    const declared =
-      context.setup?.math.macros && Object.hasOwn(context.setup.math.macros, name)
-        ? context.setup.math.macros[name]
-        : undefined;
-    if (declared && declared.args === 0 && !declared.optional) {
-      const rendered = declared.def.replace(/~/gu, "\u00a0").trim();
-      if (!/[\\{}]/u.test(rendered)) {
-        fixed(rendered, cursor);
-        return true;
-      }
+    const symbol = textSymbol("\\" + name + text.slice(cursor, end));
+    if (symbol) {
+      fixed(symbol.text, cursor + symbol.source.length - name.length - 1);
+      return true;
     }
-
-    if (!declared && (name === "TeX" || name === "LaTeX")) {
+    if (name === "xspace") {
+      const { to, space } = proseWordEnd(text, cursor, end, "\\xspace", {});
+      fixed(space ? " " : "", to);
+      return true;
+    }
+    if (name === "degree" && context.setup?.math.packages.loaded.has("gensymb")) {
+      fixed("\u00b0", proseWordEnd(text, cursor, end, "", {}).to);
+      return true;
+    }
+    if (name === "keywords") {
+      const read = readKeywords(cursor);
+      if (read !== undefined) return read;
+    }
+    if (name === "and" && options?.keywords) {
+      fixed("\u00b7", cursor);
+      return true;
+    }
+    if (name === "hfill") {
+      fixed(" ", cursor);
+      return true;
+    }
+    const switched = readSwitch(name, cursor);
+    if (switched !== undefined) return switched;
+    if (name === "TeX" || name === "LaTeX") {
       fixed(name, cursor);
       return true;
     }
     const deck = context.setup?.beamer;
+    if (name === "newblock" && !deck?.redefined.has(name)) {
+      fixed(" ", cursor);
+      return true;
+    }
     if (deck?.enabled && !deck.redefined.has(name)) {
       if (
-        !declared &&
         context.setup?.math.packages.loaded.has("beamertexpower") &&
         (name === "step" || name === "restep" || name === "bstep")
       ) {
@@ -1292,7 +1690,7 @@ export function inkProse(
         at = arg.end;
         return true;
       }
-      if (!declared && (name === "alt" || name === "temporal")) {
+      if (!renamed && (name === "alt" || name === "temporal")) {
         // These branches occupy different source ranges. Keep the original
         // read-only atom and show equal labels once, even when styles vary.
         const atom = withLatexBeamerSetup(deck, () => latexBeamerInlineAtom(text, at));
@@ -1306,10 +1704,6 @@ export function inkProse(
           .filter(Boolean);
         options.onProtectedChip?.();
         fixed([...new Set(labels)].join(" / ") || "\u2b1a", atom.end, { chip: true });
-        return true;
-      }
-      if (!declared && name === "newblock") {
-        fixed(" ", cursor);
         return true;
       }
       // Legacy seminar decks often set centering before a frame title.
@@ -1372,6 +1766,30 @@ export function inkProse(
       }
     }
 
+    const call = readCitationCall(text, name, cursor);
+    if (call !== undefined && name !== "nocite") {
+      if (!call || call.end > end) return false;
+      const { citation, complete, keys } = renderCitation(
+        call,
+        context.citations,
+        context.bibliography,
+      );
+      context.reads?.cite(keys);
+      if (!complete) {
+        if (!options?.allowProtectedChips) return false;
+        options.onProtectedChip?.("reference");
+      }
+      const position = at;
+      citationsByView.set(citation, {
+        keys: call.keys,
+        notes: call.notes,
+        before: () => text.slice(0, position).replace(/\\([%&_#$])/gu, "$1"),
+      });
+      const { prefix, labels, suffix } = citation;
+      fixed(prefix + labels.join(", ") + suffix, call.end, { reference: true, citation });
+      return true;
+    }
+
     // Commands with optional [...] then {...}
     let optArg: { value: string; end: number } | null = null;
     if (text[cursor] === "[") {
@@ -1381,17 +1799,8 @@ export function inkProse(
         cursor = opt.end;
       }
     }
-    const citationCommand = /^(?:cite|citep|citet|parencite|textcite|autocite|footcite)$/u.test(
-      name,
-    );
-    let prenote = "";
-    if (citationCommand && optArg && text[cursor] === "[") {
-      const post = latexSourceArgument(text, cursor, "[", "]");
-      if (!post || post.end > end) return false;
-      prenote = optArg.value.trim();
-      optArg = post;
-      cursor = post.end;
-    }
+    // hyperref and cleveref star a reference to print it without a link.
+    if (/^(?:eq|c|C|auto)?ref$/u.test(name) && text[cursor] === "*") cursor++;
     // Handle \hspace*{...} and \vspace*{...}
     if ((name === "hspace" || name === "vspace") && text[cursor] === "*") cursor++;
 
@@ -1404,7 +1813,18 @@ export function inkProse(
       }
     }
 
-    const arg = latexSourceArgument(text, cursor);
+    // A percent sign in a URL is a character, so the usual reader would take it for a comment.
+    const address = /^(?:url|nolinkurl|path|href)$/u.test(name);
+    const closing = address && text[cursor] === "{" ? latexVerbatimArgumentEnd(text, cursor) : null;
+    const arg =
+      closing === null
+        ? latexSourceArgument(text, cursor)
+        : {
+            from: cursor + 1,
+            to: closing,
+            end: closing + 1,
+            value: text.slice(cursor + 1, closing),
+          };
     if (!arg || arg.end > end) {
       // Standalone font-size switch without braces (e.g., \footnotesize text)
       if (Object.hasOwn(context.fontScales, name)) {
@@ -1412,14 +1832,19 @@ export function inkProse(
         if (text[at] === " ") at++;
         return true;
       }
-      if (options?.allowProtectedChips) {
-        options.onProtectedChip?.();
-        fixed("\u2b1a", cursor, { chip: true });
-        return true;
-      }
-      return false;
+      return protectCall(callFrom);
     }
 
+    if (address && name !== "href") {
+      items.push({
+        kind: "row",
+        presentation: name === "path" ? "code" : "link",
+        items: [readUrl(name, arg.from, arg.to)],
+      });
+      at = arg.end;
+      stopAfterArgument();
+      return true;
+    }
     const style = proseMarks.get(name);
     if (style) {
       const body = inkProse(text, context, arg.from, arg.to, depth + 1, proof, options);
@@ -1471,23 +1896,13 @@ export function inkProse(
       if (!second || second.end > end) return false;
       const body = inkProse(text, context, second.from, second.to, depth + 1, proof, options);
       if (!body) return false;
-      const resolved = context.colors[arg.value.trim()];
-      items.push({
-        kind: "row",
-        ...(resolved ? { color: resolved } : {}),
-        items: [body],
-      });
+      const color = resolveLatexColor(arg.value, optArg?.value, context.colors);
+      if (!color) return false;
+      items.push({ kind: "row", color, items: [body] });
       at = second.end;
       return true;
     }
-    if (name === "url") {
-      const body = inkProse(text, context, arg.from, arg.to, depth + 1, proof, options);
-      if (!body) return false;
-      items.push({ kind: "row", presentation: "link", items: [body] });
-      at = arg.end;
-      return true;
-    }
-    if (name === "href") {
+    if (name === "href" || ((name === "hyperlink" || name === "hypertarget") && !optArg)) {
       const label = latexSourceArgument(text, arg.end);
       if (!label || label.end > end) return false;
       const body = inkProse(text, context, label.from, label.to, depth + 1, proof, options);
@@ -1496,6 +1911,27 @@ export function inkProse(
       at = label.end;
       return true;
     }
+    // `\\hyperref[label]{text}` prints the text. The target stays in the source.
+    if (name === "hyperref" && optArg) {
+      const body = inkProse(text, context, arg.from, arg.to, depth + 1, proof, options);
+      if (!body) return false;
+      items.push({ kind: "row", presentation: "link", items: [body] });
+      at = arg.end;
+      stopAfterArgument();
+      return true;
+    }
+    if (name === "textsuperscript" || name === "textsubscript") {
+      const body = inkProse(text, context, arg.from, arg.to, depth + 1, proof, options);
+      if (!body) return false;
+      const presentation = name === "textsuperscript" ? "superscript" : "subscript";
+      items.push({ kind: "row", presentation, items: [body] });
+      at = arg.end;
+      stopAfterArgument();
+      return true;
+    }
+    if (name === "ensuremath") {
+      if (readPrintedMath(arg.from, arg.to, arg.end)) return true;
+    }
     if (name === "footnote") {
       const body = inkProse(text, context, arg.from, arg.to, depth + 1, proof, options);
       if (!body) return false;
@@ -1503,7 +1939,7 @@ export function inkProse(
       at = arg.end;
       return true;
     }
-    if (name === "index" || name === "label") {
+    if (name === "index" || name === "label" || name === "nocite" || name === "noeqref") {
       fixed("", arg.end);
       return true;
     }
@@ -1511,156 +1947,38 @@ export function inkProse(
       fixed("", arg.end);
       return true;
     }
-    if (name === "ref") {
-      const number = context.numbers.get(arg.value);
-      if (!number) {
-        if (!options?.allowProtectedChips) return false;
-        options.onProtectedChip?.("reference");
-      }
-      fixed(number || "?", arg.end, {
-        reference: true,
-        destination: context.destinations.get(arg.value),
-        equationTarget: context.equationTargets.get(arg.value),
-      });
+    if (name === "texorpdfstring") {
+      // The second argument is only for PDF bookmarks.
+      const bookmark = latexSourceArgument(text, arg.end);
+      const body =
+        bookmark && bookmark.end <= end
+          ? inkProse(text, context, arg.from, arg.to, depth + 1, proof, options)
+          : null;
+      if (!body) return false;
+      items.push(body);
+      at = bookmark!.end;
       return true;
     }
-    if (name === "eqref") {
-      const number = context.numbers.get(arg.value);
-      if (!number) {
-        if (!options?.allowProtectedChips) return false;
-        options.onProtectedChip?.("reference");
-      }
-      fixed("(" + (number || "?") + ")", arg.end, {
-        reference: true,
-        destination: context.destinations.get(arg.value),
-        equationTarget: context.equationTargets.get(arg.value),
-      });
-      return true;
-    }
-    if (name === "subref") {
-      const letter = context.subfigures.get(arg.value);
-      if (!letter) {
-        if (!options?.allowProtectedChips) return false;
-        options.onProtectedChip?.("reference");
-      }
-      fixed(letter || "?", arg.end, {
-        reference: true,
-        destination: context.destinations.get(arg.value),
-        equationTarget: context.equationTargets.get(arg.value),
-      });
-      return true;
-    }
-    if (name === "pageref") {
-      if (!context.numbers.get(arg.value)) {
-        if (!options?.allowProtectedChips) return false;
-        options.onProtectedChip?.("reference");
-      }
-      fixed("?", arg.end, {
-        reference: true,
-        pageReference: true,
-        destination: context.destinations.get(arg.value),
-        equationTarget: context.equationTargets.get(arg.value),
-      });
-      return true;
-    }
-    if (citationCommand) {
-      const keys = arg.value.split(",").map((k) => k.trim());
-      const labels = keys.map((key) => context.citations.get(key));
-      if (!labels.every(Boolean)) {
-        if (!options?.allowProtectedChips) return false;
-        options.onProtectedChip?.("reference");
-      }
-      const resolved = labels.map((v, i) => v || keys[i]!);
-      const bibliography = context.bibliography;
-      const textual =
-        keys.length === 1 && (name === "citet" || name === "cite")
-          ? bibliography?.entries.find((entry) => entry.key === keys[0])?.authorYear
-          : undefined;
-      const prefix = (textual ? textual.author + " " : "") + (prenote ? "[" + prenote + " " : "[");
-      const suffix = (optArg?.value.trim() ? ", " + optArg.value.trim() : "") + "]";
-      if (textual) resolved[0] = textual.year;
-      const citation = {
-        prefix,
-        labels: resolved,
-        suffix,
-        ...(bibliography
-          ? {
-              local: keys.map((key) =>
-                bibliography.entries.some((entry) => entry.key === key)
-                  ? { block: bibliography.block, key }
-                  : undefined,
-              ),
-            }
-          : {}),
-      };
-      const position = at;
-      citationsByView.set(citation, {
-        keys: arg.value,
-        notes: optArg ? [optArg.value] : [],
-        before: () => text.slice(0, position).replace(/\\([%&_#$])/gu, "$1"),
-      });
-      fixed(prefix + resolved.join(", ") + suffix, arg.end, { reference: true, citation });
-      return true;
-    }
-    if (declared && !declared.optional && declared.args === 1) {
-      const def = declared.def;
+    if (name === "paragraph" || name === "subparagraph") {
       const body = inkProse(text, context, arg.from, arg.to, depth + 1, proof, options);
       if (!body) return false;
-      const colorMatch = /\\(?:text)?color\{([A-Za-z][A-Za-z0-9-]*)\}/u.exec(def);
-      const color = colorMatch ? context.colors[colorMatch[1]!] : undefined;
-      const pres: InkRowPresentation | undefined = /\\url\{#1\}/u.test(def)
-        ? "link"
-        : /\\textsf|\\sffamily/u.test(def)
-          ? "sans"
-          : /\\textbf|\\bfseries/u.test(def)
-            ? "bold"
-            : /\\textit|\\emph/u.test(def)
-              ? "italic"
-              : /\\texttt|\\ttfamily/u.test(def)
-                ? "code"
-                : undefined;
-      items.push({
-        kind: "row",
-        ...(pres ? { presentation: pres } : {}),
-        ...(color ? { color } : {}),
-        items: [body],
-      });
+      items.push({ kind: "row", presentation: "bold", items: [body] });
       at = arg.end;
       return true;
     }
-    if (declared && !declared.optional && declared.args >= 2) {
-      let nextEnd = arg.end;
-      let ok = true;
-      for (let a = 1; a < declared.args; a++) {
-        while (nextEnd < end && /\s/u.test(text[nextEnd]!)) nextEnd++;
-        const extra = skipBalancedGroup(text, nextEnd, end);
-        if (!extra) {
-          ok = false;
-          break;
-        }
-        nextEnd = extra.end;
+    const reference = crossReferenceText(name, arg.value, context);
+    if (reference) {
+      if (!reference.resolved) {
+        if (!options?.allowProtectedChips) return false;
+        options.onProtectedChip?.("reference");
       }
-      if (!ok) return false;
-      fixed("\u2b1a", nextEnd, { chip: true });
+      fixed(reference.text, arg.end, {
+        reference: true,
+        destination: reference.target?.destination,
+        equationTarget: reference.target?.equationTarget,
+      });
       return true;
     }
-    if (options?.allowProtectedChips) {
-      let nextEnd = arg.end;
-      while (nextEnd < end) {
-        let look = nextEnd;
-        while (look < end && /[ \t]/u.test(text[look]!)) look++;
-        if (text[look] === "{") {
-          const extra = skipBalancedGroup(text, look, end);
-          if (!extra) break;
-          nextEnd = extra.end;
-        } else {
-          break;
-        }
-      }
-      options.onProtectedChip?.();
-      fixed("\u2b1a", nextEnd, { chip: true });
-      return true;
-    }
-    return false;
+    return protectCall(callFrom);
   }
 }

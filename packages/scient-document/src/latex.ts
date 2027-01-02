@@ -27,6 +27,22 @@ export function latexSourceArgument(
   open = "{",
   close = "}",
 ): LatexSourceArgument | null {
+  return sourceArgument(source, at, open, close, true);
+}
+
+/** A classic LaTeX [#1] parameter ends at the first unbraced ]. A second
+ * [ is text, unlike a balanced option read by a document command. */
+export function latexDelimitedOption(source: string, at: number): LatexSourceArgument | null {
+  return sourceArgument(source, at, "[", "]", false);
+}
+
+function sourceArgument(
+  source: string,
+  at: number,
+  open: string,
+  close: string,
+  nested: boolean,
+): LatexSourceArgument | null {
   at = skipSourceTrivia(source, at);
   if (source[at] !== open) return null;
   const start = at;
@@ -40,8 +56,10 @@ export function latexSourceArgument(
       if (newline < 0) return null;
       at = newline;
     } else if (open === "[" && ch === "{") braces++;
-    else if (open === "[" && ch === "}") braces--;
-    else if (!braces && ch === open) depth++;
+    else if (open === "[" && ch === "}") {
+      if (!braces) return null;
+      braces--;
+    } else if (nested && !braces && ch === open) depth++;
     else if (!braces && ch === close && --depth === 0)
       return {
         open: start,
@@ -250,11 +268,6 @@ export function latexLexicalFacts(
   return { commands, comments, literals, uncertain };
 }
 
-/** Inline code commands this scanner cannot bound; a scan that must be complete refuses them. */
-export function latexUncertainLiterals(source: string): LatexSourceRange[] {
-  return latexLexicalFacts(source).uncertain;
-}
-
 /** Comments and literal source are never command uses or declaration locations. */
 export function latexSourceCommands(source: string) {
   return latexLexicalFacts(source).commands;
@@ -279,9 +292,21 @@ export function maskLatexSource(
   )
     return source;
   const facts = latexLexicalFacts(source, options.literalAlltt, options.opaqueEnvironments);
+  return maskFacts(source, facts, options.literals);
+}
+
+/** Project assembly needs both the mask and whether it can trust the literal boundaries. */
+export function scanLatexLiterals(source: string) {
+  if (!source.includes("%") && !possibleLiteral.test(source))
+    return { masked: source, uncertain: false };
+  const facts = latexLexicalFacts(source);
+  return { masked: maskFacts(source, facts, true), uncertain: facts.uncertain.length > 0 };
+}
+
+function maskFacts(source: string, facts: LatexLexicalFacts, literals = false) {
   return maskLatexRanges(
     source,
-    [...facts.comments, ...(options.literals ? facts.literals : [])].sort(
+    [...facts.comments, ...(literals ? facts.literals : [])].sort(
       (left, right) => left.from - right.from,
     ),
   );
@@ -474,7 +499,7 @@ export function* latexAliasedDefinitions(masked: string, aliases: ReadonlySet<st
 }
 
 const DEFINERS =
-  /\\(?:[egx]?def|let|newcommand|renewcommand|providecommand|DeclareRobustCommand|(?:New|Renew|Provide|Declare)(?:Expandable)?DocumentCommand|DeclareMathOperator|DeclarePairedDelimiter[A-Za-z]*|NewCommandCopy|RenewCommandCopy|DeclareCommandCopy|newrobustcmd|renewrobustcmd|providerobustcmd|letcs|x?(?:patch|preto|appto)cmd|robustify|cs_(?:(?:new|set|gset)(?:_protected)?(?:_nopar)?(?::N[A-Za-z]*|_eq:NN)|generate_variant:Nn))\*?\s*\{?\s*\\([A-Za-z@]+)/gu;
+  /\\(?:[egx]?def|let|newcommand|renewcommand|providecommand|DeclareRobustCommand|(?:New|Renew|Provide|Declare)(?:Expandable)?DocumentCommand|DeclareMathOperator|DeclarePairedDelimiter[A-Za-z]*|[bh]mdefine|DeclareBoldMathCommand(?:\s*\[[^\]]*\])?|NewCommandCopy|RenewCommandCopy|DeclareCommandCopy|newrobustcmd|renewrobustcmd|providerobustcmd|letcs|x?(?:patch|preto|appto)cmd|robustify|cs_(?:(?:new|set|gset)(?:_protected)?(?:_nopar)?(?::N[A-Za-z]*|_eq:NN)|generate_variant:Nn))\*?\s*\{?\s*\\([A-Za-z@]+)/gu;
 
 // etoolbox and the kernel also name the command as letters: `\csdef{name}`, `\cslet{name}`,
 // `\@namedef{name}`, and `\expandafter\def\csname name\endcsname`.
@@ -596,6 +621,15 @@ function newifNames(source: string): ReadonlySet<string> {
   if (flags.size >= 8) flags.delete(flags.keys().next().value!);
   flags.set(source, names);
   return names;
+}
+
+/** A test whose missing closing \fi cannot be explained by an unknown text macro. */
+export function latexKnownConditional(name: string, source: string): boolean {
+  return (
+    /^(?:if|if(?:x|cat|num|dim|odd|vmode|hmode|mmode|inner|void|hbox|vbox|eof|true|false|case|defined|csname|fontchar|primitive|incsname|pdf|pdfabsnum|pdfabsdim|xetex|luatex|PDFTeX|XeTeX|LuaTeX|tutex|TUTeX))$/u.test(
+      name,
+    ) || newifNames(source).has(name)
+  );
 }
 
 /**

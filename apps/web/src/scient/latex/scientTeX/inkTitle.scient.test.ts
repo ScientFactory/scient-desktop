@@ -148,3 +148,120 @@ it("never requests external or absolute title artwork", () => {
   expect(hostedTitle(session.source()).artwork(0, "title0")).toBeNull();
   expect(session.paper.block(0).titleArtworks).toBeUndefined();
 });
+
+function titleIn(documentClass: string, preamble: string, body = "") {
+  const source = [
+    "\\documentclass{" + documentClass + "}",
+    preamble,
+    "\\begin{document}",
+    body,
+    "\\maketitle",
+    "Text.",
+    "\\end{document}",
+  ].join("\n");
+  const session = createScientexSession(source);
+  expect(session.source()).toBe(source);
+  const blocks = Array.from({ length: session.paper.length }, (_, j) => session.paper.block(j));
+  return blocks.find((block) => block.title)?.title;
+}
+
+it.each([
+  [
+    "every author, affiliation and contact line of a journal package",
+    "article",
+    "\\usepackage{jheppub}\\title{T}\\author[a]{Ada}\\author[b]{Bo}\\affiliation[a]{Lab}\\affiliation[b]{Inst}\\emailAdd{ada@example.org}\\abstract{We show $x$.}",
+    "",
+    ["T", "Ada[a]", "Bo[b]", "[a]Lab", "[b]Inst", "ada@example.org", "We show $x$."],
+  ],
+  [
+    "the conference author line",
+    "article",
+    "\\usepackage{spconf}\\title{T}\\name{Ada, Bo}\\address{Lab}",
+    "",
+    ["T", "Ada, Bo", "Lab"],
+  ],
+  [
+    "the older affiliation command",
+    "revtex4",
+    "",
+    "\\title{T}\n\\author{Ada}\n\\address{Lab}\n\\author{Bo}\n\\address{Inst}",
+    ["T", "Ada", "Lab", "Bo", "Inst"],
+  ],
+  [
+    "a contact command inside an affiliation",
+    "svjour3",
+    "",
+    "\\title{T}\n\\author{Ada}\n\\institute{Lab \\email{ada@example.org}}",
+    ["T", "Ada", "Lab \\email{ada@example.org}"],
+  ],
+  [
+    "a contact command the document defines",
+    "revtex4-2",
+    "\\newcommand{\\email}[1]{\\texttt{#1}}\\title{T}\\author{Ada \\email{ada@example.org}}",
+    "",
+    ["T", "Ada \\email{ada@example.org}"],
+  ],
+  [
+    "a title beside a condition about something else",
+    "revtex4-2",
+    "\\ifpdf\\usepackage{graphicx}\\else\\usepackage{epsfig}\\fi\\title{T}\\author{Ada}\\affiliation{Lab}",
+    "",
+    ["T", "Ada", "Lab"],
+  ],
+  [
+    "a title without its running form",
+    "revtex4-2",
+    "\\title[Short]{T}\\author{Ada}\\affiliation{Lab}",
+    "",
+    ["T", "Ada", "Lab"],
+  ],
+])("shows %s", (_, documentClass, preamble, body, lines) => {
+  expect(titleIn(documentClass, preamble, body)).toEqual(lines);
+});
+
+it.each([
+  ["an author only a macro declares", "\\title{T}\\newcommand{\\me}{\\author{Ada}}\\me"],
+  ["an author under an undecided condition", "\\title{T}\\ifblind\\author{Ada}\\fi"],
+  [
+    "a flag an undecided condition may set",
+    "\\newif\\ifa\\ifpdf\\atrue\\fi\\title{T}\\ifa\\author{Ada}\\else\\author{Bo}\\fi",
+  ],
+  ["a condition inside a field", "\\title{T\\ifdraft{} (draft)\\fi}\\author{Ada}"],
+  ["an author line no known class prints", "\\title{T}\\name{Ada}"],
+  ["an affiliation no known class prints", "\\title{T}\\author{Ada}\\affiliation{Lab}"],
+  ["an affiliation on another line", "\\title{T}\\author{Ada}%\n  {Lab}"],
+  ["arguments after the author's name", "\\title{T}\\author{Ada}{Lab}{ada@example.org}{}{}"],
+  [
+    "conference authors under an undecided condition",
+    "\\usepackage{spconf}\\title{T}\\ifblind\\name{Anon}\\else\\name{Ada}\\fi\\address{Lab}",
+  ],
+])("keeps the source of a title with %s", (_, preamble) => {
+  expect(titleIn("article", preamble)).toBeUndefined();
+});
+
+it("never points a title line at another block after an earlier paragraph splits", () => {
+  const declarations = ["\\title{T}", "\\author{Ada}", "\\affiliation{Lab}"];
+  const open = (lead: string) =>
+    createScientexSession(
+      [
+        "\\documentclass{revtex4-2}",
+        "\\begin{document}",
+        lead,
+        ...declarations,
+        "\\maketitle",
+        "",
+        "Text.",
+        "\\end{document}",
+      ].join("\n"),
+    );
+  const targets = ({ paper, blockSource }: ReturnType<typeof open>) =>
+    Array.from({ length: paper.length }, (_, j) => paper.block(j))
+      .find((block) => block.title)!
+      .titleTargets!.map((target) => target !== undefined && blockSource(target)?.source);
+  expect(targets(open(""))).toEqual(declarations);
+  const session = open("Hello there.\n");
+  const at = { block: 0, field: 0, caret: 5 };
+  expect(session.paper.transform!(session.paper.revision, at, 5, "split")).toBe(true);
+  for (const [line, target] of targets(session).entries())
+    expect([false, declarations[line]]).toContain(target);
+});

@@ -18,7 +18,7 @@ import {
   latexTableHasUnclosedLiteral,
   latexTableCaptionSlot,
 } from "../latexTableAuthoring";
-import { type LatexVisualSetup } from "./model";
+import { structuredBlockLimit, type LatexVisualSetup } from "./model";
 import { type JSONContent } from "../nodes";
 import { latexLengthInches } from "../latexVisualLayout";
 import {
@@ -107,9 +107,9 @@ export function latexVisualTablePresentation(
   source: string,
   rootSource = "",
   types = latexTableColumnTypes(rootSource.slice(0, latexPreambleEnd(rootSource))),
-  fallback?: Pick<TabularBody, "openingFrom" | "endingTo" | "columnSpec" | "to" | "width">,
+  grid?: Pick<TabularBody, "openingFrom" | "endingTo" | "columnSpec" | "to" | "width">,
 ) {
-  const body = tabularBody(source, types) ?? fallback ?? null;
+  const body = grid ?? tabularBody(source, types);
   const prefix = body ? source.slice(0, body.openingFrom) : "";
   const declarations = latexWithoutComments(
     rootSource.slice(0, latexPreambleEnd(rootSource)) + "\n" + prefix,
@@ -323,9 +323,13 @@ function parseSpannedTable(
   );
   const rows = Array.from({ length: count }, () => Array.from({ length: width }, () => ""));
   const ranges: (FieldRange | null)[][] = rows.map((row) => row.map(() => null));
-  const sources: ({ raw: string; display: string; from: number; to: number } | null)[][] = rows.map(
-    (row) => row.map(() => null),
-  );
+  const sources: ({
+    raw: string;
+    bodyOffset?: number;
+    display: string;
+    from: number;
+    to: number;
+  } | null)[][] = rows.map((row) => row.map(() => null));
   // A cell the one-line field cannot hold opens locked; its source is never rewritten.
   const locked: (string | null)[][] = rows.map((row) => row.map(() => null));
   const rules = Array.from({ length: count + 1 }, () => Array.from({ length: width }, () => false));
@@ -519,6 +523,7 @@ function parseSpannedTable(
         };
       sources[ownerRow]![column] = {
         raw,
+        ...("locked" in editable ? { bodyOffset: offset + editable.from } : {}),
         display: editable.display,
         from: editable.from,
         to: editable.to,
@@ -683,7 +688,7 @@ export function parseDeluxeTable(source: string, setup: LatexVisualSetup): JSONC
     /^\\begin\{floattable\}\s*\\begin\{deluxetable\}\{([lcr]{1,20})\}\s*\\tablecaption/u.exec(
       source,
     );
-  if (!open || source.length > 100_000) return null;
+  if (!open || source.length > structuredBlockLimit) return null;
   const title = latexSourceArgument(source, open[0].length);
   if (!title) return null;
   const label = /\\label\{[^{}\\\s]+\}\s*$/u.exec(title.value);
@@ -754,7 +759,7 @@ export function parseTablePreview(
   )
     return null;
   const body = preparedBody ?? tabularBody(source, setup.tableColumnTypes);
-  if (body === null || body.source.length > 100_000) return null;
+  if (body === null || body.source.length > structuredBlockLimit) return null;
   // An unclosed literal changes how TeX reads the rest of the grid.
   if (latexTableHasUnclosedLiteral(body.source)) return null;
   // A table grid owns the floats, centering, boxes and declarations around it,

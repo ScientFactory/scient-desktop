@@ -1,37 +1,24 @@
-import type { InkDocument, InkSelection } from "@scientfactory/scientex/display";
+import { fieldRange, fieldText } from "./fieldRange";
+import type { InkBlock, InkDocument, InkSelection } from "@scientfactory/scientex/display";
 import type { createSearch } from "./search";
-import type { Paragraph } from "./layout";
 
-type Rows = ReadonlyMap<number, { element: HTMLElement; plan: Paragraph | null }>;
+type Rows = ReadonlyMap<number, HTMLElement>;
 type Span = InkSelection;
 
-// A single editable field may contain several MathML tokens. Keep offsets
-// in the original UTF-16 text for caret, search and selection alike.
-export function fieldRange(field: Element, from: number, to: number) {
-  const range = document.createRange();
-  const first = field.firstChild;
-  if (first?.nodeType === Node.TEXT_NODE) {
-    const length = first.textContent?.length ?? 0;
-    range.setStart(first, Math.min(from, length));
-    range.setEnd(first, Math.min(to, length));
-    return range;
-  }
-  const walker = document.createTreeWalker(field, NodeFilter.SHOW_TEXT);
-  let at = 0,
-    started = false;
-  for (let text = walker.nextNode(); text; text = walker.nextNode()) {
-    const end = at + (text.textContent?.length ?? 0);
-    if (!started && (from < end || (from === end && from === to))) {
-      range.setStart(text, from - at);
-      started = true;
-    }
-    if (started && to <= end) {
-      range.setEnd(text, to - at);
-      return range;
-    }
-    at = end;
-  }
-  return null;
+/** Selection in display coordinates. */
+function printedRange(fields: InkBlock["fields"], i: number, selection: Span) {
+  const { from, to, printedFrom, printedTo } = selection;
+  const first = i === from.block ? from.field : 0;
+  const last = i === to.block ? to.field : fields.length - 1;
+  const start = fields[first],
+    end = fields[last];
+  if (!start || !end) return null;
+  return {
+    first,
+    last,
+    from: i === from.block ? (printedFrom ?? start.from + from.caret) : 0,
+    to: i === to.block ? (printedTo ?? end.from + to.caret) : Infinity,
+  };
 }
 
 // Delimiters have no editable field. Include them when a drag leaves
@@ -95,11 +82,10 @@ export function createHighlights(
     const base = layer.getBoundingClientRect();
     const scale = currentScale(base);
     for (const [i, row] of painted) {
-      if (row.plan) continue;
       const hits = matchesInBlock(i);
       if (!hits.length) continue;
       for (const hit of hits) {
-        const field = row.element.querySelector('[data-ink-field="' + hit.field + '"]');
+        const field = row.querySelector('[data-ink-field="' + hit.field + '"]');
         const range = field && fieldRange(field, hit.from, hit.to);
         if (!range) continue;
         drawRange(searchMarks, base, scale, range, hit.active);
@@ -113,14 +99,15 @@ export function createHighlights(
     const base = layer.getBoundingClientRect();
     const scale = currentScale(base);
     for (const [i, row] of painted) {
-      if (row.plan || i < selection.from.block || i > selection.to.block) continue;
+      if (i < selection.from.block || i > selection.to.block) continue;
       const { fields, table } = paper.block(i);
       if (selection.cells && table) {
         const { top, bottom, left, right } = selection.cells;
-        for (const cell of row.element.querySelectorAll<HTMLTableCellElement>(
+        for (const cell of row.querySelectorAll<HTMLTableCellElement>(
           "[data-ink-table] td,[data-ink-table] th",
         )) {
-          const r = (cell.parentElement as HTMLTableRowElement).rowIndex;
+          const row = cell.parentElement as HTMLTableRowElement;
+          const r = Number(row.dataset.inkGridRow ?? row.rowIndex);
           const col = Number(cell.getAttribute("aria-colindex")) - 1;
           if (r < top || r > bottom || col < left || col > right) continue;
           drawRect(marks, base, scale, cell.getBoundingClientRect());
@@ -131,12 +118,15 @@ export function createHighlights(
       // One highlight across the selected part of a formula, including
       // intervening operators, fences and fraction rules.
       const formulas = new Map<Element, Range>();
-      const sf = i === selection.from.block ? selection.from.field : 0;
-      const ef = i === selection.to.block ? selection.to.field : fields.length - 1;
-      for (const el of row.element.querySelectorAll("[data-ink-field]")) {
-        const f = Number(el.getAttribute("data-ink-field"));
-        if (f < sf || f > ef) continue;
-        const len = el.textContent?.length ?? 0;
+      const span = printedRange(fields, i, selection);
+      if (!span) continue;
+      const { first: sf, last: ef, from: lo, to: hi } = span;
+      for (const el of row.querySelectorAll("[data-ink-field],[data-ink-symbol]")) {
+        const symbol = el.getAttribute("data-ink-symbol");
+        const f = symbol === null ? Number(el.getAttribute("data-ink-field")) : -1;
+        if (symbol === null ? f < sf || f > ef : Number(symbol) < lo || Number(symbol) >= hi)
+          continue;
+        const len = fieldText(el).length;
         const startOffset = Math.min(
           len,
           i === selection.from.block && f === sf ? selection.from.caret : 0,

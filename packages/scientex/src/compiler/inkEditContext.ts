@@ -61,26 +61,48 @@ export type Owner = {
   write: (request: LatexVisualEditRequest) => LatexVisualEditOutcome;
   reveal: (offset: number) => void;
 };
-export type Slice = { items: Entry[]; point: InkPoint };
+export type Slice = {
+  items: Entry[];
+  point: InkPoint;
+  /** Newly authored prefix of the final gap. The rest can belong to another file. */
+  trailing?: string;
+};
 export type Step = {
   at: number;
   before: Slice;
   after: Slice;
   // Surviving edges of an explicit selection, before diff minimization.
   selection?: { prefix: number; suffix: number };
-  // Deleted content has no range left to map across an include boundary.
-  restore?: LatexSourceEdit["physical"];
-  fieldRange?: { from: number; beforeEnd: number; afterEnd: number };
+  // Only a verified edit of the physical call can change a generated projection.
+  invocation?: true;
+  fieldRange?: { from: number; to: number };
 };
 export function plain(item: Entry) {
   const f = item.view.fields;
   return item.view.paragraph && f.length === 1 && !f[0]!.math && item.source === f[0]!.text;
 }
 
+export function canSplitRawProse(item: Entry, p: InkPoint) {
+  const field = item.view.fields[p.field];
+  return (
+    (item.block.node.type === "latexRawBlock" ||
+      item.block.node.attrs?.layout?.kind === "contentGroup") &&
+    !!item.view.richParagraph &&
+    !item.view.generatedInvocation &&
+    !!field &&
+    !field.math &&
+    p.caret > 0 &&
+    p.caret < field.text.length
+  );
+}
+
 export interface EditContext {
+  joinRawProse(index: number): boolean;
+  splitRawProse(point: InkPoint): boolean;
   readonly blocks: Entry[];
   readonly doc: LatexVisualDocument;
-  readonly eol: string;
+  lineEnd(index: number): string;
+  normalizeInsertion(index: number, text: string): string;
   readonly owner: Owner;
   readonly snapshot: LatexEditorSourceSnapshot;
   readonly revision: number;
@@ -95,7 +117,11 @@ export interface EditContext {
     allowTypeChange?: boolean,
   ): Entry | null;
   compileFresh(value: string, gap: string, idSuffix: string): Entry | null;
-  commit(step: Step, range?: { from: number; to: number; text: string }): boolean;
+  commit(
+    step: Step,
+    range?: { from: number; to: number; text: string },
+    typingGroup?: object,
+  ): boolean;
   insertBlocksAt(
     i: number,
     p: InkPoint,
@@ -122,7 +148,9 @@ export function editTarget(blocks: readonly Entry[], p: InkPoint, end: number): 
     field = current?.view.fields[k];
   if (
     !current ||
+    current.title ||
     !field ||
+    field.address ||
     !Number.isInteger(p.caret) ||
     p.caret < 0 ||
     p.caret > field.text.length ||

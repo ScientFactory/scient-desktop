@@ -230,10 +230,7 @@ export function ReferencePicker(props: {
                   <T>Check for missing or duplicate keys.</T>
                 </span>
               )}
-              <Button
-                type="submit"
-                disabled={props.invalidKey || (mode === "reference" && key.includes(","))}
-              >
+              <Button type="submit" disabled={props.invalidKey}>
                 <T context="insert action">Insert</T>
               </Button>
             </form>

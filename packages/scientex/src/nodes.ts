@@ -8,6 +8,7 @@ import type { parseLatexAlgorithm } from "./latexAlgorithm";
 
 type TableAttributes = { rowIds?: readonly string[]; [key: string]: unknown };
 type SourceMetadata = {
+  partialList?: JSONContent;
   imageAlias?: import("./compiler/figures").ImageAlias;
   captionLocked?: boolean;
   insertAt?: number;
@@ -41,6 +42,8 @@ type SourceMetadata = {
   lockedCells?: readonly (readonly unknown[])[] | null;
   originalCells?: readonly (readonly ({
     raw: string;
+    /** Body position of a cell that cannot be serialized as one inline field. */
+    bodyOffset?: number;
     display: string;
     from: number;
     to: number;

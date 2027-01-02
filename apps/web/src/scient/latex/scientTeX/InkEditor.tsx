@@ -1,3 +1,4 @@
+import type { PendingCommand } from "./useInkInsertion";
 import { useInkInsertActions } from "./useInkInsertActions";
 import { createPortal } from "react-dom";
 import {
@@ -67,6 +68,7 @@ import { LatexInsertMenu, LatexInsertMenuContent } from "../LatexInsertMenu";
 import { LatexMathMenuItems } from "../LatexMathMenuItems";
 import { LatexLinkDialog } from "../LatexLinkDialog";
 import { LatexFigureInsertDialog } from "../LatexFigureInsertDialog";
+import { LatexResultPicker } from "../../results/LatexResultPicker";
 import { LatexBibliographyDialog } from "../LatexBibliographyDialog";
 import type { LatexDocumentSettingsSection } from "../LatexDocumentSettings";
 import { LatexDocumentAuthoring } from "../latexAuthoringContext";
@@ -83,9 +85,12 @@ import {
   mergeBibliographySourceEdit,
 } from "../latexBibliographyModel";
 import { updateLatexDocumentSettingsSource } from "../latexDocumentSettingsSource";
-import { latexTitleDeclarations } from "../latexDocumentStructure";
 import { latexPreambleEnd } from "../latexSourceSyntax";
-import { prepareLatexDocumentTitle, type LatexVisualDocument } from "../latexVisualDocument";
+import {
+  openTitleField as readTitleField,
+  prepareLatexDocumentTitle,
+  type LatexVisualDocument,
+} from "../latexVisualDocument";
 import { RecoveryOffer } from "./RecoveryOffer";
 import { type JournalOffer } from "./visualTypingJournal";
 import { latexOwnedSourcePatch } from "../latexSourceEditPlan";
@@ -195,8 +200,12 @@ export function InkEditor({
   const [mathPicker, setMathPicker] = useState(false);
   const [matrixEnvironment, setMatrixEnvironment] = useState<MatrixEnvironment>("bmatrix");
   const [activeObjectPosition, setActiveObjectPosition] = useState<string | null>(null);
-  const [linkDialog, setLinkDialog] = useState<{ open: boolean; text: string } | null>(null);
-  const [referenceOpen, setReferenceOpen] = useState(false);
+  const [linkDialog, setLinkDialog] = useState<{
+    open: boolean;
+    text: string;
+    pending: PendingCommand;
+  } | null>(null);
+  const [reference, setReference] = useState<PendingCommand | null>(null);
   const [referenceMode, setReferenceMode] = useState<"reference" | "citation">("reference");
   const [referencesOpen, setReferencesOpen] = useState(false);
   const [catalog, setCatalog] = useState<BibliographyCatalog>({ entries: [], unsaved: false });
@@ -207,11 +216,8 @@ export function InkEditor({
   const [settingsSection, setSettingsSection] = useState<LatexDocumentSettingsSection | null>(null);
   const settingsSourceAfterCloseRef = useRef(false);
   const [titleMenuOpen, setTitleMenuOpen] = useState(false);
-  const [titleDialog, setTitleDialog] = useState<{
-    field: "title" | "author" | "date";
-    value: string;
-  } | null>(null);
-  const [figureOpen, setFigureOpen] = useState(false);
+  const [titleDialog, setTitleDialog] = useState<ReturnType<typeof readTitleField>>(null);
+  const [figure, setFigure] = useState<PendingCommand | null>(null);
   useSyncExternalStore(
     subscribeKeyboardPreferences,
     getKeyboardPreferences,
@@ -240,6 +246,8 @@ export function InkEditor({
     inkState,
     editing,
     handlePaperDrop,
+    prepareCommand,
+    prepareResult,
     connectPaper,
   } = useInkViewport({
     settings,
@@ -336,6 +344,13 @@ export function InkEditor({
     if (!outside) binding.current?.focus({ preventScroll: true });
   });
 
+  const [result, setResult] = useState<ReturnType<typeof prepareResult>>(null);
+  const readResultSource = useStableCallback(() => session.current());
+  const openLink = (text: string) => {
+    const pending = prepareCommand();
+    if (pending) setLinkDialog({ open: true, text, pending });
+  };
+
   const {
     findOpen,
     closeFind,
@@ -361,12 +376,14 @@ export function InkEditor({
     setup: activeProjection.setup,
     canInsertFigure: Boolean(settings.environmentId && settings.cwd && settings.rootRelativePath),
     readSelectedText,
-    openFigure: () => setFigureOpen(true),
+    openFigure: () => setFigure(prepareCommand()),
+    hasResults: Boolean(settings.environmentId && settings.cwd),
+    openResult: () => setResult(prepareResult()),
     openReference(mode) {
       setReferenceMode(mode);
-      setReferenceOpen(true);
+      setReference(prepareCommand());
     },
-    openLink: (text) => setLinkDialog({ open: true, text }),
+    openLink,
     openBibliography: () => setBibliographyDialog({ open: true }),
   });
 
@@ -393,7 +410,7 @@ export function InkEditor({
     if (id === "latex.clearFormatting") return runAction("clearFormatting");
     if (id === "latex.link") {
       if (mathActive) return false;
-      setLinkDialog({ open: true, text: readSelectedText() });
+      openLink(readSelectedText());
       return true;
     }
     if (id === "latex.paragraph") return runAction("paragraph");
@@ -603,9 +620,14 @@ export function InkEditor({
     titleMenuOpen && !displayedTitle && prepareLatexDocumentTitle(settings.source) !== null;
   const openTitleField = (field: "title" | "author" | "date") => {
     if (readOnly) return;
-    const currentSource = session.current().source;
-    const decl = latexTitleDeclarations(currentSource).get(field);
-    setTitleDialog({ field, value: decl?.value ?? "" });
+    const dialog = readTitleField(session.current().source, field);
+    if (!dialog) {
+      setNotice(
+        gt`This title uses a custom structure. Edit its LaTeX to preserve the existing layout.`,
+      );
+      return;
+    }
+    setTitleDialog(dialog);
   };
   const addTitleBlock = () => {
     if (readOnly) return;
@@ -617,24 +639,19 @@ export function InkEditor({
       return;
     }
     if (commitHostEdit(prepared.edit)) {
-      setTitleDialog({ field: "title", value: prepared.title });
+      openTitleField("title");
     }
   };
-  const saveTitleField = (field: "title" | "author" | "date", value: string) => {
-    if (readOnly) return false;
-    const currentSource = session.current().source;
-    const clean = value.replace(/[\\{}^_$%&#~\r\n\t]/gu, "");
-    const decl = latexTitleDeclarations(currentSource).get(field);
-    let patch;
-    if (decl) {
-      patch = latexOwnedSourcePatch(currentSource, decl.from, decl.to, clean);
-    } else {
-      const end = latexPreambleEnd(currentSource);
-      const lead = end === 0 || currentSource[end - 1] === "\n" ? "" : "\n";
-      patch = latexOwnedSourcePatch(currentSource, end, end, `${lead}\\${field}{${clean}}\n`);
+  const saveTitleField = () => {
+    if (readOnly || !titleDialog) return false;
+    const edit = titleDialog.edit(session.current().source, titleDialog.value);
+    if (!edit) {
+      setNotice(
+        gt`This title uses a custom structure. Edit its LaTeX to preserve the existing layout.`,
+      );
+      return false;
     }
-    if (!patch) return false;
-    return commitHostEdit({ source: currentSource, patches: [patch] });
+    return edit.patches.length === 0 || commitHostEdit(edit);
   };
 
   const documentSettings =
@@ -1263,7 +1280,7 @@ export function InkEditor({
                         className="flex flex-col gap-3"
                         onSubmit={(event) => {
                           event.preventDefault();
-                          if (saveTitleField(titleDialog.field, titleDialog.value)) {
+                          if (saveTitleField()) {
                             setTitleDialog(null);
                             binding.current?.focus({ preventScroll: true });
                           }
@@ -1318,7 +1335,7 @@ export function InkEditor({
                     setLinkDialog((current) => current && { ...current, open: false });
                   }}
                   onInsert={(text, url) => {
-                    runInkCommand({ kind: "insertLink", url, label: text });
+                    linkDialog.pending.insert({ kind: "insertLink", url, label: text });
                     setLinkDialog((current) => current && { ...current, open: false });
                   }}
                   onClosed={() => setLinkDialog(null)}
@@ -1326,15 +1343,17 @@ export function InkEditor({
               )}
               <DocumentReferenceDialog
                 owner={settings}
-                open={referenceOpen && !readOnly}
-                onOpenChange={setReferenceOpen}
+                open={!!reference && !readOnly}
+                onOpenChange={(open) => {
+                  if (!open) setReference(null);
+                }}
                 mode={referenceMode}
                 onCancel={returnToEditor}
                 environmentId={settings.environmentId}
                 cwd={settings.cwd}
                 relativePath={settings.rootRelativePath ?? settings.relativePath}
                 targets={
-                  referenceOpen
+                  reference
                     ? session.labels().map((entry) => ({
                         key: entry.key,
                         title: [entry.kind[0]!.toUpperCase() + entry.kind.slice(1), entry.number]
@@ -1346,9 +1365,9 @@ export function InkEditor({
                     : undefined
                 }
                 onInsert={(cmd, key) => {
-                  if (cmd === "cite") runInkCommand({ kind: "insertCitation", key });
+                  if (cmd === "cite") reference?.insert({ kind: "insertCitation", key });
                   else
-                    runInkCommand({
+                    reference?.insert({
                       kind: "insertReference",
                       command: cmd === "eqref" ? "eqref" : cmd === "pageref" ? "pageref" : "ref",
                       key,
@@ -1357,20 +1376,42 @@ export function InkEditor({
               />
               {settings.environmentId && settings.cwd ? (
                 <LatexFigureInsertDialog
-                  open={figureOpen && !readOnly}
-                  onOpenChange={setFigureOpen}
+                  open={!!figure && !readOnly}
+                  onOpenChange={(open) => {
+                    if (!open) setFigure(null);
+                  }}
                   environmentId={settings.environmentId}
                   cwd={settings.cwd}
                   relativePath={settings.rootRelativePath ?? ""}
                   onCancel={returnToEditor}
                   onInsert={(choice) => {
                     const widthFactor = choice.width > 1 ? choice.width / 100 : choice.width;
-                    runInkCommand({
+                    figure?.insert({
                       kind: "insertFigure",
                       path: choice.assetPath,
                       caption: choice.caption,
                       ...(choice.width ? { width: `${widthFactor}\\linewidth` } : {}),
                     });
+                  }}
+                />
+              ) : null}
+              {result !== null &&
+              !readOnly &&
+              settings.environmentId &&
+              settings.cwd &&
+              settings.rootRelativePath ? (
+                <LatexResultPicker
+                  environmentId={settings.environmentId}
+                  cwd={settings.cwd}
+                  rootPath={settings.rootRelativePath}
+                  read={readResultSource}
+                  canEditPreamble={settings.canEditRoot !== false}
+                  prepareFiles={settings.prepareIncludedFiles ?? (() => Promise.resolve(true))}
+                  caretKept={result.caretKept}
+                  insert={result.insert}
+                  onClose={(outside) => {
+                    setResult(null);
+                    returnToEditor(outside);
                   }}
                 />
               ) : null}

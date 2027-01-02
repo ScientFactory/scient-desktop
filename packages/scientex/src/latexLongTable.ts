@@ -1,6 +1,6 @@
 import type { DocumentMathMacro } from "./latexDocumentMacros";
 import { latexSourceArgument, latexWithoutComments } from "./latexSourceSyntax";
-import { latexTableRowTerminator } from "./latexTableAuthoring";
+import { latexTableRowTerminator } from "./latexTableSyntax";
 
 // A row template takes literal argument bytes, including percent signs.
 function argument(source: string, from: number) {

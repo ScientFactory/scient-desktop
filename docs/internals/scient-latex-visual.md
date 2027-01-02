@@ -28,15 +28,15 @@ what to measure and how to report regressions.
 
 ## Component ownership
 
-| Responsibility                                                          | Where to make a change                                                                                                                                                                                                                 |
-| ----------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Read source, project constructs, map fields and plan edits              | [Scientex](../../packages/scientex/src/index.ts) and its [compiler](../../packages/scientex/src/compiler/)                                                                                                                             |
-| Describe the paper, objects, navigation and edit operations             | [Display contract](../../packages/scientex/src/display.ts)                                                                                                                                                                             |
-| Lay out and paint visible blocks, handle input, selection and clipboard | [Ink](../../packages/ink/src/VisualInk.ts) and [its layout and input modules](../../packages/ink/src/ink/)                                                                                                                             |
-| Bind source ranges to real project files                                | [Integration package](../../packages/scientex-integration/src/index.ts), [host mapping](../../apps/web/src/scient/latex/scientTeX/inkDocument.ts) and [project ranges](../../apps/web/src/scient/latex/latexProjectRanges.ts)          |
-| Open a file or project, bind tools and render the shared workspace      | [Visual adapter](../../apps/web/src/scient/latex/scientTeX/InkEditor.tsx), [project editor](../../apps/web/src/scient/latex/scientTeX/LatexProjectVisualEditor.tsx) and [paper frame](../../apps/web/src/scient/latex/VisualPaper.tsx) |
-| Publish edits, handle outside changes and recover drafts                | [Source surface](../../apps/web/src/scient/latex/source/ScientLatexSurface.tsx), [recovery](../../apps/web/src/scient/latex/scientTeX/visualRecovery.ts) and [file saving](scient-file-saving.md)                                      |
-| Produce the final PDF and map compiled positions                        | [Build and navigation](scient-latex.md)                                                                                                                                                                                                |
+| Responsibility                                                          | Where to make a change                                                                                                                                                                                                                                                               |
+| ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Read source, project constructs, map fields and plan edits              | [Scientex](../../packages/scientex/src/index.ts) and its [compiler](../../packages/scientex/src/compiler/)                                                                                                                                                                           |
+| Describe the paper, objects, navigation and edit operations             | [Display contract](../../packages/scientex/src/display.ts)                                                                                                                                                                                                                           |
+| Lay out and paint visible blocks, handle input, selection and clipboard | [Ink](../../packages/ink/src/VisualInk.ts) and [its layout and input modules](../../packages/ink/src/ink/)                                                                                                                                                                           |
+| Bind source ranges to real project files                                | [Integration package](../../packages/scientex-integration/src/index.ts), [host mapping](../../apps/web/src/scient/latex/scientTeX/inkDocument.ts) and [project ranges](../../apps/web/src/scient/latex/latexProjectRanges.ts)                                                        |
+| Open a file or project, bind tools and render the shared workspace      | [Visual adapter](../../apps/web/src/scient/latex/scientTeX/InkEditor.tsx), [project editor](../../apps/web/src/scient/latex/scientTeX/LatexProjectVisualEditor.tsx) and [paper frame](../../apps/web/src/scient/latex/VisualPaper.tsx)                                               |
+| Publish edits, handle outside changes and recover drafts                | [Project transaction](../../apps/web/src/scient/latex/latexProjectTransaction.ts), [source surface](../../apps/web/src/scient/latex/source/ScientLatexSurface.tsx), [recovery](../../apps/web/src/scient/latex/scientTeX/visualRecovery.ts) and [file saving](scient-file-saving.md) |
+| Produce the final PDF and map compiled positions                        | [Build and navigation](scient-latex.md)                                                                                                                                                                                                                                              |
 
 Scientex owns LaTeX meaning. Ink consumes display types and sends editing
 intent through the paper interface. A new formula or table feature starts with
@@ -98,9 +98,10 @@ equations horizontally reachable without a visible scrollbar inside the page.
 Ink lays out a continuous document and mounts the rows and sheets near the
 viewport. Preserve the reading position as measurements arrive. Keep the owner
 of a visible footnote available even if its paragraph is above the viewport.
-Reuse a canvas only after clearing the previous pixels and accessible content.
+Each formula is one MathML tree, which is painted, hit, selected and read aloud.
+Text metrics only estimate the height of a row that has not been laid out.
 A selection, caret, search match or reference highlight belongs to its original
-range. A redraw must not transfer it to a recycled row.
+range. A redraw must not transfer it to another row.
 
 Compare the same source revision at the same page width. Inspect title and
 heading spacing, line wrapping, mathematical glyphs, fractions and delimiters,
@@ -118,6 +119,13 @@ four different moments. Settle pending field edits before changing view,
 preparing a build or leaving a file. A refused change must keep the draft
 available and allow a return to the paper. Never report a disk save on the
 strength of a painted row. Compare external changes before overwriting them.
+
+Visual submits one transaction for the open file and all included files. Check
+each document and version, map the patches to their physical owners, and check
+the resulting project before publishing the batch. A listener can make another
+edit during publication. In that case show the newer reading and invalidate
+the old undo offsets. A deletion's inverse inserts into an empty range, so
+checking the text at that range cannot establish that its position is current.
 
 [Single-file history](../../apps/web/src/scient/latex/scientTeX/inkSavedHistory.ts)
 and [project history](../../apps/web/src/scient/latex/scientTeX/inkProjectHistory.ts)

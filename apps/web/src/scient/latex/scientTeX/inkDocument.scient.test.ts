@@ -77,6 +77,37 @@ it("preserves the scope of compact script arguments during typing", () => {
   expect(f.current().source).toContain("$x^2$");
 });
 
+it.each([
+  ["\\frac12", "1", "x", "\\frac{x}2"],
+  ["\\frac12", "2", "+", "\\frac1{+}"],
+  ["\\sqrt2", "2", "t", "\\sqrt{t}"],
+  ["\\sqrt 2", "2", "[", "\\sqrt {[}"],
+  ["\\rlap/z", "/", "q", "\\rlap{q}z"],
+  ["\\symbb2", "2", "k", "\\symbb{k}"],
+  ["\\sqrt2", "2", "א", "\\sqrt{א}"],
+  ["x^2", "2", "y", "x^y"],
+] as const)(
+  "keeps a replacement in its slot when editing %s with %s → %s",
+  (math, old, text, next) => {
+    const f = open("\\[" + math + "\\]");
+    const field = f.paper.block(0).fields.findIndex((run) => run.text === old);
+    expect(field).toBeGreaterThanOrEqual(0);
+    expect(f.paper.replace(0, { block: 0, field, caret: text.length }, text)).toBe(true);
+    expect(f.current().source).toBe(f.initial.replace(math, next));
+    expect(f.paper.history(false)).toBe(true);
+    expect(f.current().source).toBe(f.initial);
+    expect(f.paper.history(true)).toBe(true);
+    expect(f.current().source).toBe(f.initial.replace(math, next));
+    expect(f.paper.history(false)).toBe(true);
+    const start = { block: 0, field, caret: 0 };
+    const end = { ...start, caret: old.length };
+    expect(f.paper.paste!(f.paper.revision, start, end, { plain: text }, "field")).toBe(true);
+    expect(f.current().source).toBe(f.initial.replace(math, next));
+    expect(f.paper.history(false)).toBe(true);
+    expect(f.current().source).toBe(f.initial);
+  },
+);
+
 it("withholds unknown syntax and refuses structural or stale changes", () => {
   const f = open("Plain\r\n\r\n$\\unknown{x}$\r\n\r\n$x^2$");
   expect(f.paper.block(1).tree).toBeNull();
@@ -520,7 +551,7 @@ it("passes custom geometry and size through display values and declines multi-co
   expect(setup("12pt,twocolumn").eligible).toBe(false);
 });
 
-it("publishes literal title lines without granting write access to declarations outside the body", () => {
+it("makes only the title editable among the lines its declarations print", () => {
   function title(preamble: string) {
     const source =
       "\\documentclass{article}\n" +
@@ -537,23 +568,26 @@ it("publishes literal title lines without granting write access to declarations 
       },
     );
   }
+  const fields = ({ paper }: ReturnType<typeof title>) =>
+    paper.block(0).fields.map(({ text }) => text);
   const t = title("\\title{A result}\\author{One}\\date{}");
   expect(t.eligible).toBe(true);
   expect(t.paper.block(0).title).toEqual(["A result", "One"]);
-  expect(t.paper.block(0).fields).toHaveLength(0);
-  expect(t.paper.replace(0, { block: 0, field: 0, caret: 0 }, "bad")).toBe(false);
+  expect(fields(t)).toEqual(["A result"]);
+  expect(t.paper.replace(0, { block: 0, field: 1, caret: 0 }, "bad")).toBe(false);
   expect(t.paper.block(1).fields[0]?.text).toBe("Write here.");
   const generated = title("\\title{A}\\date{\\today}");
   expect(generated.paper.block(0).title).toEqual([
     "A",
     new Intl.DateTimeFormat("en-US", { dateStyle: "long" }).format(),
   ]);
-  expect(generated.paper.block(0).fields).toHaveLength(0);
+  expect(fields(generated)).toEqual(["A"]);
   expect(title("\\title{A}").paper.block(0).title).toEqual(generated.paper.block(0).title);
+  // LaTeX prints the last title declared.
+  expect(title("\\title{First}\\title{Second}\\date{}").paper.block(0).title).toEqual(["Second"]);
   for (const pre of [
     "\\title{A}\\date{\\unknown}",
     "\\title{A $x$}\\date{}",
-    "\\title{First}\\title{Second}\\date{}",
     "\\title{A}\\author{A\\unknown B}\\date{}",
   ]) {
     expect(title(pre).eligible, pre).toBe(false);

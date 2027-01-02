@@ -155,7 +155,7 @@ it.each(["cite", "ref", "eqref"] as const)(
 
 it("places the insertion point before the following line break", async () => {
   using f = author("First\nSecond");
-  await userEvent.keyboard("{End}");
+  await userEvent.keyboard("{ArrowRight>5/}");
   expect(f.view.command({ kind: "insertCitation", key: "paper" })).toBe(true);
   await userEvent.keyboard("!");
   expect(f.source()).toBe(f.initial.replace("First", "First\\cite{paper}!"));
@@ -199,6 +199,9 @@ it.each([
     expect(operators()).toHaveLength(2);
     const first = operators()[0]!;
     expect(first.textContent).toBe("ℙ");
+    // The table moves as the math font loads. Resolve the click offset
+    // against the final glyph, since the two halves select different fields.
+    await document.fonts.ready;
     const box = first.getBoundingClientRect();
     await userEvent.click(first, { position: { x: box.width * side, y: box.height / 2 } });
     await userEvent.keyboard(key);

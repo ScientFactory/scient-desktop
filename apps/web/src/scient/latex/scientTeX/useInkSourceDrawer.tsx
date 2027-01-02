@@ -1,3 +1,4 @@
+import { moveToLineBoundary } from "@scientfactory/ink/ink/lineBoundary";
 import {
   Check,
   ChevronDown,
@@ -277,6 +278,7 @@ export function useInkSourceDrawer(
         onKeyDown={(event) => {
           event.stopPropagation();
           if (event.nativeEvent.isComposing || event.defaultPrevented) return;
+          if (moveToLineBoundary(event.nativeEvent)) return;
           if (event.key === "Escape") {
             event.preventDefault();
             close();

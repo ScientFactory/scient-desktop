@@ -1,3 +1,4 @@
+import { latexTableRowTerminator } from "./latexTableSyntax";
 import type { LatexTableAction } from "./objects";
 import {
   latexSourceArgument as arg,
@@ -213,9 +214,22 @@ export type LatexTableRule = "hline" | "cline" | "toprule" | "midrule" | "bottom
 const SIZES = ["tiny", "scriptsize", "footnotesize", "small", "normalsize"];
 const FLOAT_ENVIRONMENTS = ["table", "table*", "sidewaystable", "sidewaystable*"];
 const WRAPPER_ENVIRONMENTS = signatures({
-  "": [...SIZES, "center", "flushleft", "flushright", "landscape", "ruledtabular"],
-  o: [...FLOAT_ENVIRONMENTS, "threeparttable"],
+  "": [
+    ...SIZES,
+    "center",
+    "centering",
+    "indented",
+    "flushleft",
+    "flushright",
+    "landscape",
+    "ruledtabular",
+    "sc",
+    "widetext",
+    "singlespace",
+  ],
+  o: [...FLOAT_ENVIRONMENTS, "threeparttable", "ThreePartTable"],
   omom: ["wraptable"],
+  ooom: ["subtable", "minipage"],
   m: ["adjustbox"],
 });
 // Box commands leave their last argument (the grid) for the wrapper scanner.
@@ -226,32 +240,51 @@ const WRAPPER_COMMANDS = signatures({
     "raggedright",
     "raggedleft",
     "large",
+    "centerline",
+    "center",
+    "squeezetable",
+    "singlespacing",
+    "begingroup",
+    "endgroup",
+    "selectfont",
+    "normalfont",
+    "bfseries",
+    "mdseries",
+    "itshape",
+    "rmfamily",
+    "sffamily",
+    "ttfamily",
     "smallskip",
     "medskip",
     "bigskip",
     "noindent",
     "par",
     "hfill",
+    "quad",
+    "qquad",
+    "makegapedcells",
+    "justifying",
     "relax",
     "null",
   ],
   "*mm": ["resizebox"],
+  ooom: ["parbox"],
   mo: ["scalebox"],
-  om: ["rotatebox", "captionsetup", "arrayrulecolor"],
-  m: ["adjustbox", "sisetup", "label"],
-  mm: ["setlength", "addtolength"],
+  om: ["rotatebox", "captionsetup", "arrayrulecolor", "color", "setcellgapes"],
+  m: ["adjustbox", "sisetup", "linespread", "label", "tabletypesize"],
+  mm: ["setlength", "addtolength", "fontsize"],
   "*mmm": ["rowcolors"],
-  "*m": ["vspace"],
+  "*m": ["vspace", "hspace"],
   "*om": ["caption"],
 });
 
 /** Lengths a wrapper may set locally without printing anything. */
 const TABLE_REGISTERS = new Set(
   [
-    "tabcolsep arraycolsep arrayrulewidth doublerulesep extrarowheight",
+    "tabcolsep tabulinesep arraycolsep arrayrulewidth doublerulesep extrarowheight",
     "heavyrulewidth lightrulewidth cmidrulewidth aboverulesep belowrulesep",
     "abovetopsep belowbottomsep abovecaptionskip belowcaptionskip",
-    "LTpre LTpost LTleft LTright LTcapwidth",
+    "LTpre LTpost LTleft LTright LTcapwidth labelsep",
   ]
     .join(" ")
     .split(" "),
@@ -260,6 +293,20 @@ const TABLE_REGISTERS = new Set(
 export interface LatexTableNote {
   label: string;
   text: string;
+}
+
+/** Ranges are relative to the body of a tablenotes environment. */
+export function latexTableNoteItems(body: string) {
+  const markers = latexSourceCommands(body).filter((cmd) => cmd.name === "item");
+  const items = markers.map((marker, i) => {
+    const label = arg(body, marker.to, "[", "]");
+    const start = label?.end ?? marker.to;
+    const raw = body.slice(start, markers[i + 1]?.from ?? body.length);
+    const from = start + raw.length - raw.trimStart().length;
+    const text = raw.trim();
+    return { label: label?.value.trim() ?? "", text, from, to: from + text.length };
+  });
+  return { before: body.slice(0, markers[0]?.from ?? body.length), items };
 }
 
 /**
@@ -272,62 +319,96 @@ export function latexTableWrapper(outside: string): { notes: LatexTableNote[] } 
   const source = outside.replace(
     /\\begin\{tablenotes\}(?:\[[^\]]*\])?([\s\S]*?)\\end\{tablenotes\}/gu,
     (_match, body: string) => {
-      const [before, ...items] = body.split(/\\item(?![A-Za-z@])/u);
-      for (const item of items) {
-        const label = arg(item, 0, "[", "]");
-        notes.push({ label: label?.value.trim() ?? "", text: item.slice(label?.end ?? 0).trim() });
-      }
-      return before ?? "";
+      const { before, items } = latexTableNoteItems(body);
+      for (const { label, text } of items) notes.push({ label, text });
+      return before;
     },
   );
+  return latexTableLayoutEnd(source) === source.length ? { notes } : null;
+}
+
+const LENGTH = String.raw`-?(?:\d+(?:\.\d*)?|\.\d+)\s*(?:pt|mm|cm|in|em|ex|bp|sp|fill?l?)`;
+const ASSIGN_LENGTH = new RegExp(String.raw`^\s*=?\s*${LENGTH}(?![A-Za-z@])`, "u");
+const SKIP_LENGTH = new RegExp(
+  String.raw`^\s*${LENGTH}(?:\s*(?:plus|minus)\s*${LENGTH})*(?![A-Za-z@])`,
+  "u",
+);
+
+/** The first byte outside the table's layout, labels and captions. */
+export function latexTableLayoutEnd(source: string): number {
   let at = 0;
   while (at < source.length) {
-    if (/[\s{}]/u.test(source[at]!)) {
-      at++;
-      continue;
-    }
-    const command = /^\\([A-Za-z@]+)/u.exec(source.slice(at));
-    if (!command) return null;
-    const name = command[1]!;
-    at += command[0].length;
-    let pattern = WRAPPER_COMMANDS.get(name);
-    if (name === "begin" || name === "end") {
-      const environment = arg(source, at);
-      if (!environment || !WRAPPER_ENVIRONMENTS.has(environment.value)) return null;
-      at = environment.end;
-      if (name === "end") continue;
-      pattern = WRAPPER_ENVIRONMENTS.get(environment.value);
-    } else if (name === "renewcommand" || name === "def") {
-      // Only the row height factor: `\renewcommand{\arraystretch}{1.2}` or `\def\arraystretch{1.2}`.
-      const target = /^\s*\*?\s*(?:\{\s*\\arraystretch\s*\}|\\arraystretch(?![A-Za-z@]))/u.exec(
-        source.slice(at),
-      );
-      if (!target) return null;
-      at += target[0].length;
-      pattern = "m";
-    } else if (pattern === undefined) {
-      // A local assignment to a known table length such as `\tabcolsep=3pt`.
-      // Any other command may print something, so the grid is not alone.
-      const assignment = /^\s*=\s*-?(?:\d+(?:\.\d*)?|\.\d+)\s*(?:pt|mm|cm|in|em|ex|bp|sp)?/u.exec(
-        source.slice(at),
-      );
-      if (!assignment || !TABLE_REGISTERS.has(name)) return null;
-      at += assignment[0].length;
-      continue;
-    }
-    const args = tableArguments(source, at, pattern!);
-    if (!args) return null;
-    at = args.end;
+    const end = latexTableLayoutTokenEnd(source, at);
+    if (end === at) break;
+    at = end;
   }
-  return { notes };
+  return at;
+}
+
+/** Consume one known wrapper or spacing token. Unknown input stays with its owner. */
+export function latexTableLayoutTokenEnd(source: string, start: number, inFloat = false): number {
+  if (/[\s{}~]/u.test(source[start]!)) return start + 1;
+  if (source[start] !== "\\") return start;
+  if (source.startsWith("\\ ", start)) return start + 2;
+  if (
+    inFloat &&
+    source.startsWith("\\item[]", start) &&
+    /\\begin\{indented\}\s*$/u.test(source.slice(0, start))
+  )
+    return start + 7;
+  const end = latexTableRowTerminator(source, start);
+  if (end !== null) return end;
+  let at = start;
+  const command = /^\\([A-Za-z@]+)/u.exec(source.slice(at));
+  if (!command) return start;
+  const name = command[1]!;
+  at += command[0].length;
+  let pattern = WRAPPER_COMMANDS.get(name);
+  if (name === "begin" || name === "end") {
+    const environment = arg(source, at);
+    if (!environment) return start;
+    const isFigure = inFloat && /^figure\*?$/u.test(environment.value);
+    if (!isFigure && !WRAPPER_ENVIRONMENTS.has(environment.value)) return start;
+    at = environment.end;
+    if (name === "end") return at;
+    pattern = isFigure ? "o" : WRAPPER_ENVIRONMENTS.get(environment.value);
+  } else if (name === "setlength" || name === "addtolength") {
+    // A control sequence can be a single unbraced TeX argument.
+    const register = /^\s*\\([A-Za-z@]+)/u.exec(source.slice(at));
+    if (register && TABLE_REGISTERS.has(register[1]!)) {
+      at += register[0].length;
+      pattern = "m";
+    }
+  } else if (name === "renewcommand" || name === "def") {
+    // Only the row height factor or column spacing, e.g. `\renewcommand{\arraystretch}{1.2}` or `\def\arraystretch{1.2}`.
+    if (name === "def") {
+      // Some numeric tables use ~ as a fixed-width digit spacer.
+      const spacer = /^\s*~\s*\{\s*\\hphantom\s*\{\d+\}\s*\}/u.exec(source.slice(at));
+      if (spacer) return at + spacer[0].length;
+    }
+    const target =
+      /^\s*\*?\s*(?:\{\s*\\(?:arraystretch|tabcolsep)\s*\}|\\(?:arraystretch|tabcolsep)(?![A-Za-z@]))/u.exec(
+        source.slice(at),
+      );
+    if (!target) return start;
+    at += target[0].length;
+    pattern = "m";
+  } else if (pattern === undefined) {
+    // A local assignment to a known table length such as `\tabcolsep=3pt`.
+    // Any other command may print something, so the grid is not alone.
+    const skip = name === "hskip" || name === "vskip";
+    if (!skip && !TABLE_REGISTERS.has(name)) return start;
+    const match = (skip ? SKIP_LENGTH : ASSIGN_LENGTH).exec(source.slice(at));
+    return match ? at + match[0].length : start;
+  }
+  return tableArguments(source, at, pattern!)?.end ?? start;
 }
 
 /**
  * The `\\end{name}` that closes the environment opened at `from`, counting
  * nested environments of the same name; comments and literal code never count.
  */
-function environmentEnd(source: string, from: number, name: string): LatexSourceRange | null {
-  const masked = maskLatexSource(source, { literals: true });
+function environmentEnd(masked: string, from: number, name: string): LatexSourceRange | null {
   const escaped = name.replace(/[*]/gu, "\\*");
   const pattern = new RegExp(String.raw`\\(begin|end)\s*\{${escaped}\}`, "gu");
   pattern.lastIndex = from;
@@ -420,7 +501,7 @@ export function latexTableCaptionSlot(
   const end =
     child.kind === "group"
       ? arg(source, child.open)?.end
-      : environmentEnd(source, child.open, child.name)?.to;
+      : environmentEnd(maskLatexSource(source, { literals: true }), child.open, child.name)?.to;
   return end === undefined ? null : { before: child.from, after: end };
 }
 
@@ -444,69 +525,69 @@ const GRID_ENVIRONMENTS = signatures({
   omom: ["tabular*", "tabularx", "tabulary", "xltabular", "supertabular*", "mpsupertabular*"],
 });
 
-export function latexTableSourceShape(
-  source: string,
-  /** The document's `\newcolumntype` letters, so a defined letter counts its real columns. */
-  types: ReadonlyMap<string, LatexTableColumnType> = new Map(),
-) {
+/** Cheap filter only. The reader below verifies commands, arguments and matching ends. */
+export function hasTableGrid(source: string) {
+  for (const match of source.matchAll(/\\begin\s*\{([a-z]+\*?)\}/gu))
+    if (GRID_ENVIRONMENTS.has(match[1]!)) return true;
+  return false;
+}
+
+/** Each outer grid owns exactly one matching environment, even when its
+ * column settings rule out structural edits. Null denotes a broken grid.
+ * Nested tabulars belong to the cells of their parent. */
+export function* latexTableGrids(source: string) {
+  const masked = maskLatexSource(source, { literals: true });
+  let after = 0;
   for (const command of latexSourceCommands(source)) {
-    if (command.name !== "begin") continue;
+    if (command.from < after || command.name !== "begin") continue;
     const env = arg(source, command.to);
     if (!env) continue;
     const pattern = GRID_ENVIRONMENTS.get(env.value);
     if (!pattern) continue;
     const args = tableArguments(source, env.end, pattern);
-    if (!args) return null;
-    const spec = args.values.at(-1)!;
-    // The matching end, not the last one: a second grid beside this one is not its body.
-    const end = environmentEnd(source, command.from, env.value)?.from ?? -1;
-    if (end < spec.end || latexTableHasUnclosedLiteral(source.slice(spec.end, end))) return null;
-    const columns = latexTableColumns(spec.value, types);
-    if (!columns) return null;
-    // `>{\raggedright}` without `\arraybackslash` makes `\\` a line break inside
-    // that column's cells, so `\\` no longer tells where a row ends.
+    const end = args && environmentEnd(masked, command.from, env.value);
     if (
-      redefinesRowBreak(spec.value) &&
-      latexTableSplit(source.slice(spec.end, end), "row").some((row) =>
-        source.startsWith("\\\\", spec.end + row.to),
-      )
-    )
-      return null;
-    return {
+      !args ||
+      !end ||
+      end.from < args.end ||
+      latexTableHasUnclosedLiteral(source.slice(args.end, end.from))
+    ) {
+      yield null;
+      return;
+    }
+    after = end.to;
+    yield {
       environment: env.value,
-      /** Page-breaking grids with first/repeated header and footer bands. */
       long: env.value === "longtable" || env.value === "xltabular",
-      from: spec.end,
-      to: end,
-      spec,
-      columns,
+      from: args.end,
+      to: end.from,
+      spec: args.values.at(-1)!,
       width: args.values.at(-2)?.value ?? null,
       openingFrom: command.from,
-      endingTo: end + `\\end{${env.value}}`.length,
+      endingTo: end.to,
     };
   }
-  return null;
 }
 
-// TeX looks across one line end and whole comment lines, never a blank line.
-const ROW_TRIVIA = /^(?:[\t ]*\r?\n)?(?:[\t ]*%[^\n]*\n)*[\t ]*/u;
-
-/**
- * The end of the row terminator at `at`: `\\`, `\\*` or `\tabularnewline`, with
- * the star and `[length]` TeX reads after spaces, one line end and comments.
- * The option belongs to the row it ends, never to the next row's first cell.
- */
-export function latexTableRowTerminator(source: string, at: number): number | null {
-  const token = /^\\(?:\\|tabularnewline(?![A-Za-z@]))/u.exec(source.slice(at, at + 16));
-  if (!token) return null;
-  let end = at + token[0].length;
-  const next = () => end + ROW_TRIVIA.exec(source.slice(end))![0].length;
-  let atOption = next();
-  if (source[atOption] === "*") {
-    end = atOption + 1;
-    atOption = next();
-  }
-  return source[atOption] === "[" ? (arg(source, atOption, "[", "]")?.end ?? end) : end;
+export function latexTableSourceShape(
+  source: string,
+  /** The document's `\newcolumntype` letters, so a defined letter counts its real columns. */
+  types: ReadonlyMap<string, LatexTableColumnType> = new Map(),
+) {
+  const grid = latexTableGrids(source).next().value;
+  if (!grid) return null;
+  const columns = latexTableColumns(grid.spec.value, types);
+  if (!columns) return null;
+  // A column can redefine \\ as a line break. Its boundary is then
+  // ambiguous to row or column editing even though we can show the table.
+  if (
+    redefinesRowBreak(grid.spec.value) &&
+    latexTableSplit(source.slice(grid.from, grid.to), "row").some((row) =>
+      source.startsWith("\\\\", grid.from + row.to),
+    )
+  )
+    return null;
+  return { ...grid, columns };
 }
 
 /**
@@ -545,17 +626,22 @@ export function latexTableHasLiteral(source: string): boolean {
  * `\multirow[vpos]{rows}[struts]{width}[move]{text}` starting at `at`. A
  * negative row count spans upward from the row that holds the text.
  */
-export function latexTableMultirow(source: string, at: number) {
+export function latexTableMultirowBody(source: string, at: number) {
   if (!/^\\multirow(?![A-Za-z@])/u.test(source.slice(at, at + 10))) return null;
   const args = tableArguments(source, at + "\\multirow".length, "omomom");
   if (!args) return null;
   const [rows, , body] = args.values;
   const count = Number(rows!.value.trim());
-  if (!body || !Number.isInteger(count) || count === 0 || Math.abs(count) > 1000) return null;
+  if (!body || !Number.isFinite(count) || count === 0 || Math.abs(count) > 1000) return null;
   return { rows: count, from: body.from, to: body.to, end: body.end };
 }
 
-const LENGTH = String.raw`-?(?:\d+(?:\.\d*)?|\.\d+)\s*(?:pt|mm|cm|in|em|ex|bp|sp|fill?l?)`;
+// Fractional counts position text but do not prove a whole-number cell span.
+export function latexTableMultirow(source: string, at: number) {
+  const span = latexTableMultirowBody(source, at);
+  return span && Number.isInteger(span.rows) ? span : null;
+}
+
 const NOALIGN_SPACE = new RegExp(
   String.raw`^\s*(?:(?:\\(?:smallskip|medskip|bigskip|relax)(?![A-Za-z@])|\\vskip\s*${LENGTH}(?:\s*(?:plus|minus)\s*${LENGTH})*|\\vspace\*?\s*\{\s*${LENGTH}\s*\})\s*)*$`,
   "u",
@@ -781,15 +867,15 @@ function tableRows(source: string, shape: Shape) {
   return { parts, rows };
 }
 
-/** Structural controls use the same source grid as styling; colors do not make a table immutable. */
-export function latexTableStructureEditable(
+/** Resolve command availability and the physical row boundaries together. */
+export function latexTableEditGrid(
   source: string,
   types?: ReadonlyMap<string, LatexTableColumnType>,
 ) {
   const shape = latexTableSourceShape(source, types);
-  if (!shape) return false;
+  if (!shape) return null;
   const grid = tableRows(source, shape);
-  return !!grid && structuralGrid(source, shape, grid.rows);
+  return grid && { rows: grid.rows, structural: structuralGrid(source, shape, grid.rows) };
 }
 
 function structuralGrid(source: string, shape: Shape, rows: TableRow[]) {

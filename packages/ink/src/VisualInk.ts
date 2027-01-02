@@ -1,17 +1,22 @@
+import { richProse } from "./ink/richProse";
+import { moveToLineBoundary } from "./ink/lineBoundary";
+import { literalParagraph, nativeProse, survivingParagraph } from "./ink/nativeProse";
 import { observePortals } from "./ink/portals";
 import { caretBounds, editingBounds, guideMargin } from "./ink/mathGuides";
+import { adjacentLine, caretEdge, lineBoundary, lineCaret } from "./ink/lineNavigation";
 import { verticalMathField } from "./ink/mathNavigation";
-import { citationAt } from "./ink/nodes";
-import { createHighlights, fieldRange } from "./ink/highlights";
+import { citationAt, type MathRenderer } from "./ink/nodes";
+import { createHighlights } from "./ink/highlights";
+import { fieldRange } from "./ink/fieldRange";
 import { readViewState, type InkViewState } from "./ink/viewState";
 import { bindClipboard } from "./ink/clipboard";
 import { measureDocument } from "./ink/measure";
 import { createPagination, paginateRows } from "./ink/pagination";
-import { pointerHit, pointAtStop, pointBefore, verticalStop, wordBoundsAt } from "./ink/hitTest";
+import { pointerHit, pointBefore, wordBoundsAt } from "./ink/hitTest";
 import { createSearch } from "./ink/search";
 import { documentStats } from "./ink/documentStats";
-import { createLayout, drawParagraph, type Paragraph } from "./ink/layout";
-import { nativeLayout, semanticRow } from "./ink/semantic";
+import { createLayout } from "./ink/layout";
+import { hasSemanticRow, semanticRow } from "./ink/semantic";
 import type {
   InkAction,
   InkChoice,
@@ -39,6 +44,8 @@ export interface InkPageMetrics {
 }
 
 export interface InkControls {
+  readonly onUnavailable?: () => void;
+  readonly renderMath?: MathRenderer;
   /** Optional shared worker port for session-only clipboard transfers across windows. */
   readonly clipboardPort?: MessagePort | undefined;
   readonly figures?: (targets: Map<number, HTMLElement>) => void;
@@ -213,7 +220,7 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
   let recovered = false;
   notice.hidden = true;
   input.rows = 1;
-  // Wrapping belongs to the canvas. A two-pixel input would make End stop after one letter.
+  // Wrapping belongs to the painted row. A two-pixel input would make End stop after one letter.
   input.wrap = "off";
   input.spellcheck = false;
   input.autocapitalize = "off";
@@ -226,6 +233,62 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
   const caretStyle =
     "position:absolute;opacity:0;pointer-events:none;width:2px;resize:none;padding:0;border:0;z-index:1;overflow:hidden";
   input.style.cssText = caretStyle;
+  const prose = nativeProse(input, caretStyle);
+  const rich = richProse(input, {
+    start: startComposition,
+    end: endComposition,
+    change: selectionChanged,
+    select(a, b) {
+      if (
+        !active ||
+        composing ||
+        refused ||
+        a.block !== active.block ||
+        b.block !== active.block ||
+        version !== paper.revision
+      )
+        return false;
+      if (a.field === b.field) {
+        if (selection || active.field !== b.field) stateCache = null;
+        active = b;
+        selection = undefined;
+        return true;
+      }
+      const backward = pointBefore(b, a);
+      const from = backward ? b : a,
+        to = backward ? a : b;
+      if (
+        selection &&
+        input.value &&
+        input.selectionStart === 0 &&
+        input.selectionEnd === input.value.length &&
+        selection.anchor.field === a.field &&
+        selection.anchor.caret === a.caret &&
+        selection.head.field === b.field &&
+        selection.head.caret === b.caret
+      )
+        return true;
+      const text = paper.selection?.(version, from, to);
+      if (text == null) return false;
+      active = b;
+      selection = { anchor: a, head: b, from, to };
+      input.value = text;
+      input.setSelectionRange(0, text.length, backward ? "backward" : "forward");
+      stateCache = null;
+      return true;
+    },
+    blur() {
+      if (composing) endComposition();
+      leaveEditor();
+    },
+    commit,
+  });
+  function focused() {
+    return document.activeElement === input || rich.active;
+  }
+  function focusInput(options: FocusOptions = { preventScroll: true }) {
+    if (!focused()) input.focus(options);
+  }
   input.dir = "auto";
   if (showToolbar && controls.labels && paper.transform)
     input.setAttribute("aria-keyshortcuts", "Alt+F10");
@@ -283,12 +346,20 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
     for (const listener of listeners) listener();
   }
 
+  function unavailable(): false {
+    status.textContent = controls.labels?.failed ?? controls.refused;
+    controls.onUnavailable?.();
+    return false;
+  }
+
   function apply(action: InkAction): boolean {
     if (isReadOnly || !active || detached || refused || composing) return false;
+    rich.read();
+    if (selection) return unavailable();
     const point = { ...active, caret: input.selectionStart };
-    input.focus({ preventScroll: true });
+    focusInput();
     const ok = Boolean(paper.transform?.(version, point, input.selectionEnd, action));
-    if (!ok) status.textContent = controls.labels?.failed ?? "";
+    if (!ok) unavailable();
     emitState();
     return ok;
   }
@@ -297,10 +368,12 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
     if (isReadOnly || detached || refused || composing) return false;
     if (!active) move(1);
     if (!active) return false;
+    rich.read();
+    if (selection) return unavailable();
     const point = { ...active, caret: input.selectionStart };
-    input.focus({ preventScroll: true });
+    focusInput();
     const ok = Boolean(paper.command?.(version, point, input.selectionEnd, cmd));
-    if (!ok) status.textContent = controls.labels?.failed ?? "";
+    if (!ok) unavailable();
     emitState();
     return ok;
   }
@@ -335,7 +408,7 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
   toolbar.onkeydown = (e) => {
     if (e.key === "Escape") {
       e.preventDefault();
-      input.focus({ preventScroll: true });
+      focusInput();
     }
   };
 
@@ -397,17 +470,16 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
         size,
         layout,
         protectedContent: controls.protectedContent,
+        renderMath: controls.renderMath,
         tops,
         viewportTop: () => viewport.top,
-        onResize(deltaAbove, first, last) {
-          const anchor = visibleCaretAnchor();
+        onResize(first, last) {
+          const caret = visibleCaretAnchor();
+          const anchor = caret ?? readingAnchor();
           paginate(first, last);
-          if (anchor) restoreCaretAnchor(anchor);
-          else if (deltaAbove !== 0 && scroll.scrollTop > 0) {
-            scroll.scrollTop = Math.max(0, scroll.scrollTop + deltaAbove * currentScale());
-          }
+          if (anchor) scrollToAnchor(anchor);
           render();
-          if (anchor) position(false);
+          if (caret) position(false);
         },
       },
       prevHeights,
@@ -447,24 +519,8 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
   }
   paginate();
 
-  const painted = new Map<number, { element: HTMLElement; plan: Paragraph | null }>();
+  const painted = new Map<number, HTMLElement>();
   const paintedSheets = new Map<number, HTMLDivElement>();
-  // Keep a small cache for reversing scroll direction. No hidden controls
-  // stay mounted. Never reuse a bitmap containing the caret or a selection.
-  const recent = new Map<number, { element: HTMLCanvasElement; plan: Paragraph }>();
-  // Only recycle canvases after eviction from the reverse-scroll cache.
-  // They own no active row. Rebuild both the accessibility tree and pixels.
-  const spareCanvases: HTMLCanvasElement[] = [];
-  function takeCanvas(plan: Paragraph) {
-    // Resizing a bitmap discards the drawing surface. Most prose and inline
-    // math rows use a small set of heights, even at fractional device scales.
-    const ratio = window.devicePixelRatio || 1;
-    const width = Math.ceil(plan.width * ratio);
-    const height = Math.ceil(plan.height * ratio);
-    const index = spareCanvases.findIndex((c) => c.width === width && c.height === height);
-    if (index >= 0) return spareCanvases.splice(index, 1)[0]!;
-    return spareCanvases.pop() ?? document.createElement("canvas");
-  }
   let active: InkPoint | undefined;
   let selection:
     | (import("@scientfactory/scientex/display").InkSelection & {
@@ -473,98 +529,22 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
       })
     | undefined;
   let drag: { anchor: InkPoint; word?: InkSelection } | undefined;
+  // The horizontal position kept by consecutive vertical moves, in layer pixels.
   let verticalColumn: number | undefined;
+  // End leaves the caret after the last character of a wrapped line, an offset
+  // that is otherwise painted at the start of the next one.
+  let atLineEnd = false;
   let wordExtended = false;
   let scopeHistory: { anchor: InkPoint; head: InkPoint; range: InkSelection | undefined }[] = [];
   let enteredContent = false;
 
   const search = createSearch();
-  const { currentSearchState, matchesInBlock } = search;
-  function bounds(i: number) {
-    if (!selection || i < selection.from.block || i > selection.to.block) return null;
-    const fields = paper.block(i).fields;
-    if (!fields.length) return null;
-    const startField = i === selection.from.block ? fields[selection.from.field] : fields[0];
-    const endField = i === selection.to.block ? fields[selection.to.field] : fields.at(-1);
-    if (!startField || !endField) return null;
-    const from = startField.from + (i === selection.from.block ? selection.from.caret : 0);
-    const to =
-      endField.from + (i === selection.to.block ? selection.to.caret : endField.text.length);
-    return { from, to };
-  }
+  const { currentSearchState } = search;
   let conversion: number | undefined;
   let detached = false;
   let version = paper.revision;
   let composing = false,
     refused = false;
-  function planFor(i: number) {
-    const b = paper.block(i);
-    return b.tree && !nativeLayout(b) && !measurement.runInWidth(i - 1)
-      ? layout.layout(b.tree, width, size, b.display, measurement.paragraphLayout(i))
-      : null;
-  }
-  function describeCanvas(canvas: HTMLElement, i: number, plan: Paragraph) {
-    const block = paper.block(i);
-    if (block.fields.some((f) => f.math)) {
-      // Supply a structured equivalent of the drawing to assistive technology.
-      canvas.removeAttribute("aria-label");
-      canvas.replaceChildren(semanticRow(block, width, controls.protectedContent, size));
-    } else {
-      if (canvas.firstChild) canvas.replaceChildren();
-      let label: string;
-      if (block.paragraph && block.fields.length === 1) {
-        label = block.fields[0]!.text;
-      } else {
-        label = "";
-        for (const g of plan.glyphs) label += g.text;
-      }
-      if (canvas.getAttribute("aria-label") !== label) canvas.setAttribute("aria-label", label);
-    }
-  }
-  function paint(i: number, plan: Paragraph, canvas: HTMLCanvasElement) {
-    const ratio = window.devicePixelRatio || 1;
-    if (canvas.width !== Math.ceil(plan.width * ratio))
-      canvas.width = Math.ceil(plan.width * ratio);
-    if (canvas.height !== Math.ceil(plan.height * ratio))
-      canvas.height = Math.ceil(plan.height * ratio);
-    canvas.style.width = plan.width + "px";
-    canvas.style.height = plan.height + "px";
-    const ctx = canvas.getContext("2d")!;
-    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
-    ctx.clearRect(0, 0, canvas.width / ratio, canvas.height / ratio);
-    const hits = matchesInBlock(i);
-    if (hits.length) {
-      const fields = paper.block(i).fields;
-      for (const hit of hits) {
-        const f = fields[hit.field];
-        if (!f) continue;
-        const a = f.from + hit.from,
-          b = f.from + hit.to;
-        ctx.fillStyle = hit.active ? "#f59e0b88" : "#fde04788";
-        for (const g of plan.glyphs)
-          if (g.offset >= a && g.offset < b)
-            ctx.fillRect(g.x, g.y - size * 0.82, g.width, size * 1.15);
-      }
-    }
-    const range = bounds(i);
-    if (active && (range || active.block === i) && document.activeElement === input) {
-      const field = paper.block(i).fields[range ? 0 : active.field]!;
-      const a = range ? range.from : field.from + input.selectionStart,
-        b = range ? range.to : field.from + input.selectionEnd;
-      ctx.fillStyle = "#bfdcff";
-      if (a !== b) {
-        for (const g of plan.glyphs)
-          if (g.offset >= a && g.offset < b)
-            ctx.fillRect(g.x, g.y - size * 0.82, g.width, size * 1.15);
-      } else {
-        const stop = plan.stops.find((s) => s.offset === a);
-        ctx.fillStyle = "#185fb0";
-        if (stop) ctx.fillRect(stop.x, stop.y - stop.size * 0.8, 1.5, stop.size);
-      }
-    }
-    drawParagraph(ctx, plan);
-  }
-
   const { highlightSearchNative, highlightSelection } = createHighlights(
     layer,
     painted,
@@ -576,33 +556,57 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
   function highlightNativeRange() {
     highlightSelection(paper, document.activeElement === input ? selection : undefined);
   }
-  function repaint(i: number) {
-    const row = painted.get(i);
-    if (row?.plan) paint(i, row.plan, row.element as HTMLCanvasElement);
-  }
   // A width change can move the active row outside the virtual window before
   // position() can find it. Include page gaps when restoring its screen position.
   function visibleCaretAnchor() {
-    if (!active || document.activeElement !== input || selection || refused) return;
+    if (!active || !focused() || selection || refused) return;
     const row = painted.get(active.block);
     if (!row) return;
-    const bounds = row.element.getBoundingClientRect();
+    const bounds = row.getBoundingClientRect();
     const viewport = scroll.getBoundingClientRect();
     if (bounds.bottom <= viewport.top || bounds.top >= viewport.bottom) return;
     return { block: active.block, offset: (bounds.top - viewport.top) / currentScale() };
   }
-  function restoreCaretAnchor(anchor: { block: number; offset: number }) {
-    scrollToLayerY(tops[anchor.block]! - anchor.offset);
+  // Row heights are estimates until the browser lays the rows out, and a
+  // correction also moves later page breaks. Hold the place the reader went
+  // to until they scroll. Picking a new row after each correction would
+  // drift by a page gap at a time.
+  type Anchor = { block: number; offset: number } | { page: number };
+  let reading: { anchor: Anchor; scrollTop: number } | undefined;
+  function anchorY(anchor: Anchor) {
+    return "page" in anchor
+      ? Math.max(0, pageStarts[Math.min(anchor.page, totalPages) - 1]! - 12)
+      : tops[anchor.block]! - anchor.offset;
+  }
+  function readingAnchor(): Anchor | undefined {
+    if (scroll.scrollTop <= 0) return (reading = undefined);
+    if (reading?.scrollTop === scroll.scrollTop) return reading.anchor;
+    const top = embedded
+      ? (scroll.getBoundingClientRect().top - layer.getBoundingClientRect().top) / currentScale()
+      : scroll.scrollTop;
+    let low = 0,
+      high = paper.length - 1;
+    while (low < high) {
+      const mid = (low + high) >>> 1;
+      if (tops[mid]! + paintedHeights[mid]! <= top) low = mid + 1;
+      else high = mid;
+    }
+    return { block: low, offset: tops[low]! - top };
+  }
+  function scrollToAnchor(anchor: Anchor) {
+    scrollToLayerY(anchorY(anchor));
+    reading = { anchor, scrollTop: scroll.scrollTop };
   }
   function scrollToLayerY(yInLayer: number) {
+    let delta = yInLayer - scroll.scrollTop;
     if (embedded) {
       const scale = currentScale();
       const sRect = scroll.getBoundingClientRect();
       const lRect = layer.getBoundingClientRect();
-      scroll.scrollTop += lRect.top - sRect.top + yInLayer * scale;
-    } else {
-      scroll.scrollTop = yInLayer;
+      delta = lRect.top - sRect.top + yInLayer * scale;
     }
+    // Writing even the same scrollTop cancels a smooth scroll in progress.
+    if (Math.abs(delta) >= 0.5) scroll.scrollTop += delta;
   }
   let lastStart = -1,
     lastEnd = -1,
@@ -612,13 +616,11 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
     top: number,
     width: number,
     height: number,
-    vacant = false,
-    fraction = false,
+    fraction: boolean,
     padding?: { x: number; y: number },
   ) {
     const box = document.createElement("div");
     box.dataset.inkMathBox = "";
-    if (vacant) box.dataset.guide = "vacant";
     box.className = "scient-latex-scope-outline";
     box.style.cssText = "position:absolute;pointer-events:none";
     box.style.setProperty("--scient-scope-pixel", 1 / currentScale() + "px");
@@ -635,150 +637,143 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
     marks.append(box);
   }
   let currentEmpty: Element | null = null;
+  function syncProse() {
+    const row = active && painted.get(active.block);
+    if (
+      !active ||
+      !row ||
+      selection ||
+      refused ||
+      document.activeElement !== input ||
+      !literalParagraph(paper.block(active.block))
+    ) {
+      prose.reset();
+      return false;
+    }
+    prose.place(row);
+    return true;
+  }
+  // A paragraph can be taller than the viewport. Show the line being edited,
+  // never the whole row.
+  function revealCaret(edge = active && caretRect(headPoint(active))) {
+    if (!edge) return;
+    const box = scroll.getBoundingClientRect();
+    if (edge.top < box.top) scroll.scrollTop += edge.top - box.top;
+    else if (edge.bottom > box.bottom) scroll.scrollTop += edge.bottom - box.bottom;
+  }
+  function headPoint(point: InkPoint): InkPoint {
+    return (
+      selection?.head ?? {
+        ...point,
+        caret: input.selectionDirection === "backward" ? input.selectionStart : input.selectionEnd,
+      }
+    );
+  }
+  function fieldElement(point: InkPoint) {
+    return painted.get(point.block)?.querySelector('[data-ink-field="' + point.field + '"]');
+  }
+  function caretRect(point: InkPoint, lineEnd = false) {
+    const el = fieldElement(point);
+    return (el && caretEdge(el, point.caret, currentScale(), lineEnd)) ?? undefined;
+  }
+
   function position(reveal: boolean) {
     lastStart = input.selectionStart;
     lastEnd = input.selectionEnd;
     lastDirection = input.selectionDirection;
-    if (!active || refused || selection) return;
+    if (!active || refused || selection || (composing && rich.active)) return;
     const { block: i, field: k } = active;
 
     if (marks.firstChild) marks.replaceChildren();
     currentEmpty?.removeAttribute("data-guide-current");
     currentEmpty = null;
     const row = painted.get(i);
-    const plan = row ? row.plan : planFor(i);
-    if (!plan) {
-      const field = row?.element.querySelector('[data-ink-field="' + k + '"]');
-      if (!field) return;
-      const range = fieldRange(field, input.selectionStart, input.selectionEnd);
-      if (!range) return;
-      const base = layer.getBoundingClientRect();
-      const scale = currentScale(base);
-      const viewport = field.closest<HTMLElement>("[data-ink-scrollable]");
-      if (reveal && viewport && viewport.scrollWidth > viewport.clientWidth) {
-        const edge = caretBounds(range, field, scale);
-        const bounds = viewport.getBoundingClientRect();
-        const delta =
-          edge.left < bounds.left
-            ? edge.left - bounds.left
-            : Math.max(0, edge.right - bounds.right);
-        if (delta) viewport.scrollLeft += delta / scale;
-      }
-      if (document.activeElement === input) {
-        const bounds = range.collapsed && !isReadOnly ? editingBounds(field, scale) : null;
-        if (bounds) {
-          const { rect } = bounds;
-          if (field.classList.contains("ink-empty-slot")) {
-            currentEmpty = field;
-            field.setAttribute("data-guide-current", "");
-          }
-          mathBox(
-            (rect.left - base.left) / scale,
-            (rect.top - base.top) / scale,
-            rect.width / scale,
-            rect.height / scale,
-            false,
-            !!field.closest("mfrac"),
-            bounds.padding,
-          );
+    if (!isReadOnly && focused() && row && !literalParagraph(paper.block(i))) {
+      prose.reset();
+      if (rich.place(row, paper.block(i), k)) {
+        if (reveal && (tops[i]! < viewport.top || tops[i]! + heights[i]! > viewport.bottom)) {
+          revealCaret(rich.caret());
         }
-        const mathCaret = range.collapsed && field.closest("math");
-        const caretHeight = mathCaret ? parseFloat(getComputedStyle(field).fontSize) * 0.76 : 0;
-        for (const rect of range.collapsed
-          ? [caretBounds(range, field, scale)]
-          : range.getClientRects()) {
-          const mark = document.createElement("div");
-          mark.style.cssText =
-            "position:absolute;left:" +
-            (rect.left - base.left) / scale +
-            "px;top:" +
-            ((rect.top - base.top) / scale +
-              (mathCaret ? (rect.height / scale - caretHeight) / 2 : 0)) +
-            "px;width:" +
-            (range.collapsed ? (mathCaret ? 1 : 1.5) : rect.width / scale) +
-            "px;height:" +
-            (caretHeight || rect.height / scale) +
-            "px;background:" +
-            (range.collapsed
-              ? mathCaret
-                ? getComputedStyle(field).color
-                : "#185fb0"
-              : "#2878ee44");
-          marks.append(mark);
-        }
+        return;
       }
-      range.collapse(input.selectionDirection === "backward");
-      const edge = caretBounds(range, field, scale);
-      input.style.left = (edge.left - base.left) / scale + "px";
-      input.style.top = (edge.top - base.top) / scale + "px";
-      input.style.height = edge.height / scale + "px";
-      if (reveal) input.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
+    rich.release();
+    if (syncProse()) {
+      if (reveal && (tops[i]! < viewport.top || tops[i]! + heights[i]! > viewport.bottom))
+        revealCaret();
       return;
     }
-    const at =
-      paper.block(i).fields[k]!.from +
-      (input.selectionDirection === "backward" ? input.selectionStart : input.selectionEnd);
-    const s = plan.stops.find((stop) => stop.offset === at);
-    if (!s) return;
-    if (
-      document.activeElement === input &&
-      s.math &&
-      !isReadOnly &&
-      input.selectionStart === input.selectionEnd
-    ) {
-      const field = paper.block(i).fields[k]!;
-      let left = s.x,
-        right = s.x;
-      for (const stop of plan.stops) {
-        if (stop.vacantWidth) {
-          mathBox(
-            marginLeft + stop.x - stop.vacantWidth / 2,
-            tops[i]! + stop.y - stop.size * 0.8,
-            stop.vacantWidth,
-            stop.size,
-            stop !== s,
-            !!(stop.above || stop.below),
-          );
-        }
-        if (
-          stop.y !== s.y ||
-          stop.offset < field.from ||
-          stop.offset > field.from + field.text.length
-        )
-          continue;
-        left = Math.min(left, stop.x);
-        right = Math.max(right, stop.x);
-      }
-      if (!s.vacantWidth)
-        mathBox(
-          marginLeft + left,
-          tops[i]! + s.y - s.size * 0.8,
-          right - left,
-          s.size,
-          false,
-          !!field.part,
-        );
+    const field = row?.querySelector('[data-ink-field="' + k + '"]');
+    if (!field) return;
+    const range = fieldRange(field, input.selectionStart, input.selectionEnd);
+    if (!range) return;
+    const base = layer.getBoundingClientRect();
+    const scale = currentScale(base);
+    const scroller = field.closest<HTMLElement>("[data-ink-scrollable]");
+    if (reveal && scroller && scroller.scrollWidth > scroller.clientWidth) {
+      const edge = caretBounds(range, field, scale);
+      const bounds = scroller.getBoundingClientRect();
+      const delta =
+        edge.left < bounds.left ? edge.left - bounds.left : Math.max(0, edge.right - bounds.right);
+      if (delta) scroller.scrollLeft += delta / scale;
     }
-    input.style.top = tops[i]! + s.y - s.size * 0.8 + "px";
-    input.style.left = marginLeft + s.x + "px";
-    input.style.height = s.size + "px";
-    if (
-      reveal &&
-      (tops[i]! + s.y - s.size < viewport.top ||
-        tops[i]! + s.y + s.size * 0.25 > viewport.bottom ||
-        s.x + marginLeft < viewport.left ||
-        s.x + marginLeft > viewport.right)
-    )
-      input.scrollIntoView({ block: "nearest", inline: "nearest" });
+    if (document.activeElement === input) {
+      const bounds = range.collapsed && !isReadOnly ? editingBounds(field, scale) : null;
+      if (bounds) {
+        const { rect } = bounds;
+        if (field.classList.contains("ink-empty-slot")) {
+          currentEmpty = field;
+          field.setAttribute("data-guide-current", "");
+        }
+        mathBox(
+          (rect.left - base.left) / scale,
+          (rect.top - base.top) / scale,
+          rect.width / scale,
+          rect.height / scale,
+          !!field.closest("mfrac"),
+          bounds.padding,
+        );
+      }
+      const mathCaret = range.collapsed && field.closest("math");
+      const caretHeight = mathCaret ? parseFloat(getComputedStyle(field).fontSize) * 0.76 : 0;
+      for (const rect of range.collapsed
+        ? [caretBounds(range, field, scale)]
+        : range.getClientRects()) {
+        const mark = document.createElement("div");
+        if (!range.collapsed) mark.dataset.inkSelection = "";
+        mark.style.cssText =
+          "position:absolute;left:" +
+          (rect.left - base.left) / scale +
+          "px;top:" +
+          ((rect.top - base.top) / scale +
+            (mathCaret ? (rect.height / scale - caretHeight) / 2 : 0)) +
+          "px;width:" +
+          (range.collapsed ? (mathCaret ? 1 : 1.5) : rect.width / scale) +
+          "px;height:" +
+          (caretHeight || rect.height / scale) +
+          "px;background:" +
+          (range.collapsed ? (mathCaret ? getComputedStyle(field).color : "#185fb0") : "#2878ee44");
+        marks.append(mark);
+      }
+    }
+    range.collapse(input.selectionDirection === "backward");
+    const edge = caretBounds(range, field, scale);
+    input.style.left = (edge.left - base.left) / scale + "px";
+    input.style.top = (edge.top - base.top) / scale + "px";
+    input.style.height = edge.height / scale + "px";
+    if (reveal) input.scrollIntoView({ block: "nearest", inline: "nearest" });
   }
+  // The last typed insertion. Choosing another caret ends its undo step.
+  let typing: { group: object; until: number; revision: number; point: InkPoint } | undefined;
   function choose(p: InkPoint, reveal = true) {
     const fields = paper.block(p.block).fields;
     const field = fields[p.field];
     if (!field || composing || refused) return;
     verticalColumn = undefined;
+    atLineEnd = false;
     scopeHistory = [];
+    typing = undefined;
     const previous = active;
-    const hadSelection = !!selection;
     selection = undefined;
     active = p;
     version = paper.revision;
@@ -810,15 +805,12 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
     if (input.getAttribute("aria-label") !== label) input.setAttribute("aria-label", label);
     if (input.selectionStart !== p.caret || input.selectionEnd !== p.caret)
       input.setSelectionRange(p.caret, p.caret);
-    if (document.activeElement !== input) input.focus({ preventScroll: true });
+    focusInput();
     if (status.textContent) status.textContent = "";
     position(reveal);
     tools();
-    if (hadSelection) painted.forEach((_, i) => repaint(i));
-    if (previous && previous.block !== p.block) repaint(previous.block);
     if (previous?.block !== p.block) controls.onBlockFocus?.(p.block);
     controls.onPointFocus?.(p);
-    repaint(p.block);
   }
   const { syncPortals, retainPortals, disconnectPortals } = observePortals(
     controls,
@@ -826,9 +818,9 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
     () => heights,
     (first, last) => {
       if (detached) return;
-      const anchor = visibleCaretAnchor();
+      const anchor = visibleCaretAnchor() ?? readingAnchor();
       paginate(first, last);
-      if (anchor) restoreCaretAnchor(anchor);
+      if (anchor) scrollToAnchor(anchor);
       render();
       position(false);
     },
@@ -933,21 +925,17 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
       }
     }
   }
-  function createBlockElement(i: number, plan: Paragraph | null): HTMLElement {
+  function createBlockElement(i: number): HTMLElement {
     let element: HTMLElement;
-    if (plan) {
-      const canvas = takeCanvas(plan);
-      element = canvas;
-      canvas.style.cursor = "text";
-      describeCanvas(canvas, i, plan);
-      paint(i, plan, canvas);
-    } else if (paper.block(i).tree || paper.block(i).protectedBlock) {
+    const block = paper.block(i);
+    if (hasSemanticRow(block)) {
       element = semanticRow(
-        paper.block(i),
+        block,
         width,
         controls.protectedContent,
         size,
         controls.highlightListing,
+        controls.renderMath,
       );
       measurement.styleRow(i, element);
       element.onclick = (e) => {
@@ -977,6 +965,8 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
 
   const overscan = 160;
   let paintedViewport: typeof viewport | undefined;
+  // Outlives a pass that restarts after measuring, until the portals follow.
+  let paintedChanged = false;
   function render(scrollOnly = false) {
     lastRenderScrollTop = scroll.scrollTop;
     if (embedded) {
@@ -1029,86 +1019,75 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
       const owner = pageFirstNote[previousPage - 1]!;
       if (owner >= 0) left = Math.min(left, owner);
     }
-    let paintedChanged = false;
+    // Rows follow the overlays in document order. Each new one goes after its
+    // predecessor: moving a mounted row would end a composition inside it.
+    let previous: HTMLElement = notice;
     for (const [i, row] of painted) {
       if (i < left || tops[i]! > high) {
-        row.element.remove();
+        // A background measurement may temporarily move the focused row
+        // outside the window. Keep its caret geometry until focus moves.
+        if (active?.block === i && focused()) {
+          if (i < left) previous = row;
+          continue;
+        }
+        row.remove();
         painted.delete(i);
         paintedChanged = true;
-        const { element, plan } = row;
-        if (
-          plan &&
-          element instanceof HTMLCanvasElement &&
-          element.width * element.height <= 160000 &&
-          !bounds(i) &&
-          !matchesInBlock(i).length &&
-          (active?.block !== i || document.activeElement !== input)
-        ) {
-          if (recent.size === 48) {
-            // Release a batch together so new rows can reuse matching sizes.
-            for (let released = 0; released < 8; released++) {
-              const oldest = recent.keys().next().value!;
-              if (spareCanvases.length < 16) spareCanvases.push(recent.get(oldest)!.element);
-              recent.delete(oldest);
-            }
-          }
-          recent.set(i, { element, plan });
-        }
       }
     }
     const unmeasuredPainted: number[] = [];
     for (let i = left; i < paper.length && tops[i]! <= high; i++) {
-      if (!heights[i]) continue;
       let row = painted.get(i);
-      if (!row && recent.has(i)) {
-        row = recent.get(i)!;
-        recent.delete(i);
-        layer.append(row.element);
-        painted.set(i, row);
-        paintedChanged = true;
-        if (
-          ((bounds(i) || active?.block === i) && document.activeElement === input) ||
-          matchesInBlock(i).length
-        )
-          repaint(i);
+      if (!heights[i]) {
+        // A mounted row that measured empty still holds its place.
+        if (row) previous = row;
+        continue;
       }
       if (!row) {
-        const plan = planFor(i);
-        const element = createBlockElement(i, plan);
-        layer.append(element);
-        row = { plan, element };
+        row = createBlockElement(i);
+        previous.after(row);
         painted.set(i, row);
         paintedChanged = true;
-        if (!plan && !measured[i]) unmeasuredPainted.push(i);
+        if (!measured[i]) unmeasuredPainted.push(i);
       }
       const page = String(pages[i]),
         top = tops[i] + "px";
-      if (row.element.dataset.page !== page) row.element.dataset.page = page;
-      if (row.element.style.top !== top) row.element.style.top = top;
+      if (row.dataset.page !== page) row.dataset.page = page;
+      if (row.style.top !== top) row.style.top = top;
+      previous = row;
     }
     if (unmeasuredPainted.length) {
       let needsRepaginate = false;
       for (const i of unmeasuredPainted) {
         const row = painted.get(i);
         if (!row) continue;
-        const actual = row.element.offsetHeight;
+        const actual = row.offsetHeight;
         measured[i] = 1;
-        if (measurement.measureBlockParts(i, row.element) || actual !== heights[i]) {
+        if (measurement.measureBlockParts(i, row) || actual !== heights[i]) {
           heights[i] = actual;
           needsRepaginate = true;
         }
       }
       if (needsRepaginate) {
+        const anchor = visibleCaretAnchor() ?? readingAnchor();
+        const before = anchor && anchorY(anchor);
         paginate(unmeasuredPainted[0], unmeasuredPainted.at(-1));
+        if (anchor && anchorY(anchor) !== before) {
+          // Every pass measures at least one more row, so this settles.
+          for (const [i, row] of painted) row.style.top = tops[i] + "px";
+          scrollToAnchor(anchor);
+          render();
+          return;
+        }
         for (const [i, row] of painted) {
-          row.element.dataset.page = String(pages[i]);
-          row.element.style.top = tops[i] + "px";
+          row.dataset.page = String(pages[i]);
+          row.style.top = tops[i] + "px";
         }
       }
     }
     for (const [index, row] of painted) {
       if (!measurement.noteHeights[index]) continue;
-      const notes = row.element.querySelector<HTMLElement>(":scope > [data-ink-notes]");
+      const notes = row.querySelector<HTMLElement>(":scope > [data-ink-notes]");
       if (!notes) continue;
       notes.style.top = noteTops[index]! - tops[index]! + "px";
       notes.firstElementChild?.toggleAttribute(
@@ -1116,20 +1095,15 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
         pageFirstNote[pages[index]! - 1] !== index,
       );
     }
-    for (const [index, row] of painted) {
-      if (!row.plan) applyPageGaps(index, row.element);
-    }
+    for (const [index, row] of painted) applyPageGaps(index, row);
     if (selection) highlightNativeRange();
     if (search.total) highlightSearchNative();
     else if (searchMarks.firstChild) searchMarks.replaceChildren();
-    for (const row of painted.values()) {
-      if (row.plan) continue;
-      for (const link of row.element.querySelectorAll<HTMLElement>("[data-ink-page-reference]")) {
-        const value = String(pages[Number(link.dataset.inkDestination)] ?? "?");
-        if (link.textContent !== value) link.textContent = value;
-      }
+    if (paintedChanged) {
+      paintedChanged = false;
+      syncPortals();
     }
-    if (paintedChanged) syncPortals();
+    if (prose.active) syncProse();
     updateVisiblePage();
   }
 
@@ -1141,7 +1115,6 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
         painted,
         tops,
         heights: paintedHeights,
-        marginLeft,
         rect,
         scale: currentScale(rect),
       },
@@ -1150,6 +1123,79 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
       direct,
     );
   }
+  // Every block moves by painted line, whichever element owns its text. The
+  // browser cannot do this across editing hosts or in a one-line field.
+  function paintedLineEdge(head: InkPoint, end: boolean, lineEnd: boolean) {
+    const row = painted.get(head.block);
+    if (!row || paper.block(head.block).fields[head.field]?.math) return;
+    const line = caretRect(head, lineEnd);
+    const hit = line && lineBoundary(row, line, end, fieldElement(head));
+    return hit && { block: head.block, ...hit };
+  }
+
+  function verticalStep(
+    head: InkPoint,
+    up: boolean,
+    extend: boolean,
+    column: number | undefined,
+    lineEnd: boolean,
+  ) {
+    const row = painted.get(head.block);
+    const caret = caretRect(head, lineEnd);
+    if (!row || !caret) return;
+    let origin: Pick<DOMRect, "top" | "bottom"> = caret;
+    const base = layer.getBoundingClientRect();
+    const scale = currentScale(base);
+    const at = column ?? (caret.left - base.left) / scale;
+    const x = base.left + at * scale;
+    const { fields } = paper.block(head.block);
+    const field = fieldElement(head) ?? undefined;
+    const formula = field?.closest("math");
+    if (formula) {
+      const next = verticalMathField(field!, up, x);
+      const target = next !== null && fieldElement({ ...head, field: next });
+      if (target) {
+        const caret = lineCaret(target, target.getBoundingClientRect(), x);
+        return { point: { ...head, field: next, caret }, column: at };
+      }
+      origin = formula.getBoundingClientRect();
+    } else if (extend) {
+      // A table selection grows by whole cells, whatever their line count.
+      const cell = fields[head.field]!.cell;
+      const next = cell
+        ? fields.findIndex(
+            (f) => f.cell?.column === cell.column && f.cell.row === cell.row + (up ? -1 : 1),
+          )
+        : -1;
+      if (next >= 0) {
+        const caret = Math.min(head.caret, fields[next]!.text.length);
+        return { point: { ...head, field: next, caret }, column: at };
+      }
+    }
+    for (let i = head.block; i >= 0 && i < paper.length; i += up ? -1 : 1) {
+      const block = paper.block(i);
+      if (i !== head.block) {
+        if (!block.fields.length) continue;
+        if (!painted.has(i)) {
+          const room = (viewport.bottom - viewport.top) / 2;
+          scrollToLayerY(up ? tops[i]! + paintedHeights[i]! - room : tops[i]! - room);
+          render();
+          origin = up ? { top: Infinity, bottom: Infinity } : { top: -Infinity, bottom: -Infinity };
+        }
+      }
+      const target = painted.get(i);
+      if (!target) return;
+      const hit = adjacentLine(target, origin, up, x, i === head.block ? field : undefined);
+      const text = hit && block.fields[hit.field]?.text;
+      if (hit && text !== undefined) {
+        const point = { block: i, field: hit.field, caret: Math.min(hit.caret, text.length) };
+        return { point, column: at };
+      }
+      // A footnote is apart from the text. Its last line leads nowhere.
+      if (field?.closest("[data-ink-notes]")) return;
+    }
+  }
+
   let returnPosition: { top: number; revision: number } | undefined;
   function resetReturn() {
     if (!returnPosition) return;
@@ -1161,7 +1207,7 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
     scroll.scrollTop = returnPosition.top;
     resetReturn();
     render();
-    if (active) input.focus({ preventScroll: true });
+    if (active) focusInput();
     else layer.focus({ preventScroll: true });
   }
   function referenceAt(target: EventTarget | null) {
@@ -1177,9 +1223,9 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
     event.stopPropagation();
     returnPosition = { top: scroll.scrollTop, revision: paper.revision };
     controls.onReferenceReturn?.({ back: backToReference });
-    scrollToLayerY(tops[index]! - marginTop);
+    scrollToAnchor({ block: index, offset: marginTop });
     render();
-    const block = painted.get(index)?.element;
+    const block = painted.get(index);
     const { inkReferenceKey: key, inkEquationTarget: equation } = link.dataset;
     const anchor =
       block && (key || equation)
@@ -1196,7 +1242,7 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
       // row, then the measured destination includes any continuation gaps.
       const offset =
         (anchor.getBoundingClientRect().top - block.getBoundingClientRect().top) / currentScale();
-      scrollToLayerY(tops[index]! + offset - marginTop);
+      scrollToAnchor({ block: index, offset: marginTop - offset });
       render();
     }
     (anchor ?? block)?.animate?.(
@@ -1287,6 +1333,8 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
       dismissRecovery();
     }
     if (e.button !== 0 || composing || refused || e.target === input) return;
+    verticalColumn = undefined;
+    atLineEnd = false;
     drag = undefined;
     wordExtended = false;
     pressedCitation = undefined;
@@ -1321,6 +1369,7 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
       return;
     }
     const directIndex = directEl ? Number(directEl.dataset.block) : -1;
+    const printedLine = titleLine(e.target);
     // A generated display may have no editable literal. Open the same
     // local source editor as artwork, without selecting an unrelated row.
     if (
@@ -1333,6 +1382,15 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
       !(e.target instanceof HTMLButtonElement)
     ) {
       const direct = paper.block(directIndex);
+      if (
+        printedLine !== undefined &&
+        direct.titleParts &&
+        (printedLine || !direct.fields.length)
+      ) {
+        e.preventDefault();
+        controls.onInspectBlock(direct.titleTargets?.[printedLine] ?? directIndex);
+        return;
+      }
       if (direct?.generatedInvocation && !direct.fields.length && !direct.protectedBlock) {
         e.preventDefault();
         controls.onInspectBlock(directIndex);
@@ -1382,24 +1440,34 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
         }
       }
     }
-    const result = hitAt(e.clientX, e.clientY, directEl);
-    if (!result || (result.native && e.target instanceof HTMLButtonElement)) return;
-    const { block, point } = result;
+    // Only the title itself is typed here. Authors and dates keep their own dialog.
+    if (printedLine && paper.block(directIndex).fields.length) {
+      e.preventDefault();
+      paper.reveal(directIndex);
+      return;
+    }
+    const point = hitAt(e.clientX, e.clientY, directEl);
+    if (e.target instanceof HTMLButtonElement) return;
+    if (!point) {
+      // A formula of symbols alone has nowhere to type. Edit it in Source.
+      if (!directEl?.firstElementChild?.matches("math,[data-ink-equation]")) return;
+      if (paper.block(directIndex).fields.length) return;
+      e.preventDefault();
+      paper.reveal(directIndex);
+      return;
+    }
     // Let mouse presses deliver the OS click count on mousedown. Cancel
     // native text selection there, before the browser changes focus.
-    if (e.pointerType !== "mouse" || !point || e.altKey) e.preventDefault();
+    if (e.pointerType !== "mouse" || e.altKey) e.preventDefault();
     enteredContent = true;
-    if (point && e.altKey && !e.shiftKey) {
+    if (e.altKey && !e.shiftKey) {
       const steps = paper.selectionSteps?.(point);
       const object = steps?.findLast((s) => s.unit !== "field");
       if (object && select(object.from, object.to, false, object)) return;
     }
-    if (!point) paper.reveal(block);
-    else if (!e.shiftKey || !active || !select(anchor(), point)) choose(point);
-    if (result.native || active?.block === block) {
-      drag = { anchor: anchor() };
-      if (e.isTrusted && e.buttons) layer.setPointerCapture(e.pointerId);
-    }
+    if (!e.shiftKey || !active || !select(anchor(), point)) choose(point);
+    drag = { anchor: anchor() };
+    if (e.isTrusted && e.buttons) layer.setPointerCapture(e.pointerId);
   };
   function proseWord(point: InkPoint) {
     const field = paper.block(point.block).fields[point.field];
@@ -1447,54 +1515,50 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
         start.caret > end.caret ? "backward" : "forward",
       );
       position(false);
-      repaint(start.block);
       emitState();
       return true;
     }
+    if (!exact && start.field !== end.field && rich.select(start, end) && rich.read()) {
+      marks.replaceChildren();
+      tools();
+      return true;
+    }
+    rich.release();
+    prose.reset();
     const backward = pointBefore(end, start);
     const a = backward ? end : start,
       b = backward ? start : end;
-    const bounds =
+    // Shift+Arrow crosses a style change one character at a time. A formula
+    // has fixed symbols and argument boundaries just as it does during a drag.
+    const local = characterStep && a.block === b.block ? paper.block(a.block) : undefined;
+    const bounds: InkSelection =
       exact ??
-      (characterStep && a.block === b.block && !paper.block(a.block).table
+      (local && !local.table && !local.fields[a.field]?.math && !local.fields[b.field]?.math
         ? { from: a, to: b }
         : (paper.selectionBounds?.(a, b) ?? { from: a, to: b }));
     // A captured drag can span hundreds of pages. While the pointer moves,
     // only the bounds are needed to paint. Synchronize the native selection
     // before releasing capture or handing off to any input or clipboard action.
     if (dragging && a.block !== b.block && document.activeElement === input) {
-      const previous = selection;
       selection = previewSelection = { ...bounds, anchor: start, head: end };
       active = end;
       marks.replaceChildren();
-      for (const i of painted.keys()) {
-        if (
-          previous &&
-          i > previous.from.block &&
-          i < previous.to.block &&
-          i > bounds.from.block &&
-          i < bounds.to.block
-        )
-          continue;
-        repaint(i);
-      }
       highlightNativeRange();
       return true;
     }
-    const text = paper.selection(version, bounds.from, bounds.to);
+    const text = paper.selection(version, bounds.from, bounds.to, bounds.unit);
     if (text === null) return false;
     selection = { ...bounds, anchor: start, head: end };
     marks.replaceChildren();
     active = end;
     input.value = text;
-    input.focus({ preventScroll: true });
+    focusInput();
     input.setSelectionRange(0, text.length, backward ? "backward" : "forward");
     tools();
     if (!painted.has(end.block)) {
       scrollToLayerY(tops[end.block]! - marginTop);
       render();
     }
-    painted.forEach((_, i) => repaint(i));
     highlightNativeRange();
     return true;
   }
@@ -1504,7 +1568,7 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
     const rect = scroll.getBoundingClientRect();
     const y = Math.min(rect.bottom - 1, Math.max(rect.top + 1, clientY));
     const target = document.elementFromPoint(clientX, y)?.closest<HTMLElement>("[data-block]");
-    let point = hitAt(clientX, y, target)?.point;
+    let point = hitAt(clientX, y, target);
     if (!point) {
       // Pointer capture can put the head in a page gap or beyond the paper.
       const bounds = layer.getBoundingClientRect();
@@ -1514,11 +1578,11 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
       for (const [index, row] of painted) {
         const d = Math.max(tops[index]! - local, local - tops[index]! - paintedHeights[index]!, 0);
         if (d < distance && paper.block(index).fields.length) {
-          nearest = row.element;
+          nearest = row;
           distance = d;
         }
       }
-      if (nearest) point = hitAt(clientX, y, nearest)?.point;
+      if (nearest) point = hitAt(clientX, y, nearest);
     }
     if (!point) return;
     let start = drag.anchor;
@@ -1577,16 +1641,22 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
         drag = undefined;
         finishDragSelection();
       };
+  function titleLine(target: EventTarget | null) {
+    const line =
+      target instanceof Element ? target.closest<HTMLElement>("[data-ink-title-line]") : null;
+    return line ? Number(line.dataset.inkTitleLine) : undefined;
+  }
   layer.ondblclick = (e) => {
     if (wordExtended) {
       e.preventDefault();
       return;
     }
-    if (composing || refused || e.target instanceof HTMLButtonElement) return;
+    if (composing || refused || e.target instanceof HTMLButtonElement || titleLine(e.target))
+      return;
     const directEl =
       e.target instanceof Element ? e.target.closest<HTMLElement>("[data-block]") : null;
 
-    const p = hitAt(e.clientX, e.clientY, directEl)?.point;
+    const p = hitAt(e.clientX, e.clientY, directEl);
     if (!p) return;
     const field = paper.block(p.block).fields[p.field];
     if (!field) return;
@@ -1604,7 +1674,6 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
     choose({ block: p.block, field: p.field, caret: wb.start }, false);
     input.setSelectionRange(wb.start, wb.end, "forward");
     position(false);
-    repaint(p.block);
     emitState();
     controls.onDoubleClickPoint?.({ block: p.block, field: p.field, caret: wb.start }, wb.end, {
       altKey: e.altKey,
@@ -1624,8 +1693,37 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
     }
     return null;
   }
+  // Inline math reads left to right inside right-to-left prose. Enter at
+  // the visually adjacent end. Leave through the opposite prose boundary.
+  function horizontalNeighbor(
+    point: InkPoint,
+    direction: number,
+    next = adjacent(point, direction),
+  ) {
+    const block = paper.block(point.block);
+    const inMath = block.fields[point.field]!.math;
+    const nextIsMath = next?.block === point.block && block.fields[next.field]!.math;
+    if (
+      inMath === nextIsMath ||
+      (!block.paragraph && !block.richParagraph) ||
+      !painted.get(point.block)?.matches(":dir(rtl)")
+    )
+      return next;
+    const step = inMath ? -direction : direction;
+    let edge = point.field;
+    while (block.fields[edge + step]?.math) edge += step;
+    if (inMath) return adjacent({ ...point, field: edge }, step);
+    return {
+      block: point.block,
+      field: edge,
+      caret: step > 0 ? block.fields[edge]!.text.length : 0,
+    };
+  }
   function move(direction: number, horizontal = false) {
-    let target = adjacent(active ?? { block: 0, field: -direction, caret: 0 }, direction);
+    let target =
+      horizontal && active
+        ? horizontalNeighbor(active, direction)
+        : adjacent(active ?? { block: 0, field: -direction, caret: 0 }, direction);
     // Tab and initial focus visit arguments. Horizontal arrows also
     // visit the containing row immediately before and after each atom.
     while (target && !horizontal && paper.block(target.block).fields[target.field]?.cellBoundary)
@@ -1644,34 +1742,35 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
       : null;
   }
   input.onfocus = () => {
+    if (rich.transferring) return;
     controls.editing(true);
     if (selection) {
       highlightNativeRange();
-      painted.forEach((_, i) => repaint(i));
     } else if (!active) move(1);
-    else {
-      position(false);
-      repaint(active.block);
-    }
+    else position(false);
     emitState();
   };
   input.onblur = () => {
+    if (!rich.transferring) leaveEditor();
+  };
+  function leaveEditor() {
+    typing = undefined;
+    prose.reset();
     conversion = undefined;
     controls.editing(false);
     currentEmpty?.removeAttribute("data-guide-current");
     currentEmpty = null;
     marks.replaceChildren();
-    if (selection) painted.forEach((_, i) => repaint(i));
-    else if (active) repaint(active.block);
-  };
-  function documentEdge(end: boolean) {
+  }
+  function documentEdge(end: boolean, caret = false) {
     for (
       let block = end ? paper.length - 1 : 0;
       block >= 0 && block < paper.length;
       block += end ? -1 : 1
     ) {
-      const fields = paper.block(block).fields;
-      if (!fields.length) continue;
+      const { fields, title } = paper.block(block);
+      // The title's text is stored apart from the body, so one selection cannot hold both.
+      if (!fields.length || (title && !caret)) continue;
       const field = end ? fields.length - 1 : 0;
       return { block, field, caret: end ? fields[field]!.text.length : 0 };
     }
@@ -1744,6 +1843,12 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
     const converted = conversion;
     conversion = undefined;
     if (composing || e.isComposing) return;
+    const column = verticalColumn,
+      lineEnd = atLineEnd;
+    if (e.key !== "Shift") {
+      verticalColumn = undefined;
+      atLineEnd = e.key === "End" && !e.ctrlKey && !e.metaKey && !e.altKey;
+    }
     // Undo must remain reachable even after deleting the last editable
     // field, when the document consists entirely of protected blocks.
     if (!active) {
@@ -1805,121 +1910,150 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
       e.preventDefault();
       return;
     }
+    // Each paragraph is a separate field, so the browser would stop at its edge.
+    const mac = navigator.platform.startsWith("Mac");
     if (
-      e.shiftKey &&
-      (e.ctrlKey || e.metaKey) &&
-      (key === "home" || key === "end") &&
-      paper.selection
+      ((e.ctrlKey || e.metaKey) && (key === "home" || key === "end")) ||
+      (mac && e.metaKey && !e.altKey && (key === "arrowup" || key === "arrowdown"))
     ) {
-      const edge = documentEdge(key === "end");
-      if (edge && select(anchor(), edge)) e.preventDefault();
+      const edge = documentEdge(key === "end" || key === "arrowdown", !e.shiftKey);
+      if (!edge) return;
+      if (!e.shiftKey) choose(edge);
+      else if (!paper.selection || !select(anchor(), edge)) return;
+      e.preventDefault();
       return;
     }
-    if (key.startsWith("arrow") || key === "home" || key === "end" || key === "tab")
+    if (key.startsWith("arrow") || key === "home" || key === "end" || key === "tab") {
       enteredContent = true;
-    const column = verticalColumn;
-    verticalColumn = undefined;
-    if (
-      (key === "arrowup" || key === "arrowdown") &&
-      !e.altKey &&
-      !e.ctrlKey &&
-      !e.metaKey &&
-      (e.shiftKey ? paper.selection : !selection && input.selectionStart === input.selectionEnd)
-    ) {
-      const head = selection?.head ?? {
-        ...active,
-        caret: input.selectionDirection === "backward" ? input.selectionStart : input.selectionEnd,
-      };
-      const plan = painted.get(head.block)?.plan;
-      const field = paper.block(head.block).fields[head.field];
-      if (plan && field) {
-        const step = verticalStop(plan, field.from + head.caret, key === "arrowup", column);
-        const target = step && pointAtStop(paper, head.block, step.stop);
-        if (step && target) {
-          if (e.shiftKey) select(anchor(), target);
-          else choose(target);
-          verticalColumn = step.x;
+      // Moving away and back can leave the caret where it was. The next word is still a new edit.
+      typing = undefined;
+    }
+    const extending = e.shiftKey && !!paper.selection;
+    const plain = !e.altKey && !e.metaKey && !e.ctrlKey;
+    if (plain && (key === "arrowup" || key === "arrowdown") && (extending || !e.shiftKey)) {
+      const up = key === "arrowup";
+      const structural = selection?.cells || selection?.unit !== undefined;
+      if (extending || !structural) {
+        // Without Shift a range collapses to its near edge and then moves.
+        const edge = up ? input.selectionStart : input.selectionEnd;
+        const head = e.shiftKey
+          ? headPoint(active)
+          : ((up ? selection?.from : selection?.to) ?? { ...active, caret: edge });
+        const step = verticalStep(head, up, e.shiftKey, column, lineEnd);
+        if (step && (!e.shiftKey || select(anchor(), step.point))) {
+          if (e.shiftKey) revealCaret();
+          else choose(step.point);
+          verticalColumn = step.column;
           e.preventDefault();
           return;
         }
       }
-    }
-    if (e.shiftKey && key.startsWith("arrow") && paper.selection) {
-      const vertical = key === "arrowup" || key === "arrowdown";
-      const dir = (
-        vertical ? key === "arrowup" : (key === "arrowleft") !== input.matches(":dir(rtl)")
-      )
-        ? -1
-        : 1;
-      const point = selection?.head ?? {
-        ...active,
-        caret: input.selectionDirection === "backward" ? input.selectionStart : input.selectionEnd,
-      };
-      let next: InkPoint | null = null;
-      if (vertical) {
-        const fields = paper.block(point.block).fields;
-        const field = fields[point.field]!;
-        const node = painted
-          .get(point.block)
-          ?.element.querySelector('[data-ink-field="' + point.field + '"]');
-        const slot = node && verticalMathField(node, dir < 0, node.getBoundingClientRect().left);
-        const cell = field.cell;
-        const sibling =
-          slot ??
-          (cell
-            ? fields.findIndex(
-                (f) => f.cell?.column === cell.column && f.cell.row === cell.row + dir,
-              )
-            : -1);
-        if (sibling >= 0 && fields[sibling]) {
-          next = {
-            block: point.block,
-            field: sibling,
-            caret: Math.min(point.caret, fields[sibling]!.text.length),
-          };
-        } else {
-          const block = point.block + dir;
-          const target = block >= 0 && block < paper.length && paper.block(block).fields[0];
-          if (target) next = { block, field: 0, caret: Math.min(point.caret, target.text.length) };
+      if (e.shiftKey || !selection) {
+        // A selection across fields is mirrored into one input. Reproduce
+        // the platform's last vertical step without moving inside that mirror.
+        if (selection) {
+          const edge = mac && paintedLineEdge(selection.head, !up, lineEnd);
+          if (edge && select(anchor(), edge)) revealCaret();
+          e.preventDefault();
         }
-      } else {
-        const value = paper.block(point.block).fields[point.field]!.text;
-        if (dir < 0 ? point.caret === 0 : point.caret === value.length) {
-          next = adjacent(point, dir);
-          // An inline field boundary is not a character. Include one grapheme
-          // unless returning to the original selection boundary.
-          if (next?.block === point.block) {
-            const base = anchor();
-            if (base.block !== next.block || base.field !== next.field || base.caret !== next.caret)
-              next = stepGrapheme(next, dir) ?? next;
+        const rect = column === undefined && caretRect(headPoint(active), lineEnd);
+        const base = layer.getBoundingClientRect();
+        verticalColumn = rect ? (rect.left - base.left) / currentScale(base) : column;
+        return;
+      }
+    }
+    if (rich.active) {
+      // Delegate movement and extension within a paragraph to the browser.
+      // At a document-object boundary the structured editor takes over.
+      if (moveToLineBoundary(e)) return;
+      if (key === "home" || key === "end") return;
+      if (key === "arrowleft" || key === "arrowright") {
+        if (e.metaKey) return;
+        const direction = (key === "arrowleft") !== rich.rtl ? -1 : 1;
+        const { caret } = headPoint(active);
+        const atEdge =
+          caret ===
+          (direction < 0 ? 0 : paper.block(active.block).fields[active.field]!.text.length);
+        const neighbor = atEdge && adjacent(active, direction);
+        if (!neighbor) return;
+        const leaves = neighbor.block !== active.block;
+        if (e.shiftKey) {
+          if (leaves && select(anchor(), neighbor)) {
+            revealCaret();
+            e.preventDefault();
           }
-        } else if (selection) {
-          next = stepGrapheme(point, dir);
-          // Crossing a formatting boundary consumed no character. When
-          // retracing that step collapse on the original side of the seam.
-          if (next && (dir < 0 ? next.caret === 0 : next.caret === value.length)) {
-            const base = selection.anchor;
-            const across = adjacent(next, dir);
-            if (
-              base.block === point.block &&
-              across?.block === base.block &&
-              across.field === base.field &&
-              across.caret === base.caret
-            )
-              next = base;
-          }
+        } else if (
+          !selection &&
+          input.selectionStart === input.selectionEnd &&
+          (leaves || paper.block(neighbor.block).fields[neighbor.field]?.math)
+        ) {
+          choose(horizontalNeighbor(active, direction, neighbor) ?? neighbor);
+          e.preventDefault();
+        }
+        return;
+      }
+    }
+    if (extending && (key === "arrowleft" || key === "arrowright")) {
+      const dir = (key === "arrowleft") !== input.matches(":dir(rtl)") ? -1 : 1;
+      const point = headPoint(active);
+      let next: InkPoint | null = null;
+      const value = paper.block(point.block).fields[point.field]!.text;
+      if (dir < 0 ? point.caret === 0 : point.caret === value.length) {
+        next = adjacent(point, dir);
+        // An inline field boundary is not a character. Include one grapheme
+        // unless returning to the original selection boundary.
+        if (next?.block === point.block) {
+          const base = anchor();
+          if (base.block !== next.block || base.field !== next.field || base.caret !== next.caret)
+            next = stepGrapheme(next, dir) ?? next;
+        }
+      } else if (selection) {
+        next = stepGrapheme(point, dir);
+        // Crossing a formatting boundary consumed no character. When
+        // retracing that step collapse on the original side of the seam.
+        if (next && (dir < 0 ? next.caret === 0 : next.caret === value.length)) {
+          const base = selection.anchor;
+          const across = adjacent(next, dir);
+          if (
+            base.block === point.block &&
+            across?.block === base.block &&
+            across.field === base.field &&
+            across.caret === base.caret
+          )
+            next = base;
         }
       }
-      if ((next && select(anchor(), next, !vertical)) || selection) e.preventDefault();
+      if (next && select(anchor(), next, true)) {
+        revealCaret();
+        e.preventDefault();
+      } else if (selection) e.preventDefault();
       return;
     }
+    if (plain && !prose.active && (key === "home" || key === "end")) {
+      // A structured field can occupy several lines or only part of one.
+      const edge = paintedLineEdge(headPoint(active), key === "end", lineEnd);
+      if (edge && (!e.shiftKey || (extending && select(anchor(), edge)))) {
+        if (e.shiftKey) revealCaret();
+        else choose(edge);
+        atLineEnd = key === "end";
+        e.preventDefault();
+        return;
+      }
+    }
     if (selection) {
+      if (rich.active && !isReadOnly && key === "enter" && !e.metaKey && !e.ctrlKey) {
+        e.preventDefault();
+        if (!paper.replaceSelection?.(version, selection.from, selection.to, "\n\n")) unavailable();
+        return;
+      }
       if (!isReadOnly && (key === "backspace" || key === "delete")) {
         // A refused deletion has no draft to recover. Keep the selection and
         // the native input intact when the document declines the splice.
         e.preventDefault();
-        if (selection.cells) paper.replaceCells?.(version, selection.from, selection.to, "");
-        else paper.replaceSelection?.(version, selection.from, selection.to, "", selection.unit);
+        const deleted = selection.cells
+          ? paper.replaceCells?.(version, selection.from, selection.to, "")
+          : paper.replaceSelection?.(version, selection.from, selection.to, "", selection.unit);
+        if (!deleted) unavailable();
         return;
       }
       if (
@@ -1944,6 +2078,7 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
       }
       return;
     }
+    if (moveToLineBoundary(e)) return;
     if (
       (key === "enter" || key === "escape") &&
       !e.ctrlKey &&
@@ -2006,38 +2141,20 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
       apply(action);
       return;
     }
+    if (action === "split" && rich.active) {
+      e.preventDefault();
+      const from = { ...active, caret: input.selectionStart };
+      const to = { ...active, caret: input.selectionEnd };
+      if (!paper.replaceSelection?.(version, from, to, "\n\n")) unavailable();
+      return;
+    }
     if (!isReadOnly && (e.ctrlKey || e.metaKey) && (key === "z" || key === "y")) {
       e.preventDefault();
       paper.history(key === "y" || e.shiftKey);
     } else if (key === "tab") {
       if (move(e.shiftKey ? -1 : 1)) e.preventDefault();
     } else if (!e.shiftKey && input.selectionStart === input.selectionEnd) {
-      if (key === "arrowup" || key === "arrowdown") {
-        const i = active.block;
-        const mathField = painted
-          .get(i)
-          ?.element.querySelector('math [data-ink-field="' + active.field + '"]');
-        if (mathField && !e.altKey && !e.ctrlKey && !e.metaKey) {
-          const to = verticalMathField(
-            mathField,
-            key === "arrowup",
-            input.getBoundingClientRect().left,
-          );
-          if (to !== null) {
-            const end = paper.block(i).fields[to]!.text.length;
-            e.preventDefault();
-            choose({
-              block: i,
-              field: to,
-              caret:
-                input.selectionStart === input.value.length
-                  ? end
-                  : Math.min(end, input.selectionStart),
-            });
-            return;
-          }
-        }
-      } else if (key === "arrowleft" || key === "arrowright") {
+      if (key === "arrowleft" || key === "arrowright") {
         const backward = (key === "arrowleft") !== input.matches(":dir(rtl)");
         if (
           backward
@@ -2048,21 +2165,24 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
       }
     }
   };
-  input.onselectionchange = () => {
-    if (selection) return;
+  input.onselectionchange = selectionChanged;
+  function selectionChanged() {
+    if (selection) {
+      if (rich.active && !stateCache) tools();
+      return;
+    }
     if (
       input.selectionStart === lastStart &&
       input.selectionEnd === lastEnd &&
       input.selectionDirection === lastDirection
     )
       return;
-    if (active && !refused && !composing && document.activeElement === input) {
+    if (active && !refused && !composing && focused()) {
       scopeHistory = [];
       tools();
       position(false);
-      repaint(active.block);
     }
-  };
+  }
   function dismissRecovery() {
     if (!active) return;
     clearPending();
@@ -2082,7 +2202,23 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
     recovered = controls.hold(input.value);
     notice.replaceChildren(dismiss, recovered ? controls.refused : controls.unstored);
   }
+  function parkAtCaret() {
+    const caret = rich.caret();
+    const edge = caret ?? (prose.active ? input.getBoundingClientRect() : undefined);
+    rich.release();
+    prose.reset();
+    if (!edge) return;
+    const box = layer.getBoundingClientRect();
+    const scale = currentScale(box);
+    const height = caret ? edge.height / scale : size;
+    input.style.left = (edge.left - box.left) / scale + "px";
+    input.style.top =
+      Math.max(viewport.top, Math.min((edge.top - box.top) / scale, viewport.bottom - height)) +
+      "px";
+    input.style.height = height + "px";
+  }
   function showRecovery() {
+    parkAtCaret();
     hold();
     notice.hidden = false;
     // Keep the original focused input so IME, selection and copying continue
@@ -2107,11 +2243,15 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
       overflow: "auto",
     });
   }
-  function commit() {
+  function commit(event?: Event) {
     if (isReadOnly || detached || !active || composing) {
-      if (isReadOnly && active && !pending.isConnected) {
+      if (composing && prose.active) prose.fitComposition();
+      if (!composing && isReadOnly && active && !pending.isConnected) {
         const orig = paper.block(active.block).fields[active.field]?.text ?? "";
-        if (input.value !== orig) input.value = orig;
+        if (input.value !== orig) {
+          refused = true;
+          showRecovery();
+        }
       }
       return;
     }
@@ -2122,10 +2262,39 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
       return;
     }
     if (selection) {
+      const deleting = event instanceof InputEvent && event.inputType.startsWith("delete");
+      const group =
+        event instanceof InputEvent &&
+        event.inputType === "insertText" &&
+        event.data === input.value &&
+        input.value &&
+        selection.from.block === selection.to.block
+          ? {}
+          : undefined;
       if (
-        paper.replaceSelection?.(version, selection.from, selection.to, input.value, selection.unit)
-      )
+        paper.replaceSelection?.(
+          version,
+          selection.from,
+          selection.to,
+          input.value,
+          selection.unit,
+          group,
+        )
+      ) {
+        if (group && active)
+          typing = {
+            group,
+            until: performance.now() + 750,
+            revision: version,
+            point: { ...active, caret: input.selectionEnd },
+          };
         return;
+      }
+      if (deleting) {
+        input.value = paper.selection?.(version, selection.from, selection.to) ?? "";
+        input.setSelectionRange(0, input.value.length);
+        return;
+      }
       selection = undefined;
     } else {
       const field = paper.block(active.block).fields[active.field]!;
@@ -2149,6 +2318,7 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
         }
         if (result) {
           refused = true;
+          parkAtCaret();
           pending.textContent = result.preview;
           if (!commandPopup.isConnected) layer.append(commandPopup);
           showChoices(result.choices ?? []);
@@ -2173,7 +2343,40 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
         )
           return;
       }
-      if (paper.replace(version, { ...active, caret: input.selectionEnd }, input.value)) return;
+      const caret = input.selectionEnd;
+      const data =
+        event instanceof InputEvent && event.inputType === "insertText" && !event.isComposing
+          ? event.data
+          : null;
+      const from = caret - (data?.length ?? 0);
+      const after = input.value.slice(caret);
+      if (
+        !field.math &&
+        data &&
+        from >= 0 &&
+        input.value === original.slice(0, from) + data + after &&
+        original.length >= from + after.length &&
+        original.endsWith(after)
+      ) {
+        const now = performance.now();
+        const point = { ...active, caret };
+        // Typing over a selection begins a new edit, undone with what follows.
+        const inserted = original.length === from + after.length;
+        const group =
+          inserted &&
+          typing &&
+          typing.point.block === point.block &&
+          typing.point.field === point.field &&
+          typing.point.caret === from &&
+          typing.revision === version &&
+          now < typing.until
+            ? typing.group
+            : {};
+        if (paper.replace(version, point, input.value, group)) {
+          typing = { group, point, revision: version, until: now + 750 };
+          return;
+        }
+      } else if (paper.replace(version, { ...active, caret }, input.value)) return;
     }
     refused = true;
     tools();
@@ -2230,22 +2433,34 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
       selection,
       locked: isReadOnly || composing || refused,
     }),
+    focused,
     controls.clipboardPort,
   );
   input.oninput = commit;
-  input.addEventListener("compositionstart", () => {
+  input.addEventListener("compositionstart", startComposition);
+  input.addEventListener("compositionend", finishComposition);
+  function startComposition() {
     composing = true;
     tools();
-  });
-  input.addEventListener("compositionend", () => {
+  }
+  function finishComposition() {
+    endComposition();
+  }
+  function endComposition(cancelled = false) {
     composing = false;
-    commit();
+    if (prose.active) syncProse();
+    if (!cancelled) commit();
+    if (isReadOnly) rich.release();
+    if (deferredLayout) {
+      const { metrics, fonts } = deferredLayout;
+      deferredLayout = undefined;
+      relayout(metrics, fonts);
+    }
     tools();
-  });
+  }
 
   function recomputeSearch(preserveActive = false, changed?: number) {
     search.refresh(paper, preserveActive, changed);
-    painted.forEach((_, i) => repaint(i));
     highlightSearchNative();
     return currentSearchState();
   }
@@ -2266,18 +2481,18 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
         render();
       }
     }
-    painted.forEach((_, i) => repaint(i));
     highlightSearchNative();
     if (focusMatch) {
       choose({ block: match.block, field: match.field, caret: match.from }, false);
       input.setSelectionRange(match.from, match.to);
       position(false);
-      repaint(match.block);
     }
   }
 
   function bindPaperSubscription() {
     return paper.subscribe((point, changedAt, changedCount, dirty) => {
+      if (changedCount === 1) measurement.yieldToInput();
+      reading = undefined;
       resetReturn();
       scopeHistory = [];
       enteredContent = true;
@@ -2296,7 +2511,6 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
           active = point;
         } else active = undefined;
       }
-      recent.delete(i);
       // Position changes to either side of a shared line invalidate both rows.
       const deltaLength = paper.length - heights.length;
       const start = changedAt ?? i;
@@ -2312,15 +2526,13 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
         changedCount = Math.min(paper.length, later ? end + 1 : end) - changedAt;
       }
       const structureChanged = !!earlier || !!later || deltaLength !== 0 || (changedCount ?? 1) > 1;
-      // Canvas edits can calculate exact geometry from font metrics. A DOM
-      // visibility read here forces synchronous layout on every typed key.
-      const plan = !structureChanged && !dirty?.length ? planFor(i) : null;
-      if (!plan && embedded && !layer.getClientRects().length) {
+      if (structureChanged && (!dirty?.length || deltaLength)) rich.release();
+      if (embedded && !layer.getClientRects().length) {
+        rich.release();
         // Source mode can publish changes while the Visual tab has no layout.
         // Rebuild estimates and let hydration resume once rows have geometry.
-        for (const row of painted.values()) row.element.remove();
+        for (const row of painted.values()) row.remove();
         painted.clear();
-        recent.clear();
         initHeights();
         stats = documentStats(paper);
         paginate();
@@ -2333,10 +2545,23 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
           affected.add(index);
           if (index + 1 < paper.length) affected.add(index + 1);
         }
+        // A citation refresh can invalidate distant rows on each key. Keep
+        // the actual host if only its literal changed and the preceding
+        // block (which determines its indentation) did not change. Measure
+        // the entire affected range as usual, including this row.
+        const current = active && painted.get(active.block);
+        const retained =
+          active &&
+          current &&
+          !dirty.includes(active.block - 1) &&
+          rich.retain(current, paper.block(active.block))
+            ? active.block
+            : undefined;
+        if (retained === undefined) rich.release();
         const rows = [...affected].sort((a, b) => a - b);
         for (const index of rows) {
-          recent.delete(index);
-          painted.get(index)?.element.remove();
+          if (index === retained) continue;
+          painted.get(index)?.remove();
           painted.delete(index);
         }
         // Group adjacent rows so all their DOM writes precede the first
@@ -2359,27 +2584,32 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
         if (changedAt !== undefined && changedCount !== undefined && changedCount <= 64) {
           const oldCount = changedCount - delta;
           const oldEnd = changedAt + oldCount;
-          const shifted: [number, { element: HTMLElement; plan: Paragraph | null }][] = [];
+          const shifted: [number, HTMLElement][] = [];
           for (const [idx, row] of painted) {
             if (idx >= changedAt && idx < oldEnd) {
-              row.element.remove();
+              row.remove();
               painted.delete(idx);
             } else if (idx >= oldEnd) {
               painted.delete(idx);
               const nextIdx = idx + delta;
-              row.element.dataset.block = String(nextIdx);
+              row.dataset.block = String(nextIdx);
               shifted.push([nextIdx, row]);
             }
           }
           for (const [nextIdx, row] of shifted) painted.set(nextIdx, row);
-          recent.clear();
           measurement.splice(changedAt, oldCount, changedCount);
 
           stats.splice(changedAt, oldCount, changedCount);
+          for (const index of dirty ?? []) {
+            if (index >= changedAt && index < changedAt + changedCount) continue;
+            painted.get(index)?.remove();
+            painted.delete(index);
+            measurement.splice(index, 1, 1);
+            stats.update(index);
+          }
         } else {
-          for (const row of painted.values()) row.element.remove();
+          for (const row of painted.values()) row.remove();
           painted.clear();
-          recent.clear();
           initHeights();
           stats = documentStats(paper);
         }
@@ -2391,49 +2621,40 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
         const row = painted.get(i);
         const hadNotes = !!measurement.noteHeights[i];
         const previousSkip = measurement.displaySkips[i] ?? 0;
-        if (plan || paper.block(i).pageBreak) {
+        if (paper.block(i).pageBreak) {
           measurement.displaySkips[i] = 0;
           measurement.pageCuts[i] = undefined;
           measurement.proofSkips[i] = undefined;
           measurement.headingInsets[i] = undefined;
-        }
-        if (paper.block(i).pageBreak) {
           measurement.noteHeights[i] = 0;
-          row?.element.remove();
+          row?.remove();
           painted.delete(i);
           heights[i] = 0;
           measured[i] = 1;
           paginate(i);
           render();
           syncPortals();
-        } else if (plan) {
-          const height = plan.height;
-          const resized = hadNotes || previousSkip > 0 || height !== heights[i];
-          measurement.noteHeights[i] = 0;
-          heights[i] = height;
-          measured[i] = 1;
-          if (row && row.plan) {
-            row.plan = plan;
-            describeCanvas(row.element, i, plan);
-          } else if (row) {
-            row.element.remove();
-            painted.delete(i);
-          }
-          if (resized) {
-            paginate(i);
-            render();
-          } else if (!row || !row.plan) {
-            render();
-          }
         } else if (row) {
-          // Single-pass in-place DOM replacement: build once, swap, read offsetHeight once.
-          const nextEl = createBlockElement(i, null);
-          retainPortals(i, row.element, nextEl);
-          nextEl.dataset.page = String(pages[i]);
-          nextEl.style.top = tops[i] + "px";
-          row.element.replaceWith(nextEl);
-          row.element = nextEl;
-          row.plan = null;
+          // The native editor already owns the new text. Keep its mirror
+          // and selection geometry alive when the block is still literal.
+          const literal =
+            prose.active &&
+            !dirty &&
+            i === active?.block &&
+            literalParagraph(paper.block(i)) &&
+            row.getAttribute("aria-hidden") === "true" &&
+            row.querySelector('[data-ink-field="0"]');
+          const nextEl = literal || rich.retain(row, paper.block(i)) ? row : createBlockElement(i);
+          if (literal) {
+            literal.textContent = paper.block(i).fields[0]!.text || "\u200b";
+          } else if (nextEl !== row) {
+            rich.release();
+            retainPortals(i, row, nextEl);
+            nextEl.dataset.page = String(pages[i]);
+            nextEl.style.top = tops[i] + "px";
+            row.replaceWith(nextEl);
+            painted.set(i, nextEl);
+          }
           const height = nextEl.offsetHeight;
           measured[i] = 1;
           const resized =
@@ -2460,14 +2681,17 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
           }
         }
       }
-      if (search.query) recomputeSearch(true, structureChanged ? undefined : i);
-      if (!structureChanged && i !== point.block) repaint(i);
+      if (search.query) {
+        const otherBlocksChanged = dirty?.some((block) => block !== i);
+        recomputeSearch(true, structureChanged || otherBlocksChanged ? undefined : i);
+      }
       if (!active) {
+        prose.reset();
         version = paper.revision;
         input.value = "";
         marks.replaceChildren();
         tools();
-      } else if (document.activeElement === input) choose(point);
+      } else if (focused()) choose(point);
       else {
         active = point;
         version = paper.revision;
@@ -2477,7 +2701,6 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
           input.setSelectionRange(point.caret, point.caret);
         }
         position(false);
-        repaint(i);
         tools();
       }
     });
@@ -2485,7 +2708,15 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
 
   let unsubscribe = bindPaperSubscription();
 
+  let deferredLayout: { metrics: InkPageMetrics | undefined; fonts: boolean } | undefined;
   function relayout(nextMetrics?: InkPageMetrics, fontsLoaded = false) {
+    if (composing && rich.active) {
+      deferredLayout = {
+        metrics: nextMetrics ?? deferredLayout?.metrics,
+        fonts: fontsLoaded || !!deferredLayout?.fonts,
+      };
+      return;
+    }
     if (detached) return;
     if (nextMetrics) {
       sheets.replaceChildren();
@@ -2503,27 +2734,31 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
     if (next !== width || nextMetrics || fontsLoaded) {
       if (nextMetrics || fontsLoaded) layout = paperLayout();
       const anchor = visibleCaretAnchor();
+      rich.read();
+      const nativeRange = rich.active ? selection : undefined;
+      rich.release();
       const prevWidth = width;
       width = next;
       if (!embedded) layer.style.width = width + marginLeft + marginRight + "px";
-      for (const { element } of painted.values()) element.remove();
+      for (const row of painted.values()) row.remove();
       painted.clear();
-      recent.clear();
       if (nextMetrics || fontsLoaded) initHeights();
       else initHeights(heights, prevWidth);
       paginate();
-      if (anchor) restoreCaretAnchor(anchor);
+      if (anchor) scrollToAnchor(anchor);
       render();
-      position(document.activeElement === input);
+      if (nativeRange && document.activeElement === input) {
+        choose(nativeRange.anchor, false);
+        select(nativeRange.anchor, nativeRange.head);
+      } else position(document.activeElement === input);
       emitState();
       return;
     }
-    painted.forEach((_, i) => repaint(i));
     render();
   }
 
   // A cold start may have measured the fallback font. Discard those advances
-  // once the paper fonts arrive so canvas carets and line wraps agree.
+  // once the paper fonts arrive so estimated and painted line wraps agree.
   if (embedded && document.fonts.status === "loading") {
     void document.fonts.ready.then(() => relayout(undefined, true));
   }
@@ -2568,6 +2803,7 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
   render();
 
   function readSelection(): InkViewState {
+    rich.read();
     return readViewState({
       paper,
       input,
@@ -2604,7 +2840,7 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
     focus(options?: { preventScroll?: boolean }) {
       if (detached) return;
       if (!active) move(1);
-      input.focus(options);
+      focusInput(options);
     },
     apply,
     command: runCommand,
@@ -2613,6 +2849,11 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
       isReadOnly = next;
       scroll.dataset.inkEditable = String(!next);
       input.readOnly = next;
+      if (next && rich.active && selection && !composing) {
+        rich.release();
+        highlightNativeRange();
+      }
+      if (focused() && !composing) position(false);
       emitState();
     },
     scrollTop: () => scroll.scrollTop,
@@ -2630,7 +2871,8 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
     goToPage(requested: number) {
       if (detached || !pageStarts.length) return;
       const target = Math.max(1, Math.min(totalPages, Math.floor(requested)));
-      scrollToLayerY(Math.max(0, pageStarts[target - 1]! - 12));
+      // The last page stays the last one when measuring adds pages.
+      scrollToAnchor({ page: target === totalPages ? Infinity : target });
       visiblePage = target;
       render();
       controls.onPageChange?.(visiblePage, totalPages);
@@ -2638,7 +2880,7 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
     goToBlock(blockIndex: number) {
       if (detached || blockIndex < 0 || blockIndex >= paper.length) return;
       const fields = paper.block(blockIndex).fields;
-      scrollToLayerY(Math.max(0, tops[blockIndex]! - marginTop));
+      scrollToAnchor({ block: blockIndex, offset: marginTop });
       render();
       if (fields.length) choose({ block: blockIndex, field: 0, caret: 0 }, false);
     },
@@ -2677,7 +2919,6 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
 
       search.clear();
       searchMarks.replaceChildren();
-      painted.forEach((_, i) => repaint(i));
     },
     selectAll() {
       return !detached && expandSelection();
@@ -2688,16 +2929,48 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
     syncLayout(nextMetrics?: InkPageMetrics) {
       relayout(nextMetrics);
     },
-    replaceDocument(nextPaper: InkDocument) {
+    replaceDocument(
+      nextPaper: InkDocument,
+      sameOwner?: (before: number, after: number) => boolean,
+    ) {
       if (detached || nextPaper === paper || pending.isConnected) return;
+      if (rich.active && composing) {
+        if (!controls.hold(input.value)) return;
+        composing = false;
+        active = undefined;
+        rich.release();
+        input.blur();
+        input.value = "";
+      }
       measurement.cancel();
       unsubscribe();
       const prevHeights = heights;
       resetReturn();
       sheets.replaceChildren();
       paintedSheets.clear();
+      let end = 0;
+      let direction: typeof input.selectionDirection = "none";
+      if (active) {
+        rich.read();
+        end = input.selectionEnd;
+        direction = input.selectionDirection;
+        const next =
+          !selection &&
+          survivingParagraph(paper, nextPaper, {
+            ...active,
+            caret: input.selectionStart,
+          });
+        rich.release();
+        active = next && (!sameOwner || sameOwner(active.block, next.block)) ? next : undefined;
+        prose.reset();
+        if (!active) {
+          input.blur();
+          input.value = "";
+        }
+      }
       paper = nextPaper;
       version = paper.revision;
+      reading = undefined;
       selection = undefined;
       scopeHistory = [];
       enteredContent = false;
@@ -2705,31 +2978,16 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
       composing = false;
       refused = false;
       marks.replaceChildren();
-      for (const { element } of painted.values()) element.remove();
+      for (const row of painted.values()) row.remove();
       painted.clear();
-      recent.clear();
-      spareCanvases.length = 0;
       unsubscribe = bindPaperSubscription();
       initHeights(prevHeights, width);
       stats = documentStats(paper);
       paginate();
       if (active) {
-        const clampedBlock = Math.min(active.block, Math.max(0, paper.length - 1));
-        const fields = paper.length ? paper.block(clampedBlock).fields : [];
-        if (fields.length) {
-          const clampedField = Math.min(active.field, fields.length - 1);
-          const f = fields[clampedField]!;
-          active = {
-            block: clampedBlock,
-            field: clampedField,
-            caret: Math.min(active.caret, f.text.length),
-          };
-          input.value = f.text;
-          input.setSelectionRange(active.caret, active.caret);
-        } else {
-          active = undefined;
-          input.value = "";
-        }
+        // The complete field is unchanged, so both UTF-16 endpoints still apply.
+        input.value = paper.block(active.block).fields[active.field]!.text;
+        input.setSelectionRange(active.caret, end, direction);
       }
       render();
       syncPortals();
@@ -2741,6 +2999,7 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
     unmount() {
       if (detached) return;
       detached = true;
+      rich.release(false);
       for (const name of finishEvents) input.removeEventListener(name, finishDragSelection, true);
       resetReturn();
       measurement.cancel();
@@ -2774,7 +3033,6 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
       unsubscribe();
       disconnectPortals();
       resize.disconnect();
-      recent.clear();
       painted.clear();
       paintedSheets.clear();
       listeners.clear();

@@ -73,6 +73,7 @@ const commandPackages: Readonly<Record<string, readonly string[]>> = {
 
 const providedPackages: Readonly<Record<string, readonly string[]>> = {
   mathtools: ["amsmath"],
+  nccmath: ["amsmath"],
   amssymb: ["amsfonts"],
   "unicode-math": ["amssymb", "amsfonts", "mathrsfs", "dsfont"],
   tabularx: ["array"],

@@ -53,9 +53,19 @@ it("maps math inside text back to the inner delimiters", () => {
 });
 
 it("honors explicit display tags without editing them", () => {
-  const { block, edit } = example("$$h(x)\\eqno{(*)}$$");
+  const { block, edit } = example("$$% original formula\nh(x)\\eqno{(*)}% \\eqno(9)\n$$");
   expect(block.equationNumber).toBe("(*)");
   edit("h(x)", "g(x)");
+});
+
+it("keeps a forward reference in display math read-only while editing its neighbor", () => {
+  const { block, edit } = example(
+    "\\begin{align*}f(x)&=\\eqref{result}\\end{align*}\n\n" +
+      "\\begin{equation}y=1\\label{result}\\end{equation}",
+  );
+  expect(JSON.stringify(block.tree)).toContain('"(1)"');
+  expect(block.fields.map((field) => field.text)).not.toContain("(1)");
+  edit("f(x)", "g(x)");
 });
 
 it("addresses the original cells of a column-vector macro", () => {

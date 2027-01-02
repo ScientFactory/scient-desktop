@@ -1,15 +1,49 @@
-import type { InkDocument } from "@scientfactory/scientex/display";
+import type { MathRenderer } from "./nodes";
+import type { InkBlock, InkDocument } from "@scientfactory/scientex/display";
 import type { createLayout } from "./layout";
-import { nativeLayout, semanticRow } from "./semantic";
+import { hasSemanticRow, semanticRow } from "./semantic";
 import { slideHeight } from "./slides";
 
 // Use the same entry boundaries for measuring and painting page gaps.
 export const continuationEntries =
   ":scope > [data-ink-bibliography-key] + [data-ink-bibliography-key], :scope > :is(ol,ul) > li + li";
 
+// A field index addresses a display run even inside a fraction in a merged
+// cell. Text advances cannot estimate the height of these blocks.
+function needsBlockEstimate(b: InkBlock) {
+  return (
+    !!b.statement ||
+    !!b.spacing ||
+    !!b.table ||
+    !!b.list ||
+    !!b.description ||
+    !!b.examList ||
+    !!b.algorithm ||
+    !!b.colorBox ||
+    !!b.slide ||
+    !!b.slideBlock ||
+    !!b.framedBox ||
+    !!b.title ||
+    !!b.heading ||
+    !!b.rich ||
+    !!b.figure ||
+    !!b.figureLayout ||
+    !!b.placeholder ||
+    !!b.equationNumber ||
+    !!b.alignment ||
+    !!b.callout ||
+    !!b.columns ||
+    !!b.contents ||
+    !!b.referenceList ||
+    !!b.protectedBlock ||
+    b.fields.some((f) => /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufeff]/u.test(f.text))
+  );
+}
+
 interface MeasurementOptions {
   paper: InkDocument;
   embedded?: boolean;
+  renderMath?: MathRenderer | undefined;
   layer: HTMLElement;
   width: number;
   size: number;
@@ -17,13 +51,14 @@ interface MeasurementOptions {
   protectedContent: string;
   tops: readonly number[];
   viewportTop: () => number;
-  onResize: (deltaAbove: number, first: number, last: number) => void;
+  onResize: (first: number, last: number) => void;
 }
 
 export function measureDocument(
   {
     paper,
     embedded,
+    renderMath,
     layer,
     width,
     size,
@@ -173,8 +208,19 @@ export function measureDocument(
       !!cuts?.some((cut, j) => cut !== previous?.[j])
     );
   }
-  // Interleave neither DOM reads nor canvas metrics with live row insertion.
+  // Do not interleave DOM reads with live row insertion.
   // Limit temporary nodes even on manuscripts consisting entirely of native rows.
+  function measuringRow(index: number, block: InkBlock) {
+    // Measure the same contents as a mounted block, without syntax highlighting.
+    const el = styleRow(
+      index,
+      semanticRow(block, width, protectedContent, size, undefined, renderMath),
+    );
+    el.style.position = "absolute";
+    el.style.visibility = "hidden";
+    return el;
+  }
+
   function measureRows(start: number, count: number) {
     const result = new Array<number>(count);
     const pending: { slot: number; el: HTMLElement }[] = [];
@@ -191,24 +237,12 @@ export function measureDocument(
     for (let slot = 0; slot < count; slot++) {
       const block = paper.block(start + slot);
       noteHeights[start + slot] = 0;
-      if (nativeLayout(block) || runInWidth(start + slot - 1)) {
-        const el = styleRow(start + slot, semanticRow(block, width, protectedContent, size));
-        el.style.position = "absolute";
-        el.style.visibility = "hidden";
+      if (hasSemanticRow(block)) {
+        const el = measuringRow(start + slot, block);
         pending.push({ slot, el });
         if (pending.length === 64) flush();
       } else {
-        result[slot] = block.tree
-          ? layout.measureHeight(
-              block.tree,
-              width,
-              size,
-              block.display,
-              paragraphLayout(start + slot),
-            )
-          : block.pageBreak
-            ? 0
-            : 36;
+        result[slot] = block.pageBreak ? 0 : 36;
       }
     }
     flush();
@@ -219,6 +253,8 @@ export function measureDocument(
   let heights: number[] = [];
   let measured: number[] = [];
   let hydrateTimer = 0;
+  let lastHydration = 0;
+  let resumeAt = 0;
 
   let cancelled = false;
   function cancelHydration() {
@@ -231,7 +267,9 @@ export function measureDocument(
   function estimateBlockHeight(i: number, prevHeight?: number, prevWidth?: number): number {
     const block = paper.block(i);
     if (block.pageBreak) return 0;
-    if (!nativeLayout(block) && !runInWidth(i - 1)) {
+    // Text advances estimate a paragraph or a plain formula. The DOM still
+    // supplies the final height during hydration.
+    if (!needsBlockEstimate(block) && !runInWidth(i - 1)) {
       return block.tree
         ? layout.measureHeight(block.tree, width, size, block.display, paragraphLayout(i))
         : 36;
@@ -258,13 +296,20 @@ export function measureDocument(
   function hydrateNextChunk() {
     hydrateTimer = 0;
     if (cancelled) return;
+    // Do not even read the layer's bounds during the typing pause. That
+    // read can force layout of the entire editor after an input event.
+    const started = performance.now();
+    if (started < resumeAt) {
+      hydrateTimer = requestAnimationFrame(hydrateNextChunk);
+      return;
+    }
     // Visual stays mounted behind Source. A display:none ancestor makes every
     // native row measure zero. Leave the cursor on the first unmeasured row.
     if (!layer.getClientRects().length) {
       suspended = true;
       return;
     }
-    const started = performance.now();
+    lastHydration = started;
     const pending: { index: number; el: HTMLElement }[] = [];
     for (; cursor < paper.length; cursor++) {
       const i = cursor;
@@ -272,32 +317,22 @@ export function measureDocument(
       if (pending.length >= batchSize || (pending.length && performance.now() - started >= 3))
         break;
       const block = paper.block(i);
-      if (nativeLayout(block) || runInWidth(i - 1)) {
-        const el = styleRow(i, semanticRow(block, width, protectedContent, size));
-        el.style.position = "absolute";
-        el.style.visibility = "hidden";
+      if (hasSemanticRow(block)) {
+        const el = measuringRow(i, block);
         pending.push({ index: i, el });
       } else {
-        heights[i] = block.tree
-          ? layout.measureHeight(block.tree, width, size, block.display, paragraphLayout(i))
-          : block.pageBreak
-            ? 0
-            : 36;
+        heights[i] = block.pageBreak ? 0 : 36;
         measured[i] = 1;
       }
     }
     let first = paper.length,
       last = -1;
-    let deltaAbove = 0;
     if (pending.length) {
       for (const { el } of pending) layer.append(el);
       for (const { index, el } of pending) {
         const actual = el.offsetHeight;
         measured[index] = 1;
         if (measureBlockParts(index, el) || actual !== heights[index]) {
-          if (tops[index] !== undefined && tops[index]! + heights[index]! <= viewportTop()) {
-            deltaAbove += actual - heights[index]!;
-          }
           heights[index] = actual;
           first = Math.min(first, index);
           last = index;
@@ -306,7 +341,7 @@ export function measureDocument(
       for (const { el } of pending) el.remove();
     }
 
-    if (last >= 0) onResize(deltaAbove, first, last);
+    if (last >= 0) onResize(first, last);
     // Include forced layout, pagination and the viewport update in the cost.
     // Reduce the next batch when native rows are expensive, recover gradually.
     if (pending.length) {
@@ -324,7 +359,7 @@ export function measureDocument(
     const len = paper.length;
     let nativeCount = 0;
     for (let i = 0; i < len; i++) {
-      if (nativeLayout(paper.block(i)) || runInWidth(i - 1)) {
+      if (hasSemanticRow(paper.block(i))) {
         nativeCount++;
         if (nativeCount > SYNC_NATIVE_BUDGET) break;
       }
@@ -340,15 +375,11 @@ export function measureDocument(
     const sameCount = prevHeights?.length === len;
     for (let i = 0; i < len; i++) {
       const block = paper.block(i);
-      if (nativeLayout(block) || runInWidth(i - 1)) {
+      if (hasSemanticRow(block)) {
         heights[i] = estimateBlockHeight(i, sameCount ? prevHeights[i] : undefined, prevWidth);
         measured[i] = 0;
       } else {
-        heights[i] = block.tree
-          ? layout.measureHeight(block.tree, width, size, block.display, paragraphLayout(i))
-          : block.pageBreak
-            ? 0
-            : 36;
+        heights[i] = block.pageBreak ? 0 : 36;
         measured[i] = 1;
       }
     }
@@ -390,6 +421,15 @@ export function measureDocument(
     pageCuts,
     headingInsets,
     measureBlockParts,
+    // Visible rows are measured during the edit. Avoid forcing layout for
+    // distant rows in the same frame as typing. Keep making bounded progress
+    // even during continuous typing: a key never extends a pause, and starts
+    // none once 240 ms have passed without a batch.
+    yieldToInput() {
+      if (!hydrateTimer) return;
+      const now = performance.now();
+      if (now >= resumeAt) resumeAt = Math.min(now + 120, lastHydration + 240);
+    },
     resume() {
       if (!cancelled && suspended && !hydrateTimer) {
         suspended = false;

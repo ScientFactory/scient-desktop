@@ -1,5 +1,5 @@
 import { latexKeptRunsHold, type LatexKeptRuns } from "./latexEditRanges";
-import { latexSourceArgument } from "./latexSourceSyntax";
+import { latexNeedsCommandSeparator, latexSourceArgument } from "./latexSourceSyntax";
 
 /** One part of a declared field: text the author edits, or a locked piece shown as written. */
 export interface LatexFieldPiece {
@@ -79,6 +79,19 @@ export const LATEX_RAISED_DIGITS: Readonly<Record<string, string>> = {
   "9": "⁹",
   ",": "˒",
 };
+
+/** A one-line label can use Unicode scripts only when every glyph exists. */
+export function latexScriptText(value: string, raised: boolean): string | undefined {
+  const alphabet = raised ? "0123456789+-=()in" : "0123456789+-=()aehijklmnoprstuvx";
+  const glyphs = raised ? "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾ⁱⁿ" : "₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎ₐₑₕᵢⱼₖₗₘₙₒₚᵣₛₜᵤᵥₓ";
+  let text = "";
+  for (const character of value) {
+    const index = alphabet.indexOf(character);
+    if (index < 0) return;
+    text += glyphs[index];
+  }
+  return text;
+}
 
 /**
  * What a class command always prints, drawn only where it is drawn exactly: a logo, `\and`
@@ -532,19 +545,6 @@ function keptChanges(base: string, next: string, same: LatexKeptRuns) {
   return changes;
 }
 
-// A control word's name at the end of some source, not a line break's second backslash, and
-// the same with the spaces that end it.
-const COMMAND_END = /(?<!\\)(?:\\\\)*\\[A-Za-z@]+$/u;
-const COMMAND_SPACED = /(?<!\\)(?:\\\\)*\\[A-Za-z@]+[\t ]*(?:\r?\n[\t ]*)?$/u;
-
-/**
- * Whether `after` standing right after `before` needs an empty group to end a command's name
- * there: a letter would join the name, and a space would be skipped as the name's end.
- */
-const endsCommand = (before: string, after: string) =>
-  (COMMAND_END.test(before) && /^[A-Za-z@\s]/u.test(after)) ||
-  (COMMAND_SPACED.test(before) && /^\s/u.test(after));
-
 /**
  * The source patch of one text field's edit: each change the edit made is written where it
  * stands, through the units of the run that `base`, the text the field showed, stood for.
@@ -657,9 +657,9 @@ function runPatch(
     const before = value.slice(0, from);
     const after = value.slice(to);
     // On clear, retained separator whitespace already ends a command.
-    if ((text || !units[change.last]?.removed) && endsCommand(before, text || after))
+    if ((text || !units[change.last]?.removed) && latexNeedsCommandSeparator(before, text || after))
       text = "{}" + text;
-    else if (text && endsCommand(before + text, after)) text = `${text}{}`;
+    else if (text && latexNeedsCommandSeparator(before + text, after)) text = `${text}{}`;
     return { from, to, text };
   });
   if (!patches.length) return { from: piece.from, to: piece.from, text: "" };

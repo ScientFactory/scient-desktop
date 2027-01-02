@@ -15,7 +15,9 @@ function blockWordCount(paper: InkDocument, i: number): number {
   const b = paper.block(i);
   let total = 0;
   for (const f of b.fields) total += countWords(f.text);
-  if (b.title) for (const line of b.title) total += countWords(line);
+  // An editable title is both the fields above and the first printed line.
+  const lines = b.fields.length ? b.title?.slice(1) : b.title;
+  for (const line of lines ?? []) total += countWords(line);
   return total;
 }
 

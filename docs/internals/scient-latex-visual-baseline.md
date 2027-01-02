@@ -1116,9 +1116,11 @@ Inline `verb`, `lstinline` and `mintinline` are one command atom. Their bounds
 follow TeX: spaces may precede the delimiter, options and language; a braced
 `\lstinline` ends at the first `}` (an inner `{` is literal), a braced `\mintinline`
 is balanced, and `\verb{…{` uses `{` as an ordinary delimiter. Structure/comment/
-package scans, including the shared lexer in `scient-document`, skip their payload;
-`latexUncertainLiterals` reports inline code with no end, and label renaming and
-project loading then refuse. Inline `lstinline`/`mintinline` whose escapes are
+package scans, including the shared lexer in `scient-document`, skip their payload.
+`scanLatexLiterals` returns the masked source and flags inline code with no
+known end in one pass. An uncertain span blocks label renaming and opening the
+root file in Visual. An affected include stays in source and marks the project
+incomplete. Inline `lstinline`/`mintinline` whose escapes are
 active (local options or the document's settings, read as for blocks below) is a
 locked atom: shown as code, its field read-only, its source guarded like a source
 piece. Edits retain the command, options and language and

@@ -1,4 +1,4 @@
-// DOM math has no canvas stops. Follow the innermost fraction or script
+// Follow the innermost fraction or script
 // before crossing into another row of the same matrix.
 export function verticalMathField(field: Element, up: boolean, x: number) {
   let branch = field;
@@ -20,8 +20,22 @@ export function verticalMathField(field: Element, up: boolean, x: number) {
         const order = [2, 0, 1];
         const next = order[order.indexOf(slot) + (up ? -1 : 1)];
         if (next !== undefined) target = parent.children[next];
+        // The arrow or large operator between two limits may have no
+        // editable characters. Cross it in one vertical move.
+        if (
+          next === 0 &&
+          target &&
+          !target.matches("[data-ink-field]") &&
+          !target.querySelector("[data-ink-field]")
+        )
+          target = parent.children[up ? 2 : 1];
         break;
       }
+      case "mmultiscripts":
+        // Each subscript has its superscript on the same side of the operator.
+        if (up && (slot === 1 || slot === 4)) target = parent.children[slot + 1];
+        if (!up && (slot === 2 || slot === 5)) target = parent.children[slot - 1];
+        break;
       case "mtr": {
         const row = up ? parent.previousElementSibling : parent.nextElementSibling;
         target = row?.children[slot];

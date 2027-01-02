@@ -11,7 +11,13 @@ import { latexBeamerSetup } from "../latexBeamer";
 import { latexExamSetup } from "../latexExamLists";
 import { type LatexLetterValues } from "../latexLetterValues";
 
-/** Largest ordinary fragment the editor can recompile on a keystroke. */
+/** Maximum source size for a projected prose block, including existing markup. */
+export const projectionLimit = 24_000;
+
+/** Tables, figures and lists project independent cells or entries within a block. */
+export const structuredBlockLimit = 100_000;
+
+/** Limit for fresh fragments and the growth of an existing block in one edit. */
 export const editableFragmentLimit = 16_000;
 
 /** A source-owned block. The node payload is also the wire format used by Visual. */
@@ -22,6 +28,9 @@ export interface ScientexBlock {
   readonly node: JSONContent;
   readonly source: string;
   readonly editable: boolean;
+  /** Applies also to lists inside a quote, statement, slide or other container.
+   * "items" proves literal item bodies only. "source" cannot prove their boundaries. */
+  readonly listAccess?: "items" | "source";
   /**
    * The node parsed from `source`, when `node` is the live editor's node
    * kept after an edit. The live node keeps its identity and selection; its

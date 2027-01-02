@@ -83,8 +83,6 @@ import { useScientSplit } from "~/scient/layout/useScientSplit";
 import { documentWasSaved } from "~/scient/markdownEditor/persistence/documentPublication";
 import {
   markdownPersistenceRegistry,
-  applyDocumentEditBatch,
-  type DocumentLeaseEdit,
   type MarkdownPersistenceLease,
 } from "~/scient/markdownEditor/persistence/markdownPersistenceRegistry";
 import { registerRenameParticipant } from "~/scient/markdownEditor/persistence/renameOpenDocument";
@@ -107,12 +105,9 @@ import { PanelTabNewWindowItem } from "~/scient/multiWindow/PanelTabNewWindowIte
 import { ReaderButton, IfRowHidden, ReaderRowContext } from "../../writing/DocumentReaderControls";
 import { DocumentExportMenuItems } from "../../documentExport/DocumentExportMenuItems";
 import type { DocumentDownloadActions } from "../../documentExport/DocumentDownloadMenu";
-import { applyVisualFileEdit } from "../latexVisualFileEdit";
 import {
   createLatexEditorSourceSnapshot,
   type LatexEditorSourceSnapshot,
-  type LatexVisualEditOutcome,
-  type LatexVisualEditRequest,
 } from "../latexSourceEditPlan";
 import { ReaderBarHostContext, type ReaderBarHost } from "../../writing/readerBarHost";
 import { useReviewEditor } from "../../fileSurfaces/useReviewEditor";
@@ -995,8 +990,8 @@ function LatexSurface(
     persistence?.subscribe ?? noSubscription,
     () => persistence?.getSnapshot() ?? null,
   );
-  // The snapshot Visual edits against: kept while the session's version and
-  // source still match it, so an accepted edit keeps the snapshot it returned.
+  // The open file's snapshot for Visual: kept while the session's version and
+  // source still match it. Visual writes through the session itself.
   const [renderedBinding, setRenderedBinding] = useState<LatexSourceBinding | null>(null);
   const workingSource = workingSnapshot?.draftSource ?? props.contents;
   // Scient's Overleaf conflict marks make any build fail; say what to settle instead.
@@ -1011,13 +1006,6 @@ function LatexSurface(
     currentBinding = bindLatexSource(documentId, workingSnapshot?.editVersion ?? -1, workingSource);
     setRenderedBinding(currentBinding);
   }
-  // Edits are validated against the latest binding, including one an accepted
-  // edit installed before the next render.
-  const sourceBinding = useRef(currentBinding);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps a ref mirroring the current source binding for edit handlers to read
-  useLayoutEffect(() => {
-    sourceBinding.current = currentBinding;
-  }, [currentBinding]);
   const editorSourceSnapshot = currentBinding.snapshot;
   const sourceRecovery = useLatexSourceRecovery(persistence, visualDraftKey, preferredMode);
   // Unsaved, saving, or waiting on a conflict or a failed save.
@@ -1145,48 +1133,6 @@ function LatexSurface(
       if (documentWasSaved(before, next) && target !== null) notifyLatexBindingChange(target);
     });
   }, [persistence, target]);
-  // Visual and Source edit one working source, the session's. An edit made on
-  // any other text is refused.
-
-  const handleVisualEdit = (
-    request: LatexVisualEditRequest,
-    companions?: readonly DocumentLeaseEdit[],
-  ): LatexVisualEditOutcome => {
-    const refuse = (reason: string): LatexVisualEditOutcome => ({ accepted: false, reason });
-    if (persistence === null) return refuse(gt`The source session is unavailable.`);
-    const bound = sourceBinding.current;
-    const current = persistence.getSnapshot();
-    if (bound === null) return refuse(gt`The source snapshot is unavailable.`);
-    // A change elsewhere never stops the author's text: the session keeps it
-    // and offers the other version.
-    if (current.editingBlocked || sourceRecovery.blocked)
-      return refuse(gt`The source session is waiting for recovery or another operation.`);
-    if (
-      request.snapshot.id !== bound.snapshot.id ||
-      bound.documentId !== persistence.documentId ||
-      bound.editVersion !== current.editVersion ||
-      bound.snapshot.source !== current.draftSource
-    )
-      return refuse(gt`The source changed while this edit was being prepared.`);
-    const outcome = applyVisualFileEdit(
-      persistence,
-      bound.editVersion,
-      request,
-      companions
-        ? (edit) => applyDocumentEditBatch([{ lease: persistence, edit }, ...companions])
-        : undefined,
-    );
-    if (!outcome.accepted || outcome.snapshot === request.snapshot) return outcome;
-    const nextBinding = {
-      documentId: persistence.documentId,
-      editVersion: persistence.getSnapshot().editVersion,
-      snapshot: outcome.snapshot,
-    };
-    sourceBinding.current = nextBinding;
-    setRenderedBinding(nextBinding);
-    return outcome;
-  };
-
   // A reveal asks for a line of source, so a document parked on the PDF shows
   // its source until the reader picks a layout again. The file panel's
   // rendered-markdown branch resolves the same conflict the same way.
@@ -1641,17 +1587,15 @@ function LatexSurface(
       event.preventDefault();
       event.stopPropagation();
       const status = persistence.getSnapshot();
-      const binding = sourceBinding.current;
       if (
         !sourceRecovery.blocked &&
         !localVisualDraftRef.current &&
         !sourceEditor.current?.isComposing &&
         !persistence.getPendingInput() &&
         !status.editingBlocked &&
-        binding &&
-        binding.documentId === persistence.documentId &&
-        binding.editVersion === status.editVersion &&
-        binding.snapshot.source === status.draftSource &&
+        currentBinding.documentId === persistence.documentId &&
+        currentBinding.editVersion === status.editVersion &&
+        currentBinding.snapshot.source === status.draftSource &&
         paneHistory.replay(redo)
       )
         setSyncNotice(null);
@@ -3167,8 +3111,6 @@ function LatexSurface(
                             renaming ||
                             sourceRecovery.blocked
                           }
-                          onEdit={handleVisualEdit}
-                          onProjectEdit={handleVisualEdit}
                           flushReferenceEdits={persistence?.flushNow}
                           documentPersistence={visualPersistence}
                           onEditingChange={ignoreVisualEditing}

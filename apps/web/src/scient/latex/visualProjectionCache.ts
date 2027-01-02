@@ -1,5 +1,15 @@
 import type { LatexVisualDocument } from "./latexVisualDocument";
 
+/** A serialized size estimate, shared by the worker and the synchronous fallback.
+ * Only setup contains Maps and Sets. Keep the large block tree on native JSON's fast path.
+ */
+export function estimateProjectionBytes({ setup, ...body }: LatexVisualDocument) {
+  const definitions = JSON.stringify({ setup }, (_, value: unknown) =>
+    value instanceof Map || value instanceof Set ? [...value] : value,
+  );
+  return 2 * (JSON.stringify(body).length + definitions.length);
+}
+
 /** Reopening can reuse parsing only for an exact source and setup pair. */
 export function createVisualProjectionCache(maxEntries = 4, maxBytes = 8 * 1024 * 1024) {
   const entries: {
@@ -24,7 +34,7 @@ export function createVisualProjectionCache(maxEntries = 4, maxBytes = 8 * 1024 
       let measured = projectionBytes;
       if (measured === undefined) {
         try {
-          measured = 2 * JSON.stringify(projection).length;
+          measured = estimateProjectionBytes(projection);
         } catch {
           return;
         }

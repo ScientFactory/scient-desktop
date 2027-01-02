@@ -34,7 +34,7 @@ export function sourceContext(entry: Entry, field: number | undefined, artwork?:
   const nested =
     field === undefined
       ? undefined
-      : entry.slideCells?.find(
+      : entry.sourceCells?.find(
           ({ first, last, from, to }) =>
             first <= field &&
             field <= last &&

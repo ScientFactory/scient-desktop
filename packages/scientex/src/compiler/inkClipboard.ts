@@ -1,3 +1,11 @@
+import { visitInkChildren } from "./inkTraversal";
+import { allowsCellEdit } from "./inkTableEditing";
+import {
+  latexNeedsArgumentSeparator,
+  latexNeedsCommandSeparator,
+  latexNeedsTokenGroup,
+} from "../latexSourceSyntax";
+import { escapeText } from "./tokens";
 import {
   type InkNode,
   type InkClipboardPayload,
@@ -5,14 +13,23 @@ import {
   type InkSelection,
 } from "../display";
 import { latexLabelInventory, renameLatexLabel } from "../latexLabelAuthoring";
-import { latexTableSourceShape } from "../latexTableAuthoring";
+import { hasTableGrid, latexTableSourceShape } from "../latexTableAuthoring";
 import { latexTableSelectionBounds } from "./tables";
 import { compileScientex, latexVisualTableCellsClipboard } from "../latexVisualDocument";
-import { latexCommentRanges } from "./syntax";
+import { isBalancedLatexSlice, latexCommentRanges } from "./syntax";
 import { rawCellRange } from "./inkFloats";
 import { unsafe } from "./inkFields";
+import {
+  locatesChips,
+  keepsUnselectedSource,
+  isProse,
+  isBalancedSource,
+  visibleSource,
+  preservesUnselectedRanges,
+  splitRange,
+} from "./inkSelectionSource";
 import { type Entry, describe } from "./inkProjection";
-import { plain, type EditContext } from "./inkEditContext";
+import { canSplitRawProse, plain, type EditContext } from "./inkEditContext";
 
 // A complete object may contain non-editable parts. Keep those in the
 // compiler, off the system clipboard. The key holds no document or session.
@@ -80,42 +97,60 @@ function latexEquationPasteSource(
   return result;
 }
 
-// A protected child need not lock all its slide's siblings. Admit a
-// local paste only if recompilation finds exactly the old source spans,
-// shifted by the splice and with identical bytes. A newly opaque fragment
-// or a previously protected object that vanished must fail the edit.
-function preservesSlideSource(left: Entry, next: Entry, from: number, to: number) {
-  const before = left.protectedRanges;
-  const after = next.protectedRanges;
-  if (!left.view.slide || !next.view.slide || !before?.length || before.length !== after?.length)
-    return false;
-  const delta = next.source.length - left.source.length;
-  return before.every((range, index) => {
-    const move = range.to <= from ? 0 : range.from >= to ? delta : null;
-    const mapped = after[index]!;
-    return (
-      move !== null &&
-      mapped.from === range.from + move &&
-      mapped.to === range.to + move &&
-      next.source.slice(mapped.from, mapped.to) === left.source.slice(range.from, range.to)
-    );
-  });
+// Deleting text can join a command to the next word, or turn literal
+// brackets into an optional argument of a line break. Keep the caret and
+// selection offsets in the original prefix and suffix.
+function proseReplacement(prefix: string, text: string, suffix: string) {
+  const next = text || suffix;
+  if (latexNeedsCommandSeparator(prefix, next) || latexNeedsArgumentSeparator(prefix, text, suffix))
+    return "{}" + text;
+  return text;
 }
 
-function editableSlideSpan(entry: Entry, from: number, to: number) {
+// A space terminates a control word without introducing another math atom.
+// Deleting a whole structure can bring the two remaining sides together.
+function mathReplacement(prefix: string, text: string, suffix: string) {
+  const next = text || suffix;
+  if (/^[A-Za-z@]/u.test(next) && latexNeedsCommandSeparator(prefix, next)) text = " " + text;
+  if (/^[A-Za-z@]/u.test(suffix) && latexNeedsCommandSeparator(text, suffix)) text += " ";
+  return text;
+}
+
+// A paste in one item must not turn its siblings into raw source. Slides
+// can also have opaque overlays without a registered source range.
+function preservesContainer(left: Entry, next: Entry, from: number, to: number) {
+  if (
+    !(left.view.slide && next.view.slide) &&
+    !(left.view.list && next.view.list) &&
+    !(left.view.table && next.view.table)
+  )
+    return false;
+  if (
+    left.view.slide &&
+    (left.hasOpaqueChip || next.hasOpaqueChip) &&
+    !left.protectedRanges?.length
+  )
+    return false;
+  return (
+    !left.protectedRanges?.some((range) => range.from < to && range.to > from) &&
+    preservesUnselectedRanges(left, from, left, to, [next], "protectedRanges")
+  );
+}
+
+function editableCellSpan(entry: Entry, from: number, to: number) {
   return (
     from <= to &&
-    entry.slideCells?.some((cell) => cell.from <= from && to <= cell.to) &&
+    entry.sourceCells?.some((cell) => cell.from <= from && to <= cell.to) &&
     !entry.protectedRanges?.some((range) => range.from < to && range.to > from) &&
     !latexCommentRanges(entry.source.slice(from, to)).length
   );
 }
 
-// Separate slide children can have a title delimiter, an overlay command
+// Separate children can have a title delimiter, an overlay command
 // or a list marker between them. Only whitespace is a paragraph seam.
-function crossesSlideCommand(entry: Entry, first: number, last: number) {
+function crossesCellBoundary(entry: Entry, first: number, last: number) {
   let previousEnd: number | undefined;
-  for (const cell of entry.slideCells ?? []) {
+  for (const cell of entry.sourceCells ?? []) {
     if (cell.first > last) break;
     if (cell.last < first || cell.last < cell.first) continue;
     if (
@@ -128,25 +163,6 @@ function crossesSlideCommand(entry: Entry, first: number, last: number) {
   return false;
 }
 
-function isBalancedLatexSlice(slice: string): boolean {
-  let depth = 0;
-  let inMath = false;
-  for (let i = 0; i < slice.length; i++) {
-    const ch = slice[i]!;
-    if (ch === "\\" && i + 1 < slice.length) {
-      i++;
-      continue;
-    }
-    if (ch === "$") inMath = !inMath;
-    else if (ch === "{") depth++;
-    else if (ch === "}") {
-      depth--;
-      if (depth < 0) return false;
-    }
-  }
-  return depth === 0 && !inMath;
-}
-
 // Decide the receiving mode from the actual splice. A multi-run selection
 // can be inside a single formula, or span that formula and the prose after it.
 function insideMath(entry: Entry, from: InkPoint, to: InkPoint, start: number, end: number) {
@@ -156,7 +172,7 @@ function insideMath(entry: Entry, from: InkPoint, to: InkPoint, start: number, e
     return false;
   return (
     from.field === to.field ||
-    entry.slideCells?.some(
+    entry.sourceCells?.some(
       (cell) =>
         cell.from < start &&
         end < cell.to &&
@@ -173,6 +189,15 @@ function insideMath(entry: Entry, from: InkPoint, to: InkPoint, start: number, e
   );
 }
 
+// TeX ends a paragraph on a blank line, which cannot occur within math.
+// Include adjacent line endings so pasting one newline cannot form a pair.
+function breaksMath(source: string, from: number, to: number, text: string) {
+  if (!/[\r\n]/u.test(text) && text.trim()) return false;
+  const left = /[\r\n][ \t]*$/u.test(source.slice(0, from)) ? "\n" : "";
+  const right = /^[ \t]*[\r\n]/u.test(source.slice(to)) ? "\n" : "";
+  return /\n[ \t]*\n/u.test(left + text.replace(/\r\n?/gu, "\n") + right);
+}
+
 // A bare exponent, subscript, base or fraction slot owns exactly one token.
 // Group the complete resulting argument, even for an insertion at its edge.
 function groupArgument(entry: Entry, field: number, start: number, end: number, text: string) {
@@ -182,12 +207,7 @@ function groupArgument(entry: Entry, field: number, start: number, end: number, 
   if (start < base || end > limit) return;
   const prefix = entry.source.slice(base, start);
   const value = prefix + text + entry.source.slice(end, limit);
-  if (
-    Array.from(value).length === 1 &&
-    !/\s/u.test(value) &&
-    !(/^[a-zA-Z]/u.test(value) && /\\[a-zA-Z]+$/u.test(entry.source.slice(0, base)))
-  )
-    return;
+  if (!latexNeedsTokenGroup(entry.source.slice(0, base), value)) return;
   return {
     from: base,
     to: limit,
@@ -195,6 +215,14 @@ function groupArgument(entry: Entry, field: number, start: number, end: number, 
     caret: base + 1 + prefix.length + text.length,
   };
 }
+
+const styleTags = {
+  bold: "strong",
+  italic: "em",
+  underline: "u",
+  code: "code",
+  strike: "s",
+} as const;
 
 function escapeHtml(text: string): string {
   return text
@@ -213,63 +241,18 @@ export function pointByteOffset(entry: Entry, fieldIdx: number, caret: number): 
   return base + caret;
 }
 
-// A range can start and end in different style groups. Close the prefix
-// and reopen the suffix independently, or their text will silently inherit
-// one another's formatting. A fully selected edge carries its own wrapper.
-function splitRange(src: string, from: number, to: number) {
-  let openLeft = "",
-    closeLeft = "",
-    openRight = "",
-    closeRight = "";
-  if (from < to && !isBalancedLatexSlice(src.slice(from, to))) {
-    const stack: { at: number; body: number; command: string }[] = [];
-    const tokens =
-      /\\(?:textbf|textit|emph|underline|texttt|sout|textsf|textrm|textup|textsc)\s*\{|\\[\s\S]|%[^\n]*|[{}]/gu;
-    for (const match of src.matchAll(tokens)) {
-      const token = match[0],
-        at = match.index;
-      if (token === "{" || (token.length > 2 && token.endsWith("{") && token.startsWith("\\"))) {
-        stack.push({ at, body: at + token.length, command: token });
-      } else if (token === "}") {
-        const group = stack.pop();
-        if (!group || group.command === "{") continue;
-        if (group.body <= from && from <= at && at < to) {
-          if (group.body === from) from = group.at;
-          else if (from === at) from = at + 1;
-          else {
-            openLeft = group.command + openLeft;
-            closeLeft += "}";
-          }
-        } else if (from <= group.at && group.body <= to && to <= at) {
-          if (to === at) to = at + 1;
-          else if (to === group.body) to = group.at;
-          else {
-            openRight = group.command + openRight;
-            closeRight += "}";
-          }
-        }
-      }
-    }
-  }
-  return {
-    from,
-    to,
-    prefix: src.slice(0, from) + closeLeft,
-    fragment: openLeft + src.slice(from, to) + closeRight,
-    suffix: openRight + src.slice(to),
-  };
-}
-
 export function createClipboard(
   edit: EditContext,
-  prepareLiteral: (
+  // Undefined means the field cannot take this edit. Never retry a rejected write.
+  literalEdit: (
     entry: Entry,
-    point: InkPoint,
-    value: string,
-    deleting: boolean,
-  ) => { next: Entry; point: InkPoint } | undefined,
+    from: InkPoint,
+    to: InkPoint,
+    text: string,
+    typingGroup?: object,
+  ) => boolean | undefined,
 ) {
-  const { blocks, eol, owner, start, compile, compileFresh, commit } = edit;
+  const { blocks, owner, start, compile, compileFresh, commit } = edit;
   function checkProjectOwnership(fromBlock: number, toBlock: number): boolean {
     if (!owner.read || fromBlock === toBlock) return true;
     const project = owner.read();
@@ -308,47 +291,37 @@ export function createClipboard(
 
   // Fixed display symbols have no editable field. Preserve those between
   // selected fields without putting source markup in external clipboard text.
-  function interveningSymbols(entry: Entry, start: number, end: number) {
-    if (start === end || !entry.view.tree) return undefined;
+  function interveningSymbols(
+    entry: Entry,
+    start: number,
+    end: number,
+    printedFrom?: number,
+    printedTo?: number,
+  ) {
+    if ((start === end && printedFrom === undefined && printedTo === undefined) || !entry.view.tree)
+      return undefined;
     const symbols = new Map<number, string>();
     let field = 0;
     function visit(node: InkNode | null | undefined) {
       if (!node) return;
       switch (node.kind) {
         case "symbol":
-          if (field > start && field <= end)
+          if (
+            (field > start && field <= end) ||
+            (field === start && printedFrom !== undefined && node.from >= printedFrom) ||
+            (field === end + 1 && printedTo !== undefined && node.to <= printedTo)
+          )
             symbols.set(field, (symbols.get(field) ?? "") + node.text);
           break;
         case "run":
           field++;
           break;
-        case "row":
-          node.items.forEach(visit);
-          visit(node.annotation);
-          break;
-        case "grid":
-          node.rows.forEach((row) => row.forEach(visit));
-          break;
-        case "frac":
-          visit(node.top);
-          visit(node.bottom);
-          break;
-        case "script":
-          visit(node.base);
-          visit(node.sub);
-          visit(node.sup);
-          break;
-        case "root":
-          visit(node.index);
-          visit(node.body);
-          break;
-        case "block":
-          visit(node.block.tree);
-          break;
+        default:
+          visitInkChildren(node, visit);
       }
     }
-    if (entry.slideCells) {
-      for (const cell of entry.slideCells) {
+    if (entry.sourceCells) {
+      for (const cell of entry.sourceCells) {
         if (cell.first > end) break;
         field = cell.first;
         if (cell.last >= start) visit(cell.tree);
@@ -365,79 +338,79 @@ export function createClipboard(
     return prev?.column !== next?.column ? "\t" : "";
   }
 
-  function blockPlainSlice(
+  // Copy and the native selection must agree about fixed symbols. Build
+  // both clipboard formats in one pass, skipping markup while a drag moves.
+  function blockSlice(
     entry: Entry,
     startField: number,
     startCaret: number,
     endField: number,
     endCaret: number,
+    printedFrom?: number,
+    printedTo?: number,
+    html?: string[],
   ): string {
-    const symbols = interveningSymbols(entry, startField, endField);
-    const fs = entry.view.fields;
-    if (!fs.length) return entry.view.title?.join(" ") ?? "";
-    const parts: string[] = [];
-    for (let f = startField; f <= endField && f < fs.length; f++) {
-      const text = fs[f]!.text;
-      const a = f === startField ? startCaret : 0;
-      const z = f === endField ? endCaret : text.length;
-      parts.push(cellBreak(entry, f, startField), symbols?.get(f) ?? "", text.slice(a, z));
-    }
-    return parts.join("");
-  }
-
-  function blockHtmlSlice(
-    entry: Entry,
-    startField: number,
-    startCaret: number,
-    endField: number,
-    endCaret: number,
-  ): string {
-    const symbols = interveningSymbols(entry, startField, endField);
     const fs = entry.view.fields;
     if (!fs.length) {
-      const title = entry.view.title?.map(escapeHtml).join("<br>");
-      return title ? `<h1>${title}</h1>` : "";
+      const title = entry.view.title;
+      if (title) html?.push(`<h1>${title.map(escapeHtml).join("<br>")}</h1>`);
+      return title?.join(" ") ?? "";
     }
-    const pieces: string[] = [];
+    const symbols = interveningSymbols(entry, startField, endField, printedFrom, printedTo);
+    const parts: string[] = [];
+    const tag = entry.view.heading ? `h${Math.min(6, Math.max(1, entry.view.heading.level))}` : "p";
+    html?.push(`<${tag}>`);
     for (let f = startField; f <= endField && f < fs.length; f++) {
       const field = fs[f]!;
       const raw = field.text.slice(
         f === startField ? startCaret : 0,
         f === endField ? endCaret : field.text.length,
       );
+      const separator = cellBreak(entry, f, startField);
+      const prefix = symbols?.get(f) ?? "";
+      parts.push(separator, prefix, raw);
+      if (!html) continue;
+      if (separator) html.push(separator === "\n" ? "<br>" : "&#9;");
       let chunk = escapeHtml(raw);
-      if (field.styles?.length) {
-        for (const s of field.styles) {
-          const tag =
-            s === "bold"
-              ? "strong"
-              : s === "italic"
-                ? "em"
-                : s === "underline"
-                  ? "u"
-                  : s === "code"
-                    ? "code"
-                    : "s";
+      if (field.styles) {
+        for (const style of field.styles) {
+          const tag = styleTags[style];
           chunk = `<${tag}>${chunk}</${tag}>`;
         }
       }
-      const separator = cellBreak(entry, f, startField);
-      if (separator) pieces.push(separator === "\n" ? "<br>" : "&#9;");
-      pieces.push(escapeHtml(symbols?.get(f) ?? ""), chunk);
+      html.push(escapeHtml(prefix), chunk);
     }
-    const inner = pieces.join("");
-    if (entry.view.heading) {
-      const tag = `h${Math.min(6, Math.max(1, entry.view.heading.level))}`;
-      return `<${tag}>${inner}</${tag}>`;
-    }
-    return `<p>${inner}</p>`;
+    const suffix = symbols?.get(endField + 1) ?? "";
+    html?.push(escapeHtml(suffix), `</${tag}>`);
+    return parts.join("") + suffix;
+  }
+
+  function overlapsProtected(entry: Entry, from: number, to: number) {
+    return entry.protectedRanges?.some((range) => range.from < to && range.to > from);
+  }
+
+  // Use the same edges as the splice, including a fully selected style wrapper.
+  // The first and last paragraphs can each contribute only part of their source.
+  function selectsVisibleSource(index: number, from: InkPoint, to: InkPoint) {
+    const entry = blocks[index]!;
+    const a = index === from.block ? edgeOffset(from, to, true) : 0;
+    const z = index === to.block ? edgeOffset(to, from, false) : entry.source.length;
+    if (a === null || z === null || a > z) return false;
+    const span = splitRange(entry.source, a, z);
+    if (overlapsProtected(entry, span.from, span.to)) return false;
+    return (
+      !entry.source.includes("%") ||
+      !latexCommentRanges(entry.source).some(
+        (range) => range.from < span.to && range.to > span.from,
+      )
+    );
   }
 
   function validRange(
     version: number,
     from: InkPoint,
     to: InkPoint,
-    mode: "read" | "copy" | "write",
+    mode: "read" | "copy" | "write" | "replace",
     unit?: InkSelection["unit"],
   ) {
     if (edit.stale || version !== edit.revision || !validPoint(from) || !validPoint(to))
@@ -451,10 +424,33 @@ export function createClipboard(
     // Reading visible text is safe even when hidden gaps cannot be spliced.
     if (mode === "read") return true;
     // Single-file hosts cannot publish a splice across several owners.
-    if (mode === "write" && !checkProjectOwnership(from.block, to.block)) return false;
+    const writing = mode !== "copy";
+    if (writing && !checkProjectOwnership(from.block, to.block)) return false;
     const left = blocks[from.block]!;
-    if (left.slideCells && from.block === to.block && unit !== "block") {
-      if (from.field !== to.field && crossesSlideCommand(left, from.field, to.field)) return false;
+    // Address fragments have no standalone LaTeX meaning. Within one
+    // address only literal replacement can preserve its enclosing command.
+    if (
+      unit !== "block" &&
+      (left.view.fields[from.field]?.address || blocks[to.block]!.view.fields[to.field]?.address)
+    )
+      return (
+        mode === "replace" &&
+        from.block === to.block &&
+        from.field === to.field &&
+        (unit === undefined || unit === "field")
+      );
+    // Formatting can split a paragraph into runs. Separate item bodies,
+    // embedded displays and nested table cells are independent edit targets.
+    if (
+      (left.view.list || left.view.table?.annotations) &&
+      from.block === to.block &&
+      from.field !== to.field &&
+      unit !== "block" &&
+      !left.sourceCells?.some((part) => part.first <= from.field && to.field <= part.last)
+    )
+      return false;
+    if (left.sourceCells && from.block === to.block && unit !== "block") {
+      if (from.field !== to.field && crossesCellBoundary(left, from.field, to.field)) return false;
       // A formula can be selected by dragging or by expanding to a named
       // scope. Check its own bytes even when a sibling is opaque.
       if (typeof unit === "number" || (unit === undefined && from.field !== to.field)) {
@@ -468,10 +464,10 @@ export function createClipboard(
           left.view.fields[to.field]?.math &&
           (selected || insideMath(left, from, to, a, z))
         )
-          return !!editableSlideSpan(left, a, z);
+          return !!editableCellSpan(left, a, z);
       }
     }
-    if (typeof unit === "number" && (mode === "write" ? left.hasProtectedChip : left.hasOpaqueChip))
+    if (typeof unit === "number" && (writing ? left.hasProtectedChip : left.hasOpaqueChip))
       return false;
     if (unit === "block") {
       const entry = blocks[from.block]!;
@@ -496,6 +492,20 @@ export function createClipboard(
     for (let i = from.block; i <= to.block; i++) {
       const entry = blocks[i]!;
       if (entry.view.protectedBlock) return false;
+      // A printed title is backed by declarations elsewhere in the document.
+      if (entry.view.title && from.block !== to.block) return false;
+      // Inside one paragraph only the selected bytes matter. What lies beside
+      // them is verified after recompilation.
+      const local =
+        (mode === "copy" || mode === "replace") &&
+        unit === undefined &&
+        from.block === to.block &&
+        from.field !== to.field &&
+        isProse(entry) &&
+        locatesChips(entry, !!edit.context.setup?.beamer.enabled);
+      if ((local || entry.protectedRanges?.length) && !selectsVisibleSource(i, from, to))
+        return false;
+      if (local) continue;
       // A whole block carries its reference commands even when a citation
       // or forward reference has not resolved yet. Partial cuts must not
       // implicitly discard a chip, and opaque source is always protected.
@@ -505,11 +515,24 @@ export function createClipboard(
         (i !== to.block ||
           (to.field === entry.view.fields.length - 1 &&
             to.caret === entry.view.fields[to.field]!.text.length));
+      // Literal replacement verifies surviving references on both edges
+      // after recompilation. Rich clipboard payloads cannot use this path.
+      const verifyReferences =
+        mode === "replace" &&
+        unit === undefined &&
+        (i === from.block || i === to.block) &&
+        entry.block.node.type === "paragraph" &&
+        !!entry.references?.length &&
+        !entry.view.slide &&
+        !entry.view.table &&
+        !left.view.fields[from.field]?.math &&
+        !blocks[to.block]!.view.fields[to.field]?.math;
       if (
         (from.block !== to.block || from.field !== to.field) &&
-        ((mode === "copy" || entire ? entry.hasOpaqueChip : entry.hasProtectedChip) ||
-          (mode === "write" &&
-            entry.view.table?.cells.some((row) => row.some((cell) => cell.locked))) ||
+        ((mode === "copy" || entire || verifyReferences
+          ? entry.hasOpaqueChip
+          : entry.hasProtectedChip) ||
+          (writing && entry.view.table?.cells.some((row) => row.some((cell) => cell.locked))) ||
           entry.view.listing ||
           /(^|[^\\])(?:\\\\)*%/u.test(entry.source))
       )
@@ -523,8 +546,11 @@ export function createClipboard(
     const entry = blocks[point.block]!;
     const { fields, table } = entry.view;
     const outside = point.block !== other.block;
+    function boundary(field: number, offset: number, head: boolean, printed?: number) {
+      return { field, offset, printed, caret: head ? 0 : fields[field]!.text.length };
+    }
     if (outside && (table || entry.block.node.type === "latexDisplayMath") && fields.length) {
-      return { field: start ? 0 : fields.length - 1, offset: start ? 0 : entry.source.length };
+      return start ? boundary(0, 0, true) : boundary(fields.length - 1, entry.source.length, false);
     }
     let result;
     for (const scope of entry.scopes) {
@@ -537,25 +563,37 @@ export function createClipboard(
         // Dragging across its arguments selects the fraction. Only an
         // explicit outer selection should replace the slide's delimiters.
         if (
-          entry.slideCells &&
+          entry.sourceCells &&
           result &&
           (entry.source[scope.from] === "$" || entry.source.startsWith("\\(", scope.from))
         )
           continue;
       }
-      result = { field: start ? scope.first : scope.last, offset: start ? scope.from : scope.to };
+      // A range ending at the start of an atom hasn't selected it.
+      // Use the outer edge of its command, even for unbraced arguments.
+      const field = fields[point.field]!;
+      const touches =
+        field.math &&
+        (start ? scope.printedTo : scope.printedFrom) === undefined &&
+        (field.text.length > 0 || scope.first !== scope.last) &&
+        point.field === (start ? scope.last : scope.first) &&
+        point.caret === (start ? field.text.length : 0);
+      const head = touches ? !start : start;
+      result = head
+        ? boundary(scope.first, scope.from, true, touches ? undefined : scope.printedFrom)
+        : boundary(scope.last, scope.to, false, touches ? undefined : scope.printedTo);
     }
     return result;
   }
   function edgeOffset(point: InkPoint, other: InkPoint, start: boolean) {
     const entry = blocks[point.block]!;
     const boundary = edge(point, other, start);
-    if (
-      boundary &&
-      boundary.field === point.field &&
-      point.caret === (start ? 0 : entry.view.fields[point.field]!.text.length)
-    )
-      return boundary.offset;
+    if (boundary) {
+      if (boundary.field === point.field && point.caret === boundary.caret) return boundary.offset;
+      // Raw callers must normalize a selection that cuts through an atom
+      // before editing. A bare operand leaves no unmatched brace to warn us.
+      if (entry.view.fields[point.field]?.math) return null;
+    }
     return pointByteOffset(entry, point.field, point.caret);
   }
   // Compiler scopes are recorded inside-out. Keep the scope index, since
@@ -593,6 +631,8 @@ export function createClipboard(
         return;
       }
       add(scope.first, scope.last, index);
+      if (scope.printedFrom !== undefined) steps.at(-1)!.printedFrom = scope.printedFrom;
+      if (scope.printedTo !== undefined) steps.at(-1)!.printedTo = scope.printedTo;
       if (scope.matrix) steps.at(-1)!.matrix = scope.matrix;
     });
     if (current.cell && table) {
@@ -722,14 +762,10 @@ export function createClipboard(
     const left = edge(from, to, true),
       right = edge(to, from, false);
     return {
-      from: left ? { block: from.block, field: left.field, caret: 0 } : from,
-      to: right
-        ? {
-            block: to.block,
-            field: right.field,
-            caret: blocks[to.block]!.view.fields[right.field]!.text.length,
-          }
-        : to,
+      from: left ? { block: from.block, field: left.field, caret: left.caret } : from,
+      to: right ? { block: to.block, field: right.field, caret: right.caret } : to,
+      ...(left?.printed !== undefined ? { printedFrom: left.printed } : {}),
+      ...(right?.printed !== undefined ? { printedTo: right.printed } : {}),
     };
   }
   function tableSlice(entry: Entry, cells: NonNullable<InkSelection["cells"]>) {
@@ -760,11 +796,18 @@ export function createClipboard(
     });
     return rows.map((row) => row.join("\t")).join("\n");
   }
-  function selection(version: number, from: InkPoint, to: InkPoint) {
+  function selection(
+    version: number,
+    from: InkPoint,
+    to: InkPoint,
+    unit?: InkSelection["unit"],
+    html?: string[],
+  ) {
     if (!validRange(version, from, to, "read")) return null;
     const bounds = selectionBounds(from, to);
+    const printed = typeof unit === "number" ? blocks[from.block]!.scopes[unit] : bounds;
     if (bounds.cells) return tableSlice(blocks[from.block]!, bounds.cells);
-    if (isPlainRange(from, to)) {
+    if (!html && isPlainRange(from, to)) {
       const parts: string[] = [];
       for (let i = from.block; i <= to.block; i++) {
         const b = blocks[i]!;
@@ -783,7 +826,18 @@ export function createClipboard(
       const sc = i === from.block ? from.caret : 0;
       const ef = i === to.block ? to.field : lastField;
       const ec = i === to.block ? to.caret : lastLen;
-      parts.push(blockPlainSlice(b, sf, sc, ef, ec));
+      parts.push(
+        blockSlice(
+          b,
+          sf,
+          sc,
+          ef,
+          ec,
+          i === from.block ? printed?.printedFrom : undefined,
+          i === to.block ? printed?.printedTo : undefined,
+          html,
+        ),
+      );
     }
     return parts.join("\n\n");
   }
@@ -846,27 +900,14 @@ export function createClipboard(
     return grids.join("\n\n");
   }
 
-  // Keep the line-joining effect of a percent sign without putting private
-  // comments on the clipboard or fusing two control words across lines.
-  function visibleSource(source: string) {
-    if (!source.includes("%")) return source;
-    let result = "",
-      cursor = 0;
-    for (const { from, to } of latexCommentRanges(source)) {
-      result +=
-        source.slice(cursor, from) + "%" + (/\r?\n$/u.exec(source.slice(from, to))?.[0] ?? "");
-      cursor = to;
-    }
-    return result + source.slice(cursor);
-  }
-
   function clipboard(
     version: number,
     from: InkPoint,
     to: InkPoint,
     unit?: InkSelection["unit"],
   ): InkClipboardPayload | null {
-    const plainText = selection(version, from, to);
+    const htmlParts: string[] = [];
+    const plainText = selection(version, from, to, unit, htmlParts);
     if (plainText === null) return null;
     const entry = blocks[from.block]!;
     const selected = selectedSource(entry, from, to, unit);
@@ -881,19 +922,14 @@ export function createClipboard(
       )
         return null;
       const shape = latexTableSourceShape(entry.source, edit.context.setup?.tableColumnTypes);
-      if (
-        !shape ||
-        shape.long ||
-        /\\begin\{(?:tabularx?|longtable)\}/u.test(entry.source.slice(shape.endingTo))
-      )
-        return null;
+      if (!shape || shape.long || hasTableGrid(entry.source.slice(shape.endingTo))) return null;
       return localCopy(
         { plain: "", html: "<table></table>" },
         visibleSource(entry.source.slice(shape.openingFrom, shape.endingTo)),
       );
     }
     if (unit !== undefined && !selected) return null;
-    const cells = unit === undefined && selectionBounds(from, to).cells;
+    const cells = unit === undefined && entry.view.table && selectionBounds(from, to).cells;
     if (cells) {
       // The displayed grid also exists for raw tabulars with no rows on
       // the outer float. Check logical column extents, including spans.
@@ -962,20 +998,13 @@ export function createClipboard(
       if (restricted) return localCopy(fallback, source);
       return { ...fallback, tableMarkup: source };
     }
-    const htmlParts: string[] = [];
-    for (let i = from.block; i <= to.block; i++) {
-      const b = blocks[i]!;
-      const lastField = Math.max(0, b.view.fields.length - 1);
-      const lastLen = b.view.fields[lastField]?.text.length ?? 0;
-      const sf = i === from.block ? from.field : 0;
-      const sc = i === from.block ? from.caret : 0;
-      const ef = i === to.block ? to.field : lastField;
-      const ec = i === to.block ? to.caret : lastLen;
-      const part = blockHtmlSlice(b, sf, sc, ef, ec);
-      if (part) htmlParts.push(part);
-    }
     const html = htmlParts.join("");
     const fallback = { plain: plainText, ...(html ? { html } : {}) };
+    if (
+      unit !== "block" &&
+      (entry.view.fields[from.field]?.address || blocks[to.block]!.view.fields[to.field]?.address)
+    )
+      return fallback;
     const whole = !!selectedSource(entry, from, to, "block");
     // A caption-to-last-cell selection denotes the float, unlike a grid
     // rectangle. Never expose hidden commands or locked cells on copy.
@@ -1022,6 +1051,7 @@ export function createClipboard(
       if (
         whole &&
         !b.view.slide &&
+        !b.protectedRanges?.length &&
         !b.hasOpaqueChip &&
         !/(^|[^\\])(?:\\\\)*%/u.test(b.source) &&
         (b.block.node.type === "latexDisplayMath" ||
@@ -1050,16 +1080,24 @@ export function createClipboard(
             : undefined;
         // Expanding even one visible field to a whole formula can include
         // a hidden alternate. Validate the expanded bytes before copying.
-        if (scope && b.slideCells && !editableSlideSpan(b, scope.from, scope.to)) return fallback;
+        if (scope && b.sourceCells && !editableCellSpan(b, scope.from, scope.to)) return fallback;
         const candidate = scope ? b.source.slice(scope.from, scope.to) : expanded.fragment;
         if (isBalancedLatexSlice(candidate)) {
+          // The first caret can be at the end of a text argument, while
+          // the selected source starts after its closing brace.
+          const first = b.ranges[from.field]!;
+          const inText =
+            !scope &&
+            b.textArgumentRanges?.has(first) &&
+            a >= first &&
+            a <= first + b.view.fields[from.field]!.text.length;
           const formula =
             b.view.fields[from.field]?.math &&
             b.view.fields[to.field]?.math &&
             !candidate.includes("$") &&
             !candidate.startsWith("\\(") &&
             !!candidate.trim() &&
-            (!b.textArgumentRanges?.has(b.ranges[from.field]!) || !!scope) &&
+            !inText &&
             !candidate.includes("\\begin{");
           markup = formula ? "$" + candidate + "$" : candidate;
         }
@@ -1102,7 +1140,7 @@ export function createClipboard(
     }
     return {
       plain: plainText,
-      ...(markup !== undefined ? { markup } : {}),
+      ...(markup ? { markup } : {}),
       ...(html ? { html } : {}),
     };
   }
@@ -1189,10 +1227,14 @@ export function createClipboard(
         (!markup && unsafe.test(value)) ||
         /[\r\n%&]|\\\\/u.test(value) ||
         !isBalancedLatexSlice(value) ||
-        entry.source.slice(loc.from, loc.to).includes("%")
+        entry.source.slice(loc.from, loc.to).includes("%") ||
+        overlapsProtected(entry, loc.from, loc.to)
       )
         return false;
-      patches.push({ ...loc, text: value });
+      const separate = latexNeedsArgumentSeparator(entry.source.slice(0, loc.from), value);
+      const replacement = separate ? "{" + value + "}" : value;
+      if (!allowsCellEdit(owner, entry.source, loc.from, loc.to, replacement)) return false;
+      patches.push({ ...loc, text: replacement });
     }
     if (patches.length !== (bounds.bottom - bounds.top + 1) * (bounds.right - bounds.left + 1))
       return false;
@@ -1221,49 +1263,43 @@ export function createClipboard(
     );
   }
 
-  // A literal edit stays inside one source field. Reuse typing's projection
-  // and neighbor checks when a container cannot be parsed in isolation.
-  // Undefined means no applicable edit. A rejected commit must never retry.
-  function literalEdit(entry: Entry, from: InkPoint, to: InkPoint, text: string) {
-    if (from.block !== to.block || from.field !== to.field || entry.view.listing) return;
-    const field = entry.view.fields[from.field];
-    if (!field) return;
-    const value = field.text.slice(0, from.caret) + text + field.text.slice(to.caret);
-    if (!value && !entry.view.slide && !entry.textArgumentRanges?.has(entry.ranges[from.field]!))
-      return;
-    const changed = prepareLiteral(
-      entry,
-      { ...from, caret: from.caret + text.length },
-      value,
-      !text,
-    );
-    if (!changed) return;
-    const { next, point } = changed;
-    return commit({
-      at: from.block,
-      before: { point: from, items: [entry] },
-      after: { point, items: [next] },
-    });
-  }
-
   function replaceSelection(
     version: number,
     from: InkPoint,
     to: InkPoint,
     text: string,
     unit?: InkSelection["unit"],
+    typingGroup?: object,
   ) {
-    if (text.length > 1000000 || !validRange(version, from, to, "write", unit)) return false;
-    const lines = text.split(/\r\n|\r|\n/u);
-    if (lines.length > 4096 || lines.some((line) => unsafe.test(line))) return false;
+    if (text.length > 1000000 || !validRange(version, from, to, "replace", unit)) return false;
     const left = blocks[from.block]!,
       right = blocks[to.block]!;
+    if (unit !== "block" && left.view.fields[from.field]?.address)
+      return literalEdit(left, from, to, text, typingGroup) ?? false;
+    const acrossRuns =
+      unit === undefined && from.block === to.block && from.field !== to.field && isProse(left);
+    // Quote only literal prose. Keep command input, math and rich clipboard
+    // payloads separate. Quoted lines must be parsed, even in plain text.
+    const quote =
+      unit === undefined &&
+      (acrossRuns ||
+        (left.block.node.type === "paragraph" && right.block.node.type === "paragraph")) &&
+      !left.view.fields[from.field]?.math &&
+      !right.view.fields[to.field]?.math &&
+      /[%&_#${}^~]/u.test(text);
+    const lines = text.split(/\r\n|\r|\n/u);
+    if (
+      lines.length > 4096 ||
+      lines.some((line) => unsafe.test(quote ? line.replace(/[%&_#${}^~]/gu, "") : line))
+    )
+      return false;
+    if (quote) text = text.replace(/[%&_#${}^~]/gu, (char) => escapeText(char));
     const selected = selectedSource(left, from, to, unit);
     if (unit !== undefined && !selected) return false;
     if (unit === "block") {
       return paste(version, from, to, { plain: text, markup: text || "\\par" }, unit);
     }
-    if (isPlainRange(from, to)) {
+    if (!quote && isPlainRange(from, to)) {
       const prefix = left.source.slice(0, from.caret),
         suffix = right.source.slice(to.caret);
       // A clipboard paragraph separator is one break. Keep extra blank lines.
@@ -1274,16 +1310,25 @@ export function createClipboard(
       values[last] += suffix;
       const items: Entry[] = [];
       for (const [i, value] of values.entries()) {
-        const item = compile(left, value, true, i === last ? right.gap : eol + eol);
+        const item = compile(
+          left,
+          value,
+          true,
+          i === last ? right.gap : edit.lineEnd(from.block).repeat(2),
+        );
         if (!item?.view.tree) return false;
         items.push(item);
       }
-      return commit({
-        at: from.block,
-        selection: { prefix: prefix.length, suffix: suffix.length },
-        before: { point: { ...from }, items: blocks.slice(from.block, to.block + 1) },
-        after: { items, point: { block: from.block + last, field: 0, caret } },
-      });
+      return commit(
+        {
+          at: from.block,
+          selection: { prefix: prefix.length, suffix: suffix.length },
+          before: { point: { ...from }, items: blocks.slice(from.block, to.block + 1) },
+          after: { items, point: { block: from.block + last, field: 0, caret } },
+        },
+        undefined,
+        from.block === to.block && items.length === 1 ? typingGroup : undefined,
+      );
     }
     if (
       !text &&
@@ -1304,11 +1349,42 @@ export function createClipboard(
       });
     }
     if (
+      (text === "\n" || text === "\n\n") &&
       unit === undefined &&
-      (left.view.table || left.view.slide || left.block.node.type === "latexRawBlock")
+      from.block === to.block &&
+      from.field === to.field &&
+      from.caret === to.caret &&
+      canSplitRawProse(left, from)
+    )
+      return edit.splitRawProse(from);
+    if (
+      unit === undefined &&
+      (left.view.table ||
+        left.view.slide ||
+        left.view.statement ||
+        left.block.node.type === "latexRawBlock")
     ) {
-      const result = literalEdit(left, from, to, text);
+      const result = literalEdit(left, from, to, text, typingGroup);
       if (result !== undefined) return result;
+    }
+    // A paragraph break in a literal run needs a separate compiled entry
+    // per paragraph. Neither edge may consume a neighboring command or split
+    // a group. Leave an unsafe draft to the editor's recovery path.
+    if (
+      from.block === to.block &&
+      lines.length > 1 &&
+      !unit &&
+      left.block.node.type === "paragraph" &&
+      !left.view.fields[from.field]?.math &&
+      !left.view.fields[to.field]?.math
+    ) {
+      const a = pointByteOffset(left, from.field, from.caret);
+      const z = pointByteOffset(left, to.field, to.caret);
+      if (a === null || z === null || a > z) return false;
+      const prefix = left.source.slice(0, a);
+      const suffix = left.source.slice(z);
+      if (!isBalancedLatexSlice(prefix) || !isBalancedLatexSlice(suffix)) return false;
+      return spliceParagraphs(from, to, text, prefix, suffix, right.gap);
     }
     // Rich single-block multi-field replacement (e.g. across bold/italic/math in one paragraph)
     if (from.block === to.block) {
@@ -1316,8 +1392,13 @@ export function createClipboard(
       const z = edgeOffset(to, from, false);
       if (a === null || z === null || a > z) return false;
       const expanded = splitRange(left.source, selected?.from ?? a, selected?.to ?? z);
+      const inMath = insideMath(left, from, to, expanded.from, expanded.to);
+      if (inMath && breaksMath(left.source, expanded.from, expanded.to, text)) return false;
       const cell = left.owners[from.field];
-      const group = groupArgument(left, from.field, expanded.from, expanded.to, text);
+      const group =
+        from.field === to.field
+          ? groupArgument(left, from.field, expanded.from, expanded.to, text)
+          : undefined;
       const before = group ? left.source.slice(0, group.from) : expanded.prefix;
       const after = group ? left.source.slice(group.to) : expanded.suffix;
       // Selecting across a whole fraction can remove every token between
@@ -1327,24 +1408,78 @@ export function createClipboard(
         left.view.fields[from.field]?.math &&
         ((before.endsWith("$") && after.startsWith("$")) ||
           (before.endsWith("\\(") && after.startsWith("\\)")));
-      const value = before + (group?.text ?? (emptyMath ? "{}" : text)) + after;
-      if (!isBalancedLatexSlice(value)) return false;
-      const next = compile(left, value, false, left.gap, !cell);
+      if (!group && inMath) text = mathReplacement(before, text, after);
+      else if (
+        !group &&
+        !unit &&
+        (acrossRuns || left.block.node.type === "paragraph") &&
+        !left.view.fields[from.field]?.math &&
+        !left.view.fields[to.field]?.math
+      )
+        text = proseReplacement(before, text, after);
+      else if (
+        !group &&
+        !left.view.fields[from.field]?.math &&
+        !left.view.listing &&
+        latexNeedsArgumentSeparator(before, text, after)
+      )
+        text = "{}" + text;
+      const replacement = group?.text ?? (emptyMath ? "{}" : text);
+      const range = group ?? expanded;
+      if (!allowsCellEdit(cell, left.source, range.from, range.to, replacement)) return false;
+      const value = before + replacement + after;
+      if (!isBalancedSource(value)) return false;
+      let next = compile(left, value, false, left.gap, !cell);
+      // The source around a raw paragraph can be what makes it raw. Keep its
+      // type when it does not survive being compiled alone.
+      if (
+        next &&
+        acrossRuns &&
+        left.block.node.type === "latexRawBlock" &&
+        !compile(left, left.source)
+      ) {
+        next = compile(left, value, true);
+        if (!next?.view.tree) return false;
+      }
       if (
         !next ||
-        (left.view.slide &&
-          (!next.view.slide ||
-            ((left.hasOpaqueChip || next.hasOpaqueChip) &&
-              !preservesSlideSource(
-                left,
-                next,
-                group?.from ?? expanded.from,
-                group?.to ?? expanded.to,
-              ))))
+        ((left.view.list || left.view.slide || left.view.table?.annotations) &&
+          !preservesContainer(left, next, group?.from ?? expanded.from, group?.to ?? expanded.to))
       )
         return false;
+      if (acrossRuns) {
+        const start = pointByteOffset(left, from.field, from.caret);
+        const end = pointByteOffset(left, to.field, to.caret);
+        if (
+          start === null ||
+          end === null ||
+          !keepsUnselectedSource(left, start, end, [next], !!edit.context.setup?.beamer.enabled)
+        )
+          return false;
+      }
       const targetOffset = group?.caret ?? before.length + (emptyMath ? 1 : text.length);
       let dest = caretAt(next, targetOffset);
+      // A valid parse can still consume pasted text as an argument. Require
+      // the literal at its new source position before accepting a plain edit.
+      if (
+        !unit &&
+        !group &&
+        !quote &&
+        from.field === to.field &&
+        lines.length === 1 &&
+        !left.view.fields[from.field]?.math
+      ) {
+        const literal = lines[0]!.trim();
+        const at = targetOffset - lines[0]!.trimStart().length;
+        if (
+          literal &&
+          !next.view.fields.some((field, index) => {
+            const start = next.ranges[index]!;
+            return !field.math && at >= start && field.text.startsWith(literal, at - start);
+          })
+        )
+          return false;
+      }
       if (
         cell &&
         (next.owners[dest.field]?.row !== cell.row ||
@@ -1361,15 +1496,21 @@ export function createClipboard(
         if (text || empty < 0) return false;
         dest = { field: empty, caret: 0 };
       }
-      return commit({
-        at: from.block,
-        selection: { prefix: before.length, suffix: after.length },
-        before: { point: { ...from }, items: [left] },
-        after: {
-          items: [next],
-          point: { block: from.block, ...dest },
+      return commit(
+        {
+          at: from.block,
+          selection: { prefix: before.length, suffix: after.length },
+          before: { point: { ...from }, items: [left] },
+          after: {
+            items: [next],
+            point: { block: from.block, ...dest },
+          },
         },
-      });
+        undefined,
+        !left.view.fields[from.field]?.math && !left.view.fields[to.field]?.math
+          ? typingGroup
+          : undefined,
+      );
     }
     // Rich cross-block replacement
     const startAtHead = from.field === 0 && from.caret === 0;
@@ -1393,27 +1534,78 @@ export function createClipboard(
       suffix = splitRange(right.source, 0, z).suffix;
       if (!isBalancedLatexSlice(suffix)) return false;
     }
+    return spliceParagraphs(from, to, text, prefix, suffix, right.gap);
+  }
+
+  function spliceParagraphs(
+    from: InkPoint,
+    to: InkPoint,
+    text: string,
+    prefix: string,
+    suffix: string,
+    gap: string,
+  ) {
+    const eol = edit.lineEnd(from.block);
+    const separator = eol + eol;
     const rawValues = text.replace(/\r\n?/gu, "\n").split(/\n\n?/u);
-    rawValues[0] = prefix + rawValues[0]!;
+    rawValues[0] =
+      prefix + proseReplacement(prefix, rawValues[0]!, rawValues.length === 1 ? suffix : "");
     const lastIdx = rawValues.length - 1;
     rawValues[lastIdx] = rawValues[lastIdx]! + suffix;
-    const nonEmpty = rawValues.filter((v) => v.length > 0);
+    // A break at either edge of one paragraph creates an empty editable
+    // paragraph. Cross-block deletion still removes the selected blocks.
+    const values = from.block === to.block ? rawValues : rawValues.filter((v) => v.length > 0);
     const items: Entry[] = [];
-    if (!nonEmpty.length) {
+    if (!values.length) {
       if (from.block === 0 && to.block === blocks.length - 1) {
-        const empty = compileFresh("\\par", right.gap, "clear");
+        const empty = compileFresh("\\par", gap, "clear");
         if (!empty) return false;
         items.push(empty);
       }
     } else {
-      for (const [idx, val] of nonEmpty.entries()) {
-        const compiled = compileFresh(
-          val,
-          idx === nonEmpty.length - 1 ? right.gap : eol + eol,
-          `sel-${idx}`,
-        );
+      for (const [idx, val] of values.entries()) {
+        const after = idx === values.length - 1 ? gap : separator;
+        const compiled = val.trim()
+          ? compileFresh(val, after, `sel-${idx}`)
+          : compile(blocks[from.block]!, val, true, after);
         if (!compiled) return false;
         items.push(compiled);
+      }
+    }
+    const left = blocks[from.block]!,
+      right = blocks[to.block]!;
+    if (left === right && from.field !== to.field) {
+      const start = pointByteOffset(left, from.field, from.caret);
+      const end = pointByteOffset(left, to.field, to.caret);
+      if (
+        start === null ||
+        end === null ||
+        !keepsUnselectedSource(left, start, end, items, !!edit.context.setup?.beamer.enabled)
+      )
+        return false;
+    } else if (left.references?.length || right.references?.length) {
+      const start = pointByteOffset(left, from.field, from.caret);
+      const end = pointByteOffset(right, to.field, to.caret);
+      if (
+        start === null ||
+        end === null ||
+        !preservesUnselectedRanges(left, start, right, end, items, "references")
+      )
+        return false;
+      // Enter inside a literal run preserves both halves verbatim. An
+      // unrelated protected command may stay on either side, but must
+      // reappear at the same source span after recompilation.
+      if (left.hasOpaqueChip || items.some((item) => item.hasOpaqueChip)) {
+        if (
+          left !== right ||
+          start !== end ||
+          !left.protectedRanges?.length ||
+          items.length !== 2 ||
+          items[0]!.source !== left.source.slice(0, start) ||
+          items[1]!.source !== left.source.slice(end) ||
+          !preservesUnselectedRanges(left, start, right, end, items, "protectedRanges")
+        )
+          return false;
       }
     }
     const focusBlock = items.length
@@ -1441,6 +1633,8 @@ export function createClipboard(
     payload: InkClipboardPayload,
     unit?: InkSelection["unit"],
   ): boolean {
+    if (unit !== "block" && blocks[from.block]?.view.fields[from.field]?.address)
+      return !payload.localOnly && replaceSelection(version, from, to, payload.plain, unit);
     // API callers can hand a copied grid straight back without going
     // through the browser's custom clipboard format.
     let markup = payload.localOnly
@@ -1472,16 +1666,8 @@ export function createClipboard(
     }
     // Compile the same line endings the destination file will store. Otherwise
     // the accepted edit immediately invalidates all subsequent offsets.
-    if (markup.includes("\r\n") && owner.read) {
-      const at = start(from.block);
-      const target = owner.read()?.map({
-        snapshotId: edit.snapshot.id,
-        assembled: left.source.length
-          ? { from: at, to: at + left.source.length }
-          : { from: Math.max(0, at - 1), to: Math.min(edit.snapshot.source.length, at + 1) },
-      });
-      markup = target?.physical.normalizeInsertion?.(markup) ?? markup;
-    }
+    markup = edit.normalizeInsertion(from.block, markup);
+    const eol = edit.lineEnd(from.block);
     const right = blocks[to.block]!;
     const a = selected?.from ?? edgeOffset(from, to, true);
     const z = selected?.to ?? edgeOffset(to, from, false);
@@ -1530,6 +1716,7 @@ export function createClipboard(
       )
         return false;
       if (inMath) {
+        if (breaksMath(left.source, a, z, markup)) return false;
         const mathBody =
           /^\$([^$]+)\$$/u.exec(markup)?.[1] ??
           /^\\\((?:(?!\\[()])[\s\S])+\\\)$/u.exec(markup)?.[0]?.slice(2, -2);
@@ -1558,22 +1745,20 @@ export function createClipboard(
         (!isBalancedLatexSlice(expanded.prefix) || !isBalancedLatexSlice(expanded.suffix))
       )
         return false;
-      const group = !spanning
-        ? groupArgument(left, from.field, expanded.from, expanded.to, markup)
-        : undefined;
+      const group =
+        !spanning && from.field === to.field
+          ? groupArgument(left, from.field, expanded.from, expanded.to, markup)
+          : undefined;
       if (group) markup = group.text;
-      if (
-        inMath &&
-        /\\[a-zA-Z]+$/u.test(markup) &&
-        /^[a-zA-Z]/u.test(left.source.slice(expanded.to))
+      else if (inMath) markup = mathReplacement(expanded.prefix, markup, expanded.suffix);
+      else if (
+        !left.view.listing &&
+        latexNeedsArgumentSeparator(expanded.prefix, markup, expanded.suffix)
       )
-        markup += " ";
-      if (
-        inMath &&
-        /^[a-zA-Z]/u.test(markup) &&
-        /\\[a-zA-Z]+$/u.test(left.source.slice(0, expanded.from))
-      )
-        markup = " " + markup;
+        markup = "{}" + markup;
+      const range = group ?? expanded;
+      if (!allowsCellEdit(left.owners[from.field], left.source, range.from, range.to, markup))
+        return false;
       const value = group
         ? left.source.slice(0, group.from) + markup + left.source.slice(group.to)
         : expanded.prefix + markup + expanded.suffix;
@@ -1584,10 +1769,10 @@ export function createClipboard(
         // A complete paragraph brought into a different template may
         // contain unknown macros. Preserve them as protected chips only
         // when no surrounding source could be absorbed by the change.
-        ((next.hasOpaqueChip || (left.view.slide && left.hasOpaqueChip)) &&
+        ((next.hasOpaqueChip || ((left.view.slide || left.view.list) && left.hasOpaqueChip)) &&
           !(
             !spanning &&
-            preservesSlideSource(left, next, group?.from ?? expanded.from, group?.to ?? expanded.to)
+            preservesContainer(left, next, group?.from ?? expanded.from, group?.to ?? expanded.to)
           ) &&
           !(
             !spanning &&

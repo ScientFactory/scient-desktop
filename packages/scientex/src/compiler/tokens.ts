@@ -51,6 +51,7 @@ export const TEXT_SYMBOLS: Readonly<Record<string, string>> = {
   textbackslash: "\\",
   textasciitilde: "~",
   textasciicircum: "^",
+  textminus: "\u2212",
   textendash: "\u2013",
   textemdash: LATEX_EM_DASH,
   textellipsis: "\u2026",
@@ -114,7 +115,7 @@ export const TEXT_ACCENTS: Readonly<Record<string, string>> = {
   d: "\u0323",
 };
 
-function textAccent(source: string): { source: string; text: string } | null {
+export function textAccent(source: string): { source: string; text: string } | null {
   const command = /^\\(['"`^~=.]|[uvHckrbd](?![A-Za-z]))/u.exec(source);
   if (!command) return null;
   const argument =
@@ -132,6 +133,13 @@ function textAccent(source: string): { source: string; text: string } | null {
 }
 
 /** TeX control words consume their delimiter spaces; an empty group ends the word. */
+export function textSymbol(source: string) {
+  const symbol = /^\\([A-Za-z]+)(?:\{\}|[\t\r\n ]*)/u.exec(source);
+  if (symbol && Object.hasOwn(TEXT_SYMBOLS, symbol[1]!))
+    return { source: symbol[0], text: TEXT_SYMBOLS[symbol[1]!]! };
+  return null;
+}
+
 export function inlineTextToken(
   source: string,
   marks: readonly string[],
@@ -143,9 +151,8 @@ export function inlineTextToken(
   const controlSpace = /^\\(?:[ \t](?:[\t ]*)|\r?\n)/u.exec(source);
   if (controlSpace) return { source: controlSpace[0], text: " " };
   if (source.startsWith("\\,")) return { source: "\\,", text: "\u2009" };
-  const symbol = /^\\([A-Za-z]+)(?:\{\}|[\t\r\n ]*)/u.exec(source);
-  if (symbol && TEXT_SYMBOLS[symbol[1]!] !== undefined)
-    return { source: symbol[0], text: TEXT_SYMBOLS[symbol[1]!]! };
+  const symbol = textSymbol(source);
+  if (symbol) return symbol;
   if (source[0] === "~") return { source: "~", text: "\u00a0" };
   const whitespace = /^[\t\r\n ]+/u.exec(source);
   if (whitespace) return { source: whitespace[0], text: " " };

@@ -139,7 +139,7 @@ it("exposes missing targets, refuses a duplicate label and takes one not written
   const manual = page.getByRole("button", { name: "Insert", exact: true });
   const field = document.querySelector<HTMLInputElement>(".scient-writing-reference-key input")!;
   // The document's own repeated label is no target, and is not one still to be written.
-  for (const repeated of ["lost", "twice"]) {
+  for (const repeated of ["lost", "twice", "f}{n", "a,b", "a^^41"]) {
     await userEvent.fill(field, repeated);
     await expect.element(manual).toBeDisabled();
     await expect.element(page.getByText("Check for missing or duplicate keys.")).toBeVisible();
@@ -149,6 +149,8 @@ it("exposes missing targets, refuses a duplicate label and takes one not written
   expect(onInsert).not.toHaveBeenCalled();
   // Keys LaTeX accepts are taken as typed.
   await userEvent.fill(field, "sec:later&more");
+  await expect.element(manual).toBeEnabled();
+  await userEvent.fill(field, "pair{a,b}");
   await userEvent.keyboard("{Enter}");
-  expect(onInsert).toHaveBeenCalledWith("ref", "sec:later&more");
+  expect(onInsert).toHaveBeenCalledWith("ref", "pair{a,b}");
 });

@@ -1,13 +1,20 @@
-import { latexSourceArgument, maskLatexSource } from "../latexSourceSyntax";
+import { hasEditableRun } from "./inkRuns";
+import { hasTableGrid } from "../latexTableAuthoring";
+import {
+  latexDelimitedOption,
+  latexSourceArgument,
+  latexSourceCommands,
+  maskLatexSource,
+} from "../latexSourceSyntax";
 import { latexFrontMatterText } from "../latexFrontMatter";
-import { latexHeadingSource } from "../latexHeadingSource";
-import { existingStatementStyle, statementBody, statementStyle } from "./inkProse";
+import { latexHeadingLevel, latexHeadingSource } from "../latexHeadingSource";
+import { existingStatementStyle, placesProofEnd, statementBody, statementStyle } from "./inkProse";
 import { algorithmKeywords, algorithmLineLayout, parseLatexAlgorithm } from "../latexAlgorithm";
 import { latexColorBoxOpening, latexColorBoxSplit, latexColorCss } from "../latexColorBoxes";
 import { latexBasicBoxOpening } from "../latexBasicBoxes";
 import { latexFramedFigureOpening } from "../latexFramedFigure";
 import { readLatexBeamerContainer, seminarFrameSlots, TITLE_FIELDS } from "../latexBeamer";
-import { matchingEnvironmentEnd } from "./syntax";
+import { matchingEnvironmentEnd, trimSourceRange } from "./syntax";
 import { slideObject, slideTitlePicture, unnumberedAlgorithm } from "./inkSlideObjects";
 import { slideLists } from "./inkListEditing";
 import { parseBibliographyPreview } from "./rich";
@@ -28,16 +35,15 @@ import { compileScientex, type LatexVisualSourceBlock } from "../latexVisualDocu
 import {
   BlockState,
   listingTheme,
-  hasEditableRun,
   makeDisplaySymbol,
   cell,
   proseCell,
-  readListItems,
-  parseFieldLine,
-  registerCell,
+  displayCell,
+  readSubequations,
 } from "./inkFields";
 import { readRawTabular } from "./inkFloats";
-import { protectedBlockLabel } from "./inkProjection";
+import { listItems, readListBlock } from "./inkLists";
+import { protectedBlockLabel } from "./inkProtected";
 
 function resolveCssColor(expr: string, colors: Readonly<Record<string, string>>): string {
   if (!expr) return "";
@@ -140,7 +146,7 @@ function readSlideBibliography(state: BlockState, source: string, base: number):
   let cursor = meta.header.length;
   const items: InkNode[] = [];
   for (const entry of meta.entries) {
-    if (entry.displayLabel !== null || !masked.startsWith(entry.source, cursor)) return null;
+    if (entry.customLabel || !masked.startsWith(entry.source, cursor)) return null;
     const from = cursor + entry.bodyFrom,
       to = cursor + entry.bodyTo;
     items.push(cell(state, source.slice(from, to), base + from, true, false, true));
@@ -154,10 +160,11 @@ export function readDescriptionBlock(
   src: string,
   base: number,
 ): InkEmbeddedBlock | null {
-  const opening = /^\\begin\{description\}(?:\[([^\]]*)\])?/u.exec(src);
+  const opening = "\\begin{description}";
   const ending = src.lastIndexOf("\\end{description}");
-  if (!opening || ending < opening[0].length) return null;
-  const bodyFrom = opening[0].length;
+  if (!src.startsWith(opening) || ending < opening.length) return null;
+  const option = latexSourceArgument(src, opening.length, "[", "]");
+  const bodyFrom = option?.end ?? opening.length;
   const body = src.slice(bodyFrom, ending);
   const masked = maskLatexSource(body, { literals: true });
   // TeXPower may reveal the label separately from the body. The
@@ -168,37 +175,47 @@ export function readDescriptionBlock(
     setup.math.packages.loaded.has("beamertexpower") &&
     !setup.beamer.redefined.has("step") &&
     !Object.hasOwn(setup.math.macros, "step");
-  const marker = steps
-    ? /\\step\s*\{\s*\\item\s*\[([^\]]*)\]\s*\}|\\item\s*\[([^\]]*)\]/gu
-    : /\\item\s*\[([^\]]*)\]/gu;
-  const matches = [...masked.matchAll(marker)];
-  if (!matches.length || matches.length > 100) return null;
-  if (masked.slice(0, matches[0]!.index).trim()) return null;
-  const items: InkDescriptionItem[] = [];
-  for (let idx = 0; idx < matches.length; idx++) {
-    const m = matches[idx]!;
-    const itemFrom = bodyFrom + m.index!;
-    const itemTo = idx + 1 < matches.length ? bodyFrom + matches[idx + 1]!.index! : ending;
-    const bracketAt = src.indexOf("[", itemFrom);
-    const labelLen = (m[1] ?? m[2])!.length;
-    let tFrom = bracketAt + 1;
-    let tTo = tFrom + labelLen;
-    while (tFrom < tTo && /\s/u.test(src[tFrom]!)) tFrom++;
-    while (tTo > tFrom && /\s/u.test(src[tTo - 1]!)) tTo--;
-    let bFrom = itemFrom + m[0].length;
-    let bTo = itemTo;
-    while (bFrom < bTo && /\s/u.test(src[bFrom]!)) bFrom++;
-    while (bTo > bFrom && /\s/u.test(src[bTo - 1]!)) bTo--;
-    const term = cell(state, src.slice(tFrom, tTo), base + tFrom, true, false, true);
-    const itemBody = cell(state, src.slice(bFrom, bTo), base + bFrom, true, false, true);
-    items.push({ term, body: itemBody });
+  const matches: { from: number; start: number; label: { from: number; to: number } | null }[] = [];
+  let skipUntil = 0;
+  for (const { name, from, to, depth } of latexSourceCommands(body)) {
+    if (depth || from < skipUntil) continue;
+    if (name === "begin") {
+      const end = matchingEnvironmentEnd(body, from);
+      if (end === null) return null;
+      skipUntil = end;
+      continue;
+    }
+    const wrap =
+      steps && name === "step" ? /^\s*\{\s*\\item(?![A-Za-z@])/u.exec(masked.slice(to)) : null;
+    if (name !== "item" && !wrap) continue;
+    if (matches.length >= 100) return null;
+    const at = to + (wrap?.[0].length ?? 0);
+    const label = latexDelimitedOption(body, at);
+    if (!label && /^\s*\[/u.test(masked.slice(at))) return null;
+    let start = label?.end ?? at;
+    if (wrap) {
+      const end = /^\s*\}/u.exec(masked.slice(start));
+      if (!end) return null;
+      start += end[0].length;
+    }
+    matches.push({ from, start, label });
+    skipUntil = start;
   }
-  const style = /(?:^|,)\s*style\s*=\s*nextline(?:\s*,|$)/u.test(opening[1] ?? "")
+  if (!matches.length || masked.slice(0, matches[0]!.from).trim()) return null;
+  const part = (from: number, to: number) => {
+    const [start, end] = trimSourceRange(body, from, to);
+    return cell(state, body.slice(start, end), base + bodyFrom + start, true, false, true);
+  };
+  const items: InkDescriptionItem[] = matches.map(({ label, start }, index) => ({
+    term: label ? part(label.from, label.to) : { kind: "row", items: [] },
+    body: part(start, matches[index + 1]?.from ?? body.length),
+  }));
+  const style = /(?:^|,)\s*style\s*=\s*nextline(?:\s*,|$)/u.test(option?.value ?? "")
     ? ("nextline" as const)
     : ("standard" as const);
   const leftMargin =
     /(?:^|,)\s*leftmargin\s*=\s*((?:\d+(?:\.\d*)?|\.\d+)\s*(?:in|cm|mm|pt|em))(?:\s*,|$)/u
-      .exec(opening[1] ?? "")?.[1]
+      .exec(option?.value ?? "")?.[1]
       ?.replace(/\s+/gu, "");
   state.rich = true;
   return {
@@ -303,7 +320,7 @@ export function readAlgorithmBlock(
   const floating = parsed.layout.floating !== false;
   const fontSize = parsed.layout.fontSize;
   const headingText = floating
-    ? ((blockId ? state.context.algorithmNumbers.get(blockId) : undefined) ?? "Algorithm")
+    ? ((blockId ? state.context.captionNumbers.get(blockId) : undefined) ?? "Algorithm")
     : undefined;
   state.rich = true;
   return {
@@ -328,32 +345,10 @@ function readSlidePart(
   base: number,
   depth: number,
 ): InkNode | null {
-  const fields = state.fields.length;
-  const scopes = state.scopes.length;
-  const owners = state.owners.length;
-  const { offset, nestedDisplay, requiresMathLayout } = state;
-  const protectedCount = state.protectedRanges?.length ?? 0;
-  const cellCount = state.slideCells?.length ?? 0;
-  const artworkCount = state.panelArtworks?.size ?? 0;
+  const restore = state.mark();
   const part = sub.node.attrs?.lockedSource ? null : readSubBlock(state, sub, base, depth);
   if (!state.invalid && part && !(part.kind === "block" && part.block.protectedBlock)) return part;
-  for (let i = fields; i < state.ranges.length; i++) {
-    state.singleTokenRanges?.delete(state.ranges[i]!);
-    state.textArgumentRanges?.delete(state.ranges[i]!);
-  }
-  state.fields.length = state.ranges.length = fields;
-  state.scopes.length = scopes;
-  state.owners.length = owners;
-  state.offset = offset;
-  state.nestedDisplay = nestedDisplay;
-  state.requiresMathLayout = requiresMathLayout;
-  state.invalid = false;
-  if (state.slideCells) state.slideCells.length = cellCount;
-  if (state.protectedRanges) state.protectedRanges.length = protectedCount;
-  if (state.panelArtworks && state.panelArtworks.size > artworkCount) {
-    for (const key of [...state.panelArtworks.keys()].slice(artworkCount))
-      state.panelArtworks.delete(key);
-  }
+  restore();
   state.protect(base, base + sub.source.length);
   return {
     kind: "block",
@@ -806,7 +801,7 @@ export function readFramedFigure(
   };
 }
 
-function readSubBlock(
+export function readSubBlock(
   state: BlockState,
   sub: LatexVisualSourceBlock,
   absBase: number,
@@ -927,15 +922,17 @@ function readSubBlock(
     )
       return cell(state, s, absBase, true, false, true);
     if (a?.layout?.kind === "contentGroup") return cell(state, s, absBase, true, false, true);
+    // A slide overlay can *contain* the item command. Its braces then
+    // belong to the overlay, outside the ordinary list item's body.
     if (
       n.type === "latexRawBlock" &&
-      /^\\begin\{(itemize|enumerate)\}[\s\S]*\\end\{\1\}$/u.test(s)
-    ) {
+      /^\\begin\{(itemize|enumerate)\}[\s\S]*\\end\{\1\}$/u.test(s) &&
+      /\\(?:only|uncover|visible|overlay)(?![A-Za-z@])/u.test(s)
+    )
       return cell(state, s, absBase, true, false, true);
-    }
   }
   if (n.type === "paragraph") {
-    if (/\\begin\{(?:tabularx?|longtable)\}/u.test(s)) {
+    if (hasTableGrid(s)) {
       const tab = readRawTabular(state, s, absBase);
       if (tab) return { kind: "block", block: { table: tab.table, rich: true, tree: tab.tree } };
     }
@@ -951,49 +948,47 @@ function readSubBlock(
     return {
       kind: "row",
       presentation: "heading",
-      level: Number(a?.level ?? 2),
+      level: latexHeadingLevel(h.command),
       items: [
         cell(state, s.slice(h.title.from, h.title.to), absBase + h.title.from, true, false, true),
       ],
     };
   }
   if (n.type === "latexDisplayMath") {
-    const parsed = parseFieldLine(state, s, absBase);
-    if (
-      parsed.kind === "row" &&
-      parsed.items.length === 1 &&
-      parsed.items[0]!.kind === "run" &&
-      !parsed.items[0]!.math &&
-      /[\\$]/u.test(parsed.items[0]!.text)
-    )
+    const tree = displayCell(state, s, absBase);
+    if (!tree)
       return { kind: "block", block: { protectedBlock: { label: "Equation" }, tree: null } };
-    const tree = registerCell(state, parsed, s, absBase);
-    const label = /^\s*\\begin\{equation\}[\s\S]*?\\label\{([^{}\\%\s]+)\}/u.exec(s);
-    const number = label && state.context.numbers.get(label[1]!);
-    if (number) return { kind: "block", block: { tree, equationNumber: "(" + number + ")" } };
+    const { equationNumber, equationRows } = tree;
+    if (equationNumber)
+      return {
+        kind: "block",
+        block: { tree, equationNumber, ...(equationRows ? { equationRows } : {}) },
+      };
     return { kind: "row", presentation: "display", items: [tree] };
   }
   if (n.type === "orderedList" && a?.latexExamList) {
     const ex = readExamListBlock(state, s, absBase, n, depth);
     if (ex) return { kind: "block", block: ex };
   }
-  if (n.type === "bulletList" || n.type === "orderedList") {
-    const meta = a?.sourceMeta;
-    if (meta?.raw === s && Array.isArray(meta.items)) {
-      const first = state.fields.length;
-      const items = readListItems(state, s, absBase, meta.items);
-      if (items) {
-        if (state.node.attrs?.layout?.kind === "slide") {
-          const list = { items: meta.items, base: absBase, close: absBase + s.length };
-          for (let i = first; i < state.fields.length; i++) slideLists.set(state.fields[i]!, list);
-        }
-        return {
-          kind: "row",
-          presentation: n.type === "orderedList" ? "orderedList" : "list",
-          items,
-        };
+  const items = listItems(sub);
+  if (items) {
+    const first = state.fields.length;
+    const block = readListBlock(state, sub, absBase, depth, readSubBlock);
+    if (!block || block.tree?.kind !== "row") return null;
+    if (state.node.attrs?.layout?.kind === "slide") {
+      const list = { items, base: absBase, close: absBase + s.length };
+      for (let i = first; i < state.fields.length; i++) {
+        const field = state.fields[i]!;
+        if (!slideLists.has(field)) slideLists.set(field, list);
       }
     }
+    return block.listMarkers
+      ? { kind: "block", block }
+      : {
+          kind: "row",
+          presentation: block.list === "ordered" ? "orderedList" : "list",
+          items: block.tree.items,
+        };
   }
   if (a?.kind === "description") {
     const desc = readDescriptionBlock(state, s, absBase);
@@ -1051,7 +1046,7 @@ function readSubBlock(
     }
     return null;
   }
-  if (a?.kind === "table" || /\\begin\{(?:tabularx?|longtable)\}/u.test(s)) {
+  if (a?.kind === "table" || hasTableGrid(s)) {
     const tab = readRawTabular(state, s, absBase);
     if (tab) return { kind: "block", block: { table: tab.table, rich: true, tree: tab.tree } };
   }
@@ -1193,13 +1188,13 @@ function readSubBlock(
     const body = statementBody(s, env);
     const style = existingStatementStyle(env, state.context.setup);
     if (body && body.from < body.to && style) {
-      const qed = env === "proof" && /\\qedhere\s*\\\]\s*$/u.test(s.slice(body.from, body.to));
+      const qed = env === "proof" && placesProofEnd(s.slice(body.from, body.to));
       const items: InkNode[] = [];
       if (body.title) {
         items.push({
           kind: "row",
           presentation: env === "proof" ? "proofTitle" : "note",
-          items: [cell(state, body.title.value, absBase + body.title.from, true, false, true)],
+          items: [cell(state, body.title.value, absBase + body.title.from, true, false, "atoms")],
         });
       }
       items.push(cell(state, s.slice(body.from, body.to), absBase + body.from, true, qed, true));
@@ -1269,6 +1264,9 @@ function readSubBlock(
   if (a?.kind === "spacing") {
     return { kind: "block", block: { spacing: 0.6, tree: { kind: "row", items: [] } } };
   }
+  const equations =
+    n.type === "latexRawBlock" && !a?.lockedSource && readSubequations(state, s, absBase);
+  if (equations) return { kind: "row", items: [equations] };
   if (n.type === "latexRawBlock" && !/^\\begin\{/u.test(s.trim())) {
     const parsed = cell(state, s, absBase, true, false, true);
     if (hasEditableRun(parsed)) {

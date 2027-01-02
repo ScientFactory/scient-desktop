@@ -2,8 +2,20 @@ import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
 import { expect, it } from "vite-plus/test";
 import { assembleLatexProject } from "./latexProjectContext";
 import { insertionSpan } from "./latexProjectRanges";
-import { planVisualProjectEdit as plan } from "./latexProjectVisual";
+import { planVisualProjectEdit as plan, scanLatexProjectFile } from "./latexProjectVisual";
 import { createLatexEditorSourceSnapshot as snapshot } from "./latexSourceEditPlan";
+
+it.each(["verb", "lstinline", "mintinline{tex}"])(
+  "distinguishes complete and truncated %s literals when checking project inputs",
+  (command) => {
+    const open = `\\${command}|\\input{hidden}`;
+    const scan = scanLatexProjectFile(open + "|\r\n\\input{seen}");
+    expect(scan.uncertain).toBe(false);
+    expect(scan.masked).not.toContain("hidden");
+    expect(scan.masked.endsWith("\r\n\\input{seen}")).toBe(true);
+    expect(scanLatexProjectFile(open).uncertain).toBe(true);
+  },
+);
 
 const main = "root.tex";
 const twin = "Twin $\\frac{1}{2}$ here.";

@@ -4,8 +4,10 @@ import {
   type DocumentSourcePatch,
 } from "@scientfactory/scient-document/patches";
 
-import type { LatexSourceRange } from "@scientfactory/scient-document/latex";
+import { latexWithoutComments, type LatexSourceRange } from "@scientfactory/scient-document/latex";
+import { readLatexSignature } from "./latexCommandSignatures";
 export {
+  latexDelimitedOption,
   latexSourceArgument,
   latexSourceCommands,
   latexLexicalFacts,
@@ -16,7 +18,6 @@ export {
   latexCommands,
   latexDocumentBoundary,
   latexPreambleEnd,
-  latexUncertainLiterals,
   latexVerbatimArgumentEnd,
   latexSpacesEnd,
   latexFileName,
@@ -129,4 +130,64 @@ export function latexLoopEnd(clean: string, from: number): number | null {
     } else if (depth === 0 && token[0] === "\\repeat") return token.index + token[0].length;
   }
   return null;
+}
+
+// A control word's name at the end of some source, not a line break's second backslash, and
+// the same with the spaces that end it.
+const COMMAND_END = /(?<!\\)(?:\\\\)*\\[A-Za-z@]+$/u;
+const COMMAND_SPACED = /(?<!\\)(?:\\\\)*\\[A-Za-z@]+[\t ]*(?:\r?\n[\t ]*)?$/u;
+
+/**
+ * Whether `after` standing right after `before` needs an empty group to end a command's name
+ * there: a letter would join the name, and a space would be skipped as the name's end.
+ */
+export const latexNeedsCommandSeparator = (before: string, after: string) =>
+  (COMMAND_END.test(before) && /^[A-Za-z@\s]/u.test(after)) ||
+  (COMMAND_SPACED.test(before) && /^\s/u.test(after));
+
+// A slot written as a single token must still have exactly one argument
+// after an edit. Even one character can start an option (\sqrt[) or
+// extend the command name (\fracx). Only leave a plain, separate token bare.
+export const latexNeedsTokenGroup = (before: string, value: string) =>
+  !/^[a-zA-Z0-9]$/u.test(value) || latexNeedsCommandSeparator(before, value);
+
+/** Brackets and stars exposed by an edit can become part of the *preceding*
+ * command. A comment or line ending between the two does not prevent this. */
+export function latexNeedsArgumentSeparator(before: string, text: string, suffix = "") {
+  const next = (text.trimStart() || suffix.trimStart())[0];
+  if (next !== "[" && next !== "*") return false;
+  const prefix = before.includes("%") ? latexWithoutComments(before) : before;
+  if (/(?<!\\)(?:\\\\)*\\(?:\\|tabularnewline)\s*$/u.test(prefix)) return true;
+  if (next !== "[") return false;
+  if (
+    /(?<!\\)(?:\\\\)*\\(?:(?:\\|tabularnewline)\s*\*|item(?:\s*<[^<>]*>)?|begin\s*\{[^{}]*\}|toprule|midrule|bottomrule|addlinespace)\s*$/u.test(
+      prefix,
+    )
+  )
+    return true;
+  // The optional color model precedes the color, but up to two optional
+  // overhangs follow it. The cell text must start after both slots.
+  const color = prefix.lastIndexOf("\\rowcolor");
+  if (color < 0) return false;
+  const args = readLatexSignature(prefix, color + "\\rowcolor".length, "omoo");
+  return !!args?.open.length && args.end === prefix.trimEnd().length;
+}
+
+/** A section formatter that leaves the heading command and its depth
+ * intact. A layout argument containing other commands can have effects
+ * of its own, so a count of six groups alone is insufficient. */
+export function latexStandardSectionStyle(name: string, template: string) {
+  const start =
+    /^\\@startsection\s*\{([a-z]+)\}\s*\{(\d)\}\s*\{\\z@\}\s*\{([^{}]+)\}\s*\{([^{}]+)\}\s*\{(?:\s*\\(?:raggedright|normalfont|reset@font|normalsize|[lL]arge|LARGE|bfseries|bf|itshape|sffamily))+\s*\}$/u.exec(
+      template,
+    );
+  if (!start || start[1] !== name) return false;
+  const level = ["section", "subsection", "subsubsection", "paragraph", "subparagraph"].indexOf(
+    name,
+  );
+  const glue =
+    /^-?(?:\d+(?:\.\d+)?|\.\d+)ex(?:\s*\\@plus\s*-?[\d.]+ex)?(?:\s*\\@minus\s*-?[\d.]+ex)?$/u;
+  return (
+    level >= 0 && Number(start[2]) === level + 1 && glue.test(start[3]!) && glue.test(start[4]!)
+  );
 }

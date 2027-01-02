@@ -4,7 +4,13 @@ import {
   type DocumentSourceEdit,
   type DocumentSourcePatch,
 } from "@scientfactory/scient-document";
-import type { LatexSourceEdit, LatexVisualEditRequest } from "./latexSourceEditPlan";
+import { scanLatexLiterals } from "@scientfactory/scient-document/latex";
+import {
+  latexCommandBoundaryBefore,
+  withFileLineEnds,
+  type LatexSourceEdit,
+  type LatexVisualEditRequest,
+} from "./latexSourceEditPlan";
 import {
   bindProjectSpan,
   insertionSpan,
@@ -20,8 +26,6 @@ import {
   latexLoopEnd,
   latexPreambleEnd,
   latexSpacesEnd,
-  latexUncertainLiterals,
-  maskLatexSource,
 } from "./latexSourceSyntax";
 
 export interface VisualProjectFile {
@@ -179,10 +183,10 @@ export function scanLatexProjectFile(source: string): ProjectFileScan {
     scans.set(source, known);
     return known;
   }
-  const masked = maskLatexSource(source, { literals: true });
+  const { masked, uncertain } = scanLatexLiterals(source);
   const scan = {
     masked,
-    uncertain: latexUncertainLiterals(source).length > 0,
+    uncertain,
     unfollowed: UNFOLLOWED.test(masked),
     inspect: EXPANSION_COMMAND.test(masked),
   };
@@ -913,6 +917,15 @@ function equivalentRange(
     forward(right) === source[start + right]
   )
     right += 1;
+  // Inserting \begin before \end can share the line breaks and the first
+  // backslash. Moving the insertion past that backslash would split a
+  // command, so it is not another possible caret in the next file.
+  if (
+    patch.start === patch.end &&
+    right < SLIDE_LIMIT &&
+    source.slice(start, start + right).includes("\\")
+  )
+    right = Math.max(0, latexCommandBoundaryBefore(source, start + right) - start);
   let left = 0;
   while (left < SLIDE_LIMIT && end - 1 - left >= 0 && backward(left) === source[end - 1 - left])
     left += 1;
@@ -923,16 +936,6 @@ function equivalentRange(
     end,
     to: right === SLIDE_LIMIT ? source.length : end + right,
   };
-}
-
-/**
- * New text with the line end of the file it goes into. The writer reads the assembled paper, which
- * looks like CRLF as soon as one of its files is.
- */
-export function withFileLineEnds(contents: string, text: string): string {
-  return contents.includes("\n") && !contents.includes("\r\n")
-    ? text.replaceAll("\r\n", "\n")
-    : text;
 }
 
 /** Keep the exact ordered include tree, even when deleting all text in a chapter.
@@ -1106,7 +1109,9 @@ export function planVisualProjectEdit(
       )
         return refused("The live selection no longer matches this edit.");
       const expected = document.source.slice(patch.start, patch.end);
-      const replacement = withFileLineEnds(file.contents, patch.replacement);
+      const replacement = edit.preserveLineEndings
+        ? patch.replacement
+        : withFileLineEnds(file.contents, patch.replacement);
       append(span.path, { start, end, replacement, expected });
       const byAppearance = appearances.get(span.path) ?? new Map<number, string[]>();
       byAppearance.set(span.occurrence, [
@@ -1202,45 +1207,4 @@ export function planVisualProjectEdit(
       return refused(`This edit no longer matches a safe source range (${error.problem}).`);
     throw error;
   }
-}
-
-/**
- * The request for an open file's own session, carrying a project plan's already mapped patches.
- * They are physical: mapping them again by position would lose the side of an insertion at the
- * file's very start or end.
- */
-export function selectedVisualFileEdit(
-  path: string,
-  contents: string,
-  edit: PhysicalLatexSourceEdit,
-): LatexSourceEdit {
-  return {
-    source: contents,
-    patches: [],
-    physical: [{ path, documentId: edit.documentId, source: contents, patches: edit.patches }],
-  };
-}
-
-/** Plans an edit against one open file and its working owner, as the file's surface does. */
-export function planVisualFileEdit(
-  path: string,
-  file: VisualProjectFile,
-  edit: LatexSourceEdit,
-): VisualProjectEditPlan {
-  return planVisualProjectEdit(
-    {
-      source: file.contents,
-      spans: [{ from: 0, to: file.contents.length, path, sourceFrom: 0, occurrence: 1 }],
-      paths: [path],
-      missing: [],
-      absent: [],
-      incomplete: false,
-      changesIncludes: false,
-      unsettled: false,
-      errors: [],
-    },
-    edit,
-    new Map([[path, file]]),
-    path,
-  );
 }

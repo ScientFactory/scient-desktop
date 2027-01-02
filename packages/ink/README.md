@@ -1,14 +1,18 @@
 # Ink
 
-A DOM and canvas renderer for the Scientex display contract. No React, compiler or desktop runtime is required. Supply an element with a defined width and height and an editable paper, for example from an eligible Scientex session.
+A DOM renderer for the Scientex display contract. No React, compiler or desktop runtime is required. Supply an element with a defined width and height and an editable paper, for example from an eligible Scientex session.
 
 ```js
 import { mountInk } from "@scientfactory/ink";
 
 const view = mountInk(element, paper, {
-  writing: "Writing", formula: "Math", protectedContent: "Open source",
-  refused: "Could not apply this edit", unstored: "Keep a copy before closing",
-  editing: reportEditingState, hold: storePendingInput,
+  writing: "Writing",
+  formula: "Math",
+  protectedContent: "Open source",
+  refused: "Could not apply this edit",
+  unstored: "Keep a copy before closing",
+  editing: reportEditingState,
+  hold: storePendingInput,
 });
 // Inspect view.state() before closing and call view.unmount() on disposal.
 ```

@@ -1,38 +1,51 @@
 import type { MarkdownPersistenceLease } from "../../markdownEditor/persistence/markdownPersistenceRegistry";
-import { mapVisualProjectRange, type VisualProjectSource } from "../latexProjectRanges";
-import { latexOwnedSourcePatch } from "../latexSourceEditPlan";
+import type { VisualProjectSource } from "../latexProjectRanges";
 import type { SourceOwner, SourceSessionHistory } from "../sourceSessionHistory";
 import type { createInkSession } from "./inkDocument";
-import { cacheHistory, maxChars, maxSource, maxSteps, validSteps } from "./inkSavedHistory";
+import type { HistoryFileChange as Change } from "@scientfactory/scientex";
+import { cacheHistory } from "./inkSavedHistory";
 
+const maxSteps = 100;
+const maxChars = 256 * 1024;
+const maxSource = 1024 * 1024;
 type Session = ReturnType<typeof createInkSession>;
-type Change = { path: string; start: number; removed: string; inserted: string };
 type Steps = { undo: Change[][]; redo: Change[][] };
 type FileState = { path: string; source: string; revision: string };
 type SavedProject = Steps & { files: FileState[] };
 
-function cost(stack: Change[][]) {
+function cost(changes: Change[]) {
   let size = 0;
-  for (const changes of stack)
-    for (const change of changes)
-      size += change.path.length + change.removed.length + change.inserted.length;
+  for (const change of changes)
+    size += change.path.length + change.removed.length + change.inserted.length;
   return size;
 }
 
 function validStack(value: unknown, paths: Set<string>): value is Change[][] {
-  return (
-    Array.isArray(value) &&
-    value.length <= maxSteps &&
-    value.every(
-      (group: unknown) =>
-        Array.isArray(group) &&
-        group.length > 0 &&
-        group.length <= paths.size &&
-        group.every((item: Change) => paths.has(item?.path)) &&
-        validSteps(group),
-    ) &&
-    cost(value) <= maxChars
-  );
+  if (!Array.isArray(value) || value.length > maxSteps) return false;
+  let remaining = maxChars;
+  for (const group of value) {
+    if (
+      !Array.isArray(group) ||
+      !group.length ||
+      group.length > paths.size ||
+      group.length > maxSteps
+    )
+      return false;
+    for (const item of group) {
+      if (
+        !paths.has(item?.path) ||
+        !Number.isSafeInteger(item.start) ||
+        item.start < 0 ||
+        typeof item.removed !== "string" ||
+        typeof item.inserted !== "string" ||
+        item.removed === item.inserted
+      )
+        return false;
+    }
+    remaining -= cost(group);
+    if (remaining < 0) return false;
+  }
+  return true;
 }
 
 function matches(saved: unknown, files: FileState[]): saved is SavedProject {
@@ -53,69 +66,29 @@ function matches(saved: unknown, files: FileState[]): saved is SavedProject {
   );
 }
 
-// The old and new assembled offsets can be unrelated after a change to an
-// include. Resolve the common typing case directly, then diff only changed files.
-function changesBetween(before: VisualProjectSource, after: VisualProjectSource, session: Session) {
-  const changes: Change[] = [];
-  const delta = session.historyDelta();
-  for (const path of before.document.paths) {
-    const file = before.files.get(path);
-    const next = after.files.get(path);
-    if (!file?.owner || file.owner.documentId !== next?.owner?.documentId || next.truncated)
-      return null;
-    const source = file.contents;
-    if (source === next.contents) continue;
-    if (delta) {
-      const range = mapVisualProjectRange(before, {
-        snapshotId: before.editorSnapshot.id,
-        assembled: { from: delta.start, to: delta.start + delta.removed.length },
-      })?.physical;
-      if (
-        range?.path === path &&
-        source.slice(range.from, range.to) === delta.removed &&
-        source.slice(0, range.from) + delta.inserted + source.slice(range.to) === next.contents
-      ) {
-        changes.push({ ...delta, path, start: range.from });
-        continue;
-      }
-    }
-    const patch = latexOwnedSourcePatch(source, 0, source.length, next.contents);
-    if (!patch) return null;
-    changes.push({
-      path,
-      start: patch.start,
-      removed: source.slice(patch.start, patch.end),
-      inserted: patch.replacement,
-    });
+export function savedProjectHistory(
+  session: Pick<Session, "historyEntries">,
+  leases: Iterable<MarkdownPersistenceLease>,
+) {
+  const paths = new Map<string, string>();
+  for (const lease of leases) {
+    // Duplicate ownership makes the saved path ambiguous.
+    if (paths.has(lease.documentId)) return { undo: [], redo: [] };
+    paths.set(lease.documentId, lease.target.relativePath);
   }
-  return changes;
-}
-
-function advance(steps: Steps, action: "edit" | "undo" | "redo", changes: Change[]) {
-  const target = action === "undo" ? steps.redo : steps.undo;
-  if (action === "edit") steps.redo.length = 0;
-  else steps[action].pop();
-  target.push(
-    action === "undo"
-      ? changes.map(({ path, start, inserted, removed }) => ({
-          path,
-          start,
-          removed: inserted,
-          inserted: removed,
-        }))
-      : changes,
-  );
-  if (target.length > maxSteps) target.shift();
-  if (cost(target) > maxChars) {
-    let size = 0;
-    for (let i = target.length - 1; i >= 0; i--) {
-      size += cost([target[i]!]);
-      if (size > maxChars) {
-        target.splice(0, i + 1);
-        break;
-      }
+  // Never skip a gap to reach an older step at now meaningless offsets.
+  function window(forward: boolean) {
+    const steps: Change[][] = [];
+    let remaining = maxChars;
+    for (const group of session.historyEntries(forward, paths)) {
+      remaining -= cost(group);
+      if (remaining < 0 || group.length > maxSteps) break;
+      steps.push(group);
+      if (steps.length === maxSteps) break;
     }
+    return steps.reverse();
   }
+  return { undo: window(false), redo: window(true) };
 }
 
 const live = new WeakMap<
@@ -123,7 +96,7 @@ const live = new WeakMap<
   {
     current: VisualProjectSource;
     generation: number;
-    steps: Steps;
+    dirty: boolean;
   }
 >();
 
@@ -141,7 +114,7 @@ export function trackProjectHistory(
   const members = [...identity.files].sort((a, b) =>
     a.path < b.path ? -1 : a.path === b.path ? 0 : 1,
   );
-  if (members.length < 2 || members.length !== initial.document.paths.length) return;
+  if (!members.length || members.length !== initial.document.paths.length) return;
   const bound = new Map<string, MarkdownPersistenceLease>();
   for (const file of members) {
     const lease = leases.find(
@@ -167,11 +140,12 @@ export function trackProjectHistory(
   const record = {
     current: initial,
     generation,
-    steps: resume ? prior.steps : { undo: [], redo: [] },
+    // Adding or removing an include replaces the subscription after the
+    // edit. Save that step even if the user closes without typing again.
+    dirty: resume ? prior.dirty : !!(session.paper.canUndo || session.paper.canRedo),
   };
   live.set(owner, record);
   let active = true;
-  let dirty = false;
   function confirmed() {
     if (
       !active ||
@@ -207,16 +181,16 @@ export function trackProjectHistory(
     return files;
   }
   function save() {
-    if (!dirty) return;
+    if (!record.dirty) return;
     const files = confirmed();
     if (!files) return;
-    dirty = false;
-    const project = { files, undo: record.steps.undo.slice(), redo: record.steps.redo.slice() };
+    record.dirty = false;
+    const project = { files, ...savedProjectHistory(session, bound.values()) };
     void cacheHistory(key, { project, savedAt: Date.now() }).catch(() => {
-      dirty = true;
+      record.dirty = true;
     });
   }
-  if ((!prior || resume) && confirmed()) {
+  if (!record.dirty && (!prior || resume) && confirmed()) {
     void cacheHistory(key)
       .then((row) => {
         if (
@@ -230,10 +204,7 @@ export function trackProjectHistory(
         const files = confirmed();
         if (!files || !matches(row.project, files)) return;
         const { undo, redo } = row.project;
-        if (session.restoreProjectHistory(identity, undo, redo)) {
-          record.steps = { undo, redo };
-          restored();
-        }
+        if (session.restoreProjectHistory(identity, undo, redo)) restored();
       })
       .catch(() => {}); // Optional storage must never interrupt live editing.
   }
@@ -251,17 +222,11 @@ export function trackProjectHistory(
       active = false;
       return;
     }
-    const changes = changesBetween(record.current, next, session);
     record.current = next;
-    if (!changes?.length) {
-      dirty = false;
-      record.steps = { undo: [], redo: [] };
-      return;
-    }
-    advance(record.steps, session.historyChange(), changes);
-    dirty = true;
+    record.dirty = true;
     save();
   });
+  save();
   return () => {
     save();
     active = false;

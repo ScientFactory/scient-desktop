@@ -1,10 +1,26 @@
-import { listActions, editList } from "./inkListEditing";
+import { listActions, listConversion, editList } from "./inkListEditing";
 import { insertMathStructure } from "./inkMathInput";
-import { latexHeadingSource } from "../latexHeadingSource";
-import { editLatexTable, latexTableStructureEditable } from "../latexTableAuthoring";
+import {
+  LATEX_HEADING_COMMANDS,
+  latexHeadingSource,
+  patchLatexHeadingSource,
+} from "../latexHeadingSource";
+import { editTable, tableActions } from "./inkTableEditing";
 import { type InkAction, type InkPoint, type InkStyle } from "../display";
 import { type Entry } from "./inkProjection";
-import { plain, editTarget, type EditContext, type EditTarget } from "./inkEditContext";
+import {
+  canSplitRawProse,
+  plain,
+  editTarget,
+  type EditContext,
+  type EditTarget,
+} from "./inkEditContext";
+
+const headingActions = LATEX_HEADING_COMMANDS.map((command, level) => ({
+  command,
+  numbered: `heading${level}` as InkAction,
+  unnumbered: `heading${level}Unnumbered` as InkAction,
+}));
 
 const styleCommandMap: Readonly<Record<InkStyle, string>> = {
   bold: "textbf",
@@ -41,14 +57,38 @@ function unwrapStyleAt(
   return null;
 }
 
+function rawProse(entry: Entry) {
+  return entry.block.node.type === "latexRawBlock" && entry.view.richParagraph;
+}
+
+function canJoinParagraphs(left: Entry | undefined, right: Entry | undefined) {
+  if (!left || !right || !/^[ \r\n\t]*\n[ \t]*\r?\n[ \t]*$/u.test(left.gap)) return false;
+  const last = left.view.fields.at(-1);
+  const first = right.view.fields[0];
+  if (!last || !first || last.math || first.math) return false;
+  if (left.view.paragraph && right.view.paragraph) return true;
+  // The paragraph may contain objects away from the join. Only
+  // remove a gap between two literal runs at the exact source edges.
+  return (
+    (left.block.node.type === "paragraph" || rawProse(left)) &&
+    (right.block.node.type === "paragraph" || rawProse(right)) &&
+    !left.view.generatedInvocation &&
+    !right.view.generatedInvocation &&
+    last.text.length > 0 &&
+    first.text.length > 0 &&
+    left.ranges.at(-1)! + last.text.length === left.source.length &&
+    right.ranges[0] === 0
+  );
+}
+
 export function createActions(edit: EditContext) {
-  const { blocks, eol, compile, compileFresh, insertBlocksAt, commit } = edit;
+  const { blocks, compile, compileFresh, insertBlocksAt, commit } = edit;
   function actions(p: InkPoint): InkAction[] {
     const item = blocks[p.block];
     const f = item?.view.fields[p.field];
     if (!item || !f || !Number.isInteger(p.caret) || p.caret < 0 || p.caret > f.text.length)
       return [];
-    if (item.view.listing) return [];
+    if (item.view.listing || item.title || f.address) return [];
     const a: InkAction[] = ["fraction", "root", "power", "subscript"];
     if (!f.math && !item.view.table) {
       a.push("bold", "italic", "underline", "code", "strike");
@@ -70,14 +110,17 @@ export function createActions(edit: EditContext) {
     } else if (f.math && !item.view.table) {
       a.push("aligned", "cases");
     }
-    if (isPara && !item.source.includes("\n")) {
+    const singleParagraph = isPara && !item.source.includes("\n");
+    const heading = item.view.heading && latexHeadingSource(item.source);
+    if (singleParagraph || heading) {
+      for (const style of headingActions) {
+        if (style.command === "chapter" && !edit.context.chapters) continue;
+        a.push(style.numbered);
+        if (!heading?.shortTitle) a.push(style.unnumbered);
+      }
+    }
+    if (singleParagraph)
       a.push(
-        "heading1",
-        "heading2",
-        "heading3",
-        "heading1Unnumbered",
-        "heading2Unnumbered",
-        "heading3Unnumbered",
         "bulletList",
         "orderedList",
         "quote",
@@ -87,30 +130,18 @@ export function createActions(edit: EditContext) {
         "flushright",
         "center",
       );
-    }
     if (item.view.callout || item.view.alignment) {
       a.push("paragraph", "quote", "quotation", "verse", "flushleft", "flushright", "center");
     }
-    if (item.view.heading) {
-      const h = latexHeadingSource(item.source);
-      if (h && !h.label) a.push("paragraph");
-      if (h && !f.math && item.ranges[p.field]! + p.caret === h.title.to) a.push("split");
-      a.push(
-        "heading1",
-        "heading2",
-        "heading3",
-        "heading1Unnumbered",
-        "heading2Unnumbered",
-        "heading3Unnumbered",
-        "toggleHeadingNumbered",
-      );
+    if (heading) {
+      if (!heading.label && !heading.shortTitle) a.push("paragraph");
+      if (!f.math && item.ranges[p.field]! + p.caret === heading.title.to) a.push("split");
+      if (!heading.shortTitle) a.push("toggleHeadingNumbered");
     }
-    if (
-      item.view.list &&
-      !item.block.node.attrs?.latexListOptions &&
-      item.block.node.type !== "latexRichPreview"
-    ) {
-      a.push("paragraph", "bulletList", "orderedList");
+    const conversion = item.view.list && listConversion(item);
+    if (conversion) {
+      if (conversion.bodies) a.push("paragraph");
+      a.push("bulletList", "orderedList");
     }
     if ((item.view.list || item.view.slide) && !item.view.examList) listActions(item, p, a);
     // Escaped punctuation uses the rich text reader, but a literal cannot
@@ -124,54 +155,21 @@ export function createActions(edit: EditContext) {
     ) {
       a.push("split");
     }
-    if (item.view.paragraph && !f.math) {
-      a.push("split");
-      const joinable = (j: number) =>
-        blocks[j] &&
-        blocks[j + 1] &&
-        blocks[j]!.view.paragraph &&
-        blocks[j]!.view.fields.at(-1)?.math === false &&
-        blocks[j + 1]!.view.paragraph &&
-        blocks[j + 1]!.view.fields[0]?.math === false &&
-        /^[ \r\n\t]*\n[ \t]*\r?\n[ \t]*$/u.test(blocks[j]!.gap);
-      if (item.ranges[p.field] === 0 && p.caret === 0 && joinable(p.block - 1))
+    if ((item.view.paragraph && !f.math) || canSplitRawProse(item, p)) a.push("split");
+    if ((isPara || rawProse(item)) && !f.math) {
+      if (
+        item.ranges[p.field] === 0 &&
+        p.caret === 0 &&
+        canJoinParagraphs(blocks[p.block - 1], item)
+      )
         a.push("joinPrevious");
-      if (item.ranges[p.field]! + p.caret === item.source.length && joinable(p.block))
+      if (
+        item.ranges[p.field]! + p.caret === item.source.length &&
+        canJoinParagraphs(item, blocks[p.block + 1])
+      )
         a.push("joinNext");
     }
-    const cell = item.owners[p.field];
-    if (cell && item.view.table) {
-      if (!f.math && item.block.node.attrs?.sourceMeta?.columnKinds?.[cell.column] !== "S")
-        a.push("inlineMath");
-      const { row, column } = cell;
-      const rows = item.view.table.cells;
-      a.push("deleteTable");
-      if (latexTableStructureEditable(item.source, edit.doc.setup?.tableColumnTypes)) {
-        a.push(
-          "addRow",
-          "insertRowAbove",
-          "addColumn",
-          "insertColumnLeft",
-          "alignLeft",
-          "alignCenter",
-          "alignRight",
-        );
-        if (rows.length > 1 && !rows[row]!.some((c) => c.locked)) a.push("deleteRow");
-        if (
-          rows[row]!.length > 1 &&
-          !rows.some((line) => line.some((c) => c.column === column && c.locked))
-        )
-          a.push("deleteColumn");
-      }
-      const own = rows[row]?.find((c) => c.column === column);
-      if (own && (own.colSpan > 1 || own.rowSpan > 1)) a.push("unmerge");
-      else if (
-        rows[row]?.some(
-          (c) => c.column === column + 1 && !c.locked && c.colSpan === 1 && c.rowSpan === 1,
-        )
-      )
-        a.push("mergeRight");
-    }
+    tableActions(edit, item, p.field, a);
     return a;
   }
   function transform(version: number, p: InkPoint, end: number, action: InkAction) {
@@ -185,13 +183,13 @@ export function createActions(edit: EditContext) {
       changeHeading(targetEdit, action) ??
       changeContainer(targetEdit, action) ??
       changeInline(targetEdit, action) ??
-      changeTable(targetEdit, action) ??
-      false
+      editTable(edit, targetEdit, action)
     );
   }
 
   function changeStructure(targetEdit: EditTarget, action: InkAction): boolean | undefined {
     const { i, k, current, field, p, end, before } = targetEdit;
+    const eol = edit.lineEnd(i);
     const text = field.text;
     if (
       (current.view.list || current.view.slide) &&
@@ -200,6 +198,7 @@ export function createActions(edit: EditContext) {
       return editList(edit, targetEdit, action);
     }
     if (action === "split") {
+      if (canSplitRawProse(current, p)) return p.caret === end && edit.splitRawProse(p);
       if (current.view.heading) {
         // Keep the complete authored heading (including any short title,
         // star and label) and give its successor a separate paragraph id.
@@ -209,7 +208,8 @@ export function createActions(edit: EditContext) {
       const pos = current.ranges[k]!;
       const a = current.source.slice(0, pos + p.caret),
         b = current.source.slice(pos + end);
-      const left = compile(current, a, !a.trim() || plain(current), eol + eol);
+      const separator = eol + eol;
+      const left = compile(current, a, !a.trim() || plain(current), separator);
       const right = compile(current, b, !b.trim() || plain(current));
       if (!right?.view.fields.length) return false;
       return (
@@ -227,6 +227,8 @@ export function createActions(edit: EditContext) {
       const at = action === "joinPrevious" ? i - 1 : i;
       const left = blocks[at]!,
         right = blocks[at + 1]!;
+      if (rawProse(left) || rawProse(right) || left.hasOpaqueChip || right.hasOpaqueChip)
+        return edit.joinRawProse(at);
       const next = compile(
         left,
         left.source + right.source,
@@ -235,16 +237,19 @@ export function createActions(edit: EditContext) {
       );
       const fieldIndex = left.view.fields.length - 1;
       const caret = left.view.fields[fieldIndex]!.text.length;
-      if (!next?.view.fields[fieldIndex] || next.ranges[fieldIndex] !== left.ranges[fieldIndex])
+      const joined = next?.view.fields[fieldIndex];
+      if (!next || !joined || next.ranges[fieldIndex] !== left.ranges[fieldIndex]) return false;
+      if (
+        (!left.view.paragraph || !right.view.paragraph) &&
+        (joined.math ||
+          joined.text !== left.view.fields[fieldIndex]!.text + right.view.fields[0]!.text)
+      )
         return false;
-      return (
-        !!next &&
-        commit({
-          at,
-          before: { point: { ...p }, items: [left, right] },
-          after: { items: [next], point: { block: at, field: fieldIndex, caret } },
-        })
-      );
+      return commit({
+        at,
+        before: { point: { ...p }, items: [left, right] },
+        after: { items: [next], point: { block: at, field: fieldIndex, caret } },
+      });
     }
     if (action === "deleteTable") {
       if (blocks.length === 1) {
@@ -325,6 +330,7 @@ export function createActions(edit: EditContext) {
 
   function changeHeading(targetEdit: EditTarget, action: InkAction): boolean | undefined {
     const { i, current, p, before } = targetEdit;
+    const eol = edit.lineEnd(i);
     if (action === "paragraph") {
       if (current.view.callout || current.view.alignment) {
         const envMatch = /^\\begin\{([A-Za-z]+)\}\r?\n?([\s\S]*?)\r?\n?\\end\{\1\}$/u.exec(
@@ -353,14 +359,13 @@ export function createActions(edit: EditContext) {
         });
       }
       if (current.view.list) {
-        const meta = current.block.node.attrs?.sourceMeta;
-        if (!Array.isArray(meta?.items) || !meta.items.length) return false;
+        const bodies = listConversion(current)?.bodies;
+        if (!bodies) return false;
         const paras: Entry[] = [];
-        for (const [idx, entry] of meta.items.entries()) {
-          const body = current.source.slice(entry.bodyFrom, entry.bodyTo);
+        for (const [idx, body] of bodies.entries()) {
           const item = compileFresh(
             body,
-            idx === meta.items.length - 1 ? current.gap : eol + eol,
+            idx === bodies.length - 1 ? current.gap : eol + eol,
             "p" + idx,
           );
           if (!item?.view.fields.length) return false;
@@ -374,60 +379,33 @@ export function createActions(edit: EditContext) {
       }
       return false;
     }
-    if (
-      action === "heading1" ||
-      action === "heading2" ||
-      action === "heading3" ||
-      action === "heading1Unnumbered" ||
-      action === "heading2Unnumbered" ||
-      action === "heading3Unnumbered" ||
-      action === "toggleHeadingNumbered"
-    ) {
-      const cmdNames = ["section", "subsection", "subsubsection"] as const;
-      let value: string;
-      let titleOffset = 0;
-      if (current.view.heading) {
-        const h = latexHeadingSource(current.source);
-        if (!h) return false;
-        const cmd =
-          action === "toggleHeadingNumbered"
-            ? h.command
-            : cmdNames[Number(action.slice(7, 8)) - 1]!;
-        const star =
-          action === "toggleHeadingNumbered" ? !h.starred : action.endsWith("Unnumbered");
-        const prefix = "\\" + cmd + (star ? "*" : "") + "{";
-        const rest = current.source.slice(h.title.from);
-        value = prefix + rest;
-        titleOffset = prefix.length;
-      } else {
-        if (action === "toggleHeadingNumbered") return false;
-        const cmd = cmdNames[Number(action.slice(7, 8)) - 1]!;
-        const star = action.endsWith("Unnumbered");
-        const prefix = "\\" + cmd + (star ? "*" : "") + "{";
-        value = prefix + current.source + "}";
-        titleOffset = prefix.length;
-      }
-      const next = compile(current, value, false, current.gap, true);
-      if (!next?.view.fields.length) return false;
-      const target = Math.max(0, next.ranges.indexOf(titleOffset));
-      return commit({
-        at: i,
-        before,
-        after: {
-          items: [next],
-          point: {
-            block: i,
-            field: target,
-            caret: Math.min(p.caret, next.view.fields[target]!.text.length),
-          },
-        },
+    const style = headingActions.find((h) => h.numbered === action || h.unnumbered === action);
+    if (!style && action !== "toggleHeadingNumbered") return undefined;
+    let value: string | null;
+    if (current.view.heading) {
+      const h = latexHeadingSource(current.source);
+      if (!h) return false;
+      value = patchLatexHeadingSource(current.source, h, {
+        command: style?.command ?? h.command,
+        starred: style ? style.unnumbered === action : !h.starred,
+        label: h.label?.value ?? null,
       });
-    }
-    return undefined;
+    } else if (style) {
+      value = `\\${style.command}${style.unnumbered === action ? "*" : ""}{${current.source}}`;
+    } else return false;
+
+    if (!value || value === current.source) return false;
+    const next = compile(current, value, false, current.gap, true);
+    if (!next?.view.heading || !next.view.fields.length) return false;
+    const shift = value.length - current.source.length - (current.view.heading ? 0 : 1);
+    const field = Math.max(0, next.ranges.indexOf(current.ranges[p.field]! + shift));
+    const caret = Math.min(p.caret, next.view.fields[field]!.text.length);
+    return commit({ at: i, before, after: { items: [next], point: { block: i, field, caret } } });
   }
 
   function changeContainer(targetEdit: EditTarget, action: InkAction): boolean | undefined {
     const { i, k, current, p, before } = targetEdit;
+    const eol = edit.lineEnd(i);
     if (
       action === "quote" ||
       action === "quotation" ||
@@ -461,11 +439,16 @@ export function createActions(edit: EditContext) {
       const env = action === "orderedList" ? "enumerate" : "itemize";
       let value: string;
       if (current.view.list) {
-        const currentEnv = current.view.list === "ordered" ? "enumerate" : "itemize";
-        if (currentEnv === env) return true;
-        value = current.source
-          .replace("\\begin{" + currentEnv + "}", "\\begin{" + env + "}")
-          .replace("\\end{" + currentEnv + "}", "\\end{" + env + "}");
+        const conversion = listConversion(current);
+        if (!conversion) return false;
+        const { environment, close } = conversion;
+        if (environment === env) return true;
+        // A list inside can close the same environment first.
+        value =
+          `\\begin{${env}}` +
+          current.source.slice(`\\begin{${environment}}`.length, close) +
+          `\\end{${env}}` +
+          current.source.slice(close + `\\end{${environment}}`.length);
       } else {
         value = `\\begin{${env}}${eol}\\item ${current.source}${eol}\\end{${env}}`;
       }
@@ -590,66 +573,6 @@ export function createActions(edit: EditContext) {
         at: i,
         before,
         after: { items: [next], point: { block: i, field: target, caret: targetCaret } },
-      })
-    );
-  }
-
-  function changeTable(targetEdit: EditTarget, action: InkAction): boolean | undefined {
-    const { i, k, current, before } = targetEdit;
-    if (!current.owners[k]) return false;
-    const { row, column } = current.owners[k]!;
-    const change = editLatexTable(
-      current.source,
-      {
-        firstRow: row,
-        lastRow: row,
-        firstColumn: column,
-        lastColumn: column + (action === "mergeRight" ? 1 : 0),
-      },
-      action === "alignLeft" || action === "alignRight" || action === "alignCenter"
-        ? {
-            kind: "column",
-            alignment:
-              action === "alignLeft" ? "left" : action === "alignRight" ? "right" : "center",
-            width: "",
-            wrapping: "natural",
-          }
-        : action === "unmerge"
-          ? { kind: "split" }
-          : action === "mergeRight"
-            ? { kind: "merge" }
-            : {
-                kind:
-                  action === "addRow" || action === "insertRowAbove" || action === "deleteRow"
-                    ? "row"
-                    : "column-structure",
-                operation:
-                  action === "insertRowAbove" || action === "insertColumnLeft"
-                    ? "insert-before"
-                    : action.startsWith("add")
-                      ? "insert-after"
-                      : "delete",
-              },
-      {
-        ...(edit.doc.setup?.tableColumnTypes ? { types: edit.doc.setup.tableColumnTypes } : {}),
-        locked: (_, r, c) => !!current.view.table?.cells[r]?.find((x) => x.column === c)?.locked,
-      },
-    );
-    if ("error" in change) return false;
-    const next = compile(current, change.source);
-    if (!next) return false;
-    let target = next.owners.findIndex(
-      (o) =>
-        o?.row === row + Number(action === "addRow") &&
-        o.column === column + Number(action === "addColumn"),
-    );
-    if (target < 0) target = next.owners.findIndex(Boolean);
-    return (
-      target >= 0 &&
-      commit({
-        at: i,
-        before,
-        after: { items: [next], point: { block: i, field: target, caret: 0 } },
       })
     );
   }

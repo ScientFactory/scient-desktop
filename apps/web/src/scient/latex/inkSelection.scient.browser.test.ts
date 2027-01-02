@@ -4,7 +4,7 @@ import { createScientexSession } from "@scientfactory/scientex";
 import { mountInk } from "@scientfactory/ink";
 import "./scient-latex.css";
 
-function author(body: string, declarations = "") {
+function author(body: string, declarations = "", onUnavailable?: () => void) {
   const source =
     "\\documentclass{article}\n" +
     declarations +
@@ -16,6 +16,7 @@ function author(body: string, declarations = "") {
   host.style.cssText = "height:540px;width:720px";
   document.body.append(host);
   const view = mountInk(host, session.paper, {
+    ...(onUnavailable ? { onUnavailable } : {}),
     writing: "Text",
     formula: "Formula",
     protectedContent: "Protected",
@@ -62,9 +63,54 @@ function click(el: Element, altKey = false) {
 }
 const expand = "{Control>}a{/Control}";
 const shrink = "{Alt>}{Shift>}{ArrowDown}{/Shift}{/Alt}";
+it.each([
+  ["Let", "\\frac{x}{y}", "x", "{Delete}", " c"],
+  ["Let", "\\frac{x}{y}", "x", "z", " zc"],
+  ["שלום", "{xy}", "xy", "{Delete}", " c"],
+  ["שלום", "{xy}", "xy", "q", " qc"],
+  ["Let", "\\sqrt{x}", "x", "+", "+c"],
+])(
+  "keeps the preceding math command separate when replacing %s %s with %s (%s)",
+  async (start, atom, field, keys, tail) => {
+    using f = author(`${start} $a\\alpha${atom}c$ end.`);
+    const node = [...f.host.querySelectorAll("math [data-ink-field]")].find(
+      (el) => el.textContent === field,
+    )!;
+    click(node);
+    await userEvent.keyboard(expand + expand);
+    expect(copy(f.input)).toBe("$" + atom + "$");
+    await userEvent.keyboard(keys);
+    const expected = f.initial.replace(atom + "c", tail);
+    expect(f.source()).toBe(expected);
+    expect(f.view.history(false)).toBe(true);
+    expect(f.source()).toBe(f.initial);
+    expect(f.view.history(true)).toBe(true);
+    expect(f.source()).toBe(expected);
+  },
+);
+it("highlights and copies the operator as well as its script with Shift+Arrow", async () => {
+  using f = author("Let $a\\alpha_{ij}+c$ end.");
+  await userEvent.keyboard("{ArrowRight>6/}{Shift>}{ArrowRight}{/Shift}");
+  expect(f.input.value).toBe("αij");
+  expect(copy(f.input)).toBe("$\\alpha_{ij}$");
+  const mark = f.host.querySelector("[data-ink-selection]")!.getBoundingClientRect();
+  const nodes = [
+    ...f.host.querySelectorAll("math [data-ink-symbol], math [data-ink-field]"),
+  ].filter((node) => node.textContent === "α" || node.textContent === "ij");
+  expect(nodes).toHaveLength(2);
+  for (const node of nodes) {
+    const box = node.getBoundingClientRect();
+    expect(mark.left).toBeLessThanOrEqual(box.left + 1);
+    expect(mark.right).toBeGreaterThanOrEqual(box.right - 1);
+  }
+  await userEvent.keyboard("z");
+  expect(f.source()).toBe(f.initial.replace("\\alpha_{ij}", "z"));
+  expect(f.view.history(false)).toBe(true);
+  expect(f.source()).toBe(f.initial);
+});
 it("climbs from a numerator through fraction and inline math, then restores each smaller selection", async () => {
   using f = author("Before $\\frac{12}{34}+x$ after\n\nTail");
-  await userEvent.keyboard("{End}{ArrowRight}{ArrowRight}");
+  await userEvent.keyboard("{ArrowRight>9/}");
   const caret = f.input.selectionStart;
   for (const expected of [
     "$12$",
@@ -86,7 +132,7 @@ it("climbs from a numerator through fraction and inline math, then restores each
 });
 it("distinguishes a radical from its one-letter argument for cut and undo", async () => {
   using f = author("Before $\\sqrt{x}+1$ after");
-  await userEvent.keyboard("{End}{ArrowRight}");
+  await userEvent.keyboard("{ArrowRight>8/}");
   await userEvent.keyboard(expand);
   expect(copy(f.input)).toBe("$x$");
   await userEvent.keyboard("{Alt>}{Shift>}{ArrowUp}{/Shift}{/Alt}");
@@ -111,7 +157,7 @@ it("selects the complete table on Alt-click and cuts it independently of the adj
 });
 it("retains inline delimiters when pasting over an explicitly selected formula", async () => {
   using f = author("Before $x$ after");
-  await userEvent.keyboard("{End}{ArrowRight}");
+  await userEvent.keyboard("{ArrowRight>8/}");
   await userEvent.keyboard(expand + expand);
   const data = new DataTransfer();
   data.setData("application/x-scientex", "$y$");
@@ -195,7 +241,7 @@ it("double-clicks a composite matrix cell and triple-clicks the whole grid", () 
 
 it("keeps an empty inline slot after cutting only the variable", async () => {
   using f = author("Before $x$ after");
-  await userEvent.keyboard("{End}{ArrowRight}" + expand);
+  await userEvent.keyboard("{ArrowRight>8/}" + expand);
   expect(transfer(f.input, "cut").getData("application/x-scientex")).toBe("$x$");
   expect(f.source()).toBe(f.initial.replace("$x$", () => "${}$"));
   expect(f.paper.history(false)).toBe(true);
@@ -329,6 +375,7 @@ it("keeps adjacent tables distinct, including short rows, without copying the ma
   const left = "\\begin{tabular}{lcr}\\hline A&B&C\\\\D\\\\\\hline\\end{tabular}";
   const right = "\\begin{tabular}{ll}E&F\\\\G&H\\end{tabular}";
   using f = author("\\begin{figure}" + left + "\\hfill Outside " + right + "\\end{figure}");
+  expect(f.host.querySelector("table")?.textContent).toContain("Outside");
   const fields = f.paper.block(0).fields;
   expect(fields.map((x) => x.text)).toEqual(["A", "B", "C", "D", "E", "F", "G", "H"]);
   const a = { block: 0, field: 0, caret: 0 },
@@ -343,6 +390,39 @@ it("keeps adjacent tables distinct, including short rows, without copying the ma
   expect(g.paper.block(1).table).toBeDefined();
   expect(g.paper.history(false)).toBe(true);
   expect(g.source()).toBe(g.initial);
+});
+
+it("keeps notes and their source boundaries separate from a grid and its caption", () => {
+  const grid = "\\begin{tabular}{cc}Alpha&Beta\\end{tabular}";
+  for (const notes of [
+    "\\begin{minipage}{.8\\textwidth}\\footnotesize\\textit{Estimate}: $k$ is positive.\\end{minipage}",
+    "\\begin{tablenotes}[flushleft]\\footnotesize\\item[a]\\textit{Estimate}: $k$ is positive.\\item[b] Second.\\end{tablenotes}",
+  ]) {
+    using f = author(
+      "\\begin{table}\\begin{threeparttable}\\caption[Short]{Averages}\\setlength\\tabcolsep{3pt}" +
+        grid +
+        notes +
+        "\\end{threeparttable}\\end{table}",
+    );
+    const view = f.paper.block(0);
+    const point = (text: string) => ({
+      block: 0,
+      field: view.fields.findIndex((field) => field.text === text),
+      caret: 0,
+    });
+    expect(f.host.querySelector("[data-ink-table-caption]")?.textContent).toContain("Averages");
+    expect(f.host.querySelector("[data-ink-table-note]")?.textContent).toContain("Estimate");
+    expect(f.host.querySelector("[data-ink-table-note] math")).toBeTruthy();
+    if (notes.includes("\\item")) expect(f.host.textContent).toContain("Second.");
+    const start = point("Alpha"),
+      end = { ...point("Beta"), caret: 4 };
+    expect(f.paper.clipboard!(0, start, end)?.tableMarkup).toBe(grid);
+    expect(f.paper.replaceSelection!(0, start, point("Estimate"), "x")).toBe(false);
+    expect(f.paper.replace(0, { ...point("Estimate"), caret: 7 }, "Results")).toBe(true);
+    expect(f.source()).toBe(f.initial.replace("Estimate", "Results"));
+    expect(f.paper.history(false)).toBe(true);
+    expect(f.source()).toBe(f.initial);
+  }
 });
 
 it("copies just a locked image grid on Alt-click without adding an editable field", () => {
@@ -411,4 +491,22 @@ it("retains custom math in a complete imported paragraph without allowing a part
   expect(g.paper.block(0).fields).toEqual(createScientexSession(g.source()).paper.block(0).fields);
   expect(g.paper.history(false)).toBe(true);
   expect(g.source()).toBe(g.initial);
+});
+
+it("reports a refused deletion and retains the selection across protected content", async () => {
+  let refusals = 0;
+  using f = author(
+    "Before.\n\n\\begin{unrecognized}Opaque\\end{unrecognized}\n\nAfter.",
+    "",
+    () => refusals++,
+  );
+  await userEvent.keyboard(expand);
+  const selection = f.view.readSelection().selectionRange;
+  expect(selection?.to.block).toBe(2);
+  await userEvent.keyboard("{Backspace}");
+  expect(refusals).toBe(1);
+  expect(f.source()).toBe(f.initial);
+  expect(f.view.readSelection().selectionRange).toEqual(selection);
+  expect(f.view.apply("bold")).toBe(false);
+  expect(refusals).toBe(2);
 });

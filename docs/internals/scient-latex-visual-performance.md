@@ -10,13 +10,13 @@ correctly. Chat must remain usable while a long paper opens, scrolls and closes.
   associates a prepared projection with the current input. Large documents can
   use a worker. Treat a stale response as obsolete.
 - [Ink](../../packages/ink/src/VisualInk.ts) keeps a viewport with a margin,
-  reuses surviving rows and retains a bounded set for reverse scrolling. A
+  reuses surviving rows and rebuilds the rest from the document. A
   small native scroll can reuse the margin while updating the page indicator.
   Edits and resizes still require fresh layout.
-- [Layout](../../packages/ink/src/ink/layout.ts) reuses measured advances by
-  font and grapheme. A recycled canvas must match the physical size or be
-  resized. Clear pixels, labels and math content before assigning another row.
-  Check focused, selected, matched and right-to-left content on the way back.
+- [Layout](../../packages/ink/src/ink/layout.ts) estimates the height of rows
+  the browser has not laid out, reusing measured advances by font and grapheme.
+  Check focused, selected, matched and right-to-left content after scrolling
+  away and back.
 - Keep server work, PDF generation and full-document work out of ordinary
   keystrokes. Measure changes that can invalidate later content separately,
   particularly heading edits, numbering, references and table geometry.
@@ -45,20 +45,20 @@ mounts 601 paragraphs, including inline fractions. It measures 60 edits and 60
 scroll updates through layout, then checks the last row and the source. It runs
 alongside the Markdown benchmark. It excludes OS input, frame scheduling and
 presentation. The [scroll regression](../../apps/web/src/scient/latex/scientTeX/inkScrollReuse.scient.browser.test.ts)
-separately checks repaint, accessibility, selection and undo.
+separately checks scrolled rows, accessibility, selection and undo.
 
 For an end-to-end comparison in production Electron, keep the app version,
 fixture, profile setup, window size, device scale and typing pace comparable.
 Run one build at a time, reverse which build runs first between pairs, and
 keep every completed run. Use fresh disposable profiles and copies of files.
 
-| Workload          | Record and check                                                                                                                                                                              |
-| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Open and navigate | Time the first readable and editable states separately. Visit a late page, jump back, resize and compare with the same PDF revision.                                                          |
-| Type in the paper | Type 60 characters with 22 ms between keys. Check the saved bytes including untouched content. Repeat with a heading and a numbered equation.                                                 |
-| Chat              | Repeat the burst with a stationary paper, while advancing 1% of the available scroll distance per frame, then after closing it. Check draft and selection. Test submission with a local stub. |
-| Math              | Type `\alpha` with 55 ms between keys. Time acceptance with Space separately. Check preview, insertion, undo, redo, save and reopen.                                                          |
-| Scroll            | Compare short wheel movements and large jumps in both directions. Record individual slow frames as well as total work. Check that row reuse never carries over another selection or label.    |
+| Workload          | Record and check                                                                                                                                                                               |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Open and navigate | Time the first readable and editable states separately. Visit a late page, jump back, resize and compare with the same PDF revision.                                                           |
+| Type in the paper | Type 60 characters with 22 ms between keys. Check the saved bytes including untouched content. Repeat with a heading and a numbered equation.                                                  |
+| Chat              | Repeat the burst with a stationary paper, while advancing 1% of the available scroll distance per frame, then after closing it. Check draft and selection. Test submission with a local stub.  |
+| Math              | Type `\alpha` with 55 ms between keys. Time acceptance with Space separately. Check preview, insertion, undo, redo, save and reopen.                                                           |
+| Scroll            | Compare short wheel movements and large jumps in both directions. Record individual slow frames as well as total work. Check that a rebuilt row never carries over another selection or label. |
 
 Report the sample count, per-run medians, pooled median and p95 for each
 workload. Keep opening waits separate. A timer scheduled from an animation

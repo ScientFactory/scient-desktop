@@ -77,6 +77,92 @@ it("resolves local IEEE-style citations relative to the root and follows a speci
   expect(p.f.writes).toEqual([]);
 });
 
+it("reuses citation order while typing and refreshes it on insertion and undo", async () => {
+  using p = paper("See \\cite{first}.\r\n\r\n\\bibliography{refs}");
+  p.update([bib]);
+  const index = p.session.citations();
+  const keys = () =>
+    Array.from(
+      p.host.querySelectorAll<HTMLElement>("[data-ink-bibliography-key]"),
+      (el) => el.dataset.inkBibliographyKey,
+    );
+  expect(keys()).toEqual(["first"]);
+  await userEvent.click(p.host.querySelector<HTMLElement>('[data-ink-field="0"]')!);
+  await userEvent.keyboard("{Home}A");
+  expect(p.session.current().source).toBe(p.f.initial.replace("See", "ASee"));
+  expect(p.session.citations()).toBe(index);
+  expect(p.view.command({ kind: "insertCitation", key: "second" })).toBe(true);
+  expect(keys()).toEqual(["second", "first"]);
+  expect(p.session.paper.history(false)).toBe(true);
+  expect(keys()).toEqual(["first"]);
+});
+
+it("renumbers later citations when a table cell introduces the first one, including redo", () => {
+  using p = paper(
+    "\\begin{tabular}{ll}A & B \\\\ C & D\\end{tabular}\r\n\r\nSee \\cite{second}.\r\n\r\n\\bibliography{refs}",
+  );
+  p.update([bib]);
+  const { paper: model } = p.session;
+  const labels = () =>
+    Array.from(p.host.querySelectorAll('[data-ink-citation=""]'), (el) => el.textContent);
+  const check = (inserted: boolean) => {
+    const original = p.f.initial;
+    expect(p.session.current().source).toBe(
+      inserted ? original.replace("A &", "A\\cite{first} &") : original,
+    );
+    expect(labels()).toEqual(inserted ? ["[1]", "[2]"] : ["[1]"]);
+    expect(p.session.citations().map((c) => c.key)).toEqual(
+      inserted ? ["first", "second"] : ["second"],
+    );
+  };
+  check(false);
+  expect(
+    model.command!(model.revision, { block: 0, field: 0, caret: 1 }, 1, {
+      kind: "insertCitation",
+      key: "first",
+    }),
+  ).toBeTruthy();
+  check(true);
+  expect(model.history(false)).toBe(true);
+  check(false);
+  expect(model.history(true)).toBe(true);
+  check(true);
+});
+
+it("collects capitalized citations and ignores a literal command and a comment", () => {
+  using p = paper(
+    "See \\Citet[see][{p. [4]}]{first}.\r\n\r\n" +
+      "\\verb|\\cite{second}| % \\cite{unused}\r\n\r\n\\bibliography{refs}",
+    {},
+    "\\usepackage{natbib}\r\n",
+  );
+  p.update([bib]);
+  expect(p.session.citations().map((c) => c.key)).toEqual(["first"]);
+  expect(p.host.querySelector("[data-ink-bibliography-key]")?.textContent).toContain("Writer");
+});
+
+it("keeps the latest compiled labels when undo restores prose edited before the bibliography arrived", async () => {
+  using p = paper(
+    "See \\citep{first}.\r\n\r\n\\bibliography{refs}",
+    {},
+    "\\usepackage{natbib}\r\n",
+  );
+  const label = () => p.host.querySelector("[data-ink-citation]")?.textContent;
+  const compiled = (year: string) =>
+    `\\begin{thebibliography}{1}\n\\bibitem[Writer(${year})]{first}A. Writer.\n\\end{thebibliography}`;
+  await userEvent.click(p.host.querySelector<HTMLElement>('[data-ink-field="0"]')!);
+  await userEvent.keyboard("{Home}A");
+  expect(p.session.current().source).toBe(p.f.initial.replace("See", "ASee"));
+  p.update([bib], compiled("2024"));
+  expect(label()).toBe("[Writer, 2024]");
+  expect(p.session.paper.history(false)).toBe(true);
+  expect(p.session.current().source).toBe(p.f.initial);
+  expect(label()).toBe("[Writer, 2024]");
+  p.update([bib], compiled("2026"));
+  expect(p.session.paper.history(true)).toBe(true);
+  expect(label()).toBe("[Writer, 2026]");
+});
+
 it("uses the current compiled order and rejects compiled output with a different citation set", () => {
   using p = paper("See \\cite{first,second}.\r\n\r\n\\bibliography{refs}");
   const output =
@@ -90,6 +176,86 @@ it("uses the current compiled order and rejects compiled output with a different
     "updated work",
   );
   expect(p.session.current().source).toBe(p.f.initial);
+});
+
+it("aligns tags to the actual math rows and follows a starred tag", () => {
+  using p = paper(
+    "See \\ref{last}.\r\n\r\n" +
+      "Body.\r\n\r\n".repeat(30) +
+      String.raw`\begin{align}a&=b\label{one}\\c&=d\notag\\
+       e&=\begin{pmatrix}1\\2\\3\\4\\5\end{pmatrix}\label{two}\\
+       f&=g\tag*{End}\label{last}\end{align}` +
+      "\r\n\r\n" +
+      "After.\r\n\r\n".repeat(30),
+    {},
+    "\\usepackage{amsmath}\r\n",
+  );
+  const link = p.host.querySelector<HTMLElement>('[data-ink-equation-target="End"]')!;
+  link.click();
+  const tag = p.host.querySelector<HTMLElement>('[data-ink-equation="End"]')!;
+  const display = tag.parentElement!.closest("[data-ink-equation]")!;
+  const lines = display.querySelectorAll("[data-ink-aligned] > mtr");
+  const center = (element: Element) => {
+    const rect = element.getBoundingClientRect();
+    return rect.top + rect.height / 2;
+  };
+  expect(lines).toHaveLength(4);
+  for (const [index, text] of [
+    [0, "(1)"],
+    [2, "(2)"],
+    [3, "End"],
+  ] as const) {
+    const label = display.querySelector(`[data-ink-equation="${text}"]`)!;
+    expect(label.textContent).toBe(text);
+    expect(Math.abs(center(label) - center(lines[index]!))).toBeLessThan(3);
+  }
+  const viewport = p.host.getBoundingClientRect();
+  expect(center(tag)).toBeGreaterThanOrEqual(viewport.top);
+  expect(center(tag)).toBeLessThan(viewport.bottom);
+  expect(p.f.writes).toEqual([]);
+});
+
+it("places tags in one right gutter when the number of alignment points varies", () => {
+  using p = paper(
+    String.raw`\begin{align}a&=b&c&=d\\e&=f\\g&=h\end{align}`,
+    {},
+    "\\usepackage{amsmath}\r\n",
+  );
+  const display = p.host.querySelector<HTMLElement>("[data-ink-equation]")!;
+  const box = display.getBoundingClientRect();
+  const tags = [...display.querySelectorAll("[data-ink-equation]")];
+  expect(tags.map((tag) => tag.textContent)).toEqual(["(1)", "(2)", "(3)"]);
+  for (const tag of tags) {
+    const bounds = tag.getBoundingClientRect();
+    expect(Math.abs(box.right - bounds.right)).toBeLessThan(4);
+  }
+  const terms = [...display.querySelectorAll("[data-ink-aligned] > mtr:first-child mi")];
+  expect(terms).toHaveLength(4);
+  const left = terms[0]!.getBoundingClientRect().left - box.left;
+  const right = box.right - terms.at(-1)!.getBoundingClientRect().right;
+  expect(Math.abs(left - right)).toBeLessThan(4);
+});
+
+it("leaves every term and label reachable on a narrow page", () => {
+  using p = paper(
+    String.raw`\begin{align}a&=${"a+b+".repeat(44)}c\\d&=e\end{align}`,
+    {},
+    "\\usepackage{amsmath}\r\n",
+  );
+  p.host.style.width = "300px";
+  const box = p.host.querySelector<HTMLElement>("[data-ink-scrollable]")!;
+  const first = box.querySelector("mi")!;
+  const display = p.host.querySelector("[data-ink-equation]")!;
+  const last = display.querySelector('[data-ink-equation="(2)"]')!;
+  expect(first.getBoundingClientRect().left).toBeGreaterThanOrEqual(
+    box.getBoundingClientRect().left,
+  );
+  expect(box.scrollWidth).toBeGreaterThan(box.clientWidth);
+  box.scrollLeft = box.scrollWidth;
+  expect(last.getBoundingClientRect().right).toBeLessThanOrEqual(
+    display.getBoundingClientRect().right + 1,
+  );
+  expect(p.f.writes).toEqual([]);
 });
 
 it("targets separate displays inside one long proof and returns to the citation without writing", async () => {

@@ -1,14 +1,18 @@
 import {
   latexTableColumnTypes,
+  type LatexTableColumnType,
+  latexTableMultirowBody,
   latexTableRowPrefix,
-  latexTableSourceShape,
+  latexTableGrids,
+  latexTableColumns,
   latexTableSplit,
 } from "../latexTableAuthoring";
 import { latexVisualTablePresentation, tableRowRules } from "./tables";
+import { tableAnnotation, tableFrame } from "./inkTableFrame";
 import { longTableSections, longTableVisibleBody } from "../latexLongTable";
-import { latexSourceArgument, maskLatexSource } from "../latexSourceSyntax";
+import { latexSourceArgument, latexWithoutComments } from "../latexSourceSyntax";
 import { type InkBlock, type InkCell, type InkFigurePanel, type InkNode } from "../display";
-import { BlockState, cell } from "./inkFields";
+import { BlockState, cell, withTypedSpaces } from "./inkFields";
 
 export function readRawTikzFigure(state: BlockState): InkNode | null {
   const trimmed = state.source.trim();
@@ -110,6 +114,9 @@ interface RawGrid {
   from: number;
   to: number;
   long: boolean;
+  firstRow: number;
+  rowCount: number;
+  types: ReadonlyMap<string, LatexTableColumnType> | undefined;
 }
 const rawCellsByView = new WeakMap<InkCell, { from: number; to: number; grid: RawGrid }>();
 export function rawCellRange(cell: InkCell) {
@@ -164,261 +171,157 @@ export function verticalCellLabel(
   };
 }
 
-export function readRawTabular(
+export function readRawTabular(state: BlockState, src = state.source, base = 0) {
+  const restore = state.mark();
+  const result = readGrid(state, src, base);
+  if (!result) restore();
+  return result;
+}
+
+type RowRule = "none" | "thin" | "thick";
+
+// Work in the same-length visible projection so repeated headers and footers
+// stay in Source and every cell still addresses its original bytes.
+function tableRowRanges(
+  src: string,
+  { from, to, long }: Pick<RawGrid, "from" | "to" | "long">,
+  rules: RowRule[],
+  firstRow: number,
+) {
+  const parts = long ? longTableSections(src, from, to) : null;
+  if (long && !parts) return null;
+  const body = parts ? longTableVisibleBody(src, from, to, parts) : src.slice(from, to);
+  if (body === null) return null;
+  const ranges = [];
+  for (const row of latexTableSplit(body, "row")) {
+    let at = row.from;
+    let caption = false;
+    while (at < row.to) {
+      const prefix = latexTableRowPrefix(body, at, row.to);
+      if (!prefix) return null;
+      at = prefix.end;
+      const rule = prefix.rules.find((r) => r.kind === "full")?.rule;
+      if (rule)
+        rules[firstRow + ranges.length] =
+          rule === "toprule" || rule === "bottomrule" ? "thick" : "thin";
+      if (body.startsWith("\\caption", at)) {
+        const start = at + "\\caption".length;
+        const opt = latexSourceArgument(body, start, "[", "]");
+        const arg = latexSourceArgument(body, opt?.end ?? start);
+        if (arg && arg.end <= row.to) {
+          at = arg.end;
+          caption = true;
+          continue;
+        }
+      }
+      const label = /^\\label\{[^{}]*\}/u.exec(body.slice(at, row.to));
+      if (!label) break;
+      at += label[0].length;
+    }
+    // A written row break can delimit a completely empty one-column row.
+    // Keep it in the same coordinate system as the structural editor.
+    if (at < row.to || (!caption && row.next > row.to))
+      ranges.push({ from: from + at, to: from + row.to });
+  }
+  return ranges;
+}
+
+function readGrid(
   state: BlockState,
   src = state.source,
   base = 0,
 ): { tree: InkNode; table: NonNullable<InkBlock["table"]> } | null {
-  const masked = maskLatexSource(src, { literals: true });
-  const envMatch = /\\begin\{(tabularx|tabular|longtable)\}/u.exec(masked);
-  if (!envMatch) return null;
-  const env = envMatch[1]!;
-  const closeTag = `\\end{${env}}`;
-  const closeAt = masked.lastIndexOf(closeTag);
-  if (closeAt < envMatch.index) return null;
-  let cursor = envMatch.index + envMatch[0].length;
-  let width: string | null = null;
-  while (cursor < closeAt && /\s/u.test(src[cursor]!)) cursor++;
-  if (env === "tabularx") {
-    const wArg = latexSourceArgument(src, cursor);
-    if (!wArg || wArg.end > closeAt) return null;
-    width = wArg.value;
-    cursor = wArg.end;
-    while (cursor < closeAt && /\s/u.test(src[cursor]!)) cursor++;
-  }
-  if (src[cursor] === "[") {
-    const opt = latexSourceArgument(src, cursor, "[", "]");
-    if (opt && opt.end <= closeAt) {
-      cursor = opt.end;
-      while (cursor < closeAt && /\s/u.test(src[cursor]!)) cursor++;
-    }
-  }
-  const specArg = latexSourceArgument(src, cursor);
-  if (!specArg || specArg.end > closeAt) return null;
-  const colAligns: ("left" | "center" | "right")[] = [];
-  const specStr = specArg.value;
-  const hasVerticalBars = specStr.includes("|");
-  for (let si = 0; si < specStr.length; si++) {
-    const c = specStr[si]!;
-    if (c === "c") colAligns.push("center");
-    else if (c === "r") colAligns.push("right");
-    else if (c === "l" || c === "X" || c === "Y" || c === "p" || c === "m" || c === "b") {
-      colAligns.push("left");
-      if (c === "p" || c === "m" || c === "b") {
-        const nested = latexSourceArgument(specStr, si + 1);
-        if (nested) si = nested.end - 1;
-      }
-    } else if (c === "@" || c === "!") {
-      const nested = latexSourceArgument(specStr, si + 1);
-      if (nested) si = nested.end - 1;
-    }
-  }
-  const prefix = src.slice(0, envMatch.index);
-  const types = prefix.includes("\\newcolumntype")
-    ? new Map([...(state.context.setup?.tableColumnTypes ?? []), ...latexTableColumnTypes(prefix)])
-    : state.context.setup?.tableColumnTypes;
-  const style = latexVisualTablePresentation(src, state.context.preamble, types, {
-    width,
-    columnSpec: specStr,
-    openingFrom: envMatch.index,
-    endingTo: closeAt + closeTag.length,
-    to: closeAt,
-  });
-  if (style.columnAlignments.length) {
-    colAligns.length = 0;
-    colAligns.push(...style.columnAlignments);
-  }
-  if (!colAligns.length) return null;
-
-  // Parse outer caption (outside tabular body, or inside longtable header).
-  let caption: InkNode | undefined;
-  const capRe = /\\caption\b/gu;
-  let capM: RegExpExecArray | null;
-  while ((capM = capRe.exec(masked)) !== null) {
-    let after = capM.index + capM[0].length;
-    if (src[after] === "[") {
-      const opt = latexSourceArgument(src, after, "[", "]");
-      if (opt) after = opt.end;
-    }
-    const capArg = latexSourceArgument(src, after);
-    if (capArg) {
-      caption = cell(
-        state,
-        src.slice(capArg.from, capArg.to),
-        base + capArg.from,
-        true,
-        false,
-        true,
-      );
-      break;
-    }
-  }
-
-  // Resolve neighboring grids separately. Text between their matching
-  // end and begin tags belongs to neither table, even in a single float.
   const bodies = [];
-  if (/\\begin\{(?:tabularx?|longtable)\}/u.test(masked.slice(specArg.end))) {
-    let at = envMatch.index;
-    while (at < src.length) {
-      const shape = latexTableSourceShape(src.slice(at), state.context.setup?.tableColumnTypes);
-      if (!shape || !["tabular", "tabularx", "longtable"].includes(shape.environment)) break;
-      bodies.push({
-        from: at + shape.from,
-        to: at + shape.to,
-        grid: { from: at + shape.openingFrom, to: at + shape.endingTo, long: shape.long },
-        columns: shape.columns.map((c) => c.alignment),
-      });
-      at += shape.endingTo;
-    }
-  }
-  if (!bodies.length)
+  const rules: RowRule[] = [];
+  let firstRow = 0;
+  let hasVerticalBars = false;
+  let types = state.context.setup?.tableColumnTypes;
+  for (const grid of latexTableGrids(src)) {
+    if (!grid) return null;
+    const prefix = src.slice(bodies.at(-1)?.grid.to ?? 0, grid.openingFrom);
+    if (prefix.includes("\\newcolumntype"))
+      types = new Map([...(types ?? []), ...latexTableColumnTypes(prefix)]);
+    const columns = latexTableColumns(grid.spec.value, types);
+    hasVerticalBars ||= grid.spec.value.includes("|");
+    const ranges = tableRowRanges(src, grid, rules, firstRow);
+    if (!ranges?.length) return null;
     bodies.push({
-      from: specArg.end,
-      to: closeAt,
-      columns: colAligns,
-      grid: { from: envMatch.index, to: closeAt + closeTag.length, long: env === "longtable" },
+      to: grid.to,
+      grid: {
+        from: grid.openingFrom,
+        to: grid.endingTo,
+        long: grid.long,
+        firstRow,
+        rowCount: ranges.length,
+        types,
+      },
+      ranges,
+      columns,
+      spec: grid.spec.value,
+      width: grid.width,
     });
-  // Mask repeated heads and footers before splitting. Using the same-length
-  // view for trimming keeps each cell anchored to its original physical bytes.
-  const rawRows = [];
-  for (const { from, to, columns, grid } of bodies) {
-    const parts = grid.long ? longTableSections(src, from, to) : null;
-    if (grid.long && !parts) return null;
-    const body = parts ? longTableVisibleBody(src, from, to, parts) : src.slice(from, to);
-    if (body === null) return null;
-    for (const row of latexTableSplit(body, "row", from)) {
-      const line = body.slice(row.from - from, row.to - from);
-      rawRows.push({ ...row, line, columns, grid });
-    }
+    firstRow += ranges.length;
   }
+  const first = bodies[0];
+  if (!first) return null;
+  const frame = tableFrame(
+    src,
+    bodies.map((body) => body.grid),
+    state.context,
+  );
+  if (!frame) return null;
+  // Embedded tables have no top-level cell owners. Record their source
+  // boundaries so a rich text selection cannot consume an & or a row break.
+  if (base !== 0 || frame.annotations.size) state.sourceCells ??= [];
+  const cap = frame.caption?.arg;
+  const caption = cap ? cell(state, cap.value, base + cap.from, true, false, true) : undefined;
 
   const rows: InkNode[][] = [];
   const cells: InkCell[][] = [];
-  const rules: ("none" | "thin" | "thick")[] = [];
-  const covered = new Map<number, number>();
-  const gridOffsets = new Map<RawGrid, number>();
-  let gridStart = -1;
-  let sawHeaderRule = false;
-  for (const rawRow of rawRows) {
-    if (gridStart !== rawRow.grid.from) {
-      covered.clear();
-      gridStart = rawRow.grid.from;
-      gridOffsets.set(rawRow.grid, rows.length);
-    }
-    let rFrom = rawRow.from;
-    const rTo = rawRow.to;
-    // Consume prefixes in the visible projection. A rule before a masked
-    // repeated header and the first body cell can share a physical row.
-    while (rFrom < rTo) {
-      const prefix = latexTableRowPrefix(rawRow.line, rFrom - rawRow.from);
-      if (!prefix) return null;
-      rFrom = rawRow.from + prefix.end;
-      const rule = prefix.rules.find((r) => r.kind === "full")?.rule;
-      if (rule) {
-        rules[rows.length] = rule === "toprule" || rule === "bottomrule" ? "thick" : "thin";
-        if (rows.length === 1) sawHeaderRule = true;
-      }
-      const slice = src.slice(rFrom, rTo);
-      if (slice.startsWith("\\caption")) {
-        let after = rFrom + "\\caption".length;
-        if (src[after] === "[") {
-          const opt = latexSourceArgument(src, after, "[", "]");
-          if (opt && opt.end <= rTo) after = opt.end;
-        }
-        const capArg = latexSourceArgument(src, after);
-        if (capArg && capArg.end <= rTo) {
-          rFrom = capArg.end;
-          continue;
-        }
-      }
-      const lbl = /^\\label\{[^{}]*\}/u.exec(slice);
-      if (lbl) {
-        rFrom += lbl[0].length;
-        continue;
-      }
-      break;
-    }
-    if (rFrom >= rTo) continue;
-
-    const rawCells = latexTableSplit(src.slice(rFrom, rTo), "&", rFrom);
-    const rIndex = rows.length;
-    const rowNodes: InkNode[] = [];
-    const rowDetails: InkCell[] = [];
-    let colCursor = 0;
-    for (const rc of rawCells) {
-      let cf = rc.from;
-      let ct = rc.to;
-      while (cf < ct && /\s/u.test(src[cf]!)) cf++;
-      while (ct > cf && /\s/u.test(src[ct - 1]!)) ct--;
-      let colSpan = 1;
-      let rowSpan = 1;
-      let align = rawRow.columns[colCursor] ?? "left";
-      const mcMatch = /^\\multicolumn\{(\d+)\}/u.exec(src.slice(cf, ct));
-      if (mcMatch) {
-        const specA = latexSourceArgument(src, cf + mcMatch[0].length);
-        const bodyA = specA && latexSourceArgument(src, specA.end);
-        if (specA && bodyA && bodyA.end <= ct) {
-          colSpan = Math.max(1, Number(mcMatch[1]));
-          if (specA.value.includes("c")) align = "center";
-          else if (specA.value.includes("r")) align = "right";
-          else if (specA.value.includes("l")) align = "left";
-          cf = bodyA.from;
-          ct = bodyA.to;
-          while (cf < ct && /\s/u.test(src[cf]!)) cf++;
-          while (ct > cf && /\s/u.test(src[ct - 1]!)) ct--;
-        }
-      }
-      if ((covered.get(colCursor) ?? 0) > rIndex && !src.slice(cf, ct).trim()) {
-        colCursor += colSpan;
-        continue;
-      }
-      // Unwrap optional outer size command around \multirow (e.g. \footnotesize{\multirow{1.2}{1.3cm}{...}})
-      const sizeWrap =
-        /^\\(?:tiny|scriptsize|footnotesize|small|normalsize|large|Large|LARGE|huge|Huge)(?![A-Za-z@])/u.exec(
-          src.slice(cf, ct),
-        );
-      if (sizeWrap) {
-        const sizeArg = latexSourceArgument(src, cf + sizeWrap[0].length);
-        if (
-          sizeArg &&
-          sizeArg.end <= ct &&
-          !src.slice(sizeArg.end, ct).trim() &&
-          /^\s*\\multirow(?![A-Za-z@])/u.test(src.slice(sizeArg.from, sizeArg.to))
-        ) {
-          cf = sizeArg.from;
-          ct = sizeArg.to;
-          while (cf < ct && /\s/u.test(src[cf]!)) cf++;
-          while (ct > cf && /\s/u.test(src[ct - 1]!)) ct--;
-        }
-      }
-      // Unwrap \multirow[vpos]{rows}[struts]{width}[move]{body} so cells edit and render natively
-      const mrMatch = /^\\multirow(?![A-Za-z@])/u.exec(src.slice(cf, ct));
-      if (mrMatch) {
-        let p = cf + mrMatch[0].length;
-        const vpos = latexSourceArgument(src, p, "[", "]");
-        if (vpos && vpos.end <= ct) p = vpos.end;
-        const rowsA = latexSourceArgument(src, p);
-        if (rowsA && rowsA.end <= ct) {
-          p = rowsA.end;
-          const struts = latexSourceArgument(src, p, "[", "]");
-          if (struts && struts.end <= ct) p = struts.end;
-          const widthA = latexSourceArgument(src, p);
-          if (widthA && widthA.end <= ct) {
-            p = widthA.end;
-            const move = latexSourceArgument(src, p, "[", "]");
-            if (move && move.end <= ct) p = move.end;
-            const bodyA = latexSourceArgument(src, p);
-            if (bodyA && bodyA.end <= ct && !src.slice(bodyA.end, ct).trim()) {
-              const span = Number(rowsA.value);
-              if (Number.isInteger(span) && span > 1 && span <= rawRows.length - rIndex) {
-                rowSpan = span;
-                for (
-                  let column = colCursor;
-                  column < Math.min(colCursor + colSpan, rawCells.length);
-                  column++
-                )
-                  covered.set(column, rIndex + span);
-              }
+  // Register fields in reading order so keyboard navigation reaches an
+  // intervening note or caption before the next grid's first cell.
+  const annotations = new Map<number, InkNode[]>();
+  const readGap = (index: number) => {
+    const parts = frame.annotations.get(index);
+    if (!parts) return true;
+    if (annotations.has(rows.length)) return false;
+    annotations.set(
+      rows.length,
+      parts.map((part) => tableAnnotation(state, src, base, part)),
+    );
+    return true;
+  };
+  for (const [index, { grid, columns, ranges }] of bodies.entries()) {
+    if (!readGap(index)) return null;
+    const covered = new Map<number, number>();
+    for (const { from: rFrom, to: rTo } of ranges) {
+      const rawCells = latexTableSplit(src.slice(rFrom, rTo), "&", rFrom);
+      const rIndex = rows.length;
+      const rowNodes: InkNode[] = [];
+      const rowDetails: InkCell[] = [];
+      let colCursor = 0;
+      for (const rc of rawCells) {
+        let cf = rc.from;
+        let ct = rc.to;
+        while (cf < ct && /\s/u.test(src[cf]!)) cf++;
+        while (ct > cf && /\s/u.test(src[ct - 1]!)) ct--;
+        let colSpan = 1;
+        let rowSpan = 1;
+        const column = columns?.[colCursor];
+        let align = column?.alignment ?? "left";
+        const mcMatch = /^\\multicolumn\{(\d+)\}/u.exec(src.slice(cf, ct));
+        if (mcMatch) {
+          const specA = latexSourceArgument(src, cf + mcMatch[0].length);
+          const bodyA = specA && latexSourceArgument(src, specA.end);
+          if (specA && bodyA && bodyA.end <= ct) {
+            colSpan = Number(mcMatch[1]);
+            if (!Number.isSafeInteger(colSpan) || colSpan < 1 || colSpan > 1000) return null;
+            if (specA.value.includes("c")) align = "center";
+            else if (specA.value.includes("r")) align = "right";
+            else if (specA.value.includes("l")) align = "left";
+            // The span determines the position of the next column, even when
+            // extra content prevents editing just the header's argument.
+            if (!latexWithoutComments(src.slice(bodyA.end, ct)).trim()) {
               cf = bodyA.from;
               ct = bodyA.to;
               while (cf < ct && /\s/u.test(src[cf]!)) cf++;
@@ -426,64 +329,121 @@ export function readRawTabular(
             }
           }
         }
-      }
-      const start = state.fields.length;
-      const saved = state.offset;
-      const prior = state.invalid;
-      state.invalid = false;
-      let content: InkNode | null = null;
-      if (cf <= ct) {
-        content = cell(state, src.slice(cf, ct), base + cf, true, false, true, true);
-        if (state.invalid) {
-          content = null;
-          state.fields.length = state.ranges.length = start;
-          while (state.scopes.length && state.scopes.at(-1)!.first >= start) state.scopes.pop();
-          state.offset = saved;
-        } else if (base === 0) {
-          for (let j = start; j < state.fields.length; j++) {
-            state.owners[j] = { row: rIndex, column: colCursor, loc: { from: cf, to: ct } };
-            state.fields[j] = { ...state.fields[j]!, cell: { row: rIndex, column: colCursor } };
+        if ((covered.get(colCursor) ?? 0) > rIndex && !src.slice(cf, ct).trim()) {
+          colCursor += colSpan;
+          continue;
+        }
+        // Unwrap optional outer size command around \multirow (e.g. \footnotesize{\multirow{1.2}{1.3cm}{...}})
+        const sizeWrap =
+          /^\\(?:tiny|scriptsize|footnotesize|small|normalsize|large|Large|LARGE|huge|Huge)(?![A-Za-z@])/u.exec(
+            src.slice(cf, ct),
+          );
+        if (sizeWrap) {
+          const sizeArg = latexSourceArgument(src, cf + sizeWrap[0].length);
+          if (
+            sizeArg &&
+            sizeArg.end <= ct &&
+            !src.slice(sizeArg.end, ct).trim() &&
+            /^\s*\\multirow(?![A-Za-z@])/u.test(src.slice(sizeArg.from, sizeArg.to))
+          ) {
+            cf = sizeArg.from;
+            ct = sizeArg.to;
+            while (cf < ct && /\s/u.test(src[cf]!)) cf++;
+            while (ct > cf && /\s/u.test(src[ct - 1]!)) ct--;
           }
         }
+        const multirow = latexTableMultirowBody(src, cf);
+        if (multirow && multirow.end <= ct && !src.slice(multirow.end, ct).trim()) {
+          const span = multirow.rows;
+          if (
+            Number.isInteger(span) &&
+            span > 1 &&
+            rIndex + span <= grid.firstRow + grid.rowCount
+          ) {
+            rowSpan = span;
+            for (let column = colCursor; column < colCursor + colSpan; column++)
+              covered.set(column, rIndex + span);
+          }
+          cf = multirow.from;
+          ct = multirow.to;
+          while (cf < ct && /\s/u.test(src[cf]!)) cf++;
+          while (ct > cf && /\s/u.test(src[ct - 1]!)) ct--;
+        }
+        const start = state.fields.length;
+        const prior = state.invalid;
+        let content: InkNode | null = null;
+        if (cf <= ct) {
+          const restore = state.mark();
+          state.invalid = false;
+          const typed = withTypedSpaces(state, { from: base + cf, to: base + ct });
+          cf = typed.from - base;
+          ct = typed.to - base;
+          content = cell(state, src.slice(cf, ct), base + cf, true, false, true, true);
+          if (state.invalid) {
+            content = null;
+            restore();
+          } else if (base === 0) {
+            state.ownTableCell(
+              start,
+              rIndex,
+              colCursor,
+              { from: cf, to: ct },
+              mcMatch ? undefined : column?.kind,
+            );
+          }
+        }
+        state.invalid = prior;
+        const detail: InkCell = {
+          column: colCursor,
+          colSpan,
+          rowSpan,
+          alignment: align,
+          locked: !content,
+          ...(!content ? verticalCellLabel(state, src.slice(cf, ct)) : {}),
+        };
+        if (base === 0) rawCellsByView.set(detail, { from: rc.from, to: rc.to, grid });
+        rowDetails.push(detail);
+        rowNodes.push(content ?? { kind: "row", items: [] });
+        colCursor += colSpan;
       }
-      state.invalid = prior;
-      const detail: InkCell = {
-        column: colCursor,
-        colSpan,
-        rowSpan,
-        alignment: align,
-        locked: !content,
-        ...(!content ? verticalCellLabel(state, src.slice(cf, ct)) : {}),
-      };
-      if (base === 0) rawCellsByView.set(detail, { from: rc.from, to: rc.to, grid: rawRow.grid });
-      rowDetails.push(detail);
-      rowNodes.push(content ?? { kind: "row", items: [] });
-      colCursor += colSpan;
-    }
-    if (rowNodes.length || colCursor) {
       cells.push(rowDetails);
       rows.push(rowNodes);
     }
   }
-  if (!rows.length) return null;
+  if (!rows.length || !readGap(bodies.length)) return null;
   const spacing: ReturnType<typeof tableRowRules>["spacing"] = [];
-  const grids = [...gridOffsets];
-  for (const [i, [grid, offset]] of grids.entries()) {
+  for (const { grid } of bodies) {
+    const offset = grid.firstRow;
     const raw = src.slice(grid.from, grid.to);
     if (!grid.long && !/\\(?:cmidrule|cline|addlinespace)\b/u.test(raw)) continue;
-    const end = grids[i + 1]?.[1] ?? rows.length;
-    const data = tableRowRules(raw, end - offset, state.context.setup?.tableColumnTypes);
-    const foot = data.rules[end - offset];
-    if (foot) rules[end] ??= foot === "toprule" || foot === "bottomrule" ? "thick" : "thin";
+    const data = tableRowRules(raw, grid.rowCount, grid.types);
+    const foot = data.rules[grid.rowCount];
+    if (foot)
+      rules[offset + grid.rowCount] ??=
+        foot === "toprule" || foot === "bottomrule" ? "thick" : "thin";
     data.spacing.forEach((value, i) => {
       spacing[offset + i] = value;
     });
   }
   const builtTable: NonNullable<InkBlock["table"]> = {
     cells,
+    ...(annotations.size ? { annotations } : {}),
     ...(spacing.length ? { spacing } : {}),
-    header: sawHeaderRule,
-    ...(bodies.length === 1 ? { presentation: tablePresentation(state, style) } : {}),
+    header: !!rules[1],
+    ...(bodies.length === 1
+      ? {
+          presentation: tablePresentation(state, {
+            ...latexVisualTablePresentation(src, state.context.preamble, types, {
+              width: first.width,
+              columnSpec: first.spec,
+              openingFrom: first.grid.from,
+              endingTo: first.grid.to,
+              to: first.to,
+            }),
+            captionAfter: !!cap && cap.from >= first.grid.to,
+          }),
+        }
+      : {}),
     ...(caption ? { caption } : {}),
     ...(rules.length ? { rules } : {}),
     ...(!hasVerticalBars ? { borderless: true } : {}),

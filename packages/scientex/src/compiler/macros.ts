@@ -7,6 +7,7 @@ import {
 import { latexDocumentNames } from "../latexDocumentRedefinitions";
 import { type LatexVisualSetup } from "./model";
 import { latexDocumentNamesInForce } from "../latexBlockSwitches";
+import { MATH_ALPHABET_COMMANDS } from "../mathAlphabets";
 import { MATH_SYMBOLS } from "../mathSymbols";
 import { LATEX_INLINE_MARKS, latexTextDeclarationAt } from "../latexTextFormatting";
 import { TEXT_ACCENTS, TEXT_SYMBOLS } from "./tokens";
@@ -177,17 +178,19 @@ export function visualMathCommandNames(): ReadonlySet<string> {
 
 // Commands a replacement may use and still end with its call: arguments, symbols and
 // self-contained formatting. Declarations such as `\\bfseries` reach past the call.
-const INERT_REPLACEMENT_COMMANDS = new Set(
-  (
+const INERT_REPLACEMENT_COMMANDS = new Set([
+  ...MATH_ALPHABET_COMMANDS,
+  ...(
     "mathbb mathcal mathbf mathrm mathit mathsf mathtt mathfrak mathscr boldsymbol bm " +
     "operatorname ensuremath text mbox xspace ref eqref cref Cref autoref pageref cite " +
     "citep citet url frac dfrac tfrac sqrt left right middle ldots dots cdots vdots ddots " +
     "quad qquad arabic roman Roman alph Alph fnsymbol clearpage cleardoublepage newpage"
   ).split(" "),
-);
+]);
 
 // Inert commands that read braced arguments, and how many.
 const INERT_ARGUMENT_COUNTS: Readonly<Record<string, number>> = {
+  ...Object.fromEntries(MATH_ALPHABET_COMMANDS.map((name) => [name, 1])),
   ...Object.fromEntries(
     (
       "mathbb mathcal mathbf mathrm mathit mathsf mathtt mathfrak mathscr boldsymbol bm " +

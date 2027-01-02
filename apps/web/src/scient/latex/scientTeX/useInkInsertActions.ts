@@ -7,8 +7,11 @@ import type { InkToolActions } from "./useInkFormatting";
 interface InsertDialogs {
   setup: LatexVisualDocument["setup"];
   canInsertFigure: boolean;
+  /** Results live in a project's Compute record; a document outside one has none to insert. */
+  hasResults: boolean;
   readSelectedText: () => string;
   openFigure: () => void;
+  openResult: () => void;
   openReference: (mode: "reference" | "citation") => void;
   openLink: (text: string) => void;
   openBibliography: () => void;
@@ -44,6 +47,21 @@ export function useInkInsertActions(
         : gt`Choose a root document before inserting a figure.`,
       run: dialogs.openFigure,
     },
+    ...(dialogs.hasResults
+      ? [
+          {
+            id: "result",
+            label: gt`Result`,
+            description: gt`A value, table or figure from a script run`,
+            group: "Objects",
+            disabled: !dialogs.canInsertFigure,
+            disabledReason: dialogs.canInsertFigure
+              ? undefined
+              : gt`Choose a root document before inserting a result.`,
+            run: dialogs.openResult,
+          },
+        ]
+      : []),
     ...statements.map((environment) => ({
       id: environment,
       label: environment[0]!.toUpperCase() + environment.slice(1),

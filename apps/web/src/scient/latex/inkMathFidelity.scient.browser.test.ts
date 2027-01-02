@@ -1,12 +1,14 @@
 import { expect, it, vi } from "vite-plus/test";
+import { userEvent } from "vitest/browser";
 import { mountInk } from "@scientfactory/ink";
 import { createInkSession } from "./scientTeX/inkDocument";
+import { createMathRenderer } from "./scientTeX/mathRenderer";
 import { rangeFixture } from "./scientTeXRangeFixture";
 import "./scient-latex.css";
 import "katex/dist/katex-swap.min.css";
 
-function formula(body: string) {
-  const f = rangeFixture(body);
+function formula(body: string, font = "", declarations = "") {
+  const f = rangeFixture(body, declarations);
   const session = createInkSession(f.doc, f.read().editorSnapshot, {
     read: f.read,
     write: f.write,
@@ -14,6 +16,7 @@ function formula(body: string) {
   });
   const host = document.createElement("div");
   host.style.cssText = "height:540px;width:840px";
+  host.style.setProperty("--scient-latex-font-family", font);
   document.body.append(host);
   const view = mountInk(host, session.paper, {
     writing: "Text",
@@ -23,6 +26,7 @@ function formula(body: string) {
     unstored: "Unstored",
     editing: () => {},
     hold: () => true,
+    renderMath: createMathRenderer(),
   });
   return {
     host,
@@ -34,6 +38,25 @@ function formula(body: string) {
     },
   };
 }
+
+it("shortens underlines and sizes medium formulas in math", async () => {
+  using f = formula(
+    String.raw`\[\ushort{xy}+\ushortdw{z}+\mfrac{a}{b}\]`,
+    "",
+    String.raw`\usepackage{ushort,nccmath}`,
+  );
+  await vi.waitFor(() => expect(f.host.querySelector("mfrac")).toBeTruthy());
+  const rules = [...f.host.querySelectorAll<MathMLElement>("munder > mrow")];
+  expect(rules.map((r) => r.style.backgroundSize)).toEqual([
+    "80% 0.04em",
+    "calc(100% - 0.1em) 0.04em",
+    "calc(100% - 0.1em) 0.04em",
+  ]);
+  const raised = f.host.querySelector("mpadded")!;
+  expect(raised.getAttribute("voffset")).toBe("0.05em");
+  const size = (el: Element) => parseFloat(getComputedStyle(el).fontSize);
+  expect(size(raised.querySelector("mfrac")!) / size(raised)).toBeCloseTo(0.8);
+});
 
 async function visibleGrid(host: HTMLElement) {
   await document.fonts.ready;
@@ -123,10 +146,98 @@ it("distinguishes ordinary, explicit-sized and automatic norm pairs from relatio
   expect(bars[4]!.getBoundingClientRect().height).toBeGreaterThan(
     bars[0]!.getBoundingClientRect().height,
   );
-  for (const op of f.host.querySelectorAll("mo")) {
-    if (op.textContent === "∣" || op.textContent === "∥")
-      expect(op.hasAttribute("lspace")).toBe(false);
-  }
+  // As relations they have the space of one on both sides. A bar around contents has none.
+  const space = (text: string) =>
+    [...f.host.querySelectorAll("mo")]
+      .filter((n) => n.textContent === text)
+      .map((n) => n.getAttribute("lspace") + " " + n.getAttribute("rspace"));
+  expect([...space("∥"), ...space("∣")]).toEqual(["0.27778em 0.27778em", "0.27778em 0.27778em"]);
+  expect(space("‖").slice(0, 1)).toEqual(["0 0"]);
+});
+
+const raw = String.raw;
+it("preserves color scopes in editable math, including text and macro arguments", () => {
+  using f = formula(
+    raw`\[\textcolor{red}{x} + {\color{river}y + \textcolor[RGB]{24,32,48}{z} + a} + b + \highlight{c} + \text{\color{red}red\textcolor{blue}{word}}\]`,
+    "",
+    raw`\usepackage{xcolor}
+\definecolor{river}{HTML}{006688}
+\newcommand{\highlight}[1]{\textsf{\textcolor{river}{#1}}}`,
+  );
+  const math = f.host.querySelector("math")!;
+  const color = (value: string) => {
+    const token = [...math.querySelectorAll("mi, mtext")].find((e) => e.textContent === value);
+    expect(token, value).toBeDefined();
+    return getComputedStyle(token!).color;
+  };
+  expect(color("x")).toBe("rgb(255, 0, 0)");
+  expect(color("z")).toBe("rgb(24, 32, 48)");
+  for (const letter of ["y", "a", "c"]) expect(color(letter)).toBe("rgb(0, 102, 136)");
+  expect(color("b")).toBe(getComputedStyle(math).color);
+  expect(color("red")).toBe("rgb(255, 0, 0)");
+  expect(color("word")).toBe("rgb(0, 0, 255)");
+});
+
+it("keeps text scripts upright and positions them in prose and in equations", () => {
+  using f = formula(
+    raw`Water H\textsubscript{2}O at $v\textsubscript{rel}+b\textsuperscript{max}$.`,
+  );
+  expect(f.host.querySelector("sub")?.textContent).toBe("2");
+  const label = f.host.querySelector("msub mtext")!;
+  const exponent = f.host.querySelector("msup mtext")!;
+  expect(label.textContent).toBe("rel");
+  expect(exponent.textContent).toBe("max");
+  expect(label.getBoundingClientRect().top).toBeGreaterThan(exponent.getBoundingClientRect().top);
+});
+// From the left edge of one letter to the left edge of another, in em, in pdfTeX with Latin
+// Modern at 10pt. The letters have no italic correction, which the bundled faces leave out.
+const distances = [
+  // Typed in one field, in neighbouring fields, and around groups.
+  [raw`a+(b)+c`, "ac", 4.18],
+  [raw`(a,b)=(c,d)`, "ad", 4.391],
+  [raw`\hat{a}+b`, "ab", 1.751],
+  [raw`a\times b`, "ab", 1.751],
+  [raw`a\left(b\right)c`, "ac", 2.069],
+  [raw`a\log b`, "ab", 2.152],
+  // A sign without an operand on one side has no space there.
+  [raw`a=\pm b`, "ab", 2.64],
+  [raw`a\otimes -b`, "ab", 2.529],
+  [raw`a=\overset{k}{+}b`, "ab", 2.64],
+  // Relations share one space, and have none beside a fence.
+  [raw`a=\stackrel{k}{=}b`, "ab", 2.64],
+  [raw`a,\overset{k}{=}b`, "ab", 2.029],
+  [raw`a(=)b`, "ab", 2.084],
+  // The author chooses the class.
+  [raw`a\mathrel{\overset{k}{b}}c`, "ac", 1.513],
+  [raw`a{=}c`, "ac", 1.306],
+  [raw`a\textcolor{red}{\to}b`, "ab", 1.529],
+  [raw`a\mathrel{\xrightarrow{k}}b`, "ab", 2.084],
+  [raw`a{\xrightarrow{k}}b`, "ab", 1.529],
+  [raw`\begin{aligned}a&=b\\c&=d\end{aligned}`, "cd", 1.766],
+] as const;
+
+it("sets the atoms of inline and display formulas at TeX's distances", async () => {
+  for (const [body, [from, to], distance] of distances)
+    for (const shown of [`Let $${body}$ hold.`, `\\[${body}\\]`]) {
+      using f = formula(shown, "'Latin Modern Roman',serif");
+      await Promise.all([...document.fonts].map((face) => face.load().catch(() => undefined)));
+      const math = f.host.querySelector("math")!;
+      const atoms = [...math.querySelectorAll("mi")];
+      const x = (text: string) =>
+        atoms.find((atom) => atom.textContent === text)!.getBoundingClientRect().left;
+      const across = (x(to!) - x(from!)) / parseFloat(getComputedStyle(math).fontSize);
+      expect(Math.abs(across - distance), `${shown}: ${across}`).toBeLessThan(0.02);
+    }
+});
+
+it("gives operators in a script no space, and a named one a thin space", () => {
+  using f = formula(raw`$x^{a+b\le c,d}+y_{a\log b}$`);
+  const space = (text: string) => {
+    const op = [...f.host.querySelectorAll("mo")].find((n) => n.textContent === text)!;
+    return [op.getAttribute("lspace"), op.getAttribute("rspace")];
+  };
+  for (const text of ["≤", ","]) expect(space(text)).toEqual(["0", "0"]);
+  expect(space("log")).toEqual(["0.16667em", "0.16667em"]);
 });
 
 it("preserves display style locally within a cases cell and stacks a multi-line index", () => {
@@ -138,6 +249,69 @@ it("preserves display style locally within a cases cell and stacks a multi-line 
   expect(getComputedStyle(op).mathStyle).toBe("normal");
   expect(getComputedStyle(op.closest("mtd")!.nextElementSibling!).mathStyle).toBe("compact");
   expect(f.host.querySelector("[data-ink-chip]")).toBeNull();
+});
+
+it.each([raw`\[%\]`, raw`\begin{equation}%\end{equation}`])(
+  "sets matrix and cases rows one text line apart in %s",
+  (display) => {
+    for (const env of ["pmatrix", "cases"]) {
+      const grid = String.raw`\begin{${env}}a&b\\c&e\end{${env}}`;
+      using f = formula(
+        display.replace("%", () => grid),
+        "'Latin Modern Roman',serif",
+      );
+      const [a, , c] = [...f.host.querySelectorAll("mi")];
+      const em = parseFloat(getComputedStyle(a!).fontSize);
+      const pitch = (c!.getBoundingClientRect().top - a!.getBoundingClientRect().top) / em;
+      expect(pitch, env).toBeGreaterThan(1.15);
+      expect(pitch, env).toBeLessThan(1.35);
+    }
+  },
+);
+
+it("keeps a right prime beside the sum while the index stays below in display math", () => {
+  using f = formula(raw`\[\sideset{}{'}\sum_{n}\]`);
+  const equation = f.host.querySelector("math")!;
+  const sum = equation.querySelector("mo")!;
+  expect(sum.textContent).toBe("∑");
+  const prime = equation.querySelector("msup")?.lastElementChild;
+  expect(prime?.textContent).toBe("′");
+  const index = equation.querySelector("munder")?.lastElementChild;
+  expect(index?.textContent).toBe("n");
+  const box = sum.getBoundingClientRect();
+  expect(prime!.getBoundingClientRect().left).toBeGreaterThan(box.left + box.width / 2);
+  expect(index!.getBoundingClientRect().top).toBeGreaterThan(box.top + box.height / 2);
+  expect(f.paper.block(0).fields.map((field) => field.text)).toEqual(["n"]);
+});
+
+it("keeps the four corners of a sideset distinct from its ordinary limits", async () => {
+  using f = formula(raw`\[\sideset{_a^b}{_c^d}{\prod}_{i=1}^N\]`);
+  await document.fonts.ready;
+  const product = f.host.querySelector("mo")!;
+  expect(product.textContent).toBe("∏");
+  const center = product.getBoundingClientRect();
+  const [a, b, c, d] = [..."abcd"].map((text) =>
+    [...f.host.querySelectorAll("mi")].find((x) => x.textContent === text)!.getBoundingClientRect(),
+  );
+  expect(a!.right).toBeLessThanOrEqual(center.left + 1);
+  expect(b!.right).toBeLessThanOrEqual(center.left + 1);
+  expect(c!.left).toBeGreaterThanOrEqual(center.right - 1);
+  expect(d!.left).toBeGreaterThanOrEqual(center.right - 1);
+  expect(a!.top).toBeGreaterThan(b!.bottom);
+  expect(c!.top).toBeGreaterThan(d!.bottom);
+  expect(f.host.querySelector("munderover")?.lastElementChild?.textContent).toBe("N");
+  const input = f.host.querySelector("textarea")!;
+  for (const [lower, upper] of [
+    ["a", "b"],
+    ["c", "d"],
+  ] as const) {
+    await userEvent.click([...f.host.querySelectorAll("mi")].find((x) => x.textContent === lower)!);
+    expect(input.value).toBe(lower);
+    await userEvent.keyboard("{ArrowUp}");
+    expect(input.value).toBe(upper);
+    await userEvent.keyboard("{ArrowDown}");
+    expect(input.value).toBe(lower);
+  }
 });
 
 it("places explicit operator limits even when they differ from the surrounding style", () => {
