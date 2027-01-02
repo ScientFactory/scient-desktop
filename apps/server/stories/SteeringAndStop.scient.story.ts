@@ -2314,6 +2314,23 @@ describe("Spec: Stop ends what the thread started", () => {
     },
   );
 
+  // Cursor can hold a steer for minutes while the agent's own subagents run.
+  it.effect.each(["thread.stop", "run.interrupt"] as const)(
+    "%s stops a delegated task while the provider still holds a steer",
+    (type) =>
+      Story.make({ name: "stop-during-steer" })(
+        Story.runningTurn(parent, "first"),
+        delegates(parent, "child", child),
+        Story.when(Thread.steer(parent, "one more thing")),
+        Story.call(Provider.steerTurn, { threadId: parent, text: /one more thing/ }),
+        stopping(type),
+        Story.turnInterrupts(parent),
+        Story.turnInterrupts(child),
+        Story.runs(child, ["interrupted"]),
+        Story.fail(Provider.steerTurn, Provider.steerDeclined()),
+      ),
+  );
+
   it.effect("a stopped task the user resumes reports to the parent again", () =>
     Story.make({ name: "resumed-child" })(
       Story.runningTurn(parent, "first"),

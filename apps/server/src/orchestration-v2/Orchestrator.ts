@@ -2067,6 +2067,20 @@ type DelegatedChildControls = ProjectionRecords<
   readonly runsFloor?: OrchestrationV2Run | undefined;
 };
 
+// SCIENT-FORK:START
+/** Whether each run belongs to a follow-up, and not to the same one. */
+function belongToTwoFollowups(
+  left: { readonly delegatedTaskId?: NodeId | undefined } | undefined,
+  right: { readonly delegatedTaskId?: NodeId | undefined } | undefined,
+): boolean {
+  return (
+    left?.delegatedTaskId !== undefined &&
+    right?.delegatedTaskId !== undefined &&
+    left.delegatedTaskId !== right.delegatedTaskId
+  );
+}
+// SCIENT-FORK:END
+
 /**
  * Callers pass the task's latest work run. A cancel also covers it when the run the cancel stopped
  * can never be a result: it ended before starting, or it completed as a monitor acknowledgement.
@@ -5639,13 +5653,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
       return plan.parentRun?.id;
     }
+    // SCIENT-FORK: another follow-up's run read the result. The follow-up that owns it
+    // still needs it in a run of its own, to answer with it.
+    const {
+      runs: [observer],
+    } = yield* loadProjectionForCommand(command, ["runs"], {
+      runIds: resolution.observedByRunId === null ? [] : [resolution.observedByRunId],
+    });
+    const readElsewhere =
+      resolution.state === "acknowledged" && belongToTwoFollowups(observer, parentRun);
     // task_status and scient_thread_inspect use distinct command IDs, so two
     // valid observations can race after their read preflight. Re-emit the
     // existing task row so the second dispatch is a successful idempotent
     // no-op rather than "already acknowledged/disposed" or empty-events.
     if (
-      task.completionDelivery?.state === resolution.state &&
-      !task.completionDelivery.sharedRemoteResult
+      readElsewhere || // SCIENT-FORK
+      (task.completionDelivery?.state === resolution.state &&
+        !task.completionDelivery.sharedRemoteResult)
     ) {
       yield* emitEvent({
         type: "subagent.updated",
@@ -11454,6 +11478,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         activeTurn !== undefined &&
         providerThread?.providerSessionId != null &&
         (!goalNotice || providerThread.goal?.status === "active") &&
+        // SCIENT-FORK: a follow-up's result starts a run of its own rather than join another
+        // follow-up's, as a run's answer, continuations and Stop belong to one task.
+        (delegatedCompletion === undefined ||
+          !belongToTwoFollowups(active, { delegatedTaskId: continuedTaskId })) &&
         (!launchNotice ||
           unattendedSteerAllowed(
             projection,
@@ -21392,6 +21420,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     function* (
       threadId: ThreadId,
       { runs, subagents }: Pick<DelegatedChildControls, "runs" | "subagents">,
+      settledContinuationOf?: RunId, // SCIENT-FORK
     ) {
       const limitedRunIds = new Set<RunId>();
       const hasClaims = subagents.some((task) => task.completionDelivery?.state === "claimed");
@@ -21449,7 +21478,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             : [],
         ),
       );
-      if (!queuedTasks.size || (yield* resumesAfterUsageLimit(threadId, latest.id)))
+      // SCIENT-FORK: a later restart can cut a continuation before it starts, and continues that.
+      const continued = latestRestartContinuation(runs, latest);
+      if (
+        !queuedTasks.size ||
+        (yield* resumesAfterUsageLimit(threadId, latest.id)) ||
+        // SCIENT-FORK: a continuation a restart scheduled resumes the thread on its own too.
+        (continued.id !== settledContinuationOf && (yield* awaitsRestartContinuation(continued)))
+      )
         return { limitedRunIds, subagents };
       return {
         limitedRunIds,
@@ -21479,13 +21515,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     function* (
       childThreadId: ThreadId,
       taskIds: ReadonlyArray<NodeId>,
-      options?: { readonly unsettled?: boolean },
+      options?: {
+        readonly unsettled?: boolean;
+        readonly settledContinuationOf?: RunId | undefined; // SCIENT-FORK
+      },
     ) {
       // Progress tells a held wake from a held message the user wrote by the run's message.
       const withProgress = Effect.fn("Orchestrator.readDelegatedChildProgress")(function* (
         read: DelegatedChildControls,
       ) {
-        const { limitedRunIds, subagents } = yield* readDelegatedWaitState(childThreadId, read);
+        const { limitedRunIds, subagents } = yield* readDelegatedWaitState(
+          childThreadId,
+          read,
+          options?.settledContinuationOf, // SCIENT-FORK
+        );
         const heldRunIds = read.runs.flatMap((run) =>
           run.status === "queued" && run.queueHeld === true ? [run.id] : [],
         );
@@ -22042,6 +22085,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         unsettled: openTasks.some(
           (task) => task.id === forkedFrom.nodeId && task.cancelledRunId === undefined,
         ),
+        settledContinuationOf: options?.settledContinuationOf, // SCIENT-FORK
       },
     );
     const cancelAwaitsWork = progress.state === "working" && !progress.onlyAwaitsUserRun;

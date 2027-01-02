@@ -724,6 +724,11 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
                 )
               )
             )
+            -- A steer the provider holds keeps Stop from delegated tasks no more than from the turn.
+            AND NOT (
+              candidate.effect_type = 'delegated-tasks.stop'
+              AND active.effect_type = 'provider-turn.steer'
+            )
             -- A rename or model change queued behind that launch must not hold Stop back.
             AND NOT (
               candidate.effect_type IN (

@@ -659,6 +659,173 @@ describe("Spec: a delegated task is done when its work is", () => {
     );
   });
 
+  // regression: the second result joined the first follow-up's run, and the second follow-up
+  // ended at once with "Child task completed without an assistant result."
+  it.effect.each(["its result's run", "its own turn"] as const)(
+    "a follow-up's result waits while another follow-up works in %s",
+    (busy) => {
+      const code = Thread.ref("code");
+      const docs = Thread.ref("docs");
+      const followsUp = (task: string, as: ThreadId): ReadonlyArray<Step> => [
+        Story.when(Thread.send(first, `check the ${task}`, fromParent)),
+        ...Story.turnStarts(first, new RegExp(`check the ${task}`)),
+        ...delegates(first, task, as),
+      ];
+      const reads = (result: string) => Story.turnStarts(first, new RegExp(result));
+      return story(
+        reportedOnce,
+        followsUp("code", code),
+        ends(first),
+        followsUp("docs", docs),
+        busy === "its own turn"
+          ? // A result of the working follow-up's own still joins its turn.
+            [...answers(code, "CODE_OK"), ...answers(docs, "DOCS_OK"), ...steers(first, /DOCS_OK/)]
+          : [
+              ends(first),
+              ...answers(code, "CODE_OK"),
+              ...reads("CODE_OK"),
+              ...answers(docs, "DOCS_OK"),
+            ],
+        tasks("completed, delivered", "running, pending", "running, pending"),
+        reported("CHECKED", null, null),
+        answers(first, "ONE_DONE"),
+        Story.turnStarts(parent, /ONE_DONE/),
+        ends(parent),
+        reads(busy === "its own turn" ? "CODE_OK" : "DOCS_OK"),
+        answers(first, "OTHER_DONE"),
+        Story.turnStarts(parent, /OTHER_DONE/),
+        ends(parent),
+        tasks("completed, delivered", "completed, delivered", "completed, delivered"),
+        busy === "its own turn"
+          ? reported("CHECKED", "OTHER_DONE", "ONE_DONE")
+          : reported("CHECKED", "ONE_DONE", "OTHER_DONE"),
+      );
+    },
+  );
+
+  describe("a follow-up's result that waits for another follow-up's turn", () => {
+    const code = Thread.ref("code");
+    const peer = Thread.ref("peer");
+    const asksForCode = [
+      ...reportedOnce,
+      Story.when(Thread.send(first, "check the code", fromParent)),
+      ...Story.turnStarts(first, /check the code/),
+      ...delegates(first, "code", code),
+      ...answers(first, "STARTED_CODE"),
+    ];
+    const waitsBehind = (sender: ThreadId) => [
+      ...asksForCode,
+      Story.when(Thread.send(first, "check the docs", { ...agent, senderThreadId: sender })),
+      ...Story.turnStarts(first, /check the docs/),
+      ...answers(code, "CODE_OK"),
+    ];
+    const waits = waitsBehind(parent);
+    const open = [
+      tasks("completed, delivered", "running, pending", "running, pending"),
+      reported("CHECKED", null, null),
+    ];
+    const reports = (thread: ThreadId, text: string): ReadonlyArray<Step> => [
+      ...answers(thread, text),
+      ...Story.turnStarts(parent, new RegExp(text)),
+      ends(parent),
+    ];
+    const readsIt = [...Story.turnStarts(first, /CODE_OK/), ...reports(first, "CODE_DONE")];
+
+    it.effect("outlives a restart that continues that turn", () =>
+      Story.make({
+        name: "overlap-restarted",
+        continueThreadsAfterServerUpdate: true,
+        providers: cannotSteer,
+      })(
+        waits,
+        Story.advance("1 second"),
+        Story.runs(first, ["completed", "completed", "running", "queued"]),
+        Story.reconcile("startup"),
+        Story.turnStarts(first, /./),
+        open,
+        reports(first, "DOCS_DONE"),
+        readsIt,
+        reported("CHECKED", "CODE_DONE", "DOCS_DONE"),
+      ),
+    );
+
+    it.effect("does not stay open when the user's own turn ends for good on a settled parent", () =>
+      Story.make({ name: "overlap-user", providers: cannotSteer })(
+        asksForCode,
+        Story.when(Thread.settle(parent)),
+        Story.call(Provider.unloadThread, { threadId: parent }),
+        Story.succeed(Provider.unloadThread),
+        Story.when(Thread.send(first, "check the docs")),
+        Story.turnStarts(first, /check the docs/),
+        answers(code, "CODE_OK"),
+        Story.emit(Provider.turnFailed(first, usageLimit)),
+        reported("CHECKED", "STARTED_CODE", /Usage limit reached/),
+      ),
+    );
+
+    // Nothing may run it again, so its follow-up ends and the parent hears, whoever sent the other.
+    it.effect.each([
+      { cut: "a restart", sender: peer, other: "cancelled, disposed" },
+      { cut: "a usage limit", sender: peer, other: "failed, disposed" },
+      { cut: "a usage limit", sender: parent, other: "failed, delivered" },
+    ] as const)(
+      "reports what its follow-up last said when $cut ends that turn for good ($sender)",
+      ({ cut, sender, other }) =>
+        Story.make({ name: "overlap-cut", continueThreadsAfterServerUpdate: false })(
+          Story.when(Thread.create(peer)),
+          waitsBehind(sender),
+          cut === "a restart"
+            ? Story.reconcile("startup")
+            : Story.emit(Provider.turnFailed(first, usageLimit)),
+          Story.turnStarts(
+            parent,
+            sender === parent ? /(?=[^]*STARTED_CODE)(?=[^]*Usage limit reached)/ : /STARTED_CODE/,
+          ),
+          ends(parent),
+          tasks("completed, delivered", "completed, delivered", other),
+        ),
+    );
+
+    it.effect("joins a turn of no follow-up, whose usage limit it then reports", () =>
+      story(
+        asksForCode,
+        wake(first, "monitor", "updated"),
+        Story.turnStarts(first),
+        answers(code, "CODE_OK"),
+        steers(first, /CODE_OK/),
+        Story.emit(Provider.turnFailed(first, usageLimit)),
+        Story.turnStarts(parent, /Usage limit reached/),
+        ends(parent),
+        tasks("completed, delivered", "failed, delivered"),
+      ),
+    );
+
+    it.effect("is still its own after that turn read it with task_status", () =>
+      story(
+        waits,
+        Story.when({
+          _tag: "CommandBuilder",
+          label: "task_status (code)",
+          threadId: first,
+          build: Effect.fn("Story.readsTask")(function* (ctx, threadId) {
+            const { subagents, runs } = yield* projectionOf(ctx.orchestrator, threadId);
+            return {
+              type: "delegated_task.completion-delivery.acknowledge" as const,
+              commandId: ctx.nextCommandId("task-status"),
+              parentThreadId: threadId,
+              taskId: subagents[0]!.id,
+              observedByRunId: runs.find((run) => run.status === "running")!.id,
+            };
+          }),
+        }),
+        open,
+        reports(first, "DOCS_DONE"),
+        readsIt,
+        reported("CHECKED", "CODE_DONE", "DOCS_DONE"),
+      ),
+    );
+  });
+
   it.effect("a follow-up waits for the message its child queued for itself", () =>
     story(
       reportedOnce,

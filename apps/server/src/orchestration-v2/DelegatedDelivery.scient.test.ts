@@ -874,6 +874,125 @@ it.effect("follow-ups whose own tasks' wakes merge into one run both get its ans
   }).pipe(Effect.provide(layerTest)),
 );
 
+// The result waits behind another follow-up's run, whose continuation may never make a run.
+it.effect.each([
+  { restarts: "one restart", twice: false },
+  { restarts: "a second restart before it started", twice: true },
+])("a waiting result's follow-up ends once the continuation of $restarts is called off", (row) =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const { threadId, task, childRun } = yield* delegated("called-off");
+    const now = yield* DateTime.now;
+    const childThreadId = childRun.threadId;
+    const ended = (run: OrchestrationV2Run) =>
+      ({ ...run, status: "completed", startedAt: now, completedAt: now }) as const;
+    yield* write([{ type: "run.updated", payload: ended(childRun) }]);
+    yield* orchestrator.recoverDelegatedTasks;
+    const followUp = (name: string) =>
+      Effect.gen(function* () {
+        const messageId = MessageId.make(`message:${name}`);
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`send:${name}`),
+          threadId: childThreadId,
+          senderThreadId: threadId,
+          messageId,
+          text: name,
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+          ...fromAgent,
+        });
+        return (yield* read(childThreadId)).runs.find((run) => run.userMessageId === messageId)!;
+      });
+    const waiting = yield* followUp("waiting");
+    const cut = yield* followUp("cut");
+    const resultId = NodeId.make("node:result");
+    const wakeId = MessageId.make("message:result-wake");
+    const message = {
+      threadId: childThreadId,
+      nodeId: null,
+      attachments: [],
+      streaming: false,
+      createdBy: "agent",
+      creationSource: "server",
+      createdAt: now,
+      updatedAt: now,
+    } as const;
+    yield* write([
+      { type: "run.updated", payload: ended(waiting) },
+      {
+        type: "message.updated",
+        payload: {
+          ...message,
+          id: MessageId.make("message:interim"),
+          runId: waiting.id,
+          role: "assistant",
+          text: "INTERIM",
+        },
+      },
+      {
+        type: "subagent.updated",
+        payload: {
+          ...task,
+          id: resultId,
+          threadId: childThreadId,
+          runId: waiting.id,
+          childThreadId: null,
+          status: "completed",
+          result: "RESULT",
+          completedAt: now,
+          completionDelivery: { state: "claimed", observedByRunId: null },
+        },
+      },
+      {
+        type: "run.created",
+        payload: {
+          ...waiting,
+          id: RunId.make("run:result-wake"),
+          ordinal: cut.ordinal + 1,
+          userMessageId: wakeId,
+          status: "queued",
+          queueHeld: true,
+          startedAt: null,
+          completedAt: null,
+        },
+      },
+      {
+        type: "message.updated",
+        payload: {
+          ...message,
+          id: wakeId,
+          runId: RunId.make("run:result-wake"),
+          role: "user",
+          text: "Delegated task finished",
+          delegatedCompletion: { parentRunId: waiting.id, generation: 1, taskIds: [resultId] },
+        },
+      },
+    ]);
+    const stopped = { ...ended(cut), status: "cancelled" } as const;
+    const again = {
+      ...stopped,
+      id: RunId.make("run:again"),
+      ordinal: cut.ordinal + 2,
+      userMessageId: MessageId.make("message:again"),
+      startedAt: null,
+      restartContinuationOfRunId: cut.id,
+    };
+    yield* cutByRestart(stopped, { continues: !row.twice });
+    if (row.twice) yield* cutByRestart(again, { continues: true });
+    const recorded = Effect.map(read(threadId), ({ subagents }) => {
+      const row = subagents.find(({ id }) => id === waiting.delegatedTaskId);
+      return [row?.result ?? null, row?.completedAt === null];
+    });
+    yield* orchestrator.recoverDelegatedTasks;
+    assert.deepEqual(yield* recorded, [null, true]);
+    yield* orchestrator.recoverDelegatedTask(childThreadId, {
+      sourceRunId: row.twice ? again.id : cut.id,
+    });
+    assert.deepEqual(yield* recorded, ["INTERIM", false]);
+  }).pipe(Effect.provide(layerOffers)),
+);
+
 // An idle parent shows as working while a finished task's wake is about to start, and only then.
 it.effect.each([
   { state: "reserved", holds: true },
