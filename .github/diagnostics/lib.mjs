@@ -308,7 +308,7 @@ export async function makeProject({ dir, files, commits = 3 }) {
 }
 
 export async function startServer({ target, home, base }) {
-  const env = isolatedEnv({ home, base });
+  const env = { ...isolatedEnv({ home, base }), ACTIVITY_VARIANT: target.label };
   const port = await freePort();
   const errors = path.join(home, "server-stderr.log");
   const spawnedAt = performance.now();
