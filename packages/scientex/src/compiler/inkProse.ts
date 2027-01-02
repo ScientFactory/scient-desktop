@@ -21,10 +21,14 @@ import {
 import { crossReferenceText } from "./inkCrossReference";
 import {
   DocumentCounters,
-  headingsOf,
-  numberedDisplaysOf,
+  STEP_AND_TAG,
+  numberingInput,
+  labelsIn,
   numberedRows,
+  numberingParts,
+  numberingShorthands,
   type DisplayShorthands,
+  type NumberedDisplay,
 } from "./inkCounters";
 import { sampleParagraphs } from "./inkSampleText";
 import { macroOrigins } from "./inkBlockMacros";
@@ -86,6 +90,7 @@ export interface CustomEnvironmentStyle {
 export type InkContext = {
   readonly listAccess?: LatexVisualSourceBlock["listAccess"];
   preamble: string;
+  skipped: ReadonlySet<string>;
   fontScales: Readonly<Record<string, number>>;
   fontSizePt: number;
   destinations: Map<string, number>;
@@ -185,6 +190,10 @@ export function counterCommands(value: string) {
 
 export const numberedDisplays = new WeakSet<InkNode>();
 
+/** Environments with no counter, where a `\label` names whatever surrounds them. */
+const UNNUMBERED_ENVIRONMENT =
+  /^(?:abstract|proof|center|flushleft|flushright|quote|quotation|verse|itemize|description|multicols\*?|minipage|widetext|sloppypar|landscape|framed|small|appendix|appendices)$/u;
+
 export function inkContext(
   blocks: readonly LatexVisualSourceBlock[],
   preamble: string,
@@ -207,12 +216,25 @@ export function inkContext(
   const headingsList: { level: number; number: string; label: string }[] = [];
   const labelsList: { key: string; number: string; kind: string }[] = [];
   const citationsList: { key: string; number: string }[] = [];
+  const input = numberingInput(preamble);
+  const skipped = new Set<string>();
   const counters = new DocumentCounters(
-    preamble,
+    input.preamble,
     setup,
     blocks.some((block) => block.source.trimStart().startsWith("\\chapter")),
   );
-  const shorthands = displayShorthands(preamble);
+  const shorthands = displayShorthands(input.preamble);
+  const numbering = numberingShorthands(input.preamble, shorthands);
+  // mathtools' showonlyrefs numbers only the equations that `\eqref` points to.
+  const shownEquations = /\\mathtoolsset\s*\{[^{}]*\bshowonlyrefs\b(?!\s*=\s*false)/u.test(
+    latexWithoutComments(preamble),
+  )
+    ? new Set(
+        blocks.flatMap(({ source }) =>
+          Array.from(source.matchAll(/\\(?:eqref|refeq)\s*\{([^{}]*)\}/gu), (match) => match[1]!),
+        ),
+      )
+    : undefined;
   let eqPrefix: string | undefined;
   let tableCounter = 0;
   const noteStarts = new Map<string, number>();
@@ -249,73 +271,125 @@ export function inkContext(
     const value = counters.value("equation");
     return (eqPrefix === undefined || value === undefined ? printed : eqPrefix + value) ?? "";
   };
-  /** Numbers the displays of one block in order, and the labels in their rows. */
-  function scanEquations(source: string, blockId: string, whole: boolean) {
-    const displays = numberedDisplaysOf(source, shorthands);
-    if (!displays) {
-      counters.forget("equation");
-      return;
+  /** What a `\label` names where it stands. Undefined where a list or float has its own number. */
+  type Place = { number: string; kind: string; type?: string } | undefined;
+  let place: Place = { number: "", kind: "heading" };
+  let unclosed = "";
+  const recordPlace = (key: string, at: Place) => {
+    if (at) record(key, at.number, at.kind, at.type);
+  };
+  /** Numbers the rows of one display, and resolves their labels. */
+  function numberRows(display: NumberedDisplay, next: () => string) {
+    let first = "";
+    let labels: string[] = [];
+    for (const row of numberedRows(display)) {
+      // LaTeX carries a label on a row without a number to the next row that has one.
+      labels.push(...labelsIn(row));
+      const steps = STEP_AND_TAG.test(row);
+      const tag = !steps && /\\tag(?![A-Za-z])\*?\s*(?:\{([^{}\\$]*)\})?/u.exec(row);
+      let number = tag ? (tag[1] ?? "") : undefined;
+      if (!tag) {
+        if (!steps && (display.env.endsWith("*") || /\\(?:notag|nonumber)(?![A-Za-z])/u.test(row)))
+          continue;
+        if (shownEquations && !labels.some((label) => shownEquations.has(label))) {
+          for (const label of labels) recordPlace(label, place);
+          labels = [];
+          continue;
+        }
+        number = next();
+        first ||= number;
+      }
+      for (const label of labels) record(label, number!, "equation");
+      labels = [];
     }
+    for (const label of labels) record(label, "", "equation");
+    return first;
+  }
+  /** Counts a heading and resolves the labels in its title. */
+  function numberHeading(command: string, labels: readonly string[]) {
+    const printed = counters.stepHeading(command);
+    if (printed) {
+      // cleveref calls everything after `\appendix` an appendix. hyperref names only its first level so.
+      const type = !counters.appendix
+        ? command
+        : command === "chapter" || (command === "section" && !counters.chapters)
+          ? "appendix"
+          : "appendix-" + command;
+      place = { number: printed.reference ?? "", kind: "heading", type };
+    }
+    for (const label of labels) recordPlace(label, place);
+    return printed?.number ?? "";
+  }
+  /**
+   * Follows everything in one block that changes, prints or labels a number, in source order.
+   * Returns the numbers of the heading it is and of the statement that wraps it.
+   */
+  function scan(text: string, blockId: string, whole: boolean) {
     const nested: string[] = [];
-    const scanRows = (display: (typeof displays)[number], next: () => string) => {
-      let first = "";
-      for (const row of numberedRows(display)) {
-        const label = /\\label\{([^{}\\%\s]+)\}/u.exec(row)?.[1];
-        const tag = /\\tag(\*?)\s*\{([^{}\\$]*)\}/u.exec(row);
-        const number = /\\tag(?![A-Za-z])/u.test(row)
-          ? (tag?.[2] ?? "")
-          : /\\(?:notag|nonumber)(?![A-Za-z])/u.test(row)
-            ? ""
-            : next();
-        if (label) record(label, number, "equation");
-        first ||= tag ? "" : number;
-      }
-      return first;
-    };
-    for (const display of displays) {
-      if (display.env !== "subequations") {
-        const number = scanRows(display, nextEquation);
+    // An author's own `\be … \ee` can run across several blocks.
+    const source = unclosed ? unclosed + "\n" + text : text;
+    let continued = !!unclosed;
+    unclosed = "";
+    const open: { env: string; outer: Place; next?: () => string }[] = [];
+    let heading = "";
+    let statement: string | undefined;
+    for (const part of numberingParts(source, numbering)) {
+      if (part.kind === "change") {
+        const { change } = part;
+        counters.apply(change);
+        if (change.kind === "step" && change.labels)
+          place = {
+            number: counters.reference(change.name) ?? "",
+            kind: change.name === "equation" ? "equation" : "heading",
+            type: change.name,
+          };
+        if (!change.grouped && (change.kind === "set" || change.kind === "add")) {
+          const next = (current: number) =>
+            change.kind === "add" ? current + (change.value ?? 0) : (change.value ?? current);
+          if (change.name === "figure") figureCounter = next(figureCounter);
+          else if (change.name === "table") tableCounter = next(tableCounter);
+        }
+      } else if (part.kind === "appendix") {
+        const number = counters.startAppendix(part.command, part.starred);
+        if (number !== undefined) place = { number, kind: "heading", type: "appendix" };
+      } else if (part.kind === "matter") counters.startMatter(part.main);
+      else if (part.kind === "heading") heading = numberHeading(part.command, part.labels);
+      else if (part.kind === "label") recordPlace(part.key, place);
+      else if (part.kind === "uncounted") counters.forget("equation");
+      else if (part.kind === "unclosed") unclosed = source.slice(part.at);
+      else if (part.kind === "display") {
+        const number = numberRows(part, open.findLast(({ next }) => next)?.next ?? nextEquation);
         if (whole && number) equationNumbers.set(blockId, "(" + number + ")");
-        if (display.env === "equation") nested.push(number && "(" + number + ")");
-        continue;
-      }
-      const base = nextEquation();
-      if (whole && base) equationNumbers.set(blockId, "(" + base + ")");
-      const outer = /^\s*\\label\{([^{}\\%\s]+)\}/u.exec(display.body);
-      if (outer) record(outer[1]!, base, "equation");
-      let letter = 0;
-      const next = () => {
-        const sub = letter++;
-        return base && sub < 26 ? base + String.fromCharCode(97 + sub) : "";
-      };
-      const inners = numberedDisplaysOf(display.body, shorthands);
-      // The group itself took one number, whatever it holds.
-      if (!inners) return;
-      for (const inner of inners) {
-        const number = scanRows(inner, next);
-        if (inner.env === "equation") nested.push(number && "(" + number + ")");
+        if (part.env === "equation" && !continued) nested.push(number && "(" + number + ")");
+        continued = false;
+      } else if (part.kind === "open") {
+        const { env } = part;
+        const outer = place;
+        if (env === "subequations") {
+          const base = nextEquation();
+          if (whole && base) equationNumbers.set(blockId, "(" + base + ")");
+          place = { number: base, kind: "equation" };
+          let letter = 0;
+          const next = () => {
+            const sub = letter++;
+            return base && sub < 26 ? base + String.fromCharCode(97 + sub) : "";
+          };
+          open.push({ env, outer, next });
+        } else {
+          const number = counters.stepStatement(env, setup);
+          if (!open.length) statement ??= number ?? "";
+          if (number !== undefined) place = { number, kind: "theorem", type: env };
+          else if (!UNNUMBERED_ENVIRONMENT.test(env)) place = undefined;
+          open.push({ env, outer });
+        }
+      } else {
+        const at = open.findLastIndex(({ env }) => env === part.env);
+        if (at >= 0) place = open.splice(at)[0]!.outer;
       }
     }
+    if (open.length) place = open[0]!.outer;
     if (!whole && nested.length) nestedNumbers.set(blockId, nested);
-  }
-  /** The style of an existing statement, counted and labelled in document order. */
-  function numberStatement(source: string, env: string) {
-    const number = counters.stepStatement(env, setup) ?? "";
-    const target = statementBody(source, env)?.label;
-    if (target && number) record(target, number, "theorem", env);
-    return existingStatementStyle(env, setup, number);
-  }
-  /** Counts a heading and resolves its label. */
-  function numberHeading(command: string, label: string | undefined) {
-    const number = counters.stepHeading(command) ?? "";
-    // cleveref calls everything after `\appendix` an appendix. hyperref names only its first level so.
-    const type = !counters.appendix
-      ? command
-      : command === "chapter" || (command === "section" && !counters.chapters)
-        ? "appendix"
-        : "appendix-" + command;
-    if (label) record(label, number, "heading", type);
-    return number;
+    return { heading, statement };
   }
   for (const b of blocks) {
     destination++;
@@ -324,27 +398,21 @@ export function inkContext(
       eqPrefix = prologue.prefix ?? eqPrefix;
       for (const [name, value] of prologue.counters) counters.set(name, value);
     }
-    if (b.node.attrs?.kind === "documentCommand") {
-      const commands = counterCommands(b.source);
-      if (commands) {
-        for (const { name, add, value } of commands) {
-          const next = (current: number) => (add ? current + value : value);
-          if (name === "figure") figureCounter = next(figureCounter);
-          else if (name === "table") tableCounter = next(tableCounter);
-        }
-        counters.read(b.source, false);
-        continue;
-      }
+    const source = input.read(b.source);
+    // LaTeX never reads this block.
+    if (source !== b.source && !source.trim()) {
+      skipped.add(b.id);
+      continue;
     }
-    if (b.source.trim() === "\\appendix") counters.startAppendix();
-    else counters.read(b.source, numbersDisplays(b.source, shorthands));
-    // A heading Visual shows as source still takes its number.
-    if (b.node.type !== "heading")
-      for (const { command, at, label } of headingsOf(b.source)) {
-        numberHeading(command, label);
-        if (b.source.slice(0, at).trim() && numbersDisplays(b.source, shorthands))
-          counters.forget("equation");
-      }
+    // Nothing but text and formulas can stand inside a display.
+    if (
+      unclosed &&
+      (unclosed.length > 20_000 || (b.node.type !== "paragraph" && b.node.type !== "latexRawBlock"))
+    ) {
+      counters.forget("equation");
+      unclosed = "";
+    }
+    const scanned = scan(source, b.id, b.node.type === "latexDisplayMath");
     if (startsPage) pageLeads.add(b.id);
     startsPage = /^\s*\\(?:newpage|clearpage)\s*$/u.test(b.source);
     if (b.source.includes("\\footnote") && b.node.attrs?.environment !== "lstlisting") {
@@ -387,7 +455,7 @@ export function inkContext(
           if (fl) record(fl[1]!, String(figureCounter), "figure");
         }
         const env = /^\\begin\{([A-Za-z]+\*?)\}/u.exec(trimmedRaw)?.[1];
-        const statement = env && numberStatement(trimmedRaw, env);
+        const statement = env && existingStatementStyle(env, setup, scanned.statement);
         if (statement) statements.set(b.id, statement);
         else if (env === "proof" || env === "abstract") {
           statements.set(b.id, {
@@ -397,15 +465,10 @@ export function inkContext(
             environment: env,
           });
         }
-        scanEquations(b.source, b.id, false);
       }
       continue;
     }
     const attrs = b.node.attrs;
-    if (b.node.type === "latexDisplayMath") scanEquations(b.source, b.id, true);
-    // A paragraph can hold a display written with the author's own delimiters.
-    else if (b.node.type === "paragraph" && numbersDisplays(b.source, shorthands))
-      scanEquations(b.source, b.id, false);
     if (
       attrs?.kind === "table" ||
       ((b.node.type === "paragraph" || b.node.type === "latexScientific") &&
@@ -504,10 +567,8 @@ export function inkContext(
             : /\\label\{([^{}\\%\s]+)\}/u.exec(b.source)?.[1];
         if (figLabel) record(figLabel, String(figureCounter), "figure");
       }
-      const statement = numberStatement(b.source, env);
+      const statement = existingStatementStyle(env, setup, scanned.statement);
       if (statement) statements.set(b.id, statement);
-      // Also scan equations/headings nested inside multicols or statement bodies.
-      scanEquations(b.source, b.id, false);
     }
     if (b.node.type !== "heading") continue;
     const next = blocks[destination + 1]?.node;
@@ -526,8 +587,8 @@ export function inkContext(
     if (!info || info.starred) continue;
     const level = ["section", "subsection", "subsubsection"].indexOf(info.command);
     if (level < 0 && info.command !== "chapter") continue;
-    const number = numberHeading(info.command, info.label?.value);
     if (level < 0) continue;
+    const number = scanned.heading;
     if (number) headings.set(b.id, number);
     headingsList.push({
       level: level + 1,
@@ -536,6 +597,7 @@ export function inkContext(
     });
   }
   return {
+    skipped,
     numbers,
     labelTypes,
     displayShorthands: shorthands,
@@ -641,14 +703,6 @@ function displayShorthands(preamble: string): DisplayShorthands {
   const open = new Map<string, string>();
   const close = new Map<string, string>();
   const hidden = new Set<string>();
-  const rows = new Map<string, string>();
-  for (const match of source.matchAll(
-    /\\(?:(?:re)?newcommand|providecommand|def)(?![A-Za-z])\s*\*?\s*\{?\s*\\([A-Za-z]+)\s*\}?\s*(?=\{)/gu,
-  )) {
-    const body = latexSourceArgument(source, match.index + match[0].length)?.value;
-    if (body && /^(?:\s|&|\\(?:nonumber|notag)(?![A-Za-z])|\\\\)+$/u.test(body) && /\\/u.test(body))
-      rows.set(match[1]!, body);
-  }
   for (const match of source.matchAll(DISPLAY_SHORTHAND))
     (match[2] === "begin" ? open : close).set(match[1]!, match[3]!);
   if (NUMBERED_DISPLAY.test(source))
@@ -659,7 +713,7 @@ function displayShorthands(preamble: string): DisplayShorthands {
       if (body && !open.has(match[2]!) && NUMBERED_DISPLAY.test(body))
         hidden.add((match[1] ? "{" : "\\") + match[2]);
     }
-  return { open, close, hidden, rows };
+  return { open, close, hidden };
 }
 
 /** Whether a source may hold a numbered display, in full or through the author's own commands. */

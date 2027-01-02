@@ -1,0 +1,487 @@
+import {
+  compileScientex,
+  createHostedSession,
+  createLatexEditorSourceSnapshot,
+} from "@scientfactory/scientex";
+import { describe, expect, it } from "vite-plus/test";
+
+const raw = String.raw;
+
+interface Paper {
+  /** `article` unless given, with its options as in `IEEEtran[compsoc]`. */
+  readonly class?: string;
+  readonly preamble?: string;
+  /** One entry for each block. */
+  readonly body: readonly string[];
+}
+
+/** What `\ref` gives for each key, as `a=1 b=2.1`, and `?` where Visual cannot know. */
+function references({ class: declared = "article", preamble = "", body }: Paper, expected: string) {
+  const [, name, options = ""] = /^([^[]+)(?:\[(.*)\])?$/u.exec(declared)!;
+  const source = [
+    `\\documentclass[${options}]{${name}}\n\\usepackage{amsmath}\n${preamble}\n\\begin{document}`,
+    ...body,
+    "\\end{document}",
+  ].join("\n\n");
+  const session = createHostedSession(
+    compileScientex(source),
+    createLatexEditorSourceSnapshot(source),
+    { reveal: () => {}, write: () => ({ accepted: false, reason: "These papers are only read." }) },
+  );
+  const numbers = new Map(session.labels().map(({ key, number }) => [key, number]));
+  return expected
+    .split(" ")
+    .map((entry) => entry.split("=")[0]!)
+    .map((key) => `${key}=${numbers.get(key)?.replace(/\s/gu, "") || "?"}`)
+    .join(" ");
+}
+
+const check = (papers: Readonly<Record<string, readonly [Paper, string]>>) =>
+  it.each(Object.entries(papers))("%s", (_name, [paper, expected]) => {
+    expect(references(paper, expected)).toBe(expected);
+  });
+
+const equation = (key: string) => raw`\begin{equation}\label{${key}}x\end{equation}`;
+const heading = (command: string, key: string) => `\\${command}{Title}\\label{${key}}`;
+const HEADINGS = [
+  heading("section", "s"),
+  heading("subsection", "t"),
+  heading("subsubsection", "u"),
+  raw`\paragraph{Title}\label{p} Text.`,
+  raw`\subparagraph{Title}\label{q} Text.`,
+];
+const CHAPTERS = [heading("chapter", "c"), ...HEADINGS];
+
+// Every number below is what LaTeX writes for the same source, apart from each `?`. The included
+// paper is the exception: LaTeX needs a package to read it.
+
+describe("how deep a class numbers, and what its references print", () => {
+  check({
+    article: [{ body: HEADINGS }, "s=1 t=1.1 u=1.1.1 p=1.1.1 q=1.1.1"],
+    "article to the last level": [
+      { preamble: raw`\setcounter{secnumdepth}{5}`, body: HEADINGS },
+      "s=1 t=1.1 u=1.1.1 p=1.1.1.1 q=1.1.1.1.1",
+    ],
+    book: [{ class: "book", body: CHAPTERS }, "c=1 s=1.1 t=1.1.1 u=1.1.1 p=1.1.1"],
+    extbook: [{ class: "extbook", body: CHAPTERS }, "c=1 s=1.1 t=1.1.1 u=1.1.1 p=1.1.1"],
+    memoir: [{ class: "memoir", body: CHAPTERS }, "c=1 s=1.1 t=1.1 u=1.1 p=1.1"],
+    "memoir asked for more": [
+      { class: "memoir", preamble: raw`\setsecnumdepth{subsubsection}`, body: CHAPTERS },
+      "c=1 s=1.1 t=1.1.1 u=1.1.1.1 p=1.1.1.1",
+    ],
+    IEEEtran: [{ class: "IEEEtran", body: HEADINGS }, "s=I t=I-A u=I-A1 p=I-A1a"],
+    "IEEEtran for the Computer Society": [
+      { class: "IEEEtran[compsoc]", body: HEADINGS },
+      "s=1 t=1.1 u=1.1.1 p=1.1.1.1",
+    ],
+    REVTeX: [{ class: "revtex4-2", body: HEADINGS }, "s=I t=IA u=IA1 p=IA1a"],
+    "parts beside sections": [
+      { body: [heading("part", "a"), heading("section", "b"), heading("part", "c")] },
+      "a=I b=1 c=II",
+    ],
+  });
+});
+
+describe("counters and formats in groups", () => {
+  check({
+    "a counter outlives its group": [
+      {
+        body: [
+          equation("a"),
+          raw`{\setcounter{equation}{5}}`,
+          equation("b"),
+          raw`\textbf{\addtocounter{equation}{2}x}`,
+          equation("c"),
+        ],
+      },
+      "a=1 b=6 c=9",
+    ],
+    "a format ends with its group, blocks later": [
+      {
+        body: [
+          raw`\begingroup`,
+          raw`\renewcommand{\theequation}{S\arabic{equation}}`,
+          equation("a"),
+          raw`\endgroup`,
+          equation("b"),
+        ],
+      },
+      "a=S1 b=2",
+    ],
+    "a format ends with its environment": [
+      {
+        body: [
+          raw`\begin{quote}\renewcommand{\theequation}{Q\arabic{equation}}${equation("a")}\end{quote}`,
+          equation("b"),
+        ],
+      },
+      "a=Q1 b=2",
+    ],
+    "a global format stays": [
+      { body: [raw`{\gdef\theequation{G\arabic{equation}}${equation("a")}}`, equation("b")] },
+      "a=G1 b=G2",
+    ],
+    "a heading in a group counts": [
+      {
+        body: [
+          raw`{${heading("section", "a")}}`,
+          raw`{\boldmath{${heading("section", "b")}}}`,
+          raw`{\large\section{C}}`,
+          heading("section", "d"),
+        ],
+      },
+      "a=1 b=2 d=4",
+    ],
+    "a heading in an argument that prints it counts": [
+      {
+        preamble: raw`\usepackage{hyperref}`,
+        body: [
+          raw`\hypertarget{x}{${heading("section", "a")}}`,
+          raw`\hyperdef{}{x}{${heading("section", "b")}}`,
+          heading("section", "c"),
+        ],
+      },
+      "a=1 b=2 c=3",
+    ],
+    "the raised first heading of IEEEtran counts": [
+      {
+        class: "IEEEtran[journal,compsoc]",
+        body: [raw`\IEEEraisesectionheading{${heading("section", "a")}}`, heading("section", "b")],
+      },
+      "a=1 b=2",
+    ],
+    "a group the preamble leaves open": [
+      { preamble: raw`{\newtheorem{note}{Note}`, body: [heading("section", "a"), equation("b")] },
+      "a=1 b=1",
+    ],
+    "a saved counter": [
+      {
+        preamble: raw`\newcounter{saved}`,
+        body: [
+          equation("a"),
+          raw`\setcounter{saved}{\value{equation}}`,
+          raw`\setcounter{equation}{20}`,
+          equation("b"),
+          raw`\setcounter{equation}{\value{saved}}`,
+          equation("c"),
+        ],
+      },
+      "a=1 b=21 c=2",
+    ],
+    "the document's own counter": [
+      {
+        preamble: raw`\newcounter{ex}[section]\renewcommand{\theex}{\thesection.\alph{ex}}`,
+        body: [
+          raw`\section{A}`,
+          raw`\refstepcounter{ex}\label{a} One.`,
+          raw`\section{B}`,
+          raw`\refstepcounter{ex}\label{b} Two.`,
+        ],
+      },
+      "a=1.a b=2.a",
+    ],
+  });
+});
+
+const branches = (condition: string) =>
+  raw`${condition}
+\section{L}
+${equation("x")}
+\else
+\section{S}
+\fi`;
+
+describe("what LaTeX skips", () => {
+  check({
+    "a switch that is off": [
+      {
+        preamble: raw`\newif\iflong`,
+        body: [branches(raw`\iflong`), heading("section", "a"), equation("b")],
+      },
+      "a=2 b=1",
+    ],
+    "a switch turned on in the body, over several blocks": [
+      {
+        preamble: raw`\newif\iflong`,
+        body: [
+          raw`\longtrue`,
+          raw`\iflong`,
+          raw`\section{L}`,
+          equation("x"),
+          raw`\else`,
+          raw`\section{S}`,
+          raw`\fi`,
+          heading("section", "a"),
+          equation("b"),
+        ],
+      },
+      "x=1 a=2 b=2",
+    ],
+    "numbering a switch leaves out of the preamble": [
+      {
+        preamble: raw`\newif\iflong \iflong\numberwithin{equation}{section}\fi`,
+        body: [raw`\section{A}`, equation("a")],
+      },
+      "a=1",
+    ],
+    "a condition in verbatim text skips nothing": [
+      {
+        preamble: raw`\usepackage{listings}`,
+        body: [
+          raw`Write \verb|\iffalse| and \verb|\documentclass{x}|.`,
+          heading("section", "a"),
+          raw`\begin{lstlisting}
+\documentclass{article}
+\iffalse
+\end{lstlisting}`,
+          heading("section", "b"),
+        ],
+      },
+      "a=1 b=2",
+    ],
+    "a condition in a definition skips nothing": [
+      { body: [raw`\newcommand{\hide}{\iffalse}`, heading("section", "a")] },
+      "a=1",
+    ],
+    "an excluded environment": [
+      {
+        preamble: raw`\usepackage{comment}\excludecomment{draft}`,
+        body: [
+          raw`\begin{draft}
+\section{A}
+\end{draft}`,
+          heading("section", "b"),
+        ],
+      },
+      "b=1",
+    ],
+  });
+
+  it("starts an included paper at the body it runs, not at one in a definition", () => {
+    const included = raw`\documentclass{article}
+\newcommand{\start}{\begin{document}}
+\numberwithin{equation}{section}
+\begin{document}`;
+    const body = [heading("section", "a"), included, heading("section", "b"), equation("c")];
+    expect(references({ body }, "a=1 b=2 c=1")).toBe("a=1 b=2 c=1");
+  });
+});
+
+// LaTeX takes one branch. Visual cannot tell which, so it keeps what both agree on.
+describe("conditions Visual cannot decide", () => {
+  check({
+    "branches that count alike": [
+      {
+        body: [
+          raw`\ifx\undefined\relax
+\section{L}
+\else
+\section{S}
+\fi`,
+          heading("section", "a"),
+          equation("b"),
+        ],
+      },
+      "a=2 b=1",
+    ],
+    "branches that differ leave only that counter unknown": [
+      {
+        body: [
+          heading("section", "a"),
+          raw`\ifdim 1pt>2pt
+${equation("x")}
+\fi`,
+          heading("section", "b"),
+          equation("c"),
+        ],
+      },
+      "a=1 b=2 c=?",
+    ],
+    "the count returns where its counter restarts": [
+      {
+        class: "book",
+        body: [
+          raw`\chapter{A}`,
+          raw`\ifdim 1pt>2pt
+${equation("x")}
+\fi`,
+          equation("a"),
+          heading("chapter", "b"),
+          equation("c"),
+        ],
+      },
+      "a=? b=2 c=2.1",
+    ],
+    "a test that reads its branches as arguments": [
+      {
+        preamble: raw`\usepackage{ifthen}`,
+        body: [raw`\ifthenelse{1<2}{\section{A}}{\section{B}}`, heading("section", "a")],
+      },
+      "a=2",
+    ],
+  });
+});
+
+describe("the author's own commands", () => {
+  check({
+    "a heading that restarts equations": [
+      {
+        preamble: raw`\let\oldsection\section
+\renewcommand{\section}[1]{\oldsection{#1}\setcounter{equation}{0}}`,
+        body: [heading("section", "a"), equation("b"), heading("section", "c"), equation("d")],
+      },
+      "a=1 b=1 c=2 d=1",
+    ],
+    "a heading with a starred form": [
+      {
+        preamble: raw`\makeatletter\let\old\section
+\renewcommand{\section}{\@ifstar{\old*}{\old}}\makeatother`,
+        body: [raw`\section*{A}`, heading("section", "b")],
+      },
+      "b=1",
+    ],
+    "a heading from its parts": [
+      {
+        preamble: raw`\makeatletter
+\renewcommand\section{\@startsection{section}{1}{\z@}{1ex}{1ex}{\bfseries}}
+\makeatother`,
+        body: [raw`\section*{A}`, heading("section", "b"), heading("section", "c")],
+      },
+      "b=1 c=2",
+    ],
+    "a paragraph that is only bold text": [
+      {
+        class: "IEEEtran",
+        preamble: raw`\renewcommand{\paragraph}[1]{\textbf{#1}}`,
+        body: [heading("section", "a"), raw`\paragraph{B} Text.`, heading("subsection", "b")],
+      },
+      "a=I b=I-A",
+    ],
+    "an argument that is dropped": [
+      {
+        preamble: raw`\newcommand{\hide}[1]{}`,
+        body: [raw`\hide{\section{A}${equation("x")}}`, heading("section", "a"), equation("b")],
+      },
+      "a=1 b=1",
+    ],
+    "a statement in an environment": [
+      {
+        preamble: raw`\newtheorem{theorem}{Theorem}
+\newenvironment{mybox}{\begin{quote}\begin{theorem}}{\end{theorem}\end{quote}}`,
+        body: [
+          raw`\begin{mybox}\label{a}X\end{mybox}`,
+          raw`\begin{theorem}\label{b}X\end{theorem}`,
+        ],
+      },
+      "a=1 b=2",
+    ],
+    "an appendix that changes the numbering": [
+      {
+        preamble: raw`\let\oldapp\appendix
+\renewcommand{\appendix}{\oldapp\renewcommand{\theequation}{\thesection\arabic{equation}}\setcounter{equation}{0}}`,
+        body: [
+          raw`\section{A}`,
+          equation("a"),
+          raw`\appendix`,
+          heading("section", "b"),
+          equation("c"),
+        ],
+      },
+      "a=1 b=A c=A1",
+    ],
+  });
+});
+
+describe("displays", () => {
+  check({
+    "a display whose label is an argument": [
+      {
+        preamble: raw`\newcommand{\be}[1]{\begin{equation}\label{#1}}
+\newcommand{\ee}{\end{equation}}`,
+        body: [raw`\be{a}x\ee`, equation("b")],
+      },
+      "a=1 b=2",
+    ],
+    "two displays one command opens, over several blocks": [
+      {
+        preamble: raw`\newcommand{\sbea}{\begin{subequations}\begin{eqnarray}}
+\newcommand{\seea}{\end{eqnarray}\end{subequations}}`,
+        body: [
+          equation("a"),
+          raw`\sbea
+x&=&1\label{b}\\
+y&=&2\label{c}
+\seea`,
+          equation("d"),
+        ],
+      },
+      "a=1 b=2a c=2b d=3",
+    ],
+    "rows in the argument of a command": [
+      {
+        preamble: raw`\newcommand{\paq}[1]{\left[#1\right]}`,
+        body: [
+          raw`\begin{eqnarray}&&\paq{a\right.\nonumber\\&&\left.+b}\label{a}\\&&c\label{b}\end{eqnarray}`,
+          equation("c"),
+        ],
+      },
+      "a=1 b=2 c=3",
+    ],
+    xalignat: [
+      {
+        body: [raw`\begin{xalignat}{2}a&=b\label{a}\\c&=d\label{b}\end{xalignat}`, equation("c")],
+      },
+      "a=1 b=2 c=3",
+    ],
+    empheq: [
+      {
+        preamble: raw`\usepackage{empheq}`,
+        body: [
+          raw`\begin{empheq}[left=\empheqlbrace]{align}a&=b\label{a}\\c&=d\label{b}\end{empheq}`,
+          raw`\begin{empheq}{equation*}z\end{empheq}`,
+          equation("c"),
+        ],
+      },
+      "a=1 b=2 c=3",
+    ],
+    "numcases and subnumcases": [
+      {
+        preamble: raw`\usepackage{cases}`,
+        body: [
+          raw`\begin{numcases}{|x|=\label{a}}x, & y\\-x, & z\label{b}\end{numcases}`,
+          raw`\begin{subnumcases}{\label{c}|x|=}x, & y\label{d}\\-x, & z\label{e}\end{subnumcases}`,
+          equation("f"),
+        ],
+      },
+      "a=1 b=2 c=3 d=3a e=3b f=4",
+    ],
+    "a statement that is restated": [
+      {
+        preamble: raw`\usepackage{thmtools,thm-restate}
+\newtheorem{theorem}{Theorem}`,
+        body: [
+          raw`\begin{restatable}[N]{theorem}{key}\label{a}
+X ${equation("b")}
+\end{restatable}`,
+          raw`\begin{theorem}\label{c}X\end{theorem}`,
+          raw`\key*`,
+          raw`\begin{theorem}\label{d}X\end{theorem}`,
+          equation("e"),
+        ],
+      },
+      "a=1 b=1 c=2 d=3 e=2",
+    ],
+    // LaTeX gives these numbers, in ways Visual does not follow.
+    "lettered rows of IEEEtran": [
+      {
+        class: "IEEEtran",
+        body: [
+          equation("a"),
+          raw`\begin{IEEEeqnarray}{l}x\label{b}\IEEEyessubnumber\\y\IEEEyessubnumber\end{IEEEeqnarray}`,
+          equation("c"),
+        ],
+      },
+      "a=1 b=? c=?",
+    ],
+  });
+});

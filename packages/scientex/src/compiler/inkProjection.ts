@@ -1011,6 +1011,7 @@ function readTitleLine(state: BlockState): InkNode | null {
 // Undefined means another reader may handle the block. Null protects the original source.
 function read(state: BlockState): InkNode | null {
   if (
+    state.context.skipped.has(state.block.id) ||
     state.context.title?.declarations.includes(state.block.id) ||
     (state.node.attrs?.kind === "switch" && /^\\nocite\s*\{[^{}]+\}\s*$/u.test(state.source))
   ) {

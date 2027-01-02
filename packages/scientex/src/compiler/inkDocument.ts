@@ -980,6 +980,7 @@ export function createInkSession(
         priorTitle?.size !== nextTitle?.size ||
         (priorTitle && [...priorTitle].some(([key, value]) => nextTitle?.get(key) !== value));
       if (
+        previous.skipped.has(id) === context.skipped.has(id) &&
         !titleChanged?.has(id) &&
         !(
           contentsChanged &&

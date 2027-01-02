@@ -121,6 +121,14 @@ describe("statement numbers", () => {
     expect(label("\\renewcommand{\\thetheorem}{\\fnsymbol{theorem}}")).toBe("Theorem");
     expect(label("\\renewcommand{\\thetheorem}{\\arabic{theorem}}")).toBe("Theorem 1");
     expect(label("% \\renewcommand{\\thetheorem}{\\Alph{theorem}}")).toBe("Theorem 1");
+    // Formats that double at every step would print two to the power of 26 letters.
+    const names = Array.from("abcdefghijklmnopqrstuvwxyz");
+    const doubling = names.map(
+      (name, i) =>
+        `\\newcounter{${name}}\\renewcommand{\\the${name}}{${i ? `\\the${names[i - 1]}`.repeat(2) : "x"}}`,
+    );
+    expect(label(doubling.join("\n") + "\\renewcommand{\\thetheorem}{\\thez}")).toBe("Theorem");
+    expect(label("\\renewcommand{\\thetheorem}{\\thetheorem\\thetheorem}")).toBe("Theorem");
   });
 });
 
@@ -136,6 +144,7 @@ describe("numbers LaTeX prints", () => {
   };
   const chapterTheorem = "\\newtheorem{theorem}{Theorem}[chapter]";
   const statement = "\\begin{theorem}\\label{t}X\\end{theorem}";
+  const equation = (label: string) => `\\begin{equation}\\label{${label}}x\\end{equation}\n\n`;
 
   it("leaves front matter chapters out of the count", () => {
     const body = `\\frontmatter\n\n\\chapter{Preface}\\label{p}\n\n\\mainmatter\n\n\\chapter{One}\\label{o}\n\n${statement}\n\nSee \\ref{p}, \\ref{o}, \\ref{t}.`;
@@ -170,7 +179,6 @@ describe("numbers LaTeX prints", () => {
 
   it("restarts section statements in each amsbook chapter", () => {
     const chapter = "\\section{S}\n\n\\begin{theorem}X\\end{theorem}\n\n";
-    const equation = (label: string) => `\\begin{equation}\\label{${label}}x\\end{equation}\n\n`;
     const result = text(
       paper(
         "\\newtheorem{theorem}{Theorem}[section]",
@@ -196,6 +204,15 @@ describe("numbers LaTeX prints", () => {
     expect(text(paper("\\numberwithin{equation}{section}", sections)).last).toBe("See (2.1).");
     expect(text(paper("\\AtBeginDocument{\\numberwithin{equation}{section}}", sections)).last).toBe(
       "See (2.1).",
+    );
+    // A second parent restarts the counter too. It does not replace the first.
+    const resets =
+      "\\chapter{One}\n\n\\section{A}\n\n\\chapter{Two}\n\n\\section{B}\\label{b}\n\nSee \\ref{b}.";
+    expect(text(paper("\\counterwithin*{section}{part}", resets, "book")).last).toBe("See 2.1.");
+    const appendix = `\\section{A}\\label{s}\n\n\\subsection{B}\\label{b}\n\n${equation("e")}\\appendix\n\n\\section{C}\\label{c}\n\n\\subsection{D}\\label{d}\n\n${equation("f")}See \\ref{s}, \\ref{b}, \\ref{e}, \\ref{c}, \\ref{d}, \\ref{f}.`;
+    expect(text(paper("", appendix, "revtex4-2")).last).toBe("See I, I A, 1, A, A 1, A1.");
+    expect(text(paper("", appendix, "elsarticle")).last).toBe(
+      "See 1, 1.1, 1, Appendix A, Appendix A.1, A.1.",
     );
   });
 
@@ -247,12 +264,18 @@ describe("numbers LaTeX prints", () => {
     expect(rows(blocks[0]!.tree).flatMap((row) => row.equationNumber ?? [])).toEqual(["(1)"]);
     expect(blocks[1]!.equationNumber).toBe("(2)");
     expect(printed(blocks[2]!.tree)).toBe("See (1), (2).");
+    // A paragraph can end inside the author's delimiters.
+    const split = `\\section{A}\n\n\\be\n\\begin{array}{c}x\\end{array}\n\\label{a}\n\\ee\n\n${equation("b")}See \\ref{a}, \\ref{b}.`;
+    expect(text(paper(shorthand, split)).last).toBe("See 1, 2.");
   });
 
   it("counts each row of the wider displays inside a statement", () => {
     const body =
       "\\begin{theorem}\nHi \\begin{alignat}{2}a&=b\\label{a}\\\\c&=d\\end{alignat} and \\begin{flalign}a&=b\\nonumber\\\\c&=d\\label{c}\\end{flalign}\n\\end{theorem}\n\n\\begin{equation}\\label{b}y\\end{equation}\n\nSee \\eqref{a}, \\eqref{c}, \\eqref{b}.";
     expect(text(paper("\\newtheorem{theorem}{Theorem}", body)).last).toBe("See (1), (3), (4).");
+    // A loose label names the section. Lists and proofs hold numbered things of their own.
+    const inner = `\\section{A \\label{t}}\n\nLoose.\\label{two words}\n\n\\begin{itemize}\n\\item ${equation("a").trim()}\n\\end{itemize}\n\n\\begin{proof}\n\\begin{theorem}\\label{n}X\\end{theorem}\n\\end{proof}\n\n${equation("b")}See \\ref{t}, \\ref{two words}, \\ref{a}, \\ref{n}, \\ref{b}.`;
+    expect(text(paper("\\newtheorem{theorem}{Theorem}", inner)).last).toBe("See 1, 1, 1, 1, 2.");
   });
 
   it("reads the author's own name for an unnumbered row", () => {
@@ -262,17 +285,28 @@ describe("numbers LaTeX prints", () => {
     expect(text(paper("\\def\\nn{\\nonumber\\\\}", body.replace("\\nn\\\\", "\\nn "))).last).toBe(
       "See (1), (2).",
     );
+    // LaTeX gives a label on an unnumbered row to the next row that has a number.
+    const carried = body.replace("\\nn", "\\label{a}\\nonumber").replace("d\\label{a}", "d");
+    expect(text(paper("", carried)).last).toBe("See (1), (2).");
+    const shown = `${equation("a")}${equation("b")}By \\eqref{b}.\n\nSee \\ref{b}.`;
+    const only = "\\usepackage{mathtools}\n\\mathtoolsset{showonlyrefs}";
+    expect(text(paper(only, shown)).last).toBe("See 1.");
   });
 
-  it("ignores headings in a definition, verbatim example and starred section", () => {
+  it("ignores headings in a definition, skipped text, verbatim example and starred section", () => {
     const body = [
-      "\\newcommand{\\unused}{\\section{Hidden}}",
+      "\\newcommand{\\unused}{\\section{Hidden}\\begin{equation}h\\end{equation}}",
+      "\\iffalse",
+      "\\section{Draft}",
+      "\\begin{equation}x\\end{equation}",
+      "\\fi",
       "\\begin{verbatim}\n\\section{Example}\n\\end{verbatim}",
       "\\section*{Preface}",
       "\\section{Visible}\\label{s}",
-      "See \\ref{s}.",
+      equation("e").trim(),
+      "See \\ref{s}, \\ref{e}.",
     ].join("\n\n");
-    expect(text(paper("", body)).last).toBe("See 1.");
+    expect(text(paper("", body)).last).toBe("See 1, 1.");
   });
 
   it("counts a heading it can only show as source", () => {
