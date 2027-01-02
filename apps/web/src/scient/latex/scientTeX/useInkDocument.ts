@@ -113,9 +113,12 @@ export function useInkDocument({
   const recovery = journalOffer?.recovery ?? storedRecovery;
   const hasBlockingRecovery = Boolean(recovery && !recovery.parked);
   const canOpen = session.canOpen;
-  const readOnly = Boolean(
-    settings.disabled || settings.projectIncomplete || hasBlockingRecovery || failure,
-  );
+  const locked = Boolean(settings.disabled || hasBlockingRecovery || failure);
+  // Every tool stays off in an incomplete project. Only text typed on the page reaches the
+  // project writer, which checks it there.
+  const readOnly = locked || Boolean(settings.projectIncomplete);
+  const typingLocked =
+    locked || Boolean(settings.projectIncomplete && !settings.checksPartialEdits);
 
   const settleRecovery = useStableCallback((shown: LatexVisualRecovery, resolved: boolean) => {
     if (shown.parked) {
@@ -218,6 +221,7 @@ export function useInkDocument({
     session,
     activeProjection,
     readOnly,
+    typingLocked,
     canOpen,
     readSelectedText,
     commitHostEdit,
@@ -266,7 +270,13 @@ export function useInkSourceSync(
     setStoredRecovery,
     failure,
     setRefreshError,
+    typingLocked,
   } = doc;
+  // The viewport locks the page with the tools. Runs after it in every commit, a remount included.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keep typing open in Ink where only the tools are off
+  useLayoutEffect(() => {
+    bindingRef.current?.setReadOnly(typingLocked);
+  });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- adopt compatible Source edits in place, or reproject cleanly into a fresh Ink session
   useLayoutEffect(() => {
     if (!canOpen) {

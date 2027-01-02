@@ -1,3 +1,4 @@
+import { historyFixture } from "../inkMultiOwnerFixture";
 import { createScientexSession } from "@scientfactory/scientex";
 import { expect, it } from "vite-plus/test";
 
@@ -623,4 +624,149 @@ it.each([
   const [from, to] = selectWords(edit, "beta", "gamma");
   expect(edit.paper.replaceSelection!(0, from, to, "")).toBe(false);
   expect(edit.source()).toBe(source(body + "\n\nNext."));
+});
+
+const theorems = (body: string) => source(body).replace("\n", "\n\\newtheorem{theorem}{Theorem}\n");
+const wholeList = "\\begin{itemize}\n\\item One\n\\item Two\n\\end{itemize}";
+const wholeTheorem = "\\begin{theorem}\nBody $q$ here.\n\\end{theorem}";
+
+it.each([
+  ["into a list", wholeList, [0, 0, 6], [1, 0, 0]],
+  ["into a list item", wholeList, [0, 0, 6], [1, 1, 2]],
+  ["out of a list item", wholeList, [1, 1, 1], [2, 0, 4]],
+  ["into a theorem", wholeTheorem, [0, 0, 6], [1, 0, 4]],
+  ["out of a theorem", wholeTheorem, [1, 0, 2], [2, 0, 4]],
+] as const)("copies a selection that runs %s as text alone", (_, object, a, z) => {
+  const original = theorems("Intro text.\n\n" + object + "\n\nTail text.\n\nEnd here.");
+  const edit = createScientexSession(original);
+  const { paper } = edit;
+  const from = point(a[1], a[2], a[0]);
+  const to = point(z[1], z[2], z[0]);
+  const copied = paper.clipboard!(0, from, to)!;
+  expect(copied.plain).toBe(paper.selection!(0, from, to));
+  expect(copied.markup).toBeUndefined();
+  using f = historyFixture(original);
+  expect(f.session.selectedRange({ from, to })).toBeNull();
+  const start = point(0, 0, 3);
+  expect(paper.paste!(0, start, start, copied)).toBe(true);
+  expect(edit.source()).toBe(original.replace("End here.", copied.plain + "End here."));
+  const reopened = createScientexSession(edit.source()).paper;
+  expect(reopened.length).toBe(paper.length);
+  for (let i = 0; i < reopened.length; i++) {
+    expect(reopened.block(i).protectedBlock).toBeUndefined();
+    expect(paper.block(i).fields).toEqual(reopened.block(i).fields);
+  }
+  expect(paper.history(false)).toBe(true);
+  expect(edit.source()).toBe(original);
+});
+
+it.each([wholeList, wholeTheorem])(
+  "keeps the source of a range that covers all of %s",
+  (object) => {
+    const original = theorems("Intro text.\n\n" + object + "\n\nTail text.\n\nEnd here.");
+    const edit = createScientexSession(original);
+    const { paper } = edit;
+    const copied = paper.clipboard!(0, point(0, 6), point(0, 4, 2))!;
+    expect(copied.markup).toBe("text.\n\n" + object + "\n\nTail");
+    const end = point(0, 9, 3);
+    expect(paper.paste!(0, end, end, copied)).toBe(true);
+    expect(edit.source()).toBe(original.replace("End here.", "End here.\n\n" + copied.markup));
+    expect(paper.history(false)).toBe(true);
+    expect(edit.source()).toBe(original);
+  },
+);
+
+it.each([
+  "text.\n\n\\begin{itemize}\n\\item ",
+  "Two\n\\end{itemize}\n\nTail",
+  "\\begin{itemize}\n\\item One\n\\end{itemize}\n\n\\begin{theorem}\nBody",
+])("pastes the visible text when another window sent the incomplete source %j", (markup) => {
+  const original = theorems("End here.");
+  const edit = createScientexSession(original);
+  const at = point(0, 9);
+  expect(edit.paper.paste!(0, at, at, { plain: " One two.", markup })).toBe(true);
+  expect(edit.source()).toBe(original.replace("End here.", "End here. One two."));
+  // Text that LaTeX would read as commands has no safe literal form here.
+  expect(edit.paper.paste!(1, at, at, { plain: markup, markup })).toBe(false);
+  expect(edit.source()).toBe(original.replace("End here.", "End here. One two."));
+});
+
+it("keeps the source of a range that only prints the name of an environment", () => {
+  const body = "Use \\verb|\\begin{itemize}| now.\n\nNext words.";
+  const { paper } = session(body);
+  const copied = paper.clipboard!(0, point(0), point(0, 4, 1))!;
+  expect(copied.markup).toBe("Use \\verb|\\begin{itemize}| now.\n\nNext");
+});
+
+const captioned =
+  "\\begin{table}\n\\caption{Cap words}\n\\begin{tabular}{ll}\nLeft & Right\n\\end{tabular}\n\\end{table}";
+it.each([
+  ["a heading", "\\section{Methods used}\n\nText.", "Methods used", 7],
+  ["the end of a heading", "\\section{Methods used}\n\nText.", "Methods used", 12],
+  ["a heading with a short form", "\\section[Short]{Methods used}\n\nText.", "Methods used", 7],
+  ["a style in a heading", "\\section{Our \\emph{Methods used} x}", "Methods used", 7],
+  ["a caption", captioned, "Cap words", 3],
+  [
+    "a style in a list item",
+    "\\begin{itemize}\n\\item A \\emph{one two} b\n\\end{itemize}",
+    "one two",
+    3,
+  ],
+])("joins pasted paragraphs in %s", (_, body, words, caret) => {
+  for (const clip of [
+    "First para.\n\nSecond para.",
+    "First para.\r\n \r\n\r\nSecond para.\r\n\r\n",
+  ]) {
+    const edit = session(body);
+    const { paper } = edit;
+    const field = paper.block(0).fields.findIndex((f) => f.text === words);
+    expect(field).toBeGreaterThanOrEqual(0);
+    const at = point(field, caret);
+    expect(paper.paste!(0, at, at, { plain: clip })).toBe(true);
+    const next = words.slice(0, caret) + "First para. Second para." + words.slice(caret);
+    expect(paper.block(0).fields[field]!.text).toBe(next);
+    verify(edit, body, body.replace(words, next));
+  }
+});
+
+it.each([
+  ["a paragraph", "One two.", "two."],
+  ["a list item", "\\begin{itemize}\n\\item One two.\n\\item B\n\\end{itemize}", "two."],
+  ["a quotation", "\\begin{quote}\nOne two.\n\\end{quote}", "two."],
+])("keeps pasted paragraphs apart in %s", (_, body, rest) => {
+  const edit = session(body);
+  const at = point(0, 4);
+  expect(edit.paper.paste!(0, at, at, { plain: "First.\n\nSecond. " })).toBe(true);
+  verify(edit, body, body.replace(rest, "First.\n\nSecond. " + rest));
+});
+
+it.each(["$x\\in[0,1)$", "\\(x\\in[0,1)\\)"])(
+  "keeps pasted paragraphs after a half-open interval %s",
+  (interval) => {
+    const body = "\\begin{itemize}\\item For " + interval + " we have.\\end{itemize}";
+    const edit = session(body);
+    const { fields } = edit.paper.block(0);
+    const field = fields.findIndex((f) => f.text.includes("have"));
+    const at = point(field, fields[field]!.text.indexOf("have"));
+    const plain = "First.\n\nSecond. ";
+    expect(edit.paper.paste!(0, at, at, { plain })).toBe(true);
+    verify(edit, body, body.replace("have", plain + "have"));
+  },
+);
+
+it("does not break a heading or a caption with an empty paragraph", () => {
+  for (const body of ["\\section{Methods used}", captioned]) {
+    const edit = session(body);
+    expect(edit.paper.replaceSelection!(0, point(0, 3), point(0, 3), "\n\n")).toBe(false);
+    expect(edit.source()).toBe(source(body));
+  }
+});
+
+it("refuses deletion that would create a paragraph inside a heading", () => {
+  const body = "\\section{Cap\nmid\nwords}";
+  const edit = session(body);
+  const { paper } = edit;
+  expect(paper.block(0).fields[1]!.text).toBe("mid");
+  expect(paper.replaceSelection!(0, point(1), point(1, 3), "")).toBe(false);
+  expect(edit.source()).toBe(source(body));
 });

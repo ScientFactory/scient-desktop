@@ -244,6 +244,12 @@ export interface LatexVisualEditorProps {
   readonly sourceSnapshot: LatexEditorSourceSnapshot;
   /** The project's assembly is incomplete: a reference shows its key until it is not. */
   readonly projectIncomplete?: boolean;
+  /**
+   * `onEdit` checks each edit of an incomplete project and refuses what depends on the files that
+   * are not there. Text can then be typed; every other tool stays off. Without it an incomplete
+   * project is read-only.
+   */
+  readonly checksPartialEdits?: boolean;
   readonly rootRelativePath?: string | null;
   readonly disabled: boolean;
   /** Only owner-approved changes reach the display. */

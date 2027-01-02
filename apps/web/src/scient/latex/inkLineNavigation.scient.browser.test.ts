@@ -210,10 +210,14 @@ it.each([
   expect(f.source()).toBe(f.initial);
 });
 
-it("replaces a selection of two paragraphs with a real composition", async () => {
+it.each([
+  ["after", "{/Shift}"],
+  ["before", ""],
+])("composes over two paragraphs %s Shift is released", async (_, release) => {
   using f = mounted("Alpha\n\nBeta");
-  await userEvent.keyboard("{ArrowRight>2/}{Shift>}{ArrowDown}{/Shift}");
+  await userEvent.keyboard("{ArrowRight>2/}{Shift>}{ArrowDown}" + release);
   await commands.composeText(["\u306b"], "\u65e5");
+  if (!release) await userEvent.keyboard("{/Shift}");
   expect(f.source()).toBe(f.initial.replace("Alpha\n\nBeta", "Al\u65e5ta"));
   expect(f.view.history(false)).toBe(true);
   expect(f.source()).toBe(f.initial);

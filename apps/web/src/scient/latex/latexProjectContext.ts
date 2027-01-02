@@ -1,11 +1,15 @@
 import { latexAliasedDefinitions, latexDefinerAliases } from "@scientfactory/scient-document/latex";
 import { latexDefinitionSites, latexPreambleDefinedNames } from "./latexCommandSignatures";
 import { latexBodyDefinitionRun } from "./latexDocumentMacros";
+import { latexDocumentOwnNames } from "./latexDocumentOwnCommands";
 import {
-  latexArgumentTest,
-  latexDocumentOwnNames,
-  latexOpensConditional,
-} from "./latexDocumentOwnCommands";
+  hideInternalNames,
+  INPUTS,
+  loadArgument,
+  ProjectDeclarations,
+  type DeferAt,
+  type LoadAt,
+} from "./latexPackageDeclarations";
 import {
   assembleVisualProject,
   latexPathDirectory,
@@ -20,12 +24,8 @@ import {
   latexDocumentBoundary,
   latexFileName,
   latexFileSpelling,
-  latexLoopEnd,
   latexPreambleEnd,
-  latexSourceArgument,
   latexSourceCommands,
-  latexSpacesEnd,
-  latexStandardSectionStyle,
   maskLatexSource,
 } from "./latexSourceSyntax";
 
@@ -61,43 +61,8 @@ export interface VisualProjectContext {
 }
 
 const PACKAGE_LIMIT = 64;
-const LOADS = new Set([
-  "usepackage",
-  "RequirePackage",
-  "RequirePackageWithOptions",
-  "LoadClass",
-  "LoadClassWithOptions",
-  "documentclass",
-]);
-// Commands that read a file where they stand.
-const INPUTS = new Set(["input", "@input", "@@input", "@iinput", "InputIfFileExists", "include"]);
-// A load or input inside a statement's arguments, such as a definition's body: TeX may run it.
-const INNER_LOAD = /(?<!\\string\s*)\\([A-Za-z@]+)/gu;
-
-/** The same literal file argument at a load site and inside a definition. */
-function loadArgument(text: string, clean: string, after: number, name: string) {
-  const input = INPUTS.has(name);
-  let at = latexSpacesEnd(text, after);
-  if (!input && clean[at] === "[") {
-    const end = groupEnd(clean, at, "[", "]");
-    if (end === null) return null;
-    at = latexSpacesEnd(text, end);
-  }
-  const close = groupEnd(clean, at, "{", "}");
-  if (close !== null) {
-    const raw = latexFileName(latexFileSpelling(text.slice(at + 1, close - 1)));
-    const names = raw.replace(/^"([^"]*)"$/u, "$1");
-    const end = input ? close : (groupEnd(clean, latexSpacesEnd(text, close), "[", "]") ?? close);
-    return { names, end };
-  }
-  if (name !== "input" && name !== "@@input") return null;
-  const bare = stickyAt(
-    /(\\jobname(?![A-Za-z@])[^\s{}\\%"]*|"[^"\r\n]+"|[^\s{}\\%"]+)(?=[\s{}]|\\relax(?![A-Za-z@])|$)/uy,
-    text,
-    at,
-  );
-  return bare ? { names: bare[1]!.replace(/^"|"$/gu, ""), end: at + bare[0].length } : null;
-}
+// An extension a file name carries of its own.
+const TEXT_EXTENSION = /\.[A-Za-z0-9_]{1,8}$/u;
 
 /** A file can already be requested even if we could not read its definitions. */
 export function latexPreambleRequestsInput(source: string, line: string): boolean {
@@ -113,610 +78,6 @@ export function latexPreambleRequestsInput(source: string, line: string): boolea
     const argument = loadArgument(text, clean, to, name);
     return !!argument && path(argument.names) === target;
   });
-}
-
-// Text registered to run at `\\begin{document}`, after the whole preamble: up to its brace.
-const AT_BEGIN =
-  /\\(?:AtBeginDocument|AtEndPreamble|AfterEndPreamble|AddToHook\s*\{\s*begindocument(?:\/(?:before|end))?\s*\}(?:\s*\[[^\]]*\])?)\s*(?=\{)/uy;
-// Commands that copy one command to another name: the command copied is not run.
-const COPIES = new Set(["NewCommandCopy", "RenewCommandCopy", "DeclareCommandCopy", "LetLtxMacro"]);
-// Commands whose arguments are a definition's body: text TeX runs only when it is called.
-const BODY_DEFINERS = new Set([
-  "newcommand",
-  "renewcommand",
-  "providecommand",
-  "DeclareRobustCommand",
-  "NewDocumentCommand",
-  "RenewDocumentCommand",
-  "ProvideDocumentCommand",
-  "DeclareDocumentCommand",
-  "NewExpandableDocumentCommand",
-  "RenewExpandableDocumentCommand",
-  "ProvideExpandableDocumentCommand",
-  "DeclareExpandableDocumentCommand",
-  "newrobustcmd",
-  "renewrobustcmd",
-  "providerobustcmd",
-  "newenvironment",
-  "renewenvironment",
-  "NewDocumentEnvironment",
-  "RenewDocumentEnvironment",
-  "ProvideDocumentEnvironment",
-  "DeclareDocumentEnvironment",
-  "csdef",
-  "csgdef",
-  "csedef",
-  "csxdef",
-  "@namedef",
-]);
-const TEXT_EXTENSION = /\.[A-Za-z0-9_]{1,8}$/u;
-
-// How a class built on exam prints points, labels and answers; some take no argument.
-const EXAM_SETTINGS = [
-  "printanswers",
-  "noprintanswers",
-  // The flag `\printanswers` sets, as a class sets it directly.
-  "printanswerstrue",
-  "printanswersfalse",
-  "pointname",
-  "bonuspointname",
-  "pointpoints",
-  "bonuspointpoints",
-  "pointformat",
-  "bonuspointformat",
-  "bracketedpoints",
-  "boxedpoints",
-  "pointsinmargin",
-  "pointsinleftmargin",
-  "pointsinrightmargin",
-  "pointsdroppedatright",
-  "marksnotpoints",
-  "qformat",
-  "bonusqformat",
-  "checkboxchar",
-  "CorrectChoiceEmphasis",
-];
-
-/** The exam class's label macros and list hooks: a class changing one changes its labels. */
-const EXAM_LABEL_NAME =
-  /^(?:(?:question|part|subpart|subsubpart|choice|checkbox)(?:label|s?hook)|the(?:question|partno|subpart|subsubpart|choice))$/u;
-
-/** A statement that sets an exam setting or defines an exam label. */
-const EXAM_STATEMENT = new RegExp(
-  `^\\\\(?:${EXAM_SETTINGS.join("|")})(?![A-Za-z@])|^\\\\(?:newcommand|renewcommand|providecommand|[gex]?def)\\*?\\s*\\{?\\s*\\\\(?:${EXAM_LABEL_NAME.source.slice(1, -1)})(?![A-Za-z@])`,
-  "u",
-);
-
-/** The exam class's label macros, read when they print a counter between literal text. */
-const EXAM_LABEL =
-  /^\\(?:re)?newcommand\*?\s*\{?\s*\\(?:questionlabel|partlabel|subpartlabel|subsubpartlabel|choicelabel|the(?:question|partno|subpart|subsubpart|choice))\s*\}?\s*\{(?:[^\\{}#%$&_^~]*\\the[a-z]+[^\\{}#%$&_^~]*|\\(?:arabic|alph|Alph|roman|Roman)\s*\{[a-z]+\})\}$/u;
-
-// What a package can tell Visual: statements, their styles, new commands and literal names.
-const PACKAGE_DECLARATIONS = new Set([
-  "newtheorem",
-  "newmdtheoremenv",
-  "spnewtheorem",
-  "declaretheorem",
-  "newtheoremstyle",
-  "declaretheoremstyle",
-  "theoremstyle",
-  "newcommand",
-  "providecommand",
-  "renewcommand",
-  "def",
-  "DeclareMathOperator",
-  "numberwithin",
-  "PassOptionsToClass",
-  ...EXAM_SETTINGS,
-]);
-
-/** `pattern`, a sticky expression, matched where `at` stands in `text`, however far it reads. */
-function stickyAt(pattern: RegExp, text: string, at: number): RegExpExecArray | null {
-  pattern.lastIndex = at;
-  return pattern.exec(text);
-}
-
-/** The end of a balanced group opening at `from`, or null. */
-function groupEnd(text: string, from: number, open: string, close: string): number | null {
-  if (text[from] !== open) return null;
-  let depth = 0;
-  for (let at = from; at < text.length; at++) {
-    const character = text[at];
-    if (character === "\\") at++;
-    else if (character === open) depth++;
-    else if (character === close && --depth === 0) return at + 1;
-  }
-  return null;
-}
-
-// Commands that change a command, an environment or a counter a package may have declared.
-const TOUCHES = new Set([
-  "newenvironment",
-  "renewenvironment",
-  "let",
-  "gdef",
-  "edef",
-  "xdef",
-  "DeclareRobustCommand",
-  "setcounter",
-  "addtocounter",
-  "stepcounter",
-  "refstepcounter",
-  "counterwithin",
-  "counterwithout",
-]);
-const ENVIRONMENT_DECLARATIONS = new Set([
-  "newtheorem",
-  "newmdtheoremenv",
-  "spnewtheorem",
-  "declaretheorem",
-  "newenvironment",
-  "renewenvironment",
-]);
-const COUNTER_CHANGES = new Set([
-  "setcounter",
-  "addtocounter",
-  "stepcounter",
-  "refstepcounter",
-  "counterwithin",
-  "counterwithout",
-  "numberwithin",
-]);
-
-/**
- * What a statement declares or changes, by kind: `c:` a command, `e:` an environment (also the
- * commands `\name` and `\endname` it is made of), `n:` a counter (also its `\thename`).
- */
-function touchedNames(command: string, clean: string, at: number): string[] {
-  const named = stickyAt(
-    /\s*(?:\[[^\]]*\]\s*)?(?:\\([A-Za-z@]+)|\{\s*\\([A-Za-z@]+)\s*\}|\{\s*([A-Za-z@]+\*?)\s*\})/uy,
-    clean,
-    at,
-  );
-  if (!named) return [];
-  const plain = named[3];
-  if (plain !== undefined) {
-    if (ENVIRONMENT_DECLARATIONS.has(command))
-      return command.startsWith("new") && command !== "newenvironment"
-        ? [`e:${plain}`, `n:${plain}`]
-        : [`e:${plain}`];
-    return COUNTER_CHANGES.has(command) ? [`n:${plain}`] : [];
-  }
-  const name = (named[1] ?? named[2])!;
-  return [
-    `c:${name}`,
-    `e:${name}`,
-    ...(name.startsWith("end") ? [`e:${name.slice(3)}`] : []),
-    ...(name.startsWith("the") ? [`n:${name.slice(3)}`] : []),
-  ];
-}
-
-/**
- * Where the body of a definition starting after `name` ends: `\\def\\name#1{…}`, a definer whose
- * arguments are the body, or an expl3 `\\cs_set:Npn \\name #1 {…}`. Null for any other command.
- */
-function bodyEnd(name: string, clean: string, after: number): number | null {
-  let at = after;
-  if (name === "cs" || /^[egx]?def$/u.test(name)) {
-    const head =
-      name === "cs"
-        ? stickyAt(
-            /_(?:new|g?set)(?:_protected)?(?:_nopar)?:[Nc]p?[nx]\s*(?:\\[A-Za-z_:@]+|\{[^{}]*\})[^{]*/uy,
-            clean,
-            at,
-          )
-        : stickyAt(/\s*\\(?:[A-Za-z@]+|[^\r\n])[^{]*/uy, clean, at);
-    if (!head) return null;
-    return groupEnd(clean, at + head[0].length, "{", "}");
-  }
-  if (!BODY_DEFINERS.has(name)) return null;
-  at += stickyAt(/\s*\*?/uy, clean, at)![0].length;
-  // The name, an xparse argument specification where applicable, and one or two
-  // bodies. Optional argument counts/defaults do not consume a required group.
-  let required = 2 + Number(name.includes("Document")) + Number(/environment$/iu.test(name));
-  let first = true;
-  while (required > 0) {
-    at += stickyAt(/\s*/uy, clean, at)![0].length;
-    const bare = first ? stickyAt(/\\(?:[A-Za-z@]+|[^\r\n])/uy, clean, at) : null;
-    const optional = clean[at] === "[";
-    const close = bare
-      ? at + bare[0].length
-      : optional
-        ? groupEnd(clean, at, "[", "]")
-        : groupEnd(clean, at, "{", "}");
-    if (close === null) return null;
-    if (!optional) required--;
-    first = false;
-    at = close;
-  }
-  return at;
-}
-
-/** A statement that leaves a declared name unknown, read the way Visual's readers read it. */
-function unknownDeclaration(key: string): string {
-  const name = key.slice(2);
-  if (key.startsWith("e:")) return `\\renewenvironment{${name}}{}{}`;
-  if (key.startsWith("n:")) return `\\setcounter{${name}}{0}`;
-  return `\\let\\${name}\\relax`;
-}
-
-// A package reads @ as a letter. Keep the section primitive intact for the
-// counter reader and hide other internal names from ordinary command lookup.
-function packageDeclarations(text: string) {
-  return text.replace(/\\[A-Za-z@]*@[A-Za-z@]*/gu, (name) =>
-    name === "\\@startsection" ? name : name.replaceAll("@", "atZ"),
-  );
-}
-
-/** A local class can reset counters on entry to a heading, including a
- * starred heading. Only admit a literal prefix and the standard six
- * arguments. The counter reader owns execution order and numbering. */
-function numberingDeclaration(statement: string): boolean {
-  const head = /^\\renewcommand\*?\s*(?:\{\s*\\([A-Za-z]+)\s*\}|\\([A-Za-z]+))/u.exec(statement);
-  if (!head) return false;
-  const body = latexSourceArgument(statement, head[0].length);
-  if (!body || body.end !== statement.length) return false;
-  const command = head[1] ?? head[2]!;
-  if (/^the(?:equation|figure|table)$/u.test(command))
-    return /^(?:[ .()-]|\\the(?:chapter|section|subsection)|\\(?:arabic|[Aa]lph|[Rr]oman)\{[A-Za-z]+\})+$/u.test(
-      body.value,
-    );
-  const template = body.value.replace(/^(?:\s*\\setcounter\s*\{[A-Za-z]+\}\s*\{-?\d+\})+/u, "");
-  return latexStandardSectionStyle(command, template.trim());
-}
-
-/** Whether a package statement made for certain is one Visual reads as data. */
-function readableDeclaration(name: string, command: string, statement: string): boolean {
-  if (name === "renewcommand" && numberingDeclaration(statement)) return true;
-  // A package's internal commands, and commands that run TeX code, are its own business.
-  if (
-    ["newcommand", "providecommand", "renewcommand", "def", "DeclareMathOperator"].includes(name) &&
-    (/@/u.test(statement) ||
-      /\\(?:[egx]?def|let|if[A-Za-z]*|fi|else|csname|expandafter|catcode|futurelet|afterassignment)(?![A-Za-z])/u.test(
-        statement.slice(command.length).replace(/^\s*\*?\s*\{?\s*\\[A-Za-z@]+/u, ""),
-      ))
-  )
-    return false;
-  if (EXAM_LABEL.test(statement)) return true;
-  if (["renewcommand", "def"].includes(name)) {
-    // Only a literal name such as `\lemmaname`; a package's redefinition of anything else
-    // would change what Visual shows for every document using it.
-    const body = /\{([^{}]*)\}$/u.exec(statement)?.[1];
-    if (body === undefined || /[\\#%$&_^~]/u.test(body) || /\]\s*\{[^{}]*\}$/u.test(statement))
-      return false;
-    if (name === "def" && !/^\\def\s*\\[A-Za-z@]+\s*\{/u.test(statement)) return false;
-  }
-  return true;
-}
-
-/**
- * What a class option declaration tells the exam setup: `\DeclareOption{name}{}` for an option
- * the class handles itself, `\PassOptionsToClass{\CurrentOption}{exam}` for a class passing
- * every other option on, and `\DeclareOption*{}` when the rest go anywhere else.
- */
-function optionDeclaration(statement: string, certain: boolean): string {
-  const named = /^\\DeclareOption\s*\{\s*([^{}\s]+)\s*\}/u.exec(statement);
-  if (named && certain) return `\\DeclareOption{${named[1]}}{}`;
-  const forwarded =
-    /^\\DeclareOption\s*\*\s*\{\s*\\PassOptionsToClass\s*\{\s*\\CurrentOption\s*\}\s*\{\s*exam\s*\}\s*\}$/u;
-  return certain && forwarded.test(statement)
-    ? "\\PassOptionsToClass{\\CurrentOption}{exam}"
-    : "\\DeclareOption*{}";
-}
-
-/**
- * Read a load or input statement where it stands: the text to place after it, the declarations
- * of the files it reads. `names` is null when no name is written; `certain` when the statement
- * is made outside every group, condition and definition; `body` when it stands in a definition's
- * body, which the reading does not run: a name it cannot read there adds nothing.
- */
-type LoadAt = (
-  command: string,
-  names: string | null,
-  certain: boolean,
-  body?: boolean,
-  classOptions?: readonly string[],
-) => string;
-
-/** Keep `text` registered for `\\begin{document}` to read there; `maybe` when it may not run. */
-type DeferAt = (text: string, maybe: boolean) => void;
-
-/**
- * Read `text` in order, a package's or the document's own (`own`: kept whole), noting what it
- * declares. Each file it loads or inputs is read at that statement, so what it declares is known
- * to the statements after it. `project` is the project's own text. Text TeX only `maybe` reads
- * declares nothing; what it changes still counts.
- */
-function readDeclarations(
-  text: string,
-  declared: Set<string>,
-  own: boolean,
-  project: () => string,
-  load: LoadAt = () => "",
-  maybe = false,
-  defer?: DeferAt,
-  classOptions?: readonly string[],
-  absentInclude?: (name: string) => boolean,
-): string {
-  const clean = maskLatexSource(text, { literals: true });
-  const kept: string[] = [];
-  const deferred: string[] = [];
-  const selected = new Map<string, string>();
-  let ownText = "";
-  let cursor = 0;
-  const tokens = /\\([A-Za-z@]+|[^\r\n])|[{}]/gu;
-  let depth = 0;
-  let conditional = 0;
-  let stop = clean.length;
-  // Definition bodies reach this far: a load in one runs only when the definition is called.
-  let bodies = 0;
-  const examItself = /\\ProvidesClass\s*\{\s*exam\s*\}/u.test(clean);
-  let token: RegExpExecArray | null;
-  while ((token = tokens.exec(clean)) && token.index < stop) {
-    if (token[0] === "{" || token[1] === "begingroup") {
-      depth++;
-      continue;
-    }
-    if (token[0] === "}" || token[1] === "endgroup") {
-      depth = Math.max(0, depth - 1);
-      continue;
-    }
-    const name = token[1] ?? "";
-    const after = token.index + token[0].length;
-    if (name === "string") {
-      // `\\string\\input` is the command's name as characters, not a command.
-      const next = stickyAt(/\\(?:[A-Za-z@]+|[^\r\n])|[^\\]/uy, clean, after);
-      if (next) tokens.lastIndex = next.index + next[0].length;
-      continue;
-    }
-    const definitionEnd = bodyEnd(name, clean, after);
-    bodies = Math.max(bodies, definitionEnd ?? 0);
-    const hook = defer && token.index >= bodies ? stickyAt(AT_BEGIN, clean, token.index) : null;
-    const hookEnd = hook ? groupEnd(clean, token.index + hook[0].length, "{", "}") : null;
-    // Registered at the file's own level, read at `\\begin{document}`; in the document's own
-    // text a hook that may not run stays where it is.
-    if (hook && hookEnd !== null && !(own && (maybe || depth > 0 || conditional > 0))) {
-      defer!(
-        text.slice(token.index + hook[0].length + 1, hookEnd - 1),
-        maybe || depth > 0 || conditional > 0,
-      );
-      if (own) {
-        ownText += text.slice(cursor, token.index);
-        cursor = hookEnd;
-      }
-      tokens.lastIndex = hookEnd;
-      continue;
-    }
-    if (COPIES.has(name)) {
-      const copy = stickyAt(/(?:\s*\{?\s*\\(?:[A-Za-z@]+|[^\r\n])\s*\}?){2}/uy, clean, after);
-      if (copy) tokens.lastIndex = copy.index + copy[0].length;
-      continue;
-    }
-    if (name === "newif") {
-      // The flag it declares is not opened here; its name is read past spaces and comments.
-      const flag = stickyAt(/\\([A-Za-z@]+)/uy, clean, latexSpacesEnd(text, after));
-      if (flag) tokens.lastIndex = flag.index + flag[0].length;
-      // A package's flag named as an argument test: the document's setup declares it too.
-      if (flag && !own && latexArgumentTest(flag[1]!)) kept.push(`\\newif\\${flag[1]}`);
-      continue;
-    }
-    if (name === "loop") {
-      const loopEnd = latexLoopEnd(clean, after);
-      if (loopEnd === null) conditional++;
-      else tokens.lastIndex = loopEnd;
-      continue;
-    }
-    if (latexOpensConditional(name, text, after, project)) {
-      conditional++;
-      continue;
-    }
-    if (name === "fi") {
-      conditional = Math.max(0, conditional - 1);
-      continue;
-    }
-    if (!own && depth === 0 && conditional === 0 && name === "endinput") {
-      // TeX reads the rest of this line, then stops reading the file.
-      const lineEnd = clean.slice(after).search(/[\r\n]/u);
-      if (lineEnd < 0) break;
-      stop = Math.min(stop, after + lineEnd);
-      continue;
-    }
-    if (name === "ProcessOptions" && classOptions && selected.size) {
-      // The starred form processes options in the order the document passed them.
-      const order = stickyAt(/\s*\*/uy, clean, after) ? classOptions : selected.keys();
-      for (const key of order) {
-        const body = selected.get(key);
-        if (body === undefined) continue;
-        selected.delete(key);
-        const read = readDeclarations(
-          body,
-          declared,
-          false,
-          project,
-          load,
-          depth > 0 || conditional > 0,
-          defer,
-        );
-        kept.push(`\\DeclareOption{${key}}{\n${read}}`);
-      }
-      continue;
-    }
-    if (INPUTS.has(name) || LOADS.has(name)) {
-      const argument = loadArgument(text, clean, after, name);
-      const end = argument?.end ?? after;
-      tokens.lastIndex = end;
-      const certain = !maybe && depth === 0 && conditional === 0 && token.index >= bodies;
-      const request = /^\\[A-Za-z]+\s*(?:\[([^\]]*)\]\s*)?\{([^{}]*)\}/u.exec(
-        clean.slice(token.index, end),
-      );
-      const options =
-        name === "documentclass" && certain && request && !/[\\{}]/u.test(request[1] ?? "")
-          ? (request[1] ?? "").split(",").map((value) => value.trim())
-          : undefined;
-      const inserted = load(name, argument?.names ?? null, certain, token.index < bodies, options);
-      if (own) {
-        // A literal include with no project file reads nothing. Mask it only in the
-        // reader's setup, keeping the physical command and dependency watch intact.
-        const omit =
-          name === "include" &&
-          certain &&
-          !inserted &&
-          request &&
-          /^\\include\s*\{[A-Za-z0-9_-]+\}$/u.test(text.slice(token.index, end)) &&
-          absentInclude?.(request[2]!);
-        ownText += omit
-          ? text.slice(cursor, token.index) + " ".repeat(end - token.index)
-          : text.slice(cursor, end) + inserted;
-        cursor = end;
-      } else {
-        if (certain && argument && LOADS.has(name) && name !== "documentclass")
-          kept.push(clean.slice(token.index, end));
-        if (inserted) kept.push(inserted.replace(/\n$/u, ""));
-      }
-      continue;
-    }
-    if (
-      !PACKAGE_DECLARATIONS.has(name) &&
-      !TOUCHES.has(name) &&
-      name !== "DeclareOption" &&
-      (name !== "AtBeginDocument" || own)
-    )
-      continue;
-    // The command, an optional star, a defined name and its bracket and brace groups.
-    let end = after;
-    const star = stickyAt(/\s*\*/uy, clean, end);
-    if (star) end += star[0].length;
-    const touched = touchedNames(name, clean, end);
-    // A package's own argument test: the document's setup lets it to something unknown.
-    const test = own ? undefined : touched.find((key) => latexArgumentTest(key.slice(2)));
-    if (test) kept.push(`\\let\\${test.slice(2)}\\relax`);
-    const defined = stickyAt(/\s*\\[A-Za-z@]+/uy, clean, end);
-    // An exam setting names no command: `\printanswers\fi` is two statements.
-    if (defined && name !== "theoremstyle" && !EXAM_SETTINGS.includes(name))
-      end += defined[0].length;
-    // `\\let\\name\\input` names the command it copies; it does not run it.
-    if (name === "let")
-      end += stickyAt(/\s*=?\s*(?:\\(?:[A-Za-z@]+|[^\r\n])|[^\s\\])?/uy, clean, end)![0].length;
-    let groups = 0;
-    for (; groups < 10 && end < (definitionEnd ?? clean.length); groups++) {
-      const space = stickyAt(/\s*/uy, clean, end)![0].length;
-      const open = clean[end + space];
-      const close =
-        open === "{"
-          ? groupEnd(clean, end + space, "{", "}")
-          : open === "["
-            ? groupEnd(clean, end + space, "[", "]")
-            : null;
-      if (close === null) break;
-      end = close;
-    }
-    end = definitionEnd ?? end;
-    tokens.lastIndex = Math.max(tokens.lastIndex, end);
-    const statement = clean.slice(token.index, end);
-    // An exam setting such as `\printanswers` takes no argument.
-    const certain =
-      !maybe && depth === 0 && conditional === 0 && (groups > 0 || EXAM_SETTINGS.includes(name));
-    // Loads and inputs in its arguments, such as a definition's body, run only maybe.
-    if (!(name === "DeclareOption" && certain && classOptions && !examItself && !star))
-      for (const inner of statement.slice(token[0].length).matchAll(INNER_LOAD)) {
-        const command = inner[1]!;
-        if (!INPUTS.has(command) && !LOADS.has(command)) continue;
-        const argument = loadArgument(text, clean, after + inner.index + inner[0].length, command);
-        if (!argument || argument.end > end) continue;
-        const inserted = load(command, argument.names, false, definitionEnd !== null);
-        if (own) {
-          ownText += text.slice(cursor, end) + inserted;
-          cursor = end;
-        } else if (inserted) kept.push(inserted.replace(/\n$/u, ""));
-      }
-    if (
-      certain &&
-      PACKAGE_DECLARATIONS.has(name) &&
-      readableDeclaration(name, token[0], statement)
-    ) {
-      kept.push(statement);
-      for (const key of touched)
-        if (key.startsWith("c:") || ENVIRONMENT_DECLARATIONS.has(name)) declared.add(key);
-      continue;
-    }
-    // An exam label or setting the class may change, or changes in a way Visual cannot read,
-    // stays unknown rather than leaving the class's default in place.
-    if (name === "DeclareOption") {
-      const option = /^\\DeclareOption\s*\{\s*([^{}\s]+)\s*\}\s*\{([^]*)\}$/u.exec(statement);
-      // An option registers hooks only when the class processes it.
-      if (option && certain && classOptions && !examItself) {
-        if (classOptions.includes(option[1]!)) selected.set(option[1]!, option[2]!);
-        kept.push(optionDeclaration(statement, true));
-        continue;
-      }
-      // Without a known option list a hook can invalidate a setting but cannot prove one.
-      for (const at of statement.matchAll(
-        /\\(?=AtBeginDocument|AtEndPreamble|AfterEndPreamble|AddToHook)/gu,
-      )) {
-        const optionHook = defer ? stickyAt(AT_BEGIN, statement, at.index) : null;
-        const optionEnd = optionHook
-          ? groupEnd(statement, at.index + optionHook[0].length, "{", "}")
-          : null;
-        if (optionEnd !== null)
-          defer!(
-            text.slice(token.index).slice(at.index + optionHook![0].length + 1, optionEnd - 1),
-            true,
-          );
-      }
-      // Which of the document's class options reach exam: an option the class declares does
-      // what its code says, read like any other source (the exam setup applies it only when
-      // the document passes it); the others go to exam only when the class passes them on.
-      if (!examItself)
-        kept.push(
-          option && certain
-            ? `\\DeclareOption{${option[1]}}{\n${readDeclarations(option[2]!, declared, false, project)}}`
-            : optionDeclaration(statement, certain),
-        );
-      continue;
-    }
-    if (name === "AtBeginDocument") {
-      // The exam settings and labels the document sets as it begins, read after the preamble;
-      // a hook that may not run is read in place, as uncertain.
-      const body = /^\\AtBeginDocument\s*\{([^]*)\}$/u.exec(statement)?.[1];
-      if (!certain || body === undefined) tokens.lastIndex = after;
-      else
-        deferred.push(
-          ...readDeclarations(body, declared, false, project)
-            .split("\n")
-            .filter((line) => EXAM_STATEMENT.test(line)),
-        );
-      continue;
-    }
-    if (name === "PassOptionsToClass" && !certain) {
-      // Options passed on only sometimes leave what reaches the class unknown.
-      if (!examItself) kept.push("\\DeclareOption*{}");
-      continue;
-    }
-    // The class itself, kept beside a document, sets the defaults Visual already knows.
-    const examLabel = examItself
-      ? undefined
-      : touched.find((key) => key.startsWith("c:") && EXAM_LABEL_NAME.test(key.slice(2)));
-    if (examLabel) {
-      // Made for certain, it reads as TeX reads it (a hook that only sets lengths changes no
-      // label); otherwise the label is unknown.
-      kept.push(certain ? statement : `\\renewcommand{\\${examLabel.slice(2)}}{\\relax}`);
-      continue;
-    }
-    if (!examItself && EXAM_SETTINGS.includes(name)) {
-      kept.push(`\\iftrue${statement}\\fi`);
-      continue;
-    }
-    // A change Visual does not read to something the package declared before: what it
-    // declared no longer holds. Made for certain, it stays as written, as TeX reads it;
-    // otherwise the name becomes unknown.
-    const invalidated = touched.filter((key) => declared.has(key));
-    if (invalidated.length === 0) continue;
-    if (certain && name !== "let") kept.push(statement);
-    else kept.push(...invalidated.map(unknownDeclaration));
-  }
-  if (own) return ownText + text.slice(cursor);
-  kept.push(...deferred.filter(Boolean));
-  return kept.join("\n") + (kept.length ? "\n" : "");
 }
 
 /**
@@ -835,21 +196,23 @@ export function visualProjectContext(
   const active = new Set<string>([root]);
   // Names asked for, found or not: the class and every package and input name count.
   let asked = 0;
-  // What was declared so far, in load order, by kind: `c:` commands, `e:` environments, `n:`
-  // counters. A file that changes one of them later invalidates it.
-  const declared = new Set<string>();
+  // What was declared so far, in load order.
+  const declarations = new ProjectDeclarations(project);
   const unknown = () => {
     uncertain = true;
+    declarations.unknownFile();
     return "";
   };
   // File substitutions use the requested basename. A declaration in code that may
   // run is enough to withhold ownership. Conflicting replacements are not proved.
   const substitutions = new Map<string, string>();
+  let anyReplaced = false;
   const register = (text: string) => {
     if (!text.includes("declare@file@substitution")) return;
     for (const [name, replacement] of includeFacts(text).substitutions) {
-      if (!name || /[\\#]/u.test(name)) uncertain = true;
-      else if (substitutions.has(name) && substitutions.get(name) !== replacement)
+      if (!name || /[\\#]/u.test(name)) {
+        uncertain = anyReplaced = true;
+      } else if (substitutions.has(name) && substitutions.get(name) !== replacement)
         substitutions.set(name, "");
       else substitutions.set(name, replacement);
     }
@@ -866,7 +229,7 @@ export function visualProjectContext(
   // After an unknown load we still look up candidates, read only for possible effects.
   const inherited = new Set(paths);
   const directoryOf = (name: string) => {
-    if (!declared.has("c:" + name)) return null;
+    if (!declarations.declaresCommand(name)) return null;
     const preamble = maskLatexSource(prefix + "\n" + ownPreamble, { literals: true });
     const sites = latexDefinitionSites(preamble).filter((site) => site.name === name);
     if (sites.length !== 1) return null;
@@ -957,17 +320,13 @@ export function visualProjectContext(
         register(files.get(path)!.contents);
         // A package TeX loads for certain may be saved with the document; a file it inputs not.
         if (!uncertain && owner && certain && !input) owned.add(path);
-        inserted += packageDeclarations(
-          readDeclarations(
-            files.get(path)!.contents,
-            declared,
-            false,
-            project,
-            loadIn(owner && certain && !input),
-            !certain || uncertain,
-            deferIn(false),
+        inserted += hideInternalNames(
+          declarations.read(files.get(path)!.contents, {
+            load: loadIn(owner && certain && !input),
+            maybe: !certain || uncertain,
+            defer: deferIn(false),
             classOptions,
-          ),
+          }),
         );
         active.delete(path);
         if (!inserted.endsWith("\n")) inserted += "\n";
@@ -991,19 +350,14 @@ export function visualProjectContext(
   };
   const setupPreamble =
     (prefix
-      ? `${readDeclarations(prefix, declared, true, project, loadIn(false), false, deferIn(true))}\n`
+      ? `${declarations.read(prefix, { own: true, load: loadIn(false), defer: deferIn(true) })}\n`
       : "") +
-    readDeclarations(
-      ownPreamble,
-      declared,
-      true,
-      project,
-      loadIn(true),
-      false,
-      deferIn(true),
-      undefined,
+    declarations.read(ownPreamble, {
+      own: true,
+      load: loadIn(true),
+      defer: deferIn(true),
       absentInclude,
-    );
+    });
   // The document's files TeX may read but Visual does not show change what they change.
   const shown = new Set(document.spans.flatMap((span) => (span.path === null ? [] : [span.path])));
   let others = "";
@@ -1013,7 +367,7 @@ export function visualProjectContext(
     paths.add(path);
     register(file.contents);
     if (!substitutions.has(basename(path)))
-      others += readDeclarations(file.contents, declared, false, project, loadIn(false), true);
+      others += declarations.read(file.contents, { maybe: true, load: loadIn(false) });
   }
   // The assembler holds the original include in source. Its replacement is still a
   // dependency, even when the requested file itself does not exist.
@@ -1029,19 +383,17 @@ export function visualProjectContext(
   let begin = "";
   for (let index = 0; index < atBegin.length; index++) {
     const hook = atBegin[index]!;
-    const read = readDeclarations(
-      hook.text,
-      declared,
-      hook.own,
-      project,
-      loadIn(false),
-      hook.maybe,
-      deferIn(hook.own),
-    );
-    begin += hook.own ? `${read}\n` : packageDeclarations(read);
+    const read = declarations.read(hook.text, {
+      own: hook.own,
+      maybe: hook.maybe,
+      load: loadIn(false),
+      defer: deferIn(hook.own),
+    });
+    begin += hook.own ? `${read}\n` : hideInternalNames(read);
   }
-  // An unknown file can change even declarations made later, at begin-document.
-  if (uncertain) begin += "\n" + [...declared].map(unknownDeclaration).join("\n") + "\n";
+  // Where any file may be replaced, each one read could have been another.
+  if (anyReplaced) declarations.unknownFile();
+  begin += declarations.unsettled(uncertain);
   const own = new Set(document.paths);
   return {
     setupSource: setupPreamble + others + begin + document.source.slice(preambleEnd),

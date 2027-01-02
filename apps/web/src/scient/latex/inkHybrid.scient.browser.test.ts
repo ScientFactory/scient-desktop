@@ -742,3 +742,77 @@ it("takes paragraph direction from prose even when a formula comes first", async
   expect(f.view.history(false)).toBe(true);
   expect(f.doc.source()).toBe(documentFor("$\\alpha$ פותחת את הפסקה.").source());
 });
+
+it("edits a native Hebrew paragraph without rewriting its English, math or citation", async () => {
+  const body = "שלום \\emph{English} עם $x^2$ לפי \\cite{key} כאן.";
+  using f = mounted(body);
+  const before = f.doc.source();
+  expect(document.activeElement).toBe(f.host.querySelector('[contenteditable="true"]'));
+  await userEvent.keyboard("אב");
+  const edited = before.replace(body, "אב" + body);
+  expect(f.doc.source()).toBe(edited);
+  expect(f.view.history(false)).toBe(true);
+  expect(f.doc.source()).toBe(before);
+  expect(f.view.history(true)).toBe(true);
+  expect(f.doc.source()).toBe(edited);
+  using fresh = mounted("אב" + body);
+  expect(f.doc.paper.block(0).tree).toEqual(fresh.doc.paper.block(0).tree);
+});
+
+// The browser adds pasted text to the hidden field itself, except in a live paragraph.
+async function copyAndPaste(text: string, paste: () => Promise<void>) {
+  const other = document.createElement("textarea");
+  document.body.append(other);
+  other.value = text;
+  other.select();
+  await userEvent.copy();
+  other.remove();
+  await paste();
+}
+
+it.each([
+  ["heading", "\\section{Methods used}\n\nText.", "Methods used", "Methods", "One. Two."],
+  [
+    "caption",
+    "\\begin{table}\n\\caption{Methods used}\n\\begin{tabular}{ll}\nA & B\n\\end{tabular}\n\\end{table}",
+    "Methods used",
+    "Methods",
+    "One. Two.",
+  ],
+  ["paragraph", "Methods used.", "Methods used.", "Methods", "One.\n\nTwo."],
+])("keeps the words of paragraphs pasted in a %s", async (_, body, words, before, pasted) => {
+  using f = mounted(body);
+  const original = f.doc.source();
+  await copyAndPaste("One.\n\nTwo.", async () => {
+    const field = [...f.host.querySelectorAll<HTMLElement>("[data-ink-field]")].find(
+      (element) => element.textContent === words,
+    )!;
+    await userEvent.click(field);
+    if (document.activeElement === f.input) f.input.setSelectionRange(before.length, before.length);
+    else document.getSelection()!.collapse(field.firstChild, before.length);
+    await userEvent.paste();
+  });
+  await expect
+    .poll(() => f.doc.source())
+    .toBe(original.replace(words, before + pasted + words.slice(before.length)));
+  expect(f.view.state()).toBe("clean");
+  expect(f.view.history(false)).toBe(true);
+  expect(f.doc.source()).toBe(original);
+});
+
+it("pastes the text of a selection that ends inside a list", async () => {
+  using f = mounted(
+    "Intro text.\n\n\\begin{itemize}\n\\item One\n\\item Two\n\\end{itemize}\n\nEnd.",
+  );
+  const original = f.doc.source();
+  f.input.setSelectionRange(6, 6);
+  await userEvent.keyboard("{Shift>}{ArrowDown}{/Shift}");
+  expect(f.view.readSelection().selectedText).toBe("text.\n\n");
+  await userEvent.copy();
+  f.view.goToBlock(2);
+  f.view.focus();
+  await userEvent.paste();
+  await expect.poll(() => f.doc.source()).toBe(original.replace("End.", "text.\n\nEnd."));
+  expect(f.view.history(false)).toBe(true);
+  expect(f.doc.source()).toBe(original);
+});

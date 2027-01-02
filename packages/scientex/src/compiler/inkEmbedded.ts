@@ -202,12 +202,14 @@ export function readDescriptionBlock(
     skipUntil = start;
   }
   if (!matches.length || masked.slice(0, matches[0]!.from).trim()) return null;
-  const part = (from: number, to: number) => {
+  // A term can consist entirely of a reference. Its resolution must not
+  // decide whether the independent item bodies are editable.
+  const part = (from: number, to: number, chips: true | "atoms" = true) => {
     const [start, end] = trimSourceRange(body, from, to);
-    return cell(state, body.slice(start, end), base + bodyFrom + start, true, false, true);
+    return cell(state, body.slice(start, end), base + bodyFrom + start, true, false, chips);
   };
   const items: InkDescriptionItem[] = matches.map(({ label, start }, index) => ({
-    term: label ? part(label.from, label.to) : { kind: "row", items: [] },
+    term: label ? part(label.from, label.to, "atoms") : { kind: "row", items: [] },
     body: part(start, matches[index + 1]?.from ?? body.length),
   }));
   const style = /(?:^|,)\s*style\s*=\s*nextline(?:\s*,|$)/u.test(option?.value ?? "")

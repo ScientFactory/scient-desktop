@@ -115,6 +115,7 @@ export type InkContext = {
   /** Commands that stand for `\\begin` or `\\end` of a display, with its environment. */
   displayShorthands: DisplayShorthands;
   tracksEquationReferences: boolean;
+  contextCommands: ReadonlySet<string>;
   noteStarts: Map<string, number>;
   /** What a block prints before its caption, such as `Figure 2.1`. */
   captionNumbers: Map<string, string>;
@@ -480,6 +481,7 @@ export function inkContext(
     displayShorthands: shorthands,
     chapters: counters.chapters,
     tracksEquationReferences: numbered.tracksReferences,
+    contextCommands: numbered.contextCommands(),
     ...(bibliography ? { bibliography } : {}),
     noteStarts,
     captionNumbers,
@@ -587,16 +589,6 @@ function displayShorthands(preamble: string): DisplayShorthands {
         hidden.add((match[1] ? "{" : "\\") + match[2]);
     }
   return { open, close, hidden };
-}
-
-/** Whether a source may hold a numbered display, in full or through the author's own commands. */
-export function numbersDisplays(source: string, { open, hidden }: DisplayShorthands): boolean {
-  if (NUMBERED_DISPLAY.test(source) || /\\tag(?![A-Za-z@])/u.test(source)) return true;
-  if (!open.size && !hidden.size) return false;
-  return Array.from(source.matchAll(/\\(?:begin\s*\{([A-Za-z]+\*?)\}|([A-Za-z]+))/gu)).some(
-    (match) =>
-      match[1] ? hidden.has("{" + match[1]) : open.has(match[2]!) || hidden.has("\\" + match[2]),
-  );
 }
 
 /** `\\qedhere` prints the end mark where it stands, so the proof prints none after its last line. */

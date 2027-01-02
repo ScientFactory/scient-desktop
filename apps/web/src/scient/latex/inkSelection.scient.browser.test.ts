@@ -1,4 +1,4 @@
-import { expect, it } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vitest/browser";
 import { createScientexSession } from "@scientfactory/scientex";
 import { mountInk } from "@scientfactory/ink";
@@ -509,4 +509,97 @@ it("reports a refused deletion and retains the selection across protected conten
   expect(f.view.readSelection().selectionRange).toEqual(selection);
   expect(f.view.apply("bold")).toBe(false);
   expect(refusals).toBe(2);
+});
+
+const paragraphs = ["Alpha one", "Beta two", "Gamma three", "Delta four", "Omega five"];
+
+it("reads a held Shift selection once, when the key is released", async () => {
+  using f = author(paragraphs.join("\n\n"));
+  const read = vi.spyOn(f.paper, "selection");
+  const seen: string[] = [];
+  const unsubscribe = f.view.subscribe(() => seen.push(f.view.snapshot().selectedText));
+  await userEvent.keyboard("{ArrowRight>2/}");
+  seen.length = 0;
+  await userEvent.keyboard("{Shift>}{ArrowDown>3/}{ArrowRight>2/}");
+  expect(read).not.toHaveBeenCalled();
+  expect(seen).toEqual([]);
+  // The paper still shows how far the selection reaches.
+  const marks = f.host.querySelectorAll("[data-ink-selection]");
+  expect(marks.length).toBe(4);
+  const head = f.host.querySelector('[data-block="3"]')!.getBoundingClientRect();
+  expect([...marks].at(-1)!.getBoundingClientRect().top).toBeGreaterThanOrEqual(head.top - 1);
+  await userEvent.keyboard("{/Shift}");
+  expect(read).toHaveBeenCalledTimes(1);
+  expect(f.input.value).toMatch(/^pha one\n\nBeta two\n\nGamma three\n\nDel/u);
+  expect([f.input.selectionStart, f.input.selectionEnd]).toEqual([0, f.input.value.length]);
+  expect(seen).toEqual([f.input.value]);
+  unsubscribe();
+  await userEvent.keyboard("{Backspace}");
+  expect(f.view.history(false)).toBe(true);
+  expect(f.source()).toBe(f.initial);
+});
+
+it.each([
+  ["copies", "copy"],
+  ["cuts", "cut"],
+  ["types over", "type"],
+  ["reports", "read"],
+])("%s the whole range while Shift is still held", async (_, action) => {
+  using f = author(paragraphs.join("\n\n"));
+  const text = "pha one\n\nBeta two\n\nGa";
+  await userEvent.keyboard("{ArrowRight>2/}{Shift>}{ArrowDown>2/}");
+  if (action === "copy" || action === "cut")
+    expect(transfer(f.input, action).getData("text/plain")).toBe(text);
+  else if (action === "type") await userEvent.keyboard("X");
+  else expect(f.view.readSelection().selectedText).toBe(text);
+  await userEvent.keyboard("{/Shift}");
+  const inserted = { cut: "", type: "X" }[action];
+  if (inserted === undefined) {
+    expect(f.input.value).toBe(text);
+    expect(f.source()).toBe(f.initial);
+    return;
+  }
+  expect(f.source()).toBe(f.initial.replace(text, inserted));
+  expect(f.view.history(false)).toBe(true);
+  expect(f.source()).toBe(f.initial);
+});
+
+it("extends across unpainted pages, then replaces and restores the exact range", async () => {
+  const rows = Array.from(
+    { length: 160 },
+    (_, i) => "Paragraph " + i + " \u05e9\u05dc\u05d5\u05dd",
+  );
+  using f = author(rows.join("\n\n"));
+  const edge = navigator.platform.startsWith("Mac")
+    ? "{Meta>}{ArrowDown}{/Meta}"
+    : "{Control>}{End}{/Control}";
+  await userEvent.keyboard("{ArrowRight>4/}{Shift>}" + edge + "{ArrowUp}{/Shift}");
+  expect(f.host.querySelector('[data-block="0"]')).toBeNull();
+  expect(f.host.querySelector('[data-block="158"] [data-ink-field]')).toBeTruthy();
+  expect(f.input.value).toContain("graph 0 \u05e9\u05dc\u05d5\u05dd\n\nParagraph 1 ");
+  const { from, to } = f.view.readSelection().selectionRange!;
+  expect([from.block, from.caret, to.block]).toEqual([0, 4, 158]);
+  await userEvent.keyboard("Z");
+  expect(f.paper.length).toBe(2);
+  expect(f.view.history(false)).toBe(true);
+  expect(f.source()).toBe(f.initial);
+});
+
+it("keeps one horizontal direction while a Hebrew selection crosses English and a formula", async () => {
+  const hebrew = "\u05e9\u05dc\u05d5\u05dd";
+  using f = author(["One", "\\[x+1\\]", hebrew, "\\[y+2\\]", "Two"].join("\n\n"));
+  async function reach(key: string) {
+    f.view.goToBlock(2);
+    await userEvent.keyboard("{ArrowLeft>2/}{Shift>}{" + key + ">14/}{/Shift}");
+    const { from, to } = f.view.readSelection().selectionRange!;
+    return [from.block, to.block];
+  }
+  // Left moves forward in Hebrew, whatever the moving end passes over.
+  expect(await reach("ArrowLeft")).toEqual([2, 4]);
+  await userEvent.keyboard("{ArrowLeft}");
+  expect(f.view.readSelection().active?.block).toBe(4);
+  expect(await reach("ArrowRight")).toEqual([0, 2]);
+  await userEvent.keyboard("{ArrowRight}");
+  expect(f.view.readSelection().active?.block).toBe(0);
+  expect(f.source()).toBe(f.initial);
 });

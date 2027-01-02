@@ -150,6 +150,12 @@ In Visual's main text, press Ctrl+Home or Ctrl+End to move to the first or
 last editable text. On a Mac, use Command+Up or Command+Down. Hold Shift to
 select to that point. Inside a table cell, the keys stay within the cell.
 
+If Visual cannot resolve an included file, you may still be able to correct
+plain text in a paragraph that belongs to one known file. Formatting, formulas
+and structural changes need more context. Use **Source** for those edits or
+resolve the include first. If Visual cannot tell which files supply the text,
+it keeps the document read-only.
+
 Visual tries to reopen where you left off during the current session. For a
 paper with several files, Scient first finds and reads the included chapters.
 It shows the text around your reading position once the formulas on that
@@ -516,6 +522,14 @@ accept it, then type `R`. Press Right to continue outside the argument.
 Press Left to go back inside it. This also works in a table formula.
 The gray corners show the current argument. If you inserted an empty
 argument by mistake, Backspace removes the empty structure.
+
+### Paste across a list or theorem
+
+If your selection starts outside a list or theorem and ends inside it, or
+the reverse, Visual can paste the visible words as plain text. Formatting
+and editable math may be lost. Select the whole list or theorem to keep its
+structure. When pasting plain paragraphs into a heading or caption, Visual
+joins them with spaces so the text stays in one paragraph.
 
 ### Select and paste equations
 

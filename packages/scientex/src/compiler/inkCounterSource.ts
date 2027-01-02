@@ -69,6 +69,8 @@ interface NumberingShorthands extends DisplayShorthands {
   readonly references?: EquationReferences | undefined;
   readonly preamble: string;
   readonly commands: Map<string, Meaning>;
+  /** Final definitions alone cannot describe names that changed during the reading. */
+  readonly redefined: Set<string>;
   readonly environments: Map<string, OwnEnvironment>;
   /** Names known to have no effect on numbering, including their dependencies. */
   readonly inert: Set<string>;
@@ -81,6 +83,7 @@ const noShorthands = (preamble = ""): NumberingShorthands => ({
   hidden: new Set(),
   preamble,
   commands: new Map(),
+  redefined: new Set(),
   environments: new Map(),
   inert: new Set(),
 });
@@ -164,13 +167,65 @@ const text = (source: string) => maskLatexSource(source, { literals: true });
 const endsDisplay = (env: string) =>
   new RegExp(`\\\\end\\s*\\{\\s*${env.replace("*", "\\*")}\\s*\\}`, "u");
 
-const isRead = (name: string, own: NumberingShorthands) =>
+const isRead = (name: string, references: boolean) =>
   READ.has(name) ||
-  (!!own.references && /^(?:mathtoolsset|eqref|refeq|noeqref)$/u.test(name)) ||
+  (references && /^(?:mathtoolsset|eqref|refeq|noeqref)$/u.test(name)) ||
   DEFINERS.has(name) ||
   COPIERS.has(name) ||
   ARGUMENT_BRANCHES.test(name) ||
   /^(?:if|scient@)/u.test(name);
+
+// These are inputs to the wider context as well as to the counter scanner.
+const affectsContext = (name: string, references: boolean) =>
+  isRead(name, references) ||
+  /^(?:footnote.*|clearpage|newpage|mathtoolsset|[A-Za-z]*caption[A-Za-z]*)$/u.test(name);
+
+/** Which document commands could change the next reading? Walk from effects
+ * back to callers once, after all forward declarations. A scoped or replaced
+ * definition stays suspect even if the last definition is harmless. Cycles
+ * and shared callees cost at most one visit per edge. Discard the edges. */
+export function contextCommands(own: NumberingShorthands): ReadonlySet<string> {
+  const affected = own.redefined;
+  const callers = new Map<string, string[]>();
+  for (const [name, meaning] of own.commands) {
+    if (
+      meaning.kind === "opaque" ||
+      own.hidden.has("\\" + name) ||
+      own.open.has(name) ||
+      own.close.has(name)
+    ) {
+      affected.add(name);
+      continue;
+    }
+    const body = meaning.kind === "builtin" ? "\\" + meaning.name : meaning.body;
+    for (const [token, child] of body.matchAll(/\\(?:([A-Za-z@]+)|[^])/gu)) {
+      if (token === "\\\\" || (child && affectsContext(child, !!own.references))) {
+        affected.add(name);
+        break;
+      }
+      if (!child || (!own.commands.has(child) && !affected.has(child))) continue;
+      const list = callers.get(child);
+      if (list) list.push(name);
+      else callers.set(child, [name]);
+    }
+  }
+  // Set iteration visits newly added callers and stops at a fixed point.
+  for (const name of affected) for (const caller of callers.get(name) ?? []) affected.add(caller);
+  return affected;
+}
+
+export function mayAffectContext(
+  source: string,
+  commands: ReadonlySet<string>,
+  references: boolean,
+) {
+  if (source.includes("showonlyrefs")) return true;
+  if (!source.includes("\\")) return false;
+  for (const [, name] of source.matchAll(/\\(?:([A-Za-z@]+)|[^])/gu)) {
+    if (name && (commands.has(name) || affectsContext(name, references))) return true;
+  }
+  return false;
+}
 
 /** Follow aliases without using the JS call stack. Cache even an unknown name:
  * a later definition of it can change a previously visited command. */
@@ -184,12 +239,12 @@ function bearsOnNumbers(name: string, own: NumberingShorthands): boolean {
     seen.add(word);
     const meaning = own.commands.get(word);
     if (meaning?.kind === "builtin") {
-      if (isRead(meaning.name, own)) return true;
+      if (isRead(meaning.name, !!own.references)) return true;
       continue;
     }
     if (own.hidden.has("\\" + word)) return true;
     if (!meaning) {
-      if (isRead(word, own)) return true;
+      if (isRead(word, !!own.references)) return true;
       continue;
     }
     for (const [token, child] of meaning.body.matchAll(/\\(?:([A-Za-z@]+)|[^])/gu)) {
@@ -238,7 +293,7 @@ function displayBody(body: string, own: NumberingShorthands): string | undefined
       }
       continue;
     }
-    const affects = isRead(name, own) || bearsOnNumbers(name, own);
+    const affects = isRead(name, !!own.references) || bearsOnNumbers(name, own);
     if (!affects && (meaning.kind !== "macro" || !meaning.parameters.length)) continue;
     if (meaning.kind === "opaque") return;
     const copy = meaning.kind === "builtin";
@@ -500,6 +555,7 @@ export function* numberingParts(
     return group;
   }
   function define(name: string, meaning: Meaning | undefined) {
+    if (own.commands.has(name)) own.redefined.add(name);
     if (meaning) own.commands.set(name, meaning);
     else own.commands.delete(name);
     // An unrelated local definition need not invalidate all other commands.

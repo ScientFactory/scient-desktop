@@ -1,5 +1,7 @@
+import { maskLatexSource } from "../latexSourceSyntax";
+import { inlineLatexLiteral } from "../latexLiteral";
 import type { Entry } from "./inkProjection";
-import { isBalancedLatexSlice, latexCommentRanges } from "./syntax";
+import { isBalancedLatexSlice, latexCommentRanges, matchingEnvironmentEnd } from "./syntax";
 
 // An unresolved reference can be replaced only when the text selection
 // includes the entire command. Check the original endpoints, before any
@@ -70,6 +72,61 @@ function endsInComment(source: string) {
 
 // A brace or dollar inside a comment opens nothing.
 export const isBalancedSource = (source: string) => isBalancedLatexSlice(visibleSource(source));
+
+// Braces can balance around half a list. Source that leaves the document needs both ends of
+// every environment. Names inside comments and literal text open nothing.
+export function hasWholeEnvironments(source: string) {
+  if (!/\\(?:begin|end)\{/u.test(source)) return true;
+  for (let at = 0; at < source.length; at++) {
+    if (source[at] === "%") {
+      const newline = source.indexOf("\n", at);
+      if (newline < 0) return true;
+      at = newline;
+    } else if (source[at] === "\\") {
+      if (source.startsWith("\\end{", at)) return false;
+      const end = source.startsWith("\\begin{", at)
+        ? matchingEnvironmentEnd(source, at)
+        : (inlineLatexLiteral(source, at)?.end ?? at + 2);
+      if (end === null) return false;
+      at = end - 1;
+    }
+  }
+  return true;
+}
+
+// Commands from LaTeX itself whose argument can hold several paragraphs.
+const paragraphArguments = /^\\(?:footnote|footnotetext|marginpar|parbox|multicolumn)$/u;
+
+// A blank line inside a heading, caption, style or optional argument stops LaTeX with an error.
+// Read which arguments are still open after `before`. An unknown command counts as
+// one that takes a single paragraph, which is safe for every command.
+export function inSingleParagraphArgument(before: string) {
+  const open: { close: string; command: string }[] = [];
+  // The command whose next argument can start here.
+  let command = "";
+  // A half-open interval such as $x\in[0,1)$ cannot open a command
+  // argument in the surrounding prose. Keep any enclosing title intact.
+  let mathClose = "";
+  const source = maskLatexSource(before, { literals: true });
+  for (const [token] of source.matchAll(/\\(?:[A-Za-z@]+\*?|[\s\S])|\$\$|\s+|[\s\S]/gu)) {
+    if (mathClose) {
+      if (token === mathClose) mathClose = "";
+      continue;
+    }
+    if (token === "$" || token === "$$" || token === "\\(" || token === "\\[") {
+      command = "";
+      mathClose = token === "\\(" ? "\\)" : token === "\\[" ? "\\]" : token;
+      continue;
+    }
+    if (token[0] === "\\") command = token;
+    else if (token === "{" || (token === "[" && command)) {
+      open.push({ close: token === "{" ? "}" : "]", command });
+      command = "";
+    } else if (token === open.at(-1)?.close) command = open.pop()!.command;
+    else if (token.trim()) command = "";
+  }
+  return open.some((argument) => argument.command && !paragraphArguments.test(argument.command));
+}
 
 // A paragraph with an unknown command is a raw block, shown as the same running text.
 export const isProse = ({ block: { node }, view }: Entry) =>

@@ -30,6 +30,7 @@ export function multiOwnerFixture(
   revisions = { root: "main-0", chapter: "chapter-0" },
   writeBatch?: MarkdownPersistenceTransport["writeBatch"],
 ) {
+  const transport: { beforeWrite?: (path: string) => void } = {};
   const drafts = new Map<string, MarkdownDraftCheckpoint>();
   const registry = new MarkdownPersistenceRegistry({
     reconcile: documentReconcileStrategy,
@@ -51,6 +52,7 @@ export function multiOwnerFixture(
         ...(writeBatch && { writeBatch }),
         read: async () => ({ source, revision }),
         write: async (intent) => {
+          transport.beforeWrite?.(relativePath);
           if (intent.expectedRevision !== revision) throw new Error("Unexpected revision");
           source = intent.source;
           revision += "+";
@@ -149,6 +151,7 @@ export function multiOwnerFixture(
     root,
     chapter,
     registry,
+    transport,
     read,
     write,
     sessions,

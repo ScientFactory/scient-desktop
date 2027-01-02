@@ -7,6 +7,7 @@ import {
   type DocumentLeaseEdit,
   type MarkdownPersistenceLease,
 } from "~/scient/markdownEditor/persistence/markdownPersistenceRegistry";
+import { allowsPartialEdits, onlyTextChanged, partialLiteralEdit } from "./latexPartialProjectEdit";
 import type { VisualProject } from "./latexProjectContext";
 import {
   planVisualProjectEdit,
@@ -59,6 +60,14 @@ type ProjectTransaction =
 
 const refuse = (reason: string): ProjectTransaction => ({ accepted: false, reason });
 const changed = () => refuse(m(msg("The source changed while this edit was being prepared.")));
+const needsWholeProject = () =>
+  refuse(
+    m(
+      msg(
+        "An included file is not available here, so only plain text can be edited. Edit this part in Source.",
+      ),
+    ),
+  );
 
 function matches(file: VisualProjectFile, lease: MarkdownPersistenceLease) {
   const { draftSource, editVersion } = lease.getSnapshot();
@@ -101,6 +110,12 @@ export function commitProjectEdit(
 
   const plan = planVisualProjectEdit(document, edit, files, root, expectedTarget);
   if (plan.error) return refuse(plan.error);
+  // TeX may read files this project does not have. Only text that depends on none of them is
+  // written, and its undo passes the same check. Any other undo has to bring the whole project
+  // back, as when the edit it takes out is what made the project incomplete.
+  const literal = document.incomplete ? partialLiteralEdit(project, files, request, plan) : null;
+  const restores = document.incomplete && !literal && !!edit.physical && !edit.root;
+  if (document.incomplete && !literal && !restores) return needsWholeProject();
   if (expectedTarget) traceLive("range-planned", []);
   // These edits rest on the whole include tree, also where a file needs no write.
   const wholeTree = plan.edits.size > 1 || !!edit.projectSelection || !!acceptsProjection;
@@ -111,7 +126,8 @@ export function commitProjectEdit(
     const lease = sessions.lease(path);
     const before = files.get(path)!;
     // A lease follows its document through a rename that this tree has not read yet.
-    if (!lease || (wholeTree && lease.target.relativePath !== path)) return changed();
+    if (!lease || ((wholeTree || document.incomplete) && lease.target.relativePath !== path))
+      return changed();
     const contents = applyDocumentSourcePatches(before.contents, owned.patches);
     // A line-ending conversion can make a patch a no-op. The lease only
     // advances its version for a real change, so predict and invert those alone.
@@ -147,6 +163,11 @@ export function commitProjectEdit(
       : null;
   const next = shifted ?? sessions.assemble(predicted);
   if (expectedTarget) traceLive("range-assembled", [!!shifted]);
+  if (
+    (literal && !onlyTextChanged(project, next, literal)) ||
+    (restores && (next.document.incomplete || !allowsPartialEdits(next)))
+  )
+    return needsWholeProject();
   if (wholeTree) {
     const after = next.document;
     // Undo must still be able to reach every edited file afterwards.

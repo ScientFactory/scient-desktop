@@ -180,6 +180,7 @@ Most code changes do not need an internal documentation update; follow the
 - [Scient PDF reader](./internals/scient-pdf-reader.md)
 - [Scient LaTeX](./internals/scient-latex.md)
   - [Visual editing with Scientex and Ink](./internals/scient-latex-visual.md)
+  - [Visual design decisions and their limits](./internals/scient-latex-visual-decisions.md)
   - [Visual performance and verification](./internals/scient-latex-visual-performance.md)
 - [Scient content direction](./internals/scient-content-direction.md)
 - [Scient typography profile](./internals/scient-typography.md)

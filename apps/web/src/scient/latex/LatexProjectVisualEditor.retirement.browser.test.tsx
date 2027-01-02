@@ -1,3 +1,5 @@
+import "../../index.css";
+import "./scient-latex.css";
 import { refuseProjectFiles } from "./visualDraftQuota.testkit";
 import { SourceSessionHistory } from "./sourceSessionHistory";
 import { compileScientex } from "./latexVisualDocument";
@@ -11,6 +13,8 @@ import type { MarkdownSaveIntent } from "@scientfactory/scient-markdown";
 import { useState, useSyncExternalStore } from "react";
 
 import { describe, expect, it, vi } from "vite-plus/test";
+import { userEvent } from "vitest/browser";
+import { getClientSettings, updateClientSettings } from "~/hooks/useSettings";
 import {
   createLatexEditorSourceSnapshot,
   latexOwnedSourcePatch,
@@ -39,7 +43,8 @@ const { disk, diskChanges, denied, optimistic, visual, saveProject, projectState
     saveProject: { current: null as null | (() => Promise<boolean>) },
     // What is on disk for each file of the synthetic workspace.
     disk: new Map<string, { source: string; revision: string; readOnly?: boolean }>(),
-    visual: { props: null as null | LatexVisualEditorProps },
+    // `real` draws the page itself, for tests that type on it.
+    visual: { props: null as null | LatexVisualEditorProps, real: false },
   }),
 );
 vi.mock("~/state/projects", () => ({
@@ -114,12 +119,15 @@ vi.mock("./latexProjectVisual", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./latexProjectVisual")>();
   return { ...actual, assembleVisualProject: vi.fn(actual.assembleVisualProject) };
 });
-vi.mock("./scientTeX/LatexVisualEditor", () => ({
-  LatexVisualEditor: (props: NonNullable<typeof visual.props>) => {
-    visual.props = props;
-    return null;
-  },
-}));
+vi.mock("./scientTeX/LatexVisualEditor", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./scientTeX/LatexVisualEditor")>();
+  return {
+    LatexVisualEditor: (props: NonNullable<typeof visual.props>) => {
+      visual.props = props;
+      return visual.real ? <actual.LatexVisualEditor {...props} /> : null;
+    },
+  };
+});
 
 import {
   markdownPersistenceRegistry,
@@ -1638,6 +1646,97 @@ describe("retiring the project's recovery copy", () => {
     expect(selected.getSnapshot().draftSource).toBe(
       chapter.replace("A sequence.", "A real sequence."),
     );
+  });
+
+  /** The real page over the real project writer: only the workspace is synthetic. */
+  async function openPage(fixture: AsyncDisposableStack, file: string, root: string | null) {
+    vi.useRealTimers();
+    visual.real = true;
+    const { formattingRowVisible } = getClientSettings();
+    await updateClientSettings({ formattingRowVisible: true });
+    fixture.defer(async () => {
+      visual.real = false;
+      await updateClientSettings({ formattingRowVisible });
+    });
+    const lease = acquire(file);
+    await mount(
+      fixture,
+      <div data-partial-page style={{ width: 960, height: 640 }}>
+        <Surface lease={lease} root={root} />
+      </div>,
+    );
+    const host = document.querySelector<HTMLElement>("[data-partial-page]")!;
+    const find = () => host.querySelector<HTMLTextAreaElement>("[data-scient-ink] textarea");
+    await expect.poll(find, { timeout: 8000 }).toBeTruthy();
+    const input = find()!;
+    return {
+      input,
+      draft: () => lease.getSnapshot().draftSource,
+      button: (label: string) =>
+        host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!,
+      /** Places the caret after the field's text, tabbing down the page or back up. */
+      async focus(text: string, key = "{Tab}") {
+        input.focus();
+        for (let step = 0; input.value !== text && step < 4; step++) await userEvent.keyboard(key);
+        expect(input.value).toBe(text);
+        await userEvent.keyboard("{End}");
+      },
+    };
+  }
+
+  it("types on the page of a chapter opened alone, its include left as source", async () => {
+    await using fixture = await setup();
+
+    const chapter = "\\section{Sequences}\n\nA sequence.\n\n\\input{other}\n";
+    disk.set("chapters/seq.tex", { source: chapter, revision: "s1" });
+    disk.set("chapters/other.tex", { source: "Near.\n", revision: "o1" });
+    disk.set("other.tex", { source: "Far.\n", revision: "o2" });
+    const { input, draft, button, focus } = await openPage(fixture, "chapters/seq.tex", null);
+    expect(visual.props!.projectIncomplete).toBe(true);
+    expect(input.readOnly).toBe(false);
+
+    await focus("A sequence.");
+    await userEvent.keyboard(" More");
+    const edited = chapter.replace("A sequence.", "A sequence. More");
+    expect(draft()).toBe(edited);
+    await userEvent.keyboard("{Control>}z{/Control}");
+    expect(draft()).toBe(chapter);
+    await userEvent.keyboard("{Control>}y{/Control}");
+    expect(draft()).toBe(edited);
+
+    // The toolbar offers the same undo and no command that changes structure.
+    await expect.poll(() => button("Undo").disabled).toBe(false);
+    expect(button("Text").disabled).toBe(true);
+    button("Undo").click();
+    await expect.poll(draft).toBe(chapter);
+
+    // Enter would make a paragraph, and a heading's text is a command's argument.
+    await focus("A sequence.");
+    await userEvent.keyboard("{ArrowLeft}{Enter}");
+    expect(draft()).toBe(chapter);
+    await focus("Sequences", "{Shift>}{Tab}{/Shift}");
+    await userEvent.keyboard("x");
+    expect(draft()).toBe(chapter);
+    // What was typed is held, not lost, and the page works on once it is dismissed.
+    expect(input.value).toBe("Sequencesx");
+    await userEvent.keyboard("{Escape}");
+    await focus("A sequence.");
+    await userEvent.keyboard("!");
+    expect(draft()).toBe(chapter.replace("A sequence.", "A sequence.!"));
+  });
+
+  it("keeps the page read-only when which text TeX reads is not known", async () => {
+    await using fixture = await setup();
+
+    const root = tex("Before.\n\n\\fi\n\n\\input{other}");
+    disk.set(path, { source: root, revision: "r1" });
+    disk.set("other.tex", { source: "Other.\n", revision: "o1" });
+    const { input, draft } = await openPage(fixture, path, path);
+    expect(visual.props!.projectIncomplete).toBe(true);
+    expect(input.readOnly).toBe(true);
+    input.focus();
+    await userEvent.keyboard("{Tab}x");
+    expect(draft()).toBe(root);
   });
 
   it("opens around a chapter it may not read, never reading another file in its place", async () => {

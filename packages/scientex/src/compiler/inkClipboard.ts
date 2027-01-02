@@ -21,6 +21,8 @@ import { rawCellRange } from "./inkFloats";
 import { unsafe } from "./inkFields";
 import {
   locatesChips,
+  hasWholeEnvironments,
+  inSingleParagraphArgument,
   keepsUnselectedSource,
   isProse,
   isBalancedSource,
@@ -189,13 +191,26 @@ function insideMath(entry: Entry, from: InkPoint, to: InkPoint, start: number, e
   );
 }
 
-// TeX ends a paragraph on a blank line, which cannot occur within math.
-// Include adjacent line endings so pasting one newline cannot form a pair.
-function breaksMath(source: string, from: number, to: number, text: string) {
+// TeX ends a paragraph on a blank line, which cannot occur within math or
+// the argument of a heading or caption. Include adjacent line endings so
+// pasting one newline cannot form a pair.
+function createsBlankLine(source: string, from: number, to: number, text: string) {
   if (!/[\r\n]/u.test(text) && text.trim()) return false;
   const left = /[\r\n][ \t]*$/u.test(source.slice(0, from)) ? "\n" : "";
   const right = /^[ \t]*[\r\n]/u.test(source.slice(to)) ? "\n" : "";
   return /\n[ \t]*\n/u.test(left + text.replace(/\r\n?/gu, "\n") + right);
+}
+
+// Keep spaces at the outer ends, where the text meets its neighbors.
+function joinLines(text: string) {
+  const lines = text.split(/[\r\n]+/u);
+  return lines
+    .map((line, index) => {
+      if (index > 0) line = line.trimStart();
+      return index < lines.length - 1 ? line.trimEnd() : line;
+    })
+    .filter(Boolean)
+    .join(" ");
 }
 
 // A bare exponent, subscript, base or fraction slot owns exactly one token.
@@ -690,8 +705,9 @@ export function createClipboard(
     if (a === null || b === null) return null;
     const first = start(from.block) + a,
       last = start(to.block) + b;
-    if (first >= last || !isBalancedLatexSlice(edit.snapshot.source.slice(first, last)))
-      return null;
+    if (first >= last) return null;
+    const slice = edit.snapshot.source.slice(first, last);
+    if (!isBalancedLatexSlice(slice) || !hasWholeEnvironments(slice)) return null;
     if (owner.read) {
       const project = owner.read();
       if (
@@ -1082,7 +1098,7 @@ export function createClipboard(
         // a hidden alternate. Validate the expanded bytes before copying.
         if (scope && b.sourceCells && !editableCellSpan(b, scope.from, scope.to)) return fallback;
         const candidate = scope ? b.source.slice(scope.from, scope.to) : expanded.fragment;
-        if (isBalancedLatexSlice(candidate)) {
+        if (isBalancedLatexSlice(candidate) && hasWholeEnvironments(candidate)) {
           // The first caret can be at the end of a text argument, while
           // the selected source starts after its closing brace.
           const first = b.ranges[from.field]!;
@@ -1133,10 +1149,13 @@ export function createClipboard(
           else validMarkup = false;
         } else validMarkup = false;
       }
-      if (validMarkup && chunks.length)
-        markup = chunks
+      if (validMarkup && chunks.length) {
+        const joined = chunks
           .map((chunk, index) => (index ? blocks[from.block + index - 1]!.gap + chunk : chunk))
           .join("");
+        // Part of a list or theorem has no source of its own. Copy its text.
+        if (hasWholeEnvironments(joined)) markup = joined;
+      }
     }
     return {
       plain: plainText,
@@ -1393,7 +1412,7 @@ export function createClipboard(
       if (a === null || z === null || a > z) return false;
       const expanded = splitRange(left.source, selected?.from ?? a, selected?.to ?? z);
       const inMath = insideMath(left, from, to, expanded.from, expanded.to);
-      if (inMath && breaksMath(left.source, expanded.from, expanded.to, text)) return false;
+      if (inMath && createsBlankLine(left.source, expanded.from, expanded.to, text)) return false;
       const cell = left.owners[from.field];
       const group =
         from.field === to.field
@@ -1401,6 +1420,17 @@ export function createClipboard(
           : undefined;
       const before = group ? left.source.slice(0, group.from) : expanded.prefix;
       const after = group ? left.source.slice(group.to) : expanded.suffix;
+      // Pasted paragraphs become one line in a heading or caption, as they do
+      // in the title. A break with no words has nothing to keep.
+      if (
+        !inMath &&
+        !left.view.listing &&
+        createsBlankLine(left.source, expanded.from, expanded.to, text) &&
+        inSingleParagraphArgument(before)
+      ) {
+        if (!text.trim()) return false;
+        text = joinLines(text);
+      }
       // Selecting across a whole fraction can remove every token between
       // the delimiters. Keep a writable slot instead of creating "$$".
       const emptyMath =
@@ -1643,6 +1673,10 @@ export function createClipboard(
     if (!markup)
       return !payload.localOnly && replaceSelection(version, from, to, payload.plain, unit);
     if (markup.length > 1000000 || !validRange(version, from, to, "write", unit)) return false;
+    // Another window can still send part of a list or theorem. Its loose
+    // \begin or \end would take the following text into the environment.
+    if (!hasWholeEnvironments(markup))
+      return !payload.localOnly && replaceSelection(version, from, to, payload.plain, unit);
     const left = blocks[from.block]!;
     const selected = selectedSource(left, from, to, unit);
     if (unit !== undefined && !selected) return false;
@@ -1716,7 +1750,7 @@ export function createClipboard(
       )
         return false;
       if (inMath) {
-        if (breaksMath(left.source, a, z, markup)) return false;
+        if (createsBlankLine(left.source, a, z, markup)) return false;
         const mathBody =
           /^\$([^$]+)\$$/u.exec(markup)?.[1] ??
           /^\\\((?:(?!\\[()])[\s\S])+\\\)$/u.exec(markup)?.[0]?.slice(2, -2);

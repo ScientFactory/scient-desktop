@@ -20,10 +20,9 @@ import {
   latexNeedsTokenGroup,
 } from "../latexSourceSyntax";
 import { latexVisualFontMetrics, latexVisualLayoutProfile } from "../latexVisualLayout";
-import { citationTarget, inkContext, numbersDisplays } from "./inkProse";
-import { sameDisplayTags } from "./inkDisplayTags";
-import { labelsIn } from "../latexLabelKeys";
-import { sameCitations, type InkBibliography } from "./inkCitations";
+import { citationTarget, inkContext } from "./inkProse";
+import { changedProjections, planContextChange } from "./inkDependencies";
+import type { InkBibliography } from "./inkCitations";
 import { type InkDocument, type InkPoint } from "../display";
 import {
   latexOwnedSourcePatch,
@@ -36,8 +35,7 @@ import {
 import { compileScientex, type LatexVisualDocument } from "../latexVisualDocument";
 import { openFrontMatter, plainTitle, splitsFrontMatter } from "./inkTitle";
 import {
-  changedOnlyWords,
-  joinsNeighbor,
+  requiresDocumentRead,
   joined,
   type LocalChange,
   prepareLocalChange,
@@ -657,12 +655,12 @@ export function createInkSession(
     if (owner.history) retained.delete(owner.history);
     const old = snapshot.source;
     if (inverseEdit && local && delta) {
-      const { at, original, value, before, after, step } = local;
+      const { at, original, value, before, after } = local;
       if (
         (samePatchedSource(next.source, old, at, original.length, value) ||
           (owner.read &&
             reconcileGap(old, next.source, at, original.length, value, before, after))) &&
-        !joinsNeighbor(blocks, step.at, before, after)
+        !requiresDocumentRead(blocks, local)
       ) {
         return installLocal(next, local, delta, inverseEdit, action, group);
       }
@@ -748,150 +746,25 @@ export function createInkSession(
     after: readonly Entry[],
     bibliographyChanged = false,
   ): number[] | false {
-    // Every local shortcut requires the same proof, including table cells,
-    // equations and structural edits. Check only the spliced blocks.
-    const sameBibliography =
-      !bibliographyChanged && (!bibliography || sameCitations(before, after));
-    // Moving an equation by typing in the surrounding text only changes
-    // where its tags attach. Keep positions current across successive edits
-    // on opposite sides of the display, including undo and redo.
-    if (sameBibliography && before.length === 1 && after.length === 1) {
-      const current = before[0]!;
-      const next = after[0]!;
-      const { id, node } = current.block;
-      const tags = context.displayTags.get(id);
-      if (
-        tags &&
-        next.block.id === id &&
-        next.block.node.type === node.type &&
-        (current.view.list ||
-          current.view.statement ||
-          current.view.callout ||
-          node.type === "latexDisplayMath") &&
-        changedOnlyWords(current, next)
-      ) {
-        context.displayTags.set(id, tags.after(next.source));
-        return false;
-      }
+    const change = planContextChange(
+      context,
+      before,
+      after,
+      bibliographyChanged ? "changed" : bibliography ? "present" : "none",
+    );
+    if (change.kind === "local") return false;
+    if (change.kind === "move") {
+      context.displayTags.set(change.id, change.tags);
+      return false;
     }
-    // A single equation contributes one counter and its label. Editing
-    // its expression leaves both intact. Keep multiline displays on the
-    // full path since row breaks and numbering directives affect counters.
-    if (
-      sameBibliography &&
-      before.length === after.length &&
-      before.every((entry, j) => {
-        const next = after[j]!;
-        if (entry === next) return true;
-        const { node, id } = entry.block;
-        if (next.block.id !== id || node.type !== next.block.node.type) return false;
-        if (node.type === "latexDisplayMath") {
-          const sensitive = (source: string) =>
-            context.tracksEquationReferences ||
-            /\\(?:footnote|mathtoolsset|tag|nonumber|notag|(?:set|addto|step|refstep)counter)\b/u.test(
-              source,
-            );
-          if (sensitive(entry.source) || sensitive(next.source)) return false;
-          const equation = /^\s*\\begin\{equation\}/u;
-          if (equation.test(entry.source) && equation.test(next.source)) {
-            const previous = labelsIn(entry.source);
-            const current = labelsIn(next.source);
-            return (
-              previous.length === current.length && previous.every((key, i) => key === current[i])
-            );
-          }
-          return !/\\begin\{/u.test(entry.source) && !/\\begin\{/u.test(next.source);
-        }
-        if (node.attrs?.kind === "table" && next.block.node.attrs?.kind === "table") {
-          const nested = /\\(?:label|[A-Za-z]*caption|begin\{(?!tabular\*?\}))/u;
-          return !nested.test(entry.source) && !nested.test(next.source);
-        }
-        return false;
-      })
-    )
-      return false;
-    const contributes = ({ block: { node, source } }: Entry) =>
-      (context.tracksEquationReferences && source.includes("\\")) ||
-      source.includes("\\mathtoolsset") ||
-      node.type === "heading" ||
-      node.type === "latexScientific" ||
-      node.attrs?.kind === "figure" ||
-      node.attrs?.kind === "figureLayout" ||
-      node.attrs?.kind === "table" ||
-      node.attrs?.kind === "bibliography" ||
-      node.type === "latexRawBlock" ||
-      node.type === "latexDisplayMath" ||
-      node.type === "latexRichPreview" ||
-      /\\(?:begin\{(?:table|longtab(?:le|u)|xltabular)|[A-Za-z]*caption[A-Za-z]*|footnote|clearpage|newpage|(?:set|addto|step|refstep)counter)\b/u.test(
-        source,
-      ) ||
-      (source.includes("\\") && numbersDisplays(source, context.displayShorthands));
-    if (
-      sameBibliography &&
-      !before.some(contributes) &&
-      !after.some(contributes) &&
-      !(
-        before.length !== after.length &&
-        (context.labels.size || context.headings.size || context.bibliography)
-      )
-    )
-      return false;
-
     const previous = context;
     context = readContext(
       blocks.map((b) => b.block),
       snapshot.source,
       previous.setup,
     );
-    const titleChanged =
-      JSON.stringify(previous.title) === JSON.stringify(context.title)
-        ? null
-        : new Set(
-            [previous.title, context.title].flatMap((title) =>
-              title ? [title.printId, ...title.declarations] : [],
-            ),
-          );
-    const contentsChanged =
-      JSON.stringify(previous.headingsList) !== JSON.stringify(context.headingsList);
-    const referencesChanged =
-      !sameBibliography || previous.bibliography?.block !== context.bibliography?.block;
-    const changed: number[] = [];
-    for (let j = 0; j < blocks.length; j++) {
-      const entry = blocks[j]!;
-      const { id } = entry.block;
-      const view = entry.view;
-      const position = context.headings.get(id);
-      const priorTitle = previous.slideTitles.get(id);
-      const nextTitle = context.slideTitles.get(id);
-      const slideTitleChanged =
-        priorTitle?.size !== nextTitle?.size ||
-        (priorTitle && [...priorTitle].some(([key, value]) => nextTitle?.get(key) !== value));
-      if (
-        previous.skipped.has(id) === context.skipped.has(id) &&
-        !titleChanged?.has(id) &&
-        !(
-          contentsChanged &&
-          (view.contents ||
-            view.slide?.design?.sections ||
-            (view.slide && /\\tableofcontents\b/u.test(entry.source)))
-        ) &&
-        !slideTitleChanged &&
-        !(referencesChanged && view.referenceList) &&
-        !entry.reads?.changed(previous, context) &&
-        (!view.heading ||
-          (view.heading.number === (position?.number ?? "") &&
-            view.heading.nextLevel === position?.nextLevel &&
-            view.heading.startsPage === position?.startsPage)) &&
-        view.statement?.label === context.statements.get(id)?.label &&
-        previous.captionNumbers.get(id) === context.captionNumbers.get(id) &&
-        previous.noteStarts.get(id) === context.noteStarts.get(id) &&
-        sameDisplayTags(previous.displayTags.get(id), context.displayTags.get(id)) &&
-        previous.slideNumbers.get(id) === context.slideNumbers.get(id)
-      )
-        continue;
-      refreshEntry(j);
-      changed.push(j);
-    }
+    const changed = changedProjections(previous, context, blocks, change.citationsChanged);
+    changed.forEach(refreshEntry);
     return changed.length ? changed : false;
   }
   // Unlike a heading, ordinary text needs a blank line to terminate a
@@ -2327,7 +2200,7 @@ export function createInkSession(
         return false;
       const accept = (step: Step) => {
         const local = prepareLocalChange(blocks, snapshot.source, start, step, true);
-        if (!local || joinsNeighbor(blocks, step.at, local.before, local.after)) return false;
+        if (!local || requiresDocumentRead(blocks, local)) return false;
         const receipt = history.take(
           previous,
           identity,
