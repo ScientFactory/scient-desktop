@@ -43,6 +43,7 @@ import {
   whenInkClean,
   type InkDocumentOptions,
 } from "./useInkDocument";
+import { useInkInsertion } from "./useInkInsertion";
 import { useInkPaper } from "./useInkPaper";
 const EMPTY_INK_STATE: InkViewState = {
   active: null,
@@ -188,6 +189,7 @@ export function useInkViewport(options: InkDocumentOptions) {
   const { settings, setNotice } = options;
   const gt = useGT();
   const doc = useInkDocument(options);
+  const { prepareCommand, prepareResult } = useInkInsertion(options, doc);
   const { session, readOnly, bindingRef, canOpen } = doc;
   const { handleBlockFocus, handlePointFocus, handleDoubleClickPoint } = useInkSourceNavigation(
     settings,
@@ -291,7 +293,9 @@ export function useInkViewport(options: InkDocumentOptions) {
     const cwd = settings.cwd;
     const docPath = settings.rootRelativePath;
     void (async () => {
-      for (const file of files) {
+      let pending = prepareCommand();
+      for (const [index, file] of files.entries()) {
+        if (!pending) return;
         try {
           const uploaded = await uploadLatexImage(envId, {
             cwd,
@@ -299,13 +303,14 @@ export function useInkViewport(options: InkDocumentOptions) {
             file,
           });
           const caption = file.name.replace(/\.[^.]+$/u, "").replace(/[_-]+/gu, " ");
-          const ok = bindingRef.current?.command({
+          const ok = pending.insert({
             kind: "insertFigure",
             path: uploaded.relativePath,
             caption,
             width: "0.8\\linewidth",
           });
-          if (!ok) setNotice(gt`This change is unavailable here.`);
+          if (!ok) return;
+          if (index + 1 < files.length) pending = prepareCommand();
         } catch {
           setNotice(gt`Could not import the image. Use a PNG or JPEG under 20 MB.`);
         }
@@ -592,6 +597,8 @@ export function useInkViewport(options: InkDocumentOptions) {
     inkState,
     editing,
     handlePaperDrop,
+    prepareCommand,
+    prepareResult,
     connectPaper,
   };
 }

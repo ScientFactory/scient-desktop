@@ -28,7 +28,7 @@ export function LatexResultPicker(props: {
   /** Reads the placed files into the editor before an insertion includes them. */
   readonly prepareFiles: (paths: ReadonlyArray<string>) => Promise<boolean>;
   /** Whether the caret is still where the picker was opened from. */
-  readonly caretKept: () => boolean;
+  readonly caretKept: (display: boolean) => boolean;
   /** Adds the result and the preamble lines it needs together; false changes neither. */
   readonly insert: (result: SourceInsertion) => boolean;
   readonly onClose: (outside?: boolean) => void;
@@ -53,6 +53,8 @@ export function LatexResultPicker(props: {
 
   const pick = async (choice: ResultChoice): Promise<string | null> => {
     if (!canPlace) return gt`You don't have permission to add files to this project.`;
+    const moved = gt`The document changed while the picker was open. Place the cursor and try again.`;
+    if (!props.caretKept(choice.kind !== "value")) return moved;
     const result = await place({
       environmentId: props.environmentId,
       input: {
@@ -71,8 +73,7 @@ export function LatexResultPicker(props: {
     if (!(await props.prepareFiles(placed.files)))
       return gt`The placed files could not be read yet. Try again in a moment.`;
     if (!open.current) return null;
-    if (!props.caretKept())
-      return gt`The document changed while the picker was open. Place the cursor and try again.`;
+    if (!props.caretKept(placed.insert.kind === "block")) return moved;
     const { setupSource: setup, rootSource, source } = props.read();
     const { loaded, preamble: declarations } = latexPackageInventory(setup);
     const packages = placed.packages.filter((name) => !loaded.has(name));

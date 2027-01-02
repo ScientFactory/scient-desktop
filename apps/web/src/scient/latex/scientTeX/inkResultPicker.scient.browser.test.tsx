@@ -43,6 +43,7 @@ const placedTable = {
   packages: ["booktabs"],
   files: ["results/fit/table1.tex"],
 } satisfies ComputeResultsPlaceLatexResult;
+const moved = "The document changed while the picker was open. Place the cursor and try again.";
 const allowed = Atom.make(true);
 const results = Schema.decodeSync(ComputeResultsListResult)({
   scripts: [
@@ -158,8 +159,18 @@ async function open(
     f.outside(path, text);
     await act(async () => show());
   };
+  /** Settled either way, so a write to the wrong place is what fails. */
+  const refused = async () => {
+    const notice = page.getByText(moved);
+    await expect.poll(() => notice.elements().length + f.writes.length).toBeGreaterThan(0);
+    expect(f.writes).toEqual([]);
+    await expect.element(notice).toBeVisible();
+  };
   return {
     ...f,
+    refused,
+    /** A change the page has not shown yet. */
+    behind: f.outside,
     container,
     place,
     prepare,
@@ -264,13 +275,7 @@ it("leaves the paper alone when its paragraph changed while the result was place
   await f.caretAfter("Second");
   await f.openPicker();
   await f.pickValue();
-  await expect
-    .element(
-      page.getByText(
-        "The document changed while the picker was open. Place the cursor and try again.",
-      ),
-    )
-    .toBeVisible();
+  await expect.element(page.getByText(moved)).toBeVisible();
   expect(f.texts.get("main.tex")).toBe(changed);
   expect(f.writes).toEqual([]);
 });
@@ -293,6 +298,89 @@ it("does not leave a typing caret in another file with identical contents", asyn
   await userEvent.keyboard("X");
   expect(f.writes).toEqual([]);
 });
+
+it.each([
+  ["before the choice", "value"],
+  ["during placement", "value"],
+  ["while reading files", "value"],
+  ["while reading files", "table"],
+  ["while reading files", "table from title"],
+  ["before the view refreshes", "value"],
+] as const)("refuses the same paragraph in another file %s (%s)", async (when, choice) => {
+  const title = choice === "table from title";
+  const root = (chapter: string) =>
+    article(
+      (title ? "\\maketitle\n" : "") + `\\input{${chapter}}`,
+      title ? "\\title{Study}\n" : "",
+    );
+  const f = await open({ ...chapters, "main.tex": root("a") });
+  await using _screen = f.resources;
+  const swap = async () => {
+    await f.outside("main.tex", root("b"));
+    await expect.poll(() => f.container.textContent).toContain("From B.");
+  };
+  f.place.mockImplementation(async () => {
+    if (when === "during placement") await swap();
+    return choice === "value" ? placedValue : placedTable;
+  });
+  f.prepare.mockImplementation(async () => {
+    if (when === "while reading files") await swap();
+    if (when === "before the view refreshes") f.behind("main.tex", root("b"));
+    return true;
+  });
+  await f.caretAfter(title ? "Study" : "The ratio was");
+  if (when === "during placement") await userEvent.keyboard("{Shift>}{ArrowLeft}{/Shift}");
+  await f.openPicker();
+  if (when === "before the choice") await swap();
+  if (choice === "value") await f.pickValue();
+  else await page.getByRole("listitem").filter({ hasText: "table1.csv" }).click();
+  await f.refused();
+  if (when === "before the choice") expect(f.place).not.toHaveBeenCalled();
+  expect(f.texts.get("a.tex")).toBe(chapters["a.tex"]);
+  expect(f.texts.get("b.tex")).toBe(chapters["b.tex"]);
+  expect(f.texts.get("main.tex")).toBe(root("b"));
+});
+
+it("keeps a backward selection through an unrelated change in the same chapter", async () => {
+  const f = await open(chapters);
+  await using _screen = f.resources;
+  const updated = "The ratio was\n\nFrom A, revised.\n";
+  f.prepare.mockImplementation(async () => {
+    await f.outside("a.tex", updated);
+    await expect.poll(() => f.container.textContent).toContain("revised");
+    return true;
+  });
+  await f.caretAfter("The ratio was");
+  await userEvent.keyboard("{Shift>}{ArrowLeft}{ArrowLeft}{ArrowLeft}{/Shift}");
+  await f.openPicker();
+  await f.pickValue();
+  await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+  expect(f.writes).toEqual([["a.tex", "main.tex"]]);
+  expect(f.texts.get("a.tex")).toBe(updated.replace("was", "\\resultFitHr{}"));
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  expect(f.texts.get("a.tex")).toBe(updated);
+  expect(f.texts.get("main.tex")).toBe(chapters["main.tex"]);
+});
+
+it.each([false, true])(
+  "retains the link destination while its chapter is current (swapped %s)",
+  async (swap) => {
+    const f = await open(chapters);
+    await using _screen = f.resources;
+    await f.caretAfter("The ratio was");
+    await page.getByRole("button", { name: "Insert", exact: true }).click();
+    await page.getByRole("menuitem", { name: /^References/u }).click();
+    await page.getByRole("menuitem", { name: /^Link/u }).click();
+    await page.getByLabelText("Link destination").fill("https://example.org");
+    if (swap) {
+      await f.outside("main.tex", article("\\input{b}"));
+      await expect.poll(() => f.container.textContent).toContain("From B.");
+    }
+    await page.getByRole("button", { name: "Insert link", exact: true }).click();
+    expect(f.writes).toEqual(swap ? [] : [["a.tex"]]);
+    if (!swap) expect(f.texts.get("a.tex")).toContain("was\\url{https://example.org}");
+  },
+);
 
 it.each(["", input + "\n"])(
   "keeps the next keystroke in the result cell with preamble %j",

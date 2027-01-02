@@ -92,39 +92,27 @@ function valueTarget(
   return { caretTail, acceptsProjection };
 }
 
-/** Plan root declarations and a body edit together. Neither is published on a refusal. */
-export function planSourceInsertion(
+// Resolve the same source range for a pending picker and its eventual write.
+// In particular a float chosen on the title belongs to the first body block.
+export function sourceInsertionTarget(
   edit: EditContext,
   place: { point: InkPoint; end: number },
-  insertion: SourceInsertion,
-  paragraphSuffix: (i: number, newline: string) => string,
-): { edit: LatexSourceEdit; value: ReturnType<typeof valueTarget> | undefined } | null {
+  display: boolean,
+) {
   const { blocks, snapshot } = edit;
-  const inTitle = insertion.display && blocks[place.point.block]?.title;
+  const inTitle = display && blocks[place.point.block]?.title;
   const point = inTitle ? bodyPoint(edit) : place.point;
   const target = point && editTarget(blocks, point, inTitle ? 0 : place.end);
   if (!target) return null;
   const { i, k, current, field, p, end } = target;
   // A generated iteration has no independent source. A float after a slide leaves the slide.
-  if (loopOffsets.has(current.block) || (insertion.display && current.view.slide)) return null;
+  if (loopOffsets.has(current.block) || (display && current.view.slide)) return null;
   const at = edit.start(i);
-  const eol = edit.lineEnd(i);
-  // Terminate the control word without swallowing spaces. A leading group can
-  // become an argument of the enclosing environment (e.g. a frame subtitle).
-  if (!insertion.display && !/^[A-Za-z]+$/u.test(insertion.name)) return null;
-  const source = insertion.display
-    ? labelFloat(insertion.source, snapshot)
-    : `\\${insertion.name}{}`;
-  if (!source) return null;
-  let replacement = source.replace(/\r?\n/gu, eol);
-  let trailing = 0;
   let from = at;
   let to = at + (macroOrigins.get(current.block)?.invocation.length ?? current.source.length);
-  if (insertion.display) {
-    if (!plain(current) || current.source.trim()) {
-      from = to;
-      replacement = eol + eol + replacement + paragraphSuffix(i, eol);
-    }
+  const append = display && (!plain(current) || !!current.source.trim());
+  if (display) {
+    if (append) from = to;
   } else {
     const offset = at + current.ranges[k]!;
     if (
@@ -136,6 +124,37 @@ export function planSourceInsertion(
       return null;
     from = offset + p.caret;
     to = offset + end;
+  }
+  const affinity = from === at ? ("after" as const) : ("before" as const);
+  return { target, at, append, range: { from, to, affinity } };
+}
+
+/** Plan root declarations and a body edit together. Neither is published on a refusal. */
+export function planSourceInsertion(
+  edit: EditContext,
+  place: { point: InkPoint; end: number },
+  insertion: SourceInsertion,
+  paragraphSuffix: (i: number, newline: string) => string,
+): { edit: LatexSourceEdit; value: ReturnType<typeof valueTarget> | undefined } | null {
+  const location = sourceInsertionTarget(edit, place, insertion.display);
+  if (!location) return null;
+  const { target, at, range } = location;
+  const { i, k, current, field, p } = target;
+  const { from, to } = range;
+  const { snapshot } = edit;
+  const eol = edit.lineEnd(i);
+  // Terminate the control word without swallowing spaces. A leading group can
+  // become an argument of the enclosing environment (e.g. a frame subtitle).
+  if (!insertion.display && !/^[A-Za-z]+$/u.test(insertion.name)) return null;
+  const source = insertion.display
+    ? labelFloat(insertion.source, snapshot)
+    : `\\${insertion.name}{}`;
+  if (!source) return null;
+  let replacement = source.replace(/\r?\n/gu, eol);
+  let trailing = 0;
+  if (insertion.display) {
+    if (location.append) replacement = eol + eol + replacement + paragraphSuffix(i, eol);
+  } else {
     if (/[^\s([{~/-]$/u.test(field.text.slice(0, p.caret))) replacement = " " + replacement;
     const cell = current.owners[k];
     if (cell?.numeric) {
@@ -152,7 +171,7 @@ export function planSourceInsertion(
     end: to,
     expected: snapshot.source.slice(from, to),
     replacement,
-    insertionAffinity: from === at ? ("after" as const) : ("before" as const),
+    insertionAffinity: range.affinity,
   };
   const root = snapshot.rootSource ?? snapshot.source;
   const newline = root.includes("\r\n") ? "\r\n" : "\n";

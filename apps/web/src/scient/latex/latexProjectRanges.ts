@@ -134,10 +134,13 @@ export function assembledRangeSpan(document: VisualProjectDocument, from: number
 export function projectSelectionRange(
   { document, files, editorSnapshot }: VisualProjectSource,
   snapshotId: string,
-  assembled: Range,
+  assembled: Range & { readonly affinity?: "before" | "after" },
 ) {
   if (snapshotId !== editorSnapshot.id || document.source !== editorSnapshot.source) return null;
-  const span = assembledRangeSpan(document, assembled.from, assembled.to);
+  const span =
+    assembled.from === assembled.to && assembled.affinity
+      ? insertionSpan(document, assembled.from, assembled.affinity)
+      : assembledRangeSpan(document, assembled.from, assembled.to);
   if (!span?.path) return null;
   const physical = bindProjectSpan(document, files, span, assembled);
   return physical && { snapshotId, assembled, physical };

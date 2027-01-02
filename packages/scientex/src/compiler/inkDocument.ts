@@ -7,7 +7,11 @@ import { macroOrigins, projectBlockMacros } from "./inkBlockMacros";
 import { loopOffsets, projectInkBlocks } from "./inkLoopProjection";
 import { latexRunningPageStyle, latexRunningPageFields } from "../latexPageLayouts";
 import { latexGraphicsPaths } from "../latexGraphics";
-import { planSourceInsertion, type SourceInsertion } from "./inkSourceInsertion";
+import {
+  planSourceInsertion,
+  sourceInsertionTarget,
+  type SourceInsertion,
+} from "./inkSourceInsertion";
 import {
   latexPreambleEnd,
   latexSourceArgument,
@@ -2333,6 +2337,11 @@ export function createInkSession(
       if (edit.root && edit.root.source !== snapshot.rootSource) return false;
       if (!edit.patches.length && !edit.root?.patches.length) return false;
       return writeSource(edit, "edit");
+    },
+    sourceInsertionRange(place: { point: InkPoint; end: number }, display: boolean) {
+      if (stale || writing) return null;
+      const location = sourceInsertionTarget(edit, place, display);
+      return location && { ...location.range, block: location.target.i };
     },
     /**
      * Adds authored source at the caret, or after its block, with the declarations it needs.

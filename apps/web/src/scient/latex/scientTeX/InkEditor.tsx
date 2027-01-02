@@ -1,4 +1,4 @@
-import type { SourceInsertion } from "@scientfactory/scientex";
+import type { PendingCommand } from "./useInkInsertion";
 import { useInkInsertActions } from "./useInkInsertActions";
 import { createPortal } from "react-dom";
 import {
@@ -200,8 +200,12 @@ export function InkEditor({
   const [mathPicker, setMathPicker] = useState(false);
   const [matrixEnvironment, setMatrixEnvironment] = useState<MatrixEnvironment>("bmatrix");
   const [activeObjectPosition, setActiveObjectPosition] = useState<string | null>(null);
-  const [linkDialog, setLinkDialog] = useState<{ open: boolean; text: string } | null>(null);
-  const [referenceOpen, setReferenceOpen] = useState(false);
+  const [linkDialog, setLinkDialog] = useState<{
+    open: boolean;
+    text: string;
+    pending: PendingCommand;
+  } | null>(null);
+  const [reference, setReference] = useState<PendingCommand | null>(null);
   const [referenceMode, setReferenceMode] = useState<"reference" | "citation">("reference");
   const [referencesOpen, setReferencesOpen] = useState(false);
   const [catalog, setCatalog] = useState<BibliographyCatalog>({ entries: [], unsaved: false });
@@ -213,7 +217,7 @@ export function InkEditor({
   const settingsSourceAfterCloseRef = useRef(false);
   const [titleMenuOpen, setTitleMenuOpen] = useState(false);
   const [titleDialog, setTitleDialog] = useState<ReturnType<typeof readTitleField>>(null);
-  const [figureOpen, setFigureOpen] = useState(false);
+  const [figure, setFigure] = useState<PendingCommand | null>(null);
   useSyncExternalStore(
     subscribeKeyboardPreferences,
     getKeyboardPreferences,
@@ -242,6 +246,8 @@ export function InkEditor({
     inkState,
     editing,
     handlePaperDrop,
+    prepareCommand,
+    prepareResult,
     connectPaper,
   } = useInkViewport({
     settings,
@@ -338,49 +344,12 @@ export function InkEditor({
     if (!outside) binding.current?.focus({ preventScroll: true });
   });
 
-  // Placing a result takes time and can rewrite files the paper already includes. Ink keeps the
-  // caret when its own paragraph is untouched; otherwise it has none, and would start at the top.
-  const readCaret = useStableCallback(() => {
-    const at = binding.current?.readSelection();
-    return {
-      draft: settings.draftKey,
-      root: settings.rootRelativePath,
-      block: at?.active?.block,
-      source: at?.active
-        ? session.paper.blockIdentity?.(at.active.block)
-        : session.current().source,
-      field: at?.active?.field,
-      start: at?.selectionStart,
-      end: at?.selectionEnd,
-    };
-  });
-  const [resultCaret, setResultCaret] = useState<ReturnType<typeof readCaret> | null>(null);
-  const resultCaretKept = useStableCallback(() => {
-    const next = readCaret();
-    return (
-      resultCaret !== null &&
-      next.draft === resultCaret.draft &&
-      next.root === resultCaret.root &&
-      next.block === resultCaret.block &&
-      next.source === resultCaret.source &&
-      next.field === resultCaret.field &&
-      next.start === resultCaret.start &&
-      next.end === resultCaret.end
-    );
-  });
+  const [result, setResult] = useState<ReturnType<typeof prepareResult>>(null);
   const readResultSource = useStableCallback(() => session.current());
-  const insertResult = useStableCallback((result: SourceInsertion) => {
-    const view = binding.current;
-    if (settings.canEditRoot === false && (result.preamble || result.packages.length)) return false;
-    if (readOnly || view?.state() !== "clean") return false;
-    if (!view.readSelection().active) view.focus({ preventScroll: true });
-    const { active, multiBlock, selectionEnd } = view.readSelection();
-    return (
-      !!active &&
-      !multiBlock &&
-      session.insertSource({ point: active, end: selectionEnd }, result, session.current())
-    );
-  });
+  const openLink = (text: string) => {
+    const pending = prepareCommand();
+    if (pending) setLinkDialog({ open: true, text, pending });
+  };
 
   const {
     findOpen,
@@ -407,14 +376,14 @@ export function InkEditor({
     setup: activeProjection.setup,
     canInsertFigure: Boolean(settings.environmentId && settings.cwd && settings.rootRelativePath),
     readSelectedText,
-    openFigure: () => setFigureOpen(true),
+    openFigure: () => setFigure(prepareCommand()),
     hasResults: Boolean(settings.environmentId && settings.cwd),
-    openResult: () => setResultCaret(readCaret()),
+    openResult: () => setResult(prepareResult()),
     openReference(mode) {
       setReferenceMode(mode);
-      setReferenceOpen(true);
+      setReference(prepareCommand());
     },
-    openLink: (text) => setLinkDialog({ open: true, text }),
+    openLink,
     openBibliography: () => setBibliographyDialog({ open: true }),
   });
 
@@ -441,7 +410,7 @@ export function InkEditor({
     if (id === "latex.clearFormatting") return runAction("clearFormatting");
     if (id === "latex.link") {
       if (mathActive) return false;
-      setLinkDialog({ open: true, text: readSelectedText() });
+      openLink(readSelectedText());
       return true;
     }
     if (id === "latex.paragraph") return runAction("paragraph");
@@ -1366,7 +1335,7 @@ export function InkEditor({
                     setLinkDialog((current) => current && { ...current, open: false });
                   }}
                   onInsert={(text, url) => {
-                    runInkCommand({ kind: "insertLink", url, label: text });
+                    linkDialog.pending.insert({ kind: "insertLink", url, label: text });
                     setLinkDialog((current) => current && { ...current, open: false });
                   }}
                   onClosed={() => setLinkDialog(null)}
@@ -1374,15 +1343,17 @@ export function InkEditor({
               )}
               <DocumentReferenceDialog
                 owner={settings}
-                open={referenceOpen && !readOnly}
-                onOpenChange={setReferenceOpen}
+                open={!!reference && !readOnly}
+                onOpenChange={(open) => {
+                  if (!open) setReference(null);
+                }}
                 mode={referenceMode}
                 onCancel={returnToEditor}
                 environmentId={settings.environmentId}
                 cwd={settings.cwd}
                 relativePath={settings.rootRelativePath ?? settings.relativePath}
                 targets={
-                  referenceOpen
+                  reference
                     ? session.labels().map((entry) => ({
                         key: entry.key,
                         title: [entry.kind[0]!.toUpperCase() + entry.kind.slice(1), entry.number]
@@ -1394,9 +1365,9 @@ export function InkEditor({
                     : undefined
                 }
                 onInsert={(cmd, key) => {
-                  if (cmd === "cite") runInkCommand({ kind: "insertCitation", key });
+                  if (cmd === "cite") reference?.insert({ kind: "insertCitation", key });
                   else
-                    runInkCommand({
+                    reference?.insert({
                       kind: "insertReference",
                       command: cmd === "eqref" ? "eqref" : cmd === "pageref" ? "pageref" : "ref",
                       key,
@@ -1405,15 +1376,17 @@ export function InkEditor({
               />
               {settings.environmentId && settings.cwd ? (
                 <LatexFigureInsertDialog
-                  open={figureOpen && !readOnly}
-                  onOpenChange={setFigureOpen}
+                  open={!!figure && !readOnly}
+                  onOpenChange={(open) => {
+                    if (!open) setFigure(null);
+                  }}
                   environmentId={settings.environmentId}
                   cwd={settings.cwd}
                   relativePath={settings.rootRelativePath ?? ""}
                   onCancel={returnToEditor}
                   onInsert={(choice) => {
                     const widthFactor = choice.width > 1 ? choice.width / 100 : choice.width;
-                    runInkCommand({
+                    figure?.insert({
                       kind: "insertFigure",
                       path: choice.assetPath,
                       caption: choice.caption,
@@ -1422,7 +1395,7 @@ export function InkEditor({
                   }}
                 />
               ) : null}
-              {resultCaret !== null &&
+              {result !== null &&
               !readOnly &&
               settings.environmentId &&
               settings.cwd &&
@@ -1434,10 +1407,10 @@ export function InkEditor({
                   read={readResultSource}
                   canEditPreamble={settings.canEditRoot !== false}
                   prepareFiles={settings.prepareIncludedFiles ?? (() => Promise.resolve(true))}
-                  caretKept={resultCaretKept}
-                  insert={insertResult}
+                  caretKept={result.caretKept}
+                  insert={result.insert}
                   onClose={(outside) => {
-                    setResultCaret(null);
+                    setResult(null);
                     returnToEditor(outside);
                   }}
                 />
