@@ -116,6 +116,19 @@ it.each([
   }
 });
 
+it("keeps a command intact when replacing a dragged group in a table formula", () => {
+  const body = "\\begin{tabular}{ll}$\\bar\\alpha{+xy}c$ & 8\\\\\\end{tabular}";
+  const edit = session(body);
+  const { paper } = edit;
+  const from = point(0),
+    to = point(1);
+  expect(paper.selection!(0, from, to)).toBe("+xy");
+  expect(paper.replaceSelection!(0, from, to, "z")).toBe(true);
+  verify(edit, body, body.replace("{+xy}", " z"));
+  expect(paper.paste!(paper.revision, from, to, replacement)).toBe(true);
+  verify(edit, body, body.replace("{+xy}", " r"));
+});
+
 it("includes the fixed edge of a formula in what is copied, deleted and replaced", () => {
   for (const [atom, printed, leading] of [
     ["\\alpha_i", "αi", true],

@@ -105,6 +105,15 @@ function proseReplacement(prefix: string, text: string, suffix: string) {
   return text;
 }
 
+// A space terminates a control word without introducing another math atom.
+// Deleting a whole structure can bring the two remaining sides together.
+function mathReplacement(prefix: string, text: string, suffix: string) {
+  const next = text || suffix;
+  if (/^[A-Za-z@]/u.test(next) && latexNeedsCommandSeparator(prefix, next)) text = " " + text;
+  if (/^[A-Za-z@]/u.test(suffix) && latexNeedsCommandSeparator(text, suffix)) text += " ";
+  return text;
+}
+
 // A paste in one item must not turn its siblings into raw source. Slides
 // can also have opaque overlays without a registered source range.
 function preservesContainer(left: Entry, next: Entry, from: number, to: number) {
@@ -1400,11 +1409,8 @@ export function createClipboard(
       const z = edgeOffset(to, from, false);
       if (a === null || z === null || a > z) return false;
       const expanded = splitRange(left.source, selected?.from ?? a, selected?.to ?? z);
-      if (
-        insideMath(left, from, to, expanded.from, expanded.to) &&
-        breaksMath(left.source, expanded.from, expanded.to, text)
-      )
-        return false;
+      const inMath = insideMath(left, from, to, expanded.from, expanded.to);
+      if (inMath && breaksMath(left.source, expanded.from, expanded.to, text)) return false;
       const cell = left.owners[from.field];
       const group =
         from.field === to.field
@@ -1419,7 +1425,8 @@ export function createClipboard(
         left.view.fields[from.field]?.math &&
         ((before.endsWith("$") && after.startsWith("$")) ||
           (before.endsWith("\\(") && after.startsWith("\\)")));
-      if (
+      if (!group && inMath) text = mathReplacement(before, text, after);
+      else if (
         !group &&
         !unit &&
         (acrossRuns || left.block.node.type === "paragraph") &&
@@ -1757,24 +1764,12 @@ export function createClipboard(
           ? groupArgument(left, from.field, expanded.from, expanded.to, markup)
           : undefined;
       if (group) markup = group.text;
+      else if (inMath) markup = mathReplacement(expanded.prefix, markup, expanded.suffix);
       else if (
-        !inMath &&
         !left.view.listing &&
         latexNeedsArgumentSeparator(expanded.prefix, markup, expanded.suffix)
       )
         markup = "{}" + markup;
-      if (
-        inMath &&
-        /\\[a-zA-Z]+$/u.test(markup) &&
-        /^[a-zA-Z]/u.test(left.source.slice(expanded.to))
-      )
-        markup += " ";
-      if (
-        inMath &&
-        /^[a-zA-Z]/u.test(markup) &&
-        /\\[a-zA-Z]+$/u.test(left.source.slice(0, expanded.from))
-      )
-        markup = " " + markup;
       const value = group
         ? left.source.slice(0, group.from) + markup + left.source.slice(group.to)
         : expanded.prefix + markup + expanded.suffix;

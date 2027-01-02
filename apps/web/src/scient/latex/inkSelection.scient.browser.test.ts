@@ -63,6 +63,31 @@ function click(el: Element, altKey = false) {
 }
 const expand = "{Control>}a{/Control}";
 const shrink = "{Alt>}{Shift>}{ArrowDown}{/Shift}{/Alt}";
+it.each([
+  ["Let", "\\frac{x}{y}", "x", "{Delete}", " c"],
+  ["Let", "\\frac{x}{y}", "x", "z", " zc"],
+  ["שלום", "{xy}", "xy", "{Delete}", " c"],
+  ["שלום", "{xy}", "xy", "q", " qc"],
+  ["Let", "\\sqrt{x}", "x", "+", "+c"],
+])(
+  "keeps the preceding math command separate when replacing %s %s with %s (%s)",
+  async (start, atom, field, keys, tail) => {
+    using f = author(`${start} $a\\alpha${atom}c$ end.`);
+    const node = [...f.host.querySelectorAll("math [data-ink-field]")].find(
+      (el) => el.textContent === field,
+    )!;
+    click(node);
+    await userEvent.keyboard(expand + expand);
+    expect(copy(f.input)).toBe("$" + atom + "$");
+    await userEvent.keyboard(keys);
+    const expected = f.initial.replace(atom + "c", tail);
+    expect(f.source()).toBe(expected);
+    expect(f.view.history(false)).toBe(true);
+    expect(f.source()).toBe(f.initial);
+    expect(f.view.history(true)).toBe(true);
+    expect(f.source()).toBe(expected);
+  },
+);
 it("highlights and copies the operator as well as its script with Shift+Arrow", async () => {
   using f = author("Let $a\\alpha_{ij}+c$ end.");
   await userEvent.keyboard("{ArrowRight>6/}{Shift>}{ArrowRight}{/Shift}");
