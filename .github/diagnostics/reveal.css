@@ -1,0 +1,13 @@
+/* These lengths change every frame. Only the mask and height on the
+   answer itself use them. Inheriting either restyles the entire Markdown tree. */
+@property --reveal-front {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --reveal-ink {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}

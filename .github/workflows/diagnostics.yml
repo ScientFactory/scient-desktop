@@ -1,4 +1,4 @@
-name: Measure reading during live answers
+name: Isolate the cost of inheriting the reveal styles
 on:
   push:
     branches: [perf/diagnostic-0102]
@@ -53,9 +53,24 @@ jobs:
             (cd "$tree" && vp install --frozen-lockfile --filter=. --filter=t3... --filter=@t3tools/web... --filter=@t3tools/scripts...)
             (cd "$tree/apps/web" && ./node_modules/.bin/vp build)
           done
+          mv candidate/apps/web/dist candidate/apps/web/dist-control
+          css=candidate/apps/web/src/scient/presentation/scient-streamed-reveal.css
+          cat probes/.github/diagnostics/reveal.css "$css" > "$RUNNER_TEMP/answer.css"
+          cp "$RUNNER_TEMP/answer.css" "$css"
+          (cd candidate/apps/web && ./node_modules/.bin/vp build)
+          git -C candidate restore -- apps/web/src/components/chat/useStreamingBlockEntrance.ts
+          git -C candidate diff --stat
           node candidate/scripts/node_modules/playwright-core/cli.js install --with-deps --only-shell chromium
       - name: Measure independent changes in reverse-order pairs
         run: bash probes/.github/diagnostics/live.sh
+      - name: Check the exact uninstrumented candidate with the new stylesheet
+        if: "!cancelled() && steps.builds.outcome == 'success'"
+        working-directory: candidate/apps/web
+        run: |
+          ./node_modules/.bin/vp test run --maxWorkers=1 \
+            src/components/chat/responseFollow.browser.test.tsx \
+            src/components/ChatMarkdown.scient.browser.test.tsx \
+            src/scient/chat/useStopGeneration.browser.test.tsx
       - name: Keep numeric measurements
         if: "!cancelled()"
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

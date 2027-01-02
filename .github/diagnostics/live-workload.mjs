@@ -59,7 +59,7 @@ function assertHome() {
     throw Error("Dedicated runner temp directory required");
   if (
     targets.some(
-      (t) => !["reference", "normal", "direct", "lines", "scoped", "brief"].includes(t.label),
+      (t) => !["reference", "normal", "direct", "local"].includes(t.label),
     )
   )
     throw Error("Unexpected trial");
@@ -321,16 +321,49 @@ const CASES = {
     assert(checks.trial === h.target.label, "trial mismatch");
     if (checks.trial === "direct")
       assert(checks.counts.bypass > 0 && !checks.counts.apply, "direct failed");
-    if (["scoped", "brief"].includes(checks.trial))
-      assert(checks.counts.scoped, "registration failed");
-    if (["lines", "scoped", "brief"].includes(checks.trial))
-      assert(checks.counts.limits > 0, "no line changes");
-    if (checks.trial === "normal") assert(checks.counts.apply > 0, "no reveal");
+    if (["normal", "local"].includes(checks.trial)) {
+      assert(checks.counts.apply > 0 && !checks.counts.limits, "reveal timing path changed");
+      checks.probe = await h.page.evaluate(() => {
+        const box = document.createElement("div");
+        box.className = "streamed-reveal";
+        box.style.setProperty("--reveal-line", "25px");
+        const child = box.appendChild(document.createElement("span"));
+        document.body.appendChild(box);
+        try {
+          return [0, 8.25, 25, 127.5, 2048].map((front) => {
+            box.style.setProperty("--reveal-front", front + "px");
+            const view = getComputedStyle(box);
+            const inner = getComputedStyle(child);
+            return {
+              height: view.maxHeight,
+              mask: view.maskImage,
+              child: ["--reveal-front", "--reveal-ink"].map((n) => inner.getPropertyValue(n)),
+            };
+          });
+        } finally {
+          box.remove();
+        }
+      });
+      const sample = checks.probe[3];
+      assert(sample.height === "127.5px" && sample.mask.includes("102.5px"), "mask changed");
+      for (const value of sample.child)
+        assert((value === "0px") === (checks.trial === "local"), "unexpected inheritance");
+    }
     return { finished, streaming, checks };
   },
 };
 async function runOnce(target, cases) {
   process.env.TRIAL = target.label;
+  // Each server starts after the previous one exits. Select the production assets before startup.
+  if (target.label !== "reference") {
+    const dist = path.join(harness, "apps/web/dist");
+    const local = target.label === "local";
+    const desired = dist + (local ? "-local" : "-control");
+    if (fs.existsSync(desired)) {
+      fs.renameSync(dist, dist + (local ? "-control" : "-local"));
+      fs.renameSync(desired, dist);
+    }
+  }
   const home = homeOf(target.label);
   await clone(seedOf(target.label), home);
   const ids = JSON.parse(fs.readFileSync(path.join(home, "ids.json"), "utf8"));

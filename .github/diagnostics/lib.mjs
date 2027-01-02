@@ -468,12 +468,6 @@ export async function openBrowser({ chromium, server, flags = [] }) {
   await page.addInitScript((mode) => {
     window.__trial = mode;
     window.__trialCounts = { apply: 0, limits: 0, bypass: 0, scoped: false };
-    if (mode === "scoped" || mode === "brief") {
-      for (const name of ["--reveal-front", "--reveal-ink"]) {
-        CSS.registerProperty({ name, inherits: false, syntax: "<length>", initialValue: "0px" });
-      }
-      window.__trialCounts.scoped = true;
-    }
   }, process.env.TRIAL);
   await page.addInitScript(PAGE_PROBES);
   await page.goto(pairing);

@@ -12,33 +12,7 @@ function edit(relative, replacements, extra = "") {
 }
 const hook = "if (!isStreaming && known === undefined) return;";
 const apply = 'root.style.setProperty("--reveal-front", `${front}px`);';
-const clear = 'root.style.removeProperty("--reveal-line");';
 edit("apps/web/src/components/chat/useStreamingBlockEntrance.ts", [
-  [
-    hook,
-    hook +
-      `
-    const trial=globalThis.__trial;
-    const counts=globalThis.__trialCounts;
-    if(trial==="direct"){counts.bypass++;return;}
-    let lastLimit="";`,
-  ],
-  [
-    apply,
-    `counts.apply++;
-      if(["lines","scoped","brief"].includes(trial)){
-        const limit=Math.ceil(front/lineHeight)*lineHeight+"px";
-        if(lastLimit!==limit){
-          root.style.setProperty("max-height",limit);
-          lastLimit=limit;
-          counts.limits++;
-        }
-      }
-      ` + apply,
-  ],
-  [
-    "known === undefined ? REVEAL_BUFFER_MS : 0",
-    'known === undefined ? (trial==="brief" ? 125 : REVEAL_BUFFER_MS) : 0',
-  ],
-  [clear, clear + '\n      if(lastLimit) root.style.removeProperty("max-height");'],
+  [hook, hook + "\n    if (globalThis.__trial === 'direct') { globalThis.__trialCounts.bypass++; return; }"],
+  [apply, "globalThis.__trialCounts.apply++; " + apply],
 ]);
