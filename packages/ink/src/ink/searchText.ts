@@ -16,6 +16,7 @@ const inline: ReadonlySet<string> = new Set([
   "code",
   "strike",
   "superscript",
+  "subscript",
   "sans",
   "serif",
   "link",

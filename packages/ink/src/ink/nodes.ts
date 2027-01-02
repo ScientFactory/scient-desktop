@@ -525,6 +525,7 @@ function drawPresentation(n: Extract<InkNode, { kind: "row" }>, draw: DrawNode, 
     code: "code",
     strike: "s",
     superscript: "sup",
+    subscript: "sub",
     note: "span",
     proofTitle: "em",
     sans: "span",
@@ -538,7 +539,7 @@ function drawPresentation(n: Extract<InkNode, { kind: "row" }>, draw: DrawNode, 
     part.style.fontFamily = "var(--scient-latex-mono-font,monospace)";
     part.style.fontSize = ".9em";
   }
-  if (style === "superscript") part.style.lineHeight = "0";
+  if (style === "superscript" || style === "subscript") part.style.lineHeight = "0";
   if (style === "sans")
     part.style.fontFamily = "var(--scient-latex-sans-font,system-ui,sans-serif)";
   if (style === "link") {

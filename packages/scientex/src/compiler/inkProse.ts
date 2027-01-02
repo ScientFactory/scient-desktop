@@ -12,7 +12,6 @@ import {
   withLatexBeamerSetup,
 } from "../latexBeamer";
 import { latexFrontMatterText } from "../latexFrontMatter";
-import { latexScriptText } from "../latexFieldPieces";
 import { slideMathOptions } from "./inkSlideMath";
 import {
   bibliographyFor,
@@ -817,7 +816,12 @@ export function inkProse(
       items.push({ kind: "run", math: false, text: "", from: to, to });
     at = to;
   };
+  // Every successful reader must consume source, including commands that
+  // print nothing. Never let a stalled reader spin on the same command.
+  let previous = start - 1;
   while (at < end) {
+    if (at <= previous) return null;
+    previous = at;
     const ch = text[at]!;
     if (ch === "%") {
       const nl = text.indexOf("\n", at);
@@ -1984,18 +1988,12 @@ export function inkProse(
       stopAfterArgument();
       return true;
     }
-    if (name === "textsuperscript") {
+    if (name === "textsuperscript" || name === "textsubscript") {
       const body = inkProse(text, context, arg.from, arg.to, depth + 1, proof, options);
       if (!body) return false;
-      items.push({ kind: "row", presentation: "superscript", items: [body] });
+      const presentation = name === "textsuperscript" ? "superscript" : "subscript";
+      items.push({ kind: "row", presentation, items: [body] });
       at = arg.end;
-      stopAfterArgument();
-      return true;
-    }
-    if (name === "textsubscript") {
-      const lowered = latexScriptText(arg.value, false);
-      if (lowered === undefined) return false;
-      fixed(lowered, arg.end);
       stopAfterArgument();
       return true;
     }

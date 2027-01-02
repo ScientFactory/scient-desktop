@@ -1066,6 +1066,14 @@ export function parseMath(
           continue;
         }
         const builtin = macros && !Object.hasOwn(macros, cmdName);
+        if (builtin && (cmdName === "textsubscript" || cmdName === "textsuperscript")) {
+          const from = pos;
+          pos = cmdEnd;
+          const script = textScript(cmdName, depth);
+          if (!script) return;
+          items.push(scoped(script, from, pos));
+          continue;
+        }
         if (builtin && (Object.hasOwn(glue, cmdName) || textSizes.test(cmdName))) {
           const from = pos;
           pos = cmdEnd;
@@ -1221,6 +1229,20 @@ export function parseMath(
     };
     bareArguments.add(text);
     return text;
+  }
+
+  /** A text script is a separate raised or lowered box. It never takes
+   * ownership of the preceding letter, which may belong to another field. */
+  function textScript(name: string, depth: number): InkNode | undefined {
+    if (depth >= maxDepth) return;
+    const label = boxText(depth + 1);
+    if (!label) return;
+    return {
+      kind: "script",
+      base: { kind: "row", items: [] },
+      placement: "side",
+      ...(name === "textsubscript" ? { sub: label } : { sup: label }),
+    };
   }
 
   /**
@@ -1601,6 +1623,8 @@ export function parseMath(
         options.onProtectedChip?.();
         return { ...callGlyph(from, "\u2b1a"), chip: true };
       }
+      if (macros && (name === "textsubscript" || name === "textsuperscript"))
+        return textScript(name, depth);
       const alphabet = mathAlphabet(name);
       if (alphabet) {
         if (depth >= maxDepth) return;

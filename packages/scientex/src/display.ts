@@ -59,6 +59,7 @@ export type InkRowPresentation =
   | "code"
   | "strike"
   | "superscript"
+  | "subscript"
   | "sans"
   | "serif"
   | "note"

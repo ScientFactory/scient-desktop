@@ -375,7 +375,7 @@ const SILENT =
   /^(?:set(?:hl|ul|st)color|setul|selectlanguage|relax|ignorespaces|ignorespacesafterend|unskip|strut|nobreak|allowbreak|null)$/u;
 // Commands the prose reader knows, whose arguments it can judge better than this can.
 const READ =
-  /^(?:begin|end|begingroup|endgroup|bgroup|egroup|par|noindent|indent|leavevmode|protect|centering|ragged(?:right|left)|[hv]space|(?:small|med|big)skip|text[a-z]{2}|textnormal|textcolor|textsuperscript|emph|underline|sout|mbox|text|fbox|href|alert|structure|fontsize|selectfont|normalfont|normalcolor|bf|it|sl|sf|tt|rm|sc|em|(?:bf|md)series|(?:it|sl|up|sc)shape|(?:rm|sf|tt)family)$/u;
+  /^(?:begin|end|begingroup|endgroup|bgroup|egroup|par|noindent|indent|leavevmode|protect|centering|ragged(?:right|left)|[hv]space|(?:small|med|big)skip|text[a-z]{2}|textnormal|textcolor|textsuperscript|textsubscript|emph|underline|sout|mbox|text|fbox|href|alert|structure|fontsize|selectfont|normalfont|normalcolor|bf|it|sl|sf|tt|rm|sc|em|(?:bf|md)series|(?:it|sl|up|sc)shape|(?:rm|sf|tt)family)$/u;
 
 /**
  * The definition of a macro that prints its argument inside commands the page cannot draw,

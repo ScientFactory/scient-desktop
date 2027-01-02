@@ -414,9 +414,11 @@ it("prints each citation form around the entry's author, year or number", () => 
 
 it("reads raised and lowered text, degrees and dollars in formulas", () => {
   expect(shown(raw`H\textsubscript{2}O on the 4\textsuperscript{th} at 20\degree C`)).toBe(
-    `"H"\u2082"O on the 4"superscript("th")" at 20"\u00b0"C"`,
+    `"H"subscript("2")"O on the 4"superscript("th")" at 20"\u00b0"C"`,
   );
   types(raw`The 4\textsuperscript{th} day`, "th", 2, "x", raw`The 4\textsuperscript{thx} day`);
+  types(raw`H\textsubscript{2}O`, "2", 1, "a", raw`H\textsubscript{2a}O`);
+  types(raw`Rate\textsubscript{חדש}`, "חדש", 3, "ה", raw`Rate\textsubscript{חדשה}`);
   // The formula ends at its own dollar, not at a printed one or one inside its text.
   expect(shown(raw`A \emph{b} $\$100$bn and $a\mbox{ if $c$ }$ d`)).toBe(
     `"A "italic("b")" "$"100""bn and ""a"" if ""c"" """" d"`.replace(`""""`, `""`),

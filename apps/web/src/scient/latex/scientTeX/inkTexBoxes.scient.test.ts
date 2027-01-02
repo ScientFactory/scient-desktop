@@ -194,6 +194,23 @@ it("measures spacing against the document and keeps custom lengths with the form
   }
 });
 
+it("keeps text scripts editable inside math and inside its text boxes", () => {
+  for (const body of [
+    raw`\begin{equation}v\textsubscript{rel}^2\end{equation}`,
+    raw`Let $v\textsuperscript{rel}+1$ hold.`,
+    raw`\[\text{Rate\textsubscript{rel}}\]`,
+    raw`\[\text{A\textsuperscript{rel} test}\]`,
+  ]) {
+    const { source, session, paper, type } = open(body);
+    expect(type("rel", "relative"), body).toBe(true);
+    const next = body.replace("{rel}", "{relative}");
+    expect(session.source()).toBe(source.replace(body, next));
+    expect(paper.block(0)).toEqual(open(next).paper.block(0));
+    expect(paper.history(false)).toBe(true);
+    expect(session.source()).toBe(source);
+  }
+});
+
 it("uses the same document dimensions inside a macro and in the formula", () => {
   const { paper } = open(
     raw`Let $a\gap b\hspace{.5\textwidth}c$ hold.`,

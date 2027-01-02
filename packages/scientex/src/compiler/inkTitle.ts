@@ -326,7 +326,7 @@ type PrintedTitle = {
 // Use the shared front-matter text reader only for known formatting. It
 // discards unknown commands, which would hide content in the inline editor.
 const supported =
-  /^(?:text(?:tt|bf|it|sf|rm|sc|normal|superscript)|emph|thanks|and|AND|And|href|includegraphics|hspace|newline|LaTeX|TeX|orcidlink|[\\&%$#_{} ,;:!])$/u;
+  /^(?:text(?:tt|bf|it|sf|rm|sc|normal|superscript|subscript)|emph|thanks|and|AND|And|href|includegraphics|hspace|newline|LaTeX|TeX|orcidlink|[\\&%$#_{} ,;:!])$/u;
 
 type TitleImage = { path: string; options: string; gapInches: number };
 

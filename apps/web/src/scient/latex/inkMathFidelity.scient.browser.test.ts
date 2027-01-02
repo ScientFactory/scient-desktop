@@ -137,6 +137,17 @@ it("distinguishes ordinary, explicit-sized and automatic norm pairs from relatio
 });
 
 const raw = String.raw;
+it("keeps text scripts upright and positions them in prose and in equations", () => {
+  using f = formula(
+    raw`Water H\textsubscript{2}O at $v\textsubscript{rel}+b\textsuperscript{max}$.`,
+  );
+  expect(f.host.querySelector("sub")?.textContent).toBe("2");
+  const label = f.host.querySelector("msub mtext")!;
+  const exponent = f.host.querySelector("msup mtext")!;
+  expect(label.textContent).toBe("rel");
+  expect(exponent.textContent).toBe("max");
+  expect(label.getBoundingClientRect().top).toBeGreaterThan(exponent.getBoundingClientRect().top);
+});
 // From the left edge of one letter to the left edge of another, in em, in pdfTeX with Latin
 // Modern at 10pt. The letters have no italic correction, which the bundled faces leave out.
 const distances = [
