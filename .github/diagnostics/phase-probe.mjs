@@ -16,12 +16,16 @@ export async function beginProbe(page, label) {
   await session.send("Profiler.start");
   return async (timing) => {
     try {
+      // Read the document clock on both sides of the monotonic sample. Navigation
+      // can replace the renderer, which can restart profiling after time zero.
+      const low = timing ? await page.evaluate(() => performance.now()) : undefined;
       const after = await metrics(session);
+      const high = timing ? await page.evaluate(() => performance.now()) : undefined;
       const { profile } = await session.send("Profiler.stop");
       if (!profile.samples?.length) throw Error("No samples for " + label);
       appendFileSync(
         process.env.PROFILE_LOG,
-        JSON.stringify({ label, before, after, profile, timing }) + "\n",
+        JSON.stringify({ label, before, after, profile, timing, low, high }) + "\n",
       );
     } finally {
       await session.detach();

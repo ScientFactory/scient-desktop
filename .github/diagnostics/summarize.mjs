@@ -30,7 +30,7 @@ function bucket() {
 function top(m) {
   return [...m].sort((a, b) => b[1] - a[1]).slice(0, 45);
 }
-function summarize({ label, profile, before, after, timing }) {
+function summarize({ label, profile, before, after, timing, low, high }) {
   const frames = new Map(),
     parent = new Map();
   for (const { id, callFrame, children } of profile.nodes) {
@@ -39,9 +39,37 @@ function summarize({ label, profile, before, after, timing }) {
   }
   const buckets = {};
   let t = profile.startTime;
-  const origin = after.NavigationStart * 1e6;
-  if (timing && !(origin >= t - 2000 && origin + timing.readyMs * 1000 <= profile.endTime))
-    throw Error("Check navigation timebase in " + label + " " + [origin, t, profile.endTime]);
+  let origin = after.NavigationStart * 1e6;
+  let coverage;
+  if (timing) {
+    const stamp = after.Timestamp * 1e6;
+    const elapsed = (stamp - origin) / 1000;
+    const bracketed = elapsed >= low - 0.2 && elapsed <= high + 0.2;
+    if (!bracketed) origin = stamp - 500 * (low + high);
+    const ready = origin + timing.readyMs * 1000;
+    if (!(
+      low <= high &&
+      (bracketed || high - low <= 10) &&
+      low >= timing.readyMs &&
+      stamp >= t &&
+      stamp <= profile.endTime &&
+      origin >= before.Timestamp * 1e6 - 2000 &&
+      ready > t &&
+      ready <= profile.endTime
+    ))
+      throw Error(
+        "Check navigation timebase in " +
+          label +
+          " " +
+          [origin, t, profile.endTime, stamp, low, high, before.Timestamp],
+      );
+    coverage = {
+      clock: bracketed ? "navigation" : "midpoint",
+      bracketMs: high - low,
+      missingStartMs: Math.max(0, (t - origin) / 1000),
+      reportedOffsetMs: elapsed - (low + high) / 2,
+    };
+  }
   for (let i = 0; i < profile.samples.length; i++) {
     t += profile.timeDeltas[i];
     const ms = (t - origin) / 1000;
@@ -83,12 +111,31 @@ function summarize({ label, profile, before, after, timing }) {
     ])
       delta[k] = after[k] - before[k];
   if (!Object.keys(buckets).length) throw Error("Empty " + label);
-  return { label, timing, delta, buckets };
+  return { label, timing, coverage, delta, buckets };
 }
+const failures = [];
 const results = readFileSync(log, "utf8")
   .trim()
   .split("\n")
-  .map((line) => summarize(JSON.parse(line)));
+  .flatMap((line) => {
+    try {
+      return [summarize(JSON.parse(line))];
+    } catch (error) {
+      failures.push(error.message);
+      return [];
+    }
+  });
 writeFileSync(out, JSON.stringify(results, null, 2));
 console.log(results.map((x) => x.label));
-if (results.length !== 14) throw Error("Incomplete profile set");
+const expected = ["thread-cold", "thread-cached", "home-cold", "home-cached"].flatMap((k) => [
+  k,
+  k,
+]);
+for (const key of ["switch-short", "switch-long", "switch-working", "scroll"])
+  expected.push(key + "-0", key + "-1");
+expected.push("on the working thread", "on an idle thread");
+if (
+  failures.length ||
+  JSON.stringify(results.map((r) => r.label).sort()) !== JSON.stringify(expected.sort())
+)
+  throw Error("Incomplete profile set " + failures.join(", "));
