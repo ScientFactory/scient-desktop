@@ -336,7 +336,7 @@ jobs:
           key: speech-probe-v1-${{ hashFiles('apps/server/src/speech/catalog.json', 'apps/server/src/speech-packaging-probe.ts') }}
       # SCIENT-FORK:START — take the bundles app_bundles built on Linux. Building them here takes
       # about 95 s, and there about 140 s from that job's start. So this waits only when they are
-      # due within a minute, and never longer; it stops at once if that job failed.
+      # due within a minute, and never longer in all; it stops at once if that job failed.
       - name: Take the bundles built on Linux if they are nearly ready
         if: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
         id: app_bundles
@@ -345,13 +345,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           job="Windows packaging / App bundles (ubuntu-24.04)"
-          started="$(JOB="$job" timeout 20 gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" \
-            --jq '.jobs[] | select(.name | endswith(env.JOB)) | .started_at // empty')" || started=""
-          # A partial rerun does not list a job it reused, whose bundles are there already.
-          if [[ -n "$started" ]] && (( $(date +%s) - $(date -d "$started" +%s) < 80 )); then
+          deadline=$((SECONDS + 60))
+          if ! started="$(JOB="$job" timeout 20 gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" \
+            --jq '.jobs[] | select(.name | endswith(env.JOB)) | .started_at // empty')"; then
+            echo "GitHub did not say when the Linux job started, so this job builds the bundles."
+          # Only a partial rerun omits a job it reused, whose bundles are there already.
+          elif [[ -z "$started" && "$GITHUB_RUN_ATTEMPT" == 1 ]] ||
+            { [[ -n "$started" ]] && (( $(date +%s) - $(date -d "$started" +%s) < 80 )); }; then
             echo "The bundles from Linux are not due yet, so this job builds them."
           else
-            timeout 60 bash .github/scripts/wait-for-job.sh "$job" windows-packaging-app-bundles --uploaded ||
+            timeout "$((deadline - SECONDS))" bash .github/scripts/wait-for-job.sh "$job" windows-packaging-app-bundles --uploaded ||
               echo "No bundles from Linux, so this job builds them."
           fi
       # A download that fails leaves them to the build below.

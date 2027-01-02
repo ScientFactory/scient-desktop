@@ -188,8 +188,8 @@ gates (a queue candidate or main push may reuse an exact earlier qualification, 
   CI always compile it.
   On pull requests and in the queue, a Linux job builds the installer's web client, server and
   desktop bundles, as releases do, and a Windows job checks that they build there too. Both are
-  required. The installer job waits up to 90 s for the Linux copy and otherwise builds the bundles
-  itself, as it does on nightly and manual runs and on main pushes that cannot reuse a queue result.
+  required. The installer job takes the Linux copy if it arrives within a minute and otherwise builds the
+  bundles itself, as it does on nightly and manual runs and on main pushes that cannot reuse a queue result.
 - **Document Lab qualification** ([`.github/workflows/scient-document-lab-qualification.yml`](../../.github/workflows/scient-document-lab-qualification.yml)):
   runs a fast Linux `detect` job (`.github/scripts/document-lab-ci-gate.mjs`) before provisioning
   real LibreOffice on Linux, Windows, and Apple/Intel macOS. Provisioning takes the pinned archive
