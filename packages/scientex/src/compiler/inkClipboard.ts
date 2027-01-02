@@ -391,16 +391,24 @@ export function createClipboard(
     return `<p>${inner}</p>`;
   }
 
-  // Whether a range across the runs of one paragraph takes only what the page
-  // shows as selected. Check the bytes to remove, including any style wrapper.
-  function selectsVisibleSource(entry: Entry, from: InkPoint, to: InkPoint) {
-    const a = edgeOffset(from, to, true);
-    const z = edgeOffset(to, from, false);
+  function overlapsProtected(entry: Entry, from: number, to: number) {
+    return entry.protectedRanges?.some((range) => range.from < to && range.to > from);
+  }
+
+  // Use the same edges as the splice, including a fully selected style wrapper.
+  // The first and last paragraphs can each contribute only part of their source.
+  function selectsVisibleSource(index: number, from: InkPoint, to: InkPoint) {
+    const entry = blocks[index]!;
+    const a = index === from.block ? edgeOffset(from, to, true) : 0;
+    const z = index === to.block ? edgeOffset(to, from, false) : entry.source.length;
     if (a === null || z === null || a > z) return false;
     const span = splitRange(entry.source, a, z);
+    if (overlapsProtected(entry, span.from, span.to)) return false;
     return (
-      !/(^|[^\\])(?:\\\\)*%/u.test(entry.source.slice(span.from, span.to)) &&
-      !entry.protectedRanges?.some((range) => range.from < span.to && range.to > span.from)
+      !entry.source.includes("%") ||
+      !latexCommentRanges(entry.source).some(
+        (range) => range.from < span.to && range.to > span.from,
+      )
     );
   }
 
@@ -468,19 +476,20 @@ export function createClipboard(
     for (let i = from.block; i <= to.block; i++) {
       const entry = blocks[i]!;
       if (entry.view.protectedBlock) return false;
+      // A printed title is backed by declarations elsewhere in the document.
+      if (entry.view.title && from.block !== to.block) return false;
       // Inside one paragraph only the selected bytes matter. What lies beside
       // them is verified after recompilation.
-      if (
+      const local =
         (mode === "copy" || mode === "replace") &&
         unit === undefined &&
         from.block === to.block &&
         from.field !== to.field &&
         isProse(entry) &&
-        locatesChips(entry, !!edit.context.setup?.beamer.enabled)
-      ) {
-        if (selectsVisibleSource(entry, from, to)) continue;
-        if (writing) return false;
-      }
+        locatesChips(entry, !!edit.context.setup?.beamer.enabled);
+      if ((local || entry.protectedRanges?.length) && !selectsVisibleSource(i, from, to))
+        return false;
+      if (local) continue;
       // A whole block carries its reference commands even when a citation
       // or forward reference has not resolved yet. Partial cuts must not
       // implicitly discard a chip, and opaque source is always protected.
@@ -1173,7 +1182,8 @@ export function createClipboard(
         (!markup && unsafe.test(value)) ||
         /[\r\n%&]|\\\\/u.test(value) ||
         !isBalancedLatexSlice(value) ||
-        entry.source.slice(loc.from, loc.to).includes("%")
+        entry.source.slice(loc.from, loc.to).includes("%") ||
+        overlapsProtected(entry, loc.from, loc.to)
       )
         return false;
       patches.push({ ...loc, text: value });

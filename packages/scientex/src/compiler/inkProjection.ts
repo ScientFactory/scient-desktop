@@ -1131,7 +1131,9 @@ function read(state: BlockState): InkNode | null {
     state.context.title?.declarations.includes(state.block.id) ||
     (state.node.attrs?.kind === "switch" && /^\\nocite\s*\{[^{}]+\}\s*$/u.test(state.source))
   ) {
-    // These declarations print through a later title or bibliography.
+    // These declarations print through a later title or bibliography. A
+    // selection between their neighbours cannot implicitly remove them.
+    state.protectedRanges = [{ from: 0, to: state.source.length }];
     state.spacing = 0.05;
     return { kind: "row", items: [] };
   }

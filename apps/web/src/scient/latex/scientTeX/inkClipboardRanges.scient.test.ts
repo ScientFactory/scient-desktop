@@ -306,17 +306,63 @@ it("keeps unknown commands protected when a paragraph also contains a citation",
   expect(edit.source()).toBe(source(body));
 });
 
-// Selects from the first `start` to the end of the last `end`.
-function across(edit: ReturnType<typeof session>, start: string, end: string) {
-  const { fields } = edit.paper.block(0);
-  const a = fields.findIndex((f) => f.text.includes(start));
-  const z = fields.findLastIndex((f) => f.text.includes(end));
-  expect(z).toBeGreaterThan(a);
-  return [
-    point(a, fields[a]!.text.indexOf(start)),
-    point(z, fields[z]!.text.lastIndexOf(end) + end.length),
-  ] as const;
+function selectWords(edit: ReturnType<typeof session>, first: string, last: string) {
+  let start: ReturnType<typeof point> | undefined;
+  let end: ReturnType<typeof point> | undefined;
+  for (let block = 0; block < edit.paper.length; block++) {
+    for (const [field, { text }] of edit.paper.block(block).fields.entries()) {
+      if (text.includes(first)) start ??= point(field, text.indexOf(first), block);
+      if (text.includes(last)) end = point(field, text.lastIndexOf(last) + last.length, block);
+    }
+  }
+  if (!start || !end) throw new Error("Missing editable words " + first + " or " + last);
+  if (start.block === end.block) expect(end.field).toBeGreaterThan(start.field);
+  return [start, end] as const;
 }
+
+it("does not cut through title declarations that print somewhere else", () => {
+  for (const declaration of [
+    "\\author{Ada}\n\nSecond words.\n\n\\title{Title}\n\n\\date{}",
+    "\\title{Title}\n\n\\date{}\n\nSecond words.",
+  ]) {
+    const body = "First words.\n\n" + declaration + "\n\n\\maketitle\n\nAfter words.";
+    const edit = session(body);
+    const [from, to] = selectWords(edit, "First", "Second");
+    const [start, end] = selectWords(edit, "First", "After");
+    for (const [a, z] of [
+      [from, to],
+      [start, end],
+    ] as const) {
+      expect(edit.paper.replaceSelection!(0, a, z, "X"), declaration).toBe(false);
+      expect(edit.paper.paste!(0, a, z, { plain: "X", markup: "\\emph{X}" })).toBe(false);
+      expect(edit.source()).toBe(source(body));
+    }
+  }
+});
+
+it("protects hidden anchors during rich paste, cut and replacement across containers", () => {
+  for (const body of [
+    "One \\textbf{two\\label{x}} three.",
+    "One two\\label{x} tail.\n\nThree four.",
+    "One two.\n\n\\nocite{key}\n\nThree four.",
+    "One two\\index{topic} tail.\n\nThree four.",
+    "\\section{One \\textbf{two}\\label{x} three}",
+    "\\begin{abstract}One \\textit{two}\\index{topic} three.\\end{abstract}",
+    "\\begin{itemize}\\item One \\emph{two}\\label{x} three.\\end{itemize}",
+    "\\begin{tabular}{ll}One \\textbf{two}\\label{x} three & Four\\end{tabular}",
+  ]) {
+    const edit = session(body);
+    const [from, to] = selectWords(edit, "One", body.includes("\n\n") ? "Three" : "three");
+    expect(edit.paper.paste!(0, from, to, { plain: "X", markup: "\\emph{X}" }), body).toBe(false);
+    expect(edit.paper.replaceSelection!(0, from, to, "X"), body).toBe(false);
+    if (edit.paper.block(0).table) {
+      const [, next] = selectWords(edit, "One", "Four");
+      expect(edit.paper.selectionBounds!(from, next).cells).toBeDefined();
+      expect(edit.paper.replaceCells!(0, from, next, "")).toBe(false);
+    }
+    expect(edit.source()).toBe(source(body));
+  }
+});
 
 it.each([
   ["Alpha beta\ngamma delta.\n% a note\nFinal words.", "beta\ngamma"],
@@ -329,7 +375,7 @@ it.each([
 ])("edits a selection beside hidden or protected source in %j", (body, range) => {
   const edit = session(body);
   const p = edit.paper;
-  const [from, to] = across(edit, "beta", "gamma");
+  const [from, to] = selectWords(edit, "beta", "gamma");
   expect(p.clipboard!(0, from, to)?.markup).toBe(range);
   for (const [text, written] of [
     ["", ""],
@@ -357,7 +403,7 @@ it.each([
   ["the text after a comment", "Alpha.\n% note\n\\emph{beta} gamma"],
 ])("never deletes or hides %s with a selection", (_, body) => {
   const edit = session(body + "\n\nNext.");
-  const [from, to] = across(edit, "beta", "gamma");
+  const [from, to] = selectWords(edit, "beta", "gamma");
   expect(edit.paper.replaceSelection!(0, from, to, "")).toBe(false);
   expect(edit.source()).toBe(source(body + "\n\nNext."));
 });

@@ -287,18 +287,17 @@ export function registerCell(
       case "symbol":
       case "run": {
         if (n.kind === "symbol" && n.uprightOperator) state.requiresMathLayout = true;
-        if (n.delimiterSize || (n.kind === "symbol" && (n.space || /^[â€–âˆ£âˆ¥]$/u.test(n.text))))
+        if (n.delimiterSize || (n.kind === "symbol" && (n.space || /^[‖∣∥]$/u.test(n.text))))
           state.requiresMathLayout = true;
         const from = n.from;
         // A running-text label or index entry has no visible extent. Keep its
         // source range here, while we still have the original token coordinates.
         if (
           n.kind === "symbol" &&
-          (n.chip ||
+          ((n.chip && (state.node.type === "paragraph" || state.proseFlow)) ||
             (n.prose &&
               !n.text &&
-              /^\\(?:label|index)(?![A-Za-z@])/u.test(value.slice(from, n.to)))) &&
-          (state.node.type === "paragraph" || state.proseFlow)
+              /^\\(?:label|index)(?![A-Za-z@])/u.test(value.slice(from, n.to))))
         )
           (state.protectedRanges ??= []).push({ from: base + from, to: base + n.to });
         if (n.kind === "symbol" && n.reference)
