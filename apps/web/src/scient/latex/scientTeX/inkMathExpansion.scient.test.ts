@@ -201,6 +201,13 @@ it("draws no preamble meaning for a name the body redefines", () => {
   expect(visualSetup(source).math.macros.av).toBeDefined();
 });
 
+it("owns only the outer argument when a macro defines another macro", () => {
+  const args = [{ from: 0, to: 3, bare: false }];
+  const result = expandMathMacro(raw`#1\def\inside##1{##1\#}`, "abc", args, 128);
+  expect(result?.text).toBe(raw`abc\def\inside#1{#1\#}`);
+  expect(result?.segments).toEqual([{ ...args[0], start: 0, end: 3 }]);
+});
+
 it("refuses one oversized expansion by its computed length", () => {
   const source = "x".repeat(5000);
   const args = [{ from: 0, to: source.length, bare: false }];

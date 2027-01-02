@@ -79,8 +79,14 @@ export function expandMathMacro(
   limit: number,
 ): MathExpansion | undefined {
   const uses = new Map<number, number>();
-  const parameters = [...definition.matchAll(/\\[\s\S]|#([1-9])/gu)].filter((m) => m[1]);
-  for (const use of parameters) uses.set(Number(use[1]), (uses.get(Number(use[1])) ?? 0) + 1);
+  // In a nested definition ##1 belongs to the inner macro. Only an actual
+  // argument of this call counts as a use or owns an editable segment.
+  const parameters = [...definition.matchAll(/\\[\s\S]|#([#1-9])/gu)].filter((m) => m[1]);
+  for (const use of parameters) {
+    if (use[1] === "#") continue;
+    const index = Number(use[1]);
+    uses.set(index, (uses.get(index) ?? 0) + 1);
+  }
   // Refuse a large copy before making it. Each parameter can add a separator on both sides.
   let length = definition.length;
   for (const [index, count] of uses) {
@@ -100,6 +106,10 @@ export function expandMathMacro(
   for (const use of parameters) {
     append(definition.slice(cursor, use.index));
     cursor = use.index + use[0].length;
+    if (use[1] === "#") {
+      text += "#";
+      continue;
+    }
     const index = Number(use[1]);
     const arg = args[index - 1]!;
     const value = source.slice(arg.from, arg.to);

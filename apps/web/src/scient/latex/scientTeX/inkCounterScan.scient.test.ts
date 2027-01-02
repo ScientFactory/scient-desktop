@@ -358,6 +358,37 @@ ${equation("x")}
 
 describe("the author's own commands", () => {
   check({
+    "a nested caption definition belongs to the enclosing algorithm": [
+      {
+        preamble: raw`\usepackage{algorithm}
+\newenvironment{brk}{\refstepcounter{algorithm}\renewcommand{\caption}[1]{x ##1}}{}`,
+        body: [
+          raw`\begin{brk}\caption{First}\label{ar}Body\end{brk}`,
+          raw`\begin{algorithm}\caption{Second}\label{a}\end{algorithm}`,
+          raw`\begin{figure}\caption{Next}\label{f}\end{figure}`,
+        ],
+      },
+      "ar=1 a=2 f=1",
+    ],
+    "a caption grouped after an image or panel is outside that command's argument": [
+      {
+        preamble: raw`\usepackage[demo]{graphicx}\usepackage{subfigure}`,
+        body: [
+          raw`\begin{figure}\includegraphics[width=1cm]{x}{\small\caption{Image}\label{i}}\end{figure}`,
+          raw`\begin{figure}\subfigure[]{Body}{\footnotesize\caption{Whole}\label{w}}\end{figure}`,
+          raw`\begin{figure}\vspace*{1pt}{\caption{Space}\label{s}}\end{figure}`,
+          raw`\begin{table}\caption{Tab}\label{t}\end{table}`,
+        ],
+      },
+      "i=1 w=2 s=3 t=1",
+    ],
+    "a counter change inside an environment too large to expand is uncertain": [
+      {
+        preamble: raw`\newenvironment{largebody}{\stepcounter{equation}${"x".repeat(17_000)}}{}`,
+        body: [raw`\begin{largebody}Hi\end{largebody}`, equation("e"), heading("section", "s")],
+      },
+      "e=? s=1",
+    ],
     "a heading that restarts equations": [
       {
         preamble: raw`\let\oldsection\section

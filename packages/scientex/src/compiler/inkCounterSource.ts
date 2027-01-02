@@ -59,7 +59,7 @@ type Meaning =
   /** A definition whose calls Visual cannot read. `body` holds what it may run. */
   | { readonly kind: "opaque"; readonly body: string };
 interface OwnEnvironment {
-  readonly parameters: readonly Parameter[];
+  readonly parameters: readonly Parameter[] | null;
   readonly begin: string;
   readonly end: string;
 }
@@ -150,6 +150,8 @@ const TYPESETS = words(
     "clearpage cleardoublepage newpage smallskip medskip bigskip hfill vfill newline linebreak " +
     "pagebreak nopagebreak makeatletter makeatother global long protected color",
 );
+// After the one required argument, another group is ordinary document content.
+const ONE_ARGUMENT = words("includegraphics vspace hspace subfloat subfigure subtable");
 const DEPTHS: Readonly<Record<string, number>> = { book: -2, none: -10, all: 50 };
 // Conditions written as arguments are read as if they were written out. No document has these.
 const TEST = { if: "scient@if", else: "scient@else", fi: "scient@fi" };
@@ -610,7 +612,7 @@ export function* numberingParts(
     }
     if (whole === "}") {
       const group = yield* close("{");
-      owner = group?.owner ?? "";
+      owner = group && !ONE_ARGUMENT.has(group.owner) ? group.owner : "";
       ownerEnd = end;
       continue;
     }
@@ -640,10 +642,14 @@ export function* numberingParts(
     if (side === "end") {
       const group = groups.findLast((one) => one.of === env);
       const code = own.environments.get(env)?.end;
-      if (group && code && !group.closed && ++calls <= CALL_LIMIT) {
+      if (group && code && !group.closed && relevant(code, own)) {
         group.closed = true;
-        replace(at, end, `${code}\\end{${env}}`);
-        continue;
+        const expansion = ++calls <= CALL_LIMIT && expand(source, end, [], code);
+        if (expansion) {
+          replace(at, end, `${expansion.text}\\end{${env}}`);
+          continue;
+        }
+        yield* uncertainParts(code);
       }
       const closed = yield* close(env);
       yield { kind: "close", env: closed?.as ?? env };
@@ -751,9 +757,13 @@ export function* numberingParts(
       }
       yield { kind: "open", env };
       const code = !hidden && own.environments.get(env);
-      if (code && relevant(code.begin, own) && ++calls <= CALL_LIMIT) {
-        const expansion = expand(source, end, code.parameters, code.begin);
+      if (code && relevant(code.begin, own)) {
+        const expansion =
+          code.parameters &&
+          ++calls <= CALL_LIMIT &&
+          expand(source, end, code.parameters, code.begin);
         if (expansion) replace(at, expansion.end, expansion.text);
+        else yield* uncertainParts(code.begin);
       }
       continue;
     }
@@ -816,13 +826,11 @@ export function* numberingParts(
       const counter = /^(?:the(?=[A-Za-z]+$)|(?=p@))([A-Za-z@]+)$/u.exec(definition.name)?.[1];
       if (definition.name === "@captype") yield* captions(body.value);
       else if (definition.environment) {
-        if (parameters)
-          own.environments.set(definition.name, {
-            parameters,
-            begin: body.value,
-            end: closing.value,
-          });
-        else own.environments.delete(definition.name);
+        own.environments.set(definition.name, {
+          parameters,
+          begin: body.value,
+          end: closing.value,
+        });
       } else if (counter)
         // `\edef` fixes the number as it stands here.
         yield* format(
