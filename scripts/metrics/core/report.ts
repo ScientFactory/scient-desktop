@@ -172,6 +172,10 @@ export function floorFor(metric: string) {
   if (metric.endsWith("heapMB")) return 3;
   if (metric.startsWith("panel.")) return 50;
   if (metric.endsWith("domNodes")) return 500;
+  // SCIENT-FORK:START — small changes in overlays and image documents are routine.
+  if (metric.endsWith(".documents")) return 1;
+  if (metric.endsWith(".pageElements") || metric.endsWith(".listeners")) return 50;
+  // SCIENT-FORK:END
   // Render counts barely move between runs of one commit, so small changes are real.
   if (metric.endsWith(".renders")) return 5;
   if (metric.endsWith(".commits")) return 1;

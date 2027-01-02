@@ -52,9 +52,6 @@ import { ownDirectionProps } from "~/scient/bidi/interfaceDirection";
 // SCIENT-FORK:START
 import { readingArrowKey } from "~/scient/bidi/readingArrowKey";
 // SCIENT-FORK:END
-import { BackgroundThreadContext } from "./backgroundThread";
-
-const preparedDocuments = new WeakSet<Document>();
 
 /** Holds the page still behind the open picker; its lifetime is the popup element's. */
 function lockBackgroundScroll(
@@ -251,44 +248,9 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
       setPreparation({ instanceId, model, options, environmentId, lockedProvider }),
     );
   };
-  const background = useContext(BackgroundThreadContext);
+  // SCIENT-FORK:START — warm the list on trigger approach. Typing in chat should never mount a hidden model list.
   const canPrepare = docked && !props.disabled && !isMenuOpen && preparation !== "done";
-  const prepareWhileIdle = useEffectEvent(() => {
-    if (canPrepare && preparation === "idle") preparePicker();
-  });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- spend idle time once on the first visible composer, then only on mouse approach
-  useEffect(() => {
-    const trigger = pickerTriggerRef.current;
-    const form = trigger?.form;
-    const view = form?.ownerDocument.defaultView;
-    if (!canPrepare || !trigger || !form || !view?.requestIdleCallback) return;
-    const doc = trigger.ownerDocument;
-    let idle: number | undefined;
-    if (!background && !isCoarsePointer && !preparedDocuments.has(doc)) {
-      idle = view.requestIdleCallback(() => {
-        if (preparedDocuments.has(doc) || !trigger.checkVisibility({ visibilityProperty: true }))
-          return;
-        preparedDocuments.add(doc);
-        prepareWhileIdle();
-      });
-    }
-    const leave = () => {
-      if (idle !== undefined) view.cancelIdleCallback(idle);
-      setPreparation("idle");
-    };
-    const enter = (event: PointerEvent) => {
-      if (event.pointerType !== "mouse" || event.buttons !== 0) return;
-      if (isElementOfAnyWindow(event.target) && trigger.contains(event.target)) return;
-      if (idle === undefined) idle = view.requestIdleCallback(() => prepareWhileIdle());
-      form.addEventListener("pointerleave", leave, { once: true });
-    };
-    form.addEventListener("pointerover", enter, { once: true });
-    return () => {
-      if (idle !== undefined) view.cancelIdleCallback(idle);
-      form.removeEventListener("pointerover", enter);
-      form.removeEventListener("pointerleave", leave);
-    };
-  }, [canPrepare, background, isCoarsePointer, pickerTriggerRef]);
+  // SCIENT-FORK:END
 
   const activeEntry =
     props.instanceEntries.find((entry) => entry.instanceId === props.activeInstanceId) ?? null;

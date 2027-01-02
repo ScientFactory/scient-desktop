@@ -1,7 +1,7 @@
 import type { RoomPerson } from "@t3tools/contracts/scient/threadRoom";
 
 import { cn } from "~/lib/utils";
-import { roomPersonClass } from "./RoomMessageRow";
+import { roomPersonClass } from "./roomPersonClass";
 
 const FACES_SHOWN = 3;
 

@@ -3,7 +3,6 @@
  * Droid writes to a session it loads (it records SessionStart hooks), so open a
  * session here only while no ACP process holds it.
  */
-import { DroidClient, ProcessTransport, SettingsLevel } from "@factory/droid-sdk/node";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
@@ -56,6 +55,8 @@ function unwrap<Response extends object>(response: Response): SdkResult<Response
 // The SDK's high-level createSession requires FACTORY_API_KEY and loses subscription-login
 // support. Its transport and protocol client keep the existing login, SDK framing and cleanup.
 const liveDroidControlClient: DroidControlClientFactory = async (input) => {
+  const { DroidClient, ProcessTransport, SettingsLevel } = await import("@factory/droid-sdk/node");
+  input.signal.throwIfAborted();
   const transport = new ProcessTransport({
     droidExecPath: input.binaryPath,
     cwd: input.cwd,
@@ -63,7 +64,7 @@ const liveDroidControlClient: DroidControlClientFactory = async (input) => {
     // entries mask what the agent environment contract removed; Node omits them.
     env: input.environment as Record<string, string>,
   });
-  let client: DroidClient | undefined;
+  let client: InstanceType<typeof DroidClient> | undefined;
   let closePromise: Promise<void> | undefined;
   const close = (): Promise<void> => {
     closePromise ??= (client ? client.close() : transport.close()).finally(() => {

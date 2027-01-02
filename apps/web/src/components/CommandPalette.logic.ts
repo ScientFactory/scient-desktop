@@ -394,48 +394,48 @@ export type CommandPaletteRow =
   | {
       readonly kind: "label";
       readonly key: string;
-      readonly pinned?: boolean | undefined;
       readonly label: string;
       readonly first: boolean;
     }
   | {
       readonly kind: "item";
       readonly key: string;
-      readonly pinned?: boolean | undefined;
       readonly item: CommandPaletteActionItem | CommandPaletteSubmenuItem;
       readonly itemIndex: number | null;
     };
 
 export function buildCommandPaletteRows(groups: ReadonlyArray<CommandPaletteGroup>) {
   const rows: CommandPaletteRow[] = [];
+  // SCIENT-FORK:START — both sections share keyboard order. Only scrolling rows have a list index.
+  const pinnedRows: CommandPaletteRow[] = [];
+  // SCIENT-FORK:END
   const itemValues: string[] = [];
   const rowIndexByItemIndex: number[] = [];
   for (const group of groups) {
+    const section = group.pinned ? pinnedRows : rows; // SCIENT-FORK
     if (group.label) {
-      rows.push({
+      section.push({
         kind: "label",
         key: `group:${group.value}`,
         label: group.label,
-        first: rows.length === 0,
-        pinned: group.pinned,
+        first: rows.length === 0 && pinnedRows.length === 0,
       });
     }
     for (const item of group.items) {
       const itemIndex = item.disabled ? null : itemValues.length;
       if (itemIndex !== null) {
         itemValues.push(item.value);
-        rowIndexByItemIndex.push(group.pinned ? -1 : rows.filter((row) => !row.pinned).length);
+        rowIndexByItemIndex.push(group.pinned ? -1 : rows.length);
       }
-      rows.push({
+      section.push({
         kind: "item",
         key: `${group.value}:${item.value}`,
         item,
         itemIndex,
-        pinned: group.pinned,
       });
     }
   }
-  return { rows, itemValues, rowIndexByItemIndex };
+  return { rows, pinnedRows, itemValues, rowIndexByItemIndex };
 }
 
 export function findHighlightedCommandPaletteItem(

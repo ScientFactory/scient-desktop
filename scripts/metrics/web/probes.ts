@@ -190,3 +190,27 @@ export const Census = Schema.Struct({
     }),
   ),
 });
+
+// SCIENT-FORK:START — read after settling, on the same clock as the first row.
+// Keep only timings. Resource URLs can carry route IDs and authentication data.
+export function threadResourceTimings(threadId: string) {
+  return String.raw`(() => {
+    const snapshot = "/api/orchestration/threads/" + encodeURIComponent(${JSON.stringify(threadId)});
+    const timings = {};
+    for (const resource of performance.getEntriesByType("resource")) {
+      const url = new URL(resource.name);
+      if (url.origin !== location.origin) continue;
+      const path = url.pathname;
+      const key = /^\/assets\/_chat-[\w-]+\.js$/.test(path) ? "layout"
+        : /^\/assets\/(?:ChatView|ThreadRouteView)-[\w-]+\.js$/.test(path) ? "chat"
+        : path === "/api/orchestration/shell" ? "shell"
+        : path === snapshot || path === snapshot + "/bounded" ? "snapshot"
+        : null;
+      if (key !== null && !timings[key]) {
+        timings[key] = { startMs: Math.round(resource.startTime), endMs: Math.round(resource.responseEnd) };
+      }
+    }
+    return timings;
+  })()`;
+}
+// SCIENT-FORK:END

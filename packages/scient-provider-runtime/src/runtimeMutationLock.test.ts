@@ -4,6 +4,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as NodeUtil from "node:util";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -106,6 +107,49 @@ function heartbeatClock(intervalMs: number) {
 function livePidLock(extra: Record<string, unknown> = {}): string {
   return `${JSON.stringify({ schemaVersion: 1, pid: process.ppid, processId: "earlier", token: "reused", ...extra })}\n`;
 }
+
+it("shares a pending identity probe and recovers after a failed startup probe", async () => {
+  const probe = vi
+    .fn()
+    .mockRejectedValueOnce(new Error("startup timeout"))
+    .mockRejectedValueOnce(new Error("unavailable"))
+    .mockResolvedValue({ stdout: "12345" });
+  vi.resetModules();
+  vi.doMock("node:child_process", () => ({
+    execFile: Object.assign(vi.fn(), { [NodeUtil.promisify.custom]: probe }),
+  }));
+  try {
+    const runtime = await import("./runtimeMutationLock.ts");
+    expect(probe).not.toHaveBeenCalled();
+    runtime.prepareManagedRuntimeLockIdentity();
+    runtime.prepareManagedRuntimeLockIdentity();
+    expect(probe).toHaveBeenCalledTimes(1);
+    const path = await lockPath();
+    const acquire = async () => {
+      const lock = await runtime.tryAcquireManagedRuntimeMutationLock(path);
+      try {
+        expect(lock).toBeDefined();
+        const record = JSON.parse(await NodeFSP.readFile(path, "utf8")) as {
+          ownerStartedAt?: string;
+        };
+        return record.ownerStartedAt;
+      } finally {
+        await lock?.release();
+      }
+    };
+    // A failed warm-up allows another attempt. Persistent failures should not delay every lock.
+    expect(await acquire()).toBeUndefined();
+    expect(await acquire()).toBeUndefined();
+    expect(probe).toHaveBeenCalledTimes(2);
+    vi.advanceTimersByTime(60_000);
+    expect(await acquire()).toMatch(/^(?:windows|ps):12345$/u);
+    expect(await acquire()).toMatch(/^(?:windows|ps):12345$/u);
+    expect(probe).toHaveBeenCalledTimes(3);
+  } finally {
+    vi.doUnmock("node:child_process");
+    vi.resetModules();
+  }
+});
 
 describe("managed runtime mutation lock heartbeat", () => {
   it("recovers a lock whose live PID belongs to a different process start", async () => {

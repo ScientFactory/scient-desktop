@@ -172,6 +172,8 @@ describe("ConversationExportDialog", () => {
     expect(switches()).toHaveLength(2);
     exportConversation.mockResolvedValue({ file: null, text: null, warnings: [] });
     await click(button("Save .docx")!);
+    // The diagram renderer loads after the click.
+    await vi.waitFor(() => expect(exportConversation).toHaveBeenCalledOnce());
     expect(prepareConversationWordDiagrams).toHaveBeenCalledOnce();
     expect(exportConversation.mock.calls[0]?.[1]).toMatchObject({
       format: "docx",

@@ -2070,10 +2070,16 @@ const metaFor = Effect.fn("serverMetrics.metaFor")(function* (options: RunOption
   const architecture = yield* HostProcess.Architecture;
   const environment = yield* HostProcess.Environment;
   const node = yield* HostProcess.ExecutablePath;
-  const claude = yield* output("claude", ["--version"]);
-  if (Option.isNone(claude)) {
+  // SCIENT-FORK:START — startup and rest never send a turn. Keep provider runs strict.
+  const providerFree =
+    options.soakMinutes === 0 &&
+    options.only.length > 0 &&
+    options.only.every((name) => name === "startup" || name === "rest");
+  const claude = providerFree ? Option.none<string>() : yield* output("claude", ["--version"]);
+  if (!providerFree && Option.isNone(claude)) {
     return yield* new MetricsError({ message: "The real `claude` CLI must be on PATH." });
   }
+  // SCIENT-FORK:END
   if (options.noAgentScope && platform !== "linux") {
     return yield* new MetricsError({
       message: "--no-agent-scope is Linux only; other platforms never have an agent scope.",
@@ -2087,7 +2093,7 @@ const metaFor = Effect.fn("serverMetrics.metaFor")(function* (options: RunOption
     platform: `${platform}-${architecture}`,
     cpus: Option.getOrNull(Option.map(cpus, Number)),
     node: Option.getOrNull(yield* output(node, ["--version"])),
-    claude: claude.value,
+    claude: Option.getOrNull(claude),
     commit: Option.getOrNull(
       yield* output("git", ["rev-parse", "--short=12", "HEAD"], options.checkout),
     ),
@@ -2321,7 +2327,7 @@ const runCommand = Command.make(
   }, Effect.scoped),
 ).pipe(
   Command.withDescription(
-    "Measure a checkout's server: startup, rest and first word on one server, then quiet threads (with their cost per thread), clients, many threads working, the turn pipeline, streaming and an optional soak on servers of their own. Needs the real claude CLI on PATH; on Windows the native claude.exe from claude.ai/install.ps1, since an npm claude.cmd shim cannot be started without a shell.",
+    "Measure a checkout's server: startup, rest and first word on one server, then quiet threads (with their cost per thread), clients, many threads working, the turn pipeline, streaming and an optional soak on servers of their own. Except for startup and rest alone, needs the real claude CLI on PATH; on Windows the native claude.exe from claude.ai/install.ps1, since an npm claude.cmd shim cannot be started without a shell.",
   ),
 );
 

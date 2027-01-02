@@ -7,21 +7,19 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import type { WorkspaceScope } from "@scientfactory/operations";
-import {
-  type AgentCall,
+import type {
+  AgentCall,
   AgentDesk,
-  type AgentDone,
-  changedSince,
-  EditRefused,
-  type MergeConflict,
-  type OfficeActor,
-  type OfficeAgentEdit,
-  type OfficeAgentEditOptions,
+  AgentDone,
+  MergeConflict,
+  OfficeActor,
+  OfficeAgentEdit,
+  OfficeAgentEditOptions,
   OfficeDocument,
-  type OfficeLogEntry,
-  type OfficeNews,
-  type Said,
-  type WordParagraph,
+  OfficeLogEntry,
+  OfficeNews,
+  Said,
+  WordParagraph,
 } from "@scientfactory/scient-office";
 import {
   type OfficeConnectInput,
@@ -34,6 +32,7 @@ import {
 } from "@t3tools/contracts/scientOffice";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
@@ -61,7 +60,8 @@ import {
   setJournalAside,
   startJournal,
 } from "./officeJournal.ts";
-import { checkedPanel } from "./wordSelection.ts";
+
+type WordEngine = typeof import("./wordEngine.ts");
 
 /** Typing settles for this long before the file is written, and never waits longer than the second. */
 const SAVE_QUIET_MS = 1_000;
@@ -134,6 +134,7 @@ interface Trouble {
 }
 
 interface OpenDocument {
+  readonly engine: WordEngine;
   /** The person at this computer. */
   readonly author: string;
   readonly cwd: string;
@@ -193,6 +194,8 @@ export const makeOfficeStore = Effect.gen(function* () {
   const now = () => clock.currentTimeMillisUnsafe();
   const scope = yield* Effect.scope;
   const documents = new Map<string, OpenDocument>();
+  // The store retains opened documents. Until the first successful open neither timer has work.
+  const firstDocument = yield* Deferred.make<void>();
   const opening = yield* Semaphore.make(1);
   const processes = yield* ProcessRunner.ProcessRunner;
   /** The person as they sign their other work here: by their name in Git, else on this computer. */
@@ -209,11 +212,21 @@ export const makeOfficeStore = Effect.gen(function* () {
         Effect.map((name) => name || NodeOS.userInfo().username),
       );
 
+  // Keep the editor out of server startup and context requests with no open document.
+  // Import before any journal recovery so a load failure cannot be mistaken for corrupt edits.
+  let loaded: WordEngine | undefined;
   const attempt = <A>(work: (signal: AbortSignal) => Promise<A> | A, code?: OfficeProblem) =>
     Effect.tryPromise({
       try: async (signal) => work(signal),
-      catch: (cause) => fail(describe(cause), cause instanceof EditRefused ? cause.reason : code),
+      catch: (cause) =>
+        fail(describe(cause), loaded && cause instanceof loaded.EditRefused ? cause.reason : code),
     });
+
+  const engine = Effect.suspend(() =>
+    loaded
+      ? Effect.succeed(loaded)
+      : attempt(async () => (loaded = await import("./wordEngine.ts"))),
+  );
 
   // ── what the editors hear ────────────────────────────────────────────────────────────────
 
@@ -341,7 +354,10 @@ export const makeOfficeStore = Effect.gen(function* () {
    * The document a journal comes to. Null when its saved part is not the file that was saved, in
    * whatever way: then the file is right, and nothing of the journal may go over it.
    */
-  const replayed = ({ record, savedEntries, base, sound }: OfficeJournal) => {
+  const replayed = (
+    { record, savedEntries, base, sound }: OfficeJournal,
+    { OfficeDocument }: WordEngine,
+  ) => {
     if (!sound) return null;
     let document: OfficeDocument | null = null;
     try {
@@ -370,6 +386,7 @@ export const makeOfficeStore = Effect.gen(function* () {
       .pipe(Effect.mapError(() => fail("This document is outside the project.")));
     const existing = documents.get(absolutePath);
     if (existing !== undefined) return existing;
+    const word = yield* engine;
     const bytes = new Uint8Array(
       yield* attempt(() => NodeFSP.readFile(absolutePath), "unavailable"),
     );
@@ -386,7 +403,7 @@ export const makeOfficeStore = Effect.gen(function* () {
       kept = { ...kept, base: bytes, savedEntries: entries };
     }
     // The journal counts only if its saved part comes to the very file that was saved.
-    const recovered = kept === null ? null : yield* attempt(() => replayed(kept));
+    const recovered = kept === null ? null : yield* attempt(() => replayed(kept, word));
     const whole = recovered !== null && recovered.lost === 0 && kept!.damaged === 0;
     if (kept !== null && !whole)
       yield* attempt(() => {
@@ -396,11 +413,12 @@ export const makeOfficeStore = Effect.gen(function* () {
       });
     const document =
       recovered?.document ??
-      (yield* attempt(() => new OfficeDocument(bytes, [], now), "unreadable"));
+      (yield* attempt(() => new word.OfficeDocument(bytes, [], now), "unreadable"));
     const base = recovered === null ? bytes : kept!.base;
     const same = NodeBuffer.Buffer.from(base).equals(bytes);
     const savedEntries = recovered === null ? 0 : kept!.savedEntries;
     const open: OpenDocument = {
+      engine: word,
       author: yield* authorIn(address.cwd),
       cwd: address.cwd,
       relativePath,
@@ -435,6 +453,7 @@ export const makeOfficeStore = Effect.gen(function* () {
     follow(open);
     publish(open);
     documents.set(absolutePath, open);
+    Deferred.doneUnsafe(firstDocument, Effect.void);
     return open;
   });
 
@@ -498,7 +517,10 @@ export const makeOfficeStore = Effect.gen(function* () {
     };
     if (NodeBuffer.Buffer.from(bytes).equals(open.base)) return known();
     if (open.document.isSameSince(open.savedEntries)) {
-      const document = yield* attempt(() => new OfficeDocument(bytes, [], now), "unreadable");
+      const document = yield* attempt(
+        () => new open.engine.OfficeDocument(bytes, [], now),
+        "unreadable",
+      );
       // Someone may have gone on while it was read.
       if (open.document.isSameSince(open.savedEntries)) {
         replace(open, document, bytes);
@@ -633,19 +655,26 @@ export const makeOfficeStore = Effect.gen(function* () {
           ),
         { discard: true },
       ),
-    ).pipe(Effect.andThen(rest), Effect.forever, Effect.forkScoped);
+    ).pipe(
+      Effect.andThen(rest),
+      Effect.forever,
+      (loop) => Effect.andThen(Deferred.await(firstDocument), loop),
+      Effect.forkScoped,
+    );
   // A file that takes long to write must not keep anyone from their turn.
   yield* forEachDocument(
     (open) =>
       Effect.sync(() => {
         open.document.tick();
         publish(open);
-        for (const [clientId, { leftAt }] of lines)
-          if (leftAt !== null && leftAt + LAST_LETTERS_MS < now()) lines.delete(clientId);
       }),
     Effect.suspend(() => {
-      const next = Math.min(...[...documents.values()].map(({ document }) => document.until));
-      const left = Math.min(TICK_MS, Math.max(5, next - now()));
+      const at = now();
+      for (const [clientId, { leftAt }] of lines)
+        if (leftAt !== null && leftAt + LAST_LETTERS_MS < at) lines.delete(clientId);
+      let next = at + TICK_MS;
+      for (const { document } of documents.values()) next = Math.min(next, document.until);
+      const left = Math.max(5, next - at);
       return Queue.take(wake).pipe(Effect.timeoutOption(left));
     }),
   );
@@ -744,7 +773,7 @@ export const makeOfficeStore = Effect.gen(function* () {
 
   const desks = new Map<string, AgentDesk>();
   /** By the file itself, as in `documents`, and at once, so that requests keep their order. */
-  const deskOf = ({ cwd, path }: OfficeAddress, actor: OfficeActor) => {
+  const deskOf = ({ cwd, path }: OfficeAddress, actor: OfficeActor, { AgentDesk }: WordEngine) => {
     const file = NodeFS.realpathSync.native(NodePath.resolve(cwd, path));
     const key = JSON.stringify([actor, file]);
     const desk = desks.get(key) ?? new AgentDesk(actor);
@@ -767,8 +796,10 @@ export const makeOfficeStore = Effect.gen(function* () {
       ({ panel, joining }) =>
         joining === null && panel && panel.threadId === threadId && panel.pending,
     );
+    const pkg = open.document.pkg;
     return {
-      pkg: open.document.pkg,
+      pkg,
+      bytes: () => open.engine.wordSnapshotBytes(pkg),
       version: versionOf(open),
       status: statusOf(open),
       pending,
@@ -827,7 +858,7 @@ export const makeOfficeStore = Effect.gen(function* () {
           ? open.document.read()
           : [];
         const editors = clients.map(({ client, panel }) =>
-          checkedPanel(
+          open.engine.checkedPanel(
             panel,
             version,
             paragraphs,
@@ -840,11 +871,17 @@ export const makeOfficeStore = Effect.gen(function* () {
   });
 
   /** Asks for something. When the agent stops waiting before it is done, it is not done. */
-  const asking = (address: OfficeAddress, ask: () => AgentCall) =>
-    Effect.acquireUseRelease(
-      attempt(ask),
-      (call) => inTurn(address, call),
-      (call) => Effect.sync(call.leave),
+  const asking = (
+    address: OfficeAddress,
+    actor: OfficeActor,
+    ask: (desk: AgentDesk, word: WordEngine) => AgentCall,
+  ) =>
+    Effect.flatMap(engine, (word) =>
+      Effect.acquireUseRelease(
+        attempt(() => ask(deskOf(address, actor, word), word)),
+        (call) => inTurn(address, call),
+        (call) => Effect.sync(call.leave),
+      ),
     );
   /** Does something in the document's own time. */
   const inTurn = Effect.fn("OfficeStore.inTurn")(function* (
@@ -864,14 +901,14 @@ export const makeOfficeStore = Effect.gen(function* () {
     const isWritten =
       documentId === open.documentId &&
       entries <= open.savedEntries &&
-      changedSince(made, open.savedPkg).length === 0;
+      open.engine.changedSince(made, open.savedPkg).length === 0;
     if (isWritten) written.add(result);
     return {
       result,
       version: versionOf(open),
       isRepeated: call.isRepeated || result.isRepeated === true,
       /** What is not as this command left it any more, with its text now. */
-      superseded: changedSince(made, open.document.pkg),
+      superseded: open.engine.changedSince(made, open.document.pkg),
       status: { ...problemOf(open), saved: written.has(result) },
     };
   });
@@ -886,7 +923,7 @@ export const makeOfficeStore = Effect.gen(function* () {
     return yield* attempt(() => {
       const all = open.document.read();
       const picked = pick(all);
-      deskOf(address, actor).read(picked, all);
+      deskOf(address, actor, open.engine).read(picked, all);
       return {
         paragraphs: picked,
         version: versionOf(open),
@@ -900,7 +937,7 @@ export const makeOfficeStore = Effect.gen(function* () {
     actor: OfficeActor,
     edits: ReadonlyArray<OfficeAgentEdit>,
     options: OfficeAgentEditOptions,
-  ) => asking(address, () => deskOf(address, actor).edit(edits, options));
+  ) => asking(address, actor, (desk) => desk.edit(edits, options));
   const replaceSelection = Effect.fn("OfficeStore.replaceSelection")(function* (
     scope: WordContextScope,
     handle: string,
@@ -919,8 +956,8 @@ export const makeOfficeStore = Effect.gen(function* () {
       );
     const { cwd, actor } = scope;
     const root = yield* attempt(() => NodeFSP.realpath(cwd));
-    const done = yield* asking(address, () =>
-      deskOf(address, actor).replaceSelection(handle, replacement, (document) => {
+    const done = yield* asking(address, actor, (desk, { EditRefused }) =>
+      desk.replaceSelection(handle, replacement, (document) => {
         const [active, other] = panels(root, actor).filter(({ panel }) => panel.visible);
         if (
           !active ||
@@ -940,7 +977,7 @@ export const makeOfficeStore = Effect.gen(function* () {
   });
   /** `edit`: the name of the edit to take back. */
   const undo = (address: OfficeAddress, actor: OfficeActor, edit: string) =>
-    asking(address, () => deskOf(address, actor).undo(edit));
+    asking(address, actor, (desk) => desk.undo(edit));
 
   return { connect, send, read, edit, replaceSelection, undo, snapshot, context };
 });

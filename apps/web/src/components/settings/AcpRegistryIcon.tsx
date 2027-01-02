@@ -130,14 +130,18 @@ export function AcpRegistryAgentIcon({
     >
       {/* Recolor alpha because external images cannot inherit currentColor; local SVG filters work despite
        * CDN mask CORS restrictions. */}
-      <svg aria-hidden className="pointer-events-none absolute size-0" focusable="false">
-        <defs>
-          <filter id={colorFilterId} colorInterpolationFilters="sRGB">
-            <feFlood floodColor="currentColor" />
-            <feComposite in2="SourceAlpha" operator="in" />
-          </filter>
-        </defs>
-      </svg>
+      {/* SCIENT-FORK:START — fallback-only rows never need an image filter. */}
+      {source !== null && status !== "failed" ? (
+        <svg aria-hidden className="pointer-events-none absolute size-0" focusable="false">
+          <defs>
+            <filter id={colorFilterId} colorInterpolationFilters="sRGB">
+              <feFlood floodColor="currentColor" />
+              <feComposite in2="SourceAlpha" operator="in" />
+            </filter>
+          </defs>
+        </svg>
+      ) : null}
+      {/* SCIENT-FORK:END */}
       {status !== "loaded" ? (
         <ACPRegistryIcon
           className={cn("size-4", fallbackClassName)}

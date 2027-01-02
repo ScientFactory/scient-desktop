@@ -4,11 +4,57 @@ Compare matched workloads with `ab <checkoutA> <checkoutB>` on one machine.
 Use each runner's `--help` for cases.
 
 - [Server](../../scripts/metrics/server) — `vp run report:server run --only rest,quiet,working`
-  measures fixed cost, thread scaling and editing throughput. Requires the real Claude CLI.
+  measures fixed cost, thread scaling and editing throughput. Only startup and rest can run without the Claude CLI.
   Use `--no-agent-scope` **only on Linux** to match macOS and Windows.
 - [Web](../../scripts/metrics/web) — install with `node scripts/node_modules/playwright-core/cli.js install --only-shell chromium`.
   For `vp run report:client`, inspect later long tasks in `--trace` for shortcut latency.
   Compare `--renders` runs separately. Use at least two independent runs per side.
+
+## Scient comparisons on GitHub
+
+Use a branch starting with `perf/compare/` for a same-repository PR that needs a
+[performance comparison](../../.github/workflows/scient-performance.yml) against both its base and the integrated T3 commit.
+For a manual run, choose the reference branch `main` or the T3 commit recorded in the
+candidate's `upstream-state.json`. Ordinary PRs and the merge queue run no extra benchmarks.
+
+For each pair, one Linux runner measures both revisions in A, B, B, A order. A is the reference.
+On PRs, B is GitHub’s test merge. The main comparison takes A from the first parent of
+that merge and verifies the second parent is the PR head. The base SHA in the event
+can be older than the base used to build the merge.
+The server uses synthetic state without provider turns. Its heap samples precede the first
+message language analysis and citation style search. Both modules stay loaded after use.
+Chromium loads production builds,
+switches short and long threads, types, scrolls and opens the command palette.
+An authenticated client can redirect from `/welcome` to `/getting-started`. The report
+groups setup loads by destination and shows unmatched rows as `n/a`. Older samples
+without a destination appear under `setup-unrecorded`. Use the thread load for a shared task. The home load
+opens `/` and waits for the editable composer in the seeded project.
+
+On opt-in PRs the comparison fails when the reporter flags a regression in cold script
+count or decoded JavaScript size against the PR base. Timing changes and differences
+measured against T3 or in manual runs are advisory. Incomplete or skipped workloads
+fail every comparison, including T3 and manual runs. Download `performance` (base) or `performance-t3` (upstream) for the raw
+samples, revisions and machine load. For each page, the first cold sample of each run
+includes `scriptAssetBytes`, the decoded bytes received per local JavaScript asset.
+Compare the names and sizes to distinguish a split into many small files from a new
+large dependency. Script totals also include requests outside the local asset directory.
+In `bundles/`, each Vite manifest (`reference.json`, `candidate.json`) has a matching
+`.sizes` file with the raw byte count and relative path of each built script.
+Follow `imports` from an entry and count each output file once to check its static cost.
+Use the browser measurements to identify which dynamic imports actually loaded.
+For cold and cached thread loads, `threadResources` records the first matching layout
+script, chat script, shell request and requested thread snapshot when present.
+Compare `startMs` and `endMs` to `readyMs` on the same navigation clock. Response end
+does not include module evaluation or rendering. A missing entry can mean a renamed
+chunk, a socket path or an unavailable timing entry. It does not mean zero cost.
+After the timed interactions, the opt-in job traces one additional round per run.
+Inspect `runs[].trace` in `web/a.json` and `web/b.json` for forced layout, long tasks
+and sampled CPU time by source. The raw Chrome traces stay on the runner.
+Chromium’s `domNodes` includes text, detached nodes and separate image documents.
+Use `pageElements` for elements in the current document and `documents` to spot
+additional documents such as SVGs. These counts are taken after garbage collection.
+Repeat noisy results with more rounds before drawing conclusions. These runs do not
+measure packaged Electron memory, paid model latency or long-running leaks.
 
 ## Wire and payload budgets
 

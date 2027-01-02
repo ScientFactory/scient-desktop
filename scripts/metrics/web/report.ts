@@ -98,8 +98,26 @@ const Panel = Schema.Struct({
 });
 export type Panel = typeof Panel.Type;
 
+// SCIENT-FORK: save only built asset names. Exclude external URLs, pairing data and route IDs.
+export function scriptAssetName(assetRoot: string, url: string) {
+  if (!url.startsWith(assetRoot)) return undefined;
+  return /^([\w.-]+\.m?js)(?:[?#]|$)/.exec(url.slice(assetRoot.length))?.[1];
+}
+
+// SCIENT-FORK: navigation-relative Resource Timing values, absent on older runs.
+const ResourceWindow = Schema.Struct({ startMs: Schema.Number, endMs: Schema.Number });
 const Load = Schema.Struct({
-  page: Schema.Literals(["thread", "welcome"]),
+  page: Schema.Literals(["thread", "welcome", "home"]),
+  landingPath: Schema.optional(Schema.String),
+  scriptAssetBytes: Schema.optional(Schema.Record(Schema.String, Schema.Number)),
+  threadResources: Schema.optional(
+    Schema.Struct({
+      layout: Schema.optional(ResourceWindow),
+      chat: Schema.optional(ResourceWindow),
+      shell: Schema.optional(ResourceWindow),
+      snapshot: Schema.optional(ResourceWindow),
+    }),
+  ),
   cache: Schema.Literals(["cold", "cached"]),
   readyMs: Schema.Number,
   blockedMs: Schema.Number,
@@ -113,6 +131,9 @@ const Memory = Schema.Struct({
   label: Schema.String,
   heapMB: Schema.Number,
   domNodes: Schema.Number,
+  // SCIENT-FORK: optional so measurements from earlier builds still decode.
+  pageElements: Schema.optional(Schema.Number),
+  documents: Schema.optional(Schema.Number),
   listeners: Schema.Number,
 });
 export type Memory = typeof Memory.Type;
@@ -238,7 +259,11 @@ export function flatten(metrics: ClientMetrics): Map<string, number[]> {
       inRun.set(key, [...(inRun.get(key) ?? []), value]);
     };
     for (const entry of run.loads ?? []) {
-      const key = `load.${entry.page}.${entry.cache}`;
+      // SCIENT-FORK: an authenticated /welcome redirect measures a different page.
+      // Give it its own series so comparisons and A/A noise floors stay route-specific.
+      const page =
+        entry.page === "welcome" ? `setup${entry.landingPath ?? "-unrecorded"}` : entry.page;
+      const key = `load.${page}.${entry.cache}`;
       add(`${key}.readyMs`, entry.readyMs);
       add(`${key}.blockedMs`, entry.blockedMs);
       add(`${key}.requests`, entry.requests);
@@ -278,6 +303,9 @@ export function flatten(metrics: ClientMetrics): Map<string, number[]> {
     for (const entry of run.memory) {
       add(`memory.${entry.label}.heapMB`, entry.heapMB);
       add(`memory.${entry.label}.domNodes`, entry.domNodes);
+      add(`memory.${entry.label}.pageElements`, entry.pageElements);
+      add(`memory.${entry.label}.documents`, entry.documents);
+      add(`memory.${entry.label}.listeners`, entry.listeners);
     }
     for (const entry of run.idle) {
       // A counted window's CPU includes the probe, so it is not compared, least of all against an uncounted one.

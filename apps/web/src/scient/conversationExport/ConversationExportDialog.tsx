@@ -30,7 +30,6 @@ import {
   prepareConversationWordDiagrams,
 } from "./client";
 import { showInOwningThread } from "../documentExport/showInOwningThread";
-import { captureWordDiagrams } from "../wordExport/captureDiagrams";
 import {
   INCLUDE_CAUTION,
   buildExportRequest,
@@ -53,6 +52,9 @@ import {
   type ConversationExportFormatRegistration,
 } from "./formatRegistry";
 import "./formats";
+
+// Keep the renderer out of the initial bundle and the dynamic import outside the React component.
+const loadWordDiagrams = () => import("../wordExport/captureDiagrams");
 
 interface OpenRequest {
   readonly threadRef: ScopedThreadRef;
@@ -194,15 +196,18 @@ function ConversationExportDialog({ request }: { readonly request: OpenRequest }
             closeRequest();
             break completeOperation;
           }
-          const preparedRequest =
-            exportRequest.format === "docx"
-              ? {
-                  ...exportRequest,
-                  diagramCapture: await captureWordDiagrams(
-                    await prepareConversationWordDiagrams(threadRef.environmentId, exportRequest),
-                  ),
-                }
-              : exportRequest;
+          let preparedRequest = exportRequest;
+          if (exportRequest.format === "docx") {
+            const diagrams = await prepareConversationWordDiagrams(
+              threadRef.environmentId,
+              exportRequest,
+            );
+            const { captureWordDiagrams } = await loadWordDiagrams();
+            preparedRequest = {
+              ...exportRequest,
+              diagramCapture: await captureWordDiagrams(diagrams),
+            };
+          }
           const result = await exportConversation(threadRef.environmentId, preparedRequest);
           if (result.file !== null) {
             const saved = await saveConversationExport(threadRef.environmentId, result.file);

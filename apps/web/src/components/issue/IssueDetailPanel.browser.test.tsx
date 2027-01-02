@@ -225,10 +225,27 @@ describe("IssueDetailPanel", () => {
       <IssueDetailPanel environmentId={"env-1" as never} reference={reference} />,
     );
     const button = page.getByRole("button", { name: edit });
-    const reveal = button.element().parentElement!;
-    await expect.element(reveal).toHaveStyle({ opacity: "0" });
-    await userEvent.hover(page.getByText(heading, { exact: true }));
-    await expect.element(reveal).toHaveStyle({ opacity: "1" });
+    // SCIENT-FORK:START — check the live control while the pointer is still over its heading.
+    const target = page.getByText(heading, { exact: true });
+    const opacity = () => {
+      const wrapper = button.element().parentElement!;
+      // Test the hover rule even if Chromium stalls the fade between frames.
+      for (const animation of wrapper.getAnimations()) {
+        if (animation instanceof CSSTransition && animation.transitionProperty === "opacity") {
+          animation.finish();
+        }
+      }
+      return getComputedStyle(wrapper).opacity;
+    };
+    await expect.poll(opacity).toBe("0");
+    await expect
+      .poll(async () => {
+        // Layout can move the heading out from under a stationary pointer during the fade.
+        if (!target.element().matches(":hover")) await userEvent.hover(target);
+        return { hovered: target.element().matches(":hover"), opacity: opacity() };
+      })
+      .toEqual({ hovered: true, opacity: "1" });
+    // SCIENT-FORK:END
   });
 
   it("leaves focus and a newly opened editor alone when the title finishes saving", async () => {

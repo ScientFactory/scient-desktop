@@ -1,5 +1,8 @@
 import { expect, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
 
+import { makeClientTurnRecorder } from "./ClientTurnAnalytics.ts";
 import { userMessageLanguage } from "./UserMessageLanguage.ts";
 
 it("identifies prose without treating pasted code or links as the message language", () => {
@@ -48,3 +51,31 @@ it("keeps accepted submissions usable when deeply nested Markdown exceeds the pa
     messageLanguageVersion: 1,
   });
 });
+
+it.effect(
+  "acknowledges a turn while its analytics are blocked and reports only derived fields",
+  () =>
+    Effect.gen(function* () {
+      const recorded = yield* Deferred.make<readonly [string, Readonly<Record<string, unknown>>]>();
+      const recordTurn = yield* makeClientTurnRecorder(
+        {
+          status: Effect.succeed({ effectiveTier: "minimal", configuredTier: "minimal" }),
+          record: (event, fields) =>
+            Deferred.succeed(recorded, [event, fields ?? {}] as const).pipe(
+              Effect.andThen(Effect.never),
+            ),
+        },
+        { surface: "desktop" },
+      );
+      const text = "Please compare the results and explain the difference between these groups.";
+      yield* recordTurn(text);
+      const [event, fields] = yield* Deferred.await(recorded);
+      expect(event).toBe("client.turn.requested");
+      expect(fields).toMatchObject({
+        surface: "desktop",
+        messageLanguage: "en",
+        messageChars: text.length,
+      });
+      expect(JSON.stringify(fields)).not.toContain(text);
+    }),
+);

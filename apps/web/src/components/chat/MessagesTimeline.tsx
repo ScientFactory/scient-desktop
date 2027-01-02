@@ -14,13 +14,13 @@ import {
   useSaveReadingPosition,
   watchReaderLeavingEnd,
 } from "./readerScrolling";
-import { countUnreadBelow, unreadMessagesForThread } from "./unreadTimelineMessages";
+import { countUnreadRowsBelow, unreadMessagesForThread } from "./unreadTimelineMessages";
 import {
   answerActionsBelow,
   latestTurnUnfinished,
   readerAtReadingEnd,
-  readingEndAllowance,
   readingEndGapOnScreen,
+  readingEndGapWithinAllowance,
 } from "./readerScrollPolicy";
 import {
   emptyAgentPanelModel,
@@ -683,7 +683,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   // SCIENT-FORK:START — the thread whose positioning ran out of frames before it held
   // still (scient-fork/forkLanding.ts). No settling identity: nothing pins the end.
   const [abandonedPositionKey, setAbandonedPositionKey] = useState<string | null>(null);
-  // The thread whose opening was shown before it reported positioned (OPENING_REVEAL_FALLBACK_MS).
+  // The opening can become visible before the restore finishes and position saving resumes.
   const [openingShownKey, setOpeningShownKey] = useState<string | null>(null);
   // SCIENT-FORK:END
   const ownerWindow = useOwnerWindow();
@@ -1189,7 +1189,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     !positionHistoryLoading &&
     !waitingForReadingHistory;
   // The unkeyed list positions an opening frames after its rows commit, so it would first paint
-  // at the previous thread's offset. Until it reports positioned (at most OPENING_REVEAL_FALLBACK_MS)
+  // at the previous thread's offset. Until it aligns (at most OPENING_REVEAL_FALLBACK_MS)
   // a cover hides it, shields it from blind presses and passes the wheel on; the list stays
   // readable and focusable.
   const hiddenForOpening =
@@ -1374,9 +1374,18 @@ const ConversationTimeline = memo(function ConversationTimeline({
           followPromptId: readingFollowPromptId,
           // SCIENT-FORK:END
         }),
-      // SCIENT-FORK: the opening cover lifts once the user message first sits in place; other
-      // openings stay covered until positioned.
+      // SCIENT-FORK:START — only ordinary openings can show before the scroll promise resolves.
       onAligned: anchorLastUserMessage ? () => setOpeningShownKey(listIdentityKey) : () => {},
+      onOpeningAligned:
+        // A cached end may move when sync adds rows. A saved message has a stable identity.
+        (!syncing || position?.atEnd === false) &&
+        !findOpenAtOpening &&
+        !citationRequest &&
+        !anchorMessageId &&
+        !opensAtLastUserMessage
+          ? () => setOpeningShownKey(listIdentityKey)
+          : undefined,
+      // SCIENT-FORK:END
       // SCIENT-FORK: the restore's end is seen at once (restoreRunningRef).
       onPositioned,
     });
@@ -1533,8 +1542,13 @@ const ConversationTimeline = memo(function ConversationTimeline({
         onSizeChanged: handleAnchorSizeChanged,
       }
     : undefined;
+  // SCIENT-FORK:START — once a saved answer is visible, a row above it can still
+  // resize before the restore finishes. Anchor size changes, never data swaps.
+  const visibleSavedRow =
+    restoreReady && openingShownKey === listIdentityKey && restoreRowIndex >= 0;
   const maintainVisibleContentPosition = {
-    data: true,
+    data: !restoringThreadPosition,
+    // SCIENT-FORK:END
     size: true,
     // SCIENT-FORK: a disclosure toggle restores only its own row.
     shouldRestorePosition: shouldRestoreVisibleContentPosition,
@@ -1741,31 +1755,13 @@ const ConversationTimeline = memo(function ConversationTimeline({
     saveReadingPosition();
     const viewport = listRef.current?.getScrollableNode();
     if (state && viewport && onUnreadBelowChange) {
-      const messages = timelineEntries.flatMap((entry) =>
-        entry.kind === "message" ? [entry.message] : [],
+      const unread = unreadMessagesForThread(
+        listIdentityKey,
+        timelineEntries,
+        responseEndMessageIds,
       );
-      const unread = unreadMessagesForThread(listIdentityKey, messages, responseEndMessageIds);
-      const rect = viewport.getBoundingClientRect();
-      const bounds = rows.flatMap((row, index) => {
-        if (row.kind !== "message" || row.message.role !== "assistant") return [];
-        const element = state.elementAtIndex(index);
-        const measured = element?.getBoundingClientRect();
-        const top = measured?.top ?? rect.top + (state.positionAtIndex(index) ?? 0) - state.scroll;
-        return [
-          {
-            id: row.message.id,
-            top,
-            bottom: measured?.bottom ?? top + (state.sizeAtIndex(index) ?? 0),
-          },
-        ];
-      });
       onUnreadBelowChange(
-        countUnreadBelow(
-          unread,
-          bounds,
-          rect.top,
-          rect.top + viewport.clientHeight - contentInsetEndAdjustment,
-        ),
+        countUnreadRowsBelow(unread, rows, state, viewport, contentInsetEndAdjustment),
       );
     }
     if (state && anchorMessageId && !timelinePositioningPending) {
@@ -1810,7 +1806,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
       ? readingEndGapOnScreen(state, viewport, contentInsetEndAdjustment)
       : null;
     restingAtReadingEndRef.current =
-      restingGap !== null && viewport && restingGap <= readingEndAllowance(state)
+      restingGap !== null && viewport && readingEndGapWithinAllowance(restingGap, state)
         ? {
             gap: restingGap,
             contentEnd: restingGap + viewport.scrollTop,
@@ -2209,7 +2205,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     if (!previous || previous.width === width) {
       const state = list.getState();
       const gap = readingEndGapOnScreen(state, viewport, contentInsetEndAdjustment);
-      atEnd = gap !== null && gap <= readingEndAllowance(state);
+      atEnd = gap !== null && readingEndGapWithinAllowance(gap, state);
     }
     readingEndByWidthRef.current = { width, atEnd };
     return atEnd;
@@ -2586,10 +2582,10 @@ const ConversationTimeline = memo(function ConversationTimeline({
                 // measurements run the same per-frame bookkeeping.
                 maintainScrollAtEnd={false}
                 // SCIENT-FORK:END
-                // A restore owns the scroll position until it lands. Anchoring would
-                // move it for the previous thread's header as the list swaps threads.
+                // SCIENT-FORK: a visible saved row can track size changes during restore.
+                // Keep data anchoring off while the list swaps threads.
                 maintainVisibleContentPosition={
-                  findActive || citationPositioning || restoringThreadPosition
+                  findActive || citationPositioning || (restoringThreadPosition && !visibleSavedRow)
                     ? false
                     : maintainVisibleContentPosition
                 }
@@ -2632,7 +2628,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
                 }}
               />
             ) : null}
-            {/* SCIENT-FORK:START — covers an opening until it is positioned. */}
+            {/* SCIENT-FORK:START — covers an opening until its target is visible. */}
             {hiddenForOpening ? (
               <div
                 aria-hidden

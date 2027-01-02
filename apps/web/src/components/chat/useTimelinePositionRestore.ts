@@ -123,6 +123,7 @@ export function startTimelinePositionRestore({
   onLeftEnd,
   onAnchored,
   onAligned,
+  onOpeningAligned, // SCIENT-FORK: reveal an aligned opening while the list scroll is pending.
   onPositioned,
   onUnsettled,
 }: {
@@ -142,6 +143,8 @@ export function startTimelinePositionRestore({
   readonly onAnchored: (target: TimelineRowTarget) => void;
   /** The target row first sits where it belongs; the settle may still confirm it. */
   readonly onAligned: () => void;
+  /** SCIENT-FORK: uncover an ordinary opening without ending the restore. */
+  readonly onOpeningAligned?: (() => void) | undefined;
   readonly citationPending: boolean;
   /**
    * Find was open when the list started showing the thread. Opening find is
@@ -222,6 +225,31 @@ export function startTimelinePositionRestore({
             cancelled ? undefined : list.scrollToEnd({ animated: false }),
           );
   const settlesAtEnd = target === null && scrolling !== undefined;
+  // SCIENT-FORK:START — Legend can reach the right position several frames before it
+  // resolves the scroll. Check for a measured match before the scroll settles.
+  // Only lift the cover. The restore still owns scrolling, cancellation and saving.
+  const view = viewport.scrollNode.ownerDocument.defaultView;
+  if (onOpeningAligned && view && (settlesAtEnd || index >= 0)) {
+    let remaining = 4;
+    const checkOpening = () => {
+      if (cancelled) return;
+      const element = list.getScrollableNode();
+      const state = list.getState();
+      if (element !== viewport.scrollNode || state.data !== rows || !element.clientHeight) return;
+      const offset = target
+        ? rowTargetOffset(list, element, target)
+        : state.elementAtIndex(rows.length - 1)
+          ? measuredEndOffset(element)
+          : undefined;
+      if (offset !== undefined && Math.abs(element.scrollTop - offset) <= 1) {
+        onOpeningAligned();
+        return;
+      }
+      if (--remaining > 0) view.requestAnimationFrame(checkOpening);
+    };
+    view.requestAnimationFrame(checkOpening);
+  }
+  // SCIENT-FORK:END
   void Promise.resolve(scrolling).then(async () => {
     if (cancelled) return;
     let settled = true;

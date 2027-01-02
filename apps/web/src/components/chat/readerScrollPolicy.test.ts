@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vite-plus/test";
 import { MessageId, RunId } from "@t3tools/contracts/baseSchemas";
-import { canApplySendAnchor, readingIdentity, resolveReadingRow } from "./readerScrollPolicy";
+import {
+  canApplySendAnchor,
+  readerAtReadingEnd,
+  readingEndGapWithinAllowance,
+  readingIdentity,
+  resolveReadingRow,
+} from "./readerScrollPolicy";
 import type { MessagesTimelineRow } from "./MessagesTimeline.logic";
 
 function message(
@@ -79,4 +85,28 @@ describe("reader-owned scrolling", () => {
       resolveReadingRow(rows, { ...position, rowId: "optimistic", messageId: "same" }, false),
     ).toEqual({ index: 0, exact: true });
   });
+});
+
+it("skips the style lookup inside the minimum reading-end band", () => {
+  const selectors: string[] = [];
+  const element = {
+    isConnected: true,
+    querySelectorAll(selector: string) {
+      selectors.push(selector);
+      return [];
+    },
+  } as unknown as Element;
+  const state = {
+    data: [message("prompt", "run", "user"), message("answer", "run")],
+    scroll: 560,
+    scrollLength: 500,
+    positionAtIndex: (index: number) => (index === 0 ? 0 : 100),
+    sizeAtIndex: (index: number) => (index === 0 ? 100 : 1000),
+    elementAtIndex: (index: number) => (index === 1 ? element : undefined),
+  };
+  expect(readerAtReadingEnd(state, 0)).toBe(true);
+  expect(readingEndGapWithinAllowance(40, state)).toBe(true);
+  expect(selectors).not.toContain(".chat-markdown");
+  expect(readingEndGapWithinAllowance(41, state)).toBe(false);
+  expect(selectors).toContain(".chat-markdown");
 });

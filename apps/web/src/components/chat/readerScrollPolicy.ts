@@ -114,7 +114,7 @@ const READING_END_MIN_ALLOWANCE_PX = 40;
  * still counts as at the end: its last three lines, in its own line height
  * so it holds at any text size. With no answer yet, the inherited 40px band.
  */
-export function readingEndAllowance(
+function readingEndAllowance(
   state: {
     readonly data: readonly unknown[];
     readonly elementAtIndex?: (index: number) => Element | null | undefined;
@@ -135,6 +135,18 @@ export function readingEndAllowance(
   return Number.isFinite(lineHeight) && lineHeight > 0
     ? Math.max(READING_END_MIN_ALLOWANCE_PX, lineHeight * READING_END_HIDDEN_LINES)
     : READING_END_MIN_ALLOWANCE_PX;
+}
+
+/**
+ * Whether a gap from `readingEndGapOnScreen` still counts as at the end. The line height costs a
+ * style read on every scrolled frame and can only widen the allowance, so it is read only for a gap
+ * that the minimum does not already cover.
+ */
+export function readingEndGapWithinAllowance(
+  gap: number,
+  state: Parameters<typeof readingEndAllowance>[0],
+): boolean {
+  return gap <= READING_END_MIN_ALLOWANCE_PX || gap <= readingEndAllowance(state);
 }
 
 /**
@@ -225,10 +237,12 @@ export function readerAtReadingEnd<
   },
 >(state: T | undefined, composerInset: number, turnUnfinished = false): boolean | undefined {
   if (!state) return undefined;
-  return resolveTimelineIsAtEnd(
-    withReadingEnd(state, composerInset, turnUnfinished),
-    readingEndAllowance(state, turnUnfinished),
-  );
+  const end = withReadingEnd(state, composerInset, turnUnfinished);
+  // As in readingEndGapWithinAllowance: only a wider allowance can change a "no".
+  const withinMinimum = resolveTimelineIsAtEnd(end, READING_END_MIN_ALLOWANCE_PX);
+  return withinMinimum === false
+    ? resolveTimelineIsAtEnd(end, readingEndAllowance(state, turnUnfinished))
+    : withinMinimum;
 }
 
 export function canApplySendAnchor(input: {

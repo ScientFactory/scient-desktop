@@ -142,7 +142,25 @@ async function processStartIdentity(pid: number): Promise<string | undefined> {
   }
 }
 
-const ownStartIdentity = processStartIdentity(process.pid);
+// Share the probe across contenders without starting ps or PowerShell on module import.
+let ownStart: Promise<string | undefined> | undefined;
+let retryIdentityAt = Infinity;
+function ownStartIdentity(reason: "prepare" | "acquire" = "acquire") {
+  if (ownStart && Date.now() < retryIdentityAt) return ownStart;
+  retryIdentityAt = Infinity;
+  ownStart = processStartIdentity(process.pid).then((identity) => {
+    // A stalled startup can time out the speculative probe. Let the next lock retry,
+    // but avoid repeatedly waiting for an unavailable OS command during reconciliation.
+    if (identity === undefined) retryIdentityAt = reason === "prepare" ? 0 : Date.now() + 60_000;
+    return identity;
+  });
+  return ownStart;
+}
+
+/** Start the process probe early when startup will reconcile managed runtimes. */
+export function prepareManagedRuntimeLockIdentity(): void {
+  void ownStartIdentity("prepare");
+}
 
 async function isReusedPid(pid: number, ownerStartedAt: string | undefined): Promise<boolean> {
   if (!ownerStartedAt) return false;
@@ -298,7 +316,7 @@ async function withTakeoverClaim(
     .update(`${lockPath}\0${target.raw}\0${target.ino}`)
     .digest("hex");
   const claimPath = NodePath.join(NodePath.dirname(lockPath), `.mutation-claim-${digest}`);
-  const ownerStartedAt = await ownStartIdentity;
+  const ownerStartedAt = await ownStartIdentity();
   const claimant: ManagedRuntimeMutationLockRecord = {
     schemaVersion: 1,
     pid: process.pid,
@@ -377,7 +395,7 @@ export async function tryAcquireManagedRuntimeMutationLock(
   options: ManagedRuntimeMutationLockOptions = {},
 ): Promise<ManagedRuntimeMutationLock | undefined> {
   const heartbeatIntervalMs = options.heartbeatIntervalMs ?? DEFAULT_HEARTBEAT_INTERVAL_MS;
-  const ownerStartedAt = await ownStartIdentity;
+  const ownerStartedAt = await ownStartIdentity();
   for (let attempt = 0; attempt < MAX_ACQUIRE_ATTEMPTS; attempt += 1) {
     const token = NodeCrypto.randomUUID();
     let published: ObservedLock;

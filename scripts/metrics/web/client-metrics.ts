@@ -35,7 +35,14 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { chromium, type Browser, type CDPSession, type Page } from "playwright-core";
 
-import { DOM_CENSUS, Census, ProbeReading, RENDER_PROBE, rendersOf } from "./probes.ts";
+import {
+  DOM_CENSUS,
+  Census,
+  ProbeReading,
+  RENDER_PROBE,
+  rendersOf,
+  threadResourceTimings,
+} from "./probes.ts";
 import { combineSoak, MIN_SOAK } from "./scient-soak.ts";
 import {
   CASES,
@@ -44,6 +51,7 @@ import {
   isSwitchCase,
   noiseReport,
   parseCases,
+  scriptAssetName,
   summaryTable,
   PROBE_KEYS,
   WORKLOAD_KEYS,
@@ -603,6 +611,8 @@ const sampleLoad = Effect.fn("clientMetrics.sampleLoad")(function* (
   url: string,
   selector: string,
   cache: Load["cache"],
+  recordAssets: boolean,
+  threadId?: string,
 ) {
   const cdp = yield* Effect.acquireRelease(
     browserPromise("CDP session", () => page.context().newCDPSession(page)),
@@ -613,6 +623,7 @@ const sampleLoad = Effect.fn("clientMetrics.sampleLoad")(function* (
     if (cache === "cold") await cdp.send("Network.clearBrowserCache");
     await cdp.send("Network.enable");
     await using _probe = await page.addInitScript(`(() => {
+      performance.setResourceTimingBufferSize(512);
       const load = window.__pageLoad = { ready: null, long: [] };
       new MutationObserver(() => {
         if (load.ready === null && document.querySelector(${JSON.stringify(selector)}))
@@ -622,22 +633,30 @@ const sampleLoad = Effect.fn("clientMetrics.sampleLoad")(function* (
         for (const task of list.getEntries()) load.long.push([task.startTime, task.duration]);
       }).observe({ type: 'longtask', buffered: true });
     })()`);
-    const pending = new Set<string>();
+    // SCIENT-FORK: attribute the first cold load with the same CDP events as the totals.
+    const assetRoot = new URL("/assets/", url).href;
+    const scriptAssetBytes: Record<string, number> | undefined = recordAssets ? {} : undefined;
+    const pending = new Map<string, string | undefined>();
     let requests = 0;
     let scripts = 0;
     let bytes = 0;
     let failure: string | undefined;
     let lastRequest = performance.now();
-    cdp.on("Network.requestWillBeSent", ({ requestId, type }) => {
+    cdp.on("Network.requestWillBeSent", ({ requestId, type, request }) => {
       requests++;
       lastRequest = performance.now();
       if (type === "Script") {
         scripts++;
-        pending.add(requestId);
+        pending.set(requestId, recordAssets ? scriptAssetName(assetRoot, request.url) : undefined);
       }
     });
     cdp.on("Network.dataReceived", ({ requestId, dataLength }) => {
-      if (pending.has(requestId)) bytes += dataLength;
+      if (!pending.has(requestId)) return;
+      bytes += dataLength;
+      const asset = pending.get(requestId);
+      if (scriptAssetBytes && asset) {
+        scriptAssetBytes[asset] = (scriptAssetBytes[asset] ?? 0) + dataLength;
+      }
     });
     cdp.on("Network.loadingFinished", ({ requestId }) => pending.delete(requestId));
     cdp.on("Network.loadingFailed", ({ requestId, errorText }) => {
@@ -665,13 +684,19 @@ const sampleLoad = Effect.fn("clientMetrics.sampleLoad")(function* (
       await page.waitForTimeout(100);
     }
     const network = { requests, scripts, scriptKiB: Math.round(bytes / 1024) };
-    const timing = await page.evaluate<{ readyMs: number; blockedMs: number }>(`(() => {
+    const timing = await page.evaluate<
+      Pick<Load, "readyMs" | "blockedMs" | "threadResources">
+    >(`(() => {
       const {ready, long} = window.__pageLoad;
       const blocked = long.reduce(
         (sum, [start, duration]) => sum + Math.max(0, Math.min(duration, ready - start) - 50), 0);
-      return { readyMs: Math.round(ready), blockedMs: Math.round(blocked) };
+      return {
+        readyMs: Math.round(ready),
+        blockedMs: Math.round(blocked),
+        ${threadId === undefined ? "" : `threadResources: ${threadResourceTimings(threadId)}`}
+      };
     })()`);
-    return { ...timing, ...network };
+    return { ...timing, ...network, ...(scriptAssetBytes ? { scriptAssetBytes } : {}) };
   });
 }, Effect.scoped);
 
@@ -683,13 +708,27 @@ export const measureLoads = Effect.fn("clientMetrics.measureLoads")(function* (
 ) {
   const loads: Load[] = [];
   for (const name of pages) {
-    const thread = name === "thread";
-    const path = thread ? `/${seeded.environmentId}/${seeded.threads.medium}` : "/welcome";
-    const selector = thread ? "[data-timeline-row-id]" : "#root h1";
+    const { path, selector } = {
+      thread: {
+        path: `/${seeded.environmentId}/${seeded.threads.medium}`,
+        selector: "[data-timeline-row-id]",
+      },
+      welcome: { path: "/welcome", selector: "#root h1" },
+      home: { path: "/", selector: '.ProseMirror[contenteditable="true"]' },
+    }[name];
     for (let round = 0; round < rounds; round++) {
       for (const cache of ["cold", "cached"] as const) {
-        const reading = yield* sampleLoad(page, seeded.origin + path, selector, cache);
-        loads.push({ page: name, cache, ...reading });
+        const reading = yield* sampleLoad(
+          page,
+          seeded.origin + path,
+          selector,
+          cache,
+          round === 0 && cache === "cold",
+          name === "thread" ? seeded.threads.medium : undefined,
+        );
+        // SCIENT-FORK: authenticated setup may redirect. Omit pairing data and synthetic thread IDs.
+        const landingPath = name === "welcome" ? new URL(page.url()).pathname : undefined;
+        loads.push({ page: name, cache, ...reading, ...(landingPath ? { landingPath } : {}) });
       }
     }
   }
@@ -701,11 +740,19 @@ const memoryAfterGc = Effect.fn("clientMetrics.memory")(function* (page: Page, c
     await cdp.send("HeapProfiler.collectGarbage");
     await cdp.send("HeapProfiler.collectGarbage");
   });
-  const heap = yield* evaluate(page, "performance.memory.usedJSHeapSize", Schema.Number);
+  // SCIENT-FORK:START — Chromium includes SVG image documents and detached nodes in its total.
+  const { heap, pageElements } = yield* evaluate(
+    page,
+    '({ heap: performance.memory.usedJSHeapSize, pageElements: document.getElementsByTagName("*").length })',
+    Schema.Struct({ heap: Schema.Number, pageElements: Schema.Number }),
+  );
+  // SCIENT-FORK:END
   const counters = yield* browserPromise("DOM counters", () => cdp.send("Memory.getDOMCounters"));
   return {
     heapMB: Math.round(heap / 1e5) / 10,
     domNodes: counters.nodes,
+    pageElements,
+    documents: counters.documents,
     listeners: counters.jsEventListeners,
   };
 });
@@ -1791,7 +1838,7 @@ const measureFlags = {
   loads: Flag.String("loads").pipe(
     Flag.withDefault("thread,welcome"),
     Flag.mapTryCatch((list) => {
-      const pages = ["thread", "welcome"] as const;
+      const pages = ["thread", "welcome", "home"] as const;
       const names = list
         .split(",")
         .map((name) => name.trim())
@@ -2155,6 +2202,7 @@ const clientMetricsCommand = Command.make("client-metrics").pipe(
 Page loads (--loads; each from a blank tab, with an empty HTTP cache and then from the cache):
   thread          A thread's URL: time until its timeline is there, requests, scripts, script bytes.
   welcome         The setup page.
+  home            Open / with a seeded project and wait for the editable composer.
 
 Thread switches (each its own thread, switched to from a small hub thread by a sidebar click):
   short, long     Panel closed; one turn, and many heavy turns: the timeline's cost.

@@ -5904,6 +5904,19 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         ${filter?.turnItemRunIds === undefined ? sql`` : turnItemRunIdsMatch(threadId, filter.turnItemRunIds)}
       `;
 
+    // SCIENT-FORK:START — waiting secret cards are rare. A run index seek can read
+    // thousands of finished items before the provider gets Stop.
+    const waitingSecretIndex = (filter: ProjectionRecordFilter | undefined) =>
+      filter?.turnItemRunId !== undefined &&
+      filter.turnItemNodeIds === undefined &&
+      filter.turnItemTypes?.length === 1 &&
+      filter.turnItemTypes[0] === "secret_request" &&
+      filter.turnItemStatuses?.length === 1 &&
+      filter.turnItemStatuses[0] === "waiting"
+        ? sql`INDEXED BY orchestration_v2_projection_turn_items_thread_type_idx`
+        : sql``;
+    // SCIENT-FORK:END
+
     // For a few runs, the unary + keeps SQLite on the run index. It rates the type index as good,
     // and that one visits every item of the type in the thread.
     const turnItemMatch = (threadId: ThreadId, filter: ProjectionRecordFilter | undefined) => {
@@ -6480,6 +6493,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                       : // Matches on the type/status or run index and fetches only those payloads. Sorted, SQLite would walk the thread by ordinal instead.
                         sql`WHERE rowid IN (
                     SELECT rowid FROM orchestration_v2_projection_turn_items
+                      ${waitingSecretIndex(filter)}
                     WHERE ${turnItemMatch(threadId, filter)}
                   )`
                 }

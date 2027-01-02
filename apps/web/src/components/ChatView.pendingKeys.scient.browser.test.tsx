@@ -1,5 +1,9 @@
 import { createMemoryHistory } from "@tanstack/react-router";
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import {
+  scopeProjectRef,
+  scopeThreadRef,
+  scopedThreadKey,
+} from "@t3tools/client-runtime/environment";
 import { ORCHESTRATION_V2_WS_METHODS } from "@t3tools/contracts/orchestrationV2";
 import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
@@ -20,8 +24,10 @@ import {
   PROJECT_ID,
   answerRpc,
   installFakeEnvironment,
+  threadWithHistory,
   type FakeDriver,
 } from "../../test/fakeEnvironment";
+import { openApp } from "../../test/openApp";
 import { act, render } from "../../test/render";
 import type { PastedKey } from "./chat/PastedSecretChips";
 import { clearPendingKeysWhere, usePendingKeys } from "./chat/pendingKeys";
@@ -108,4 +114,49 @@ it("holds Send while a pasted key waits to be secured, then sends once it is rem
   await vi.waitFor(() => expect(launches.length).toBeGreaterThan(0));
   // Only the second Enter launched.
   expect(launches).toHaveLength(1);
+});
+
+it("never reveals a second thread's key when navigating with the first key open", async () => {
+  const first = threadWithHistory("first-key", 1);
+  const second = threadWithHistory("second-key", 1);
+  using _environment = installFakeEnvironment([first, second]);
+  using _keys = { [Symbol.dispose]: () => clearPendingKeysWhere(() => true) };
+  await using app = await openApp(`/${ENVIRONMENT_ID}/${first.id}`);
+  for (const thread of [first, second]) {
+    const owner = scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, thread.id));
+    let setKeys!: UpdateKeys;
+    await using _owner = await render(
+      <PendingKeysOwner
+        owner={owner}
+        ready={(update) => {
+          setKeys = update;
+        }}
+      />,
+      { router: false },
+    );
+    const value = `synthetic-${thread.id}`;
+    await act(() => setKeys(() => [{ id: 1, name: "TEST_KEY", value, text: value }]));
+  }
+
+  const chip = page.getByRole("button", { name: "TEST_KEY", exact: true });
+  const reveal = page.getByRole("button", { name: "Show TEST_KEY" });
+  await chip.click();
+  await reveal.click();
+  await expect.element(page.getByText("synthetic-first-key", { exact: true })).toBeVisible();
+
+  // Navigating without an outside click can leave the popover open during the switch.
+  let exposed = false;
+  const observer = new MutationObserver(() => {
+    exposed ||= document.body.textContent?.includes("synthetic-second-key") === true;
+  });
+  observer.observe(document.body, { subtree: true, childList: true, characterData: true });
+  try {
+    await app.router.navigate({ to: `/${ENVIRONMENT_ID}/${second.id}` });
+    await expect.element(page.getByText("Answer 0 for second-key.")).toBeVisible();
+    expect(exposed).toBe(false);
+    await chip.click();
+    await expect.element(reveal).toHaveAttribute("aria-pressed", "false");
+  } finally {
+    observer.disconnect();
+  }
 });

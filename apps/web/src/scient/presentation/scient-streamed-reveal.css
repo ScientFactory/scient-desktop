@@ -1,3 +1,17 @@
+/* Only the answer's mask and height use these lengths. Letting either
+   inherit makes the browser restyle the Markdown subtree on every frame. */
+@property --reveal-front {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --reveal-ink {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
 /* A streaming answer while it is revealed (chat/useStreamingBlockEntrance.ts):
    lines appear at the front, a little lighter, and the full tone follows one
    line behind; below the front nothing shows yet. Soft edges, nothing moves. */

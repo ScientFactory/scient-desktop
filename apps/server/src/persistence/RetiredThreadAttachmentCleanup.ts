@@ -202,6 +202,7 @@ export const cleanupRetiredThreadFilesystem = Effect.fn("cleanupRetiredThreadFil
       FROM retired_projectless_thread_cleanup
       ORDER BY thread_id ASC
     `;
+    if (retiredThreads.length === 0) return;
     const activeThreads = yield* sql<ThreadRow>`
       SELECT thread_id AS "threadId"
       FROM projection_threads

@@ -17,9 +17,9 @@ vi.mock("./client", async (importOriginal) => ({
   exportConversation: vi.fn(),
   prepareConversationWordDiagrams: vi.fn(),
 }));
-vi.mock("../documentExport/conversationPdfExport", () => ({
-  conversationPdfAvailability: () => ({ available: true }),
-  exportConversationPdf,
+vi.mock("../documentExport/conversationPdfExport", () => ({ exportConversationPdf }));
+vi.mock("../documentExport/documentPagePdf", () => ({
+  documentPdfAvailability: () => ({ available: true }),
 }));
 vi.mock("@tanstack/react-router", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@tanstack/react-router")>()),
@@ -97,6 +97,8 @@ describe("ConversationExportDialog PDF delivery", () => {
     });
     await exportAsPdf(_fixture);
 
+    // The exporter loads after the click.
+    await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
     expect(exportConversationPdf).toHaveBeenCalledWith(
       expect.objectContaining({ threadRef, request: expect.objectContaining({ format: "pdf" }) }),
     );

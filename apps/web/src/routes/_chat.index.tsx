@@ -39,6 +39,7 @@ import {
 import { expectsPrimaryEnvironment, useEnvironmentShellHasSnapshot } from "../state/shell";
 import { ScientGettingStartedGate } from "~/scient/onboarding/ScientGettingStartedGate";
 import { ChatLoadingState } from "../components/ChatLoadingState";
+import { LazyThreadRouteView } from "../components/LazyThreadRouteView"; // SCIENT-FORK
 
 const PRIMARY_STARTUP_TIMEOUT_MS = 5_000;
 
@@ -199,5 +200,7 @@ function DraftStartError({ onRetry }: { readonly onRetry: () => void }) {
 }
 
 export const Route = createFileRoute("/_chat/")({
+  // SCIENT-FORK: home selects its draft after project discovery.
+  loader: LazyThreadRouteView.preload,
   component: ChatIndexRouteView,
 });

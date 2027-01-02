@@ -35,8 +35,8 @@ import {
   RoomGuestActionsContext,
   type RoomMessageItem,
   RoomViewerContext,
-  roomPersonClass,
 } from "../RoomMessageRow";
+import { roomPersonClass } from "../roomPersonClass";
 import { RoomComposeBox } from "./RoomComposeBox";
 import { RoomHtmlRender } from "./RoomHtmlRender";
 import {

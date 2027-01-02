@@ -1,12 +1,34 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  buildCommandPaletteRows,
+  type CommandPaletteActionItem,
   createCommandPaletteSearchState,
   reduceCommandPaletteSearchState,
   resolveBrowseEnterAction,
   resolvePastedBrowsePath,
   shouldOfferProjectPathCreation,
 } from "./CommandPalette.logic";
+
+it("indexes only scrolling rows while keeping pinned actions in keyboard order", () => {
+  const action = (value: string): CommandPaletteActionItem => ({
+    kind: "action",
+    value,
+    title: value,
+    searchTerms: [],
+    icon: null,
+    run: async () => {},
+  });
+  const result = buildCommandPaletteRows([
+    { value: "projects", label: "Projects", items: [action("one")] },
+    { value: "actions", label: "", pinned: true, items: [action("add")] },
+    { value: "other", label: "", items: [{ ...action("busy"), disabled: true }, action("two")] },
+  ]);
+  expect(result.itemValues).toEqual(["one", "add", "two"]);
+  expect(result.rowIndexByItemIndex).toEqual([1, -1, 3]);
+  expect(result.pinnedRows).toMatchObject([{ itemIndex: 1, item: { value: "add" } }]);
+  expect(result.rows[3]).toMatchObject({ itemIndex: 2, item: { value: "two" } });
+});
 
 describe("resolveBrowseEnterAction", () => {
   const enter = {

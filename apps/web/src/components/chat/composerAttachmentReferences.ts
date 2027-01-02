@@ -10,7 +10,7 @@ import {
 
 export function insertAttachmentReferencesForDraft(input: {
   target: ComposerThreadTarget;
-  liveAttachmentTargetKey: string;
+  liveAttachmentTargetKey: string | null; // SCIENT-FORK: null after unmount
   references: ReadonlyArray<ComposerContextReference>;
   insertReferences: () => boolean;
 }): boolean {

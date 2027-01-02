@@ -18964,6 +18964,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ],
           command.subagent === undefined
             ? {
+                // SCIENT-FORK: retain every active run and subagent, skip past tool and answer leaves.
+                omitSettledLeafNodes: true,
                 turnItemTypes: [
                   "command_execution",
                   "dynamic_tool",

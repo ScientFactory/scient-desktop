@@ -1,5 +1,6 @@
 // SCIENT-FORK:START — show the retained Compute run in the tool inspector.
-import { ComputeToolActivity } from "~/scient/compute/ComputeToolActivity";
+import { lazyPanel } from "~/lib/lazyPanel";
+import { Spinner } from "~/components/ui/spinner";
 import { isComputeRunTool } from "~/scient/compute/computeToolRunProjection";
 // SCIENT-FORK:END
 import { T, Var, useGT, useMessages } from "gt-react";
@@ -57,6 +58,15 @@ import {
   fileSearchInspectorShowsPattern,
   labelNamesFile,
 } from "./V2ItemInspector.logic";
+
+// SCIENT-FORK:START — ordinary work rows don't need the Compute editor and results viewer.
+const ComputeToolActivity = lazyPanel(
+  async () => ({
+    default: (await import("~/scient/compute/ComputeToolActivity")).ComputeToolActivity,
+  }),
+  <Spinner size="xs" className="ms-7 my-2" />,
+);
+// SCIENT-FORK:END
 
 interface V2ItemInspectorProps {
   readonly projectedItem: OrchestrationV2ProjectedTurnItem;

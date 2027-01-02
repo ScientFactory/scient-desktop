@@ -1,9 +1,6 @@
-import {
-  conversationPdfAvailability,
-  exportConversationPdf,
-} from "../documentExport/conversationPdfExport";
 import { msg } from "gt-react";
 
+import { documentPdfAvailability } from "../documentExport/documentPagePdf";
 import { registerConversationExportFormat } from "./formatRegistry";
 import { WordPandocRequirement } from "./WordPandocRequirement";
 
@@ -43,8 +40,12 @@ registerConversationExportFormat({
   menuLabel: "PDF (.pdf)",
   about: msg("A print-ready document with images, math and diagrams inside."),
   saveLabel: msg("Save PDF"),
-  clientAvailability: conversationPdfAvailability,
-  produce: exportConversationPdf,
+  clientAvailability: () => documentPdfAvailability(),
+  // The thread menu registers the formats at startup; the exporter loads when it is used.
+  produce: async (input) => {
+    const { exportConversationPdf } = await import("../documentExport/conversationPdfExport");
+    return exportConversationPdf(input);
+  },
 });
 
 registerConversationExportFormat({
