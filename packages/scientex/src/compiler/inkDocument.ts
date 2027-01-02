@@ -409,19 +409,16 @@ export function createInkSession(
       if (!result.accepted || result.snapshot === snapshot) return false;
       if (owner.history) retained.delete(owner.history);
       const next = result.snapshot;
-      const tail = after.items.at(-1);
-      if (!samePatchedSource(next.source, old, at, original.length, value)) {
-        if (
-          !project ||
-          !reconcileGap(old, next.source, at, original.length, value, before.items.at(-1), tail)
-        )
-          return installSource(
-            next,
-            compileScientex(next.source, 0, next.setupSource),
-            result.inverseEdit,
-            action,
-          );
-      }
+      if (
+        !samePatchedSource(next.source, old, at, original.length, value) &&
+        !(project && reconcileGap(old, next.source, at, original.length, value, before, after))
+      )
+        return installSource(
+          next,
+          compileScientex(next.source, 0, next.setupSource),
+          result.inverseEdit,
+          action,
+        );
       step.inverse = localInverse(result.inverseEdit);
       if (step.inverse && after.items.some((item) => !item.source))
         rememberBlanks(after.items, step.inverse, at, patch.start, owner.read?.());
@@ -995,6 +992,27 @@ export function createInkSession(
     }
     return changed.length ? changed : false;
   }
+  // Unlike a heading, ordinary text needs a blank line to terminate a
+  // paragraph. Count only separators that will survive writing to the file.
+  function missingSeparator(gap: string, newline: string) {
+    const space = withoutVisualComments(gap);
+    if (/\n[ \t]*\r?\n/u.test(space)) return "";
+    return space.includes("\n") ? newline : newline.repeat(2);
+  }
+  function paragraphSuffix(i: number, newline: string) {
+    if (!blocks[i + 1]) return "";
+    const { source, gap } = blocks[i]!;
+    if (owner.read && gap.startsWith("\n")) {
+      const from = start(i) + source.length;
+      // An unterminated include gets a synthetic LF. Writing a real LF
+      // replaces it rather than adding to it.
+      const line = owner
+        .read()
+        ?.map({ snapshotId: snapshot.id, assembled: { from, to: from + 1 } });
+      if (!line) return missingSeparator(gap.slice(1), newline);
+    }
+    return missingSeparator(gap, newline);
+  }
   function commit(
     step: Step,
     range?: { from: number; to: number; text: string },
@@ -1004,6 +1022,33 @@ export function createInkSession(
     if (subject?.title && subject !== blocks[step.at])
       return !!range && commitTitle(step, range, group);
     if (splitsFrontMatter(step.before.items, step.after.items)) return false;
+    if (
+      subject?.view.heading &&
+      step.before.items.length === 1 &&
+      step.after.items.length === 1 &&
+      step.after.items[0]!.block.node.type === "paragraph"
+    ) {
+      const i = step.at;
+      const newline = edit.lineEnd(i);
+      const prev = blocks[i - 1];
+      const prefix =
+        prev?.block.node.type === "paragraph" ? missingSeparator(prev.gap, newline) : "";
+      const suffix = paragraphSuffix(i, newline);
+      if (prefix || suffix) {
+        // Reparse both neighbours when removing the command that separated
+        // them. Never consume whitespace belonging to another file.
+        if (macroOrigins.has(subject.block) || blocks[i] !== subject) return false;
+        const from = start(i);
+        const replacement = prefix + step.after.items[0]!.source + suffix;
+        const patch = latexOwnedSourcePatch(
+          snapshot.source,
+          from,
+          from + subject.source.length,
+          replacement,
+        );
+        return !!patch && writeSource({ source: snapshot.source, patches: [patch] }, "edit");
+      }
+    }
     if (step.selection && owner.projectSelection && owner.read) {
       const project = owner.read();
       if (project?.editorSnapshot !== snapshot) return false;
@@ -1152,12 +1197,7 @@ export function createInkSession(
     const last = inserted.at(-1)!;
     // A heading ends a paragraph by itself. Text typed on the new line
     // needs an empty line of its own before the following paragraph.
-    let trailing = "";
-    if (current.view.heading && !last.source && blocks[i + 1]) {
-      const space = withoutVisualComments(current.gap);
-      if (!/\n[ \t]*\r?\n/u.test(space))
-        trailing = space.includes("\n") ? newline : newline.repeat(2);
-    }
+    const trailing = current.view.heading && !last.source ? paragraphSuffix(i, newline) : "";
     const gap = trailing + current.gap;
     if (last.gap !== gap) inserted[inserted.length - 1] = { ...last, gap };
     return commit({

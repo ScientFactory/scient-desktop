@@ -1,5 +1,5 @@
 import type { Entry } from "./inkProjection";
-import type { Step, VisualProjectSource } from "./inkEditContext";
+import type { Slice, Step, VisualProjectSource } from "./inkEditContext";
 import {
   type LatexEditorSourceSnapshot,
   type LatexOwnedSourcePatch,
@@ -105,7 +105,9 @@ function writeBlank(
   const { documentId, neighbor } = owner;
   let start = owner.start;
   if (!target.file.contents) start = 0;
-  else if (target.file.owner.editVersion !== owner.version) {
+  // At the start of both the file and the paper, an include immediately
+  // to the right can leave neither adjacent character in this owner.
+  else if (target.file.owner.editVersion !== owner.version && (start !== 0 || patch.start !== 0)) {
     const moved = neighbor && boundaryOffset(project, patch.start, owner, neighbor);
     if (moved === undefined) return null;
     start = moved;
@@ -226,16 +228,22 @@ export function reconcileGap(
   at: number,
   removed: number,
   inserted: string,
-  before: Entry | undefined,
-  after: Entry | undefined,
+  before: Slice,
+  after: Slice,
 ) {
-  if (!before || !after || before === after) return false;
+  const previous = before.items.at(-1);
+  const tail = after.items.at(-1);
+  if (!previous || !tail || previous === tail) return false;
+  // Newly authored separators are inside the patch. Only the remainder
+  // of the old gap can gain or lose an assembler-generated line ending.
+  const suffix = previous.gap.slice(before.trailing?.length ?? 0);
+  const prefix = after.trailing ?? "";
   if (old[at + removed] === "\n" && samePatchedSource(next, old, at, removed + 1, inserted)) {
-    after.gap = before.gap.slice(1);
+    tail.gap = prefix + suffix.slice(1);
     return true;
   }
   if (samePatchedSource(next, old, at, removed, inserted + "\n")) {
-    after.gap = "\n" + before.gap;
+    tail.gap = prefix + "\n" + suffix;
     return true;
   }
   return false;

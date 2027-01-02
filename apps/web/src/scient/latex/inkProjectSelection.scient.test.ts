@@ -137,6 +137,54 @@ it("keeps a new paragraph after a heading separate from the next chapter on reop
   }
 });
 
+it("keeps a new paragraph in a chapter ending with a heading and no newline", () => {
+  const main = "\\input{chapter} End.";
+  const heading = "\\section{C}";
+  using f = multiOwnerFixture(main, heading);
+  const { paper } = open(f);
+  expect(paper.transform!(0, point(0, 1), 1, "split")).toBe(true);
+  expect(paper.replace(paper.revision, point(1, 1), "Q")).toBe(true);
+  const check = () => {
+    expect(f.root.getSnapshot().draftSource).toBe(main);
+    expect(f.chapter.getSnapshot().draftSource).toBe(heading + "\n\nQ\n\n");
+    const fresh = open(f).paper;
+    expect(fresh.block(1).fields[0]!.text).toBe("Q");
+    expect(fresh.block(2).fields[0]!.text).toBe("End.");
+  };
+  check();
+  expect(paper.history(false)).toBe(true);
+  expect(paper.history(false)).toBe(true);
+  expect(f.chapter.getSnapshot().draftSource).toBe(heading);
+  expect(paper.history(true)).toBe(true);
+  expect(paper.history(true)).toBe(true);
+  check();
+});
+
+it("keeps both neighbours separate when removing a heading style", () => {
+  const main = "Before.\n\\section{Title}\nEnd.";
+  using f = multiOwnerFixture(main);
+  const { paper } = open(f);
+  expect(paper.transform!(0, point(1), 2, "paragraph")).toBe(true);
+  expect(f.root.getSnapshot().draftSource).toBe("Before.\n\nTitle\n\nEnd.");
+  expect(open(f).paper.block(2).fields[0]!.text).toBe("End.");
+  expect(paper.history(false)).toBe(true);
+  expect(f.root.getSnapshot().draftSource).toBe(main);
+});
+
+it("can type before the first include after editing later in the parent", () => {
+  const main = "Start. \\input{chapter}\n\nEnd.";
+  const chapter = "\\section{H}";
+  using f = multiOwnerFixture(main, chapter);
+  const { paper } = open(f);
+  expect(paper.replace(0, point(0, 0), "")).toBe(true);
+  expect(paper.replace(paper.revision, point(2, 5), "End.!")).toBe(true);
+  expect(paper.replace(paper.revision, point(0, 1), "Q")).toBe(true);
+  expect(f.root.getSnapshot().draftSource).toBe("Q\\input{chapter}\n\nEnd.!");
+  expect(f.chapter.getSnapshot().draftSource).toBe(chapter);
+  for (let i = 0; i < 3; i++) expect(paper.history(false)).toBe(true);
+  expect(f.root.getSnapshot().draftSource).toBe(main);
+});
+
 it("retains the blank chapter's owner through Undo of a join in the parent", () => {
   using f = multiOwnerFixture(root, "X");
   const { paper } = open(f);
