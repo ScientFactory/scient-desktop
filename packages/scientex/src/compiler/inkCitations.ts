@@ -15,9 +15,8 @@ export interface InkBibliography {
 const CITATION =
   /^(?:([Cc]ite)(al[pt]|author|year|yearpar|num|[pt])?|[Pp]arencite|[Tt]extcite|[Aa]utocite|[Ff]ootcite)$/u;
 
-// A conservative, cheap prefilter shared by display invalidation and the
-// bibliography index. Every supported spelling contains cite or Cite.
-export function mayCite(source: string) {
+// Every supported spelling contains cite or Cite.
+function mayCite(source: string) {
   return source.includes("\\") && /[Cc]ite/u.test(source);
 }
 
@@ -177,5 +176,5 @@ export function renderCitation(
         }
       : {}),
   };
-  return { citation, complete: labels.every(Boolean) };
+  return { citation, keys, complete: labels.every(Boolean) };
 }

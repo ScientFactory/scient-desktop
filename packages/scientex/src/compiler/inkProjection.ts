@@ -68,6 +68,7 @@ import { protectedBlockLabel } from "./inkProtected";
 import { readListBlock } from "./inkLists";
 
 export interface Entry {
+  reads: InkContext["reads"];
   view: InkBlock;
   scopes: BlockState["scopes"];
   ranges: number[];
@@ -1265,6 +1266,7 @@ export function describe(
   Object.freeze(output.fields);
   return {
     view: Object.freeze(output),
+    reads: state.reads.empty ? undefined : state.reads,
     scopes: origin || title || !output.fields.length ? [] : state.scopes,
     ranges: output.fields.length ? (generated?.ranges ?? state.ranges) : [],
     ...(state.references && !title ? { references: state.references } : {}),

@@ -408,7 +408,7 @@ export class DocumentCounters {
 
   /** A tag can refer to an earlier label. Use its printed text once, without
    * reparsing escapes or letting a chain of references grow without bound. */
-  tagText(source: string, labels?: ReadonlyMap<string, string>) {
+  tagText(source: string, numberFor?: (key: string) => string | undefined) {
     if (source.length > MAX_LABEL_LENGTH) return;
     const text = source.trim().replace(/\\[$\\]|\$([^$]*)\$/gu, (whole, math: string | undefined) =>
       math === undefined
@@ -421,7 +421,7 @@ export class DocumentCounters {
                 latexScriptText(group ?? one, op === "^") ?? script,
             ),
     );
-    return this.print(text, { parts: 64 }, labels);
+    return this.print(text, { parts: 64 }, numberFor);
   }
 
   private printed(name: string, budget = { parts: 64 }): string | undefined {
@@ -440,7 +440,7 @@ export class DocumentCounters {
   private print(
     format: string,
     budget = { parts: 64 },
-    labels?: ReadonlyMap<string, string>,
+    numberFor?: (key: string) => string | undefined,
   ): string | undefined {
     const counter =
       /\\the([A-Za-z]+)|\\@?(arabic|[Aa]lph|[Rr]oman)(?:\s*\{\s*([A-Za-z]+)\s*\}|\\c@([A-Za-z]+))/uy;
@@ -460,9 +460,9 @@ export class DocumentCounters {
           continue;
         }
         const tail = format.slice(at);
-        const ref = labels && /^\\ref\*?\s*\{([^{}\\]+)\}/u.exec(tail);
+        const ref = numberFor && /^\\ref\*?\s*\{([^{}\\]+)\}/u.exec(tail);
         if (ref) {
-          const value = labels.get(ref[1]!);
+          const value = numberFor(ref[1]!);
           if (!value) return;
           text += value;
           at += ref[0].length;

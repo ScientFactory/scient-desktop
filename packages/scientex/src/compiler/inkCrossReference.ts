@@ -1,13 +1,9 @@
 import { latexSourceArgument, latexWithoutComments } from "../latexSourceSyntax";
 import type { LatexVisualSetup } from "./model";
+import type { InkContext } from "./inkProse";
+import { readLabel } from "./inkReferenceReads";
 
-export interface CrossReferenceContext {
-  readonly preamble: string;
-  readonly setup: LatexVisualSetup | undefined;
-  readonly numbers: ReadonlyMap<string, string>;
-  /** What a label names: a sectioning command, a float, `equation`, or a statement's environment. */
-  readonly labelTypes: ReadonlyMap<string, string>;
-}
+type CrossReferenceContext = Pick<InkContext, "preamble" | "setup" | "labels" | "reads">;
 
 // Names as English cleveref and hyperref print them. Statement names come from the document.
 const CLEVER: Readonly<Record<string, readonly [short: string, full: string]>> = {
@@ -113,25 +109,39 @@ function referenceName(command: string, type: string, context: CrossReferenceCon
   return capital || capitalise ? upperFirst(name) : name;
 }
 
-/** The printed text of a `\cref`, `\Cref` or `\autoref`, with `?` for a number Visual lacks. */
+/** Read a reference, preserving its destination even if the printed page is unknown. */
 export function crossReferenceText(
   command: string,
   argument: string,
   context: CrossReferenceContext,
-): { readonly text: string; readonly keys: readonly string[]; readonly resolved: boolean } {
-  const keys = (command === "autoref" ? [argument] : argument.split(",")).map((key) => key.trim());
-  let resolved = true;
-  const parts = keys.map((key) => {
-    const number = context.numbers.get(key);
-    if (!number) {
-      resolved = false;
-      return "?";
-    }
-    const type = context.labelTypes.get(key);
+) {
+  if (
+    command === "ref" ||
+    command === "eqref" ||
+    command === "refeq" ||
+    command === "subref" ||
+    command === "pageref"
+  ) {
+    const target = readLabel(context, argument);
+    const number = command === "subref" ? target?.subfigure : target?.number;
+    const value = number || "?";
+    const text = command === "eqref" ? "(" + value + ")" : command === "pageref" ? "?" : value;
+    return { text, target, resolved: !!number };
+  }
+  if (command !== "cref" && command !== "Cref" && command !== "autoref") return;
+  const keys = command === "autoref" ? [argument] : argument.split(",");
+  const targets = keys.map((key) => readLabel(context, key.trim()));
+  const parts = targets.map((target) => {
+    if (!target?.number) return "?";
+    const { number, type } = target;
     const name = type ? referenceName(command, type, context) : "";
     const value = type === "equation" && command !== "autoref" ? `(${number})` : number;
     return name ? `${name}\u00a0${value}` : value;
   });
-  // Each target keeps its own name. cleveref would sort them and merge equal names.
-  return { text: parts.join(", "), keys, resolved };
+  // Each target keeps its own name. A group has no single link destination.
+  return {
+    text: parts.join(", "),
+    target: targets.length === 1 ? targets[0] : undefined,
+    resolved: targets.every((target) => !!target?.number),
+  };
 }

@@ -5,6 +5,7 @@ import { slideMathOptions } from "./inkSlideMath";
 import { emptyTableMath } from "./fields";
 import { matchingEnvironmentEnd } from "./syntax";
 import { inkProse, type InkContext } from "./inkProse";
+import { ReferenceReads } from "./inkReferenceReads";
 import { displayOrigins, tagDisplay, type DisplayTags } from "./inkDisplayTags";
 import { type InkBlock, type InkNode, type InkStyle } from "../display";
 import { type LatexVisualSourceBlock } from "../latexVisualDocument";
@@ -97,11 +98,16 @@ export class BlockState {
   readonly source: string;
   readonly block: LatexVisualSourceBlock;
   readonly context: InkContext;
+  readonly reads = new ReferenceReads();
   readonly gapBefore: string;
   readonly displayTags: DisplayTags | undefined;
   constructor(block: LatexVisualSourceBlock, context: InkContext, gapBefore: string) {
     this.block = block;
-    this.context = block.listAccess ? { ...context, listAccess: block.listAccess } : context;
+    this.context = {
+      ...context,
+      reads: this.reads,
+      ...(block.listAccess && { listAccess: block.listAccess }),
+    };
     this.gapBefore = gapBefore;
     this.node = block.node;
     this.source = block.source;

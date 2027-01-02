@@ -14,6 +14,7 @@ import {
 } from "../latexBeamer";
 import { latexFrontMatterText } from "../latexFrontMatter";
 import { slideMathOptions } from "./inkSlideMath";
+import type { LabelTarget, ReferenceReads } from "./inkReferenceReads";
 import {
   bibliographyFor,
   citationLabels,
@@ -86,6 +87,7 @@ export interface CustomEnvironmentStyle {
 }
 
 export type InkContext = {
+  readonly reads?: ReferenceReads;
   readonly listAccess?: LatexVisualSourceBlock["listAccess"];
   preamble: string;
   abstractScope: ReturnType<typeof abstractScope>;
@@ -94,8 +96,8 @@ export type InkContext = {
   fontSizePt: number;
   documentClass: string;
   lengths: ReadonlyMap<string, number>;
-  destinations: Map<string, number>;
-  equationTargets: Map<string, string>;
+  /** A duplicate key has no unambiguous target. */
+  readonly labels: ReadonlyMap<string, LabelTarget | null>;
   bibliography?: CitationIndex;
   title: ReturnType<typeof plainTitle>;
   setup: LatexVisualSetup | undefined;
@@ -107,13 +109,9 @@ export type InkContext = {
   customEnvs: Map<string, CustomEnvironmentStyle>;
   resolveLabel: ReturnType<typeof citationLabels>;
   citations: Map<string, CitationLabel>;
-  numbers: Map<string, string>;
-  /** Whether a label names a section, float, equation or statement environment. */
-  labelTypes: Map<string, string>;
   /** Commands that stand for `\\begin` or `\\end` of a display, with its environment. */
   displayShorthands: DisplayShorthands;
   tracksEquationReferences: boolean;
-  subfigures: Map<string, string>;
   tableNumbers: Map<string, string>;
   noteStarts: Map<string, number>;
   pageLeads: Set<string>;
@@ -204,10 +202,8 @@ export function inkContext(
 ): InkContext {
   const colors = latexDocumentColors(preamble);
   const customEnvs = parseCustomEnvironments(preamble, colors, fontScales);
-  const numbers = new Map<string, string>(),
-    labelTypes = new Map<string, string>(),
-    subfigures = new Map<string, string>(),
-    tableNumbers = new Map<string, string>(),
+  const labels = new Map<string, LabelTarget | null>();
+  const tableNumbers = new Map<string, string>(),
     figureNumbers = new Map<string, string>(),
     displayTags = new Map<string, DisplayTags>(),
     headings = new Map<string, string>();
@@ -239,32 +235,41 @@ export function inkContext(
   let titleFields = new Map<string, string>();
   const citations = new Map<string, CitationLabel>();
   const resolveLabel = citationLabels(preamble);
-  const destinations = new Map<string, number>();
-  const equationTargets = new Map<string, string>();
   let bibliography: InkContext["bibliography"];
   let destination = -1;
-  const record = (key: string, value: string, kind: string, type = kind) => {
-    labelTypes.set(key, type);
-    if (numbers.has(key)) destinations.delete(key);
-    else destinations.set(key, destination);
-    numbers.set(key, numbers.has(key) ? "" : value);
-    if (kind === "equation" && value) equationTargets.set(key, "(" + value + ")");
-    labelsList.push({ key, number: value, kind });
-  };
-
   /** What a `\label` names where it stands. Undefined where a list or float has its own number. */
-  type Place = { number: string; kind: string; type?: string } | undefined;
+  type Place =
+    | {
+        number: string;
+        kind: string;
+        type?: string;
+        subfigure?: string;
+        equationTarget?: string | undefined;
+      }
+    | undefined;
   let place: Place = { number: "", kind: "heading" };
-  const recordPlace = (key: string, at: Place) => {
-    if (at) record(key, at.number, at.kind, at.type);
+  const record = (key: string, at: Place) => {
+    if (!at) return;
+    const { kind, number, type = kind, subfigure, equationTarget } = at;
+    if (labels.has(key)) labels.set(key, null);
+    else
+      labels.set(key, {
+        number,
+        type,
+        destination,
+        subfigure,
+        equationTarget:
+          equationTarget ?? (kind === "equation" && number ? "(" + number + ")" : undefined),
+      });
+    labelsList.push({ key, number, kind });
   };
   const equationLabel = (key: string, value?: string, target?: string) => {
-    if (value === undefined) return recordPlace(key, place);
-    record(key, value, "equation");
-    if (target) equationTargets.set(key, target);
+    if (value === undefined) return record(key, place);
+    record(key, { number: value, kind: "equation", equationTarget: target });
   };
+  const numberFor = (key: string) => labels.get(key)?.number;
   /** Counts a heading and resolves the labels in its title. */
-  function numberHeading(command: string, labels: readonly string[]) {
+  function numberHeading(command: string, keys: readonly string[]) {
     const printed = counters.stepHeading(command);
     if (printed) {
       // cleveref calls everything after `\appendix` an appendix. hyperref names only its first level so.
@@ -275,7 +280,7 @@ export function inkContext(
           : "appendix-" + command;
       place = { number: printed.reference ?? "", kind: "heading", type };
     }
-    for (const label of labels) recordPlace(label, place);
+    for (const label of keys) record(label, place);
     return printed?.number ?? "";
   }
   /**
@@ -308,12 +313,12 @@ export function inkContext(
         if (number !== undefined) place = { number, kind: "heading", type: "appendix" };
       } else if (part.kind === "matter") counters.startMatter(part.main);
       else if (part.kind === "heading") heading = numberHeading(part.command, part.labels);
-      else if (part.kind === "label") recordPlace(part.key, place);
+      else if (part.kind === "label") record(part.key, place);
       else if (part.kind === "uncounted") counters.forget("equation");
       else if (part.kind === "display") {
         const rows = numberDisplay(part, {
           counters,
-          labels: numbers,
+          numberFor,
           label: equationLabel,
         });
         if (part.at >= 0) {
@@ -375,7 +380,7 @@ export function inkContext(
         tableCounter++;
         tableNumbers.set(b.id, String(tableCounter));
         const label = /\\label\{([^{}\\%\s]+)\}/u.exec(b.source);
-        if (label) record(label[1]!, String(tableCounter), "table");
+        if (label) record(label[1]!, { number: String(tableCounter), kind: "table" });
       } else if (/^\\begin\{figure\b/u.test(trimmedRaw)) {
         figureCounter++;
         const figNum = String(figureCounter);
@@ -388,20 +393,19 @@ export function inkContext(
           if (sl) {
             subLabels.add(sl[1]!);
             const letter = String.fromCharCode(97 + subIdx);
-            subfigures.set(sl[1]!, letter);
-            record(sl[1]!, figNum + letter, "figure");
+            record(sl[1]!, { number: figNum + letter, kind: "figure", subfigure: letter });
           }
           subIdx++;
         }
         for (const lm of b.source.matchAll(/\\label\{([^{}\\%\s]+)\}/gu)) {
-          if (!subLabels.has(lm[1]!)) record(lm[1]!, figNum, "figure");
+          if (!subLabels.has(lm[1]!)) record(lm[1]!, { number: figNum, kind: "figure" });
         }
       } else {
         // Also index any figures nested inside a proof/statement raw block.
         for (const figMatch of b.source.matchAll(/\\begin\{figure\b[\s\S]*?\\end\{figure\}/gu)) {
           figureCounter++;
           const fl = /\\label\{([^{}\\%\s]+)\}/u.exec(figMatch[0]);
-          if (fl) record(fl[1]!, String(figureCounter), "figure");
+          if (fl) record(fl[1]!, { number: String(figureCounter), kind: "figure" });
         }
         const env = /^\\begin\{([A-Za-z]+\*?)\}/u.exec(trimmedRaw)?.[1];
         const statement = env && existingStatementStyle(env, setup, scanned.statement);
@@ -426,7 +430,7 @@ export function inkContext(
       tableCounter++;
       tableNumbers.set(b.id, String(tableCounter));
       const label = /\\label\{([^{}\\%]+)\}/u.exec(b.source);
-      if (label) record(label[1]!.trim(), String(tableCounter), "table");
+      if (label) record(label[1]!.trim(), { number: String(tableCounter), kind: "table" });
     }
     if (attrs?.kind === "figure" || attrs?.kind === "figureLayout") {
       figureCounter++;
@@ -443,16 +447,15 @@ export function inkContext(
           if (key) {
             subLabels.add(key);
             const letter = String.fromCharCode(97 + idx);
-            subfigures.set(key, letter);
-            record(key, figNum + letter, "figure");
+            record(key, { number: figNum + letter, kind: "figure", subfigure: letter });
           }
         },
       );
       if (typeof attrs.label === "string" && attrs.label) {
-        record(attrs.label, figNum, "figure");
+        record(attrs.label, { number: figNum, kind: "figure" });
       } else {
         for (const m of b.source.matchAll(/\\label\{([^{}\\%\s]+)\}/gu)) {
-          if (!subLabels.has(m[1]!)) record(m[1]!, figNum, "figure");
+          if (!subLabels.has(m[1]!)) record(m[1]!, { number: figNum, kind: "figure" });
         }
       }
     }
@@ -500,7 +503,7 @@ export function inkContext(
           typeof attrs.layout?.label === "string" && attrs.layout.label
             ? attrs.layout.label
             : /\\label\{([^{}\\%\s]+)\}/u.exec(b.source)?.[1];
-        if (algLabel) record(algLabel, String(algorithmCounter), "algorithm");
+        if (algLabel) record(algLabel, { number: String(algorithmCounter), kind: "algorithm" });
       }
       if (layoutKind === "slide") {
         slideCounter++;
@@ -514,7 +517,7 @@ export function inkContext(
           typeof attrs.label === "string" && attrs.label
             ? attrs.label
             : /\\label\{([^{}\\%\s]+)\}/u.exec(b.source)?.[1];
-        if (figLabel) record(figLabel, String(figureCounter), "figure");
+        if (figLabel) record(figLabel, { number: String(figureCounter), kind: "figure" });
       }
       const statement = existingStatementStyle(env, setup, scanned.statement);
       if (statement) statements.set(b.id, statement);
@@ -539,15 +542,11 @@ export function inkContext(
   return {
     abstractScope: abstractScope(blocks, preamble, setup?.math.packages.loaded),
     skipped,
-    numbers,
-    labelTypes,
+    labels,
     displayShorthands: shorthands,
     chapters: counters.chapters,
     tracksEquationReferences: numbered.tracksReferences,
-    destinations,
-    equationTargets,
     ...(bibliography ? { bibliography } : {}),
-    subfigures,
     tableNumbers,
     noteStarts,
     pageLeads,
@@ -1842,7 +1841,12 @@ export function inkProse(
     const call = readCitationCall(text, name, cursor);
     if (call !== undefined && name !== "nocite") {
       if (!call || call.end > end) return false;
-      const { citation, complete } = renderCitation(call, context.citations, context.bibliography);
+      const { citation, complete, keys } = renderCitation(
+        call,
+        context.citations,
+        context.bibliography,
+      );
+      context.reads?.cite(keys);
       if (!complete) {
         if (!options?.allowProtectedChips) return false;
         options.onProtectedChip?.("reference");
@@ -2018,34 +2022,6 @@ export function inkProse(
       fixed("", arg.end);
       return true;
     }
-    if (name === "ref" || name === "eqref" || name === "refeq") {
-      const number = context.numbers.get(arg.value);
-      if (!number) {
-        if (!options?.allowProtectedChips) return false;
-        options.onProtectedChip?.("reference");
-      }
-      const value = number || "?";
-      fixed(name === "eqref" ? "(" + value + ")" : value, arg.end, {
-        reference: true,
-        destination: context.destinations.get(arg.value),
-        equationTarget: context.equationTargets.get(arg.value),
-      });
-      return true;
-    }
-    if (name === "cref" || name === "Cref" || name === "autoref") {
-      const reference = crossReferenceText(name, arg.value, context);
-      if (!reference.resolved) {
-        if (!options?.allowProtectedChips) return false;
-        options.onProtectedChip?.("reference");
-      }
-      const target = reference.keys.length === 1 ? reference.keys[0]! : "";
-      fixed(reference.text, arg.end, {
-        reference: true,
-        destination: context.destinations.get(target),
-        equationTarget: context.equationTargets.get(target),
-      });
-      return true;
-    }
     if (name === "texorpdfstring") {
       // The second argument is only for PDF bookmarks.
       const bookmark = latexSourceArgument(text, arg.end);
@@ -2065,29 +2041,17 @@ export function inkProse(
       at = arg.end;
       return true;
     }
-    if (name === "subref") {
-      const letter = context.subfigures.get(arg.value);
-      if (!letter) {
+    const reference = crossReferenceText(name, arg.value, context);
+    if (reference) {
+      if (!reference.resolved) {
         if (!options?.allowProtectedChips) return false;
         options.onProtectedChip?.("reference");
       }
-      fixed(letter || "?", arg.end, {
+      fixed(reference.text, arg.end, {
         reference: true,
-        destination: context.destinations.get(arg.value),
-        equationTarget: context.equationTargets.get(arg.value),
-      });
-      return true;
-    }
-    if (name === "pageref") {
-      if (!context.numbers.get(arg.value)) {
-        if (!options?.allowProtectedChips) return false;
-        options.onProtectedChip?.("reference");
-      }
-      fixed("?", arg.end, {
-        reference: true,
-        pageReference: true,
-        destination: context.destinations.get(arg.value),
-        equationTarget: context.equationTargets.get(arg.value),
+        pageReference: name === "pageref",
+        destination: reference.target?.destination,
+        equationTarget: reference.target?.equationTarget,
       });
       return true;
     }

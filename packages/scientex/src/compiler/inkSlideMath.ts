@@ -2,6 +2,7 @@ import { latexBeamerInlineAtom, latexInlineWrapper, withLatexBeamerSetup } from 
 import { latexSourceArgument } from "../latexSourceSyntax";
 import type { ParseMathOptions } from "./inkParse";
 import type { InkContext } from "./inkProse";
+import { readLabel } from "./inkReferenceReads";
 
 // Keep the parser on the actual source. A reveal can own a single atom,
 // a whole expression, or even the separators of several array cells.
@@ -14,7 +15,7 @@ export function slideMathOptions(
     ...options,
     lengths: context.lengths,
     fontSizePt: context.fontSizePt,
-    referenceNumber: (key) => context.numbers.get(key),
+    referenceNumber: (key) => readLabel(context, key)?.number,
   };
   if (!setup?.beamer.enabled) return options;
   const power = setup.math.packages.loaded.has("beamertexpower");

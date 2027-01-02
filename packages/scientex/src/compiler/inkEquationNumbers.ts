@@ -5,7 +5,7 @@ import type { DocumentCounters } from "./inkCounters";
 
 interface EquationContext {
   readonly counters: DocumentCounters;
-  readonly labels: ReadonlyMap<string, string>;
+  readonly numberFor: (key: string) => string | undefined;
   /** An unreferenced mathtools equation leaves the surrounding reference in effect. */
   readonly label: (key: string, value?: string, target?: string) => void;
 }
@@ -63,7 +63,7 @@ function* numberedRows({ env, body }: NumberedDisplay) {
 /** The display and its references share the same count. A blank still occupies its row. */
 export function numberDisplay(
   display: NumberedDisplay,
-  { counters, labels, label }: EquationContext,
+  { counters, numberFor, label }: EquationContext,
 ): string[] {
   const printed: string[] = [];
   let pending: string[] = [];
@@ -80,7 +80,7 @@ export function numberDisplay(
     for (const change of row.changes) counters.apply(change);
     let target = "";
     if (tag) {
-      const printedTag = counters.tagText(tag.source, labels);
+      const printedTag = counters.tagText(tag.source, numberFor);
       value = printedTag ?? "";
       // Keep an unfamiliar explicit tag visible, without resolving references
       // to an invented value or advancing the equation counter.

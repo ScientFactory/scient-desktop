@@ -18,7 +18,7 @@ import {
 import { latexVisualFontMetrics, latexVisualLayoutProfile } from "../latexVisualLayout";
 import { citationTarget, inkContext, numbersDisplays } from "./inkProse";
 import { sameDisplayTags } from "./inkDisplayTags";
-import { mayCite, sameCitations, type InkBibliography } from "./inkCitations";
+import { sameCitations, type InkBibliography } from "./inkCitations";
 import { type InkDocument, type InkPoint } from "../display";
 import {
   latexOwnedSourcePatch,
@@ -843,7 +843,7 @@ export function createInkSession(
     // Restore its source with the current labels.
     if (replay) {
       after.forEach((entry, i) => {
-        if (entry.view.referenceList || mayCite(entry.source)) refreshEntry(at + i);
+        if (entry.view.referenceList || entry.reads) refreshEntry(at + i);
       });
     }
     if (!derived) return publish(point, at, after.length);
@@ -960,7 +960,7 @@ export function createInkSession(
       !after.some(contributes) &&
       !(
         before.length !== after.length &&
-        (context.destinations.size || context.headingSuccessors.size || context.bibliography)
+        (context.labels.size || context.headingSuccessors.size || context.bibliography)
       )
     )
       return false;
@@ -981,20 +981,8 @@ export function createInkSession(
           );
     const contentsChanged =
       JSON.stringify(previous.headingsList) !== JSON.stringify(context.headingsList);
-    const countersChanged =
-      bibliographyChanged ||
-      previous.bibliography?.block !== context.bibliography?.block ||
-      previous.headings.size !== context.headings.size ||
-      previous.labelTypes.size !== context.labelTypes.size ||
-      Array.from(previous.labelTypes).some(([key, type]) => context.labelTypes.get(key) !== type) ||
-      Array.from(previous.destinations).some(
-        ([key, index]) => context.destinations.get(key) !== index,
-      ) ||
-      JSON.stringify(previous.labelsList) !== JSON.stringify(context.labelsList) ||
-      previous.citations.size !== context.citations.size ||
-      Array.from(previous.citations).some(
-        ([key, value]) => context.citations.get(key)?.label !== value.label,
-      );
+    const referencesChanged =
+      !sameBibliography || previous.bibliography?.block !== context.bibliography?.block;
     const changed: number[] = [];
     for (let j = 0; j < blocks.length; j++) {
       const entry = blocks[j]!;
@@ -1015,12 +1003,8 @@ export function createInkSession(
             (view.slide && /\\tableofcontents\b/u.test(entry.source)))
         ) &&
         !slideTitleChanged &&
-        !(
-          countersChanged &&
-          (view.referenceList ||
-            mayCite(entry.source) ||
-            /\\(?:ref|[cC]ref|autoref|eqref|refeq|pageref|subref)\b/u.test(entry.source))
-        ) &&
+        !(referencesChanged && view.referenceList) &&
+        !entry.reads?.changed(previous, context) &&
         !(view.heading && view.heading.number !== (context.headings.get(id) ?? "")) &&
         view.statement?.label === context.statements.get(id)?.label &&
         previous.figureNumbers.get(id) === context.figureNumbers.get(id) &&
