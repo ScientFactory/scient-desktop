@@ -1,3 +1,4 @@
+import { savedInkHistory } from "./scientTeX/inkSavedHistory";
 import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
 import { expect, it } from "vite-plus/test";
 import type { MarkdownPersistenceLease } from "../markdownEditor/persistence/markdownPersistenceRegistry";
@@ -312,6 +313,7 @@ it("refuses a saved insertion when the host shifts its offset during an earlier 
   const edited = session.current().source;
   expect(p.history(false)).toBe(true);
   expect(p.canUndo).toBe(false);
+  expect(savedInkHistory(session)).toEqual({ undo: [], redo: [expect.anything()] });
   expect(p.history(false)).toBe(false);
   expect(session.current().source).toBe(initial.replace("One.", "\r\nne."));
   expect(p.history(true)).toBe(true);
@@ -326,6 +328,7 @@ it("replays the earlier edit if the host normalizes the last paragraph break dur
   expect(p.history(false)).toBe(true);
   const normalized = initial.replace("Two.", "Two.\r\n");
   expect(session.current().source).toBe(normalized.replace("One.", "XOne."));
+  expect(savedInkHistory(session).undo).toMatchObject([{ inserted: "X" }]);
   expect(p.history(false)).toBe(true);
   expect(session.current().source).toBe(normalized);
   expect(p.canUndo).toBe(false);
@@ -450,8 +453,9 @@ it("restores undo and redo in their original order without reapplying saved chan
   const middle = "One." + gap + table;
   const delta = (before: string, after: string) => {
     expect(original.edit(before, after)).toBe(true);
-    expect(original.session.historyChange()).toBe("edit");
-    return original.session.historyDelta()!;
+    const { undo, redo } = savedInkHistory(original.session);
+    expect(redo).toEqual([]);
+    return undo.at(-1)!;
   };
   const first = delta("Start.", opaque);
   const second = delta(opaque, middle);
@@ -466,7 +470,7 @@ it("restores undo and redo in their original order without reapplying saved chan
   expect(session.restoreHistory([first, second], [])).toBe(false);
   for (const body of [opaque, "Start."]) {
     expect(f.history.replay(false)).toBe(true);
-    expect(session.historyChange()).toBe("undo");
+    expect(session.paper.canRedo).toBe(true);
     f.check(f.initial.replace(middle, body));
   }
   expect(session.paper.history(false)).toBe(false);
@@ -477,7 +481,7 @@ it("restores undo and redo in their original order without reapplying saved chan
     "Fourth." + gap + "\\section{Three}",
   ]) {
     expect(session.paper.history(true)).toBe(true);
-    expect(session.historyChange()).toBe("redo");
+    expect(session.paper.canUndo).toBe(true);
     f.check(f.initial.replace(middle, body));
   }
   expect(session.paper.history(true)).toBe(false);

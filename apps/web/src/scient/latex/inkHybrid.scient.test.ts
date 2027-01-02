@@ -1,6 +1,6 @@
 import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
-import { advanceInkHistory } from "./scientTeX/inkSavedHistory";
-import { advanceProjectHistory } from "./scientTeX/inkProjectHistory";
+import { savedInkHistory } from "./scientTeX/inkSavedHistory";
+import { savedProjectHistory } from "./scientTeX/inkProjectHistory";
 import { expect, it } from "vite-plus/test";
 import { createScientexSession } from "@scientfactory/scientex";
 import { compileScientex, openTitleField } from "./latexVisualDocument";
@@ -153,19 +153,7 @@ it("keeps older edits in both saved histories when a typing burst is undone", ()
     reveal: () => {},
   });
   const p = session.paper;
-  const one = { undo: [], redo: [] },
-    project = { undo: [], redo: [] };
-  p.subscribe(() => {
-    const delta = session.historyDelta()!;
-    const prefix = session.mergedTypingPrefix();
-    advanceInkHistory(one, session.historyChange(), delta, prefix);
-    advanceProjectHistory(
-      project,
-      session.historyChange(),
-      [{ ...delta, path: "chapter.tex" }],
-      prefix,
-    );
-  });
+
   const group = {};
   for (const [i, text] of ["O", "Ol", "Old", "Old!"].entries()) {
     expect(
@@ -173,8 +161,14 @@ it("keeps older edits in both saved histories when a typing burst is undone", ()
     ).toBe(true);
   }
   expect(p.history(false)).toBe(true);
-  expect(one).toMatchObject({ undo: [{ inserted: "O" }], redo: [{ inserted: "ld!" }] });
-  expect(project).toMatchObject({ undo: [[{ inserted: "O" }]], redo: [[{ inserted: "ld!" }]] });
+  expect(savedInkHistory(session)).toMatchObject({
+    undo: [{ inserted: "O" }],
+    redo: [{ inserted: "ld!" }],
+  });
+  expect(savedProjectHistory(session, [f.root, f.chapter])).toMatchObject({
+    undo: [[{ inserted: "O" }]],
+    redo: [[{ inserted: "ld!" }]],
+  });
   expect(p.history(true)).toBe(true);
   expect(f.chapter.getSnapshot().draftSource).toBe("Old!Alpha.");
 });
@@ -260,19 +254,7 @@ it("saves the original rich selection when typing continues after replacement", 
   });
   const p = session.paper,
     group = {};
-  const one = { undo: [], redo: [] },
-    project = { undo: [], redo: [] };
-  p.subscribe(() => {
-    const delta = session.historyDelta()!;
-    const prefix = session.mergedTypingPrefix();
-    advanceInkHistory(one, session.historyChange(), delta, prefix);
-    advanceProjectHistory(
-      project,
-      session.historyChange(),
-      [{ ...delta, path: "chapter.tex" }],
-      prefix,
-    );
-  });
+
   expect(
     p.replaceSelection!(
       p.revision,
@@ -285,8 +267,8 @@ it("saves the original rich selection when typing continues after replacement", 
   ).toBe(true);
   expect(p.replace(p.revision, { block: 1, field: 0, caret: 8 }, "Start ab.", group)).toBe(true);
   const change = { removed: "old $x$ end", inserted: "ab" };
-  expect(one.undo).toMatchObject([change]);
-  expect(project.undo).toMatchObject([[change]]);
+  expect(savedInkHistory(session).undo).toMatchObject([change]);
+  expect(savedProjectHistory(session, [f.root, f.chapter]).undo).toMatchObject([[change]]);
   expect(p.history(false)).toBe(true);
   expect(f.chapter.getSnapshot().draftSource).toBe(original);
   expect(p.history(true)).toBe(true);

@@ -101,7 +101,7 @@ it("binds multi-file undo and redo to fresh leases only after both files are sav
     };
     expect(
       first.session.editSource(
-        { source: old.source, patches: [replace("Start."), replace("Body.")] },
+        { source: old.source, patches: [replace("Start."), replace("Body."), replace("End.")] },
         old,
       ),
     ).toBe(true);
@@ -113,6 +113,14 @@ it("binds multi-file undo and redo to fresh leases only after both files are sav
     const chapter = first.chapter.getSnapshot();
     const revisions = { root: root.baselineRevision, chapter: chapter.baselineRevision };
     await expect.poll(async () => !!(await cacheHistory(key))).toBe(true);
+    expect(root.baselineSource).toBe(
+      old.rootSource!.replace("Start.", "Changed.").replace("End.", "Changed."),
+    );
+    const row = await cacheHistory(key);
+    expect(row).toMatchObject({
+      project: { undo: [[expect.anything(), expect.anything()]], redo: [] },
+    });
+    expect(JSON.stringify(row)).not.toContain("documentId");
     using stale = open(key, root.baselineSource, chapter.baselineSource, {
       ...revisions,
       chapter: "other",

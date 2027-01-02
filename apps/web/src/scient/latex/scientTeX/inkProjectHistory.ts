@@ -1,10 +1,9 @@
 import type { MarkdownPersistenceLease } from "../../markdownEditor/persistence/markdownPersistenceRegistry";
-import { mapVisualProjectRange, type VisualProjectSource } from "../latexProjectRanges";
-import { latexOwnedSourcePatch } from "../latexSourceEditPlan";
+import type { VisualProjectSource } from "../latexProjectRanges";
 import type { SourceOwner, SourceSessionHistory } from "../sourceSessionHistory";
 import type { createInkSession } from "./inkDocument";
 import {
-  mergeInkTyping,
+  historyWindow,
   cacheHistory,
   maxChars,
   maxSource,
@@ -18,11 +17,10 @@ type Steps = { undo: Change[][]; redo: Change[][] };
 type FileState = { path: string; source: string; revision: string };
 type SavedProject = Steps & { files: FileState[] };
 
-function cost(stack: Change[][]) {
+function cost(changes: Change[]) {
   let size = 0;
-  for (const changes of stack)
-    for (const change of changes)
-      size += change.path.length + change.removed.length + change.inserted.length;
+  for (const change of changes)
+    size += change.path.length + change.removed.length + change.inserted.length;
   return size;
 }
 
@@ -38,7 +36,7 @@ function validStack(value: unknown, paths: Set<string>): value is Change[][] {
         group.every((item: Change) => paths.has(item?.path)) &&
         validSteps(group),
     ) &&
-    cost(value) <= maxChars
+    value.reduce((total, changes) => total + cost(changes), 0) <= maxChars
   );
 }
 
@@ -60,87 +58,25 @@ function matches(saved: unknown, files: FileState[]): saved is SavedProject {
   );
 }
 
-// The old and new assembled offsets can be unrelated after a change to an
-// include. Resolve the common typing case directly, then diff only changed files.
-function changesBetween(before: VisualProjectSource, after: VisualProjectSource, session: Session) {
-  const changes: Change[] = [];
-  const delta = session.historyDelta();
-  for (const path of before.document.paths) {
-    const file = before.files.get(path);
-    const next = after.files.get(path);
-    if (!file?.owner || file.owner.documentId !== next?.owner?.documentId || next.truncated)
-      return null;
-    const source = file.contents;
-    if (source === next.contents) continue;
-    if (delta) {
-      const range = mapVisualProjectRange(before, {
-        snapshotId: before.editorSnapshot.id,
-        assembled: { from: delta.start, to: delta.start + delta.removed.length },
-      })?.physical;
-      if (
-        range?.path === path &&
-        source.slice(range.from, range.to) === delta.removed &&
-        source.slice(0, range.from) + delta.inserted + source.slice(range.to) === next.contents
-      ) {
-        changes.push({ ...delta, path, start: range.from });
-        continue;
+export function savedProjectHistory(session: Session, leases: Iterable<MarkdownPersistenceLease>) {
+  // Bind to today's paths. The cache has no authority to identify a document.
+  const paths = new Map(
+    Array.from(leases, (lease) => [lease.documentId, lease.target.relativePath]),
+  );
+  return historyWindow(
+    session,
+    ({ changes }) => {
+      if (!changes?.length || changes.length > maxSteps) return;
+      const result: Change[] = [];
+      for (const { documentId, start, removed, inserted } of changes) {
+        const path = paths.get(documentId);
+        if (!path) return;
+        result.push({ path, start, removed, inserted });
       }
-    }
-    const patch = latexOwnedSourcePatch(source, 0, source.length, next.contents);
-    if (!patch) return null;
-    changes.push({
-      path,
-      start: patch.start,
-      removed: source.slice(patch.start, patch.end),
-      inserted: patch.replacement,
-    });
-  }
-  return changes;
-}
-
-export function advanceProjectHistory(
-  steps: Steps,
-  action: ReturnType<Session["historyChange"]>,
-  changes: Change[],
-  prefix?: string,
-) {
-  if (action === "reset") {
-    steps.undo.length = steps.redo.length = 0;
-    return;
-  }
-  const target = action === "undo" ? steps.redo : steps.undo;
-  if (action === "edit") steps.redo.length = 0;
-  else steps[action].pop();
-  const prior = target.at(-1);
-  const combined =
-    action === "edit" &&
-    prior?.length === 1 &&
-    changes.length === 1 &&
-    prior[0]!.path === changes[0]!.path &&
-    mergeInkTyping(prior[0], changes[0]!, prefix);
-  if (combined) target[target.length - 1] = [combined];
-  else
-    target.push(
-      action === "undo"
-        ? changes.map(({ path, start, inserted, removed }) => ({
-            path,
-            start,
-            removed: inserted,
-            inserted: removed,
-          }))
-        : changes,
-    );
-  if (target.length > maxSteps) target.shift();
-  if (cost(target) > maxChars) {
-    let size = 0;
-    for (let i = target.length - 1; i >= 0; i--) {
-      size += cost([target[i]!]);
-      if (size > maxChars) {
-        target.splice(0, i + 1);
-        break;
-      }
-    }
-  }
+      return result;
+    },
+    cost,
+  );
 }
 
 const live = new WeakMap<
@@ -148,7 +84,7 @@ const live = new WeakMap<
   {
     current: VisualProjectSource;
     generation: number;
-    steps: Steps;
+    dirty: boolean;
   }
 >();
 
@@ -192,11 +128,10 @@ export function trackProjectHistory(
   const record = {
     current: initial,
     generation,
-    steps: resume ? prior.steps : { undo: [], redo: [] },
+    dirty: !!resume && prior.dirty,
   };
   live.set(owner, record);
   let active = true;
-  let dirty = false;
   function confirmed() {
     if (
       !active ||
@@ -232,16 +167,16 @@ export function trackProjectHistory(
     return files;
   }
   function save() {
-    if (!dirty) return;
+    if (!record.dirty) return;
     const files = confirmed();
     if (!files) return;
-    dirty = false;
-    const project = { files, undo: record.steps.undo.slice(), redo: record.steps.redo.slice() };
+    record.dirty = false;
+    const project = { files, ...savedProjectHistory(session, bound.values()) };
     void cacheHistory(key, { project, savedAt: Date.now() }).catch(() => {
-      dirty = true;
+      record.dirty = true;
     });
   }
-  if ((!prior || resume) && confirmed()) {
+  if (!record.dirty && (!prior || resume) && confirmed()) {
     void cacheHistory(key)
       .then((row) => {
         if (
@@ -255,10 +190,7 @@ export function trackProjectHistory(
         const files = confirmed();
         if (!files || !matches(row.project, files)) return;
         const { undo, redo } = row.project;
-        if (session.restoreProjectHistory(identity, undo, redo)) {
-          record.steps = { undo, redo };
-          restored();
-        }
+        if (session.restoreProjectHistory(identity, undo, redo)) restored();
       })
       .catch(() => {}); // Optional storage must never interrupt live editing.
   }
@@ -276,22 +208,11 @@ export function trackProjectHistory(
       active = false;
       return;
     }
-    const changes = changesBetween(record.current, next, session);
     record.current = next;
-    if (!changes?.length) {
-      dirty = false;
-      record.steps = { undo: [], redo: [] };
-      return;
-    }
-    advanceProjectHistory(
-      record.steps,
-      session.historyChange(),
-      changes,
-      session.mergedTypingPrefix(),
-    );
-    dirty = true;
+    record.dirty = true;
     save();
   });
+  save();
   return () => {
     save();
     active = false;

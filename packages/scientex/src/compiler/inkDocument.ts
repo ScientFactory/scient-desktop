@@ -2132,9 +2132,7 @@ export function createInkSession(
     paper,
     citationTarget,
     projection: () => doc,
-    historyChange: journal.historyChange,
-    historyDelta: journal.historyDelta,
-    mergedTypingPrefix: journal.mergedTypingPrefix,
+    historyEntries: journal.entries,
     restoreProjectHistory(
       identity: SourceOwner,
       back: readonly (readonly FileDelta[])[],

@@ -2,12 +2,16 @@ import {
   applyDocumentSourcePatches,
   DocumentSourcePatchError,
 } from "@scientfactory/scient-document/patches";
-import type { LatexSourceEdit } from "../latexSourceEditPlan";
+import { type LatexSourceEdit, latexOwnedSourcePatch } from "../latexSourceEditPlan";
 import type { Step, VisualProjectSource } from "./inkEditContext";
 
 export type Delta = { start: number; removed: string; inserted: string };
 export type FileDelta = Delta & { path: string };
 export type BoundChange = FileDelta & { documentId: string };
+export type HistoryEntry = {
+  delta: Delta | undefined;
+  changes: readonly BoundChange[] | undefined;
+};
 type HistoryStep = {
   // A live transaction always replays the owner's exact inverse, including
   // physical files that disappeared from the assembled view after deletion.
@@ -28,20 +32,54 @@ export function assembledDelta(step: HistoryStep) {
   return "start" in step.replay ? step.replay : step.delta;
 }
 
-// Keep the physical delta, never the whole file returned with the receipt.
-// One local write always has a single replacement in one owner.
+type FileEdit = NonNullable<LatexSourceEdit["physical"]>[number];
+
+function fileChange({ path, documentId, source, patches }: FileEdit): BoundChange | undefined {
+  // The saved format has one delta per file. Only a compound edit needs
+  // folding. Work from the owner's receipt, never from the assembled view.
+  const patch =
+    patches.length === 1
+      ? patches[0]
+      : latexOwnedSourcePatch(
+          source,
+          0,
+          source.length,
+          applyDocumentSourcePatches(source, patches),
+        );
+  if (!patch) return;
+  return {
+    path,
+    documentId,
+    start: patch.start,
+    removed: source.slice(patch.start, patch.end),
+    inserted: patch.replacement,
+  };
+}
+
+// Keep a local write as one exact replacement, without retaining the whole file.
 export function localInverse(inverse: LatexSourceEdit): BoundChange | undefined {
   if (inverse.root || inverse.patches.length || inverse.physical?.length !== 1) return;
   const file = inverse.physical[0]!;
-  if (file.patches.length !== 1) return;
-  const patch = file.patches[0]!;
-  return {
-    path: file.path,
-    documentId: file.documentId,
-    start: patch.start,
-    removed: file.source.slice(patch.start, patch.end),
-    inserted: patch.replacement,
-  };
+  return file.patches.length === 1 ? fileChange(file) : undefined;
+}
+
+function fileChanges(replay: HistoryStep["replay"]) {
+  if ("changes" in replay) return replay.changes;
+  if (!("physical" in replay) || replay.root || replay.patches.length || !replay.physical?.length)
+    return;
+  const changes: BoundChange[] = [];
+  try {
+    for (const file of replay.physical) {
+      const change = fileChange(file);
+      if (!change) return;
+      changes.push(change);
+    }
+    return changes;
+  } catch (error) {
+    // A compound inverse without safe boundaries ends the saved window.
+    if (!(error instanceof DocumentSourcePatchError)) throw error;
+    return;
+  }
 }
 
 // A burst may start by replacing a selection. Only subsequent literal
@@ -101,12 +139,7 @@ export function createHistory(previous?: HistoryState) {
   const undo = previous?.undo.slice() ?? [];
   const redo = previous?.redo.slice() ?? [];
   let burst: { group: object; step: HistoryStep } | undefined;
-  let last: HistoryAction | "reset" = "edit";
-  let change: Delta | undefined;
-  let prefix: string | undefined;
-
-  // Advance both stacks only after the owner accepts a write. The last
-  // change is a single write, even when undo would reverse an entire burst.
+  // Advance both stacks only after the owner accepts a write.
   function accept(
     action: HistoryAction,
     inverse: LatexSourceEdit | Delta,
@@ -124,15 +157,11 @@ export function createHistory(previous?: HistoryState) {
       ...(caretTail !== undefined && { caretTail }),
       ...(local && { local }),
     };
-    last = action;
-    change = delta;
-    prefix = undefined;
     if (action === "edit") {
       redo.length = 0;
       if (group && burst?.group === group && undo.at(-1) === burst.step) {
         const joined = combine(burst.step, next);
         if (joined) {
-          prefix = assembledDelta(burst.step)!.removed;
           undo[undo.length - 1] = joined;
           burst = { group, step: joined };
           return;
@@ -199,8 +228,7 @@ export function createHistory(previous?: HistoryState) {
     accept,
     reset() {
       undo.length = redo.length = 0;
-      burst = change = prefix = undefined;
-      last = "reset";
+      burst = undefined;
     },
     rebuilt,
     peek: (forward: boolean) => (forward ? redo : undo).at(-1),
@@ -218,9 +246,24 @@ export function createHistory(previous?: HistoryState) {
         restoredProjectSteps(files, allowed, steps, forward),
       );
     },
-    historyDelta: () => change,
-    historyChange: () => last,
-    mergedTypingPrefix: () => prefix,
+    // Nearest edit first so a saved window can stop at its first gap.
+    // Both sides of the saved cursor describe the original forward edits.
+    *entries(forward: boolean): IterableIterator<HistoryEntry> {
+      const stack = forward ? redo : undo;
+      const orient = (delta: Delta) => (forward ? { ...delta } : inverseDelta(delta));
+      for (let i = stack.length - 1; i >= 0; i--) {
+        const step = stack[i]!;
+        const delta = assembledDelta(step);
+        yield {
+          delta: delta && orient(delta),
+          changes: fileChanges(step.replay)?.map(({ path, documentId, ...change }) => ({
+            path,
+            documentId,
+            ...orient(change),
+          })),
+        };
+      }
+    },
   };
 }
 

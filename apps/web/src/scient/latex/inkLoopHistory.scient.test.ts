@@ -1,3 +1,4 @@
+import { savedInkHistory } from "./scientTeX/inkSavedHistory";
 import { expect, it } from "vite-plus/test";
 import { createInkSession } from "./scientTeX/inkDocument";
 import { rangeFixture } from "./scientTeXRangeFixture";
@@ -86,7 +87,7 @@ it("deletes and restores a loop as one physical change, even after reopening", (
   );
   expect(f.generated()).toEqual([]);
   expect(f.session.current().source).toBe(f.initial.replace(loop, ""));
-  const delta = f.session.historyDelta()!;
+  const delta = savedInkHistory(f.session).undo.at(-1)!;
   expect(f.paper.history(false)).toBe(true);
   expect(f.generated()).toHaveLength(3);
   expect(f.session.current().source).toBe(f.initial);

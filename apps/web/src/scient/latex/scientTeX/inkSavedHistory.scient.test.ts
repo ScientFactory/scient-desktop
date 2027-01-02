@@ -1,5 +1,6 @@
 import { expect, it } from "vite-plus/test";
-import { advanceInkHistory, matchingInkHistory } from "./inkSavedHistory";
+import { createHistory, inverseDelta } from "@scientfactory/scientex/compiler/inkHistory";
+import { savedInkHistory, matchingInkHistory } from "./inkSavedHistory";
 
 const edit = { start: 2, removed: "x", inserted: "y" };
 const undo = { start: 2, removed: "y", inserted: "x" };
@@ -14,24 +15,31 @@ it("requires the saved revision and exact source before considering history", ()
 });
 
 it("keeps forward deltas on both sides of the saved undo cursor and drops abandoned redo", () => {
-  const steps = { undo: [], redo: [] };
-  advanceInkHistory(steps, "edit", edit);
-  advanceInkHistory(steps, "undo", undo);
-  expect(steps).toEqual({ undo: [], redo: [edit] });
-  advanceInkHistory(steps, "redo", edit);
-  expect(steps).toEqual({ undo: [edit], redo: [] });
-  advanceInkHistory(steps, "undo", undo);
+  const journal = createHistory();
+  const saved = () => savedInkHistory({ historyEntries: journal.entries });
+  journal.accept("edit", undo, edit);
+  journal.accept("undo", edit, undo);
+  expect(saved()).toEqual({ undo: [], redo: [edit] });
+  journal.accept("redo", undo, edit);
+  expect(saved()).toEqual({ undo: [edit], redo: [] });
+  journal.accept("undo", edit, undo);
   const replacement = { ...edit, inserted: "\\begin{equation}\r\nx\r\n\\end{equation}" };
-  advanceInkHistory(steps, "edit", replacement);
-  expect(steps).toEqual({ undo: [replacement], redo: [] });
+  journal.accept("edit", inverseDelta(replacement), replacement);
+  expect(saved()).toEqual({ undo: [replacement], redo: [] });
 });
 
 it("keeps a contiguous bounded window and cannot undo through an omitted large change", () => {
-  const steps = { undo: [], redo: [] };
-  for (let at = 0; at < 125; at++)
-    advanceInkHistory(steps, "edit", { start: at, removed: "", inserted: "a" });
-  expect(steps.undo).toHaveLength(100);
-  expect(steps.undo[0]).toMatchObject({ start: 25 });
-  advanceInkHistory(steps, "edit", { start: 0, removed: "", inserted: "a".repeat(300000) });
-  expect(steps.undo).toEqual([]);
+  const journal = createHistory();
+  const saved = () => savedInkHistory({ historyEntries: journal.entries }).undo;
+  const insert = (start: number, inserted: string) => {
+    const delta = { start, removed: "", inserted };
+    journal.accept("edit", inverseDelta(delta), delta);
+  };
+  for (let at = 0; at < 125; at++) insert(at, "a");
+  expect(saved()).toHaveLength(100);
+  expect(saved()[0]).toMatchObject({ start: 25 });
+  insert(0, "a".repeat(300000));
+  expect(saved()).toEqual([]);
+  insert(0, "b");
+  expect(saved()).toEqual([{ start: 0, removed: "", inserted: "b" }]);
 });

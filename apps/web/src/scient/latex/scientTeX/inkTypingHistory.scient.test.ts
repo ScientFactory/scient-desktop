@@ -5,15 +5,18 @@ import { multiOwnerFixture } from "../inkMultiOwnerFixture";
 import { rangeFixture } from "../scientTeXRangeFixture";
 import { SourceSessionHistory } from "../sourceSessionHistory";
 import { createInkSession } from "./inkDocument";
-import { advanceInkHistory } from "./inkSavedHistory";
-import { advanceProjectHistory } from "./inkProjectHistory";
+import { savedInkHistory } from "./inkSavedHistory";
+import { savedProjectHistory } from "./inkProjectHistory";
 
 type Paper = ReturnType<typeof createScientexSession>["paper"];
 type Field = { block: number; field: number };
 
 function open(body: string, declarations = "") {
-  const { doc, read, write } = rangeFixture(body, declarations);
-  return createInkSession(doc, read().editorSnapshot, { read, write, reveal: () => {} });
+  const { doc, read, write, writes } = rangeFixture(body, declarations);
+  return {
+    ...createInkSession(doc, read().editorSnapshot, { read, write, reveal: () => {} }),
+    writes,
+  };
 }
 function fieldWith(paper: Paper, text: string): Field {
   for (let block = 0; block < paper.length; block++) {
@@ -78,12 +81,10 @@ describe("one typed run is one undo step", () => {
     // The first and last characters match the text after the caret. A diff alone would
     // place them one character late.
     const typed = " in שלום a ";
-    const deltas: number[] = [];
-    paper.subscribe(() => deltas.push(session.historyDelta()!.start));
     type(paper, at, 5, typed);
     const edited = original.replace("Alpha beta end", `Alpha${typed} beta end`);
     expect(session.current().source).toBe(edited);
-    expect(deltas).toEqual(Array.from(typed, (_char, i) => start + i));
+    expect(session.writes).toEqual(Array.from(typed, (_char, i) => start + i));
     const fresh = createScientexSession(edited).paper;
     expect(paper.block(at.block)).toEqual(fresh.block(at.block));
     expect(paper.history(false)).toBe(true);
@@ -272,16 +273,7 @@ describe("across project files", () => {
       write: fixture.write,
       reveal: () => {},
     });
-    const single = { undo: [], redo: [] };
-    const saved = { undo: [], redo: [] };
-    session.paper.subscribe(() => {
-      const delta = session.historyDelta()!;
-      const prefix = session.mergedTypingPrefix();
-      const action = session.historyChange();
-      advanceInkHistory(single, action, delta, prefix);
-      advanceProjectHistory(saved, action, [{ ...delta, path: "chapter.tex" }], prefix);
-    });
-    return { fixture, session, paper: session.paper, single, saved };
+    return { fixture, session, paper: session.paper };
   }
   const wrapped =
     "\\documentclass{article}\r\n\\begin{document}\r\nStart.\r\n\r\n\\begin{itemize}\r\n\\input{chapter}\r\n\\end{itemize}\r\n\\end{document}";
@@ -294,7 +286,7 @@ describe("across project files", () => {
     ["items of a list the parent opens", "\\item Alpha beta\n\\item Second\n", wrapped],
   ])("undoes and redoes typing in %s in its own file", (_, body, root) => {
     for (const chapter of [body, body.replaceAll("\n", "\r\n")]) {
-      const { fixture, paper, single, saved } = project(chapter, root);
+      const { fixture, paper, session } = project(chapter, root);
       using f = fixture;
       const main = f.root.getSnapshot().draftSource;
       const typed = " in אב";
@@ -303,8 +295,17 @@ describe("across project files", () => {
       const label = textOf(paper, at).indexOf("Alpha") + 5;
       type(paper, at, label, typed);
       expect(f.chapter.getSnapshot().draftSource).toBe(edited);
-      expect(single.undo).toMatchObject([{ removed: "", inserted: typed }]);
-      expect(saved.undo).toMatchObject([[{ removed: "", inserted: typed }]]);
+      expect(savedInkHistory(session).undo).toMatchObject([{ removed: "", inserted: typed }]);
+      expect(savedProjectHistory(session, [f.root, f.chapter]).undo).toEqual([
+        [
+          {
+            path: f.chapter.target.relativePath,
+            start: chapter.indexOf("Alpha") + 5,
+            removed: "",
+            inserted: typed,
+          },
+        ],
+      ]);
       for (const [redo, expected] of [
         [false, chapter],
         [true, edited],

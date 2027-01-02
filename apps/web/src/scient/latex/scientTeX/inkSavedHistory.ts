@@ -1,10 +1,9 @@
 import type { MarkdownPersistenceLease } from "../../markdownEditor/persistence/markdownPersistenceRegistry";
-import { latexOwnedSourcePatch } from "../latexSourceEditPlan";
+import type { HistoryDelta as Delta, HistoryEntry } from "@scientfactory/scientex";
 import type { SourceSessionHistory } from "../sourceSessionHistory";
 import type { createInkSession } from "./inkDocument";
 
 type Session = ReturnType<typeof createInkSession>;
-type Delta = { start: number; removed: string; inserted: string };
 type Steps = { undo: Delta[]; redo: Delta[] };
 type Saved = Steps & { source: string; revision: string; savedAt: number };
 
@@ -86,63 +85,37 @@ export function cacheHistory(key: string, value?: Saved | { savedAt: number; pro
   });
 }
 
-// A saved window may start inside a burst. Never consume an unrelated
-// predecessor, or carry a merge across a change in physical ownership.
-export function mergeInkTyping<T extends Delta>(
-  previous: T | undefined,
-  next: T,
-  prefix: string | undefined,
+// Persist only a contiguous window around the live cursor. Never skip a
+// large or unbound edit to reach an older one at now meaningless offsets.
+export function historyWindow<T>(
+  session: Pick<Session, "historyEntries">,
+  read: (entry: HistoryEntry) => T | undefined,
+  size: (value: T) => number,
 ) {
-  if (
-    prefix === undefined ||
-    !previous ||
-    next.removed ||
-    previous.inserted !== prefix ||
-    previous.start + prefix.length !== next.start
-  )
-    return null;
-  return { ...previous, inserted: prefix + next.inserted };
+  function window(forward: boolean) {
+    const values: T[] = [];
+    let remaining = maxChars;
+    for (const entry of session.historyEntries(forward)) {
+      const value = read(entry);
+      if (value === undefined) break;
+      remaining -= size(value);
+      if (remaining < 0) break;
+      values.push(value);
+      if (values.length === maxSteps) break;
+    }
+    return values.reverse();
+  }
+  return { undo: window(false), redo: window(true) };
 }
 
-export function advanceInkHistory(
-  steps: Steps,
-  change: ReturnType<Session["historyChange"]>,
-  applied: Delta,
-  prefix?: string,
-) {
-  if (change === "reset") {
-    steps.undo.length = steps.redo.length = 0;
-    return;
-  }
-  const undoing = change === "undo";
-  const delta = undoing
-    ? { start: applied.start, removed: applied.inserted, inserted: applied.removed }
-    : applied;
-  if (change === "edit") steps.redo.length = 0;
-  else {
-    const stack = steps[change];
-    const last = stack.pop();
-    // The live stack can reach further back than the stored window.
-    if (
-      !last ||
-      last.start !== delta.start ||
-      last.removed !== delta.removed ||
-      last.inserted !== delta.inserted
-    )
-      stack.length = 0;
-  }
-  const target = undoing ? steps.redo : steps.undo;
-  const combined = change === "edit" && mergeInkTyping(target.at(-1), delta, prefix);
-  if (combined) target[target.length - 1] = combined;
-  else target.push(delta);
-  let size = target.reduce((total, item) => total + cost(item), 0);
-  while (target.length > maxSteps || size > maxChars) size -= cost(target.shift()!);
+export function savedInkHistory(session: Pick<Session, "historyEntries">) {
+  return historyWindow(session, ({ delta }) => delta, cost);
 }
 
 const live = new WeakMap<
   SourceSessionHistory,
   {
-    steps: Steps;
+    dirty: boolean;
     source: string;
     version: number;
     documentId: string;
@@ -168,19 +141,19 @@ export function trackInkHistory(
     previous.generation === generation;
   const record = {
     source: initial.source,
-    steps: resume ? previous.steps : { undo: [], redo: [] },
+    dirty: resume && previous.dirty,
     version: state.editVersion,
     generation,
     documentId: lease.documentId,
   };
   live.set(owner, record);
   let active = true;
-  let dirty = false;
   const path = lease.target.relativePath;
   const confirmed = () => {
     const now = lease.getSnapshot();
     if (
       !active ||
+      !session.valid() ||
       !owner.ownsHistory ||
       generation !== owner.historyState().generation ||
       path !== lease.target.relativePath ||
@@ -197,67 +170,44 @@ export function trackInkHistory(
     return now.baselineRevision;
   };
   const revision = confirmed();
-  if (revision && session.valid() && (!previous || resume)) {
+  if (revision && !record.dirty && (!previous || resume)) {
     void cacheHistory(key)
       .then((row) => {
-        if (!active || initial !== session.current() || confirmed() !== revision) return;
+        if (initial !== session.current() || confirmed() !== revision) return;
         const saved = matchingInkHistory(row, initial.source, revision);
-        if (saved && session.restoreHistory(saved.undo, saved.redo)) {
-          record.steps = saved;
-          restored();
-        }
+        if (saved && session.restoreHistory(saved.undo, saved.redo)) restored();
       })
       .catch(() => {}); // Unavailable browser storage leaves session history intact.
   }
   const save = () => {
-    if (!dirty) return;
+    if (!record.dirty) return;
     const revision = confirmed();
     if (!revision) return;
-    dirty = false;
-    const { undo, redo } = record.steps;
+    record.dirty = false;
     void cacheHistory(key, {
       source: record.source,
       revision,
       savedAt: Date.now(),
-      undo: undo.slice(),
-      redo: redo.slice(),
+      ...savedInkHistory(session),
     }).catch(() => {
       // Retry at the next save. History failure must not block the document.
-      dirty = true;
+      record.dirty = true;
     });
   };
   const unsubscribe = lease.subscribe(save);
   const detach = session.paper.subscribe(() => {
     const next = session.current();
-    if (next.source === record.source && session.historyChange() !== "reset") return;
-    const old = record.source;
-    record.source = next.source;
     const now = lease.getSnapshot();
+    if (next.source === record.source && now.editVersion === record.version) return;
+    record.source = next.source;
     record.version = now.editVersion;
-    if (
-      session.historyChange() === "reset" ||
-      !session.valid() ||
-      now.draftSource !== next.source ||
-      (next.rootSource != null && next.rootSource !== next.source)
-    ) {
-      dirty = false;
-      record.steps = { undo: [], redo: [] };
-      return;
-    }
-    let applied = session.historyDelta();
-    if (!applied) {
-      const patch = latexOwnedSourcePatch(old, 0, old.length, next.source);
-      if (!patch) return;
-      applied = {
-        start: patch.start,
-        removed: old.slice(patch.start, patch.end),
-        inserted: patch.replacement,
-      };
-    }
-    advanceInkHistory(record.steps, session.historyChange(), applied, session.mergedTypingPrefix());
-    dirty = true;
+    record.dirty =
+      session.valid() &&
+      now.draftSource === next.source &&
+      (next.rootSource == null || next.rootSource === next.source);
     save();
   });
+  save();
   return () => {
     save();
     active = false;
