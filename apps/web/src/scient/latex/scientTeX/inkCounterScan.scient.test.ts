@@ -396,6 +396,82 @@ describe("displays", () => {
   const subequations = (body: string) =>
     raw`\begin{subequations}\label{s}${body}\end{subequations}`;
   check({
+    "a row may suppress its own number through a nested command or a copy": [
+      {
+        preamble: raw`\newcommand{\nn}{\nonumber}\newcommand{\suppress}{\nn}\let\blocktag\nonumber`,
+        body: [
+          raw`\begin{align}a&=b\suppress\\c&=d\blocktag\\e&=f\label{a}\end{align}`,
+          equation("z"),
+        ],
+      },
+      "a=1 z=2",
+    ],
+    "a copied command keeps its old meaning and a live alias follows a redefinition": [
+      {
+        preamble: raw`\newcommand{\nn}{\nonumber}\let\saved\nn\newcommand{\useit}{\nn}\renewcommand{\nn}{x}`,
+        body: [raw`\begin{align}a&=b\useit\\c&=d\saved\\e&=f\label{a}\end{align}`, equation("z")],
+      },
+      "a=2 z=3",
+    ],
+    "a redefined original no longer suppresses numbering": [
+      {
+        preamble: raw`\renewcommand{\nonumber}{x}`,
+        body: [raw`\begin{align}a&=b\nonumber\\c&=d\label{a}\end{align}`, equation("z")],
+      },
+      "a=2 z=3",
+    ],
+    "a later definition invalidates previously inert chains": [
+      {
+        preamble: raw`\newcommand{\nn}{x}\newcommand{\indirect}{\nn}`,
+        body: [
+          raw`\begin{align}a&=b\indirect\\c&=d\label{a}\end{align}`,
+          raw`\renewcommand{\nn}{\nonumber}`,
+          raw`\begin{align}a&=b\indirect\\c&=d\label{b}\end{align}`,
+          equation("z"),
+        ],
+      },
+      "a=2 b=3 z=4",
+    ],
+    "an equation's label is captured before a local change to the printed number": [
+      {
+        body: [
+          raw`\begin{equation}\renewcommand{\theequation}{A}a\label{a}\end{equation}`,
+          equation("z"),
+        ],
+      },
+      "a=1 z=2",
+    ],
+    "a starred tag after a copied command": [
+      {
+        preamble: raw`\let\markit\tag`,
+        body: [raw`\begin{align}a&=b\markit*{Here}\label{a}\end{align}`, equation("z")],
+      },
+      "a=Here z=1",
+    ],
+    "row separators inside a matrix opened through a shorthand": [
+      {
+        preamble: raw`\newcommand{\startmat}{\begin{pmatrix}}\newcommand{\stopmat}{\end{pmatrix}}`,
+        body: [raw`\begin{align}a&=\startmat b\\c\stopmat\label{a}\end{align}`, equation("z")],
+      },
+      "a=1 z=2",
+    ],
+    "an alias may appear on every line of a long alignment": [
+      {
+        preamble: raw`\newcommand{\nn}{\nonumber}`,
+        body: [
+          raw`\begin{align}${raw`a&=b\nn\\`.repeat(520)}x&=y\label{a}\end{align}`,
+          equation("z"),
+        ],
+      },
+      "a=1 z=2",
+    ],
+    "an unbounded expansion cannot silently renumber later equations": [
+      {
+        preamble: raw`\newcommand{\looping}{\nonumber\looping}`,
+        body: [raw`\begin{align}a&=b\looping\end{align}`, equation("z")],
+      },
+      "z=?",
+    ],
     "a primitive row end does not request a number": [
       { body: [raw`\begin{align}a&=b\cr c&=d\cr e&=f\label{a}\end{align}`, equation("z")] },
       "a=1 z=2",

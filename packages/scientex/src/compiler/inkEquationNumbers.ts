@@ -42,8 +42,10 @@ function* numberedRows({ env, body }: NumberedDisplay) {
     } else if (command === "nonumber" || command === "notag" || command === "IEEEnonumber") {
       current.suppressed = true;
     } else if (command === "label" || command === "tag") {
-      const starred = command === "tag" && body[token.lastIndex] === "*";
-      const argument = latexSourceArgument(body, token.lastIndex + Number(starred));
+      let at = token.lastIndex;
+      while (/\s/u.test(body[at] ?? "")) at++;
+      const starred = command === "tag" && body[at] === "*";
+      const argument = latexSourceArgument(body, at + Number(starred));
       if (command === "tag") current.tag = { starred, source: argument?.value ?? "" };
       else if (argument && /^[^{}\\%#]+$/u.test(argument.value))
         current.labels.push(argument.value.replace(/\s+/gu, " "));

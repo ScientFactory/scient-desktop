@@ -52,8 +52,8 @@ interface NumberingShorthands extends DisplayShorthands {
   readonly preamble: string;
   readonly commands: Map<string, Meaning>;
   readonly environments: Map<string, OwnEnvironment>;
-  /** Whether a command of the document's own can bear on a number. */
-  readonly relevant: Map<string, boolean>;
+  /** Names known to have no effect on numbering, including their dependencies. */
+  readonly inert: Set<string>;
   /** What an earlier source left open, and the text to read it again from. */
   unclosed?: { readonly env: string; readonly text: string } | undefined;
 }
@@ -64,7 +64,7 @@ const noShorthands = (preamble = ""): NumberingShorthands => ({
   preamble,
   commands: new Map(),
   environments: new Map(),
-  relevant: new Map(),
+  inert: new Set(),
 });
 
 /** The author's own commands and environments, to follow wherever the document calls them. */
@@ -87,8 +87,6 @@ const LABEL = /\\label\s*\{([^{}\\%#]+)\}/gu;
 export const labelsIn = (source: string) =>
   Array.from(source.matchAll(LABEL), (match) => match[1]!.replace(/\s+/gu, " "));
 
-const ROW_MARK =
-  /\\\\|\\(?:label|tag|nonumber|notag|IEEEnonumber|IEEEyesnumber|IEEEyessubnumber)(?![A-Za-z])/u;
 /** What cannot stand inside a display. */
 const HEADING = new RegExp(`\\\\(?:${[...HEADING_LEVELS.keys()].join("|")})(?![A-Za-z@])`, "u");
 /** The displays that can hold a number. `subequations` is read as an environment of displays. */
@@ -110,7 +108,7 @@ const APPENDIX = words("appendix appendices");
 /** Every other command read below. */
 const STRUCTURE = words(
   "begin end begingroup endgroup bgroup egroup label else or fi setsecnumdepth maxsecnumdepth " +
-    "@startsection @ifstar secdef",
+    "@startsection @ifstar secdef tag nonumber notag cr IEEEnonumber IEEEyesnumber IEEEyessubnumber",
 );
 const READ = new Set([
   ...HEADING_LEVELS.keys(),
@@ -154,23 +152,111 @@ const isRead = (name: string) =>
   ARGUMENT_BRANCHES.test(name) ||
   /^(?:if|scient@)/u.test(name);
 
-/** Whether a command can bear on a number, itself or through the document's own definitions. */
+/** Follow aliases without using the JS call stack. Cache even an unknown name:
+ * a later definition of it can change a previously visited command. */
 function bearsOnNumbers(name: string, own: NumberingShorthands): boolean {
-  const meaning = own.commands.get(name);
-  if (!meaning) return own.hidden.has("\\" + name) || isRead(name);
-  if (meaning.kind === "builtin") return isRead(meaning.name);
-  const known = own.relevant.get(name);
-  if (known !== undefined) return known;
-  // A definition that names itself adds nothing it does not already say.
-  own.relevant.set(name, false);
-  const result = own.hidden.has("\\" + name) || relevant(meaning.body, own);
-  own.relevant.set(name, result);
-  return result;
+  if (own.inert.has(name)) return false;
+  const pending = [name];
+  const seen = new Set<string>();
+  while (pending.length) {
+    const word = pending.pop()!;
+    if (own.inert.has(word) || seen.has(word)) continue;
+    seen.add(word);
+    const meaning = own.commands.get(word);
+    if (meaning?.kind === "builtin") {
+      if (isRead(meaning.name)) return true;
+      continue;
+    }
+    if (own.hidden.has("\\" + word)) return true;
+    if (!meaning) {
+      if (isRead(word)) return true;
+      continue;
+    }
+    for (const [token, child] of meaning.body.matchAll(/\\(?:([A-Za-z@]+)|[^])/gu)) {
+      if (token === "\\\\") return true;
+      if (child) pending.push(child);
+    }
+  }
+  for (const word of seen) own.inert.add(word);
+  return false;
 }
-const relevant = (source: string, own: NumberingShorthands) =>
-  Array.from(source.matchAll(/\\(?:([A-Za-z@]+)|[^])/gu)).some(
-    ([, name]) => !!name && bearsOnNumbers(name, own),
-  );
+function relevant(source: string, own: NumberingShorthands) {
+  for (const [token, name] of source.matchAll(/\\(?:([A-Za-z@]+)|[^])/gu))
+    if (token === "\\\\" || (name && bearsOnNumbers(name, own))) return true;
+  return false;
+}
+
+/** Expand only calls that can change a row, including a nested matrix or a
+ * counter in an argument. A copied primitive keeps its meaning even if the
+ * original name is later redefined. Never count a partially expanded display. */
+function displayBody(body: string, own: NumberingShorthands): string | undefined {
+  const call = /\\(?:([A-Za-z@]+)|[^])/gu;
+  // One limit bounds output growth and another bounds the work of splicing
+  // nested calls back onto the unprocessed input, even for a recursive call.
+  let budget = EXPANSION_LIMIT + body.length * 4;
+  let remainingWork = EXPANSION_LIMIT * CALL_LIMIT;
+  let from = 0;
+  let result = "";
+  for (let match; (match = call.exec(body));) {
+    const name = match[1];
+    if (!name) continue;
+    const meaning = own.commands.get(name);
+    if (!meaning) {
+      if (COPIERS.has(name)) return;
+      if (DEFINERS.has(name)) {
+        const def = definitionAt(body, call.lastIndex, name);
+        // Do not read row markers out of a definition. When it changes
+        // numbering we would need to follow its scope inside the display.
+        if (
+          !def ||
+          def.environment ||
+          bearsOnNumbers(def.name, own) ||
+          relevant(def.body.value, own)
+        )
+          return;
+        call.lastIndex = def.end;
+      }
+      continue;
+    }
+    const affects = isRead(name) || bearsOnNumbers(name, own);
+    if (!affects && (meaning.kind !== "macro" || !meaning.parameters.length)) continue;
+    if (meaning.kind === "opaque") return;
+    const copy = meaning.kind === "builtin";
+    const expansion = copy
+      ? { text: "\\" + meaning.name, given: "", end: call.lastIndex }
+      : expand(body, call.lastIndex, meaning.parameters, meaning.body);
+    if (!expansion) {
+      if (affects) return;
+      continue;
+    }
+    if (!affects && !relevant(expansion.given, own)) {
+      call.lastIndex = expansion.end;
+      continue;
+    }
+    budget -= expansion.text.length + 1;
+    if (budget < 0) return;
+    result += body.slice(from, match.index);
+    const replacement = expansion.text + (/\\[A-Za-z@]+$/u.test(expansion.text) ? " " : "");
+    // A nested shorthand may consume arguments that follow the outer call.
+    if (!copy && containsOwnCommand(expansion.text, own)) {
+      remainingWork -= body.length - match.index;
+      if (remainingWork < 0) return;
+      body = replacement + body.slice(expansion.end);
+      from = call.lastIndex = 0;
+    } else {
+      result += replacement;
+      from = call.lastIndex = expansion.end;
+    }
+  }
+  return from || result ? result + body.slice(from) : body;
+}
+
+function containsOwnCommand(body: string, own: NumberingShorthands) {
+  for (const [, name] of body.matchAll(/\\(?:([A-Za-z@]+)|[^])/gu)) {
+    if (name && (own.commands.has(name) || DEFINERS.has(name) || COPIERS.has(name))) return true;
+  }
+  return false;
+}
 
 /** One argument of a call: a group, or the single token TeX takes without one. */
 function argumentAt(source: string, at: number) {
@@ -377,7 +463,9 @@ export function* numberingParts(
   function define(name: string, meaning: Meaning | undefined) {
     if (meaning) own.commands.set(name, meaning);
     else own.commands.delete(name);
-    own.relevant.clear();
+    // An unrelated local definition need not invalidate all other commands.
+    // Replacing any known dependency that could affect numbering still must.
+    if (own.inert.delete(name) && bearsOnNumbers(name, own)) own.inert.clear();
   }
   /** Installs a definition, for as long as its group lasts. */
   function install(name: string, meaning: Meaning, global: boolean) {
@@ -410,22 +498,6 @@ export function* numberingParts(
       grouped: argument(),
     });
   }
-  /** A display with the calls written out that hold its row breaks, labels or tags. */
-  const rowsOf = (body: string) => {
-    const call = /\\(?:([A-Za-z@]+)|[^])/gu;
-    for (let match, count = 0; (match = call.exec(body)) && count < CALL_LIMIT;) {
-      const meaning = match[1] && own.commands.get(match[1]);
-      if (!meaning || meaning.kind !== "macro") continue;
-      const marks = ROW_MARK.test(meaning.body);
-      if (!marks && !meaning.parameters.length) continue;
-      const expansion = expand(body, call.lastIndex, meaning.parameters, meaning.body);
-      if (!expansion || !(marks || /\\\\/u.test(expansion.given))) continue;
-      count++;
-      body = `${body.slice(0, match.index)}${expansion.text} ${body.slice(expansion.end)}`;
-      call.lastIndex = match.index;
-    }
-    return body.replace(/\\IEEEnonumber(?![A-Za-z])/gu, "\\nonumber");
-  };
   /** Where what opened before `from` ends in this source, in LaTeX's words or the author's. */
   const closing = (env: string, from: number) => {
     const ending = endsDisplay(env);
@@ -513,8 +585,13 @@ export function* numberingParts(
     if (whole === "\\[") {
       // Without `\tag` such a display has no number, and its labels name what surrounds it.
       const last = source.indexOf("\\]", end);
-      const body = last < 0 ? "" : source.slice(end, last);
+      const body = last < 0 ? "" : displayBody(source.slice(end, last), own);
       owner = "";
+      if (body === undefined) {
+        token.lastIndex = last + 2;
+        yield UNCOUNTED;
+        continue;
+      }
       if (!/\\tag(?![A-Za-z])/u.test(body)) continue;
       token.lastIndex = last + 2;
       yield { kind: "display", env: "equation*", body };
@@ -568,9 +645,9 @@ export function* numberingParts(
           return;
         }
         token.lastIndex = ending.to;
-        let body = rowsOf(source.slice(from, ending.from));
+        let body = displayBody(source.slice(from, ending.from), own);
         // IEEEtran letters these rows without stepping the counter as other rows do.
-        if (/\\IEEEyes(?:sub)?number(?![A-Za-z])/u.test(body)) {
+        if (body === undefined || /\\IEEEyes(?:sub)?number(?![A-Za-z])/u.test(body)) {
           yield UNCOUNTED;
           continue;
         }
