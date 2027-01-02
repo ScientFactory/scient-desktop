@@ -1,10 +1,26 @@
 import { fieldRange, fieldText } from "./fieldRange";
-import type { InkDocument, InkSelection } from "@scientfactory/scientex/display";
+import type { InkBlock, InkDocument, InkSelection } from "@scientfactory/scientex/display";
 import type { createSearch } from "./search";
 import type { Paragraph } from "./layout";
 
 type Rows = ReadonlyMap<number, { element: HTMLElement; plan: Paragraph | null }>;
 type Span = InkSelection;
+
+/** Selection in display coordinates, shared by the canvas and MathML. */
+export function printedRange(fields: InkBlock["fields"], i: number, selection: Span) {
+  const { from, to, printedFrom, printedTo } = selection;
+  const first = i === from.block ? from.field : 0;
+  const last = i === to.block ? to.field : fields.length - 1;
+  const start = fields[first],
+    end = fields[last];
+  if (!start || !end) return null;
+  return {
+    first,
+    last,
+    from: i === from.block ? (printedFrom ?? start.from + from.caret) : 0,
+    to: i === to.block ? (printedTo ?? end.from + to.caret) : Infinity,
+  };
+}
 
 // Delimiters have no editable field. Include them when a drag leaves
 // their grid, keeping selections within the same grid local to its cells.
@@ -104,11 +120,14 @@ export function createHighlights(
       // One highlight across the selected part of a formula, including
       // intervening operators, fences and fraction rules.
       const formulas = new Map<Element, Range>();
-      const sf = i === selection.from.block ? selection.from.field : 0;
-      const ef = i === selection.to.block ? selection.to.field : fields.length - 1;
-      for (const el of row.element.querySelectorAll("[data-ink-field]")) {
-        const f = Number(el.getAttribute("data-ink-field"));
-        if (f < sf || f > ef) continue;
+      const span = printedRange(fields, i, selection);
+      if (!span) continue;
+      const { first: sf, last: ef, from: lo, to: hi } = span;
+      for (const el of row.element.querySelectorAll("[data-ink-field],[data-ink-symbol]")) {
+        const symbol = el.getAttribute("data-ink-symbol");
+        const f = symbol === null ? Number(el.getAttribute("data-ink-field")) : -1;
+        if (symbol === null ? f < sf || f > ef : Number(symbol) < lo || Number(symbol) >= hi)
+          continue;
         const len = fieldText(el).length;
         const startOffset = Math.min(
           len,

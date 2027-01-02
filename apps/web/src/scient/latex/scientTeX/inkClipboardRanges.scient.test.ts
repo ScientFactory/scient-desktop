@@ -89,6 +89,11 @@ it.each([
   "\\text{foo}",
   "\\sqrt{\\hat{k}}",
   "\\frac{\\vec x}{\\hat y}",
+  "{\\cal L}",
+  "{\\color{red}x}",
+  "{\\bf x}",
+  "{x^2}",
+  "{\\frac12}",
   "x^2",
   "x^a_b",
 ])("a range touching %s keeps the entire neighbouring atom", (atom) => {
@@ -109,6 +114,62 @@ it.each([
     expect(paper.paste!(paper.revision, from, to, replacement)).toBe(true);
     verify(edit, body, before ? body.replace("$a", "$r") : body.replace("+c$", "r$"));
   }
+});
+
+it("includes the fixed edge of a formula in what is copied, deleted and replaced", () => {
+  for (const [atom, printed, leading] of [
+    ["\\alpha_i", "αi", true],
+    ["\\sum_{i}^n", "∑in", true],
+    ["\\nabla^2", "∇2", true],
+    ["\\mathbf{x\\beta}", "xβ", false],
+    ["\\left\\langle x\\right\\rangle", "⟨ x⟩", true],
+    ["\\pmod{n}", "(mod\u2003n)", false],
+  ] as const) {
+    const body = `שלום $a${atom}+c$ end.`;
+    const edit = session(body);
+    const { paper } = edit;
+    const fields = paper.block(0).fields;
+    const i = fields.findIndex((field) => field.text === "+c");
+    const a = leading ? point(1, 1) : point(i - 1, fields[i - 1]!.text.length);
+    const b = leading ? point(2) : point(i);
+    // The low-level edit API may refuse an unexpanded range. It must never
+    // insert beside the symbol or edit just the editable part of its command.
+    expect(paper.replaceSelection!(0, a, b, "z"), atom).toBe(false);
+    expect(paper.paste!(0, a, b, replacement), atom).toBe(false);
+    expect(edit.source()).toBe(source(body));
+    const { from, to } = paper.selectionBounds!(a, b);
+    const clip = paper.clipboard!(0, from, to)!;
+    expect(clip, atom).toMatchObject({ plain: printed, markup: `$${atom}$` });
+    expect(clip.html, atom).toContain(printed);
+    for (const text of ["", "z", "r"]) {
+      const ok =
+        text === "r"
+          ? paper.paste!(paper.revision, from, to, replacement)
+          : paper.replaceSelection!(paper.revision, from, to, text);
+      expect(ok, atom).toBe(true);
+      verify(edit, body, body.replace(atom, text));
+    }
+  }
+});
+
+it("keeps the annotation separate from the body of a brace", () => {
+  for (const atom of ["\\underbrace{x}_{y}", "\\overbrace{x}^{y}"]) {
+    const body = `Let $a${atom}+c$ end.`;
+    const edit = session(body);
+    const { paper } = edit;
+    expect(paper.replaceSelection!(0, point(2), point(3), "")).toBe(false);
+    const { from, to } = paper.selectionBounds!(point(2), point(3));
+    expect(paper.clipboard!(0, from, to)?.markup).toBe(`$${atom}$`);
+    expect(paper.replaceSelection!(0, from, to, "")).toBe(true);
+    verify(edit, body, body.replace(atom, ""));
+  }
+});
+
+it("inserts after the last bare argument when replacing the gap between fields", () => {
+  const body = "Let $a\\alpha_i+c$ end.";
+  const edit = session(body);
+  expect(edit.paper.replaceSelection!(0, point(2, 1), point(3), "z")).toBe(true);
+  verify(edit, body, "Let $a\\alpha_iz+c$ end.");
 });
 
 it("refuses an unnormalized cut through half of a bare fraction", () => {

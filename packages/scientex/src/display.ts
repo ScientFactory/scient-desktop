@@ -598,6 +598,9 @@ export interface InkSelection {
   matrix?: "cell" | "grid";
   from: InkPoint;
   to: InkPoint;
+  /** Display offsets of fixed symbols selected beyond the editable endpoints. */
+  printedFrom?: number;
+  printedTo?: number;
   cells?: { top: number; bottom: number; left: number; right: number };
 }
 export interface InkClipboardPayload {
@@ -662,7 +665,12 @@ export interface InkDocument {
   replaceFields?(revision: number, updates: readonly { point: InkPoint; text: string }[]): boolean;
   selectionSteps?(point: InkPoint): readonly InkSelection[];
   selectionBounds?(from: InkPoint, to: InkPoint): InkSelection;
-  selection?(version: number, from: InkPoint, to: InkPoint): string | null;
+  selection?(
+    version: number,
+    from: InkPoint,
+    to: InkPoint,
+    unit?: InkSelection["unit"],
+  ): string | null;
   replaceCells?(
     version: number,
     from: InkPoint,

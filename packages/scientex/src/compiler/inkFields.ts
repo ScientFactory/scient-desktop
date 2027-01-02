@@ -102,6 +102,9 @@ export class BlockState {
     from: number;
     to: number;
     split?: number;
+    /** Printed symbols outside the first and last editable fields of this object. */
+    printedFrom?: number;
+    printedTo?: number;
     matrix?: "cell" | "grid";
     operatorEnd?: number;
   }[] = [];
@@ -373,12 +376,16 @@ export function registerCell(
   flow = false,
   tableCell = false,
 ) {
+  // Empty symbols (for example a color declaration) occupy an internal
+  // position but contribute nothing to a visible selection.
+  let symbols: Extract<InkNode, { kind: "symbol" }>[] | undefined;
   function visit(
     n: InkNode,
     part?: "numerator" | "denominator",
     styles: readonly InkStyle[] = [],
   ): void {
     const first = state.fields.length;
+    const firstSymbol = symbols?.length ?? 0;
     let split: number | undefined;
     switch (n.kind) {
       case "symbol":
@@ -405,6 +412,7 @@ export function registerCell(
         n.from = state.offset;
         n.to = state.offset + n.text.length;
         state.offset = n.to + 1;
+        if (n.kind === "symbol" && n.text) (symbols ??= []).push(n);
         if (n.kind === "run") {
           if (n.upright) (state.textArgumentRanges ??= new Set()).add(base + from);
           if (bareArguments.has(n)) (state.singleTokenRanges ??= new Set()).add(base + from);
@@ -467,7 +475,10 @@ export function registerCell(
           n.items = items;
         }
         for (const child of n.items) visit(child, part, nextStyles);
-        if (n.annotation) visit(n.annotation, part, nextStyles);
+        if (n.annotation) {
+          split = state.fields.length;
+          visit(n.annotation, part, nextStyles);
+        }
         break;
       }
       case "grid":
@@ -504,13 +515,19 @@ export function registerCell(
         break;
       }
     }
-    if (first < state.fields.length) {
-      selectionScopes.get(n)?.forEach(({ from, to, matrix, operatorEnd }) =>
+    const scopes = first < state.fields.length && selectionScopes.get(n);
+    if (scopes) {
+      const last = state.fields.length - 1;
+      const head = symbols?.[firstSymbol],
+        tail = symbols?.at(-1);
+      scopes.forEach(({ from, to, matrix, operatorEnd }) =>
         state.scopes.push({
           first,
-          last: state.fields.length - 1,
+          last,
           from: base + from,
           to: base + to,
+          ...(head && head.from < state.fields[first]!.from ? { printedFrom: head.from } : {}),
+          ...(tail && tail.from > state.fields[last]!.from ? { printedTo: tail.to } : {}),
           ...(split !== undefined ? { split } : {}),
           ...(matrix ? { matrix } : {}),
           ...(operatorEnd !== undefined ? { operatorEnd: base + operatorEnd } : {}),

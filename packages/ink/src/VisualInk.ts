@@ -6,7 +6,7 @@ import { caretBounds, editingBounds, guideMargin } from "./ink/mathGuides";
 import { adjacentLine, caretEdge, lineBoundary, lineCaret } from "./ink/lineNavigation";
 import { verticalMathField } from "./ink/mathNavigation";
 import { citationAt, type MathRenderer } from "./ink/nodes";
-import { createHighlights } from "./ink/highlights";
+import { createHighlights, printedRange } from "./ink/highlights";
 import { fieldRange } from "./ink/fieldRange";
 import { readViewState, type InkViewState } from "./ink/viewState";
 import { bindClipboard } from "./ink/clipboard";
@@ -558,15 +558,7 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
   const { currentSearchState, matchesInBlock } = search;
   function bounds(i: number) {
     if (!selection || i < selection.from.block || i > selection.to.block) return null;
-    const fields = paper.block(i).fields;
-    if (!fields.length) return null;
-    const startField = i === selection.from.block ? fields[selection.from.field] : fields[0];
-    const endField = i === selection.to.block ? fields[selection.to.field] : fields.at(-1);
-    if (!startField || !endField) return null;
-    const from = startField.from + (i === selection.from.block ? selection.from.caret : 0);
-    const to =
-      endField.from + (i === selection.to.block ? selection.to.caret : endField.text.length);
-    return { from, to };
+    return printedRange(paper.block(i).fields, i, selection);
   }
   let conversion: number | undefined;
   let detached = false;
@@ -1764,9 +1756,12 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
     const backward = pointBefore(end, start);
     const a = backward ? end : start,
       b = backward ? start : end;
-    const bounds =
+    // Shift+Arrow crosses a style change one character at a time. A formula
+    // has fixed symbols and argument boundaries just as it does during a drag.
+    const local = characterStep && a.block === b.block ? paper.block(a.block) : undefined;
+    const bounds: InkSelection =
       exact ??
-      (characterStep && a.block === b.block && !paper.block(a.block).table
+      (local && !local.table && !local.fields[a.field]?.math && !local.fields[b.field]?.math
         ? { from: a, to: b }
         : (paper.selectionBounds?.(a, b) ?? { from: a, to: b }));
     // A captured drag can span hundreds of pages. While the pointer moves,
@@ -1791,7 +1786,7 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
       highlightNativeRange();
       return true;
     }
-    const text = paper.selection(version, bounds.from, bounds.to);
+    const text = paper.selection(version, bounds.from, bounds.to, bounds.unit);
     if (text === null) return false;
     selection = { ...bounds, anchor: start, head: end };
     marks.replaceChildren();

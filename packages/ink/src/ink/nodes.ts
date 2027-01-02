@@ -617,6 +617,8 @@ export function createNodeRenderer(
         spaceFormula(n, display ? "display" : "text", spacing);
       const drawn = drawNode(n, inMath, face, face === outer ? render : drawIn(face));
       if (inMath && n.kind !== "run") spaceAtom(drawn, spacing.get(n)?.get(0));
+      if (inMath && n.kind === "symbol" && n.text)
+        drawn.setAttribute("data-ink-symbol", String(n.from));
       return drawn;
     };
   }

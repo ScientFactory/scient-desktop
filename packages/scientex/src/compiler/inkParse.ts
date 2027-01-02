@@ -2486,6 +2486,9 @@ export function parseMath(
       // Braces make one ordinary atom of their contents, as in `1{,}000` and `n{=}1`.
       if (grouped && !open && printsSign(base))
         base = { kind: "row", mathClass: "ordinary", items: [base] };
+      // This is a standalone group in a row. The braces around a command's
+      // argument are consumed by its reader and belong to that command.
+      if (source[baseStart] === "{" && !delimiter) scoped(base, baseStart, pos);
       const modifier = /^\s*\\(limits|nolimits|displaylimits)(?![A-Za-z])\s*/u.exec(
         source.slice(pos, end),
       );

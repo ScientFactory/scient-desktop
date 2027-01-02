@@ -205,6 +205,14 @@ function groupArgument(entry: Entry, field: number, start: number, end: number, 
   };
 }
 
+const styleTags = {
+  bold: "strong",
+  italic: "em",
+  underline: "u",
+  code: "code",
+  strike: "s",
+} as const;
+
 function escapeHtml(text: string): string {
   return text
     .replaceAll("&", "&amp;")
@@ -272,15 +280,26 @@ export function createClipboard(
 
   // Fixed display symbols have no editable field. Preserve those between
   // selected fields without putting source markup in external clipboard text.
-  function interveningSymbols(entry: Entry, start: number, end: number) {
-    if (start === end || !entry.view.tree) return undefined;
+  function interveningSymbols(
+    entry: Entry,
+    start: number,
+    end: number,
+    printedFrom?: number,
+    printedTo?: number,
+  ) {
+    if ((start === end && printedFrom === undefined && printedTo === undefined) || !entry.view.tree)
+      return undefined;
     const symbols = new Map<number, string>();
     let field = 0;
     function visit(node: InkNode | null | undefined) {
       if (!node) return;
       switch (node.kind) {
         case "symbol":
-          if (field > start && field <= end)
+          if (
+            (field > start && field <= end) ||
+            (field === start && printedFrom !== undefined && node.from >= printedFrom) ||
+            (field === end + 1 && printedTo !== undefined && node.to <= printedTo)
+          )
             symbols.set(field, (symbols.get(field) ?? "") + node.text);
           break;
         case "run":
@@ -329,72 +348,51 @@ export function createClipboard(
     return prev?.column !== next?.column ? "\t" : "";
   }
 
-  function blockPlainSlice(
+  // Copy and the native selection must agree about fixed symbols. Build
+  // both clipboard formats in one pass, skipping markup while a drag moves.
+  function blockSlice(
     entry: Entry,
     startField: number,
     startCaret: number,
     endField: number,
     endCaret: number,
+    printedFrom?: number,
+    printedTo?: number,
+    html?: string[],
   ): string {
-    const symbols = interveningSymbols(entry, startField, endField);
-    const fs = entry.view.fields;
-    if (!fs.length) return entry.view.title?.join(" ") ?? "";
-    const parts: string[] = [];
-    for (let f = startField; f <= endField && f < fs.length; f++) {
-      const text = fs[f]!.text;
-      const a = f === startField ? startCaret : 0;
-      const z = f === endField ? endCaret : text.length;
-      parts.push(cellBreak(entry, f, startField), symbols?.get(f) ?? "", text.slice(a, z));
-    }
-    return parts.join("");
-  }
-
-  function blockHtmlSlice(
-    entry: Entry,
-    startField: number,
-    startCaret: number,
-    endField: number,
-    endCaret: number,
-  ): string {
-    const symbols = interveningSymbols(entry, startField, endField);
     const fs = entry.view.fields;
     if (!fs.length) {
-      const title = entry.view.title?.map(escapeHtml).join("<br>");
-      return title ? `<h1>${title}</h1>` : "";
+      const title = entry.view.title;
+      if (title) html?.push(`<h1>${title.map(escapeHtml).join("<br>")}</h1>`);
+      return title?.join(" ") ?? "";
     }
-    const pieces: string[] = [];
+    const symbols = interveningSymbols(entry, startField, endField, printedFrom, printedTo);
+    const parts: string[] = [];
+    const tag = entry.view.heading ? `h${Math.min(6, Math.max(1, entry.view.heading.level))}` : "p";
+    html?.push(`<${tag}>`);
     for (let f = startField; f <= endField && f < fs.length; f++) {
       const field = fs[f]!;
       const raw = field.text.slice(
         f === startField ? startCaret : 0,
         f === endField ? endCaret : field.text.length,
       );
+      const separator = cellBreak(entry, f, startField);
+      const prefix = symbols?.get(f) ?? "";
+      parts.push(separator, prefix, raw);
+      if (!html) continue;
+      if (separator) html.push(separator === "\n" ? "<br>" : "&#9;");
       let chunk = escapeHtml(raw);
-      if (field.styles?.length) {
-        for (const s of field.styles) {
-          const tag =
-            s === "bold"
-              ? "strong"
-              : s === "italic"
-                ? "em"
-                : s === "underline"
-                  ? "u"
-                  : s === "code"
-                    ? "code"
-                    : "s";
+      if (field.styles) {
+        for (const style of field.styles) {
+          const tag = styleTags[style];
           chunk = `<${tag}>${chunk}</${tag}>`;
         }
       }
-      const separator = cellBreak(entry, f, startField);
-      if (separator) pieces.push(separator === "\n" ? "<br>" : "&#9;");
-      pieces.push(escapeHtml(symbols?.get(f) ?? ""), chunk);
+      html.push(escapeHtml(prefix), chunk);
     }
-    const inner = pieces.join("");
-    if (entry.view.heading) {
-      const tag = `h${Math.min(6, Math.max(1, entry.view.heading.level))}`;
-      return `<${tag}>${inner}</${tag}>`;
-    }
-    return `<p>${inner}</p>`;
+    const suffix = symbols?.get(endField + 1) ?? "";
+    html?.push(escapeHtml(suffix), `</${tag}>`);
+    return parts.join("") + suffix;
   }
 
   function overlapsProtected(entry: Entry, from: number, to: number) {
@@ -558,8 +556,8 @@ export function createClipboard(
     const entry = blocks[point.block]!;
     const { fields, table } = entry.view;
     const outside = point.block !== other.block;
-    function boundary(field: number, offset: number, head: boolean) {
-      return { field, offset, caret: head ? 0 : fields[field]!.text.length };
+    function boundary(field: number, offset: number, head: boolean, printed?: number) {
+      return { field, offset, printed, caret: head ? 0 : fields[field]!.text.length };
     }
     if (outside && (table || entry.block.node.type === "latexDisplayMath") && fields.length) {
       return start ? boundary(0, 0, true) : boundary(fields.length - 1, entry.source.length, false);
@@ -586,13 +584,14 @@ export function createClipboard(
       const field = fields[point.field]!;
       const touches =
         field.math &&
+        (start ? scope.printedTo : scope.printedFrom) === undefined &&
         (field.text.length > 0 || scope.first !== scope.last) &&
         point.field === (start ? scope.last : scope.first) &&
         point.caret === (start ? field.text.length : 0);
       const head = touches ? !start : start;
       result = head
-        ? boundary(scope.first, scope.from, true)
-        : boundary(scope.last, scope.to, false);
+        ? boundary(scope.first, scope.from, true, touches ? undefined : scope.printedFrom)
+        : boundary(scope.last, scope.to, false, touches ? undefined : scope.printedTo);
     }
     return result;
   }
@@ -642,6 +641,8 @@ export function createClipboard(
         return;
       }
       add(scope.first, scope.last, index);
+      if (scope.printedFrom !== undefined) steps.at(-1)!.printedFrom = scope.printedFrom;
+      if (scope.printedTo !== undefined) steps.at(-1)!.printedTo = scope.printedTo;
       if (scope.matrix) steps.at(-1)!.matrix = scope.matrix;
     });
     if (current.cell && table) {
@@ -773,6 +774,8 @@ export function createClipboard(
     return {
       from: left ? { block: from.block, field: left.field, caret: left.caret } : from,
       to: right ? { block: to.block, field: right.field, caret: right.caret } : to,
+      ...(left?.printed !== undefined ? { printedFrom: left.printed } : {}),
+      ...(right?.printed !== undefined ? { printedTo: right.printed } : {}),
     };
   }
   function tableSlice(entry: Entry, cells: NonNullable<InkSelection["cells"]>) {
@@ -803,11 +806,18 @@ export function createClipboard(
     });
     return rows.map((row) => row.join("\t")).join("\n");
   }
-  function selection(version: number, from: InkPoint, to: InkPoint) {
+  function selection(
+    version: number,
+    from: InkPoint,
+    to: InkPoint,
+    unit?: InkSelection["unit"],
+    html?: string[],
+  ) {
     if (!validRange(version, from, to, "read")) return null;
     const bounds = selectionBounds(from, to);
+    const printed = typeof unit === "number" ? blocks[from.block]!.scopes[unit] : bounds;
     if (bounds.cells) return tableSlice(blocks[from.block]!, bounds.cells);
-    if (isPlainRange(from, to)) {
+    if (!html && isPlainRange(from, to)) {
       const parts: string[] = [];
       for (let i = from.block; i <= to.block; i++) {
         const b = blocks[i]!;
@@ -826,7 +836,18 @@ export function createClipboard(
       const sc = i === from.block ? from.caret : 0;
       const ef = i === to.block ? to.field : lastField;
       const ec = i === to.block ? to.caret : lastLen;
-      parts.push(blockPlainSlice(b, sf, sc, ef, ec));
+      parts.push(
+        blockSlice(
+          b,
+          sf,
+          sc,
+          ef,
+          ec,
+          i === from.block ? printed?.printedFrom : undefined,
+          i === to.block ? printed?.printedTo : undefined,
+          html,
+        ),
+      );
     }
     return parts.join("\n\n");
   }
@@ -895,7 +916,8 @@ export function createClipboard(
     to: InkPoint,
     unit?: InkSelection["unit"],
   ): InkClipboardPayload | null {
-    const plainText = selection(version, from, to);
+    const htmlParts: string[] = [];
+    const plainText = selection(version, from, to, unit, htmlParts);
     if (plainText === null) return null;
     const entry = blocks[from.block]!;
     const selected = selectedSource(entry, from, to, unit);
@@ -917,7 +939,7 @@ export function createClipboard(
       );
     }
     if (unit !== undefined && !selected) return null;
-    const cells = unit === undefined && selectionBounds(from, to).cells;
+    const cells = unit === undefined && entry.view.table && selectionBounds(from, to).cells;
     if (cells) {
       // The displayed grid also exists for raw tabulars with no rows on
       // the outer float. Check logical column extents, including spans.
@@ -985,18 +1007,6 @@ export function createClipboard(
       const source = visibleSource(tableMarkup);
       if (restricted) return localCopy(fallback, source);
       return { ...fallback, tableMarkup: source };
-    }
-    const htmlParts: string[] = [];
-    for (let i = from.block; i <= to.block; i++) {
-      const b = blocks[i]!;
-      const lastField = Math.max(0, b.view.fields.length - 1);
-      const lastLen = b.view.fields[lastField]?.text.length ?? 0;
-      const sf = i === from.block ? from.field : 0;
-      const sc = i === from.block ? from.caret : 0;
-      const ef = i === to.block ? to.field : lastField;
-      const ec = i === to.block ? to.caret : lastLen;
-      const part = blockHtmlSlice(b, sf, sc, ef, ec);
-      if (part) htmlParts.push(part);
     }
     const html = htmlParts.join("");
     const fallback = { plain: plainText, ...(html ? { html } : {}) };
@@ -1140,7 +1150,7 @@ export function createClipboard(
     }
     return {
       plain: plainText,
-      ...(markup !== undefined ? { markup } : {}),
+      ...(markup ? { markup } : {}),
       ...(html ? { html } : {}),
     };
   }
@@ -1396,7 +1406,10 @@ export function createClipboard(
       )
         return false;
       const cell = left.owners[from.field];
-      const group = groupArgument(left, from.field, expanded.from, expanded.to, text);
+      const group =
+        from.field === to.field
+          ? groupArgument(left, from.field, expanded.from, expanded.to, text)
+          : undefined;
       const before = group ? left.source.slice(0, group.from) : expanded.prefix;
       const after = group ? left.source.slice(group.to) : expanded.suffix;
       // Selecting across a whole fraction can remove every token between
@@ -1739,9 +1752,10 @@ export function createClipboard(
         (!isBalancedLatexSlice(expanded.prefix) || !isBalancedLatexSlice(expanded.suffix))
       )
         return false;
-      const group = !spanning
-        ? groupArgument(left, from.field, expanded.from, expanded.to, markup)
-        : undefined;
+      const group =
+        !spanning && from.field === to.field
+          ? groupArgument(left, from.field, expanded.from, expanded.to, markup)
+          : undefined;
       if (group) markup = group.text;
       else if (
         !inMath &&

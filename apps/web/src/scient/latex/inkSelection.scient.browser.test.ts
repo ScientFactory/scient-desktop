@@ -63,6 +63,26 @@ function click(el: Element, altKey = false) {
 }
 const expand = "{Control>}a{/Control}";
 const shrink = "{Alt>}{Shift>}{ArrowDown}{/Shift}{/Alt}";
+it("highlights and copies the operator as well as its script with Shift+Arrow", async () => {
+  using f = author("Let $a\\alpha_{ij}+c$ end.");
+  await userEvent.keyboard("{ArrowRight>6/}{Shift>}{ArrowRight}{/Shift}");
+  expect(f.input.value).toBe("αij");
+  expect(copy(f.input)).toBe("$\\alpha_{ij}$");
+  const mark = f.host.querySelector("[data-ink-selection]")!.getBoundingClientRect();
+  const nodes = [
+    ...f.host.querySelectorAll("math [data-ink-symbol], math [data-ink-field]"),
+  ].filter((node) => node.textContent === "α" || node.textContent === "ij");
+  expect(nodes).toHaveLength(2);
+  for (const node of nodes) {
+    const box = node.getBoundingClientRect();
+    expect(mark.left).toBeLessThanOrEqual(box.left + 1);
+    expect(mark.right).toBeGreaterThanOrEqual(box.right - 1);
+  }
+  await userEvent.keyboard("z");
+  expect(f.source()).toBe(f.initial.replace("\\alpha_{ij}", "z"));
+  expect(f.view.history(false)).toBe(true);
+  expect(f.source()).toBe(f.initial);
+});
 it("climbs from a numerator through fraction and inline math, then restores each smaller selection", async () => {
   using f = author("Before $\\frac{12}{34}+x$ after\n\nTail");
   await userEvent.keyboard("{ArrowRight>9/}");

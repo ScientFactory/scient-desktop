@@ -101,6 +101,20 @@ it.each([true, false])(
   },
 );
 
+it("includes the fixed base when a drag ends at the first character of its script", async () => {
+  using f = author("Let $a\\alpha_i+c$ end.");
+  const a = f.host.querySelector('math [data-ink-field="1"]')!;
+  const i = f.host.querySelector('math [data-ink-field="2"]')!;
+  mouse(a, 1, "pointerdown");
+  mouse(i, 0, "pointermove");
+  mouse(i, 0, "pointerup");
+  expect(selected(f.input)).toBe("αi");
+  await userEvent.keyboard("{Delete}");
+  expect(f.source()).toBe(f.initial.replace("\\alpha_i", ""));
+  expect(f.view.history(false)).toBe(true);
+  expect(f.source()).toBe(f.initial);
+});
+
 it("extends the second press in whole words and reverses around the initial word", () => {
   using f = author("First middle last \\textbf{word}");
   const field = f.host.querySelector('[data-ink-field="0"]')!;
