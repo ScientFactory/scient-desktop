@@ -167,6 +167,8 @@ function braceOutline(vertical: boolean, over = false) {
   return layer;
 }
 
+// For engines without grid layout in MathML, such as WebKit, which ignores a
+// grid on a math table. The tags stay in the table and scroll with a long row.
 function numberAlignment(aligned: MathMLElement, numbers: readonly string[]) {
   // The label shares its row with the formula. A fraction or matrix can make
   // that row arbitrarily taller than its neighbours.
@@ -203,6 +205,36 @@ function numberAlignment(aligned: MathMLElement, numbers: readonly string[]) {
   }
 }
 
+// The tags stay outside the scrolling formula, so they share its rows through
+// subgrid. A fraction or matrix can make one row arbitrarily taller than its
+// neighbours, and its tag still sits on that row's baseline.
+function shareRows(body: HTMLElement, aligned: MathMLElement) {
+  // An engine with this display value takes MathML layout from CSS.
+  if (!CSS.supports("display", "math") || !CSS.supports("grid-template-rows", "subgrid"))
+    return false;
+  let box: HTMLElement | MathMLElement | null = aligned;
+  while (box) {
+    box.style.display = "grid";
+    box.style.gridRow = "1/-1";
+    box.style.gridTemplateRows = "subgrid";
+    box.style.alignSelf = "stretch";
+    box = box === body ? null : box.parentElement;
+  }
+  const rows = aligned.children;
+  // Rows with fewer alignment points leave their last columns empty.
+  const columns = Array.from(rows).reduce((size, tr) => Math.max(size, tr.childElementCount), 0);
+  aligned.style.gridTemplateColumns = "repeat(" + columns + ",max-content)";
+  // Share the rows with the cells too. Chromium otherwise aligns a wrapped
+  // tag to a tall row without growing that row to hold it.
+  for (const tr of rows) {
+    tr.setAttribute(
+      "style",
+      "display:grid;grid-column:1/-1;grid-template:subgrid/subgrid;align-items:baseline",
+    );
+  }
+  return true;
+}
+
 export function renderEquationNumber(
   target: HTMLElement,
   draw: DrawNode,
@@ -211,38 +243,48 @@ export function renderEquationNumber(
   tree: NonNullable<InkEmbeddedBlock["tree"]>,
 ) {
   const row = document.createElement("div");
-  row.style.cssText = "display:flex;align-items:center;justify-content:space-between;width:100%";
   // Balance short displays about the page centre. Let a wide formula
-  // consume the left gutter before it has to scroll past the number.
+  // consume the left gutter before it has to scroll beside the number.
+  row.style.cssText =
+    "display:grid;grid-template-columns:minmax(0,1fr) minmax(0,max-content) 1fr;align-items:baseline;width:100%";
   row.style.containerType = "inline-size";
   row.dataset.inkEquation = "";
+  // Math runs left to right in a Hebrew paper, with its tags on the right.
+  row.dir = "ltr";
   const body = document.createElement("div");
-  body.style.cssText = "flex:0 1 auto;min-width:0;scrollbar-width:none";
+  body.style.cssText = "grid-column:2;min-width:0;scrollbar-width:none";
   const formula = formulaElement(true);
   formula.append(draw(tree, true));
   body.append(formula);
   body.dataset.inkScrollable = "";
   body.style.overflowX = "auto";
   body.style.paddingBlock = numbers ? ".37em" : ".14em .28em";
+  row.append(body);
   const aligned = numbers && formula.querySelector<MathMLElement>("[data-ink-aligned]");
-  if (aligned && aligned.children.length === numbers.length) {
+  const perRow = aligned && aligned.children.length === numbers.length;
+  if (perRow && !shareRows(body, aligned)) {
     numberAlignment(aligned, numbers);
-    body.style.flex = "1 1 auto";
-    row.append(body);
+    body.style.gridColumn = "1/-1";
+    target.append(row);
+    return;
+  }
+  if (perRow) {
+    row.style.gridTemplateRows = "repeat(" + numbers.length + ",auto)";
   } else {
     row.dataset.inkEquation = equationNumber;
-    const leftPad = document.createElement("span");
-    leftPad.style.flex = "1 0 0";
+  }
+  for (const [i, number] of (perRow ? numbers : [equationNumber]).entries()) {
+    if (!number) continue;
     const num = document.createElement("span");
+    // A long tag wraps in its own half and leaves the other half to the formula.
+    // Its padding is the minimum gap. Inside the gutter it keeps short
+    // equations centred. A compact line never spreads the formula's rows.
     num.style.cssText =
-      "flex:1 0 0;min-width:max-content;text-align:right;font-size:1em;color:inherit;font-style:normal;font-weight:normal";
-    // Only the label needs a minimum gap. Including it in the label's
-    // intrinsic width preserves symmetric flex gutters on short equations,
-    // while a squeezed display can use the entire empty left gutter.
-    num.style.textIndent = ".5em";
-    row.style.alignItems = "baseline";
-    num.textContent = equationNumber;
-    row.append(leftPad, body, num);
+      "grid-column:3;justify-self:end;box-sizing:border-box;width:max-content;max-width:50cqi;padding-inline-start:.5em;text-align:right;unicode-bidi:plaintext;overflow-wrap:anywhere;line-height:1.05;font-size:1em;color:inherit;font-style:normal;font-weight:normal";
+    num.style.gridRow = String(i + 1);
+    if (perRow) num.dataset.inkEquation = number;
+    num.textContent = number;
+    row.append(num);
   }
   target.append(row);
 }

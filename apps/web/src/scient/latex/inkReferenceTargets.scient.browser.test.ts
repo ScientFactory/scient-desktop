@@ -213,14 +213,15 @@ it("leaves every term and label reachable on a narrow page", () => {
   p.host.style.width = "300px";
   const box = p.host.querySelector<HTMLElement>("[data-ink-scrollable]")!;
   const first = box.querySelector("mi")!;
-  const last = box.querySelector('[data-ink-equation="(2)"]')!;
+  const display = p.host.querySelector("[data-ink-equation]")!;
+  const last = display.querySelector('[data-ink-equation="(2)"]')!;
   expect(first.getBoundingClientRect().left).toBeGreaterThanOrEqual(
     box.getBoundingClientRect().left,
   );
   expect(box.scrollWidth).toBeGreaterThan(box.clientWidth);
   box.scrollLeft = box.scrollWidth;
   expect(last.getBoundingClientRect().right).toBeLessThanOrEqual(
-    box.getBoundingClientRect().right + 1,
+    display.getBoundingClientRect().right + 1,
   );
   expect(p.f.writes).toEqual([]);
 });
