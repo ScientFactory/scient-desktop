@@ -8,7 +8,7 @@ export type NumberFormat =
   | ((at: {
       readonly value: (name: string) => number | undefined;
       /** Outside `\frontmatter` and `\backmatter`. */
-      readonly main: boolean;
+      readonly main: boolean | undefined;
     }) => string | undefined);
 type Formats = Readonly<Record<string, NumberFormat>>;
 
@@ -97,7 +97,7 @@ const BOOK: Rules = { ...CHAPTERS, matter: "chapters" };
 const mainNumber =
   (counter: string): NumberFormat =>
   ({ main }) =>
-    (main ? "\\thechapter." : "") + `\\arabic{${counter}}`;
+    main === undefined ? undefined : (main ? "\\thechapter." : "") + `\\arabic{${counter}}`;
 const KOMA: Rules = {
   ...BOOK,
   formats: { ...CHAPTERS.formats, ...each(["section", "equation"], mainNumber) },

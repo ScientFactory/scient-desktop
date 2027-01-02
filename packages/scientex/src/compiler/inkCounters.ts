@@ -91,7 +91,7 @@ interface CounterState {
   appendix: boolean;
   /** An appendix that took its number from `\appendix` itself, so its `\section` takes none. */
   single: boolean;
-  main: boolean;
+  main: boolean | undefined;
   ownEquation: boolean;
   /** One state, or each that a way through the conditions leaves. */
   number: ReadonlySet<LastNumber>;
@@ -108,6 +108,16 @@ const copyState = (state: CounterState): CounterState => ({
 /** The innermost scope that says what its captions step. */
 const captionScope = (scopes: readonly Scope[]) => scopes.findLast(({ captions }) => captions);
 
+/** Closing a group restores the outermost local definition going out
+ * of scope. A global definition has already cleared those saved entries. */
+function afterGroup(state: CounterState, at: number, name: string) {
+  for (let i = at; i < state.scopes.length; i++) {
+    const saved = state.scopes[i]!.formats;
+    if (saved.has(name)) return saved.get(name);
+  }
+  return state.formats.get(name);
+}
+
 /** What is certain after a condition: only what both ways through it agree on. */
 function agreement(left: CounterState, right: CounterState): CounterState {
   const result = copyState(left);
@@ -121,13 +131,19 @@ function agreement(left: CounterState, right: CounterState): CounterState {
     const restarts = one!.length === two!.length && one!.every((parent) => two!.includes(parent));
     if (!same("formats") || !restarts) result.formats.set(name, UNREADABLE);
   }
+  if (left.main !== right.main) result.main = undefined;
   result.appendix ||= right.appendix;
   result.single ||= right.single;
   result.ownEquation ||= right.ownEquation;
   result.number = new Set([...left.number, ...right.number]);
   result.scopes.length = Math.min(left.scopes.length, right.scopes.length);
   for (const [at, scope] of result.scopes.entries()) {
-    if (!scope.captions && !right.scopes[at]!.captions) continue;
+    const other = right.scopes[at]!;
+    for (const name of new Set([...scope.formats.keys(), ...other.formats.keys()])) {
+      const saved = afterGroup(left, at, name);
+      scope.formats.set(name, saved === afterGroup(right, at, name) ? saved : UNREADABLE);
+    }
+    if (!scope.captions && !other.captions) continue;
     // A way that says nothing here leaves the captions to what surrounds this scope.
     const ways = [left, right].map(({ scopes }) => captionScope(scopes.slice(0, at + 1)));
     scope.captions = [...new Set(ways.flatMap((way) => way?.captions ?? FLOATS))];
@@ -500,6 +516,11 @@ export class DocumentCounters {
     const level = command === "part" && !this.chapters ? 0 : HEADING_LEVELS.get(command)!;
     if (level > depth) return;
     if (single && command === "section") return;
+    if (main === undefined && command === "chapter" && this.numbering.matter !== "none") {
+      // Only the main matter branch may advance the chapter and reset its children.
+      this.mayStep(command);
+      return { number: undefined, reference: undefined };
+    }
     if (!main && command === "chapter") {
       if (this.numbering.matter === "restarts") this.reset(command);
       if (/^(?:chapters|restarts)$/u.test(this.numbering.matter ?? "")) return;

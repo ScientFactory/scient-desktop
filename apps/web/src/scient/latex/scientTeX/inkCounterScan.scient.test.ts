@@ -303,6 +303,23 @@ describe("what LaTeX skips", () => {
 
 // LaTeX takes one branch. Visual cannot tell which, so it keeps what both agree on.
 describe("conditions Visual cannot decide", () => {
+  it("does not trust one branch's chapter or a format that may outlive a group", () => {
+    function both(left: string, right: string, grouped: boolean, expected: string) {
+      for (const [first, second] of [
+        [left, right],
+        [right, left],
+      ]) {
+        const either = raw`\ifnum\day>12\relax ${first}\else ${second}\fi`;
+        const body = [grouped ? `{${either}}` : either, heading("chapter", "c"), equation("a")];
+        expect(references({ class: "book", body }, expected)).toBe(expected);
+      }
+    }
+    const local = raw`\renewcommand\theequation{A\arabic{equation}}`;
+    both(local, "", true, "c=1 a=1.1");
+    both(local, raw`\gdef\theequation{B\arabic{equation}}`, true, "c=1 a=?");
+    both(raw`\mainmatter`, raw`\frontmatter`, false, "c=? a=?");
+  });
+
   check({
     "branches that count alike": [
       {
