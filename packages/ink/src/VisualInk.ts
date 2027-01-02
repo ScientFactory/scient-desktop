@@ -2965,7 +2965,10 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
           }
         }
       }
-      if (search.query) recomputeSearch(true, structureChanged ? undefined : i);
+      if (search.query) {
+        const otherBlocksChanged = dirty?.some((block) => block !== i);
+        recomputeSearch(true, structureChanged || otherBlocksChanged ? undefined : i);
+      }
       if (!structureChanged && i !== point.block) repaint(i);
       if (!active) {
         prose.reset();

@@ -1,4 +1,6 @@
 import type { InkDocument } from "@scientfactory/scientex/display";
+import { GENERATED_SPACE, searchTexts } from "./searchText";
+
 export interface InkSearchState {
   readonly query: string;
   readonly caseSensitive: boolean;
@@ -7,11 +9,33 @@ export interface InkSearchState {
   readonly total: number;
 }
 
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+// Around a space the page added, the source may hold its own: `one \\ two`.
+// Typed spaces otherwise stay literal, so a double space can be found.
+function searchPattern(query: string, caseSensitive: boolean, wholeWord: boolean) {
+  const typed = `[^\\S${GENERATED_SPACE}]`;
+  const literal = query
+    .split(/(\s+)/u)
+    .map((part) =>
+      /^\s/u.test(part)
+        ? `(?:${typed}*${GENERATED_SPACE}\\s*|${typed}{${part.length}})`
+        : part.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&"),
+    )
+    .join("");
+  const word = "[\\p{L}\\p{M}\\p{N}_]";
+  return new RegExp(
+    wholeWord ? `(?<!${word})${literal}(?!${word})` : literal,
+    caseSensitive ? "gu" : "giu",
+  );
 }
 
-type Match = { block: number; field: number; from: number; to: number };
+type Part = { field: number; from: number; to: number };
+/** The first matched field, then any others the match continues into. */
+type Match = Part & {
+  block: number;
+  rest: readonly Part[];
+  /** Every matched character belongs to the one field, so it can be replaced there. */
+  replaceable: boolean;
+};
 
 export function createSearch() {
   let searchQuery = "";
@@ -24,7 +48,13 @@ export function createSearch() {
 
   function matchesInBlock(i: number) {
     const active = searchMatches[searchActiveIndex];
-    return byBlock.get(i)?.map((m) => ({ ...m, active: m === active })) ?? [];
+    return (
+      byBlock
+        .get(i)
+        ?.flatMap((m) =>
+          [m, ...m.rest].map(({ field, from, to }) => ({ field, from, to, active: m === active })),
+        ) ?? []
+    );
   }
 
   function refresh(paper: InkDocument, preserveActive: boolean, changed?: number) {
@@ -34,36 +64,34 @@ export function createSearch() {
     else byBlock.delete(changed);
     const additions: Match[] = [];
     if (searchQuery) {
-      const regex = new RegExp(escapeRegExp(searchQuery), searchCaseSensitive ? "gu" : "giu");
-      const wordChar = /[\p{L}\p{N}_]/u;
+      const pattern = searchPattern(searchQuery, searchCaseSensitive, searchWholeWord);
       for (let i = changed ?? 0; i < (changed === undefined ? paper.length : changed + 1); i++) {
-        const b = paper.block(i);
-        for (let k = 0; k < b.fields.length; k++) {
-          const text = b.fields[k]!.text;
-          if (!text) continue;
-          regex.lastIndex = 0;
-          let m: RegExpExecArray | null;
-          while ((m = regex.exec(text)) !== null) {
-            if (!m[0].length) {
-              regex.lastIndex++;
-              continue;
+        const found: Match[] = [];
+        for (const { text, fields } of searchTexts(paper.block(i))) {
+          let next = 0;
+          for (const { 0: value, index: from } of text.matchAll(pattern)) {
+            const to = from + value.length;
+            while (next < fields.length && fields[next]!.end <= from) next++;
+            const parts: Part[] = [];
+            for (let j = next; j < fields.length && fields[j]!.at < to; j++) {
+              const { field, at, end } = fields[j]!;
+              parts.push({ field, from: Math.max(from, at) - at, to: Math.min(to, end) - at });
             }
-            const start = m.index;
-            const end = start + m[0].length;
-            if (
-              searchWholeWord &&
-              ((start > 0 && wordChar.test(text[start - 1]!)) ||
-                (end < text.length && wordChar.test(text[end]!)))
-            )
-              continue;
-
-            const match = { block: i, field: k, from: start, to: end };
-            additions.push(match);
-            const hits = byBlock.get(i);
-            if (hits) hits.push(match);
-            else byBlock.set(i, [match]);
+            // A generated character alone has no field to show or edit.
+            const [first, ...rest] = parts;
+            if (first)
+              found.push({
+                block: i,
+                ...first,
+                rest,
+                replaceable: first.to - first.from === value.length,
+              });
           }
         }
+        if (!found.length) continue;
+        found.sort((a, b) => a.field - b.field || a.from - b.from);
+        byBlock.set(i, found);
+        for (const match of found) additions.push(match);
       }
     }
     if (changed === undefined) searchMatches = additions;
@@ -80,19 +108,17 @@ export function createSearch() {
       if (end !== start || additions.length)
         searchMatches = searchMatches.slice(0, start).concat(additions, searchMatches.slice(end));
     }
-    if (!searchMatches.length) {
+    if (!prev || !searchMatches.length) {
       searchActiveIndex = 0;
-    } else if (prev && changed !== undefined && prev.block > changed) {
+    } else if (changed !== undefined && prev.block > changed) {
       // Earlier matches may have shifted the active match along the array.
       searchActiveIndex += searchMatches.length - oldTotal;
-    } else if (prev && (changed === undefined || prev.block === changed)) {
+    } else if (changed === undefined || prev.block === changed) {
       const idx = searchMatches.findIndex(
         (m) => m.block === prev.block && m.field === prev.field && m.from >= prev.from,
       );
       searchActiveIndex = idx >= 0 ? idx : Math.min(searchActiveIndex, searchMatches.length - 1);
-    } else {
-      searchActiveIndex = 0;
-    }
+    } // An edit after the active block leaves its position unchanged.
   }
   function currentSearchState(): InkSearchState {
     return {
@@ -117,20 +143,19 @@ export function createSearch() {
     get active() {
       return searchMatches[searchActiveIndex];
     },
+    /** A match stays as it is when replacing it would cross or drop markup. */
     replacements(paper: InkDocument, replacement: string, all: boolean) {
       const updates = [];
-      const limit = all ? searchMatches.length : searchActiveIndex + 1;
-      for (let j = all ? 0 : searchActiveIndex; j < limit;) {
-        const { block, field, from } = searchMatches[j]!;
+      const active = searchMatches[searchActiveIndex];
+      const hits = (all ? searchMatches : active ? [active] : []).filter((m) => m.replaceable);
+      for (let j = 0; j < hits.length;) {
+        const { block, field, from } = hits[j]!;
         const original = paper.block(block).fields[field]!.text;
         let cursor = 0;
         const parts = [];
-        while (j < limit) {
-          const hit = searchMatches[j]!;
-          if (hit.block !== block || hit.field !== field) break;
-          parts.push(original.slice(cursor, hit.from), replacement);
-          cursor = hit.to;
-          j++;
+        for (; hits[j]?.block === block && hits[j]!.field === field; j++) {
+          parts.push(original.slice(cursor, hits[j]!.from), replacement);
+          cursor = hits[j]!.to;
         }
         const text = parts.join("") + original.slice(cursor);
         if (text !== original)
