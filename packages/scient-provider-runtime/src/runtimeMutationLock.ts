@@ -144,13 +144,22 @@ async function processStartIdentity(pid: number): Promise<string | undefined> {
 
 // Share the probe across contenders without starting ps or PowerShell on module import.
 let ownStart: Promise<string | undefined> | undefined;
-function ownStartIdentity() {
-  return (ownStart ??= processStartIdentity(process.pid));
+let retryIdentityAt = Infinity;
+function ownStartIdentity(reason: "prepare" | "acquire" = "acquire") {
+  if (ownStart && Date.now() < retryIdentityAt) return ownStart;
+  retryIdentityAt = Infinity;
+  ownStart = processStartIdentity(process.pid).then((identity) => {
+    // A stalled startup can time out the speculative probe. Let the next lock retry,
+    // but avoid repeatedly waiting for an unavailable OS command during reconciliation.
+    if (identity === undefined) retryIdentityAt = reason === "prepare" ? 0 : Date.now() + 60_000;
+    return identity;
+  });
+  return ownStart;
 }
 
 /** Start the process probe early when startup will reconcile managed runtimes. */
 export function prepareManagedRuntimeLockIdentity(): void {
-  void ownStartIdentity();
+  void ownStartIdentity("prepare");
 }
 
 async function isReusedPid(pid: number, ownerStartedAt: string | undefined): Promise<boolean> {
