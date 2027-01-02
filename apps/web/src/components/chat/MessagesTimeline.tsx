@@ -1377,7 +1377,12 @@ const ConversationTimeline = memo(function ConversationTimeline({
       // SCIENT-FORK:START — only ordinary openings can show before the scroll promise resolves.
       onAligned: anchorLastUserMessage ? () => setOpeningShownKey(listIdentityKey) : () => {},
       onOpeningAligned:
-        !findOpenAtOpening && !citationRequest && !anchorMessageId && !opensAtLastUserMessage
+        // A cached end may move when sync adds rows. A saved message has a stable identity.
+        (!syncing || position?.atEnd === false) &&
+        !findOpenAtOpening &&
+        !citationRequest &&
+        !anchorMessageId &&
+        !opensAtLastUserMessage
           ? () => setOpeningShownKey(listIdentityKey)
           : undefined,
       // SCIENT-FORK:END
@@ -1537,8 +1542,13 @@ const ConversationTimeline = memo(function ConversationTimeline({
         onSizeChanged: handleAnchorSizeChanged,
       }
     : undefined;
+  // SCIENT-FORK:START — once a saved answer is visible, a row above it can still
+  // resize before the restore finishes. Anchor size changes, never data swaps.
+  const visibleSavedRow =
+    restoreReady && openingShownKey === listIdentityKey && restoreRowIndex >= 0;
   const maintainVisibleContentPosition = {
-    data: true,
+    data: !restoringThreadPosition,
+    // SCIENT-FORK:END
     size: true,
     // SCIENT-FORK: a disclosure toggle restores only its own row.
     shouldRestorePosition: shouldRestoreVisibleContentPosition,
@@ -2572,10 +2582,10 @@ const ConversationTimeline = memo(function ConversationTimeline({
                 // measurements run the same per-frame bookkeeping.
                 maintainScrollAtEnd={false}
                 // SCIENT-FORK:END
-                // A restore owns the scroll position until it lands. Anchoring would
-                // move it for the previous thread's header as the list swaps threads.
+                // SCIENT-FORK: a visible saved row can track size changes during restore.
+                // Keep data anchoring off while the list swaps threads.
                 maintainVisibleContentPosition={
-                  findActive || citationPositioning || restoringThreadPosition
+                  findActive || citationPositioning || (restoringThreadPosition && !visibleSavedRow)
                     ? false
                     : maintainVisibleContentPosition
                 }
@@ -2618,7 +2628,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
                 }}
               />
             ) : null}
-            {/* SCIENT-FORK:START — covers an opening until it is positioned. */}
+            {/* SCIENT-FORK:START — covers an opening until its target is visible. */}
             {hiddenForOpening ? (
               <div
                 aria-hidden
