@@ -7,8 +7,8 @@ import { isHeicImage } from "@t3tools/shared/image";
 import { msg } from "gt-react";
 
 import { translatableError } from "@t3tools/client-runtime/errors";
-import { decodeHeifBitmap } from "../components/files/decodeImagePreview";
 import { base64Bytes } from "./base64";
+import { loadOptionalChunk } from "./chunkReloadGuard"; // SCIENT-FORK
 import {
   createCanvas,
   type EncodeCanvas,
@@ -700,8 +700,12 @@ async function convertHeicImage(
         : undefined;
     const decodedNatively = bitmap !== undefined;
     if (!bitmap) {
-      // SCIENT-FORK: decode via imageDecode.worker so Vite bundles heic-to/csp once instead of twice.
+      // SCIENT-FORK:START — share the preview worker without loading TIFF and ZIP on chat startup.
+      const { decodeHeifBitmap } = await loadOptionalChunk(
+        () => import("../components/files/decodeImagePreview"),
+      );
       bitmap = await decodeHeifBitmap(file);
+      // SCIENT-FORK:END
     }
     const imageSize = (resize ? fitImageAttachmentSize(bitmap) : null) ?? {
       width: bitmap.width,

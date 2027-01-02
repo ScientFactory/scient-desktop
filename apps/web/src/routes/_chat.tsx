@@ -2,13 +2,21 @@ import { RecordingCapture } from "../scient/recordings/RecordingCapture";
 import { VoiceRecordingIndicator } from "../scient/voice/VoiceRecordingIndicator"; // SCIENT-FORK
 import { Outlet, createFileRoute, redirect } from "@tanstack/react-router";
 
-import { LazyThreadRouteView } from "../components/LazyThreadRouteView";
+import { ChatLoadingState } from "../components/ChatLoadingState";
+import { lazyPanel } from "../lib/lazyPanel";
 import { isAppModalPage } from "../components/sidebar/mainAppLocation";
 import { SidebarInset } from "../components/ui/sidebar";
 import { resolveThreadRouteTarget } from "../threadRoutes";
 import { retainThreadFindForRoute } from "../components/chat/threadFindStore";
 import { ThreadLinkPrompt } from "../components/promptLinks/ThreadLinkPrompt";
 import { useShownThreadRouteTarget } from "../hooks/useShownThreadRouteTarget";
+
+// SCIENT-FORK:START — setup and settings share this layout without needing the chat renderer.
+const ThreadRouteView = lazyPanel(
+  async () => ({ default: (await import("../components/ThreadRouteView")).ThreadRouteView }),
+  <ChatLoadingState />,
+);
+// SCIENT-FORK:END
 
 function ChatRouteLayout() {
   // Render both routes here so draft promotion keeps the same ChatView mounted.
@@ -19,7 +27,7 @@ function ChatRouteLayout() {
         <ThreadLinkPrompt threadRef={shownTarget.threadRef} />
       ) : null}
       {shownTarget ? (
-        <LazyThreadRouteView target={shownTarget} background={modalOpen} />
+        <ThreadRouteView target={shownTarget} background={modalOpen} />
       ) : modalOpen ? (
         <SidebarInset className="h-dvh" />
       ) : (
@@ -34,15 +42,17 @@ function ChatRouteLayout() {
 }
 
 export const Route = createFileRoute("/_chat")({
-  beforeLoad: async ({ context, location }) => {
+  beforeLoad: async ({ context, location, params }) => {
     if (
       context.authGateState.status !== "authenticated" &&
       context.authGateState.status !== "hosted-static"
     ) {
       throw redirect({ to: "/pair", replace: true });
     }
-    // Desktop opens at / and selects its draft after project discovery. Load chat in parallel.
-    if (location.pathname === "/") LazyThreadRouteView.preload();
+    // SCIENT-FORK:START — starting this import in the root competes with authentication.
+    // Home selects its draft after project discovery, so start loading chat alongside it.
+    if (location.pathname === "/" || resolveThreadRouteTarget(params)) ThreadRouteView.preload();
+    // SCIENT-FORK:END
     return { appModalPage: isAppModalPage(location.pathname) };
   },
   component: ChatRouteLayout,
