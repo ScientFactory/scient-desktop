@@ -187,6 +187,55 @@ it("draws rules and lower accents where they belong, around visible contents", a
   expect(f.host.querySelector("math :is(span,u)")).toBeNull();
 });
 
+it.each([
+  ["xrightarrow", "→"],
+  ["xleftarrow", "←"],
+  ["xmapsto", "↦"],
+  ["xLongrightarrow", "⇒"],
+  ["xleftrightarrow", "↔"],
+])(
+  "centers both labels on the stretchable %s, including inside a paragraph",
+  async (command, glyph) => {
+    for (const inline of [false, true]) {
+      using f = render("a\\" + command + "[lower]{longerlabel}z", inline);
+      await document.fonts.ready;
+      const stack = f.host.querySelector("math munderover")!;
+      const [arrow, lower, upper] = [...stack.children].map((node) => node.getBoundingClientRect());
+      expect(stack.children[1]!.textContent).toBe("lower");
+      expect(stack.children[2]!.textContent).toBe("longerlabel");
+      expect(upper!.top).toBeLessThan(arrow!.top);
+      expect(lower!.bottom).toBeGreaterThan(arrow!.bottom);
+      // Chromium returns the operator's unstretched glyph box even when
+      // the MATH font paints a full-width arrow.
+      expect(stack.querySelector(":scope > mo[stretchy=true]")?.textContent).toBe(glyph);
+      for (const label of [upper!, lower!]) {
+        expect(
+          Math.abs(label.left + label.width / 2 - (arrow!.left + arrow!.width / 2)),
+        ).toBeLessThan(1);
+      }
+    }
+  },
+);
+
+it("moves across the arrow between labels without changing their source order", async () => {
+  using f = render("a\\xrightarrow[b]{t}z");
+  await document.fonts.ready;
+  await userEvent.click(atom(f, "t"));
+  const input = f.host.querySelector("textarea")!;
+  expect(input.value).toBe("t");
+  await userEvent.keyboard("{ArrowDown}");
+  expect(input.value).toBe("b");
+  await userEvent.keyboard("{End}1");
+  expect(f.source()).toBe(f.initial.replace("[b]", "[b1]"));
+  await userEvent.keyboard("{ArrowUp}");
+  expect(input.value).toBe("t");
+  await userEvent.keyboard("{End}2");
+  expect(f.source()).toBe(f.initial.replace("[b]{t}", "[b1]{t2}"));
+  expect(f.view.history(false)).toBe(true);
+  expect(f.view.history(false)).toBe(true);
+  expect(f.source()).toBe(f.initial);
+});
+
 it("types on the side of a stacked label that is clicked", async () => {
   for (const [side, typed] of [
     [0.2, "{7k}"],

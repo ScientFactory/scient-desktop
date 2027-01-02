@@ -5,7 +5,7 @@ import {
 } from "../latexDocumentMacros";
 import type { InkLength, InkNode } from "../display";
 import { readMathLength, spaceInFormula } from "./inkMathLength";
-import { maskLatexSource } from "../latexSourceSyntax";
+import { latexSourceArgument, maskLatexSource } from "../latexSourceSyntax";
 import mathSymbolCatalog from "../mathSymbolCatalog.json";
 import { pairedDelimiterForm } from "../mathPairedDelimiters";
 import { followingToken, readPhysicsCall } from "../mathPhysics";
@@ -487,6 +487,32 @@ function holdsBox(node: InkNode): boolean {
   );
 }
 
+// amsmath, mathtools and extarrows use [below]{above} in that order.
+const labelledArrows = new Map([
+  ["xleftarrow", "←"],
+  ["xrightarrow", "→"],
+  ["xleftrightarrow", "↔"],
+  ["xLeftarrow", "⇐"],
+  ["xRightarrow", "⇒"],
+  ["xLeftrightarrow", "⇔"],
+  ["xhookleftarrow", "↩"],
+  ["xhookrightarrow", "↪"],
+  ["xmapsto", "↦"],
+  ["xleftharpoonup", "↼"],
+  ["xleftharpoondown", "↽"],
+  ["xrightharpoonup", "⇀"],
+  ["xrightharpoondown", "⇁"],
+  ["xleftrightharpoons", "⇋"],
+  ["xrightleftharpoons", "⇌"],
+  ["xlongleftarrow", "←"],
+  ["xlongrightarrow", "→"],
+  ["xlongleftrightarrow", "↔"],
+  ["xLongleftarrow", "⇐"],
+  ["xLongrightarrow", "⇒"],
+  ["xLongleftrightarrow", "⇔"],
+  ["xlongequal", "="],
+]);
+
 const relationSign =
   /^[=<>:\u2190-\u21ff\u2208-\u220d\u221d\u2223-\u2226\u2236-\u223d\u2241-\u228b\u228f-\u2292\u22a2-\u22b8\u22c8-\u22cd\u22d0\u22d1\u22d4-\u22ed\u27c2\u27f5-\u27ff\u2a7d-\u2ae0]+$/u;
 const binarySign =
@@ -941,6 +967,37 @@ export function parseMath(
     if (!body || source[pos] !== "}") return;
     pos++;
     return body;
+  }
+
+  // An optional argument ends at a bracket outside braces. Read it with
+  // this parser's depth and expansion budget, like any other group.
+  function delimitedRow(depth: number, to: number): InkNode | undefined {
+    if (depth >= maxDepth || to > end) return;
+    const limit = end;
+    end = to;
+    const body = row(depth + 1);
+    end = limit;
+    return pos === to ? body : undefined;
+  }
+
+  function optionalRow(depth: number): InkNode | undefined {
+    const opt = latexSourceArgument(source, pos, "[", "]");
+    if (!opt || opt.end > end) return;
+    pos = opt.from;
+    const value = delimitedRow(depth, opt.to);
+    pos = opt.end;
+    return value;
+  }
+
+  // A short operand is one TeX token. A command needing its own arguments
+  // would consume a later operand, so require braces around those calls.
+  function operand(depth: number) {
+    skipSpace();
+    if (!macros || source[pos] === "{") return group(depth);
+    if (source[pos] === "\\") {
+      const command = /^\\([a-zA-Z]+)/u.exec(source.slice(pos, end));
+      if (command && Object.hasOwn(symbols, command[1]!)) return argument(depth + 1);
+    } else if (pos < end && /[a-zA-Z0-9]/u.test(source[pos]!)) return argument(depth);
   }
 
   function textArg(depth: number): InkNode | undefined {
@@ -1907,41 +1964,24 @@ export function parseMath(
         const mathClass = name === "stackrel" ? "relation" : operatorClass(body);
         return mathClass ? { kind: "row", mathClass, items: [stack] } : stack;
       }
-      if (
-        name === "xrightarrow" ||
-        name === "xleftarrow" ||
-        name === "xRightarrow" ||
-        name === "xLeftarrow" ||
-        name === "xleftrightarrow"
-      ) {
-        if (depth >= maxDepth) return;
+      const arrow = labelledArrows.get(name);
+      if (arrow) {
         skipSpace();
-        if (source[pos] === "[") skipBalanced("[", "]");
-        skipSpace();
-        const above = group(depth + 1);
+        let below: InkNode | undefined;
+        if (source[pos] === "[") {
+          below = optionalRow(depth);
+          if (!below) return;
+        }
+        const above = operand(depth);
         if (!above) return;
-        const arrowChar =
-          name === "xleftarrow"
-            ? "\u2190"
-            : name === "xRightarrow"
-              ? "\u21d2"
-              : name === "xLeftarrow"
-                ? "\u21d0"
-                : name === "xleftrightarrow"
-                  ? "\u2194"
-                  : "\u2192";
-        return {
-          kind: "row",
-          mathClass: "relation",
-          items: [
-            {
-              kind: "row",
-              presentation: "overset",
-              annotation: above,
-              items: [glyph(arrowChar)],
-            },
-          ],
+        const stack: InkNode = {
+          kind: "script",
+          placement: "stretch",
+          base: glyph(arrow),
+          ...(below ? { sub: below } : {}),
+          sup: above,
         };
+        return scoped({ kind: "row", mathClass: "relation", items: [stack] }, from, pos);
       }
       if (name === "not") {
         if (depth >= maxDepth) return;
@@ -1986,18 +2026,8 @@ export function parseMath(
         name === "dbinom"
       ) {
         if (name === "cfrac" && source[pos] === "[") skipBalanced("[", "]");
-        const slot = () => {
-          skipSpace();
-          if (!macros || source[pos] === "{") return group(depth);
-          // Unbraced arguments are one TeX token, never a whole command
-          // with arguments that would consume the following slot.
-          if (source[pos] === "\\") {
-            const command = /^\\([a-zA-Z]+)/u.exec(source.slice(pos, end));
-            if (command && Object.hasOwn(symbols, command[1]!)) return argument(depth + 1);
-          } else if (pos < end && /[a-zA-Z0-9]/u.test(source[pos]!)) return argument(depth);
-        };
-        const top = slot();
-        const bottom = top && slot();
+        const top = operand(depth);
+        const bottom = top && operand(depth);
         if (top && bottom) {
           const binom = name === "binom" || name === "tbinom" || name === "dbinom";
           return scoped(
@@ -2019,9 +2049,7 @@ export function parseMath(
         skipSpace();
         let index: InkNode | undefined;
         if (source[pos] === "[") {
-          const opt = skipBalanced("[", "]");
-          if (!opt) return;
-          index = parseMath(source, opt.from, opt.to, macros, options);
+          index = optionalRow(depth);
           if (!index) return;
           skipSpace();
         }
@@ -2031,7 +2059,7 @@ export function parseMath(
         skipSpace();
         const ofAt = source.indexOf("\\of", pos);
         if (ofAt > pos && ofAt < end) {
-          const index = parseMath(source, pos, ofAt, macros, options);
+          const index = delimitedRow(depth, ofAt);
           pos = ofAt + 3;
           skipSpace();
           const body = index && group(depth);
@@ -2044,17 +2072,18 @@ export function parseMath(
         name === "unitfracthree"
       ) {
         skipSpace();
-        const opt = source[pos] === "[" ? skipBalanced("[", "]") : undefined;
-        skipSpace();
+        let quantity: InkNode | undefined;
+        if (source[pos] === "[") {
+          quantity = optionalRow(depth);
+          if (!quantity) return;
+          skipSpace();
+        }
         const first = group(depth);
         skipSpace();
         const second = name === "unitfrac" || name === "unitfracthree" ? group(depth) : undefined;
         if (first) {
           const body: InkNode = second ? { kind: "frac", top: first, bottom: second } : first;
-          if (opt) {
-            const val = parseMath(source, opt.from, opt.to, macros, options);
-            if (val) return { kind: "row", items: [val, glyph("\u2009"), body] };
-          }
+          if (quantity) return { kind: "row", items: [quantity, glyph("\u2009"), body] };
           return body;
         }
       } else if (macros && (name === "pmod" || name === "pod")) {

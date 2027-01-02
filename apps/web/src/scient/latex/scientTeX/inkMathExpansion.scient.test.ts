@@ -203,6 +203,35 @@ function open(body: string, preamble: string) {
   return { source, session: createScientexSession(source) };
 }
 
+it("keeps a bracket inside a label and groups only a lengthened bare operand", () => {
+  const { session, source } = open(raw`\[a\xrightarrow[{]}]kz\]`, "");
+  const { paper } = session;
+  expect(paper.block(0).fields.map((f) => f.text)).toEqual(["a", "]", "k", "z"]);
+  expect(paper.replace(paper.revision, { block: 0, field: 1, caret: 2 }, "x]")).toBe(true);
+  expect(paper.replace(paper.revision, { block: 0, field: 2, caret: 2 }, "kt")).toBe(true);
+  expect(session.source()).toBe(source.replace("[{]}]k", "[{x]}]{kt}"));
+  expect(paper.history(false) && paper.history(false)).toBe(true);
+  expect(session.source()).toBe(source);
+});
+
+it("keeps a lower arrow label editable through a macro without swallowing its delimiter", () => {
+  const { session, source } = open(
+    raw`\[x\xy{lo}{hi}z\]`,
+    raw`\newcommand{\xy}[2]{\xrightarrow[#1]{#2}}`,
+  );
+  const { paper } = session;
+  expect(paper.block(0).fields.map((f) => f.text)).toEqual(["x", "lo", "hi", "z"]);
+  expect(paper.replace(paper.revision, { block: 0, field: 1, caret: 3 }, "lo]")).toBe(false);
+  expect(session.source()).toBe(source);
+  expect(paper.replace(paper.revision, { block: 0, field: 1, caret: 3 }, "low")).toBe(true);
+  expect(session.source()).toBe(source.replace("{lo}", "{low}"));
+});
+
+it("shares the formula nesting limit across optional arguments", () => {
+  const root = "\\sqrt[".repeat(400) + "x" + "]{x}".repeat(400);
+  expect(open(`\\[${root}\\]`, "").session.paper.block(0).protectedBlock).toBeDefined();
+});
+
 it("edits an argument through the call and restores the exact source", () => {
   const { source, session } = open(
     raw`Let $\norm{x+\vv y}$ hold.`,

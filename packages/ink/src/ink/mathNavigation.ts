@@ -20,6 +20,15 @@ export function verticalMathField(field: Element, up: boolean, x: number) {
         const order = [2, 0, 1];
         const next = order[order.indexOf(slot) + (up ? -1 : 1)];
         if (next !== undefined) target = parent.children[next];
+        // The arrow or large operator between two limits may have no
+        // editable characters. Cross it in one vertical move.
+        if (
+          next === 0 &&
+          target &&
+          !target.matches("[data-ink-field]") &&
+          !target.querySelector("[data-ink-field]")
+        )
+          target = parent.children[up ? 2 : 1];
         break;
       }
       case "mtr": {

@@ -1187,8 +1187,16 @@ export function createNodeRenderer(
     if (n.base.kind === "run" && !n.base.text && n.sup && !n.sub && base instanceof MathMLElement) {
       base.style.minWidth = "1px";
     }
+    if (n.placement === "stretch" && base instanceof MathMLElement) {
+      base.setAttribute("stretchy", "true");
+      base.setAttribute("minsize", "1.4em");
+      base.style.fontFamily = "'Latin Modern Math',math";
+    }
     if (limits) {
-      base.setAttribute("movablelimits", String(n.placement !== "stacked"));
+      base.setAttribute(
+        "movablelimits",
+        String(n.placement !== "stacked" && n.placement !== "stretch"),
+      );
       r.setAttribute("data-ink-limits", script);
     }
     if (
@@ -1208,6 +1216,8 @@ export function createNodeRenderer(
           child.style.transform = "translateY(.12em)";
       }
       tightenScript(child);
+      if (n.placement === "stretch" && child instanceof MathMLElement)
+        child.style.paddingInline = ".35em";
       r.append(child);
     }
     return r;
