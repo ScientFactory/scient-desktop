@@ -3,6 +3,7 @@ import { describe, expect, it } from "@effect/vitest";
 import {
   MAX_RECORDER_DEPENDENCIES,
   parseLatexmkSources,
+  parseLatexPassOutputs,
   parseLatexRecorderManifest,
   parseTectonicMakefileRules,
 } from "./flsManifest.ts";
@@ -292,5 +293,23 @@ describe("parseLatexmkSources", () => {
       "/home/u/workspace/paper/../B/my refs.bib",
       "/home/u/workspace/paper/main.tex",
     ]);
+  });
+});
+
+describe("parseLatexPassOutputs", () => {
+  it("separates what a pass inherited from what it read back, on Windows paths too", () => {
+    const passOutputs = parseLatexPassOutputs({
+      ...WINDOWS,
+      contents: [
+        String.raw`PWD c:\users\u\workspace\paper`,
+        "INPUT main.tex",
+        String.raw`INPUT ..\..\AppData\scient\latex\builds\abc123\main.aux`,
+        String.raw`OUTPUT C:\Users\u\AppData\scient\latex\builds\abc123\main.aux`,
+        "OUTPUT C:/Users/u/AppData/scient/latex/builds/abc123/parts/one.aux",
+        "INPUT C:/Users/u/AppData/scient/latex/builds/abc123/parts/one.aux",
+      ].join("\r\n"),
+    });
+    expect([...passOutputs.readFirst]).toEqual(["main.aux"]);
+    expect([...passOutputs.written]).toEqual(["main.aux", "parts/one.aux"]);
   });
 });

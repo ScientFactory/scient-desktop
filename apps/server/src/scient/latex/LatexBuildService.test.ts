@@ -1,3 +1,6 @@
+// oxlint-disable effecttsgo/node-builtin-import -- latexmk's database identifies files by MD5.
+import * as NodeCrypto from "node:crypto";
+
 import { LogicalDocumentKey } from "@scientfactory/document-artifacts";
 import { type ExecutionProcessRequest } from "@scientfactory/execution";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -43,6 +46,7 @@ import {
   type LatexPackageInstallInput,
   type LatexPackageInstallResult,
 } from "./LatexPackageInstaller.ts";
+import { latexPrintedPagesFor } from "./latexPrintedPages.ts";
 import { LatexToolchain } from "./LatexToolchain.ts";
 import { LatexSyncTex } from "./LatexSyncTex.ts";
 import { layerKnownWorkspacesAllowAll } from "../workspace/knownWorkspaces.testkit.ts";
@@ -162,6 +166,8 @@ interface FakeCompile {
   readonly fls?: string;
   /** What BibTeX read, written as `<jobname>.fdb_latexmk` the way `latexmk` writes it. */
   readonly fdb?: string;
+  /** Other files the run leaves in its private output folder, given where that is. */
+  readonly outputs?: (outputDirectory: string) => Readonly<Record<string, string>>;
   /** Holds the engine running, with nothing written yet. */
   readonly until?: Effect.Effect<void>;
   /** External edit after the pre-compile snapshot, before the recorder is collected. */
@@ -255,6 +261,13 @@ const makeHarness = (input: {
             }
             if (compile.fdb !== undefined) {
               yield* fileSystem.writeFileString(producedPath(request, "fdb_latexmk"), compile.fdb);
+            }
+            for (const [name, contents] of Object.entries(
+              compile.outputs?.(outputDirectory(request)) ?? {},
+            )) {
+              const target = path.join(outputDirectory(request), name);
+              yield* fileSystem.makeDirectory(path.dirname(target), { recursive: true });
+              yield* fileSystem.writeFileString(target, contents);
             }
             yield* Deferred.succeed(exitSignal, compile.exitCode);
           }).pipe(Effect.orDie);
@@ -375,6 +388,224 @@ const persistedEvidencePath = (latexDir: string) =>
     expect(files).toHaveLength(1);
     return path.join(directory, files[0]!);
   });
+
+describe("LatexBuildService printed pages", () => {
+  const md5 = (contents: string) => NodeCrypto.createHash("md5").update(contents).digest("hex");
+  const FILES = {
+    "main.tex": "\\documentclass{book}\n\\include{one}\n\\bibliography{refs}\n",
+    "one.tex": "One.\n",
+    "refs.bib": "@book{a, title={A}}\n",
+  };
+  const ROOT_AUX = [
+    "\\relax ",
+    "\\@input{one.aux}",
+    "\\newlabel{fig:a}{{2.1}{iv}{A \\{ title}{figure.2.1}{}}",
+    "\\newlabel{fig:a@cref}{{[figure][1][2]2.1}{[1][4][]4}}",
+    "\\newlabel{twice}{{1}{3}}",
+    "\\newlabel{blank}{{1}{}}",
+    "",
+  ].join("\n");
+  const CHILD_AUX = "\\relax \n\\newlabel{sec:one}{{1}{12}}\n\\newlabel{twice}{{2}{9}}\n";
+
+  interface Run {
+    readonly rootAux: string;
+    readonly childAux: string | null;
+    /** What the last pass read, when it is not what it wrote. */
+    readonly readAux: string;
+    readonly log: string;
+    readonly readBib: string;
+    readonly rewritten: string;
+    readonly result: string;
+  }
+  /** Names and shapes as latexmk 4.88 writes them with an output folder outside the project. */
+  const settledRun = (changes: Partial<Run> = {}): FakeCompile => {
+    const run: Run = {
+      rootAux: ROOT_AUX,
+      childAux: CHILD_AUX,
+      readAux: changes.rootAux ?? ROOT_AUX,
+      log: "This is pdfTeX\nOutput written on main.pdf (12 pages).\n",
+      readBib: FILES["refs.bib"],
+      rewritten: "",
+      result: "0",
+      ...changes,
+    };
+    const source = (name: string, contents: string, maker = "") =>
+      `  "${name}" 1 ${Buffer.byteLength(contents)} ${md5(contents)} "${maker}"`;
+    return {
+      transcript: "",
+      exitCode: 0,
+      pdf: minimalPdf("pages"),
+      outputs: (out) => ({
+        "main.aux": run.rootAux,
+        ...(run.childAux === null ? {} : { "one.aux": run.childAux }),
+        "main.log": run.log,
+        "main.fls": [
+          "INPUT /opt/texlive/2026/tex/latex/base/book.cls",
+          "INPUT main.tex",
+          `OUTPUT ${out}/main.log`,
+          `INPUT ${out}/main.aux`,
+          ...(run.childAux === null ? [] : [`INPUT ${out}/one.aux`]),
+          `OUTPUT ${out}/main.aux`,
+          "INPUT one.tex",
+          ...(run.childAux === null ? [] : [`OUTPUT ${out}/one.aux`]),
+          `OUTPUT ${out}/main.pdf`,
+          `INPUT ${out}/main.aux`,
+          "",
+        ].join("\n"),
+        "main.fdb_latexmk": [
+          "# Fdb version 4",
+          `["bibtex ${out}/main"] 1 "${out}/main.aux" "${out}/main.bbl" "main" 2 0`,
+          source("refs.bib", run.readBib),
+          "  (generated)",
+          `  "${out}/main.bbl"`,
+          "  (rewritten before read)",
+          `["pdflatex"] 1 "main.tex" "${out}/main.pdf" "main" 2 ${run.result}`,
+          source(`${out}/main.aux`, run.readAux, "pdflatex"),
+          ...(run.childAux === null ? [] : [source(`${out}/one.aux`, run.childAux, "pdflatex")]),
+          source("main.tex", FILES["main.tex"]),
+          source("one.tex", FILES["one.tex"]),
+          "  (generated)",
+          `  "${out}/main.aux"`,
+          "  (rewritten before read)",
+          ...(run.rewritten === "" ? [] : [`  "${out}/${run.rewritten}"`]),
+          "",
+        ].join("\n"),
+      }),
+    };
+  };
+  const readReceipt = (latexDir: string) =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const file = yield* persistedEvidencePath(latexDir);
+      const receipt = decodePublishedLatexBuildEvidence(yield* fileSystem.readFileString(file));
+      if (receipt === null) return yield* Effect.die("missing build evidence");
+      return { file, receipt };
+    });
+  const buildPages = (compile: FakeCompile) =>
+    Effect.gen(function* () {
+      // One compile: reading the pages must never ask the engine for another.
+      const harness = yield* makeHarness({ files: FILES, compiles: [compile] });
+      const finished = yield* harness.build.pipe(Effect.provide(harness.serviceLayer));
+      expect(finished).toMatchObject({ state: "succeeded", failureSummary: null });
+      // Shadow evidence stays on the server.
+      expect(JSON.stringify(finished)).not.toContain("fig:a");
+      expect(finished).not.toHaveProperty("printedPages");
+      return { harness, finished, ...(yield* readReceipt(harness.latexDir)) };
+    });
+
+  it.live("keeps the pages a settled run printed with the PDF they came from", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const { harness, finished, file, receipt } = yield* buildPages(settledRun());
+      expect(finished.descriptor).toMatchObject({ revisionId: receipt.revisionId });
+      const pages = latexPrintedPagesFor(finished.logicalDocumentKey, receipt.printedPages);
+      expect(pages).toMatchObject({
+        status: "candidate",
+        // A key defined twice, an empty page and cleveref's private record are withheld.
+        pages: [
+          ["fig:a", "iv"],
+          ["sec:one", "12"],
+        ],
+        withheldKeys: 3,
+        recipe: { engine: "pdflatex", toolchain: "latexmk", version: "4.79" },
+        toolInputs: [{ path: "refs.bib", byteLength: FILES["refs.bib"].length }],
+        unidentifiedInputs: 1,
+      });
+      expect(latexPrintedPagesFor("latex:other:main.tex", receipt.printedPages)).toBeUndefined();
+
+      const statusAfterRestart = Effect.gen(function* () {
+        const restarted = yield* makeHarness({ reuse: harness, compiles: [] });
+        return yield* LatexBuildService.use((service) => service.status(harness.buildInput)).pipe(
+          Effect.provide(restarted.serviceLayer),
+        );
+      });
+      // A record this version cannot read must not cost the PDF its freshness.
+      yield* fileSystem.writeFileString(
+        file,
+        encodePublishedLatexBuildEvidence({ ...receipt, printedPages: { schemaVersion: 9 } }),
+      );
+      expect((yield* statusAfterRestart).state).toBe("succeeded");
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+  );
+
+  it.live("carries the pages when saving the PDF into the project moves the epoch", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({
+        files: FILES,
+        compiles: [settledRun()],
+      });
+      yield* Effect.gen(function* () {
+        const service = yield* LatexBuildService;
+        const finished = yield* harness.build;
+        const { receipt } = yield* readReceipt(harness.latexDir);
+        expect(receipt.printedPages).toMatchObject({ status: "candidate" });
+        const acknowledged = yield* service.acknowledgeOutputPublication({
+          logicalDocumentKey: finished.logicalDocumentKey,
+          artifactId: receipt.artifactId,
+          revisionId: receipt.revisionId,
+          expectedMutationEpoch: receipt.mutationEpoch!,
+          publicationEpoch: "next-epoch",
+        });
+        expect(acknowledged).toBe(true);
+        const { receipt: rebound } = yield* readReceipt(harness.latexDir);
+        expect(rebound.mutationEpoch).toBe("next-epoch");
+        expect(rebound.printedPages).toEqual(receipt.printedPages);
+      }).pipe(Effect.provide(harness.serviceLayer));
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+  );
+
+  it.live.each([
+    {
+      because: "the last pass read older page numbers",
+      run: { readAux: ROOT_AUX.replace("{iv}", "{iii}") },
+      reason: "not-settled",
+    },
+    {
+      because: "latexmk recorded the file only after it was rewritten",
+      run: { rewritten: "one.aux" },
+      reason: "not-settled",
+    },
+    {
+      because: "LaTeX asked for another run, in a message its log wrapped",
+      run: {
+        log: "LaTeX Warning: Label(s) may have\n changed. Rerun to get cross-references right.\n",
+      },
+      reason: "references-unresolved",
+    },
+    {
+      because: "a reference is undefined",
+      run: { log: "LaTeX Warning: There were undefined references.\n" },
+      reason: "references-unresolved",
+    },
+    { because: "a chapter was left out", run: { childAux: null }, reason: "chapter-not-built" },
+    {
+      because: "an auxiliary file points outside the run",
+      run: { rootAux: ROOT_AUX.replace("one.aux", "../../outside.aux") },
+      reason: "chapter-not-built",
+    },
+    {
+      because: "a label record cannot be read",
+      run: { rootAux: `${ROOT_AUX}\\newlabel{open}{{1}{2}\n` },
+      reason: "auxiliary-unsupported",
+    },
+    {
+      because: "the bibliography changed after BibTeX read it",
+      run: { readBib: "@book{a, title={B}}\n" },
+      reason: "inputs-unidentified",
+    },
+    {
+      because: "latexmk recorded a failed step",
+      run: { result: "2" },
+      reason: "record-incomplete",
+    },
+  ] as const)("publishes the PDF but no pages when $because", ({ run, reason }) =>
+    Effect.gen(function* () {
+      const { receipt } = yield* buildPages(settledRun(run));
+      expect(receipt.printedPages).toMatchObject({ status: "rejected", reason });
+      expect(receipt.printedPages).not.toHaveProperty("pages");
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+  );
+});
 
 describe("LatexBuildService", () => {
   const recordedCompile = (marker: string) => ({
