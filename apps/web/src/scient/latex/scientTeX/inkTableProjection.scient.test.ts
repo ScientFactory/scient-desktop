@@ -1,6 +1,26 @@
 import { createScientexSession } from "@scientfactory/scientex";
 import { expect, it } from "vite-plus/test";
 
+it("does not replace a containing block, hidden branch or macro argument with its grid", () => {
+  const grid = "\\begin{tabular}{c}Secret\\end{tabular}";
+  for (const body of [
+    "\\begin{unknown}Before " + grid + " After\\end{unknown}",
+    "\\begin{table}\\iffalse " + grid + "\\fi\\end{table}",
+    "\\begin{table}\\phantom{" + grid + "}\\end{table}",
+    "\\begin{table}\\begin{hidden}" + grid + "\\end{hidden}\\end{table}",
+    "\\begin{table}\\caption{" + grid + "}\\end{table}",
+  ]) {
+    const src = "\\documentclass{article}\n\\begin{document}\n" + body + "\n\\end{document}";
+    const s = createScientexSession(src);
+    expect(s.paper.block(0).table, body).toBeUndefined();
+    expect(
+      s.paper.block(0).fields.some((f) => f.text === "Secret"),
+      body,
+    ).toBe(false);
+    expect(s.source()).toBe(src);
+  }
+});
+
 it.each([
   "\\endhead",
   "\\midrule\\endfirsthead\r\nRepeat&Labels\\\\\\endhead\r\n\\bottomrule\\endlastfoot",

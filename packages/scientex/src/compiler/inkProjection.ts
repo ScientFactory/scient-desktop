@@ -993,7 +993,7 @@ function readTable(state: BlockState): InkNode | null {
       : null;
   }
   const captionRange = address(meta?.captionRange ?? null);
-  if (attrs.caption && !captionRange) {
+  if ((attrs.caption && !captionRange) || style.notes.length || /\\caption\*/u.test(state.source)) {
     const tab = readRawTabular(state);
     if (tab) {
       state.table = tab.table;
@@ -1316,7 +1316,9 @@ export function describe(
           ...(state.table
             ? {
                 table:
-                  state.table.caption && state.context.tableNumbers.has(state.block.id)
+                  state.table.caption &&
+                  !state.table.unnumbered &&
+                  state.context.tableNumbers.has(state.block.id)
                     ? {
                         ...state.table,
                         prefix: "Table " + state.context.tableNumbers.get(state.block.id) + ": ",

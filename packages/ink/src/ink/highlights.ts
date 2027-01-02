@@ -120,7 +120,8 @@ export function createHighlights(
         for (const cell of row.element.querySelectorAll<HTMLTableCellElement>(
           "[data-ink-table] td,[data-ink-table] th",
         )) {
-          const r = (cell.parentElement as HTMLTableRowElement).rowIndex;
+          const row = cell.parentElement as HTMLTableRowElement;
+          const r = Number(row.dataset.inkGridRow ?? row.rowIndex);
           const col = Number(cell.getAttribute("aria-colindex")) - 1;
           if (r < top || r > bottom || col < left || col > right) continue;
           drawRect(marks, base, scale, cell.getBoundingClientRect());

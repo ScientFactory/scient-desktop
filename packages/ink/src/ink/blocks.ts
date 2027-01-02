@@ -393,6 +393,18 @@ function renderTable(
     caption.append(spec.prefix ?? "", draw(spec.caption));
     if (!style?.captionAfter) target.append(caption);
   }
+  function annotation(row: number) {
+    for (const note of spec.annotations?.get(row) ?? []) {
+      const line = document.createElement("div");
+      line.dataset.inkTableNote = "";
+      line.dir = "auto";
+      line.style.cssText =
+        "text-align:start;margin-block:.45em;font-size:.9em;line-height:1.3;overflow-wrap:anywhere";
+      line.append(draw(note));
+      target.append(line);
+    }
+  }
+  annotation(0);
   const body = table.createTBody();
   const rules = spec.rules;
   table.dataset.inkTable = "";
@@ -408,7 +420,15 @@ function renderTable(
         ? ".05em solid currentColor"
         : "";
   for (const [r, row] of tree.rows.entries()) {
+    const between = r > 0 && spec.annotations?.get(r);
+    if (between) {
+      const label = body.insertRow().insertCell();
+      label.colSpan = columns;
+      label.dir = "auto";
+      for (const part of between) label.append(draw(part));
+    }
     const tr = body.insertRow();
+    if (spec.annotations) tr.dataset.inkGridRow = String(r);
     const topRule = rules ? ruleCss(rules[r]) : "";
 
     for (const [j, part] of row.entries()) {
@@ -505,6 +525,7 @@ function renderTable(
   viewport.append(table);
   target.append(viewport);
   if (caption && style?.captionAfter) target.append(caption);
+  annotation(tree.rows.length);
 }
 
 function renderList(

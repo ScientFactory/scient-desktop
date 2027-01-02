@@ -330,6 +330,7 @@ it("keeps adjacent tables distinct, including short rows, without copying the ma
   const left = "\\begin{tabular}{lcr}\\hline A&B&C\\\\D\\\\\\hline\\end{tabular}";
   const right = "\\begin{tabular}{ll}E&F\\\\G&H\\end{tabular}";
   using f = author("\\begin{figure}" + left + "\\hfill Outside " + right + "\\end{figure}");
+  expect(f.host.querySelector("table")?.textContent).toContain("Outside");
   const fields = f.paper.block(0).fields;
   expect(fields.map((x) => x.text)).toEqual(["A", "B", "C", "D", "E", "F", "G", "H"]);
   const a = { block: 0, field: 0, caret: 0 },
@@ -344,6 +345,39 @@ it("keeps adjacent tables distinct, including short rows, without copying the ma
   expect(g.paper.block(1).table).toBeDefined();
   expect(g.paper.history(false)).toBe(true);
   expect(g.source()).toBe(g.initial);
+});
+
+it("keeps notes and their source boundaries separate from a grid and its caption", () => {
+  const grid = "\\begin{tabular}{cc}Alpha&Beta\\end{tabular}";
+  for (const notes of [
+    "\\begin{minipage}{.8\\textwidth}\\footnotesize\\textit{Estimate}: $k$ is positive.\\end{minipage}",
+    "\\begin{tablenotes}[flushleft]\\footnotesize\\item[a]\\textit{Estimate}: $k$ is positive.\\item[b] Second.\\end{tablenotes}",
+  ]) {
+    using f = author(
+      "\\begin{table}\\begin{threeparttable}\\caption[Short]{Averages}\\setlength\\tabcolsep{3pt}" +
+        grid +
+        notes +
+        "\\end{threeparttable}\\end{table}",
+    );
+    const view = f.paper.block(0);
+    const point = (text: string) => ({
+      block: 0,
+      field: view.fields.findIndex((field) => field.text === text),
+      caret: 0,
+    });
+    expect(f.host.querySelector("[data-ink-table-caption]")?.textContent).toContain("Averages");
+    expect(f.host.querySelector("[data-ink-table-note]")?.textContent).toContain("Estimate");
+    expect(f.host.querySelector("[data-ink-table-note] math")).toBeTruthy();
+    if (notes.includes("\\item")) expect(f.host.textContent).toContain("Second.");
+    const start = point("Alpha"),
+      end = { ...point("Beta"), caret: 4 };
+    expect(f.paper.clipboard!(0, start, end)?.tableMarkup).toBe(grid);
+    expect(f.paper.replaceSelection!(0, start, point("Estimate"), "x")).toBe(false);
+    expect(f.paper.replace(0, { ...point("Estimate"), caret: 7 }, "Results")).toBe(true);
+    expect(f.source()).toBe(f.initial.replace("Estimate", "Results"));
+    expect(f.paper.history(false)).toBe(true);
+    expect(f.source()).toBe(f.initial);
+  }
 });
 
 it("copies just a locked image grid on Alt-click without adding an editable field", () => {

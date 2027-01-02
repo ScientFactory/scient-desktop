@@ -5,6 +5,7 @@ import {
   latexTableSplit,
 } from "../latexTableAuthoring";
 import { latexVisualTablePresentation, tableRowRules } from "./tables";
+import { tableAnnotation, tableFrame } from "./inkTableFrame";
 import { longTableSections, longTableVisibleBody } from "../latexLongTable";
 import { latexSourceArgument, maskLatexSource } from "../latexSourceSyntax";
 import { type InkBlock, type InkCell, type InkFigurePanel, type InkNode } from "../display";
@@ -164,7 +165,14 @@ export function verticalCellLabel(
   };
 }
 
-export function readRawTabular(
+export function readRawTabular(state: BlockState, src = state.source, base = 0) {
+  const restore = state.mark();
+  const result = readGrid(state, src, base);
+  if (!result) restore();
+  return result;
+}
+
+function readGrid(
   state: BlockState,
   src = state.source,
   base = 0,
@@ -230,30 +238,6 @@ export function readRawTabular(
   }
   if (!colAligns.length) return null;
 
-  // Parse outer caption (outside tabular body, or inside longtable header).
-  let caption: InkNode | undefined;
-  const capRe = /\\caption\b/gu;
-  let capM: RegExpExecArray | null;
-  while ((capM = capRe.exec(masked)) !== null) {
-    let after = capM.index + capM[0].length;
-    if (src[after] === "[") {
-      const opt = latexSourceArgument(src, after, "[", "]");
-      if (opt) after = opt.end;
-    }
-    const capArg = latexSourceArgument(src, after);
-    if (capArg) {
-      caption = cell(
-        state,
-        src.slice(capArg.from, capArg.to),
-        base + capArg.from,
-        true,
-        false,
-        true,
-      );
-      break;
-    }
-  }
-
   // Resolve neighboring grids separately. Text between their matching
   // end and begin tags belongs to neither table, even in a single float.
   const bodies = [];
@@ -278,6 +262,14 @@ export function readRawTabular(
       columns: colAligns,
       grid: { from: envMatch.index, to: closeAt + closeTag.length, long: env === "longtable" },
     });
+  const frame = tableFrame(
+    src,
+    bodies.map((body) => body.grid),
+  );
+  if (!frame) return null;
+  const cap = frame.caption?.arg;
+  const caption = cap ? cell(state, cap.value, base + cap.from, true, false, true) : undefined;
+
   // Mask repeated heads and footers before splitting. Using the same-length
   // view for trimming keeps each cell anchored to its original physical bytes.
   const rawRows = [];
@@ -467,6 +459,15 @@ export function readRawTabular(
     }
   }
   if (!rows.length) return null;
+  const annotations = new Map<number, InkNode[]>();
+  for (const [index, parts] of frame.annotations) {
+    const row = index === bodies.length ? rows.length : gridOffsets.get(bodies[index]!.grid);
+    if (row === undefined || annotations.has(row)) return null;
+    annotations.set(
+      row,
+      parts.map((part) => tableAnnotation(state, src, base, part)),
+    );
+  }
   const spacing: ReturnType<typeof tableRowRules>["spacing"] = [];
   const grids = [...gridOffsets];
   for (const [i, [grid, offset]] of grids.entries()) {
@@ -482,9 +483,18 @@ export function readRawTabular(
   }
   const builtTable: NonNullable<InkBlock["table"]> = {
     cells,
+    ...(annotations.size ? { annotations } : {}),
+    ...(frame.caption?.star ? { unnumbered: true } : {}),
     ...(spacing.length ? { spacing } : {}),
     header: sawHeaderRule,
-    ...(bodies.length === 1 ? { presentation: tablePresentation(state, style) } : {}),
+    ...(bodies.length === 1
+      ? {
+          presentation: tablePresentation(state, {
+            ...style,
+            captionAfter: !!cap && cap.from >= bodies[0]!.grid.to,
+          }),
+        }
+      : {}),
     ...(caption ? { caption } : {}),
     ...(rules.length ? { rules } : {}),
     ...(!hasVerticalBars ? { borderless: true } : {}),

@@ -491,6 +491,9 @@ export interface InkBlock {
   };
   readonly table?: {
     readonly cells: InkCell[][];
+    /** Material before a row or after the final row, outside rectangular selections. */
+    readonly annotations?: ReadonlyMap<number, readonly InkNode[]>;
+    readonly unnumbered?: boolean;
     readonly presentation?: {
       readonly columnWidths: readonly (number | null)[];
       readonly naturalColumns?: readonly boolean[];

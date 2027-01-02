@@ -226,6 +226,20 @@ const WRAPPER_COMMANDS = signatures({
     "raggedright",
     "raggedleft",
     "large",
+    "centerline",
+    "center",
+    "squeezetable",
+    "singlespacing",
+    "begingroup",
+    "endgroup",
+    "selectfont",
+    "normalfont",
+    "bfseries",
+    "mdseries",
+    "itshape",
+    "rmfamily",
+    "sffamily",
+    "ttfamily",
     "smallskip",
     "medskip",
     "bigskip",
@@ -238,17 +252,17 @@ const WRAPPER_COMMANDS = signatures({
   "*mm": ["resizebox"],
   mo: ["scalebox"],
   om: ["rotatebox", "captionsetup", "arrayrulecolor"],
-  m: ["adjustbox", "sisetup", "label"],
-  mm: ["setlength", "addtolength"],
+  m: ["adjustbox", "sisetup", "linespread", "label"],
+  mm: ["setlength", "addtolength", "fontsize"],
   "*mmm": ["rowcolors"],
-  "*m": ["vspace"],
+  "*m": ["vspace", "hspace"],
   "*om": ["caption"],
 });
 
 /** Lengths a wrapper may set locally without printing anything. */
 const TABLE_REGISTERS = new Set(
   [
-    "tabcolsep arraycolsep arrayrulewidth doublerulesep extrarowheight",
+    "tabcolsep tabulinesep arraycolsep arrayrulewidth doublerulesep extrarowheight",
     "heavyrulewidth lightrulewidth cmidrulewidth aboverulesep belowrulesep",
     "abovetopsep belowbottomsep abovecaptionskip belowcaptionskip",
     "LTpre LTpost LTleft LTright LTcapwidth",
@@ -262,6 +276,20 @@ export interface LatexTableNote {
   text: string;
 }
 
+/** Ranges are relative to the body of a tablenotes environment. */
+export function latexTableNoteItems(body: string) {
+  const markers = latexSourceCommands(body).filter((cmd) => cmd.name === "item");
+  const items = markers.map((marker, i) => {
+    const label = arg(body, marker.to, "[", "]");
+    const start = label?.end ?? marker.to;
+    const raw = body.slice(start, markers[i + 1]?.from ?? body.length);
+    const from = start + raw.length - raw.trimStart().length;
+    const text = raw.trim();
+    return { label: label?.value.trim() ?? "", text, from, to: from + text.length };
+  });
+  return { before: body.slice(0, markers[0]?.from ?? body.length), items };
+}
+
 /**
  * Reads the source around a grid that only places, centers, scales, sizes or
  * spaces it, in any order, and the notes of a `threeparttable`. Returns null
@@ -272,54 +300,69 @@ export function latexTableWrapper(outside: string): { notes: LatexTableNote[] } 
   const source = outside.replace(
     /\\begin\{tablenotes\}(?:\[[^\]]*\])?([\s\S]*?)\\end\{tablenotes\}/gu,
     (_match, body: string) => {
-      const [before, ...items] = body.split(/\\item(?![A-Za-z@])/u);
-      for (const item of items) {
-        const label = arg(item, 0, "[", "]");
-        notes.push({ label: label?.value.trim() ?? "", text: item.slice(label?.end ?? 0).trim() });
-      }
-      return before ?? "";
+      const { before, items } = latexTableNoteItems(body);
+      for (const { label, text } of items) notes.push({ label, text });
+      return before;
     },
   );
+  return latexTableLayoutEnd(source) === source.length ? { notes } : null;
+}
+
+/** The first byte outside the table's layout, labels and captions. */
+export function latexTableLayoutEnd(source: string, inFloat = false): number {
   let at = 0;
   while (at < source.length) {
     if (/[\s{}]/u.test(source[at]!)) {
       at++;
       continue;
     }
+    const start = at;
     const command = /^\\([A-Za-z@]+)/u.exec(source.slice(at));
-    if (!command) return null;
+    if (!command) return start;
     const name = command[1]!;
     at += command[0].length;
     let pattern = WRAPPER_COMMANDS.get(name);
     if (name === "begin" || name === "end") {
       const environment = arg(source, at);
-      if (!environment || !WRAPPER_ENVIRONMENTS.has(environment.value)) return null;
+      if (!environment) return start;
+      const isFigure = inFloat && /^figure\*?$/u.test(environment.value);
+      const isPage = inFloat && environment.value === "minipage";
+      if (!isFigure && !isPage && !WRAPPER_ENVIRONMENTS.has(environment.value)) return start;
       at = environment.end;
       if (name === "end") continue;
-      pattern = WRAPPER_ENVIRONMENTS.get(environment.value);
+      pattern = isFigure ? "o" : isPage ? "ooom" : WRAPPER_ENVIRONMENTS.get(environment.value);
+    } else if (name === "setlength" || name === "addtolength") {
+      // A control sequence can be a single unbraced TeX argument.
+      const register = /^\s*\\([A-Za-z@]+)/u.exec(source.slice(at));
+      if (register && TABLE_REGISTERS.has(register[1]!)) {
+        at += register[0].length;
+        pattern = "m";
+      }
     } else if (name === "renewcommand" || name === "def") {
       // Only the row height factor: `\renewcommand{\arraystretch}{1.2}` or `\def\arraystretch{1.2}`.
       const target = /^\s*\*?\s*(?:\{\s*\\arraystretch\s*\}|\\arraystretch(?![A-Za-z@]))/u.exec(
         source.slice(at),
       );
-      if (!target) return null;
+      if (!target) return start;
       at += target[0].length;
       pattern = "m";
     } else if (pattern === undefined) {
       // A local assignment to a known table length such as `\tabcolsep=3pt`.
       // Any other command may print something, so the grid is not alone.
-      const assignment = /^\s*=\s*-?(?:\d+(?:\.\d*)?|\.\d+)\s*(?:pt|mm|cm|in|em|ex|bp|sp)?/u.exec(
-        source.slice(at),
-      );
-      if (!assignment || !TABLE_REGISTERS.has(name)) return null;
+      const assignment =
+        /^\s*=?\s*-?(?:\d+(?:\.\d*)?|\.\d+)\s*(?:pt|mm|cm|in|em|ex|bp|sp)(?![A-Za-z@])/u.exec(
+          source.slice(at),
+        );
+      if (!assignment || !(TABLE_REGISTERS.has(name) || name === "vskip" || name === "hskip"))
+        return start;
       at += assignment[0].length;
       continue;
     }
     const args = tableArguments(source, at, pattern!);
-    if (!args) return null;
+    if (!args) return start;
     at = args.end;
   }
-  return { notes };
+  return at;
 }
 
 /**
