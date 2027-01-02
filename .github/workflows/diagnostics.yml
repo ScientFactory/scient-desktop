@@ -1,4 +1,4 @@
-name: Compare Send to first visible agent activity
+name: Measure early and sustained visible text delivery
 on:
   push:
     branches: [perf/diagnostic-0102]
@@ -54,16 +54,16 @@ jobs:
             (cd "$tree/apps/web" && ./node_modules/.bin/vp build)
           done
           node candidate/scripts/node_modules/playwright-core/cli.js install --with-deps --only-shell chromium
-      - name: Compare text, thinking and tool calls with fixed agent timing
+      - name: Measure words visible during steady, slow and interrupted delivery
         run: |
           node probes/.github/diagnostics/first-activity.mjs --harness "$PWD/candidate" \
             --target "t3=source:$PWD/reference" --target "scient=source:$PWD/candidate" \
-            --target "paragraph=source:$PWD/candidate" --target "partial=source:$PWD/candidate" \
-            --rounds 2 --out "$PWD/measurements/activity.json"
+            --target "partial=source:$PWD/candidate" --target "paced=source:$PWD/candidate" \
+            --kinds text,long,burst --rounds 2 --out "$PWD/measurements/activity.json"
       - name: Retain measurements
         if: "!cancelled()"
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: first-activity
+          name: text-cadence
           path: measurements/
           retention-days: 14

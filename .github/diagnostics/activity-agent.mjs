@@ -23,6 +23,8 @@ const REPLY = [`Answermark ${sentence(44)}.`, `Then ${sentence(44)}.`, `Next ${s
 /** First activity by kind. Stages play in order, the first one TTFT_MS after the prompt. */
 export const TURNS = {
   text: [["text", REPLY]],
+  long: [["text", "Answermark "+sentence(88)+". ENDMARK"]],
+  burst: [["text", REPLY]],
   think: [["thought", `I am ${thought(78)}.`], ["text", REPLY]],
   headed: [["thought", `**Pondering the cache owner**\n\nI am ${thought(60)}.`], ["text", REPLY]],
   // A provider that reports thinking without its text, as with withheld or encrypted reasoning.
@@ -82,11 +84,17 @@ async function handle({ method, params = {} }) {
             continue;
           }
           const words = body.match(/\S+\s*/g);
+          // Replace one word per chunk while preserving punctuation and paragraph boundaries.
+          for(let start=0;start<words.length;start+=WORDS){
+            const index=Math.min(start+WORDS-1,words.length-2);
+            if(index>=start) words[index]=words[index].replace(/[a-z]+/i,'p'+String(start/WORDS).padStart(3,'0'));
+          }
           for (let at = 0; at < words.length; at += WORDS) {
             update({ sessionUpdate: kind === "thought" ? "agent_thought_chunk" : "agent_message_chunk", content: { type: "text", text: words.slice(at, at + WORDS).join("") } });
+            mark('chunk-'+(at/WORDS),{token: token[0]});
             if (at === 0) mark(`first-${kind}`, { token: token[0] });
             if (at + WORDS >= words.length) mark(`last-${kind}`, { token: token[0] });
-            await sleep(GAP_MS);
+            await sleep(token[1]==="long"?150:token[1]==="burst"&&at===15?1060:GAP_MS);
           }
         }
         return { stopReason: "end_turn" };

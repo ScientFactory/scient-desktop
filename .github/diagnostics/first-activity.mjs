@@ -33,7 +33,7 @@ let counter = 0;
 /** Runs in the page: what the reader can see in the timeline, frame by frame. */
 function watch(token) {
   const now = (ts) => performance.timeOrigin + ts;
-  const state = (window.__first = { done: false, rows: [] });
+  const state = (window.__first = { done: false, rows: [], progress: [] });
   const startPath = location.pathname;
   addEventListener("pointerdown", (event) => (state.down ??= now(event.timeStamp)), true);
   addEventListener("click", (event) => (state.click ??= now(event.timeStamp)), true);
@@ -80,6 +80,11 @@ function watch(token) {
       if (!state.tool && drawn(/toolmark|Running npm|Ran npm/i)) state.tool = now(ts);
       if (!state.text && drawn(/answermark/i)) state.text = now(ts);
       if (!state.textInPage && document.querySelector('[data-message-role="assistant"]')?.textContent.includes("nswermark")) state.textInPage = now(ts);
+      if(state.text){
+        while(state.progress.length<100 && drawn(new RegExp("p"+String(state.progress.length).padStart(3,"0")))){
+          state.progress.push(now(ts));
+        }
+      }
       if (state.text && drawn(/ENDMARK/)) { state.complete = now(ts); state.done = true; return; }
     }
     requestAnimationFrame(tick);
@@ -126,7 +131,7 @@ async function runOnce(target, round) {
     await page.waitForTimeout(2_000);
     if (values.reduced) await page.emulateMedia({ reducedMotion: "reduce" });
     if (values.css) await page.addInitScript((css) => addEventListener("DOMContentLoaded", () => { const el = document.createElement("style"); el.textContent = css; document.head.append(el); }), fs.readFileSync(values.css, "utf8"));
-    await page.addInitScript(label=>{window.__fastFirst=label==="paragraph"||label==="partial"},target.label);
+    await page.addInitScript(label=>{window.__paced=label==="paced";window.__fastFirst=window.__paced||label==="partial"},target.label);
     result.chromium = browser.version();
     await page.goto(`${server.origin}/`);
     await page.locator(COMPOSER).first().waitFor({ timeout: 30_000 });
@@ -157,15 +162,18 @@ async function runOnce(target, round) {
       const mine = marks.filter((entry) => entry.token === token);
       const at = (step) => mine.find((entry) => entry.step === step)?.at;
       const since = (value) => (value === undefined ? null : Math.round(value - seen.click));
-      const first = { text: "text", think: "thought", headed: "thought", tool: "tool", silent: "silent" }[kind];
+      const first = { long:"text",burst:"text",text: "text", think: "thought", headed: "thought", tool: "tool", silent: "silent" }[kind];
       result.samples.push({
-        kind, cold: index === 0, token, clickAt: seen.click, prompt: since(prompt.at), user: since(seen.user), route: since(seen.route), downToClick: Math.round(seen.click - seen.down),
+        kind, progress:seen.progress.map(since),cold: index === 0, token, clickAt: seen.click, prompt: since(prompt.at), user: since(seen.user), route: since(seen.route), downToClick: Math.round(seen.click - seen.down),
         sent: Object.fromEntries(mine.filter((entry) => entry.step !== "prompt").map((entry) => [entry.step, since(entry.at)])),
         firstSent: since(at(`first-${first}`)), thought: since(seen.thought), tool: since(seen.tool), text: since(seen.text), textInPage: since(seen.textInPage), complete: since(seen.complete),
         firstVisible: Math.min(...[seen.text,seen.thought,seen.tool].filter(v=>v!=null).map(since)),
       });
       const s = result.samples.at(-1);
-      if (s[kind==="headed"||kind==="think"?"thought":kind]!==s.firstVisible || !s.sent["last-text"] || !s.textInPage) throw Error("Missing activity: "+kind);
+      if (s[first]!==s.firstVisible || !s.sent["last-text"] || !s.textInPage) throw Error("Missing activity: "+kind);
+      const chunks=Object.keys(s.sent).filter(k=>k.startsWith('chunk-')).length;
+      log('visible chunk markers',s.progress.length,'of',chunks);
+      if(s.progress.length!==chunks) throw Error('Missing text markers '+kind+' '+s.progress.length+' of '+chunks);
       log(target.label, kind, index === 0 ? "cold" : "warm", `prompt ${s.prompt} sent ${s.firstSent} thought ${s.thought} tool ${s.tool} text ${s.text} complete ${s.complete}`);
       await page.waitForTimeout(1_200);
     }
