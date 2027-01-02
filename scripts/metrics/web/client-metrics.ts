@@ -724,11 +724,19 @@ const memoryAfterGc = Effect.fn("clientMetrics.memory")(function* (page: Page, c
     await cdp.send("HeapProfiler.collectGarbage");
     await cdp.send("HeapProfiler.collectGarbage");
   });
-  const heap = yield* evaluate(page, "performance.memory.usedJSHeapSize", Schema.Number);
+  // SCIENT-FORK:START — Chromium includes SVG image documents and detached nodes in its total.
+  const { heap, pageElements } = yield* evaluate(
+    page,
+    '({ heap: performance.memory.usedJSHeapSize, pageElements: document.getElementsByTagName("*").length })',
+    Schema.Struct({ heap: Schema.Number, pageElements: Schema.Number }),
+  );
+  // SCIENT-FORK:END
   const counters = yield* browserPromise("DOM counters", () => cdp.send("Memory.getDOMCounters"));
   return {
     heapMB: Math.round(heap / 1e5) / 10,
     domNodes: counters.nodes,
+    pageElements,
+    documents: counters.documents,
     listeners: counters.jsEventListeners,
   };
 });

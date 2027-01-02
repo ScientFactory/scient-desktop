@@ -121,6 +121,9 @@ const Memory = Schema.Struct({
   label: Schema.String,
   heapMB: Schema.Number,
   domNodes: Schema.Number,
+  // SCIENT-FORK: optional so measurements from earlier builds still decode.
+  pageElements: Schema.optional(Schema.Number),
+  documents: Schema.optional(Schema.Number),
   listeners: Schema.Number,
 });
 export type Memory = typeof Memory.Type;
@@ -290,6 +293,9 @@ export function flatten(metrics: ClientMetrics): Map<string, number[]> {
     for (const entry of run.memory) {
       add(`memory.${entry.label}.heapMB`, entry.heapMB);
       add(`memory.${entry.label}.domNodes`, entry.domNodes);
+      add(`memory.${entry.label}.pageElements`, entry.pageElements);
+      add(`memory.${entry.label}.documents`, entry.documents);
+      add(`memory.${entry.label}.listeners`, entry.listeners);
     }
     for (const entry of run.idle) {
       // A counted window's CPU includes the probe, so it is not compared, least of all against an uncounted one.

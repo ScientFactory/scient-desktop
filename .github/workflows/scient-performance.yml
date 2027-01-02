@@ -24,6 +24,12 @@ jobs:
       github.event_name == 'workflow_dispatch' ||
       (github.event.pull_request.head.repo.full_name == github.repository &&
       startsWith(github.head_ref, 'perf/compare/'))
+    strategy:
+      fail-fast: false
+      matrix:
+        baseline: ${{ fromJSON(inputs.baseline == 'main' && '["main"]' || inputs.baseline == 't3' && '["t3"]' || '["main","t3"]') }}
+    env:
+      PERFORMANCE_BASELINE: ${{ matrix.baseline }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -41,7 +47,7 @@ jobs:
           sparse-checkout-cone-mode: false
 
       - name: Read the integrated T3 revision
-        if: inputs.baseline == 't3'
+        if: matrix.baseline == 't3'
         id: t3
         run: |
           sha=$(jq -er '.integrationBase | select(test("^[0-9a-f]{40}$"))' candidate/upstream-state.json)
@@ -50,7 +56,7 @@ jobs:
       - name: Checkout reference
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          ref: ${{ github.event.pull_request.base.sha || steps.t3.outputs.sha || 'main' }}
+          ref: ${{ steps.t3.outputs.sha || github.event.pull_request.base.sha || 'main' }}
           path: reference
           persist-credentials: false
           sparse-checkout: *sources
@@ -108,7 +114,7 @@ jobs:
         if: "!cancelled()"
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: performance
+          name: ${{ matrix.baseline == 't3' && 'performance-t3' || 'performance' }}
           path: |
             measurements/*/*.json
             measurements/bundles/*.sizes

@@ -13,11 +13,11 @@ Use each runner's `--help` for cases.
 ## Scient comparisons on GitHub
 
 Use a branch starting with `perf/compare/` for a same-repository PR that needs a
-[performance comparison](../../.github/workflows/scient-performance.yml) against its base.
+[performance comparison](../../.github/workflows/scient-performance.yml) against both its base and the integrated T3 commit.
 For a manual run, choose the reference branch `main` or the T3 commit recorded in the
 candidate's `upstream-state.json`. Ordinary PRs and the merge queue run no extra benchmarks.
 
-One Linux runner measures both revisions in A, B, B, A order. A is the reference.
+For each pair, one Linux runner measures both revisions in A, B, B, A order. A is the reference.
 On PRs, B is GitHub’s test merge with that base.
 The server uses synthetic state without provider turns. Chromium loads production builds,
 switches short and long threads, types, scrolls and opens the command palette.
@@ -27,8 +27,8 @@ without a destination appear under `setup-unrecorded`. Use the thread load for a
 opens `/` and waits for the editable composer in the seeded project.
 
 On opt-in PRs the comparison fails when the reporter flags a regression in cold script
-count or decoded JavaScript size against the PR base. Timing changes and manual comparisons
-remain advisory. Download the `performance` artifact for the raw
+count or decoded JavaScript size against the PR base. Timing changes, T3 comparisons and manual runs
+remain advisory. Download `performance` (base) or `performance-t3` (upstream) for the raw
 samples, revisions and machine load. For each page, the first cold sample of each run
 includes `scriptAssetBytes`, the decoded bytes received per local JavaScript asset.
 Compare the names and sizes to distinguish a split into many small files from a new
@@ -40,6 +40,9 @@ Use the browser measurements to identify which dynamic imports actually loaded.
 After the timed interactions, the opt-in job traces one additional round per run.
 Inspect `runs[].trace` in `web/a.json` and `web/b.json` for forced layout, long tasks
 and sampled CPU time by source. The raw Chrome traces stay on the runner.
+Chromium’s `domNodes` includes text, detached nodes and separate image documents.
+Use `pageElements` for elements in the current document and `documents` to spot
+additional documents such as SVGs. These counts are taken after garbage collection.
 Missing rounds and skipped cases fail the job.
 Repeat noisy results with more rounds before drawing conclusions. These runs do not
 measure packaged Electron memory, paid model latency or long-running leaks.

@@ -20,8 +20,8 @@ for file in "$out"/{a,b}.json; do
 done
 if [[ "$status" == 1 ]] && grep -q '^Worse: ' "$out/progress.log"; then
   grep '^Worse: ' "$out/progress.log" >> "$GITHUB_STEP_SUMMARY"
-  # Gate repeatable bundle growth against the PR base. Manual comparisons can span different products.
-  if [[ "${GITHUB_EVENT_NAME:-}" == pull_request ]] &&
+  # Gate repeatable bundle growth against the PR base. Timing and cross-product differences are advisory.
+  if [[ "${GITHUB_EVENT_NAME:-}" == pull_request && "${PERFORMANCE_BASELINE:-main}" == main ]] &&
     grep -Eq '^Worse: .*\.cold\.(scripts|scriptKiB)(,|$)' "$out/progress.log"; then
     echo "::error::Cold script count or size regressed. Inspect the bundle manifests and page loads."
     exit 1
