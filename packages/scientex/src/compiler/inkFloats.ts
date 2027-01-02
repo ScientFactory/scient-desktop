@@ -205,7 +205,9 @@ function readGrid(
     state.context,
   );
   if (!frame) return null;
-  if (frame.annotations.size) state.sourceCells ??= [];
+  // Embedded tables have no top-level cell owners. Record their source
+  // boundaries so a rich text selection cannot consume an & or a row break.
+  if (base !== 0 || frame.annotations.size) state.sourceCells ??= [];
   const cap = frame.caption?.arg;
   const caption = cap ? cell(state, cap.value, base + cap.from, true, false, true) : undefined;
 

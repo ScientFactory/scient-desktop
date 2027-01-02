@@ -17,6 +17,30 @@ function openTable(body: string) {
 const grid = "\\begin{tabular}{cc}a&b\\end{tabular}";
 
 it.each([
+  ["\\begin{minipage}{5cm}", "\\end{minipage}"],
+  ["\\begin{tcolorbox}", "\\end{tcolorbox}"],
+  ["\\begin{multicols}{2}", "\\end{multicols}"],
+  ["\\fbox{\\parbox{5cm}{", "}}"],
+])("does not splice away cell or row boundaries in %s", (start, end) => {
+  const source = `\\documentclass{article}\n\\begin{document}\n${start}${grid.replace("a&b", "a&b\\\\c&d")}${end}\n\\end{document}`;
+  const session = createScientexSession(source);
+  const { paper } = session;
+  const fields = paper.block(0).fields.map((field) => field.text);
+  expect(fields).toEqual(["a", "b", "c", "d"]);
+  const point = (field: number, caret: number) => ({ block: 0, field, caret });
+  for (const from of [0, 1]) {
+    expect(paper.replaceSelection!(paper.revision, point(from, 0), point(from + 1, 1), "")).toBe(
+      false,
+    );
+    expect(session.source()).toBe(source);
+  }
+  expect(paper.replaceSelection!(paper.revision, point(2, 0), point(2, 1), "Third")).toBe(true);
+  expect(session.source()).toBe(source.replace("c&d", "Third&d"));
+  expect(paper.history(false)).toBe(true);
+  expect(session.source()).toBe(source);
+});
+
+it.each([
   ["\\color{red}\\begin{center}", "\\end{center}"],
   ["\\resizebox{\\linewidth}{!}{\\begin{threeparttable}", "\\end{threeparttable}}"],
   ["\\begin{adjustbox}{width=\\linewidth}", "\\end{adjustbox}\\vspace{1pt}"],
