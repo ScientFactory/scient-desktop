@@ -210,13 +210,14 @@ export async function makeProject({ dir, files, commits = 3 }) {
 
 export async function startServer({ target, home, base }) {
   const env = isolatedEnv({ home, base });
-  env.PROBE_READ_ONE = ["turn","both"].includes(process.env.VARIANT) ? "1" : "0";
+  env.PROBE_DELIVERY=process.env.VARIANT;
+  env.PROBE_TICKS=path.join(home,"timing.ndjson");
   const port = await freePort();
   const errors = path.join(home, "server-stderr.log");
   const spawnedAt = performance.now();
   const child = spawn(
     target.command,
-    [...target.prefix, "serve", "--base-dir", base, "--port", String(port), "--host", "127.0.0.1"],
+    ["--import",new URL("./timing.mjs",import.meta.url).href,...target.prefix, "serve", "--base-dir", base, "--port", String(port), "--host", "127.0.0.1"],
     { cwd: target.cwd, env, stdio: ["ignore", "ignore", fs.openSync(errors, "w")], detached: true },
   );
   const origin = `http://127.0.0.1:${port}`;

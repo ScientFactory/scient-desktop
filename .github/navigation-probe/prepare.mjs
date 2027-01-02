@@ -13,44 +13,58 @@ for (const tree of ['candidate','reference']){
   const run='  const onInterruptStable = useStableCallback(onInterrupt);';
   patch(tree,view,run,run+'\n  globalThis.__stopNote?.(canInterruptRunningThread ? "view-running":"view-idle");');
 }
-for (const tree of ['candidate','reference']){
-  const entry='export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps) {';
-  patch(tree,'components/chat/ChatComposer.tsx',entry,entry+'\n  globalThis.__observeProps?.("composer",props);');
-  const footer='  return (\n    <>\n      <ComposerPrimaryActions';
-  patch(tree,'components/chat/ComposerFooterControls.tsx',footer,'  globalThis.__observeProps?.("footer",props);\n'+footer);
+function edit(tree,file,needle,change) {
+  patch(tree,'../../server/src/'+file,needle,change);
 }
-const composer='components/chat/ChatComposer.tsx';
-patch('candidate',composer,'  useLayoutEffect,\n  useRef,','  useLayoutEffect,\n  useMemo,\n  useRef,');
-const child=`<OwnerRoomAgentToggle
-                        threadRef={
-                          props.activeThreadShell !== null && activeThreadId
-                            ? { environmentId, threadId: activeThreadId }
-                            : null
-                        }
-                      />`;
-const marker='  const primaryEnvironmentId = usePrimaryEnvironmentId();';
-patch('candidate',composer,marker,`
-  const roomThread = props.activeThreadShell !== null && activeThreadId ? activeThreadId : null;
-  const cachedRoomAction = useMemo(() => (
-    <OwnerRoomAgentToggle threadRef={roomThread ? {environmentId, threadId: roomThread} : null} />
-  ), [environmentId,roomThread]);
-`+marker);
-patch('candidate',composer,child,'{globalThis.__stableFooter ? cachedRoomAction : ('+child+')}');
-function server(file,needle,change){
-  patch('candidate','../../server/src/orchestration-v2/'+file,needle,change);
+const sink="orchestration-v2/EventSink.ts";
+for(const tree of ['reference','candidate']){
+  const start="        yield* PubSub.publishAll(liveEvents, events);";
+  const thread="              if (Option.isSome(channel)) yield* PubSub.publishAll(channel.value, batch);";
+  edit(tree,sink,start,`        globalThis.__probeEvents("live",events);
+`+start);
+  edit(tree,sink,thread,`              globalThis.__probeEvents("thread",batch);
+`+thread);
+  const step="          Stream.map(threadStreamEventItem),\n          coalesceThreadLiveStream,";
+  edit(tree,"ws.ts",step,`          Stream.map(stored=>{globalThis.__probeEvents("rpc",[stored]);return threadStreamEventItem(stored)}),
+          coalesceThreadLiveStream,
+          Stream.map(item=>{globalThis.__probeEvents("coalesced",[item]);return item}),`);
 }
-const records='      getThreadRecords: (threadId, fields, filter) =>';
-server('ProjectionStore.ts',records,`
-      probeReadTurn: readOnReader(Effect.fn("ProjectionStore.probeReadTurn")(function* (threadId, providerTurnId) {
-        const rows = yield* sql<PayloadRow>\`
-          SELECT p.payload_json FROM orchestration_v2_projection_provider_turns AS p
-          WHERE p.provider_turn_id = \${providerTurnId} AND +p.thread_id = \${threadId}
-          AND EXISTS (SELECT 1 FROM orchestration_v2_projection_threads WHERE thread_id = \${threadId})
-          LIMIT 1
-        \`;
-        return (yield* decodeRows(decodeProviderTurnPayload, threadId)(rows))[0];
-      })),
-`+records);
-const turn='    const storedProviderTurn = (threadId: ThreadId, providerTurnId: ProviderTurnId) =>';
-server('ProviderEventIngestor.ts',turn,turn+`
-      process.env.PROBE_READ_ONE === "1" ? projections.probeReadTurn(threadId,providerTurnId) :`);
+// Diagnostic schedules only. Keep the order of events within each subscriber.
+const file="candidate/apps/server/src/"+sink;
+const src=readFileSync(file,"utf8");
+const a=src.indexOf('        yield* PubSub.publishAll(liveEvents, events);');
+const b=src.indexOf('        if (!events.some((stored) => threadChannelCounts.has(stored.event.threadId))) return;',a);
+const c=src.indexOf('\n      });',b);
+if(a<0||b<a||c<b||!src.slice(b,c).includes('__probeEvents("thread"'))throw Error("channel ordering");
+const fanout=src.slice(a,b);
+writeFileSync(file,src.slice(0,a)+`        const prioritize = globalThis.__strategy.priority && events.some(({event})=>event.type==="run.updated" && event.payload.status==="interrupted");
+        const notifyOthers=()=>Effect.gen(function*(){
+`+fanout+`
+        });
+        if(!prioritize)yield* notifyOthers();
+        if(prioritize && !events.some((stored) => threadChannelCounts.has(stored.event.threadId)))return yield* notifyOthers();
+`+src.slice(b,c)+`
+        if(prioritize){
+          yield* Effect.yieldNow;
+          yield* notifyOthers();
+        }`+src.slice(c));
+const orchestrator='orchestration-v2/Orchestrator.ts';
+const cache='  const appOwnedSubagentParentThreadId = Effect.fn("Orchestrator.appOwnedSubagentParentThreadId")(';
+edit("candidate",orchestrator,cache,'  const knownRoots = new Set<ThreadId>();\n'+cache);
+const existing=`      const childThread = yield* projectionStore.getThread(childThreadId);
+      const lineage = childThread.lineage;
+      return lineage.relationshipToParent === "subagent" &&`;
+edit('candidate',orchestrator,existing,`      if(globalThis.__strategy.lineage && knownRoots.has(childThreadId)) {
+        globalThis.__signal("root-cache");return undefined;
+      }
+      const childThread = yield* projectionStore.getThread(childThreadId);
+      const lineage = childThread.lineage;
+      if(globalThis.__strategy.lineage && lineage.relationshipToParent!=="subagent")knownRoots.add(childThreadId);
+      return lineage.relationshipToParent === "subagent" &&`);
+for(const [path,needle] of [
+  ['orchestration-v2/ThreadPullRequestService.ts','    let snapshot = yield* readThreadSnapshot(request);'],
+  ['pullRequest/PullRequestService.ts','    yield* refreshProjectState(projectId, options);']
+]){
+  edit('candidate',path,needle,`    if(globalThis.__strategy.defer){globalThis.__signal("defer-refresh");yield* Effect.sleep("250 millis");}
+`+needle);
+}

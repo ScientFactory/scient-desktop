@@ -62,15 +62,6 @@ async function runOnce(target, round) {
       received.push([label,Math.round(1000*(event.timestamp-sent)),msg.length]);
     });
     await page.addInitScript(variant=>{
-      window.__stableFooter=variant==="footer"||variant==="both";
-      const past=new Map();
-      window.__observeProps=(place,props)=>{
-        const prev=past.get(place);
-        past.set(place,props);
-        if(!prev || !window.__stopSample?.click || window.__stopSample.idle) return;
-        const changed=Object.keys(props).filter(k=>!Object.is(prev[k],props[k]));
-        window.__stopNote(place+":"+changed.join(","));
-      };
       window.__stopNote=label=>{
         const state=window.__stopSample;
         if(state?.click && !state.idle)state.notes.push([label,Math.round(performance.timeOrigin+performance.now()-state.click)]);
@@ -155,9 +146,14 @@ async function runOnce(target, round) {
         return [[x.name,Number(x.startTimeUnixNano)/1e6,x.durationMs]];
       }catch{return []}
     });
+    const ticks=fs.readFileSync(path.join(home,"timing.ndjson"),"utf8").trim().split("\n").map(x=>JSON.parse(x));
     for(const sample of result.samples){
+      sample.ticks=ticks.filter(([tag,at])=>at>=sample.click && at<sample.click+sample.stopGone+50)
+        .map(([tag,at,size])=>[tag,+(at-sample.click).toFixed(2),size]);
+      log(sample.ticks);
       sample.spans=spans.filter(([,at])=>at>=sample.click-10 && at<=sample.click+sample.stopGone+100)
         .map(([name,at,duration])=>[name,+(at-sample.click).toFixed(2),+duration.toFixed(2)]).sort((a,b)=>a[1]-b[1]);
+      if(!sample.ticks.some(([name])=>name.startsWith("send-")))throw Error("Missing WebSocket send");
       if(!sample.spans.some(([name])=>name==='Orchestrator.dispatchThreadStop'))throw Error('missing stop span');
     }
   } finally {
