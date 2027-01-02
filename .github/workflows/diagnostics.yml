@@ -1,4 +1,4 @@
-name: Isolate streamed layout and timeline skills
+name: Measure reading during live answers
 on:
   push:
     branches: [perf/diagnostic-0102]
@@ -7,13 +7,8 @@ permissions:
 jobs:
   diagnostics:
     runs-on: ubuntu-24.04
-    timeout-minutes: 50
-    strategy:
-      fail-fast: false
-      matrix:
-        lane: [browser, react]
+    timeout-minutes: 75
     env:
-      LANE: ${{ matrix.lane }}
       GIT_CONFIG_COUNT: "1"
       GIT_CONFIG_KEY_0: http.version
       GIT_CONFIG_VALUE_0: HTTP/1.1
@@ -52,21 +47,19 @@ jobs:
           RAYON_NUM_THREADS: "2"
         run: |
           mkdir -p measurements
-          node probes/.github/diagnostics/isolate.mjs
-          flags=()
-          if [[ "$LANE" = react ]]; then flags=(--minify false); fi
+          node probes/.github/diagnostics/live.mjs
           for tree in reference candidate; do
             git -C "$tree" rev-parse HEAD | tee -a "$GITHUB_STEP_SUMMARY"
             (cd "$tree" && vp install --frozen-lockfile --filter=. --filter=t3... --filter=@t3tools/web... --filter=@t3tools/scripts...)
-            (cd "$tree/apps/web" && ./node_modules/.bin/vp build "${flags[@]}")
+            (cd "$tree/apps/web" && ./node_modules/.bin/vp build)
           done
           node candidate/scripts/node_modules/playwright-core/cli.js install --with-deps --only-shell chromium
       - name: Measure independent changes in reverse-order pairs
-        run: bash probes/.github/diagnostics/run.sh
+        run: bash probes/.github/diagnostics/live.sh
       - name: Keep numeric measurements
         if: "!cancelled()"
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: isolate-${{ matrix.lane }}
+          name: live-results
           path: measurements/*.json
           retention-days: 14
