@@ -890,7 +890,10 @@ export function inkProse(
     const { style, end: from } = readProseSwitches(text, inner, grp.to, commands, {
       lenient: true,
     });
-    const body = inkProse(text, context, from, grp.to, depth + 1, proof, options);
+    // A typed space before the first word can be consumed as the end of
+    // the last style command. Preserve the run while the user is typing.
+    const bodyFrom = options?.typedEdges?.({ from, to: grp.to }).from ?? from;
+    const body = inkProse(text, context, bodyFrom, grp.to, depth + 1, proof, options);
     if (!body) return false;
     items.push(styledProse(style, body));
     at = grp.end;

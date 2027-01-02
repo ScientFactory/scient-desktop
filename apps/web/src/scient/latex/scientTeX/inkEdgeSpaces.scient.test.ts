@@ -133,6 +133,17 @@ it("leaves the table's own padding out of the text", () => {
   expect(f.session.source()).toBe(f.source);
 });
 
+it.each(["{\\small Target}", "{\\itshape Target and \\textbf{more}}"])(
+  "types before a word following a style switch in %s",
+  (body) => {
+    const f = open(body);
+    const start = f.point("Target");
+    f.keys(start, " ");
+    f.keys(start, "New");
+    expect(f.session.source()).toBe(f.source.replace("Target", "New Target"));
+  },
+);
+
 it("types before the first word and in an empty cell", () => {
   const f = open(table("Target &  & y"));
   const start = f.keys(f.point("Target"), " ");
