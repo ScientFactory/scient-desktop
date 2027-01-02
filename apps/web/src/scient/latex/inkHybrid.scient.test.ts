@@ -386,10 +386,20 @@ it("keeps ambiguous front matter locked and preserves declared author labels", (
     expect(session.source()).toBe(source);
     return blocks.find((block) => block.title)?.title;
   }
-  expect(projected("aa", "\\title{T}\\subtitle{Sub}\\author{A}\\institute{Lab}")).toBeUndefined();
+  expect(projected("aa", "\\title{T}\\subtitle{Sub}\\author{A}\\institute{Lab}")).toEqual([
+    "T",
+    "Sub",
+    "A",
+    "Lab",
+  ]);
   expect(projected("article", "\\title{T $x$}\\newcommand{\\me}{\\author{A}}\\me")).toBeUndefined();
-  expect(projected("article", "\\title{T}\\author{Old}\\author{New}")).toBeUndefined();
-  expect(projected("article", "\\title{T}\\date{2020}\\date{2021}")).toBeUndefined();
+  // LaTeX prints the last author and date declared.
+  expect(projected("article", "\\title{T}\\author{Old}\\author{New}")).toEqual([
+    "T",
+    "New",
+    expect.any(String),
+  ]);
+  expect(projected("article", "\\title{T}\\date{2020}\\date{2021}")).toEqual(["T", "2021"]);
   expect(
     projected("article", "\\title{T}", "\\ifx\\a\\b \\author{A} \\else \\author{B} \\fi"),
   ).toBeUndefined();

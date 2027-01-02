@@ -552,10 +552,11 @@ it("makes only the title editable among the lines its declarations print", () =>
   ]);
   expect(fields(generated)).toEqual(["A"]);
   expect(title("\\title{A}").paper.block(0).title).toEqual(generated.paper.block(0).title);
+  // LaTeX prints the last title declared.
+  expect(title("\\title{First}\\title{Second}\\date{}").paper.block(0).title).toEqual(["Second"]);
   for (const pre of [
     "\\title{A}\\date{\\unknown}",
     "\\title{A $x$}\\date{}",
-    "\\title{First}\\title{Second}\\date{}",
     "\\title{A}\\author{A\\unknown B}\\date{}",
   ]) {
     expect(title(pre).eligible, pre).toBe(false);

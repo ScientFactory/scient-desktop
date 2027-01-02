@@ -15,8 +15,10 @@ export interface LatexFrontMatterFields {
   readonly keywordEnvironments: ReadonlySet<string>;
   /** authblk: `\author[…]` and `\affil[…]` print their label as written, as a superscript. */
   readonly literalLabels: boolean;
-  /** Each `\author` prints. Elsewhere a second one replaces the first. */
+  /** Each `\author` prints, or the class is unlisted. Elsewhere a second one replaces the first. */
   readonly repeatsAuthors: boolean;
+  /** An unlisted class or a package may declare fields this table does not name. */
+  readonly extensible: boolean;
   /** Lines `\maketitle` prints that no field edits: a title shown without them is incomplete. */
   readonly displayOnly: ReadonlySet<string>;
 }
@@ -116,6 +118,9 @@ export const LATEX_FRONT_MATTER_FIELD_NAMES: ReadonlySet<string> = words(
   ].join(" "),
 );
 
+/** Classes with no title field but the title, the author and the date. */
+const STANDARD = words("article report book letter memoir scrartcl scrreprt scrbook scrlttr2");
+
 const cache = new Map<string, LatexFrontMatterFields>();
 
 /** The fields of the class `source` (a preamble, or a whole document) loads. */
@@ -125,11 +130,12 @@ export function latexFrontMatterFields(source: string): LatexFrontMatterFields {
   const masked = maskLatexSource(source, { literals: true });
   const documentClass =
     /\\documentclass(?![A-Za-z@])\s*(?:\[[^\]]*\]\s*)?\{\s*([^{}\s]+)\s*\}/u.exec(masked)?.[1];
+  const packages = loadedPackages(masked);
+  const listed = !!documentClass && Object.hasOwn(CLASSES, documentClass);
+  const standard = !documentClass || STANDARD.has(documentClass);
   const rows = [
-    ...(documentClass && Object.hasOwn(CLASSES, documentClass) ? [CLASSES[documentClass]!] : []),
-    ...loadedPackages(masked).flatMap((name) =>
-      Object.hasOwn(PACKAGES, name) ? [PACKAGES[name]!] : [],
-    ),
+    ...(listed ? [CLASSES[documentClass]!] : []),
+    ...packages.flatMap((name) => (Object.hasOwn(PACKAGES, name) ? [PACKAGES[name]!] : [])),
   ];
   const named = (key: "titleBlock" | "ownPlace" | "keywordEnvironments" | "displayOnly") =>
     rows.map((row) => row[key] ?? "").join(" ");
@@ -140,7 +146,8 @@ export function latexFrontMatterFields(source: string): LatexFrontMatterFields {
     ownPlace: words(named("ownPlace")),
     keywordEnvironments: words(named("keywordEnvironments")),
     literalLabels: authblk,
-    repeatsAuthors: authblk || rows.some((row) => row.repeatsAuthors),
+    repeatsAuthors: (!listed && !standard) || authblk || rows.some((row) => row.repeatsAuthors),
+    extensible: !standard || packages.length > 0,
     displayOnly: words(named("displayOnly")),
   };
   if (cache.size >= 8) cache.delete(cache.keys().next().value!);

@@ -13,14 +13,18 @@ export function createCommand(edit: EditContext, transform: NonNullable<InkDocum
   function command(version: number, p: InkPoint, end: number, cmd: InkCommand) {
     if (version !== edit.revision) return false;
 
-    const body =
-      blocks[p.block]?.title && insertsBlock(cmd)
-        ? blocks.findIndex(({ title, view }, j) => j > p.block && !title && view.fields.length)
-        : -1;
-    const targetEdit =
-      body < 0
-        ? editTarget(blocks, p, end)
-        : editTarget(blocks, { block: body, field: 0, caret: 0 }, 0);
+    if (blocks[p.block]?.title && insertsBlock(cmd)) {
+      const after = edit.context.title?.bodyAfter;
+      const boundary = blocks.findIndex(({ block }) => block.id === after);
+      if (boundary < 0) return false;
+      const body = blocks.findIndex(
+        ({ title, view }, j) => j > boundary && !title && view.fields.length,
+      );
+      if (body < 0) return false;
+      p = { block: body, field: 0, caret: 0 };
+      end = 0;
+    }
+    const targetEdit = editTarget(blocks, p, end);
     if (!targetEdit) return false;
     // A matched handler may refuse an edit. Only undefined continues dispatch.
     return (

@@ -27,7 +27,7 @@ import {
   compileScientex,
   type LatexVisualDocument,
 } from "../latexVisualDocument";
-import { plainTitle } from "./inkTitle";
+import { openFrontMatter, plainTitle, splitsFrontMatter } from "./inkTitle";
 import { localRequest, rememberBlank, samePatchedSource, reconcileGap } from "./inkLocalEdit";
 import { mathSymbol, symbolChoices } from "./inkParse";
 import {
@@ -194,7 +194,8 @@ export function createInkSession(
   let { preamble, profile, fontScales, page, supportedLayout, running, graphicsPaths } =
     projectionLayout(initial);
   let bibliography: InkBibliography | undefined;
-  let projected = projectInkBlocks(doc, preamble);
+  const projectBlocks = () => openFrontMatter(projectInkBlocks(doc, preamble), preamble, doc.setup);
+  let projected = projectBlocks();
   function readContext(
     list: readonly LatexVisualDocument["blocks"][number][],
     source: string,
@@ -476,7 +477,11 @@ export function createInkSession(
     const block = blocks[index]!;
     const from = title.from + range.from;
     const to = title.from + range.to;
-    const next = compile({ ...block, title: undefined }, splice(block.source, title.from));
+    const next = compile(
+      { ...block, title: undefined },
+      splice(block.source, title.from),
+      needsWrapper(block),
+    );
     // The declaration can also stand for the authors after it, which it cannot read alone.
     const { kind, frontMatter } = block.block.node.attrs ?? {};
     if (next && frontMatter) {
@@ -692,7 +697,7 @@ export function createInkSession(
       projectionLayout(next));
     Object.assign(paper, { page: page ?? undefined });
     bodyStart = documentStart(doc.source);
-    projected = projectInkBlocks(doc, preamble);
+    projected = projectBlocks();
     const prior = step?.resume;
     context = readContext(
       prior ? prior.blocks.map((b) => b.block) : projected,
@@ -885,7 +890,14 @@ export function createInkSession(
       snapshot.source,
       previous.setup,
     );
-    const titleChanged = JSON.stringify(previous.title) !== JSON.stringify(context.title);
+    const titleChanged =
+      JSON.stringify(previous.title) === JSON.stringify(context.title)
+        ? null
+        : new Set(
+            [previous.title, context.title].flatMap((title) =>
+              title ? [title.printId, ...title.declarations] : [],
+            ),
+          );
     const contentsChanged =
       JSON.stringify(previous.headingsList) !== JSON.stringify(context.headingsList);
     const countersChanged =
@@ -913,11 +925,7 @@ export function createInkSession(
         priorTitle?.size !== nextTitle?.size ||
         (priorTitle && [...priorTitle].some(([key, value]) => nextTitle?.get(key) !== value));
       if (
-        !(
-          titleChanged &&
-          (entry.block.node.attrs?.kind === "title" ||
-            entry.block.node.attrs?.kind === "documentCommand")
-        ) &&
+        !titleChanged?.has(id) &&
         !(
           contentsChanged &&
           (view.contents ||
@@ -968,6 +976,7 @@ export function createInkSession(
     const [subject] = step.before.items;
     if (subject?.title && subject !== blocks[step.at])
       return !!range && commitTitle(step, range, group);
+    if (splitsFrontMatter(step.before.items, step.after.items)) return false;
     if (step.selection && owner.projectSelection && owner.read) {
       const project = owner.read();
       if (project?.editorSnapshot !== snapshot) return false;

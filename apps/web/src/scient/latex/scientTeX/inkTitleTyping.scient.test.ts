@@ -134,6 +134,11 @@ it.each([
     "\\documentclass{article}\n\\author{One}\\date{}\n\\begin{document}\n\\input{chapter}\n\n\\maketitle\n\nBody.\n\\end{document}",
     "\\title{A}",
   ],
+  [
+    "front matter the body includes",
+    "\\documentclass{elsarticle}\n\\begin{document}\n\\input{chapter}\n\nBody.\n\\end{document}",
+    "\\begin{frontmatter}\n\\title{A}\n\\author{One}\n\\end{frontmatter}\n",
+  ],
 ])("types, undoes and redoes a title declared in %s", (_, root, chapter) => {
   using f = multiOwnerFixture(root, chapter);
   const { editorSnapshot } = f.read();
@@ -350,5 +355,141 @@ it.each([
 ])("does not offer typing for %s", (_, preamble) => {
   const { source, session } = open(preamble);
   for (const block of blocks(session)) if (block.title) expect(block.fields).toEqual([]);
+  expect(session.source()).toBe(source);
+});
+
+const elsevier = [
+  "\\begin{frontmatter}",
+  "\\title{A result}",
+  "\\author[1]{Ada}",
+  "\\affiliation[1]{organization={Lab}}",
+  "",
+  "Dated words.",
+  "",
+  "\\begin{abstract}",
+  "Abstract words.",
+  "\\end{abstract}",
+  "\\end{frontmatter}",
+].join("\n");
+
+it("inserts a table requested on the title after the complete front matter", () => {
+  const { source, session } = open("", elsevier, "elsarticle");
+  const { paper } = session;
+  const point = { block: titleAt(session), field: 0, caret: 2 };
+  expect(
+    paper.command!(paper.revision, point, 2, { kind: "insertTable", rows: 2, columns: 2 }),
+  ).toBe(true);
+  const result = session.source();
+  expect(result).toContain(elsevier);
+  expect(result.indexOf("\\begin{tabular}")).toBeGreaterThan(result.indexOf("\\end{frontmatter}"));
+  expect(paper.history(false)).toBe(true);
+  expect(session.source()).toBe(source);
+});
+
+it("gives each part of Elsevier's front matter its own place, and types in them", () => {
+  const { source, session } = open("", elsevier, "elsarticle");
+  for (let i = 0; i < session.paper.length; i++) {
+    const { from, to, source: text } = session.blockSource(i)!;
+    expect(source.slice(from, to)).toBe(text);
+  }
+  expect(words(session)).toEqual(["A result"]);
+  expect(blocks(session)[titleAt(session)]!.title!.slice(0, 2)).toEqual(["A result", "Ada[1]"]);
+  expect(titleAt(session)).toBeLessThan(bodyAt(session, "Abstract words"));
+
+  expect(type(session, titleAt(session), 0, 1, "n old")).toBe(true);
+  expect(type(session, bodyAt(session, "Abstract words"), 0, 0, "New ")).toBe(true);
+  expect(type(session, bodyAt(session, "First paragraph"), 0, 0, "The ")).toBe(true);
+  expect(session.source()).toBe(
+    source
+      .replace("{A result}", "{An old result}")
+      .replace("Abstract words", "New Abstract words")
+      .replace("First paragraph", "The First paragraph"),
+  );
+  expectFreshPage(session);
+  while (session.paper.canUndo) expect(session.paper.history(false)).toBe(true);
+  expect(session.source()).toBe(source);
+  expectFreshPage(session);
+});
+
+it("never removes one end of the front matter without the other", () => {
+  const { source, session } = open("", "Before.\n\n" + elsevier, "elsarticle");
+  const { paper } = session;
+  const at = (text: string) => ({ block: bodyAt(session, text), field: 0, caret: 2 });
+  for (const [from, to] of [
+    [at("Before"), at("Dated words")],
+    [at("Dated words"), at("First paragraph")],
+  ] as const) {
+    expect(paper.replaceSelection!(paper.revision, from, to, "")).toBe(false);
+    expect(paper.paste!(paper.revision, from, to, { plain: "x\n\ny" })).toBe(false);
+    expect(session.source()).toBe(source);
+  }
+});
+
+it.each([
+  ["an unlisted class", "\\title{A result}\n\\author{Ada}\n\\institute{Lab}", "", "unlisted"],
+  [
+    "authors with more than one argument",
+    "\\title{A result}\n\\author{Ada}{Lab}",
+    "",
+    "lipics-v2021",
+  ],
+  [
+    "a starred title and affiliation",
+    "\\title*{A result}\n\\author{Ada}\n\\affil*[1]{Lab}",
+    "",
+    "sn-jnl",
+  ],
+  [
+    "a repeated title",
+    "\\title{Old}\n\\title{A result}\n\\author{Ada}\n\\institute{Lab}",
+    "",
+    "llncs",
+  ],
+  [
+    "a disabled template",
+    "\\iffalse\n\\title{Template}\n\\author{Someone}\n\\fi\n\\title{A result}\n\\author{Ada}\n\\affiliation{Lab}",
+    "",
+    "revtex4-2",
+  ],
+  [
+    "a macro named like a condition",
+    "\\def\\ifb{fb}\n\\title{A result}\n\\author{Ada}\n\\affiliation{Lab}",
+    "",
+    "revtex4-2",
+  ],
+  [
+    "an abstract before the title prints",
+    "",
+    "\\title{A result}\n\n\\author{Ada}\n\n\\institute{Lab}\n\n\\begin{abstract}\nAbstract words.\n\\end{abstract}\n\n",
+    "unlisted",
+  ],
+])("shows and edits a title beside %s", (_, preamble, body, documentClass) => {
+  const { source, session } = open(preamble, body + "\\maketitle", documentClass);
+  const block = titleAt(session);
+  const { title } = blocks(session)[block]!;
+  expect(title![0]).toBe("A result");
+  expect(title!.join(" ")).toContain("Ada");
+  expect(title!.join(" ")).toContain("Lab");
+  expect(title!.join(" ")).not.toMatch(/Old|Template|Someone/u);
+  const abstract = bodyAt(session, "Abstract words");
+  if (abstract >= 0) expect(block).toBeLessThan(abstract);
+
+  expect(type(session, block, 0, 1, "n old")).toBe(true);
+  expect(session.source()).toBe(source.replace("{A result}", "{An old result}"));
+  expectFreshPage(session);
+  expect(session.paper.history(false)).toBe(true);
+  expect(session.source()).toBe(source);
+});
+
+it.each([
+  [
+    "an undecided author",
+    "\\title{A result}\n\\ifnum\\mode=1\\author{Ada}\\else\\author{Anon}\\fi",
+  ],
+  ["an undecided title", "\\ifnum\\mode=1\\title{A result}\\else\\title{Other}\\fi\n\\author{Ada}"],
+  ["a class that redefines the title", "\\renewcommand{\\title}[1]{}\n\\title{A result}"],
+])("keeps the source of a title with %s", (_, preamble) => {
+  const { source, session } = open(preamble, "\\maketitle", "unlisted");
+  expect(titleAt(session)).toBe(-1);
   expect(session.source()).toBe(source);
 });
