@@ -6,40 +6,8 @@ import { renderBody } from "./blocks";
 import { renderSlideOutline, renderSlideTitle } from "./slides";
 
 // The browser lays out every row with content: prose, formulas and tables.
-export function nativeLayout(b: InkBlock) {
-  return !!b.tree || structuredLayout(b);
-}
-
-// A field index addresses a display run even inside a fraction in a merged
-// cell. Text advances cannot estimate the height of these blocks.
-export function structuredLayout(b: InkBlock) {
-  return (
-    !!b.statement ||
-    !!b.spacing ||
-    !!b.table ||
-    !!b.list ||
-    !!b.description ||
-    !!b.examList ||
-    !!b.algorithm ||
-    !!b.colorBox ||
-    !!b.slide ||
-    !!b.slideBlock ||
-    !!b.framedBox ||
-    !!b.title ||
-    !!b.heading ||
-    !!b.rich ||
-    !!b.figure ||
-    !!b.figureLayout ||
-    !!b.placeholder ||
-    !!b.equationNumber ||
-    !!b.alignment ||
-    !!b.callout ||
-    !!b.columns ||
-    !!b.contents ||
-    !!b.referenceList ||
-    !!b.protectedBlock ||
-    b.fields.some((f) => /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufeff]/u.test(f.text))
-  );
+export function hasSemanticRow(b: InkBlock) {
+  return !!b.tree || !!b.protectedBlock;
 }
 
 function renderTitle(

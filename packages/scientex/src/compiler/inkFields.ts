@@ -9,7 +9,7 @@ import { ReferenceReads } from "./inkReferenceReads";
 import { displayOrigins, tagDisplay, type DisplayTags } from "./inkDisplayTags";
 import { type InkBlock, type InkNode, type InkStyle } from "../display";
 import { type LatexVisualSourceBlock } from "../latexVisualDocument";
-import { selectionScopes, bareArguments, parseLine, scoped, structuredCells } from "./inkParse";
+import { selectionScopes, bareArguments, parseLine, scoped } from "./inkParse";
 import type { ListingPresentation } from "../objects";
 
 export function listingTheme(
@@ -193,7 +193,6 @@ export class BlockState {
   rich = false;
   // Raw input can resolve to ordinary text after command expansion.
   proseFlow = false;
-  requiresMathLayout = false;
   figure = false;
   hasProtectedChip = false;
   hasOpaqueChip = false;
@@ -218,7 +217,7 @@ export class BlockState {
     const cells = sourceCells?.length ?? 0;
     const ranges = this.protectedRanges?.length ?? 0;
     const artworks = this.panelArtworks?.size ?? 0;
-    const { offset, requiresMathLayout, hasProtectedChip, hasOpaqueChip, rich, invalid } = this;
+    const { offset, hasProtectedChip, hasOpaqueChip, rich, invalid } = this;
     return () => {
       for (let i = fields; i < this.ranges.length; i++) {
         const start = this.ranges[i]!;
@@ -240,7 +239,6 @@ export class BlockState {
       }
       Object.assign(this, {
         offset,
-        requiresMathLayout,
         hasProtectedChip,
         hasOpaqueChip,
         rich,
@@ -405,9 +403,6 @@ export function registerCell(
     switch (n.kind) {
       case "symbol":
       case "run": {
-        if (n.kind === "symbol" && n.uprightOperator) state.requiresMathLayout = true;
-        if (n.delimiterSize || (n.kind === "symbol" && (n.space || /^[‖∣∥]$/u.test(n.text))))
-          state.requiresMathLayout = true;
         const from = n.from;
         // A chip may be produced on the first parse, without the fallback
         // reader. Register it here while we still know its source coordinates,
@@ -451,11 +446,6 @@ export function registerCell(
         const origin = displayOrigins.get(n);
         if (origin) tagDisplay(n, state.displayTags?.at({ ...origin, at: base + origin.at }));
         if (n.mathGroup) state.rich = true;
-        // A macro can introduce an accent, a font or a fence without
-        // spelling it in the source. Choose layout from the parsed shape.
-        if (structuredCells.has(n) || n.mathStyle || n.stretchFences || n.presentation || n.color)
-          state.requiresMathLayout = true;
-        if (n.raise || n.lap || n.mathClass) state.requiresMathLayout = true;
         const p = n.presentation;
         const nextStyles =
           (p === "bold" || p === "italic" || p === "underline" || p === "code" || p === "strike") &&
@@ -500,22 +490,17 @@ export function registerCell(
         for (const row of n.rows) for (const item of row) visit(item, part, styles);
         break;
       case "frac":
-        if (n.binom) state.requiresMathLayout = true;
         visit(n.top, "numerator", styles);
         split = state.fields.length;
         visit(n.bottom, "denominator", styles);
         break;
       case "root":
-        if (n.index) {
-          state.requiresMathLayout = true;
-          visit(n.index, part, styles);
-        }
+        if (n.index) visit(n.index, part, styles);
         visit(n.body, part, styles);
         break;
       case "block":
         break;
       case "script": {
-        if (n.placement) state.requiresMathLayout = true;
         const singleBase =
           n.base.kind === "run"
             ? n.base

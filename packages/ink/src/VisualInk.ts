@@ -16,7 +16,7 @@ import { pointerHit, pointBefore, wordBoundsAt } from "./ink/hitTest";
 import { createSearch } from "./ink/search";
 import { documentStats } from "./ink/documentStats";
 import { createLayout } from "./ink/layout";
-import { semanticRow } from "./ink/semantic";
+import { hasSemanticRow, semanticRow } from "./ink/semantic";
 import type {
   InkAction,
   InkChoice,
@@ -927,9 +927,10 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
   }
   function createBlockElement(i: number): HTMLElement {
     let element: HTMLElement;
-    if (paper.block(i).tree || paper.block(i).protectedBlock) {
+    const block = paper.block(i);
+    if (hasSemanticRow(block)) {
       element = semanticRow(
-        paper.block(i),
+        block,
         width,
         controls.protectedContent,
         size,

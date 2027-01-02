@@ -1,12 +1,44 @@
 import type { MathRenderer } from "./nodes";
-import type { InkDocument } from "@scientfactory/scientex/display";
+import type { InkBlock, InkDocument } from "@scientfactory/scientex/display";
 import type { createLayout } from "./layout";
-import { nativeLayout, semanticRow, structuredLayout } from "./semantic";
+import { hasSemanticRow, semanticRow } from "./semantic";
 import { slideHeight } from "./slides";
 
 // Use the same entry boundaries for measuring and painting page gaps.
 export const continuationEntries =
   ":scope > [data-ink-bibliography-key] + [data-ink-bibliography-key], :scope > :is(ol,ul) > li + li";
+
+// A field index addresses a display run even inside a fraction in a merged
+// cell. Text advances cannot estimate the height of these blocks.
+function needsBlockEstimate(b: InkBlock) {
+  return (
+    !!b.statement ||
+    !!b.spacing ||
+    !!b.table ||
+    !!b.list ||
+    !!b.description ||
+    !!b.examList ||
+    !!b.algorithm ||
+    !!b.colorBox ||
+    !!b.slide ||
+    !!b.slideBlock ||
+    !!b.framedBox ||
+    !!b.title ||
+    !!b.heading ||
+    !!b.rich ||
+    !!b.figure ||
+    !!b.figureLayout ||
+    !!b.placeholder ||
+    !!b.equationNumber ||
+    !!b.alignment ||
+    !!b.callout ||
+    !!b.columns ||
+    !!b.contents ||
+    !!b.referenceList ||
+    !!b.protectedBlock ||
+    b.fields.some((f) => /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufeff]/u.test(f.text))
+  );
+}
 
 interface MeasurementOptions {
   paper: InkDocument;
@@ -178,6 +210,17 @@ export function measureDocument(
   }
   // Do not interleave DOM reads with live row insertion.
   // Limit temporary nodes even on manuscripts consisting entirely of native rows.
+  function measuringRow(index: number, block: InkBlock) {
+    // Measure the same contents as a mounted block, without syntax highlighting.
+    const el = styleRow(
+      index,
+      semanticRow(block, width, protectedContent, size, undefined, renderMath),
+    );
+    el.style.position = "absolute";
+    el.style.visibility = "hidden";
+    return el;
+  }
+
   function measureRows(start: number, count: number) {
     const result = new Array<number>(count);
     const pending: { slot: number; el: HTMLElement }[] = [];
@@ -194,13 +237,8 @@ export function measureDocument(
     for (let slot = 0; slot < count; slot++) {
       const block = paper.block(start + slot);
       noteHeights[start + slot] = 0;
-      if (nativeLayout(block)) {
-        const el = styleRow(
-          start + slot,
-          semanticRow(block, width, protectedContent, size, undefined, renderMath),
-        );
-        el.style.position = "absolute";
-        el.style.visibility = "hidden";
+      if (hasSemanticRow(block)) {
+        const el = measuringRow(start + slot, block);
         pending.push({ slot, el });
         if (pending.length === 64) flush();
       } else {
@@ -233,7 +271,7 @@ export function measureDocument(
     if (block.pageBreak) return 0;
     // Text advances estimate a paragraph or a plain formula. The DOM still
     // supplies the final height during hydration.
-    if (!structuredLayout(block) && !runInWidth(i - 1)) {
+    if (!needsBlockEstimate(block) && !runInWidth(i - 1)) {
       return block.tree
         ? layout.measureHeight(block.tree, width, size, block.display, paragraphLayout(i))
         : 36;
@@ -275,13 +313,8 @@ export function measureDocument(
       if (pending.length >= batchSize || (pending.length && performance.now() - started >= 3))
         break;
       const block = paper.block(i);
-      if (nativeLayout(block)) {
-        const el = styleRow(
-          i,
-          semanticRow(block, width, protectedContent, size, undefined, renderMath),
-        );
-        el.style.position = "absolute";
-        el.style.visibility = "hidden";
+      if (hasSemanticRow(block)) {
+        const el = measuringRow(i, block);
         pending.push({ index: i, el });
       } else {
         heights[i] = block.pageBreak ? 0 : 36;
@@ -322,7 +355,7 @@ export function measureDocument(
     const len = paper.length;
     let nativeCount = 0;
     for (let i = 0; i < len; i++) {
-      if (nativeLayout(paper.block(i))) {
+      if (hasSemanticRow(paper.block(i))) {
         nativeCount++;
         if (nativeCount > SYNC_NATIVE_BUDGET) break;
       }
@@ -338,7 +371,7 @@ export function measureDocument(
     const sameCount = prevHeights?.length === len;
     for (let i = 0; i < len; i++) {
       const block = paper.block(i);
-      if (nativeLayout(block)) {
+      if (hasSemanticRow(block)) {
         heights[i] = estimateBlockHeight(i, sameCount ? prevHeights[i] : undefined, prevWidth);
         measured[i] = 0;
       } else {

@@ -17,8 +17,6 @@ export function scoped(node: InkNode, from: number, to: number, matrix?: Selecti
 
 // A token consumed without braces must remain one argument after a visual edit.
 export const bareArguments = new WeakSet<InkNode>();
-// Keep layout stable when a cell's last empty gap becomes a literal.
-export const structuredCells = new WeakSet<InkNode>();
 /** Rows read from `\operatorname` or `\mathop`, and whether their limits stack in a display. */
 export const operatorNames = new WeakMap<InkNode, { stacked: boolean }>();
 /** Where the scripts that follow a node go, when its glyph alone does not say. */
@@ -301,7 +299,6 @@ export function projectMathExpansion(
       if (operatorEnd !== undefined)
         selectionScopes.get(result)!.at(-1)!.operatorEnd = range.from + operatorEnd - from;
     }
-    if (structuredCells.has(node)) structuredCells.add(result);
     return [result];
   }
 

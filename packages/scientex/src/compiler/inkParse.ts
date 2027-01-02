@@ -16,12 +16,11 @@ import {
   scoped,
   scriptPlacement,
   selectionScopes,
-  structuredCells,
   withoutMathChoice,
   type MacroArgument,
 } from "./inkMathExpansion";
 import { mathAlphabet, mathAlphabetCommand } from "../mathAlphabets";
-export { bareArguments, scoped, selectionScopes, structuredCells };
+export { bareArguments, scoped, selectionScopes };
 // All positions are half-open UTF-16 offsets in the original paragraph.
 function run(source: string, from: number, to: number, math: boolean): InkNode {
   return { kind: "run", text: source.slice(from, to), from, to, math };
@@ -2582,9 +2581,7 @@ export function parseMath(
         rowItems.push(item);
         if (span && items[index + 1]?.kind !== "run") rowItems.push(gap(span.to));
       }
-      const cell: InkNode = { kind: "row", items: rowItems };
-      if (inCell) structuredCells.add(cell);
-      return cell;
+      return { kind: "row", items: rowItems };
     }
     if (!items.length) return run(source, pos, pos, true);
     return items.length === 1 ? items[0] : { kind: "row", items };

@@ -1173,7 +1173,7 @@ export function describe(
           ...(state.heading ? { heading: state.heading } : {}),
           // Typeset structured math natively without disabling split and join
           // in the surrounding paragraph.
-          ...(state.rich || state.requiresMathLayout ? { rich: true } : {}),
+          ...(state.rich ? { rich: true } : {}),
           ...(state.placeholder ? { placeholder: state.placeholder } : {}),
           ...(state.list ? { list: state.list } : {}),
           ...(state.listMarkers ? { listMarkers: state.listMarkers } : {}),
