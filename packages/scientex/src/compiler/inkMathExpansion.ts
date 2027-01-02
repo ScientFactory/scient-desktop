@@ -43,10 +43,7 @@ export function withBodyMathNames(
     for (const name of latexDocumentOwnNames(text)) names.add(name);
   }
   let result = setup;
-  if (names.size) {
-    const macros = withoutMathNames(setup.math.macros, names);
-    result = { ...setup, math: { ...setup.math, macros } };
-  }
+  if (names.size) result = { ...setup, math: withoutMathNames(setup.math, names) };
   bodySetups.set(setup, { body, setupSource, result });
   return result;
 }

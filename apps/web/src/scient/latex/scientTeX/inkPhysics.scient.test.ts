@@ -42,8 +42,8 @@ function print(node: InkNode): string {
 
 function math(formula: string, preamble = physics) {
   const source = document(`$${formula}$`, preamble);
-  const { macros } = withBodyMathNames(visualSetup(source), source).math;
-  const tree = parseLine(`$${formula}$`, macros);
+  const scope = withBodyMathNames(visualSetup(source), source).math;
+  const tree = parseLine(`$${formula}$`, scope);
   if (tree.kind !== "row") throw new Error("Expected a row");
   return tree.items.every((item) => item.kind === "run" && !item.math)
     ? "unread"
@@ -170,10 +170,10 @@ it("draws no package meaning for a name the body redefines", () => {
   const source = document(
     raw`\renewcommand{\ket}[1]{K#1}\renewcommand{\commutator}[2]{#1+#2}$\ket{a}$ and $\bra{a}$ and $\comm{x}{y}$`,
   );
-  const { macros } = withBodyMathNames(visualSetup(source), source).math;
-  expect(print(parseLine(raw`$\ket{a}$`, macros))).toBe(raw`"$\ket{a}$"`);
-  expect(print(parseLine(raw`$\bra{a}$`, macros))).toBe(`«⟨"a"|»`);
-  expect(print(parseLine(raw`$\comm{x}{y}$`, macros))).toBe(raw`"$\comm{x}{y}$"`);
+  const scope = withBodyMathNames(visualSetup(source), source).math;
+  expect(print(parseLine(raw`$\ket{a}$`, scope))).toBe(raw`"$\ket{a}$"`);
+  expect(print(parseLine(raw`$\bra{a}$`, scope))).toBe(`«⟨"a"|»`);
+  expect(print(parseLine(raw`$\comm{x}{y}$`, scope))).toBe(raw`"$\comm{x}{y}$"`);
 });
 
 function open(body: string) {

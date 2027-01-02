@@ -1,8 +1,4 @@
-import {
-  mathBindings,
-  writtenMathDefinitions,
-  type DocumentMathMacro,
-} from "../latexDocumentMacros";
+import { emptyMath, type DocumentMath, type DocumentMathMacro } from "../latexDocumentMacros";
 import type { InkLength, InkNode } from "../display";
 import { readMathLength, spaceInFormula } from "./inkMathLength";
 import { latexSourceArgument, maskLatexSource } from "../latexSourceSyntax";
@@ -727,7 +723,7 @@ function aliasedCommand(name: string, macros: Readonly<Record<string, DocumentMa
   let target = name;
   for (let step = 0; step < maxDepth && Object.hasOwn(macros, target); step++) {
     const macro = macros[target]!;
-    const definition = writtenMathDefinitions.get(macro) ?? macro.def;
+    const definition = macro.written ?? macro.def;
     const alias = macro.args === 0 && /^\s*\\([a-zA-Z]+)\s*$/u.exec(definition)?.[1];
     if (!alias || mathSymbol(alias) !== undefined || Object.hasOwn(glue, alias)) break;
     target = alias;
@@ -761,13 +757,13 @@ export function parseMath(
   source: string,
   start: number,
   end: number,
-  macros?: Readonly<Record<string, DocumentMathMacro>>,
+  scope?: DocumentMath,
   options?: ParseMathOptions,
 ): InkNode | undefined {
   let pos = start;
   let budgets: { characters: number } | undefined;
-  const bindings = macros && mathBindings(macros);
-  const unread = bindings?.unread;
+  const macros = scope?.macros;
+  const unread = scope?.unsupported;
   /** Whether the document gives this command a meaning of its own, read or not. */
   const redefined = (name: string) =>
     !!macros && (Object.hasOwn(macros, name) || !!unread?.has(name));
@@ -1326,7 +1322,7 @@ export function parseMath(
     display: boolean,
   ): InkNode | undefined {
     const args: MacroArgument[] = [];
-    let definition = withoutMathChoice(writtenMathDefinitions.get(macro) ?? macro.def);
+    let definition = withoutMathChoice(macro.written ?? macro.def);
     if (macro.delimiters) {
       skipSpace();
       const form = pairedDelimiterForm(macro.delimiters, source, pos);
@@ -1372,7 +1368,7 @@ export function parseMath(
     if (!expansion || budget.characters < 0) return;
     const call = { from, to: pos };
     const boundary = options?.onOverlayBoundary;
-    const tree = parseMath(expansion.text, 0, expansion.text.length, macros, {
+    const tree = parseMath(expansion.text, 0, expansion.text.length, scope, {
       expansion: {
         depth,
         budget,
@@ -1614,7 +1610,7 @@ export function parseMath(
       // A definition we cannot read also replaces it. Never draw the original meaning.
       if (name && unread?.has(name))
         return options?.allowProtectedChips ? protectedCall(from) : undefined;
-      const reader = bindings?.physics.get(name)?.read;
+      const reader = scope?.physics.get(name);
       const call =
         reader && readPhysicsCall(reader, source, pos, end, options?.expansion?.following);
       if (call !== undefined) {
@@ -1957,7 +1953,7 @@ export function parseMath(
       }
       if (
         (name === "medmath" || name === "mfrac" || name === "medop") &&
-        bindings?.packages.has("nccmath")
+        scope?.packages.loaded.has("nccmath")
       ) {
         // nccmath rounds its medium-size display to a whole TeX point and raises it by .05em.
         const size = options?.fontSizePt ?? 10;
@@ -1981,7 +1977,7 @@ export function parseMath(
         if (name === "medop") operatorNames.set(box, { stacked: true });
         return box;
       }
-      if (/^ushortd?w?$/u.test(name) && bindings?.packages.has("ushort")) {
+      if (/^ushortd?w?$/u.test(name) && scope?.packages.loaded.has("ushort")) {
         const body = operand(depth);
         if (!body) return;
         const ruleWidth = name.endsWith("w") ? "wide" : "short";
@@ -2607,9 +2603,10 @@ const equationTag =
 /** Unsupported formulas stay in the surrounding literal text, delimiters included. */
 export function parseLine(
   source: string,
-  macros?: Readonly<Record<string, DocumentMathMacro>>,
+  scope?: DocumentMath,
   inline?: ParseMathOptions,
 ): InkNode {
+  const macros = scope?.macros;
   const options = { ...inline, display: true };
   const first = source.length - source.trimStart().length;
   const end = source.trimEnd().length;
@@ -2624,7 +2621,7 @@ export function parseLine(
     while (innerStart < innerEnd && /\s/u.test(source[innerStart]!)) innerStart++;
     let trimmedEnd = innerEnd;
     while (trimmedEnd > innerStart && /\s/u.test(source[trimmedEnd - 1]!)) trimmedEnd--;
-    const math = parseMath(source, innerStart, trimmedEnd, macros ?? {}, options);
+    const math = parseMath(source, innerStart, trimmedEnd, scope ?? emptyMath, options);
     if (math) return { kind: "row", items: [math] };
     return { kind: "row", items: [run(source, 0, source.length, false)] };
   }
@@ -2636,7 +2633,7 @@ export function parseLine(
       source,
       first + "\\begin{displaymath}".length,
       end - "\\end{displaymath}".length,
-      macros,
+      scope,
       options,
     );
     if (math) return { kind: "row", items: [math] };
@@ -2657,7 +2654,7 @@ export function parseLine(
         const label = /^\s*\\label\{[^{}\\%\s]+\}/u.exec(source.slice(bodyStart, bodyEnd));
         if (label) bodyStart += label[0].length;
       }
-      const math = parseMath(source, bodyStart, bodyEnd, macros, options);
+      const math = parseMath(source, bodyStart, bodyEnd, scope, options);
       if (math) return { kind: "row", items: [math] };
     }
     return { kind: "row", items: [run(source, 0, source.length, false)] };
@@ -2669,14 +2666,12 @@ export function parseLine(
     const suffix = body.includes("eqno") ? equationTag.exec(maskLatexSource(body)) : null;
     const command = suffix?.[0].startsWith("\\leqno") ? "leqno" : "eqno";
     const tag =
-      suffix && !Object.hasOwn(macros, command) && !mathBindings(macros)?.unread.has(command)
-        ? suffix
-        : null;
+      suffix && !Object.hasOwn(macros, command) && !scope?.unsupported.has(command) ? suffix : null;
     const math = parseMath(
       source,
       first + 2,
       tag ? first + 2 + tag.index : end - 2,
-      macros,
+      scope,
       options,
     );
     if (math)
@@ -2693,10 +2688,10 @@ export function parseLine(
   );
   if (brackets || aligned) {
     if (brackets && source.endsWith("\\]", end)) {
-      const math = parseMath(source, first + 2, end - 2, macros, options);
+      const math = parseMath(source, first + 2, end - 2, scope, options);
       if (math) return { kind: "row", items: [math] };
     } else if (!brackets) {
-      const grid = parseMath(source, first, end, macros, options);
+      const grid = parseMath(source, first, end, scope, options);
       if (grid?.kind === "grid") return { kind: "row", items: [grid] };
     }
     return { kind: "row", items: [run(source, 0, source.length, false)] };
@@ -2728,7 +2723,7 @@ export function parseLine(
     if (token !== close) continue;
     const start = open + close.length;
     if (at > start && (close === "$" || !source.slice(start, at).includes("\n"))) {
-      const math = parseMath(source, start, at, macros, close === "$$" ? options : inline);
+      const math = parseMath(source, start, at, scope, close === "$$" ? options : inline);
       if (math) {
         if (plain < open) items.push(run(source, plain, open, false));
         items.push(scoped(math, open, at + close.length));

@@ -51,7 +51,7 @@ import { plainTitle } from "./inkTitle";
 import type { LatexVisualLayoutProfile } from "../latexVisualLayout";
 import { documentLengths } from "./inkMathLength";
 import { latexHeadingLevel, latexHeadingSource } from "../latexHeadingSource";
-import type { DocumentMathMacro } from "../latexDocumentMacros";
+import { emptyMath, type DocumentMathMacro } from "../latexDocumentMacros";
 import { inlineLatexLiteral, latexInlineLiteralLocked } from "../latexLiteral";
 import {
   latexSourceArgument,
@@ -908,7 +908,7 @@ export function inkProse(
       text,
       from,
       to,
-      context.setup?.math.macros ?? {},
+      context.setup?.math ?? emptyMath,
       slideMathOptions(context, { ...options, display }),
     );
     if (!math && display) return protectedDisplay(from, last, last + close.length);
@@ -993,7 +993,7 @@ export function inkProse(
           text,
           from,
           to,
-          context.setup?.math.macros ?? {},
+          context.setup?.math ?? emptyMath,
           slideMathOptions(context, { ...options, display: true }),
         );
       if (!math) return protectedDisplay(from, to, close);
@@ -1163,7 +1163,7 @@ export function inkProse(
         text,
         mathStart,
         mathEnd,
-        context.setup?.math.macros ?? {},
+        context.setup?.math ?? emptyMath,
         slideMathOptions(context, { ...options, display: true }),
       );
       if (!math)
@@ -1576,7 +1576,7 @@ export function inkProse(
   // A command that prints a formula without its own dollar signs.
   function readPrintedMath(from: number, to: number, callEnd: number): boolean {
     const settings = slideMathOptions(context, { ...options, display: false });
-    const math = parseMath(text, from, to, commands.macros, settings);
+    const math = parseMath(text, from, to, context.setup?.math ?? emptyMath, settings);
     if (!math) return false;
     items.push({ kind: "row", presentation: "math", items: [scoped(math, at, callEnd)] });
     at = callEnd;

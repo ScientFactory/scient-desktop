@@ -1,3 +1,4 @@
+import { emptyMath } from "../latexDocumentMacros";
 import { requiresNumber } from "../latexTableSyntax";
 import { hasCaretStop, hasEditableRun } from "./inkRuns";
 import { slideMathOptions } from "./inkSlideMath";
@@ -268,7 +269,7 @@ function parseFieldLine(state: BlockState, value: string, base: number) {
       state.protect(base + from, base + to);
     },
   });
-  return parseLine(value, state.context.setup?.math.macros ?? {}, options);
+  return parseLine(value, state.context.setup?.math ?? emptyMath, options);
 }
 
 // Register exactly the tree that passed validation. A display the parser left

@@ -48,7 +48,7 @@ function print(node: InkNode): string {
 }
 
 function math(source: string, preamble = "") {
-  const tree = parseLine(source, setup(preamble).macros);
+  const tree = parseLine(source, setup(preamble));
   if (tree.kind !== "row") throw new Error("Expected a row");
   // An unread formula stays one literal run with its delimiters.
   return tree.items.every((item) => item.kind === "run" && !item.math)
@@ -121,7 +121,7 @@ it("keeps layout commands out of the printed formula", () => {
   expect(math(raw`$\text{a\,b}$`)).toBe(`roman("a" "b")`);
   expect(math(raw`$x\phantom{yz}w$`)).toBe(`"x" "w"`);
   expect(math("$$a \\\n= b\\eqno(2.1)$$")).toBe(`"a" "=b"`);
-  expect(parseLine(raw`$$a\eqno(2.1)$$`, {})).toMatchObject({ equationNumber: "(2.1)" });
+  expect(parseLine(raw`$$a\eqno(2.1)$$`, setup(""))).toMatchObject({ equationNumber: "(2.1)" });
   expect(math(raw`$\left.x\right\vert_0$`)).toBe(`["x"|]_("0")`);
 });
 
@@ -175,10 +175,10 @@ it("draws no preamble meaning for a name the body redefines", () => {
     raw`\begin{document}\renewcommand{\av}{b}\renewcommand{\phi}{x}`,
     raw`\end{document}`,
   ].join("\n");
-  const { macros } = withBodyMathNames(visualSetup(source), source).math;
+  const scope = withBodyMathNames(visualSetup(source), source).math;
   for (const formula of [raw`$\av$`, raw`$\w$`, raw`$\phi$`])
-    expect(print(parseLine(formula, macros))).toBe(`"${formula.replace(/\s/gu, "")}"`);
-  expect(print(parseLine(raw`$\ok$`, macros))).toBe("b");
+    expect(print(parseLine(formula, scope))).toBe(`"${formula.replace(/\s/gu, "")}"`);
+  expect(print(parseLine(raw`$\ok$`, scope))).toBe("b");
   // The cached preamble setup still serves a document that redefines nothing.
   expect(visualSetup(source).math.macros.av).toBeDefined();
 });

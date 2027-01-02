@@ -1,5 +1,5 @@
 import type { InkNode, InkRowPresentation } from "../display";
-import { withoutMathNames } from "../latexDocumentMacros";
+import { emptyMath, withoutMathNames } from "../latexDocumentMacros";
 import { latexSourceArgument, latexSourceCommands, maskLatexSource } from "../latexSourceSyntax";
 import {
   latexClassOptions,
@@ -175,7 +175,7 @@ function entryParts(text: string, context: InkContext, initial: ListFont) {
 /** Whether the document gives a command a meaning of its own. */
 function ownCommand(context: InkContext, name: string) {
   const math = context.setup?.math;
-  return !!math && (Object.hasOwn(math.macros, name) || math.unsupported.includes(name));
+  return !!math && (Object.hasOwn(math.macros, name) || math.unsupported.has(name));
 }
 
 const MARKS: Readonly<Record<string, InkRowPresentation | undefined>> = {
@@ -273,11 +273,7 @@ class EntryReader {
         ...context,
         setup: {
           ...context.setup!,
-          math: {
-            ...math,
-            macros: withoutMathNames(math.macros, names),
-            unsupported: [...math.unsupported, ...names],
-          },
+          math: withoutMathNames(math, names),
         },
       };
     }
@@ -419,7 +415,7 @@ class EntryReader {
           this.text,
           argument.from,
           argument.to,
-          this.context.setup?.math.macros ?? {},
+          this.context.setup?.math ?? emptyMath,
           slideMathOptions(this.context),
         );
       if (!math) return [this.protect(from, to)];

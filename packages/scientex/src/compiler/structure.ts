@@ -176,7 +176,7 @@ function supportedScientificMath(node: JSONContent, setup: LatexVisualSetup): bo
     );
   const supportedCommand = (name: string, depth = 0): boolean => {
     const macro = Object.hasOwn(setup.math.macros, name) ? setup.math.macros[name] : undefined;
-    if (!macro) return !setup.math.unsupported.includes(name) && scientificMathCommands.has(name);
+    if (!macro) return !setup.math.unsupported.has(name) && scientificMathCommands.has(name);
     if (macro.nativeSymbol || macro.unit || macro.quantity) return true;
     return (
       depth < 32 &&

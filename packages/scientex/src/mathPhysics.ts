@@ -247,7 +247,10 @@ const trigonometric =
 
 /** A shorthand calls its long form at use time. It is not a copy of the meaning at load. */
 export interface PhysicsCommand {
-  readonly read: Reader;
+  /** Only data travels with the document. The grammar supplies the local reader. */
+  readonly reader: string;
+  readonly italic: boolean;
+  readonly trig: boolean;
   readonly uses: readonly string[];
 }
 
@@ -280,12 +283,26 @@ const vector =
     return mark ? `\\${mark}{${body}}` : body;
   };
 
-/** In each row the long name comes first, followed by its shorthands. */
 export function physicsCommands(optionList: string) {
   const options = optionList.split(",").map((option) => option.trim());
-  const d = options.includes("italicdiff") ? "d" : "\\mathrm{d}";
-  const trig = !options.includes("notrig");
+  return grammar(options.includes("italicdiff"), !options.includes("notrig")).bindings;
+}
+
+interface Grammar {
+  readonly bindings: ReadonlyMap<string, PhysicsCommand | null>;
+  readonly readers: ReadonlyMap<string, Reader>;
+}
+
+// There are four grammars, independent of the document and its spelling of the options.
+const grammars = new Map<string, Grammar>();
+
+function grammar(italic: boolean, trig: boolean): Grammar {
+  const key = `${italic} ${trig}`;
+  const cached = grammars.get(key);
+  if (cached) return cached;
+  const d = italic ? "d" : "\\mathrm{d}";
   const fences = trig ? ["{", "[", "("] : [];
+  // In each row the long name comes first, followed by its shorthands.
   const rows: Entry[] = [
     ["bra", bra, "braket"],
     ["ket", ket],
@@ -336,6 +353,7 @@ export function physicsCommands(optionList: string) {
     ))
       rows.push([name, trigonometric(name)]);
   }
+  const readers = new Map<string, Reader>();
   const bindings = new Map<string, PhysicsCommand | null>();
   for (const name of unsupported) bindings.set(name, null);
   if (trig) for (const name of trigCopies) bindings.set(name, null);
@@ -343,10 +361,14 @@ export function physicsCommands(optionList: string) {
     const [name, ...aliases] = names.split(" ");
     if (!name) continue;
     const uses = dependencies?.split(" ") ?? [];
-    bindings.set(name, { read, uses });
-    for (const alias of aliases) bindings.set(alias, { read, uses: [name, ...uses] });
+    readers.set(name, read);
+    const command = { reader: name, italic, trig, uses };
+    bindings.set(name, command);
+    for (const alias of aliases) bindings.set(alias, { ...command, uses: [name, ...uses] });
   }
-  return bindings;
+  const result = { bindings, readers };
+  grammars.set(key, result);
+  return result;
 }
 
 /** The bra-ket commands of braket.sty. Each takes one argument and has one meaning. */
@@ -369,12 +391,14 @@ export function braketMacros(): readonly (readonly [string, DocumentMathMacro])[
 
 /** Read a call from `at`, just after its name. `outer` is the token after this expansion. */
 export function readPhysicsCall(
-  read: Reader,
+  command: PhysicsCommand,
   source: string,
   at: number,
   end: number,
   outer?: string,
 ): PhysicsCall | null | undefined {
+  const read = grammar(command.italic, command.trig).readers.get(command.reader);
+  if (!read) return null;
   const call = new Call(source, at, end, outer);
   const definition = read(call);
   if (call.broken) return null;

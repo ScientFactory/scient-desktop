@@ -42,10 +42,10 @@ function print(node: InkNode): string {
 }
 
 function math(formula: string, preamble = "") {
-  const { macros } = latexDocumentMathSetup(
+  const scope = latexDocumentMathSetup(
     `\\documentclass{article}\n${preamble}\n\\begin{document}\n\\end{document}`,
   );
-  const tree = parseLine(`\\(${formula}\\)`, macros);
+  const tree = parseLine(`\\(${formula}\\)`, scope);
   if (tree.kind !== "row") throw new Error("Expected a row");
   return tree.items.every((item) => item.kind === "run" && !item.math)
     ? "unread"

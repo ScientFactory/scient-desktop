@@ -24,6 +24,8 @@ export interface DocumentMathMacro {
   optional?: OptionalMathForm;
   /** Fences that a star or a size after the command scales. */
   delimiters?: MathDelimiters;
+  /** Replacement as written when MathLive needs an adapted definition. */
+  written?: string;
   def: string;
   args: number;
   expand: false;
@@ -109,45 +111,27 @@ function optionalArgumentEnd(source: string, from: number): number | null {
   return null;
 }
 
-/** Definitions as written, where `def` is adapted for MathLive and hides how far a font reaches. */
-export const writtenMathDefinitions = new WeakMap<DocumentMathMacro, string>();
-
-type Macros = Readonly<Record<string, DocumentMathMacro>>;
 const maxExpansionSize = 16_384;
 const maxExpansionDepth = 32;
-interface MathBindings {
-  readonly unread: ReadonlySet<string>;
-  readonly packages: ReadonlySet<string>;
-  readonly physics: ReadonlyMap<string, PhysicsCommand>;
-}
 
-// The public table contains only literal macros. A command the document replaces can
-// also have a package grammar or a meaning Visual cannot represent. Neither may fall
-// through to a built-in symbol when reading in a different scope.
-const bindings = new WeakMap<Macros, MathBindings>();
-export const mathBindings = (macros: Macros) => bindings.get(macros);
+/** The entire scope crosses the worker boundary. Object identity is local to one compile. */
+export type DocumentMath = ReturnType<typeof latexDocumentMathSetup>;
 
-function bind(
-  macros: Macros,
-  unread: Set<string>,
-  physics: ReadonlyMap<string, PhysicsCommand>,
-  packages: ReadonlySet<string>,
-) {
-  // A package shorthand resolves its long name when called. All dependencies in
-  // the table are direct or flattened, so no recursive evaluation is needed.
+// A package shorthand resolves its long name when called. All dependencies in
+// the table are direct or flattened, so no recursive evaluation is needed.
+function checkShorthands(unread: Set<string>, physics: ReadonlyMap<string, PhysicsCommand>) {
   for (const [name, command] of physics)
     if (command.uses.some((target) => !physics.has(target) || unread.has(target))) unread.add(name);
-  bindings.set(macros, { unread, physics, packages });
 }
 
 /** Hide ambiguous names, preserving all other grammar and redefinition information. */
-export function withoutMathNames(macros: Macros, names: ReadonlySet<string>) {
-  const result = Object.fromEntries(Object.entries(macros).filter(([name]) => !names.has(name)));
-  const prior = mathBindings(macros);
-  const unread = new Set(prior?.unread);
-  for (const name of names) unread.add(name);
-  bind(result, unread, prior?.physics ?? new Map(), prior?.packages ?? new Set());
-  return result;
+export function withoutMathNames(math: DocumentMath, names: ReadonlySet<string>): DocumentMath {
+  const macros = Object.fromEntries(
+    Object.entries(math.macros).filter(([name]) => !names.has(name)),
+  );
+  const unsupported = new Set([...math.unsupported, ...names]);
+  checkShorthands(unsupported, math.physics);
+  return { ...math, macros, unsupported };
 }
 
 /** Package definitions take effect in source order. Comma lists load left to right,
@@ -278,7 +262,7 @@ export function latexDocumentMathSetup(source: string) {
         candidates.delete(name);
         unsupported.delete(name);
         if (!binding || conditional) unsupported.add(name);
-        else if ("read" in binding) physics.set(name, binding);
+        else if ("reader" in binding) physics.set(name, binding);
         else candidates.set(name, binding);
       }
       continue;
@@ -516,7 +500,7 @@ export function latexDocumentMathSetup(source: string) {
         expand: false,
         captureSelection: true,
       };
-      if (macro.def !== definition) writtenMathDefinitions.set(macro, definition);
+      if (macro.def !== definition) macro.written = definition;
       if (uses) captured.set(macro, uses);
       candidates.set(name, macro);
     } else unsupported.add(name);
@@ -580,9 +564,11 @@ export function latexDocumentMathSetup(source: string) {
       macros,
       packages.loaded.has("physics") ? new Set(declared).add("qty") : declared,
     );
-  bind(macros, unsupported, physics, packages.loaded);
-  return { macros, unsupported: [...unsupported], declarations: [...declared], packages };
+  checkShorthands(unsupported, physics);
+  return { macros, unsupported, physics, declarations: [...declared], packages };
 }
+
+export const emptyMath = latexDocumentMathSetup("");
 
 export interface LatexBodyDefinition {
   readonly name: string;

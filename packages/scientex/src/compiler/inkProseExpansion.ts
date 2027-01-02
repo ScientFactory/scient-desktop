@@ -1,10 +1,6 @@
 import type { InkNode, InkRowPresentation } from "../display";
 import { latexColorCss, latexDocumentColors } from "../latexColorBoxes";
-import {
-  mathBindings,
-  writtenMathDefinitions,
-  type DocumentMathMacro,
-} from "../latexDocumentMacros";
+import { type DocumentMath, type DocumentMathMacro } from "../latexDocumentMacros";
 import { latexSourceArgument, latexWithoutComments } from "../latexSourceSyntax";
 import { expansionRange, projectMathExpansion, type MathExpansion } from "./inkMathExpansion";
 
@@ -23,7 +19,7 @@ const PRIVATE = /(?:^|[^\\])(?:\\\\)*\\(?:@[A-Za-z]|[A-Za-z]+@)/u;
 /** What the author wrote for a macro that prints running text, or undefined when it cannot. */
 export function proseDefinition(macro: DocumentMathMacro): string | undefined {
   if (macro.optional || macro.quantity || macro.unit) return;
-  const written = writtenMathDefinitions.get(macro) ?? macro.def;
+  const written = macro.written ?? macro.def;
   return COUNTED.test(written) || PRIVATE.test(written) ? undefined : written;
 }
 
@@ -184,17 +180,14 @@ let lastCopies: ({ preamble: string } & ReturnType<typeof preambleCopies>) | und
 /** Reads the document's own commands once for all the prose that shares a preamble. */
 export function proseCommands(
   preamble: string,
-  math: { readonly macros: Macros; readonly unsupported: readonly string[] } | undefined,
+  math: DocumentMath | undefined,
   page: Pick<ProseCommands, "colors" | "fontScales" | "fontSizePt">,
 ): ProseCommands {
   if (lastCopies?.preamble !== preamble) lastCopies = { preamble, ...preambleCopies(preamble) };
   const { copied, characters } = lastCopies;
   const macros = math?.macros ?? {};
-  const unread = mathBindings(macros)?.unread;
   const own = (name: string) =>
-    Object.hasOwn(macros, name) ||
-    (unread?.has(name) ?? !!math?.unsupported.includes(name)) ||
-    characters.has(name);
+    Object.hasOwn(macros, name) || !!math?.unsupported.has(name) || characters.has(name);
   const standsFor = (name: string, depth = 0): string | undefined => {
     if (!own(name)) return name;
     if (!Object.hasOwn(macros, name)) return copied.get(name);
@@ -447,7 +440,7 @@ function withoutUnreadCommands(
     if (inner === undefined) return;
     if (commands.own(name)) {
       if (macro?.args !== 1 || macro.optional || groups.length > 1 || depth > 8) return;
-      const written = writtenMathDefinitions.get(macro) ?? macro.def;
+      const written = macro.written ?? macro.def;
       const wrapper = withoutUnreadCommands(written, commands, depth + 1);
       if (wrapper?.split(ARGUMENT).length !== 2) return;
       out += "{" + wrapper.replace(ARGUMENT, () => inner) + "}";
@@ -466,7 +459,7 @@ export function proseWrapper(
   commands: ProseCommands,
 ): string | undefined {
   if (macro.args !== 1 || macro.optional || macro.quantity || macro.unit) return;
-  const written = writtenMathDefinitions.get(macro) ?? macro.def;
+  const written = macro.written ?? macro.def;
   const wrapper = PRIVATE.test(written) ? undefined : withoutUnreadCommands(written, commands);
   return wrapper?.split(ARGUMENT).length === 2 ? wrapper : undefined;
 }
