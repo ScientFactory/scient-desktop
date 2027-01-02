@@ -118,6 +118,27 @@ it("a second Enter in a caption is refused, and the text typed after it is kept"
   await expect.poll(() => visual.source).toBe(source.replace("Signal", "Sig\nZY\nnal"));
 });
 
+it("a composition refused right after typing keeps its notice", async () => {
+  using _fonts = { [Symbol.dispose]: stubLatexReadingFonts() };
+  const source = document_(
+    "\\begin{table}\n\\caption{Signal}\n\\begin{tabular}{l}\nAlpha \\\\\n\\end{tabular}\n\\end{table}",
+  );
+  const { visual, field } = await open("caption-compose", source, "Table caption", 3);
+  await using _visual = visual;
+  await batch([{ method: "Input.insertText", event: { text: "\nZ\n" } }]);
+  field.setSelectionRange(4, 5);
+  const composition = (text: string) => ({
+    method: "Input.imeSetComposition" as const,
+    event: { text, selectionStart: text.length, selectionEnd: text.length },
+  });
+  await batch([composition("x"), composition("")]);
+  await expect.poll(() => visual.source).toBe(source.replace("Signal", "Sig\nZ\nnal"));
+  expect(field.value).toBe("Sig\nZ\nnal");
+  // Nothing is left to publish, so nothing takes the notice away.
+  await expect.poll(() => field.hasAttribute("data-local-draft")).toBe(false);
+  expect(visual.container.textContent).toContain("This edit is unavailable in Visual");
+});
+
 it("text the editor did not take stays unfinished", async () => {
   using _fonts = { [Symbol.dispose]: stubLatexReadingFonts() };
   const source = document_("Run \\verb|ls| now.");
