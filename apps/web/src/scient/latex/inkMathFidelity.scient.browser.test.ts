@@ -7,8 +7,8 @@ import { rangeFixture } from "./scientTeXRangeFixture";
 import "./scient-latex.css";
 import "katex/dist/katex-swap.min.css";
 
-function formula(body: string, font = "") {
-  const f = rangeFixture(body);
+function formula(body: string, font = "", declarations = "") {
+  const f = rangeFixture(body, declarations);
   const session = createInkSession(f.doc, f.read().editorSnapshot, {
     read: f.read,
     write: f.write,
@@ -38,6 +38,25 @@ function formula(body: string, font = "") {
     },
   };
 }
+
+it("shortens underlines and sizes medium formulas in math", async () => {
+  using f = formula(
+    String.raw`\[\ushort{xy}+\ushortdw{z}+\mfrac{a}{b}\]`,
+    "",
+    String.raw`\usepackage{ushort,nccmath}`,
+  );
+  await vi.waitFor(() => expect(f.host.querySelector("mfrac")).toBeTruthy());
+  const rules = [...f.host.querySelectorAll<MathMLElement>("munder > mrow")];
+  expect(rules.map((r) => r.style.backgroundSize)).toEqual([
+    "80% 0.04em",
+    "calc(100% - 0.1em) 0.04em",
+    "calc(100% - 0.1em) 0.04em",
+  ]);
+  const raised = f.host.querySelector("mpadded")!;
+  expect(raised.getAttribute("voffset")).toBe("0.05em");
+  const size = (el: Element) => parseFloat(getComputedStyle(el).fontSize);
+  expect(size(raised.querySelector("mfrac")!) / size(raised)).toBeCloseTo(0.8);
+});
 
 async function visibleGrid(host: HTMLElement) {
   await document.fonts.ready;

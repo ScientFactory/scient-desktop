@@ -317,11 +317,14 @@ function singleAccentGlyph(node: InkNode): boolean {
   );
 }
 
-/** A rule as wide as the contents. Its character has no size and only names it to a reader. */
-function ruled(body: MathMLElement, under: boolean) {
+/** Draw the line on the contents. The zero-size character names it to a reader. */
+function ruled(body: MathMLElement, under: boolean, width?: Row["ruleWidth"]) {
   const wrap = math(under ? "munder" : "mover");
   const side = under ? "Bottom" : "Top";
-  body.style[`border${side}`] = ".04em solid";
+  if (width) {
+    const span = width === "short" ? "80%" : "calc(100% - .1em)";
+    body.style.background = `linear-gradient(currentColor,currentColor) left bottom / ${span} .04em no-repeat`;
+  } else body.style[`border${side}`] = ".04em solid";
   body.style[`padding${side}`] = ".12em";
   const rule = math("mo");
   rule.textContent = under ? "_" : "\u00af";
@@ -425,7 +428,7 @@ function drawPresentation(n: Extract<InkNode, { kind: "row" }>, draw: DrawNode, 
   if (style === "overline" || (inMath && style === "underline")) {
     const body = math("mrow");
     for (const item of n.items) body.append(draw(item, true));
-    return ruled(body, style === "underline");
+    return ruled(body, style === "underline", n.ruleWidth);
   }
   if (style === "underbrace" || style === "overbrace") {
     const tag = style === "underbrace" ? "munder" : "mover";
@@ -701,7 +704,7 @@ export function createNodeRenderer(
       for (const item of n.items) row.append(draw(item, true));
       return row;
     }
-    if (n.kind === "row" && (n.presentation || n.color || n.scale !== undefined)) {
+    if (n.kind === "row" && (n.presentation || n.color || (!inMath && n.scale !== undefined))) {
       return drawPresentation(n, draw, inMath);
     }
     if (n.kind === "symbol" && n.reference) {
@@ -877,6 +880,7 @@ export function createNodeRenderer(
       }
       const r = inMath ? math("mrow") : document.createElement("span");
       if (n.mathStyle && r instanceof MathMLElement) setMathStyle(r, n.mathStyle);
+      if (inMath && n.scale !== undefined) r.style.fontSize = n.scale + "em";
       if (n.mathGroup) {
         r.setAttribute("data-ink-argument", "");
         const face =

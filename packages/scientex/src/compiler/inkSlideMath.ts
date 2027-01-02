@@ -13,6 +13,7 @@ export function slideMathOptions(
   options = {
     ...options,
     lengths: context.lengths,
+    fontSizePt: context.fontSizePt,
     referenceNumber: (key) => context.numbers.get(key),
   };
   if (!setup?.beamer.enabled) return options;

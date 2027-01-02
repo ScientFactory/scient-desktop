@@ -211,6 +211,35 @@ it("keeps text scripts editable inside math and inside its text boxes", () => {
   }
 });
 
+it("keeps short rules and medium-size formulas editable in documents that define them", () => {
+  for (const [pkg, before, after] of [
+    [
+      "ushort",
+      raw`\ushort x+\ushortw{a}+\ushortd{b}+\ushortdw{c}`,
+      raw`\ushort {xy}+\ushortw{a}+\ushortd{b}+\ushortdw{c}`,
+    ],
+    [
+      "nccmath",
+      raw`\medmath{\begin{split}&x\\&=b\end{split}}`,
+      raw`\medmath{\begin{split}&xy\\&=b\end{split}}`,
+    ],
+    ["nccmath", raw`\mfrac{x}{b}+\medop{\sum}_{i}`, raw`\mfrac{xy}{b}+\medop{\sum}_{i}`],
+  ] as const) {
+    const equation = (value: string) => raw`\begin{equation}${value}\end{equation}`;
+    const preamble = raw`\usepackage{${pkg}}`;
+    const { source, session, paper, type } = open(equation(before), preamble);
+    expect(open(equation(before)).paper.block(0).protectedBlock, before).toBeTruthy();
+    expect(type("x", "xy"), before).toBe(true);
+    expect(session.source()).toBe(source.replace(before, after));
+    expect(paper.block(0)).toEqual(open(equation(after), preamble).paper.block(0));
+    expect(paper.history(false)).toBe(true);
+    expect(session.source()).toBe(source);
+  }
+  expect(math(raw`\ushort{x}`, raw`\usepackage{ushort}\renewcommand{\ushort}[1]{\sqrt{#1}}`)).toBe(
+    "<root>",
+  );
+});
+
 it("uses the same document dimensions inside a macro and in the formula", () => {
   const { paper } = open(
     raw`Let $a\gap b\hspace{.5\textwidth}c$ hold.`,

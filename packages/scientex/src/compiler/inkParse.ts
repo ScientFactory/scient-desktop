@@ -666,6 +666,7 @@ function spansAlignment(
 
 export interface ParseMathOptions {
   readonly lengths?: ReadonlyMap<string, number>;
+  readonly fontSizePt?: number;
   /** Undefined for an ordinary command, null for an unsupported overlay. */
   overlay?: (
     source: string,
@@ -1379,6 +1380,7 @@ export function parseMath(
       },
       display,
       ...(options?.lengths ? { lengths: options.lengths } : {}),
+      ...(options?.fontSizePt ? { fontSizePt: options.fontSizePt } : {}),
       ...(options?.overlay ? { overlay: options.overlay } : {}),
       ...(boundary
         ? {
@@ -1952,6 +1954,44 @@ export function parseMath(
         skipSpace();
         const body = group(depth + 1);
         return body;
+      }
+      if (
+        (name === "medmath" || name === "mfrac" || name === "medop") &&
+        bindings?.packages.has("nccmath")
+      ) {
+        // nccmath rounds its medium-size display to a whole TeX point and raises it by .05em.
+        const size = options?.fontSizePt ?? 10;
+        const scale = Math.max(5, Math.round(size * (size > 11.5 ? 0.83 : 0.8))) / size;
+        const first = operand(depth);
+        if (!first) return;
+        let body = first;
+        if (name === "mfrac") {
+          const bottom = operand(depth);
+          if (!bottom) return;
+          body = { kind: "frac", top: first, bottom };
+        }
+        const box: InkNode = {
+          kind: "row",
+          mathClass: name === "medop" ? "operator" : "ordinary",
+          mathStyle: "display",
+          scale,
+          raise: { width: 0.05, unit: "em" },
+          items: [body],
+        };
+        if (name === "medop") operatorNames.set(box, { stacked: true });
+        return box;
+      }
+      if (/^ushortd?w?$/u.test(name) && bindings?.packages.has("ushort")) {
+        const body = operand(depth);
+        if (!body) return;
+        const ruleWidth = name.endsWith("w") ? "wide" : "short";
+        const under = (item: InkNode): InkNode => ({
+          kind: "row",
+          presentation: "underline",
+          ruleWidth,
+          items: [item],
+        });
+        return under(name.startsWith("ushortd") ? under(body) : body);
       }
       if (name === "underline") {
         if (depth >= maxDepth) return;

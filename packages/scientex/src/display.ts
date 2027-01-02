@@ -141,6 +141,8 @@ export type InkNode =
       /** Delimiters paired by the author for automatic sizing. */
       stretchFences?: true;
       mathStyle?: "display" | "text" | "script" | "scriptscript";
+      /** Length of a shortened underline, relative to its contents. */
+      ruleWidth?: "short" | "wide";
       equationNumber?: string;
       /** The tag of each row, when the display prints them one by one. */
       equationRows?: readonly string[];

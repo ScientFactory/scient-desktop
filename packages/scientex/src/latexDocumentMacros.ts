@@ -117,6 +117,7 @@ const maxExpansionSize = 16_384;
 const maxExpansionDepth = 32;
 interface MathBindings {
   readonly unread: ReadonlySet<string>;
+  readonly packages: ReadonlySet<string>;
   readonly physics: ReadonlyMap<string, PhysicsCommand>;
 }
 
@@ -126,12 +127,17 @@ interface MathBindings {
 const bindings = new WeakMap<Macros, MathBindings>();
 export const mathBindings = (macros: Macros) => bindings.get(macros);
 
-function bind(macros: Macros, unread: Set<string>, physics: ReadonlyMap<string, PhysicsCommand>) {
+function bind(
+  macros: Macros,
+  unread: Set<string>,
+  physics: ReadonlyMap<string, PhysicsCommand>,
+  packages: ReadonlySet<string>,
+) {
   // A package shorthand resolves its long name when called. All dependencies in
   // the table are direct or flattened, so no recursive evaluation is needed.
   for (const [name, command] of physics)
     if (command.uses.some((target) => !physics.has(target) || unread.has(target))) unread.add(name);
-  bindings.set(macros, { unread, physics });
+  bindings.set(macros, { unread, physics, packages });
 }
 
 /** Hide ambiguous names, preserving all other grammar and redefinition information. */
@@ -140,7 +146,7 @@ export function withoutMathNames(macros: Macros, names: ReadonlySet<string>) {
   const prior = mathBindings(macros);
   const unread = new Set(prior?.unread);
   for (const name of names) unread.add(name);
-  bind(result, unread, prior?.physics ?? new Map());
+  bind(result, unread, prior?.physics ?? new Map(), prior?.packages ?? new Set());
   return result;
 }
 
@@ -574,7 +580,7 @@ export function latexDocumentMathSetup(source: string) {
       macros,
       packages.loaded.has("physics") ? new Set(declared).add("qty") : declared,
     );
-  bind(macros, unsupported, physics);
+  bind(macros, unsupported, physics, packages.loaded);
   return { macros, unsupported: [...unsupported], declarations: [...declared], packages };
 }
 
