@@ -40,6 +40,25 @@ describe("Visual declaration setup", () => {
     expect(first.setup?.math.packages.loaded.has("amsmath")).toBe(true);
   });
 
+  it("resolves named colors only in their palette, up to a local redefinition", () => {
+    const base = String.raw`\usepackage[dvipsnames]{xcolor}`;
+    expect(latexDocumentColors(String.raw`\usepackage{xcolor}`).ForestGreen).toBeUndefined();
+    expect(
+      latexDocumentColors(String.raw`\newcommand{\unused}{${base}}`).ForestGreen,
+    ).toBeUndefined();
+    const colors = latexDocumentColors(String.raw`${base}
+\colorlet{first}{ForestGreen}
+\definecolor{ForestGreen}{HTML}{123456}
+\definecolor{CornflowerBlue}{unknown}{42}`);
+    expect(colors).toMatchObject({
+      first: "#00E000",
+      ForestGreen: "#123456",
+      Periwinkle: "#6E73FF",
+    });
+    expect(colors.CornflowerBlue).toBeUndefined();
+    expect(colors.forestgreen).toBeUndefined();
+  });
+
   it("does not stop colors at a document marker in a comment or macro body", () => {
     const source = String.raw`% \begin{document}
 \newcommand{\exampleMarker}{\begin{document}}

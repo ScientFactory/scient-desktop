@@ -28,6 +28,79 @@ const basic: Record<string, string> = {
   violet: "#800080",
 };
 
+// xcolor's case-sensitive dvipsnames palette in its HTML model.
+// Each value is the result of \convertcolorspec{named}{<name>}{HTML}\result.
+const dvipsNames = {
+  Apricot: "#FFAD7A",
+  Aquamarine: "#2EFFB2",
+  Bittersweet: "#C20300",
+  Black: "#000000",
+  Blue: "#0000FF",
+  BlueGreen: "#26FFAB",
+  BlueViolet: "#1A0DF5",
+  BrickRed: "#B80000",
+  Brown: "#660000",
+  BurntOrange: "#FF7D00",
+  CadetBlue: "#616EC4",
+  CarnationPink: "#FF5EFF",
+  Cerulean: "#0FE3FF",
+  CornflowerBlue: "#59DEFF",
+  Cyan: "#00FFFF",
+  Dandelion: "#FFB529",
+  DarkOrchid: "#9933CC",
+  Emerald: "#00FF80",
+  ForestGreen: "#00E000",
+  Fuchsia: "#7303EB",
+  Goldenrod: "#FFE529",
+  Gray: "#808080",
+  Green: "#00FF00",
+  GreenYellow: "#D9FF4F",
+  JungleGreen: "#03FF7A",
+  Lavender: "#FF85FF",
+  LimeGreen: "#80FF00",
+  Magenta: "#FF00FF",
+  Mahogany: "#A60000",
+  Maroon: "#AD0000",
+  Melon: "#FF8A80",
+  MidnightBlue: "#007091",
+  Mulberry: "#A314FA",
+  NavyBlue: "#0F75FF",
+  OliveGreen: "#009900",
+  Orange: "#FF6321",
+  OrangeRed: "#FF0080",
+  Orchid: "#AD5CFF",
+  Peach: "#FF804D",
+  Periwinkle: "#6E73FF",
+  PineGreen: "#00BF29",
+  Plum: "#8000FF",
+  ProcessBlue: "#0AFFFF",
+  Purple: "#8C24FF",
+  RawSienna: "#8C0000",
+  Red: "#FF0000",
+  RedOrange: "#FF3B21",
+  RedViolet: "#9600A8",
+  Rhodamine: "#FF2EFF",
+  RoyalBlue: "#0080FF",
+  RoyalPurple: "#401AFF",
+  RubineRed: "#FF00DE",
+  Salmon: "#FF789E",
+  SeaGreen: "#4FFF80",
+  Sepia: "#4D0000",
+  SkyBlue: "#61FFE0",
+  SpringGreen: "#BDFF3D",
+  Tan: "#DB9470",
+  TealBlue: "#1FFAA3",
+  Thistle: "#E069FF",
+  Turquoise: "#26FFCC",
+  Violet: "#361FFF",
+  VioletRed: "#FF30FF",
+  White: "#FFFFFF",
+  WildStrawberry: "#FF0A9C",
+  Yellow: "#FFFF00",
+  YellowGreen: "#8FFF42",
+  YellowOrange: "#FF9400",
+};
+
 export function latexDocumentColors(source: string): Record<string, string> {
   const colors = { ...basic };
   const preamble = latexWithoutComments(source.slice(0, latexPreambleEnd(source)));
@@ -47,21 +120,34 @@ export function latexDocumentColors(source: string): Record<string, string> {
       conditional = Math.max(0, conditional - 1);
       continue;
     }
-    if (conditional || !["definecolor", "providecolor", "colorlet"].includes(command.name))
+    if (conditional) continue;
+    if (command.name === "usepackage" || command.name === "RequirePackage") {
+      const options = latexSourceArgument(preamble, command.to, "[", "]");
+      if (!options) continue;
+      const names = latexSourceArgument(preamble, options.end)
+        ?.value.split(",")
+        .map((s) => s.trim());
+      const flags = new Set(options.value.split(",").map((s) => s.trim()));
+      if (names?.includes("xcolor") && flags.has("dvipsnames") && !flags.has("svgnames"))
+        Object.assign(colors, dvipsNames);
       continue;
+    }
+    if (!["definecolor", "providecolor", "colorlet"].includes(command.name)) continue;
     const named = latexSourceArgument(preamble, command.to);
     const mode = named && latexSourceArgument(preamble, named.end);
     if (!named || !mode || !/^[A-Za-z][A-Za-z0-9-]*$/u.test(named.value)) continue;
     const name = named.value;
-    if (command.name === "providecolor" && colors[name]) continue;
+    if (command.name === "providecolor" && Object.hasOwn(colors, name)) continue;
     if (command.name === "colorlet") {
       const value = resolveLatexColor(mode.value, undefined, colors);
       if (value) colors[name] = value;
+      else delete colors[name];
       continue;
     }
     const literal = latexSourceArgument(preamble, mode.end);
     const css = literal && resolveLatexColor(literal.value, mode.value, colors);
     if (css) colors[name] = css;
+    else delete colors[name];
   }
   return colors;
 }
