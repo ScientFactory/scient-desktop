@@ -493,3 +493,166 @@ it.each([
   expect(titleAt(session)).toBe(-1);
   expect(session.source()).toBe(source);
 });
+
+const flag = "\\newif\\ifblind\n";
+const either = "\\ifblind\\author{Anon}\\else\\author{Secret}\\fi";
+
+it("keeps uncertain author choices out of the page, including indirect changes to a flag", () => {
+  for (const setup of [
+    flag + "\\usepackage[blind]{venue}",
+    flag + "\\RequirePackage[blind]{venue}",
+    "\\newcommand{\\loadcfg}{\\input{cfg}}" + flag + "\\loadcfg",
+    "\\AtBeginDocument{\\input{cfg}}" + flag + "\\begin{document}",
+    flag + "\\def\\f{d}\\csname blin\\f true\\endcsname",
+    flag + "\\setmode[blind]",
+    flag + "\\setmode{blind=true}",
+    flag + "\\usepackage{local}\\anonymous",
+  ]) {
+    const source =
+      "\\documentclass{article}\n\\title{Title}\n" +
+      setup +
+      "\n" +
+      (setup.includes("\\begin{document}") ? "" : "\\begin{document}\n") +
+      either +
+      "\n\\maketitle\n\\end{document}";
+    const session = createScientexSession(source);
+    expect(JSON.stringify(blocks(session)), setup).not.toContain("Secret");
+    expect(session.source()).toBe(source);
+  }
+});
+
+it("never prints a declaration the document consumes or replaces", () => {
+  for (const declarations of [
+    "\\def\\gob#1#2{}\\author{Anon}\\gob\\author{Secret}",
+    "\\long\\def\\hide#1\\endhide{}\\author{Anon}\\hide\\author{Secret}\\endhide",
+    "\\author{Secret}\\makeatletter\\renewcommand{\\@author}{Anon}\\makeatother",
+    "\\author{Secret}\\makeatletter\\gdef\\@maketitle{Anon}\\makeatother",
+    "\\renewcommand{\\thanks}[1]{}\\author{Anon\\thanks{Secret grant}}",
+    "\\renewcommand{\\textbf}[1]{}\\author{Anon\\textbf{Secret}}",
+  ]) {
+    const { session, source } = open("\\title{Test}" + declarations);
+    expect(JSON.stringify(blocks(session)), declarations).not.toContain("Secret");
+    expect(session.source()).toBe(source);
+  }
+});
+
+it("prints title notes before author notes in either declaration order", () => {
+  for (const contents of [
+    "\\title{Result\\thanks{Grant}}\\author{Ada\\thanks{Lab}}",
+    "\\author{Ada\\thanks{Lab}}\\title{Result\\thanks{Grant}}",
+  ]) {
+    const { session } = open(contents + "\\date{}");
+    const at = titleAt(session);
+    expect(blocks(session)[at]?.title).toEqual(["Result*", "Ada**", "* Grant", "** Lab"]);
+    expect(type(session, at, 0, 6, "s")).toBe(true);
+    expectFreshPage(session);
+  }
+});
+
+it("keeps the title editable in anonymous submissions without exposing authors or affiliations", () => {
+  for (const setup of [
+    "\\documentclass[anonymous,review]{acmart}",
+    "\\documentclass{article}\\usepackage[review]{acl}",
+    "\\documentclass{article}\\usepackage{neurips_2026}",
+    "\\documentclass{article}\\usepackage{iclr2026_conference}",
+    "\\documentclass{article}\\usepackage[review]{cvpr}",
+  ]) {
+    const source =
+      setup +
+      "\n\\title{Title}\n\\begin{document}\n\\author{Secret\\thanks{Hidden}}\n\\maketitle\n\\end{document}";
+    const session = createScientexSession(source);
+    const at = titleAt(session);
+    expect(at, setup).toBeGreaterThanOrEqual(0);
+    expect(JSON.stringify(blocks(session)), setup).not.toMatch(/Secret|Hidden/u);
+    expect(type(session, at, 0, 0, "New ")).toBe(true);
+    expect(session.source()).toBe(source.replace("{Title}", "{New Title}"));
+    expectFreshPage(session);
+    expect(session.paper.history(false)).toBe(true);
+    expect(session.source()).toBe(source);
+  }
+  const { session } = open("\\usepackage[final]{neurips_2026}\\title{Public}\\author{Ada}");
+  expect(blocks(session)[titleAt(session)]?.title).toContain("Ada");
+});
+
+it.each([
+  ["a macro sets", "\\newcommand{\\anonymize}{\\blindtrue}\\anonymize"],
+  ["a macro without braces sets", "\\newcommand{\\anonymize}\\blindtrue\\anonymize"],
+  ["a copied name sets", "\\let\\anonymize=\\blindtrue\\anonymize"],
+  ["a copy replaces", "\\let\\ifblind\\iftrue"],
+  ["a macro copies", "\\def\\anonymize{\\let\\ifblind\\iftrue}\\anonymize"],
+  ["a hook sets", "\\AtBeginDocument{\\blindtrue}"],
+  ["a hook without braces sets", "\\AtBeginDocument\\blindtrue"],
+  ["a file test sets", "\\IfFileExists{anon.cfg}{\\blindtrue}{}"],
+  ["an argument test sets", "\\ifthenelse{\\equal{\\jobname}{anon}}{\\blindtrue}{}"],
+  ["a built name sets", "\\csname blindtrue\\endcsname"],
+  ["a partly built name sets", "\\csname blind\\mode\\endcsname"],
+  ["a boolean sets", "\\setbool{blind}{true}"],
+  ["a boolean command sets", "\\booltrue{blind}"],
+  ["a macro given its name sets", "\\def\\on#1{\\csname #1true\\endcsname}\\on{blind}"],
+  ["an unknown condition sets", "\\ifdefined\\anon\\blindtrue\\fi"],
+  ["a file that is not read may set", "\\input{settings}"],
+  ["a group sets for itself", "\\begingroup\\blindtrue\\endgroup"],
+  ["discarded text sets", "\\excludecomment{private}\\begin{private}\\blindtrue\\end{private}"],
+])("never chooses an author by a flag that %s", (_, change) => {
+  for (const preamble of [
+    flag + change + "\\title{T}" + either,
+    // A change written before the flag can still run after it.
+    change.replace(/\\anonymize$/u, "") + "\\blindfalse\n" + flag + change + "\\title{T}" + either,
+  ]) {
+    const { source, session } = open(preamble);
+    expect(titleAt(session)).toBe(-1);
+    expect(session.source()).toBe(source);
+  }
+});
+
+it.each([
+  ["\\unless\\ifblind\\author{Secret}\\else\\author{Anon}\\fi"],
+  ["\\ifdefined\\blind\\name{Anon}\\else\\name{Secret}\\fi"],
+  ["\\ifthenelse{\\boolean{blind}}{\\name{Anon}}{\\name{Secret}}"],
+  ["\\ifblind\\begin{private}\\else\\end{private}\\author{Secret}\\fi\\author{Anon}"],
+])("never chooses an author by a condition it does not decide (%s)", (authors) => {
+  const { source, session } = open(flag + "\\title{T}" + authors, "\\maketitle", "unlisted");
+  expect(titleAt(session)).toBe(-1);
+  expect(session.source()).toBe(source);
+});
+
+it.each([
+  ["excluded", "\\usepackage{comment}\\excludecomment{private}", "private"],
+  ["collected", "\\usepackage{environ}\\NewEnviron{private}{}", "private"],
+  ["boxed", "\\newenvironment{private}{\\setbox0\\vbox\\bgroup}{\\egroup}", "private"],
+  ["unknown", "\\usepackage{local}", "private"],
+  ["redefined", "\\usepackage{comment}\\excludecomment{titlepage}", "titlepage"],
+])("never shows or edits what stands in an %s environment", (_, declaration, name) => {
+  const hidden = `\\begin{${name}}\n\\author{Secret}\\title{Old}\n\\end{${name}}`;
+  for (const [preamble, body] of [
+    [declaration + "\\title{T}\\author{Anon}\n" + hidden, "\\maketitle"],
+    [declaration + "\\title{T}\\author{Anon}", hidden + "\n\n\\maketitle"],
+  ] as const) {
+    const { source, session } = open(preamble, body);
+    expect(titleAt(session)).toBe(-1);
+    expect(session.source()).toBe(source);
+  }
+});
+
+it.each([
+  ["set plainly", flag + "\\blindtrue"],
+  ["set twice", flag + "\\blindfalse\n\\blindtrue"],
+  ["set by another flag", flag + "\\newif\\ifreview\\reviewtrue\\ifreview\\blindtrue\\fi"],
+  ["set after a file", flag + "\\input{macros}\n\\blindtrue"],
+  ["set globally between catcodes", flag + "\\makeatletter\\global\\blindtrue\\makeatother"],
+  ["read in a macro", flag + "\\blindtrue\\newcommand{\\who}{\\ifblind we\\else I\\fi}"],
+  ["named like a package", "\\usepackage{blind}\n" + flag + "\\blindtrue"],
+  ["changed only in a comment", flag + "\\blindtrue % \\AtBeginDocument{\\blindfalse}\n"],
+  ["changed only in a skipped branch", flag + "\\blindtrue\\iffalse\\setbool{blind}{false}\\fi"],
+  ["beside an unrelated condition", flag + "\\blindtrue\\ifdefined\\x\\def\\y{z}\\fi"],
+])("edits the title of a document whose flag is %s", (_, preamble) => {
+  const { source, session } = open(
+    preamble + "\\title{A blind result}" + either + "\\date{}",
+    "\\maketitle",
+  );
+  const block = titleAt(session);
+  expect(blocks(session)[block]!.title).toEqual(["A blind result", "Anon"]);
+  expect(type(session, block, 0, 1, "n old")).toBe(true);
+  expect(session.source()).toBe(source.replace("{A blind", "{An old blind"));
+  expectFreshPage(session);
+});

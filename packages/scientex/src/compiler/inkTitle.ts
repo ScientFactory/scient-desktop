@@ -1,12 +1,13 @@
-import { latexDefinitionEnd } from "@scientfactory/scient-document/latex";
-import { type LatexFrontMatterFields, latexFrontMatterFields } from "../latexFrontMatterFields";
+import { latexDefinitionEnd, latexDocumentOwnNames } from "@scientfactory/scient-document/latex";
+import { latexFrontMatterFields } from "../latexFrontMatterFields";
 import type { InkTitlePart } from "../display";
+import { activeSource, type SourceSlice } from "./activeSource";
 import { fieldReading, frontMatterOwnNames } from "./frontMatter";
 import { macroOrigins } from "./inkBlockMacros";
 import type { LatexVisualSetup } from "./model";
 import { latexFieldPieces } from "../latexFieldPieces";
-import { latexOpensConditional } from "../latexDocumentOwnCommands";
 import {
+  isLatexFrontMatterDeclaration,
   isLatexMaketitle,
   isLatexTitleBlockCommand,
   latexDocumentCommand,
@@ -15,15 +16,11 @@ import {
 import { latexDisplayWithoutComments, latexFrontMatterText } from "../latexFrontMatter";
 import { latexGraphicsOptions } from "../latexGraphics";
 import { latexLengthInches } from "../latexVisualLayout";
-import { latexSourceArgument, latexSourceCommands } from "../latexSourceSyntax";
+import { latexSourceArgument, latexSourceCommands, maskLatexSource } from "../latexSourceSyntax";
 import { compileScientex, type LatexVisualSourceBlock } from "../latexVisualDocument";
 import type { JSONContent } from "../nodes";
 
-/** A run of kept text and the source it came from. */
-interface Slice {
-  readonly at: number;
-  readonly from: number;
-  readonly length: number;
+interface Slice extends SourceSlice {
   /** The block whose source it is. Without one, the preamble's. */
   readonly block?: number;
 }
@@ -34,82 +31,22 @@ function locate(slices: readonly Slice[], from: number, to: number) {
   return slice && { from: slice.from + from - slice.at, block: slice.block };
 }
 
-// Keep the branch an explicitly declared flag selects. A condition Visual cannot decide may
-// stay when it has nothing to do with the title, and must never choose an author.
-function activeSource(source: string, fields: LatexFrontMatterFields) {
-  const slices: Slice[] = [];
-  let result = "";
-  let start = 0;
-  const keep = (to: number) => {
-    slices.push({ at: result.length, from: start, length: to - start });
-    result += source.slice(start, to);
-  };
-  const flags = new Map([
-    ["true", true],
-    ["false", false],
-  ]);
-  // `\def\ifb{fb}` names a command, and calling it opens nothing.
-  const plain = new Set<string>();
-  const stack: { known: boolean; active: boolean; otherwise: boolean }[] = [];
-  let declaring = false;
-  let definition = 0;
-  for (const { name, depth, from, to } of source.includes("\\if")
-    ? latexSourceCommands(source)
-    : []) {
-    if (depth || from < definition) continue;
-    const active = stack.at(-1)?.active ?? true;
-    const undecided = stack.some((frame) => !frame.known);
-    if (declaring) {
-      declaring = false;
-      if (!name.startsWith("if")) return;
-      if (active && !undecided) flags.set(name.slice(2), false);
-      continue;
-    }
-    if (name === "newif") {
-      declaring = true;
-      continue;
-    }
-    const defined = latexDefinitionEnd(source, to, name);
-    if (defined > to) {
-      definition = defined;
-      const body = source.slice(to, defined);
-      const own = /^\*?\s*\{?\s*\\(if[A-Za-z@]*)/u.exec(body);
-      if (active && !undecided && own && !body.slice(own[0].length).includes("\\if"))
-        plain.add(own[1]!);
-      continue;
-    }
-    const toggle = /^(.+?)(true|false)$/u.exec(name);
-    if (toggle && flags.has(toggle[1]!)) {
-      if (undecided) flags.delete(toggle[1]!);
-      else if (active) flags.set(toggle[1]!, toggle[2] === "true");
-      continue;
-    }
-    if (!plain.has(name) && latexOpensConditional(name, source, to, () => source)) {
-      const flag = flags.get(name.slice(2));
-      const known = flag !== undefined;
-      stack.push({ known, active: active && flag !== false, otherwise: active && flag !== true });
-      if (!known) continue;
-    } else if (name === "else" || name === "fi") {
-      const frame = stack.at(-1);
-      if (!frame) return;
-      if (name === "fi") stack.pop();
-      else frame.active = frame.otherwise;
-      if (!frame.known) continue;
-    } else {
-      if (active && undecided && (isLatexTitleBlockCommand(name) || fields.displayOnly.has(name)))
-        return;
-      continue;
-    }
-    if (active) {
-      keep(from);
-      result += "\n";
-    }
-    start = to;
-  }
-  if (stack.length) return;
-  keep(source.length);
-  return { text: result, slices };
-}
+/** Environments known to print the declarations in them, unless the document changes them. */
+const PRINTING_ENVIRONMENTS: ReadonlySet<string> = new Set([
+  "frontmatter",
+  "titlepage",
+  "abstract",
+  "aug",
+  "center",
+  "CJK",
+  "CJK*",
+  "spacing",
+]);
+
+/** Conference styles print `\name` as the author line. */
+const printsName = (source: string, name: string, to: number) =>
+  name === "name" &&
+  !!(latexSourceArgument(source, to) ?? latexSourceArgument(source, to, "[", "]"));
 
 /** The bytes of the title's argument: in the preamble, or in the block that declares it. */
 export interface TitleSource {
@@ -148,6 +85,34 @@ function declarationArguments(source: string, at: number) {
 
 const OPENING = "\\begin{frontmatter}";
 const CLOSING = "\\end{frontmatter}";
+
+// A submission style can remove the entire author area, including notes,
+// e-mail and affiliations. Keep the declaration in source without guessing
+// the placeholder text a particular version of the class would print.
+function anonymousSubmission(preamble: string) {
+  const clean = maskLatexSource(preamble, { literals: true });
+  const commands = latexSourceCommands(clean);
+  const finalCopy = commands.some(({ depth, name }) => !depth && name === "iclrfinalcopy");
+  for (const { name, depth, to } of commands) {
+    if (depth || !["documentclass", "usepackage", "RequirePackage"].includes(name)) continue;
+    const option = latexSourceArgument(clean, to, "[", "]");
+    const styles = latexSourceArgument(clean, option?.end ?? to)?.value.split(",") ?? [];
+    const options = (option?.value ?? "").split(",").map((part) => part.trim());
+    if (options.some((value) => /^(?:anonymous|(?:double)?blind)(?:\s*=\s*true)?$/iu.test(value)))
+      return true;
+    for (const part of styles) {
+      const style = part.trim();
+      if (/^(?:acl|cvpr|iccv|emnlp|naacl)$/u.test(style) && options.includes("review")) return true;
+      if (
+        /^(?:neurips_?\d{4}|icml\d{4}|iclr\d{4}_conference)$/u.test(style) &&
+        !options.some((o) => ["accepted", "final", "preprint"].includes(o)) &&
+        !(style.startsWith("iclr") && finalCopy)
+      )
+        return true;
+    }
+  }
+  return false;
+}
 
 /**
  * Elsevier's `frontmatter` prints a title, an abstract and keywords, each with its own place
@@ -216,7 +181,15 @@ function readTitle(preamble: string, blocks: readonly LatexVisualSourceBlock[]) 
     origins.push({ at: input.length + 1, from: source.indexOf(text), length: text.length, block });
     input += "\n" + text;
   }
-  const active = activeSource(input, fields);
+  const active = activeSource(
+    input,
+    (name, to) =>
+      isLatexFrontMatterDeclaration(name) ||
+      name === "iclrfinalcopy" ||
+      fields.displayOnly.has(name) ||
+      printsName(input, name, to),
+    PRINTING_ENVIRONMENTS,
+  );
   if (!active) return;
   const { text, slices } = active;
   const source = (from: number, to: number) => {
@@ -224,7 +197,13 @@ function readTitle(preamble: string, blocks: readonly LatexVisualSourceBlock[]) 
     return kept && locate(origins, kept.from, kept.from + to - from);
   };
   const own = frontMatterOwnNames(text);
-  if (own.has("maketitle") || own.has("title")) return;
+  // Unlike switches generated by \newif, user-defined commands can read
+  // the next token as an argument, even when that token is a declaration.
+  const definedCommands = latexDocumentOwnNames(text);
+  if (
+    ["maketitle", "title", "@title", "@author", "@date", "@maketitle"].some((name) => own.has(name))
+  )
+    return;
   const listed = latexTitleDeclarationList(text, own).all.filter((item) => !("locked" in item));
 
   const held = listed.findLastIndex((item) => isLatexTitleBlockCommand(item.name));
@@ -235,6 +214,7 @@ function readTitle(preamble: string, blocks: readonly LatexVisualSourceBlock[]) 
   let next = 0;
   let end = 0;
   let definition = { from: 0, end: 0 };
+  let ownCallEnd = -1;
   for (const { name, depth, from, to } of latexSourceCommands(text)) {
     if (from < end) {
       if (name.startsWith("if") && name !== "iff") return;
@@ -252,12 +232,10 @@ function readTitle(preamble: string, blocks: readonly LatexVisualSourceBlock[]) 
       item ||
       field ||
       isLatexTitleBlockCommand(name) ||
-      // Conference styles print `\name` as the author line.
-      (name === "name" &&
-        !depth &&
-        !own.has(name) &&
-        (latexSourceArgument(text, to) ?? latexSourceArgument(text, to, "[", "]")))
+      (!own.has(name) && printsName(text, name, to))
     ) {
+      // A preceding macro can take the declaration itself as an argument.
+      if (ownCallEnd >= 0 && !text.slice(ownCallEnd, from).trim()) return;
       // `\newcommand{\email}` only names a macro. Its body and later calls still count.
       if (!item && from < definition.end && /^[*{\s]*$/u.test(text.slice(definition.from, from)))
         continue;
@@ -300,6 +278,7 @@ function readTitle(preamble: string, blocks: readonly LatexVisualSourceBlock[]) 
     }
     const defined = latexDefinitionEnd(text, to, name);
     if (defined > to) definition = { from: to, end: defined };
+    else if (depth === 0 && from >= definition.end && definedCommands.has(name)) ownCallEnd = to;
   }
   if (next !== listed.length || !edit) return;
 
@@ -319,7 +298,11 @@ function readTitle(preamble: string, blocks: readonly LatexVisualSourceBlock[]) 
   const declarations = new Set(
     [...rest].flatMap(([block, left]) => (latexDisplayWithoutComments(left).trim() ? [] : [block])),
   );
-  return { fields, setup: text, own, print, lines: printed, declarations, edit };
+  const uncertain = (value: string) =>
+    latexSourceCommands(value).some(({ name }) => supported.test(name) && own.has(name));
+  const withheld = anonymousSubmission(text) || printed.some(({ value }) => uncertain(value));
+  if (withheld && (uncertain(edit.value) || /\\thanks(?![A-Za-z@])/u.test(edit.value))) return;
+  return { fields, setup: text, own, print, lines: printed, declarations, edit, withheld };
 }
 type TitleReading = NonNullable<ReturnType<typeof readTitle>>;
 
@@ -414,13 +397,10 @@ function simpleTitle(
   const images: TitleImage[] = [];
   const values = new Map<string, string>();
   let edit: TitleSource | undefined;
-  for (const entry of declared) {
-    if (
-      entry.option !== null ||
-      !["title", "author", "date"].includes(entry.name) ||
-      values.has(entry.name)
-    )
-      return;
+  // Notes are numbered when the title is printed, in page order.
+  const order = ["title", "author", "date"];
+  for (const entry of declared.toSorted((a, b) => order.indexOf(a.name) - order.indexOf(b.name))) {
+    if (entry.option !== null || !order.includes(entry.name) || values.has(entry.name)) return;
     const before = { notes: notes.length, images: images.length };
     const value =
       entry.name === "date" && entry.value.trim() === "\\today"
@@ -482,7 +462,7 @@ const fixedKinds = new Set<unknown>(["title", "documentCommand", "switch"]);
 // Keep the declaration order and locked pieces. Never feed these
 // generated lines back to a field writer or choose between ambiguous titles.
 function journalTitle(
-  { fields, own, print, lines: declared, declarations, edit }: TitleReading,
+  { fields, own, print, lines: declared, declarations, edit, withheld }: TitleReading,
   blocks: readonly LatexVisualSourceBlock[],
 ): PrintedTitle {
   const printing = blocks[print]!;
@@ -505,7 +485,7 @@ function journalTitle(
   const fixed = (target: number | undefined) =>
     target !== undefined && (movable < 0 || target < movable) ? target : undefined;
   const title = declared.findIndex(({ name }) => name === "title");
-  const rows = [declared[title]!, ...declared.toSpliced(title, 1)];
+  const rows = withheld ? [declared[title]!] : [declared[title]!, ...declared.toSpliced(title, 1)];
   const lines = rows
     .map(({ name, value, option, block }) => {
       const pieces = latexFieldPieces(value, fieldReading(own, fields, name));
@@ -524,6 +504,12 @@ function journalTitle(
       return { line, target: block };
     })
     .filter(({ line }, index) => !index || line.some((piece) => piece.text.trim()));
+  const author = declared.find((entry) => entry.name === "author" || entry.name === "name");
+  if (withheld && author)
+    lines.push({
+      line: [{ kind: "literal", text: "\\" + author.name + "{…}" }],
+      target: fixed(author.block),
+    });
   const hidden = new Set([...declarations].map((block) => blocks[block]!));
   hidden.add(printing);
   for (const block of before) if (block.source === OPENING) hidden.add(block);
@@ -548,5 +534,7 @@ export function plainTitle(
   ruled: boolean,
 ) {
   const reading = readTitle(preamble, blocks);
-  return reading && (simpleTitle(reading, blocks, ruled) ?? journalTitle(reading, blocks));
+  if (!reading) return;
+  if (reading.withheld) return journalTitle(reading, blocks);
+  return simpleTitle(reading, blocks, ruled) ?? journalTitle(reading, blocks);
 }
