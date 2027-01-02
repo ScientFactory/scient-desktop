@@ -47,18 +47,25 @@ export function readCitationCall(source: string, name: string, after: number) {
   };
 }
 
-function* citationCommands(source: string) {
-  if (!mayCite(source)) return;
+function* citationCommands({ node, source }: LatexVisualSourceBlock) {
+  if (node.attrs?.environment === "lstlisting" || !mayCite(source)) return;
   for (const { name, to } of latexSourceCommands(source)) {
     const call = readCitationCall(source, name, to);
     if (call) yield call;
   }
 }
 
-export function sameCitations(before: string, after: string) {
-  if (!mayCite(before) && !mayCite(after)) return true;
-  const prior = citationCommands(before);
-  for (const match of citationCommands(after)) {
+type Contributor = { readonly block: LatexVisualSourceBlock };
+
+// A splice can move a call between blocks without changing bibliography order.
+// Notes affect the local text, but only command names and keys affect the index.
+function* contributions(entries: readonly Contributor[]) {
+  for (const { block } of entries) yield* citationCommands(block);
+}
+
+export function sameCitations(before: readonly Contributor[], after: readonly Contributor[]) {
+  const prior = contributions(before);
+  for (const match of contributions(after)) {
     const other = prior.next();
     if (other.done || other.value.name !== match.name || other.value.keys !== match.keys)
       return false;
@@ -76,8 +83,7 @@ export function bibliographyFor(
   const wanted = new Set<string>();
   let all = false;
   for (const block of blocks) {
-    if (block.node.attrs?.environment === "lstlisting") continue;
-    for (const { name, keys } of citationCommands(block.source)) {
+    for (const { name, keys } of citationCommands(block)) {
       for (const item of keys.split(",")) {
         const key = item.trim();
         if (key === "*" && name === "nocite") all = true;

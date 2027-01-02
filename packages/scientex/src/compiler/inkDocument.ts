@@ -879,10 +879,14 @@ export function createInkSession(
     after: readonly Entry[],
     bibliographyChanged = false,
   ) {
+    // Every local shortcut requires the same proof, including table cells,
+    // equations and structural edits. Check only the spliced blocks.
+    const sameBibliography =
+      !bibliographyChanged && (!bibliography || sameCitations(before, after));
     // Moving an equation by typing in the surrounding text only changes
     // where its tags attach. Keep positions current across successive edits
     // on opposite sides of the display, including undo and redo.
-    if (!bibliographyChanged && before.length === 1 && after.length === 1) {
+    if (sameBibliography && before.length === 1 && after.length === 1) {
       const current = before[0]!;
       const next = after[0]!;
       const { id, node } = current.block;
@@ -905,7 +909,7 @@ export function createInkSession(
     // its expression leaves both intact. Keep multiline displays on the
     // full path since row breaks and numbering directives affect counters.
     if (
-      !bibliographyChanged &&
+      sameBibliography &&
       before.length === after.length &&
       before.every((entry, j) => {
         const next = after[j]!;
@@ -915,7 +919,6 @@ export function createInkSession(
         if (node.type === "latexDisplayMath") {
           const sensitive = (source: string) =>
             context.tracksEquationReferences ||
-            mayCite(source) ||
             /\\(?:footnote|mathtoolsset|tag|nonumber|notag|(?:set|addto|step|refstep)counter)\b/u.test(
               source,
             );
@@ -935,25 +938,7 @@ export function createInkSession(
       })
     )
       return false;
-    // A local prose edit can leave every citation in place. Keep the existing
-    // index in that case, without bypassing any other structural checks.
-    const checkCitations =
-      bibliography &&
-      !(
-        before.length === after.length &&
-        before.every((entry, j) => {
-          const next = after[j]!;
-          return (
-            entry === next ||
-            (entry.block.node.type === "paragraph" &&
-              next.block.node.type === "paragraph" &&
-              entry.block.id === next.block.id &&
-              sameCitations(entry.source, next.source))
-          );
-        })
-      );
     const contributes = ({ block: { node, source } }: Entry) =>
-      (checkCitations && mayCite(source)) ||
       (context.tracksEquationReferences && source.includes("\\")) ||
       source.includes("\\mathtoolsset") ||
       node.type === "heading" ||
@@ -970,7 +955,7 @@ export function createInkSession(
       ) ||
       (source.includes("\\") && numbersDisplays(source, context.displayShorthands));
     if (
-      !bibliographyChanged &&
+      sameBibliography &&
       !before.some(contributes) &&
       !after.some(contributes) &&
       !(

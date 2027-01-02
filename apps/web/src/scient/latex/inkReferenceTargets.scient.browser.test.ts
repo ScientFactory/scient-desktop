@@ -97,6 +97,38 @@ it("reuses citation order while typing and refreshes it on insertion and undo", 
   expect(keys()).toEqual(["first"]);
 });
 
+it("renumbers later citations when a table cell introduces the first one, including redo", () => {
+  using p = paper(
+    "\\begin{tabular}{ll}A & B \\\\ C & D\\end{tabular}\r\n\r\nSee \\cite{second}.\r\n\r\n\\bibliography{refs}",
+  );
+  p.update([bib]);
+  const { paper: model } = p.session;
+  const labels = () =>
+    Array.from(p.host.querySelectorAll('[data-ink-citation=""]'), (el) => el.textContent);
+  const check = (inserted: boolean) => {
+    const original = p.f.initial;
+    expect(p.session.current().source).toBe(
+      inserted ? original.replace("A &", "A\\cite{first} &") : original,
+    );
+    expect(labels()).toEqual(inserted ? ["[1]", "[2]"] : ["[1]"]);
+    expect(p.session.citations().map((c) => c.key)).toEqual(
+      inserted ? ["first", "second"] : ["second"],
+    );
+  };
+  check(false);
+  expect(
+    model.command!(model.revision, { block: 0, field: 0, caret: 1 }, 1, {
+      kind: "insertCitation",
+      key: "first",
+    }),
+  ).toBeTruthy();
+  check(true);
+  expect(model.history(false)).toBe(true);
+  check(false);
+  expect(model.history(true)).toBe(true);
+  check(true);
+});
+
 it("collects capitalized citations and ignores a literal command and a comment", () => {
   using p = paper(
     "See \\Citet[see][{p. [4]}]{first}.\r\n\r\n" +
