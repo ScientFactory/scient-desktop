@@ -5737,7 +5737,12 @@ function ChatViewContent(props: ChatViewProps) {
                             {/* SCIENT-FORK:END */}
                             {!composerMounted ? null : (
                               <ChatComposer
-                                key={composerTargetKey(baseComposerDraftTarget)}
+                                // SCIENT-FORK: reuse the editor between threads on the same server.
+                                key={
+                                  routeKind === "server"
+                                    ? `server:${environmentId}`
+                                    : composerTargetKey(baseComposerDraftTarget)
+                                }
                                 embedded={embedded}
                                 onPromptEdit={prepareWorktreeOnEdit}
                                 canOperateThread={canOperateThread}

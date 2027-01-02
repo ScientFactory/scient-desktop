@@ -604,6 +604,51 @@ it.each(["new", "existing"] as const)(
   },
 );
 
+// SCIENT-FORK:START — uses the shared compression gate and upload fixture.
+it("reuses the editor across threads while isolating late images and Goal mode", async () => {
+  const a = threadWithHistory("inline-from", 1);
+  const b = threadWithHistory("inline-to", 1);
+  using _environment = installFakeEnvironment([a, b], {
+    acceptCommands: true,
+    providers: [
+      { ...CODEX_PROVIDER, slashCommands: [{ name: "goal", description: "Set a goal" }] },
+    ],
+  });
+  const from = scopeThreadRef(ENVIRONMENT_ID, a.id);
+  const to = scopeThreadRef(ENVIRONMENT_ID, b.id);
+  useComposerDraftStore.getState().setPrompt(to, "beta");
+  await using app = await openApp(`/${ENVIRONMENT_ID}/${a.id}`);
+  const compressed = Promise.withResolvers<void>();
+  compression.gate = compressed.promise;
+  using _compression = { [Symbol.dispose]: () => (compression.gate = null) };
+  using _uploads = acceptAttachmentUploads();
+  const editor = page.getByTestId("composer-editor");
+  await expect.element(editor).toBeVisible();
+  await userEvent.click(editor);
+  await insertText("/goal");
+  await page.getByRole("option", { name: /^\/goal/ }).click();
+  const chip = page.getByRole("button", { name: /your next message is sent as a goal/i });
+  await expect.element(chip).toBeVisible();
+  await insertText("alpha");
+  await expect.element(editor).toHaveTextContent("alpha");
+  const first = editor.element();
+  const clipboardData = new DataTransfer();
+  clipboardData.items.add(new File([PNG], "shot.png", { type: "image/png" }));
+  editor
+    .element()
+    .dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+  await app.router.navigate({ to: `/${ENVIRONMENT_ID}/${b.id}` });
+  await expect.element(editor).toHaveTextContent("beta");
+  expect(editor.element()).toBe(first);
+  compressed.resolve();
+  await vi.waitFor(() => expect(readComposerDraftPrompt(from)).toMatch(/^alpha !\[shot\.png\]/));
+  expect(readComposerDraftPrompt(to)).toBe("beta");
+  await app.router.navigate({ to: `/${ENVIRONMENT_ID}/${a.id}` });
+  await vi.waitFor(() => expect(editor.element().textContent).toContain("alpha"));
+  await expect.element(chip).not.toBeInTheDocument();
+});
+// SCIENT-FORK:END
+
 it("a file picked after the phone composer collapses still attaches", async () => {
   const thread = threadWithHistory("thread-40993", 1);
   using _environment = installFakeEnvironment([thread]);
@@ -2026,6 +2071,11 @@ it("offers Cite after a touch long press and follows selection handle changes", 
   const selection = window.getSelection()!;
   const touch = { pointerType: "touch", isPrimary: true, bubbles: true, cancelable: true };
   reply.dispatchEvent(new PointerEvent("pointerdown", touch));
+  // SCIENT-FORK:START — synthetic pointerdown skips native focus transfer. A focused
+  // ProseMirror can still restore its caret over this selection just after startup.
+  const editor = page.getByTestId("composer-editor").element();
+  if (editor instanceof HTMLElement) editor.blur();
+  // SCIENT-FORK:END
   selection.setBaseAndExtent(reply.firstChild!, 0, reply.firstChild!, 6);
   const menu = new PointerEvent("contextmenu", touch);
   reply.dispatchEvent(menu);

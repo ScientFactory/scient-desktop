@@ -1,4 +1,4 @@
-import { createStore } from "zustand";
+import { createStore, useStore } from "zustand";
 // SCIENT-FORK: measure voice insertions that reach local dispatch.
 import { DictatedDraft, type Dictation, type Receipt } from "../../scient/voice/dictationMeasure";
 import { inputPaint, useComposerReadiness } from "../../scient/analytics/responsiveness";
@@ -971,6 +971,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   });
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const composerDraftTargetKey = composerTargetKey(composerDraftTarget);
+  // SCIENT-FORK: queue edits and provider questions change fields within the same route.
+  const composerRouteKey = composerTargetKey(
+    routeKind === "draft" && draftId ? draftId : routeThreadRef,
+  );
   const {
     heldRequestIds,
     onDraftChange: onTypingGuardDraftChange,
@@ -1299,8 +1303,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     reportFailure: false,
     reportDefect: false,
   });
-  const [savingKeys, setSavingKeys] = useState(false);
-  const savingRef = useRef(false);
+  // SCIENT-FORK:START — a pending save in one draft cannot claim another draft's keys.
+  type SaveRequest = { readonly insertAt?: Parameters<typeof saveKeys>[1] };
+  const [keySaves] = useState(() =>
+    createStore<ReadonlyMap<string, SaveRequest | null>>(() => new Map()),
+  );
+  const savingKeys = useStore(keySaves, (saves) => saves.has(attachmentTargetKey));
+  // SCIENT-FORK:END
   const attachmentBlockReason =
     (keys.length
       ? duplicateNames
@@ -1781,14 +1790,18 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const mobileComposerExpandReleaseFrameRef = useRef<number | null>(null);
   const mobileComposerExpandInFlightRef = useRef(false);
   // SCIENT-FORK:START — dictation owns the composer while it records or transcribes.
-  const voiceBusyRef = useRef(false);
+  const voiceBusyRef = useRef<string | null>(null);
   /** Whose dictation is under way here; null for none, and for an audio recording. */
   const [dictationOwnerKey, setDictationOwnerKey] = useState<string | null>(null);
-  const onVoiceBusyChange = useStableCallback((busy: boolean, ownerKey?: string) => {
-    voiceBusyRef.current = busy;
+  // A passive cleanup from the old microphone must not clear a new recording.
+  const reportVoiceBusy = useStableCallback((route: string, busy: boolean, ownerKey?: string) => {
+    if (route !== composerRouteKey) return;
+    voiceBusyRef.current = busy ? route : null;
     setVoiceBusy(busy);
     setDictationOwnerKey(busy ? (ownerKey ?? null) : null);
   });
+  const onVoiceBusyChange = (busy: boolean, ownerKey?: string) =>
+    reportVoiceBusy(composerRouteKey, busy, ownerKey);
   const dictationPreview = useVoiceLiveText(dictationOwnerKey);
   const [footerFitsDictation, setFooterFitsDictation] = useState(true);
   // Dictation leaves the other controls in place where they all fit beside its waveform.
@@ -1929,7 +1942,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     }
   });
   const composerMenuOpen = isComposerMenuShown(composerTrigger, composerMenuItems.length);
-  const composerSessionKey = `${draftId ?? ""}:${activeThreadId ?? ""}:${isLiteralPendingAnswer}`;
+  const composerSessionKey = `${composerRouteKey}:${isLiteralPendingAnswer}`;
   // Names the session too, so a highlight never carries over to another draft or thread.
   const composerMenuSearchKey = composerTrigger
     ? `${composerSessionKey}:${composerTrigger.kind}:${composerTrigger.query.trim().toLowerCase()}`
@@ -2434,6 +2447,30 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     clearComposerHighlight,
   ]);
 
+  // SCIENT-FORK:START — keep the editor mounted but dismiss controls owned by the old thread.
+  const [shownRoute, setShownRoute] = useState(composerRouteKey);
+  if (shownRoute !== composerRouteKey) {
+    setShownRoute(composerRouteKey);
+    setComposerModeState(null);
+    setPendingModeHoldKey(null);
+    setIsProviderOnboardingOpen(false);
+    setAddProviderRequest(null);
+    setPreviewFileId(null);
+    setVoiceBusy(false);
+    setDictationOwnerKey(null);
+  }
+  const committedRoute = useRef(composerRouteKey);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- detach the old thread's picker and submission handles before paint
+  useLayoutEffect(() => {
+    if (committedRoute.current === composerRouteKey) return;
+    committedRoute.current = composerRouteKey;
+    if (voiceBusyRef.current !== composerRouteKey) voiceBusyRef.current = null;
+    modelPickerOpen.setState(false);
+    if (modelSetupOverlay.instanceId !== null) modelSetupOverlay.setInstanceId(null);
+    pendingModeSubmissionRef.current = null;
+    voiceMarker.current = null;
+  });
+  // SCIENT-FORK:END
   const [shownComposerSessionKey, setShownComposerSessionKey] = useState(composerSessionKey);
   if (shownComposerSessionKey !== composerSessionKey) {
     setShownComposerSessionKey(composerSessionKey);
@@ -3560,7 +3597,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   // not moved on to type somewhere else, such as a browser page or a document.
   const insertVoiceTranscript = (text: string, measure?: Dictation) => {
     const before = promptRef.current.length;
-    voiceBusyRef.current = false;
+    voiceBusyRef.current = null;
     // A thread pop-out's composer has its own window, focus and selection.
     const ownerDocument = composerFormRef.current?.ownerDocument ?? document;
     const active = ownerDocument.activeElement;
@@ -4200,7 +4237,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     if (questionAttachmentTarget) return false;
     return insertAttachmentReferencesForDraft({
       target: composerDraftTarget,
-      liveAttachmentTargetKey: attachmentTargetKeyRef.current,
+      // SCIENT-FORK: ChatView can reuse its prompt ref after this composer unmounts.
+      liveAttachmentTargetKey: composerMountedRef.current ? attachmentTargetKeyRef.current : null,
       references,
       insertReferences: () => {
         if (pendingInsertion?.insert(references)) return true;
@@ -4767,29 +4805,32 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     }
   };
   // A key added while another save runs is saved right after it instead of being left pending.
-  const queuedSave = useRef<{ readonly insertAt?: Parameters<typeof saveKeys>[1] } | null>(null);
+  // SCIENT-FORK:START — null means a save is running with no follow-up yet.
   const secureKeys = function secure(
     pending: typeof keys = keys,
     insertAt?: Parameters<typeof saveKeys>[1],
   ) {
     if (!canStorePastedSecrets || duplicateNames) return;
-    if (savingRef.current) {
-      queuedSave.current = insertAt === undefined ? {} : { insertAt };
+    const draftKey = attachmentTargetKey;
+    const saves = new Map(keySaves.getState());
+    if (saves.has(draftKey)) {
+      keySaves.setState(saves.set(draftKey, insertAt === undefined ? {} : { insertAt }), true);
       return;
     }
-    savingRef.current = true;
-    setSavingKeys(true);
-    const draftKey = attachmentTargetKey;
+    keySaves.setState(saves.set(draftKey, null), true);
     pendingDraftWork.begin(draftKey);
     void saveKeys(pending, insertAt).finally(() => {
       pendingDraftWork.end(draftKey);
-      savingRef.current = false;
-      setSavingKeys(false);
-      const queued = queuedSave.current;
-      queuedSave.current = null;
-      if (queued !== null) secure(getPendingKeys(draftKey), queued.insertAt);
+      const remaining = new Map(keySaves.getState());
+      const queued = remaining.get(draftKey);
+      remaining.delete(draftKey);
+      keySaves.setState(remaining, true);
+      if (queued && composerMountedRef.current && attachmentTargetKeyRef.current === draftKey) {
+        secure(getPendingKeys(draftKey), queued.insertAt);
+      }
     });
   };
+  // SCIENT-FORK:END
   const secureKeysStable = useStableCallback(secureKeys);
   const openAddSecret = useStableCallback(() =>
     startAddingSecret(readLiveComposerSelection().start),
@@ -5353,7 +5394,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       compactContext: compactThreadContextStable,
       isModelPickerOpen: modelPickerOpen.getState,
       // SCIENT-FORK: Scient dictation owns the composer while it records or transcribes.
-      isVoiceInputActive: () => voiceBusyRef.current,
+      isVoiceInputActive: () => voiceBusyRef.current === composerRouteKey,
       requestStop: () => {
         const stop = (isComposerCollapsedMobile ? collapsedStopRef : footerStopRef).current;
         stop?.requestStop();
@@ -5439,7 +5480,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       getSendContext: () => ({
         // Images still compressing do not block: the send waits for them (holdComposerSend).
         pendingAttachments:
-          voiceBusyRef.current || pendingDraftWork.has(attachmentTargetKeyRef.current),
+          voiceBusyRef.current === composerRouteKey ||
+          pendingDraftWork.has(attachmentTargetKeyRef.current),
         answeringPendingUserInput: activePendingProgress !== null,
         shownPendingApprovalIds: pendingApprovals
           .map((approval) => approval.requestId)
@@ -5515,6 +5557,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       canInsertComposerText,
       foldPastedText,
       composerDraftTarget,
+      composerRouteKey,
       composerModelOptions,
       isEditingQueuedMessage,
       composerCursor,
@@ -6221,6 +6264,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                       transcribes, its own Insert and Send stand in and only Stop stays. */}
                   {acceptsAudio ? (
                     <RawAudioControl
+                      key={composerRouteKey}
                       environmentId={environmentId}
                       projectId={activeProjectId}
                       ownerKey={composerDraftTargetKey}
@@ -6280,6 +6324,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     />
                   ) : (
                     <ScientVoiceComposerControl
+                      key={composerRouteKey}
                       activeProviderInstanceId={selectedModelSelection.instanceId}
                       projectId={activeProjectId}
                       shortcut={{
