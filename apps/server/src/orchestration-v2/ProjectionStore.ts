@@ -5908,6 +5908,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
     // thousands of finished items before the provider gets Stop.
     const waitingSecretIndex = (filter: ProjectionRecordFilter | undefined) =>
       filter?.turnItemRunId !== undefined &&
+      filter.turnItemNodeIds === undefined &&
       filter.turnItemTypes?.length === 1 &&
       filter.turnItemTypes[0] === "secret_request" &&
       filter.turnItemStatuses?.length === 1 &&

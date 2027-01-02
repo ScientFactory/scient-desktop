@@ -3765,10 +3765,12 @@ const checkQueueAndStopReads = (type: "thread.stop" | "run.interrupt") =>
     assert.deepEqual(walks, [], walks.join("\n"));
   }).pipe(Effect.provide(layerTest));
 
-it.effect.each(["run.interrupt"] as const)(
+// SCIENT-FORK:START — exercise the Stop button command with the same private read checks.
+it.effect.each(["run.interrupt", "thread.stop"] as const)(
   "queue commands and %s do not walk a long thread's history",
   checkQueueAndStopReads,
 );
+// SCIENT-FORK:END
 
 it.effect(
   "binding a worktree while a run is active does not detach the run's provider session",
