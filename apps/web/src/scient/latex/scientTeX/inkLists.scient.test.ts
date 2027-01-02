@@ -154,6 +154,78 @@ describe("one part the page cannot read", () => {
     expect(paper.history(false)).toBe(true);
     expect(session.source()).toBe(source);
   });
+  const sw = "\\newcommand{\\sw}{\\catcode37=12}";
+  const gsw = "\\newcommand{\\sw}{\\global\\catcode37=12}";
+  const load = "\\newcommand{\\load}{\\input{missing}}";
+  const outer = (name: string) => `\\newcommand{\\outer}{\\${name}}`;
+  const algo = (begin: string) => `\\newenvironment{algo}{${begin}}{}`;
+  // `%` prints once its category is 12, so a list read as before would drop ` sure`.
+  it.each([
+    // A syntax change closes a later list wherever it runs from.
+    ["a macro", sw, "\\sw", "closed"],
+    ["a macro defined in the body", "", `${sw}\n\n\\sw`, "closed"],
+    ["a macro calling another", sw + outer("sw"), "\\outer", "closed"],
+    ["a macro beside an unread input", sw + load, "\\load\n\n\\sw", "closed"],
+    ["a macro after an input in the preamble", sw + "\\input{missing}", "\\sw", "closed"],
+    ["a macro with both effects", "\\newcommand{\\sw}{\\input{x}\\catcode37=12}", "\\sw", "closed"],
+    ["a macro in a branch", sw, "\\ifx\\a\\b\\sw\\fi", "closed"],
+    ["a macro defined in a branch", `\\ifx\\a\\b${sw}\\fi`, "\\sw", "closed"],
+    ["a macro by its built name", sw, "\\csname sw\\endcsname", "closed"],
+    ["a macro used in the preamble", sw + "\\sw", "", "closed"],
+    ["a redefined macro", sw + "\\renewcommand{\\sw}{x}", "\\sw", "closed"],
+    // A group holds it, unless something in it or in the macro escapes the group.
+    ["a closed group", "", "Text {\\catcode37=12 x}", "numbered"],
+    ["a closed group before an input", "", "Text {\\catcode37=12 x}\n\n\\input{x}", "blank"],
+    ["a macro in a closed group", sw, "Text {\\sw x}", "numbered"],
+    ["both effects in a closed group", sw + load, "Text {\\sw\\load x}", "blank"],
+    ["an environment", sw + algo("\\sw"), "\\begin{algo}x\\end{algo}", "blank"],
+    ["a global change in a group", gsw, "Text {\\sw x}", "closed"],
+    ["a nested global change in a group", gsw + outer("sw"), "Text {\\outer x}", "closed"],
+    [
+      "a global change in an environment",
+      gsw + algo("\\sw"),
+      "\\begin{algo}x\\end{algo}",
+      "closed",
+    ],
+    ["a macro run after its group", sw, "Text {\\aftergroup\\sw x}", "closed"],
+    ["a macro used again outside", sw, "Text {\\sw x}\n\n\\sw", "closed"],
+    // Unread text leaves the items readable but not their numbers.
+    ["an input macro", load, "\\load", "blank"],
+    ["an input macro defined in the body", "", `${load}\n\n\\load`, "blank"],
+    ["an input macro calling another", load + outer("load"), "\\outer", "blank"],
+    ["an input macro in a group", load, "Text {\\load}", "blank"],
+    ["ordinary punctuation", "\\newcommand{\\sw}{\\catcode`\\|=12}", "\\sw", "blank"],
+    // What does not run changes nothing.
+    ["unused macros", sw + load, "Text", "numbered"],
+    ["an unused macro and an input", sw, "\\input{missing}", "blank"],
+    ["an unused macro and a preamble input", sw + "\\input{missing}", "", "blank"],
+    ["a closed preamble group", "\\begingroup\\catcode37=12\\endgroup\\input{x}", "", "blank"],
+    ["a name in a comment", sw, "Text % \\sw", "numbered"],
+  ])("follows %s to the lists it reaches", (_, setup, before, expected) => {
+    const body = enumerate("\\item First", "\\item 50% sure", "", "\\item Last");
+    const { paper } = createScientexSession(doc(`${before}\n\n${body}`, `${setup}\n`));
+    const { list, listMarkers, protectedBlock } = paper.block(paper.length - 1);
+    const seen = protectedBlock ? "closed" : listMarkers?.labels.join("") === "" ? "blank" : list;
+    expect(seen).toBe(expected === "numbered" ? "ordered" : expected);
+  });
+  it("keeps a list before the macro that changes syntax", () => {
+    const body = enumerate("\\item First", "\\item Last");
+    for (const after of ["\\sw", "\\load\n\n\\sw"])
+      expect(open(`${body}\n\n${after}`, doc(`${body}\n\n${after}`, sw + load)).view.list).toBe(
+        "ordered",
+      );
+    const between = createScientexSession(doc(`\\load\n\n${body}\n\n\\sw`, sw + load)).paper;
+    expect(between.block(1).listMarkers?.labels).toEqual(["", ""]);
+  });
+  it.each([
+    ["a macro in an item", "\\item {\\sw 50% sure}"],
+    ["a change in an item", "\\item A \\catcode37=12 is 50% sure"],
+    ["a change before a nested list", `\\item A\n\\catcode37=12\n\n${itemize("\\item 50% sure")}`],
+  ])("closes a list that holds %s", (_, item) => {
+    const body = enumerate(item, "\\item Last");
+    for (const setup of [sw, `${sw}\\input{missing}`])
+      expect(open(body, doc(body, `${setup}\n`)).view.protectedBlock, setup).toBeDefined();
+  });
   it.each([
     ["a command", "\\item \\foo{x}", "\\foo{x}"],
     ["a command inside text", "\\item Some \\foo{x} text", "⬚"],

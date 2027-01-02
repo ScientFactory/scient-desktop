@@ -513,7 +513,7 @@ export function createScientexCompiler(
       }
       let rawEnd = Math.max(cursor + 1, relativeEnd);
       let raw = body.slice(cursor, rawEnd).replace(/[\r\n]+$/u, "");
-      const unbounded = unreadSyntax || (unread?.stops[0] ?? Infinity) < rawEnd;
+      const unbounded = unreadSyntax || (unread?.runsFrom ?? Infinity) < rawEnd;
       if (unbounded) dynamicSyntax = true;
       const from = bodyFrom + cursor;
       let to = from + raw.length;
@@ -696,13 +696,17 @@ export function createScientexCompiler(
       const figure = environment === "figure" || environment === "figure*";
       const rawFigure = figure && canPreview && !opaqueUse && !preview && !container;
       // An unread file can change the numbering. Keep literal item spans
-      // separate from the proof of their markers. Explicit syntax changes
-      // or a redefinition of the list itself still close the whole list.
+      // separate from the proof of their markers. A syntax change that reaches
+      // it or a redefinition of the list itself still closes the whole list.
+      const listEnvironment = environment === "itemize" || environment === "enumerate";
+      const syntaxChanged =
+        otherPreamble ||
+        (listEnvironment && unread?.syntax.some(([start, end]) => start < rawEnd && cursor < end));
       if (
         dynamicSyntax &&
-        (!unbounded || (!otherPreamble && rawEnd <= (unread?.syntaxFrom ?? Infinity))) &&
+        !syntaxChanged &&
         conditional === null &&
-        (environment === "itemize" || environment === "enumerate") &&
+        listEnvironment &&
         !usesOpaqueName(raw, blockSetup) &&
         !usesLeakyName(raw, blockSetup)
       ) {
@@ -711,7 +715,8 @@ export function createScientexCompiler(
       }
       if (
         partialList &&
-        (opaqueUse ||
+        (syntaxChanged ||
+          opaqueUse ||
           (environment && setup.declarations.unsupported.has(environment)) ||
           !supportedColors(partialList) ||
           readsUnprovedName(raw, partialList, place))
