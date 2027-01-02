@@ -202,6 +202,12 @@ export interface DocumentPersistenceOptions<
    */
   readonly holdsUnpublishedInput?: () => boolean;
   /**
+   * A view is taking steps, such as queued undos, that go before a change elsewhere. One that
+   * cannot be merged then waits for `resumeExternalUpdates`, as `prepareExternalUpdate` has a
+   * merged one wait: what the steps leave may have no conflict with it.
+   */
+  readonly holdsExternalChange?: () => boolean;
+  /**
    * Keep the change log, undo history and draft text index (default true).
    * Formats whose editors own their history turn this off: edits then pay for
    * no diff, step or log, and the history members report nothing.
@@ -2115,6 +2121,12 @@ export class DocumentPersistenceCoordinator<
     }
     if (clean && this.options.holdsUnpublishedInput?.()) {
       this.readBehindInput = disk;
+      this.reconciliationDeferred = true;
+      this.verificationNeeded = true;
+      this.publish();
+      return false;
+    }
+    if (this.options.holdsExternalChange?.()) {
       this.reconciliationDeferred = true;
       this.verificationNeeded = true;
       this.publish();
