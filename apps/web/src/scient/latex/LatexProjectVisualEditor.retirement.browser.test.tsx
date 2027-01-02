@@ -743,16 +743,16 @@ describe("retiring the project's recovery copy", () => {
         projectSelection: true,
       });
     };
-    const insert = (session: ReturnType<typeof open>) =>
+    const insert = (session: ReturnType<typeof open>, name = "resultHr") =>
       session.insertSource(
         { point: { block: 1, field: 0, caret: 5 }, end: 5 },
-        { source: "{\\resultHr}", display: false, packages: [], preamble: line },
+        { name, display: false, packages: [], preamble: line },
         session.current(),
       );
     const drafts = () => [root.getSnapshot().draftSource, chapter.getSnapshot().draftSource];
     const inserted = [
       original.replace("\\begin{document}", `${line}\n\\begin{document}`),
-      "Ratio {\\resultHr}",
+      "Ratio \\resultHr{}",
     ];
 
     const stale = open();
@@ -760,6 +760,12 @@ describe("retiring the project's recovery copy", () => {
     await act(() => expect(insert(stale)).toBe(false));
     expect(drafts()).toEqual([original, "Ratios"]);
     await act(() => chapter.change("Ratio", chapter.getSnapshot().editVersion));
+
+    // The files can be readable and still belong to a run without this output.
+    const unready = open();
+    await act(() => expect(insert(unready, "resultNew")).toBe(false));
+    expect(drafts()).toEqual([original, "Ratio"]);
+    expect(unready.paper.history(false)).toBe(false);
 
     const session = open();
     await act(() => expect(insert(session)).toBe(true));

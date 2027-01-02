@@ -7,19 +7,22 @@ import {
   type LatexSourceEdit,
 } from "../latexSourceEditPlan";
 import { latexDocumentBoundary, latexPreambleEnd } from "../latexSourceSyntax";
-import { numericCellRefuses } from "../latexVisualDocument";
+import { compileScientex, numericCellRefuses } from "../latexVisualDocument";
 import { macroOrigins } from "./inkBlockMacros";
 import { bodyPoint } from "./inkCommands";
-import { editTarget, plain, type EditContext } from "./inkEditContext";
+import { editTarget, plain, type EditContext, type EditTarget } from "./inkEditContext";
 import { loopOffsets } from "./inkLoopProjection";
+import { describe } from "./inkProjection";
+import { visualSetup } from "./setup";
 
-export interface SourceInsertion {
-  readonly source: string;
-  /** A float after the current block, or a value at the caret. */
-  readonly display: boolean;
+/** A float after the current block, or a named value at the caret. */
+export type SourceInsertion = {
   readonly packages: readonly string[];
   readonly preamble?: string | undefined;
-}
+} & (
+  | { readonly display: true; readonly source: string }
+  | { readonly display: false; readonly name: string }
+);
 
 // Generated floats have one suggested label. Keep the original target and
 // every existing reference, including references awaiting their own target.
@@ -42,13 +45,58 @@ function labelFloat(source: string, snapshot: LatexEditorSourceSnapshot) {
   return source.slice(0, to) + `-${suffix}` + source.slice(to);
 }
 
+// A minimal diff can slide across equal whitespace into the next cell. Count from
+// the end so setup changes before the body do not move the target.
+function valueTarget(
+  edit: EditContext,
+  { current, i, k }: EditTarget,
+  name: string,
+  { start, end, replacement }: LatexSourceEdit["patches"][number],
+) {
+  const caretTail = edit.snapshot.source.length - end;
+  const at = edit.start(i);
+  const text = current.source.slice(0, start - at) + replacement + current.source.slice(end - at);
+  const offset = start - at + replacement.length;
+  // Check the actual values file. A literal listing keeps the command in
+  // its text field. A locked wrapper has no field at all. Neither leaves a
+  // fresh caret after the value in the same cell.
+  function acceptsProjection(after: string, setupSource: string) {
+    const setup = visualSetup(setupSource);
+    if (
+      !Object.hasOwn(setup.math.macros, name) ||
+      !after.startsWith(text, after.length - caretTail - offset)
+    )
+      return false;
+    const [block, extra] = compileScientex(text, 0, setup).blocks;
+    if (!block || extra || block.source !== text) return false;
+    const projected = describe({ ...block, id: current.block.id }, current.gap, {
+      ...edit.context,
+      setup,
+      preamble: setupSource.slice(0, latexPreambleEnd(setupSource)),
+    });
+    const owner = current.owners[k];
+    return projected.ranges.some((start, index) => {
+      const field = projected.view.fields[index]!;
+      const cell = projected.owners[index];
+      return (
+        start === offset &&
+        !field.math &&
+        !field.address &&
+        cell?.row === owner?.row &&
+        cell?.column === owner?.column
+      );
+    });
+  }
+  return { caretTail, acceptsProjection };
+}
+
 /** Plan root declarations and a body edit together. Neither is published on a refusal. */
 export function planSourceInsertion(
   edit: EditContext,
   place: { point: InkPoint; end: number },
   insertion: SourceInsertion,
   paragraphSuffix: (i: number, newline: string) => string,
-): { edit: LatexSourceEdit; caretTail?: number } | null {
+): { edit: LatexSourceEdit; value: ReturnType<typeof valueTarget> | undefined } | null {
   const { blocks, snapshot } = edit;
   const inTitle = insertion.display && blocks[place.point.block]?.title;
   const point = inTitle ? bodyPoint(edit) : place.point;
@@ -59,7 +107,12 @@ export function planSourceInsertion(
   if (loopOffsets.has(current.block) || (insertion.display && current.view.slide)) return null;
   const at = edit.start(i);
   const eol = edit.lineEnd(i);
-  const source = insertion.display ? labelFloat(insertion.source, snapshot) : insertion.source;
+  // Terminate the control word without swallowing spaces. A leading group can
+  // become an argument of the enclosing environment (e.g. a frame subtitle).
+  if (!insertion.display && !/^[A-Za-z]+$/u.test(insertion.name)) return null;
+  const source = insertion.display
+    ? labelFloat(insertion.source, snapshot)
+    : `\\${insertion.name}{}`;
   if (!source) return null;
   let replacement = source.replace(/\r?\n/gu, eol);
   let from = at;
@@ -118,10 +171,8 @@ export function planSourceInsertion(
     declared =
       declared.slice(0, before) + lead + insertion.preamble + newline + declared.slice(before);
   }
-  // A minimal text diff can slide across equal whitespace into the next cell.
-  // Count from the end so that setup changes before the body do not move the target.
-  const caret = insertion.display ? {} : { caretTail: snapshot.source.length - to };
-  if (declared === root) return { edit: { source: snapshot.source, patches: [body] }, ...caret };
+  const value = insertion.display ? undefined : valueTarget(edit, target, insertion.name, body);
+  if (declared === root) return { edit: { source: snapshot.source, patches: [body] }, value };
   const boundary = latexDocumentBoundary(root);
   if (!boundary) return null;
   const setup = latexOwnedSourcePatch(
@@ -135,5 +186,5 @@ export function planSourceInsertion(
     root === snapshot.source
       ? { source: root, patches: [setup, body] }
       : { source: snapshot.source, patches: [body], root: { source: root, patches: [setup] } };
-  return { edit: plan, ...caret };
+  return { edit: plan, value };
 }

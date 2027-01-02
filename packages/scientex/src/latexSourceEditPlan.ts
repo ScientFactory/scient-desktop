@@ -49,6 +49,8 @@ export interface LatexEditorSourceSnapshot {
 export interface LatexVisualEditRequest {
   readonly snapshot: LatexEditorSourceSnapshot;
   readonly edit: LatexSourceEdit;
+  /** Check the assembled paper and its actual includes before any project file is written. */
+  readonly acceptsProjection?: (source: string, setupSource: string) => boolean;
   /** A paragraph edited within one literal prose field. Never authorizes a write. */
   readonly paragraph?: { readonly from: number; readonly to: number };
   /** Extra assertion for a known live field. Never a substitute for planning. */

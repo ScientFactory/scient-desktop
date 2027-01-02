@@ -24,6 +24,7 @@ import {
   type LatexEditorSourceSnapshot,
   type LatexSourceEdit,
   type LatexOwnedSourcePatch,
+  type LatexVisualEditRequest,
 } from "../latexSourceEditPlan";
 import {
   numericCellRefuses,
@@ -774,10 +775,12 @@ export function createInkSession(
       step,
       typing,
       caretTail,
+      acceptsProjection,
     }: {
       step?: StructuralStep;
       typing?: { point: InkPoint; group: object | undefined };
       caretTail?: number | undefined;
+      acceptsProjection?: LatexVisualEditRequest["acceptsProjection"];
     } = {},
   ) {
     if (stale || writing || edit.source !== snapshot.source) return false;
@@ -786,7 +789,12 @@ export function createInkSession(
     const expectedTarget = structuralTarget(project, edit);
     writing = true;
     try {
-      const result = owner.write({ snapshot, edit, ...(expectedTarget ? { expectedTarget } : {}) });
+      const result = owner.write({
+        snapshot,
+        edit,
+        ...(expectedTarget ? { expectedTarget } : {}),
+        ...(acceptsProjection ? { acceptsProjection } : {}),
+      });
       if (!result.accepted) return false;
       const next = result.snapshot;
       // A normalized edit can resolve to an empty physical plan. It has no
@@ -2392,7 +2400,7 @@ export function createInkSession(
     ): boolean {
       if (expected !== snapshot || stale || writing) return false;
       const plan = planSourceInsertion(edit, place, insertion, paragraphSuffix);
-      return !!plan && writeSource(plan.edit, "edit", { caretTail: plan.caretTail });
+      return !!plan && writeSource(plan.edit, "edit", plan.value);
     },
     adoptSource(
       next: LatexEditorSourceSnapshot,

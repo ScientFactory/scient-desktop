@@ -182,7 +182,7 @@ it("links a result from the Insert menu, and one Undo takes it and its preamble 
   await userEvent.keyboard(" ");
   await f.openPicker();
   await f.pickValue();
-  const after = article("The ratio was {\\resultFitHr}\n\nEnd.", input + "\n");
+  const after = article("The ratio was \\resultFitHr{}\n\nEnd.", input + "\n");
   await expect.poll(() => f.texts.get("main.tex")).toBe(after);
   await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
   expect(f.place.mock.calls[0]![0]).toMatchObject({
@@ -203,7 +203,7 @@ it("links a result from the Insert menu, and one Undo takes it and its preamble 
   await page.getByRole("button", { name: "Redo", exact: true }).click();
   expect(f.texts.get("main.tex")).toBe(after);
   await userEvent.keyboard(" overall.");
-  expect(f.texts.get("main.tex")).toBe(after.replace("Hr}", "Hr} overall."));
+  expect(f.texts.get("main.tex")).toBe(after.replace("Hr{}", "Hr{} overall."));
 });
 
 it("includes the values file even if a table from the same script is already in the paper", async () => {
@@ -215,7 +215,7 @@ it("includes the values file even if a table from the same script is already in 
   await f.pickValue();
   await expect
     .poll(() => f.texts.get("main.tex"))
-    .toBe(article(body + " {\\resultFitHr}", input + "\n"));
+    .toBe(article(body + " \\resultFitHr{}", input + "\n"));
 });
 
 it("refuses a value if the paper acquired a conflicting definition during placement", async () => {
@@ -249,7 +249,7 @@ it("takes a newer run of values the paper already includes", async () => {
   await f.pickValue();
   await expect
     .poll(() => f.texts.get("main.tex"))
-    .toBe(article("First {\\resultFitHr}.\n\nSecond {\\resultFitHr}", input + "\n"));
+    .toBe(article("First {\\resultFitHr}.\n\nSecond \\resultFitHr{}", input + "\n"));
 });
 
 it("leaves the paper alone when its paragraph changed while the result was placed", async () => {
@@ -288,7 +288,7 @@ it.each(["", input + "\n"])(
     await expect.poll(() => f.container.textContent).toContain("0.72");
     await userEvent.keyboard("7");
     expect(f.texts.get("main.tex")).toBe(
-      article(table.replace("Drug", "Drug {\\resultFitHr}7"), input + "\n"),
+      article(table.replace("Drug", "Drug \\resultFitHr{}7"), input + "\n"),
     );
   },
 );
@@ -317,7 +317,7 @@ it("adds an active input when the old one is only a comment", async () => {
   await f.pickValue();
   await expect
     .poll(() => f.texts.get("main.tex"))
-    .toBe(article("Ratio {\\resultFitHr}", commented + input + "\n"));
+    .toBe(article("Ratio \\resultFitHr{}", commented + input + "\n"));
 });
 
 it.each([false, true])(

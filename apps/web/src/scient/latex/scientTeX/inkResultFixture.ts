@@ -35,9 +35,9 @@ export function resultProject(sources: Record<string, string>) {
   const versions = new Map<string, number>();
   const writes: string[][] = [];
   const refusals: string[] = [];
-  const assemble = () => {
+  const assemble = (source = texts) => {
     const files = new Map<string, VisualProjectFile>(
-      [...texts].map(([path, contents]) => [
+      [...source].map(([path, contents]) => [
         path,
         {
           contents,
@@ -55,7 +55,7 @@ export function resultProject(sources: Record<string, string>) {
       files,
       editorSnapshot: createLatexEditorSourceSnapshot(
         document.source,
-        texts.get("main.tex"),
+        source.get("main.tex"),
         context.setupSource,
       ),
     };
@@ -65,6 +65,7 @@ export function resultProject(sources: Record<string, string>) {
     snapshot,
     edit,
     expectedTarget,
+    acceptsProjection,
   }: LatexVisualEditRequest): LatexVisualEditOutcome {
     if (snapshot !== current.editorSnapshot) return { accepted: false, reason: "Stale project" };
     const plan = planVisualProjectEdit(
@@ -77,6 +78,14 @@ export function resultProject(sources: Record<string, string>) {
     if (plan.error) {
       refusals.push(plan.error);
       return { accepted: false, reason: plan.error };
+    }
+    if (acceptsProjection) {
+      const proposed = new Map(texts);
+      for (const [path, { patches }] of plan.edits)
+        proposed.set(path, applyDocumentSourcePatches(texts.get(path)!, patches));
+      const { source, setupSource } = assemble(proposed).editorSnapshot;
+      if (!acceptsProjection(source, setupSource))
+        return { accepted: false, reason: "Cannot show the value" };
     }
     writes.push([...plan.edits.keys()].sort());
     const physical = [...plan.edits].map(([path, { documentId, patches }]) => {

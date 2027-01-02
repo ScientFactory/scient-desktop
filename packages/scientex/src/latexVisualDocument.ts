@@ -1291,7 +1291,10 @@ export function numericCellRefuses(
 ): boolean {
   if (columnKinds?.[column] !== "S") return false;
   if (source[range.from - 1] === "{" && source[range.to] === "}") return false;
-  if (/^\s*\{[\s\S]*\}\s*$/u.test(value)) return false;
+  // Only a single enclosing group protects the entire cell. In {text}\value{}
+  // the last brace belongs to the command, outside the protected text.
+  const group = latexSourceArgument(value, 0);
+  if (group && !value.slice(group.end).trim()) return false;
   // Text before and after the number is printed as is; the number itself must parse.
   const number = value.replace(/^[^\d.,+\-eEdD()\\]*/u, "").replace(/[^\d.,+\-eEdD()]*$/u, "");
   return number.trim() !== "" && !SIUNITX_CELL.test(number);

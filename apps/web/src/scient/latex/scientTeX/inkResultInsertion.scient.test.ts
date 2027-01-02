@@ -4,8 +4,9 @@ import { compileScientTeX } from "../latexVisualDocument";
 import { createInkSession } from "./inkDocument";
 import { article, resultProject, values } from "./inkResultFixture";
 
+const call = "\\resultFitHr{}";
 const value = {
-  source: "{\\resultFitHr}",
+  name: "resultFitHr",
   display: false,
   packages: [],
   preamble: "\\input{results/fit/values.tex}",
@@ -79,7 +80,7 @@ it("adds a value and its preamble line as one step of undo", () => {
   const f = project({ "main.tex": before });
   expect(f.insert(f.at("x", true), value)).toBe(true);
   const after = article(
-    "The ratio was {\\resultFitHr} overall.\n\nEnd.",
+    "The ratio was \\resultFitHr{} overall.\n\nEnd.",
     "\\input{results/fit/values.tex}\n",
   );
   expect(f.texts.get("main.tex")).toBe(after);
@@ -100,14 +101,14 @@ it("keeps typing before and after a value in the same history", () => {
   const [caret] = f.at("was");
   expect(f.paper.replace(f.paper.revision, { ...caret, caret: 14 }, "The ratio was ")).toBe(true);
   expect(f.insert(f.at("was "), value)).toBe(true);
-  expect(f.texts.get("main.tex")).toContain("The ratio was {\\resultFitHr}\n");
+  expect(f.texts.get("main.tex")).toContain("The ratio was \\resultFitHr{}\n");
   expect(f.texts.get("results/fit/values.tex")).toBe(values);
   expect(f.paper.history(false)).toBe(true);
   expect(f.paper.history(false)).toBe(true);
   expect(f.texts.get("main.tex")).toBe(before);
   expect(f.paper.history(true)).toBe(true);
   expect(f.paper.history(true)).toBe(true);
-  expect(f.texts.get("main.tex")).toContain("The ratio was {\\resultFitHr}\n");
+  expect(f.texts.get("main.tex")).toContain("The ratio was \\resultFitHr{}\n");
   f.reopens();
 });
 
@@ -122,7 +123,7 @@ it.each(["The ratio was ", "The ratio was  overall", "The ratio was $x$"])(
     const shown = f.paper.block(caret.block).fields[caret.field]!.text;
     const typed = shown.slice(0, caret.caret) + "!" + shown.slice(caret.caret);
     expect(f.paper.replace(f.paper.revision, caret, typed)).toBe(true);
-    expect(f.texts.get("main.tex")).toContain(text.replace("was ", "was {\\resultFitHr}!"));
+    expect(f.texts.get("main.tex")).toContain(text.replace("was ", "was \\resultFitHr{}!"));
     f.reopens();
   },
 );
@@ -133,6 +134,12 @@ it("leaves a place to type when the value replaces all the words in its field", 
     String.raw`\begin{itemize}\item sample\end{itemize}`,
     String.raw`\begin{tabular}{ll}sample & 41\\\end{tabular}`,
     String.raw`\begin{tabular}{ll}41 & sample\\\end{tabular}`,
+    "\\begin{quote}\nsample\n\\end{quote}",
+    "\\begin{proof}\nsample\n\\end{proof}",
+    "\\begin{abstract}\nsample\n\\end{abstract}",
+    "\\begin{tcolorbox}[title=Words]\nsample\n\\end{tcolorbox}",
+    "\\begin{minipage}{.4\\textwidth}\nsample\n\\end{minipage}",
+    "\\begin{multicols}{2}\nsample\n\\end{multicols}",
   ]) {
     const before = article(body);
     const f = project({ "main.tex": before });
@@ -147,7 +154,7 @@ it("leaves a place to type when the value replaces all the words in its field", 
       true,
     );
     expect(f.texts.get("main.tex"), body).toBe(
-      article(body.replace("sample", "{\\resultFitHr} overall"), value.preamble + "\n"),
+      article(body.replace("sample", "\\resultFitHr{} overall"), value.preamble + "\n"),
     );
     f.reopens();
     expect(f.paper.history(false), body).toBe(true);
@@ -173,16 +180,39 @@ it.each([
   f.paper.subscribe((point) => points.push(point));
   expect(f.insert(f.at(word), { ...value, preamble: undefined })).toBe(true);
   const position = () => f.session.offsetOfPoint(points.at(-1)!)!.from;
-  const end = f.session.current().source.lastIndexOf(value.source) + value.source.length;
-  expect(f.texts.get("main.tex")).toBe(
-    article(body.replace(word, word + " " + value.source), preamble),
-  );
+  const end = f.session.current().source.lastIndexOf(call) + call.length;
+  expect(f.texts.get("main.tex")).toBe(article(body.replace(word, word + " " + call), preamble));
   expect(position()).toBe(end);
   expect(f.paper.history(false)).toBe(true);
-  expect(position()).toBe(end - value.source.length - 1);
+  expect(position()).toBe(end - call.length - 1);
   expect(f.paper.history(true)).toBe(true);
   expect(position()).toBe(end);
   f.reopens();
+});
+
+it("keeps a value at the start of a Beamer frame out of the subtitle", () => {
+  const source = article("\\begin{frame}{T}\nPoint words.\n\\end{frame}").replace(
+    "article",
+    "beamer",
+  );
+  const f = project({ "main.tex": source });
+  const [start] = f.at("Point", true);
+  expect(f.insert([start, start.caret], value)).toBe(true);
+  expect(f.texts.get("main.tex")).toContain("\\begin{frame}{T}\n" + call + "Point words.");
+  expect(f.paper.block(start.block).slide?.subtitle).toBeUndefined();
+  expect(f.printed()).toContain("0.72");
+  f.reopens();
+});
+
+it.each([
+  "\\begin{itemize}\n\\item Alpha\n\\begin{lstlisting}\ncode\n\\end{lstlisting}\n\\end{itemize}",
+  "\\begin{frame}[fragile]{T}\nPoint\n\\begin{lstlisting}\ncode\n\\end{lstlisting}\n\\end{frame}",
+])("leaves the source untouched inside nested code in %j", (body) => {
+  const main = article(body).replace("article", body.includes("frame") ? "beamer" : "article");
+  const f = project({ "main.tex": main });
+  expect(f.insert(f.at("code"), value)).toBe(false);
+  expect(f.texts.get("main.tex")).toBe(main);
+  expect(f.writes).toEqual([]);
 });
 
 it("declares a value once", () => {
@@ -191,8 +221,22 @@ it("declares a value once", () => {
   });
   expect(f.insert(f.at("One"), { ...value, preamble: undefined })).toBe(true);
   expect(f.texts.get("main.tex")).toBe(
-    article("One {\\resultFitHr}.\n\nTwo.", "\\input{results/fit/values.tex}\n"),
+    article("One \\resultFitHr{}.\n\nTwo.", "\\input{results/fit/values.tex}\n"),
   );
+});
+
+it("keeps typing in the title of a color box", () => {
+  const main = article("\\begin{tcolorbox}[title=Trial]\nOutcome\n\\end{tcolorbox}");
+  const f = project({ "main.tex": main });
+  const [at] = f.at("Trial", true);
+  const points: InkPoint[] = [];
+  f.paper.subscribe((point) => points.push(point));
+  expect(f.insert([at, at.caret], value)).toBe(true);
+  expect(f.printed()).toContain("0.72");
+  const end = points.at(-1)!;
+  expect(f.paper.replace(f.paper.revision, { ...end, caret: 1 }, "7Trial")).toBe(true);
+  expect(f.texts.get("main.tex")).toContain("title=" + call + "7Trial");
+  f.reopens();
 });
 
 it("writes a value to its chapter and the declaration to the root together", () => {
@@ -201,7 +245,7 @@ it("writes a value to its chapter and the declaration to the root together", () 
   const f = project({ "main.tex": main, "chapter.tex": chapter });
   expect(f.insert(f.at("Ratio"), value)).toBe(true);
   expect(f.writes).toEqual([["chapter.tex", "main.tex"]]);
-  expect(f.texts.get("chapter.tex")).toBe("Ratio {\\resultFitHr} here.\n");
+  expect(f.texts.get("chapter.tex")).toBe("Ratio \\resultFitHr{} here.\n");
   expect(f.texts.get("main.tex")).toBe(
     article("Start.\n\n\\input{chapter}\n\nEnd.", "\\input{results/fit/values.tex}\n"),
   );
@@ -285,6 +329,18 @@ it("refuses a partial replacement that would break a numeric column", () => {
   const f = project({ "main.tex": before });
   expect(f.insert(f.at("2", true), value)).toBe(false);
   expect(f.texts.get("main.tex")).toBe(before);
+  expect(f.writes).toEqual([]);
+});
+
+it("does not mistake a second group after an S cell's text for part of its braces", () => {
+  const main = article(
+    String.raw`\begin{tabular}{lS}Beta & {\drug} \\\end{tabular}`,
+    "\\usepackage{siunitx}\n\\newcommand{\\drug}{Aspirin}\n",
+  );
+  const f = project({ "main.tex": main });
+  const field = f.paper.block(0).fields.findIndex((item) => item.cell?.column === 1);
+  expect(field).toBeGreaterThanOrEqual(0);
+  expect(f.insert([{ block: 0, field, caret: 0 }, 0], value)).toBe(false);
   expect(f.writes).toEqual([]);
 });
 

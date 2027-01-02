@@ -98,11 +98,17 @@ export function LatexResultPicker(props: {
       return preambleRefused(
         [...packages.map((name) => `\\usepackage{${name}}`), preamble].filter(Boolean).join(" "),
       );
-    const display = placed.insert.kind === "block";
-    if (props.insert({ source: placed.insert.source, display, packages, preamble })) return null;
-    return display
-      ? gt`This spot cannot take a block. Place the cursor between paragraphs, then try again.`
-      : gt`Place the cursor in ordinary text to insert this item.`;
+    if (placed.insert.kind === "block") {
+      if (props.insert({ source: placed.insert.source, display: true, packages, preamble }))
+        return null;
+      return gt`This spot cannot take a block. Place the cursor between paragraphs, then try again.`;
+    }
+    if (
+      placed.macro &&
+      props.insert({ name: placed.macro.name, display: false, packages, preamble })
+    )
+      return null;
+    return gt`Place the cursor in ordinary text to insert this item.`;
   };
 
   return (

@@ -1011,7 +1011,7 @@ export function LatexProjectVisualEditor(props: Props) {
     const inverses: NonNullable<typeof request.edit.physical>[number][] = [];
     let selectedSnapshot = current.selectedSnapshot;
     const batch = plan.edits.size > 1;
-    if (batch || request.edit.projectSelection) {
+    if (batch || request.edit.projectSelection || request.acceptsProjection) {
       // An explicit selection can leave one of its owners unchanged. Check
       // the resulting include tree even if only one file needs a write.
       const companions: DocumentLeaseEdit[] = [];
@@ -1034,11 +1034,11 @@ export function LatexProjectVisualEditor(props: Props) {
         if (path !== props.relativePath) companions.push({ lease, edit });
       }
       // Undo must still be able to reach every edited file afterwards.
-      const after = assembleLatexProject(root, predicted, {
+      const { document: after, context } = assembleLatexProject(root, predicted, {
         absent: absentPaths(current.states),
         unreadable: unreadablePaths(current.states),
         fragment,
-      }).document;
+      });
       if (
         after.errors.length ||
         after.missing.length ||
@@ -1047,6 +1047,11 @@ export function LatexProjectVisualEditor(props: Props) {
         [...plan.edits.keys()].some((path) => !after.paths.includes(path))
       )
         return refuse(m(msg("The edit would make an included file unavailable for undo.")));
+      if (
+        request.acceptsProjection &&
+        !request.acceptsProjection(after.source, context.setupSource)
+      )
+        return refuse(m(msg("Place the cursor in ordinary text to insert this item.")));
       const selected = plan.edits.get(props.relativePath);
       if (batch && selected) {
         if (!props.onProjectEdit)
