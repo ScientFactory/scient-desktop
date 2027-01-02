@@ -913,3 +913,85 @@ describe("a package beside the paper", () => {
     ],
   });
 });
+
+describe("a class that reads a file Visual cannot know", () => {
+  const unknown = raw`\LoadClass{article}\input{size1\@ptsize.clo}`;
+  const restart = raw`\@addtoreset{equation}{section}`;
+  const own = raw`\renewcommand{\theequation}{\arabic{section}.\arabic{equation}}`;
+  const body = [
+    heading("section", "s"),
+    equation("a"),
+    raw`\begin{subequations}\label{g}\begin{equation}\label{h}x\end{equation}\end{subequations}`,
+    heading("section", "t"),
+    equation("b"),
+  ];
+  const local = (contents: string, preamble = ""): Paper => ({
+    class: "local",
+    preamble,
+    packages: { "local.cls": contents },
+    body,
+  });
+  check({
+    "the author's later format stands where the class certainly restarts it": [
+      local(unknown + restart, own),
+      "s=1 a=1.1 g=1.2 h=1.2a t=2 b=2.1",
+    ],
+    "numbering within sections replaces a format made before the file": [
+      local(
+        raw`\renewcommand\theequation{\arabic{equation}}` + unknown,
+        raw`\numberwithin{equation}{section}`,
+      ),
+      "s=1 a=1.1 g=1.2 h=1.2a t=2 b=2.1",
+    ],
+    "a plain format made after the file counts on": [
+      local(unknown + raw`\renewcommand\theequation{\arabic{equation}}`),
+      "s=1 a=1 g=2 h=2a t=2 b=3",
+    ],
+    // The file may replace what was made before it, or restart what is made after it.
+    "a format made before the file is not known": [
+      local(raw`\renewcommand\theequation{\arabic{equation}}` + unknown),
+      "s=1 a=? g=? h=? t=2 b=?",
+    ],
+    "a format that prints a section needs a restart that is certain": [
+      local(unknown, own),
+      "s=1 a=? g=? h=? t=2 b=?",
+    ],
+    "a heading style made before the file still numbers and restarts": [
+      local(
+        raw`\LoadClass{article}\renewcommand{\section}{\setcounter{equation}{0}\@startsection{section}{1}{\z@}{-2ex}{1ex}{\large\bf}}\input{size1\@ptsize.clo}`,
+        own,
+      ),
+      "s=1 a=1.1 g=1.2 h=1.2a t=2 b=2.1",
+    ],
+    "a restart after text where the class reads % as a letter": [
+      local(
+        unknown +
+          "\n\\catcode`\\%=12\n\\newcommand\\journal[1]{\\link{A%2C#1}{#1}}\n\\catcode`\\%=14\n" +
+          restart,
+        own,
+      ),
+      "s=1 a=1.1 g=1.2 h=1.2a t=2 b=2.1",
+    ],
+  });
+});
+
+describe("a restart a class makes only on a condition", () => {
+  const maybe = raw`\LoadClass{article}\newif\if@bysec\if@bysec\@addtoreset{equation}{section}\fi`;
+  const option = raw`\DeclareOption{bysec}{\@addtoreset{equation}{section}}\ProcessOptions\LoadClass{article}`;
+  const body = [heading("section", "s"), equation("a"), heading("section", "t"), equation("b")];
+  const own = raw`\renewcommand{\theequation}{\arabic{section}.\arabic{equation}}`;
+  check({
+    "leaves the class's own count as it was": [
+      { class: "local", packages: { "local.cls": maybe }, body },
+      "s=1 a=1 t=2 b=2",
+    ],
+    "leaves a format that prints the section open": [
+      { class: "local", preamble: own, packages: { "local.cls": maybe }, body },
+      "s=1 a=? t=2 b=?",
+    ],
+    "is not made by an option the paper leaves out": [
+      { class: "local", preamble: own, packages: { "local.cls": option }, body },
+      "s=1 a=1.1 t=2 b=2.2",
+    ],
+  });
+});
