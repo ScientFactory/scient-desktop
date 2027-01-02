@@ -19,7 +19,6 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import { openDelimitedSource } from "./DelimitedTableSource.ts";
-import { openParquetSource } from "./ParquetTableSource.ts";
 import {
   profileTableSource,
   wholeTableProfile,
@@ -79,8 +78,10 @@ async function openTable(
         view: new TableViewCache(await openDelimitedSource(path, size, format.delimiter, signal)),
         sheets: [],
       };
-    case "parquet":
+    case "parquet": {
+      const { openParquetSource } = await import("./ParquetTableSource.ts");
       return { view: new TableViewCache(await openParquetSource(path)), sheets: [] };
+    }
     case "workbook": {
       const read = await readWorkbookSheet(path, format.workbook, sheet);
       return { view: new TableViewCache(workbookTableSource(read)), sheets: read.sheets };

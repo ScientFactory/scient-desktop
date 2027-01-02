@@ -1,8 +1,4 @@
-import {
-  wordSnapshotBytes,
-  type OfficeAgentEdit,
-  type WordParagraph,
-} from "@scientfactory/scient-office";
+import type { OfficeAgentEdit, WordParagraph } from "@scientfactory/scient-office";
 import { WordPageResult, type WordPageRequest } from "@t3tools/contracts/scientDocumentHost";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -36,7 +32,7 @@ export const viewWord = Effect.fn("ScientOfficeToolkit.view")(function* (
   const address = { cwd, path: input.path };
   const snapshot = () =>
     store.snapshot(address, invocation.threadId).pipe(Effect.mapError((e) => error(e.message)));
-  const { pkg, version, status, cacheOwner, pending } = yield* snapshot();
+  const { pkg, bytes: snapshotBytes, version, status, cacheOwner, pending } = yield* snapshot();
   const busy = () =>
     error(
       "Typing is still being synchronized. Wait for the current text before inspecting the page.",
@@ -63,7 +59,7 @@ export const viewWord = Effect.fn("ScientOfficeToolkit.view")(function* (
   else {
     const broker = yield* DocumentHostBroker;
     const bytes = yield* Effect.try({
-      try: () => Buffer.from(wordSnapshotBytes(pkg)).toString("base64"),
+      try: () => Buffer.from(snapshotBytes()).toString("base64"),
       catch: () => error("Could not capture the current Word draft."),
     });
     const raw = yield* broker
