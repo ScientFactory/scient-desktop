@@ -20,6 +20,7 @@ import {
 import { ProjectOpening } from "../ProjectOpening";
 import { projectSelectionRange } from "../latexProjectRanges";
 import { commitProjectEdit } from "../latexProjectTransaction";
+import { allowsPartialEdits } from "../latexPartialProjectEdit";
 import type { VisualProjectDocument, VisualProjectFile } from "../latexProjectVisual";
 import {
   assembleLatexProject,
@@ -1093,6 +1094,7 @@ export function LatexProjectVisualEditor(props: Props) {
           {...props}
           sourceNavigationTarget={visualNavigation}
           projectIncomplete={document.incomplete}
+          checksPartialEdits={!!project && allowsPartialEdits(project)}
           key={props.editorInstanceKey ?? files.get(root!)?.owner?.documentId ?? root}
           source={document.source}
           readLiveProject={() => {

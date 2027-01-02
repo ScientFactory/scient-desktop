@@ -46,6 +46,8 @@ export function bindScientex<
 export interface EditHost {
   disabled?: boolean | undefined;
   projectIncomplete?: boolean | undefined;
+  /** `onEdit` itself refuses what an incomplete project cannot prove. Otherwise nothing is sent. */
+  checksPartialEdits?: boolean | undefined;
   onEdit: SessionOwner["write"];
   projectRecovery?: { checkpoint(snapshot: LatexEditorSourceSnapshot): unknown } | null | undefined;
   sourceSession?: { visualEdited(): void } | undefined;
@@ -59,7 +61,7 @@ export function commitScientexEdit(
   checkpoint: (source: string, previous: string) => void,
   newRevision: () => string,
 ) {
-  if (host.disabled || host.projectIncomplete)
+  if (host.disabled || (host.projectIncomplete && !host.checksPartialEdits))
     return { accepted: false, reason: "unavailable" } as const;
   const result = host.onEdit(request);
   if (result.accepted) {

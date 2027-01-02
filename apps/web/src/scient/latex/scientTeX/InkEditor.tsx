@@ -261,6 +261,7 @@ export function InkEditor({
     session,
     activeProjection,
     readOnly,
+    typingLocked,
     bindingRef: binding,
     canOpen,
     readSelectedText,
@@ -329,12 +330,12 @@ export function InkEditor({
   });
 
   const undo = useStableCallback(() => {
-    if (readOnly) return;
+    if (typingLocked) return;
     binding.current?.history(false);
     binding.current?.focus({ preventScroll: true });
   });
   const redo = useStableCallback(() => {
-    if (readOnly) return;
+    if (typingLocked) return;
     binding.current?.history(true);
     binding.current?.focus({ preventScroll: true });
   });
@@ -792,14 +793,14 @@ export function InkEditor({
         label={messages(WRITING_COMMAND_LABELS.undo)}
         shortcut={scientMarkdownShortcut("undo")}
         icon={<WritingCommandIcon command="undo" />}
-        disabled={readOnly || !inkState.canUndo}
+        disabled={typingLocked || !inkState.canUndo}
         onClick={undo}
       />
       <DockButton
         label={messages(WRITING_COMMAND_LABELS.redo)}
         shortcut={scientMarkdownShortcut("redo")}
         icon={<WritingCommandIcon command="redo" />}
-        disabled={readOnly || !inkState.canRedo}
+        disabled={typingLocked || !inkState.canRedo}
         onClick={redo}
       />
       <DockDivider />
@@ -807,10 +808,10 @@ export function InkEditor({
   );
   const historyOverflow = (
     <>
-      <DockCommandItem disabled={readOnly || !inkState.canUndo} onClick={undo}>
+      <DockCommandItem disabled={typingLocked || !inkState.canUndo} onClick={undo}>
         <WritingCommandIcon command="undo" /> {messages(WRITING_COMMAND_LABELS.undo)}
       </DockCommandItem>
-      <DockCommandItem disabled={readOnly || !inkState.canRedo} onClick={redo}>
+      <DockCommandItem disabled={typingLocked || !inkState.canRedo} onClick={redo}>
         <WritingCommandIcon command="redo" /> {messages(WRITING_COMMAND_LABELS.redo)}
       </DockCommandItem>
     </>
@@ -1183,7 +1184,9 @@ export function InkEditor({
                           onInsertTable={insertTable}
                           unavailableReason={
                             readOnly
-                              ? gt`This document is read-only.`
+                              ? typingLocked
+                                ? gt`This document is read-only.`
+                                : gt`An included file is not available here, so only plain text can be edited.`
                               : mathActive
                                 ? gt`Finish editing math to insert a document element.`
                                 : undefined
@@ -1473,7 +1476,7 @@ export function InkEditor({
               )}
               <InkEditingStatus
                 drafts={drafts}
-                label={readOnly ? gt`Read-only` : footerPosition}
+                label={typingLocked ? gt`Read-only` : footerPosition}
                 hint={shortcutHint}
               />
             </>
