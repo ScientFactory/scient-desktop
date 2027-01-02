@@ -366,8 +366,7 @@ import * as ResourceTelemetry from "./resourceTelemetry/ResourceTelemetry.ts";
 import * as HostResources from "./resourceTelemetry/HostResources.ts";
 import * as AnalyticsService from "./telemetry/AnalyticsService.ts";
 import { commandFeatureUsage, featureUsage } from "./telemetry/FeatureUsage.ts";
-import { userMessageSignals } from "./telemetry/UserMessageSignals.ts";
-import { userMessageLanguage } from "./telemetry/UserMessageLanguage.ts";
+import { makeClientTurnRecorder } from "./telemetry/ClientTurnAnalytics.ts";
 import * as UsageService from "./usage/UsageService.ts";
 import * as WrappedService from "./wrapped/WrappedService.ts";
 import * as TraceDiagnostics from "./diagnostics/TraceDiagnostics.ts";
@@ -3551,18 +3550,13 @@ export const layerOrchestrationDispatchWsRpc = (options: {
       const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
       const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
       const analytics = yield* AnalyticsService.AnalyticsService;
+      // SCIENT-FORK: keep optional message analysis off the receipt path.
+      const recordTurn = yield* makeClientTurnRecorder(analytics, originProps);
       const recordClientCommandAnalytics = (command: OrchestrationV2Command) => {
         const usage = commandFeatureUsage(command);
         return Effect.all(
           [
-            command.type === "message.dispatch"
-              ? analytics.record("client.turn.requested", {
-                  ...originProps,
-                  // SCIENT-FORK: the message's length and frustration signals, never its text.
-                  ...userMessageSignals(command.text),
-                  ...userMessageLanguage(command.text),
-                })
-              : Effect.void,
+            command.type === "message.dispatch" ? recordTurn(command.text) : Effect.void,
             usage === undefined
               ? Effect.void
               : analytics.record("feature.used", {
@@ -3789,6 +3783,8 @@ export const layerWsRpc = (
         const agentMcpServers = yield* AgentMcpServers.AgentMcpServers;
         const analytics = yield* AnalyticsService.AnalyticsService;
         const originProps = clientAnalyticsProps;
+        // SCIENT-FORK: use the same connection lifetime for initial and subsequent turns.
+        const recordTurn = yield* makeClientTurnRecorder(analytics, originProps);
         const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
         const threadViewers = yield* ThreadViewers.ThreadViewers;
         const providerSessionManager = yield* ProviderSessionManager.ProviderSessionManagerV2;
@@ -4583,12 +4579,7 @@ export const layerWsRpc = (
                               Effect.andThen(
                                 input.initialMessage === undefined
                                   ? Effect.void
-                                  : analytics.record("client.turn.requested", {
-                                      ...originProps,
-                                      // SCIENT-FORK: the message's length and frustration signals.
-                                      ...userMessageSignals(input.initialMessage.text),
-                                      ...userMessageLanguage(input.initialMessage.text),
-                                    }),
+                                  : recordTurn(input.initialMessage.text),
                               ),
                               Effect.ignore,
                             ),

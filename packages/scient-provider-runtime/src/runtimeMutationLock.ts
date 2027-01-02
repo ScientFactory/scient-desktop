@@ -142,7 +142,11 @@ async function processStartIdentity(pid: number): Promise<string | undefined> {
   }
 }
 
-const ownStartIdentity = processStartIdentity(process.pid);
+// Share the probe across contenders without starting ps or PowerShell on module import.
+let ownStart: Promise<string | undefined> | undefined;
+function ownStartIdentity() {
+  return (ownStart ??= processStartIdentity(process.pid));
+}
 
 async function isReusedPid(pid: number, ownerStartedAt: string | undefined): Promise<boolean> {
   if (!ownerStartedAt) return false;
@@ -298,7 +302,7 @@ async function withTakeoverClaim(
     .update(`${lockPath}\0${target.raw}\0${target.ino}`)
     .digest("hex");
   const claimPath = NodePath.join(NodePath.dirname(lockPath), `.mutation-claim-${digest}`);
-  const ownerStartedAt = await ownStartIdentity;
+  const ownerStartedAt = await ownStartIdentity();
   const claimant: ManagedRuntimeMutationLockRecord = {
     schemaVersion: 1,
     pid: process.pid,
@@ -377,7 +381,7 @@ export async function tryAcquireManagedRuntimeMutationLock(
   options: ManagedRuntimeMutationLockOptions = {},
 ): Promise<ManagedRuntimeMutationLock | undefined> {
   const heartbeatIntervalMs = options.heartbeatIntervalMs ?? DEFAULT_HEARTBEAT_INTERVAL_MS;
-  const ownerStartedAt = await ownStartIdentity;
+  const ownerStartedAt = await ownStartIdentity();
   for (let attempt = 0; attempt < MAX_ACQUIRE_ATTEMPTS; attempt += 1) {
     const token = NodeCrypto.randomUUID();
     let published: ObservedLock;

@@ -5,13 +5,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
 import { readCslStyle, renderableCslStyle } from "@scientfactory/scient-citations";
-import {
-  BUNDLED_CSL_STYLES,
-  bundledCslStyleXml,
-  parseCslStyleIndex,
-  searchCslCatalog,
-  type CslCatalogEntry,
-} from "@scientfactory/scient-citations/catalog";
+import type { CslCatalogEntry } from "@scientfactory/scient-citations/catalog";
 import { ScientSourceActor } from "@scientfactory/scient-sources";
 import {
   assertScientProjectDirectory,
@@ -32,6 +26,9 @@ import { METADATA_USER_AGENT, requestMetadata, type MetadataRequest } from "./me
 
 /** The project's chosen style and its files; never under `.scient/sources`. */
 const CITATIONS_DIRECTORY = ".scient/citations";
+// The offline catalogue parses every bundled style. Reading a project's own style needs none of it.
+const loadCatalog = () => import("@scientfactory/scient-citations/catalog");
+
 const SETTING_FILE = "style.json";
 const STYLES_DIRECTORY = "styles";
 
@@ -174,6 +171,7 @@ async function readCachedIndex(cacheRoot: string | null) {
       NodeFSP.readFile(filePath, "utf8"),
       NodeFSP.stat(filePath),
     ]);
+    const { parseCslStyleIndex } = await loadCatalog();
     const entries = parseCslStyleIndex(JSON.parse(text));
     return entries === null ? null : { entries, fetchedAt: stats.mtimeMs };
   } catch {
@@ -203,6 +201,7 @@ async function downloadIndex(deps: CitationStyleDependencies): Promise<void> {
   );
   if (response.status !== 200)
     throw new Error(`The style catalogue returned HTTP ${response.status}.`);
+  const { parseCslStyleIndex } = await loadCatalog();
   const entries = parseCslStyleIndex(JSON.parse(response.body));
   if (entries === null) throw new Error("The style catalogue returned no styles.");
   catalogue.entries = entries;
@@ -242,6 +241,7 @@ export async function searchCitationStyles(
   deps: CitationStyleDependencies,
 ): Promise<ScientCitationStylesResult> {
   const current = await readProjectCitationStyle(input.root);
+  const { BUNDLED_CSL_STYLES, searchCslCatalog } = await loadCatalog();
   const query = input.query?.trim() ?? "";
   const limit = Math.min(SEARCH_LIMIT, Math.max(1, input.limit ?? SEARCH_LIMIT));
   if (query === "") {
@@ -265,6 +265,7 @@ export async function searchCitationStyles(
 }
 
 async function styleXml(id: string, deps: CitationStyleDependencies): Promise<string> {
+  const { bundledCslStyleXml } = await loadCatalog();
   const bundled = bundledCslStyleXml(id);
   if (bundled !== null) return bundled;
   const request = deps.request ?? requestMetadata;
