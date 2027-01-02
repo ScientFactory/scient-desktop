@@ -1,5 +1,6 @@
 /** How document classes number. Each rule was read from the class file. */
 import { LATEX_HEADING_COMMANDS } from "../latexHeadingSource";
+import { latexSourceArgument, latexSourceCommands } from "../latexSourceSyntax";
 
 /** A counter's printed form, or how the class computes it from where the document stands. */
 export type NumberFormat =
@@ -224,13 +225,27 @@ const CLASSES: readonly (readonly [RegExp, (options: ReadonlySet<string>) => Rul
   [/^acmart$/u, (options) => (options.has("sigchi") ? { depth: 1 } : {})],
 ];
 
-/** The class a source declares, and its options. */
+/** Local classes contribute their certain loads to the assembled preamble.
+ * Prefer a class's own rules, then follow literal base classes in load order.
+ * A command in a macro body or an option list does not select a class. */
 export function declaredClass(source: string) {
   const declared = /\\documentclass\s*(?:\[([^\]]*)\])?\s*\{([^{}]*)\}/u.exec(source);
-  return {
-    name: declared?.[2]?.trim() ?? "",
-    options: new Set((declared?.[1] ?? "").split(",").map((option) => option.trim())),
-  };
+  let name = declared?.[2]?.trim() ?? "";
+  let options = declared?.[1] ?? "";
+  if (declared && source.includes("\\LoadClass")) {
+    const start = declared.index + declared[0].length;
+    for (const command of latexSourceCommands(source)) {
+      if (command.from < start || command.depth !== 0) continue;
+      if (command.name !== "LoadClass" && command.name !== "LoadClassWithOptions") continue;
+      if (name === "article" || CLASSES.some(([pattern]) => pattern.test(name))) break;
+      const args = latexSourceArgument(source, command.to, "[", "]");
+      const base = latexSourceArgument(source, args?.end ?? command.to)?.value.trim();
+      if (!base || /[\\{}#,]/u.test(base)) break;
+      name = base;
+      if (command.name === "LoadClass") options = args?.value ?? "";
+    }
+  }
+  return { name, options: new Set(options.split(",").map((option) => option.trim())) };
 }
 
 /** What a class defines that bears on numbers, in LaTeX. */

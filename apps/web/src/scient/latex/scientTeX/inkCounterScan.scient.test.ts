@@ -727,6 +727,36 @@ describe("a package beside the paper", () => {
   ];
   const theorems = raw`\newtheorem{theorem}{Theorem}[section]`;
   check({
+    "a local class inherits the numbering of the class it loads": [
+      {
+        class: "thesis",
+        packages: { "thesis.cls": raw`\LoadClass[11pt,twoside]{report}` },
+        body: [
+          heading("chapter", "c"),
+          heading("section", "s"),
+          equation("a"),
+          heading("chapter", "d"),
+          equation("b"),
+        ],
+      },
+      "c=1 s=1.1 a=1.1 d=2 b=2.1",
+    ],
+    "a class name inside an unused definition does not select a base class": [
+      {
+        class: "local",
+        packages: { "local.cls": raw`\newcommand{\unused}{\LoadClass{book}}` },
+        body: [heading("section", "s"), equation("a")],
+      },
+      "s=1 a=1",
+    ],
+    "only LoadClassWithOptions forwards the document options": [
+      {
+        class: "local[eqsecnum]",
+        packages: { "local.cls": raw`\LoadClassWithOptions{revtex4-2}` },
+        body: [heading("section", "s"), equation("a")],
+      },
+      "s=I a=1.1",
+    ],
     "a reset before the heading also runs for an unnumbered heading": [
       {
         preamble: raw`\usepackage{local}`,
