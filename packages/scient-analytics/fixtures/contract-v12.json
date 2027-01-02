@@ -2527,6 +2527,30 @@
       }
     },
     {
+      "case": "browser.download.started:fallbacks",
+      "name": "browser.download.started",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "runtime": "server",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "browser.download.started:representative",
+      "name": "browser.download.started",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "runtime": "server",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
       "case": "browser.download.finished:fallbacks",
       "name": "browser.download.finished",
       "privacyLevel": "product",
@@ -5885,11 +5909,37 @@
       }
     },
     {
+      "case": "browser.download.started:started",
+      "name": "browser.download.started",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "downloadRef": "0123456789abcdef",
+        "runtime": "server",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "browser.download.started:hostile",
+      "name": "browser.download.started",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "runtime": "server",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
       "case": "browser.download.finished:saved",
       "name": "browser.download.finished",
       "privacyLevel": "product",
       "consentLevel": "product",
       "properties": {
+        "downloadRef": "0123456789abcdef",
         "owner": "agent",
         "takenOver": true,
         "openedFor": "papers",
@@ -5953,6 +6003,7 @@
         "modelKey": "claude-opus-5",
         "runRef": "3f9a0c1d2e4b5a67",
         "turnOutcome": "completed",
+        "snapshotRetries": [1, 1],
         "calls": 5,
         "failures": 1,
         "recoveredFailures": 1,

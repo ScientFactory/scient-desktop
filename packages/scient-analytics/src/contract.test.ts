@@ -514,6 +514,7 @@ describe("Scient analytics contract", () => {
       "browser.page.loaded",
       "browser.tab.closed",
       "browser.page.blocked",
+      "browser.download.started",
       "browser.download.finished",
       "browser.site.viewed",
     ];

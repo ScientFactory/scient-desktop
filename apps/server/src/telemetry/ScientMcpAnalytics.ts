@@ -5,7 +5,15 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import { ANALYTICS_TEXT_INPUT_LIMIT, type FailureOwner } from "@scientfactory/analytics";
+import {
+  ANALYTICS_TEXT_INPUT_LIMIT,
+  isBrowserTimeoutMs,
+  type FailureOwner,
+} from "@scientfactory/analytics";
+import {
+  PreviewAutomationOperation,
+  SERVER_BROWSER_AUTOMATION_CLIENT_ID,
+} from "@t3tools/contracts/previewAutomation";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { browserSite } from "@t3tools/shared/scientBrowserSite";
 
@@ -87,8 +95,23 @@ export type BrowserCallFacts = {
   site?: string;
   action?: string;
   pendingStage?: string;
+  browserOperation?: string;
+  browserRoute?: "server" | "chrome" | "client";
+  browserTimeoutMs?: number;
+  browserStage?:
+    | "host_response"
+    | "host_wait"
+    | "queue"
+    | "handback"
+    | "request_lookup"
+    | "routing"
+    | "access"
+    | "validation"
+    | "cancelled"
+    | "unknown";
 };
 
+const isBrowserOperation = Schema.is(PreviewAutomationOperation);
 const isInvalidParams = Schema.is(McpSchema.InvalidParams);
 
 /**
@@ -115,8 +138,8 @@ const stringOf = (value: unknown, key: string) =>
     : undefined;
 
 /**
- * A browser host that answered a timeout found the page not ready; one that never answered
- * overran. A lost tab says why control went, and a refused element says whether its ref was stale.
+ * The legacy timeout classes distinguish a host reporting a timeout from no timely response.
+ * Neither alone identifies the cause. A lost tab says why control went, and a refused element says whether its ref was stale.
  * An execution failure stays unclassified: the host gives a script that threw on the page and a
  * failed browser call the same tag, so neither can be told to be the agent's code.
  */
@@ -147,8 +170,9 @@ function browserPendingStage(error: unknown): string | undefined {
 }
 
 const CLASS_OWNERS: Readonly<Record<string, FailureOwner>> = {
-  page_not_ready: "external",
-  host_overrun: "scient",
+  // A response locates the timeout, but neither deadline establishes what caused it.
+  page_not_ready: "unknown",
+  host_overrun: "unknown",
   control_human_control: "external",
   control_agent_mismatch: "input",
   control_unclaimed_tab: "input",
@@ -214,6 +238,12 @@ export function withFailureClass<E extends object>(
 const REMOTE_EXECUTION_CLASSES: ReadonlySet<string> = new Set([
   "script_exception",
   "snapshot_page_changed",
+  "target_ambiguous",
+  "target_hidden",
+  "target_missing",
+  "target_covered",
+  "target_changed",
+  "focus_lost",
   "screenshot_no_frames",
   "upload_precondition",
   "navigation_network",
@@ -263,6 +293,9 @@ export const noteToolFailure = Effect.fn("ScientMcpAnalytics.noteToolFailure")(f
 ) {
   const note = yield* ToolFailureNote;
   if (note === undefined) return;
+  // preview_network wraps broker errors for the caller. Keep the broker's more specific
+  // reason. A failure writing a response file has no broker error and keeps its own code.
+  if (stringOf(error, "_tag") === "ScientBrowserNetworkError" && note.browser !== undefined) return;
   const tag = stringOf(error, "code") ?? stringOf(error, "_tag");
   const failureClass =
     stringOf(error, "failureClass") ??
@@ -276,8 +309,46 @@ export const noteToolFailure = Effect.fn("ScientMcpAnalytics.noteToolFailure")(f
   if (failureOwner !== undefined) note.failureOwner = failureOwner;
   const compute = typeof error === "object" && error !== null ? notedCompute.get(error) : undefined;
   if (compute !== undefined) note.compute = { ...note.compute, ...compute };
-  const pendingStage = browserPendingStage(error);
-  if (pendingStage !== undefined) note.browser = { ...note.browser, pendingStage };
+  if (tag?.startsWith("PreviewAutomation") || tag === "PreviewAccountCheckTimeoutError") {
+    const operation = stringOf(error, "operation");
+    const client = stringOf(error, "clientId");
+    const timeout = fieldsOf(error).timeoutMs;
+    const pendingStage = browserPendingStage(error);
+    // Only the in-process browser reports where it waited. No error text is read.
+    const waited =
+      tag === "PreviewAutomationTimeoutError" &&
+      client === SERVER_BROWSER_AUTOMATION_CLIENT_ID &&
+      stringOf(error, "remoteTag") === tag
+        ? stringOf(fieldsOf(fieldsOf(error).cause).detail, "waitStage")
+        : undefined;
+    note.browser = {
+      ...(isBrowserOperation(operation) ? { browserOperation: operation } : {}),
+      ...(client === undefined
+        ? {}
+        : {
+            browserRoute:
+              client === SERVER_BROWSER_AUTOMATION_CLIENT_ID
+                ? "server"
+                : client === "chrome"
+                  ? "chrome"
+                  : "client",
+          }),
+      ...(isBrowserTimeoutMs(timeout) ? { browserTimeoutMs: timeout } : {}),
+      ...(pendingStage === undefined ? {} : { pendingStage }),
+      browserStage:
+        tag === "PreviewAccountCheckTimeoutError"
+          ? "access"
+          : waited === "queue" || waited === "handback"
+            ? waited
+            : stringOf(error, "remoteTag") !== undefined
+              ? "host_response"
+              : failureClass === "host_overrun"
+                ? "host_wait"
+                : tag === "PreviewAutomationNoAvailableHostError"
+                  ? "routing"
+                  : "unknown",
+    };
+  }
 });
 
 /** Keeps a failure's own closed reason where a handler folds it into a broader code. */
@@ -395,6 +466,8 @@ const MAX_CALLS_PER_THREAD = 10_000;
 /** One browser tool call as the turn summary counts it: closed values and times only. */
 export interface BrowserCall {
   readonly at: number;
+  /** In memory only. Never serialize target identifiers into summaries. */
+  readonly plainSnapshot?: { tabId: string; startedAt: number; returnedPage: boolean };
   readonly tool: string;
   readonly durationMs: number;
   readonly failed: boolean;
@@ -522,6 +595,8 @@ export function browserTurnSummary(
   const groups: Record<string, number> = {};
   const buckets: Record<string, Array<number>> = {};
   let recoveredFailures = 0;
+  let snapshotRepeats = 0;
+  let snapshotPages = 0;
   let streak = 0;
   let longestFailureStreak = 0;
   // A failure counts as recovered when the same tool succeeds later in the turn.
@@ -530,6 +605,17 @@ export function browserTurnSummary(
     if (!entry.failed) lastSuccess.set(entry.tool, index);
   });
   entries.forEach((entry, index) => {
+    const previous = entries[index - 1];
+    const read = entry.plainSnapshot;
+    if (
+      read &&
+      previous?.failed &&
+      previous.plainSnapshot?.tabId === read.tabId &&
+      read.startedAt > previous.at
+    ) {
+      snapshotRepeats += 1;
+      if (read.returnedPage) snapshotPages += 1;
+    }
     const group = SUMMARY_TOOLS[entry.tool] ?? "other";
     groups[`${group}Calls`] = (groups[`${group}Calls`] ?? 0) + 1;
     groups[`${group}Ms`] = (groups[`${group}Ms`] ?? 0) + entry.durationMs;
@@ -562,6 +648,7 @@ export function browserTurnSummary(
     calls: entries.length,
     failures: failures.length,
     recoveredFailures,
+    snapshotRetries: [snapshotRepeats, snapshotPages],
     longestFailureStreak,
     endedOnFailure: entries.at(-1)?.failed === true,
     totalMs: durations.reduce((sum, value) => sum + value, 0),
@@ -601,11 +688,11 @@ export function browserTurnSummary(
 const ACTION_PATTERN = /^[A-Za-z]{1,32}$/u;
 
 /**
- * Notes one finished browser call on its thread's ledger, and gives its failure, if any, the
- * site and action it worked on. Only the host of an address is kept.
+ * Attach failure evidence even after a run ends. Only a current call gets a ledger,
+ * so a late completion can neither read nor change the next run's sites and counts.
  */
 export function recordBrowserCall(
-  ledger: BrowserToolCallLedger,
+  ledger: BrowserToolCallLedger | undefined,
   threadId: string,
   call: {
     readonly tool: string;
@@ -631,7 +718,7 @@ export function recordBrowserCall(
     browserSite(fieldsOf(content.toolIcon).pageUrl) ??
     browserSite(args.url) ??
     browserSite(target.url) ??
-    ledger.lastSite(threadId, typeof args.tabId === "string" ? args.tabId : undefined);
+    ledger?.lastSite(threadId, typeof args.tabId === "string" ? args.tabId : undefined);
   const action =
     call.tool === "preview_act" &&
     typeof args.action === "string" &&
@@ -639,16 +726,50 @@ export function recordBrowserCall(
       ? args.action
       : undefined;
   const loadErrorCode = fieldsOf(content.loadError).code;
-  if (outcome.outcome !== "ok")
+  if (outcome.outcome !== "ok") {
+    // A valid request id can have aged out of the 200 retained entries. Absence
+    // alone says nothing about who caused it. Never record the id or filter.
+    if (call.tool === "preview_network" && outcome.errorCode === "not_found") {
+      call.failure.failureOwner ??= "unknown";
+      call.failure.browser = { browserOperation: "networkRequest", browserStage: "request_lookup" };
+    }
     call.failure.browser = {
+      browserStage:
+        outcome.errorCode === "accounts" || outcome.errorCode === "preview_account_check_timeout"
+          ? "access"
+          : outcome.errorCode === "invalid_params" || outcome.errorCode === "invalid_request"
+            ? "validation"
+            : outcome.errorCode === "cancelled"
+              ? "cancelled"
+              : "unknown",
       ...call.failure.browser,
       ...(site === undefined ? {} : { site }),
       ...(action === undefined ? {} : { action }),
     };
-  ledger.record(
+  }
+  ledger?.record(
     threadId,
     {
       at: call.endedAt,
+      // Count the exact same plain read only. Queries, optional flags, implicitly selected
+      // tabs and overlapping calls have no reliable match. Never retain query or page text.
+      ...(call.tool === "preview_snapshot" &&
+      typeof args.tabId === "string" &&
+      args.tabId.length > 0 &&
+      args.tabId.length <= 256 &&
+      Object.keys(args).length === 1
+        ? {
+            plainSnapshot: {
+              tabId: args.tabId,
+              startedAt: call.startedAt,
+              returnedPage:
+                outcome.outcome === "ok" &&
+                content.loadError === undefined &&
+                content.accessibilityTree !== undefined &&
+                typeof content.url === "string",
+            },
+          }
+        : {}),
       tool: call.tool,
       durationMs: Math.max(0, call.endedAt - call.startedAt),
       failed: outcome.outcome !== "ok",

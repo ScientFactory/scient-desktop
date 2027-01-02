@@ -8,7 +8,11 @@ import { AgentInvocationContext } from "../operations/AgentInvocationContext.ts"
 import { userRunInvocation } from "../accounts/checkAccounts.ts";
 import { BrowserTabNoteBoard, BrowserTabNotes } from "../../telemetry/BrowserTabNotes.ts";
 import { fetchFromPage } from "./paperFetch.ts";
-import { AccountId, type PaperQueueSummary } from "@t3tools/contracts/scient/accounts";
+import {
+  AccountId,
+  AccountsError,
+  type PaperQueueSummary,
+} from "@t3tools/contracts/scient/accounts";
 import { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { PreviewTabId } from "@t3tools/contracts/preview";
 import { expect, it } from "@effect/vitest";
@@ -93,6 +97,11 @@ vi.mock("./paperAttempt.ts", async (importOriginal) => {
           published: before.version === "published",
           version: before.version,
         };
+      if (asked.doi?.includes("signs-in-then") && !options?.passive) yield* options!.onSignIn!;
+      if (asked.doi?.endsWith("browser-down")) {
+        fetched.started();
+        return yield* new AccountsError({ reason: "unavailable", message: "Page unavailable." });
+      }
       const later = asked.doi?.endsWith("later") === true;
       if (asked.doi?.endsWith("preprint") || (later && fetched.released))
         return {
@@ -1469,4 +1478,36 @@ it.effect(
         expect(fetched.calls.map(({ doi }) => doi)).toEqual(["10.1/signs-in", "10.1/preprint"]);
       }),
     ),
+);
+
+it.effect("a Retry after an outage gets the same waits for the browser as the first try", () =>
+  withServices((settled) =>
+    Effect.gen(function* () {
+      const root = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped({
+        prefix: "scient-papers-",
+      });
+      const tried = yield* Queue.unbounded<void>();
+      fetched.started = () => void Queue.offerUnsafe(tried, undefined);
+      /** Five tries a minute apart, after which the paper stops waiting. */
+      const outage = Effect.gen(function* () {
+        for (let gap = 0; gap < 4; gap += 1) {
+          yield* Queue.take(tried);
+          yield* TestClock.adjust("1 minute");
+        }
+        yield* Queue.take(tried);
+        yield* settled(root);
+      });
+      yield* requestPapers(root, [{ doi: "10.1/browser-down" }], user);
+      yield* outage;
+      expect(yield* listPapers(root)).toMatchObject([{ state: "no-access" }]);
+      // regression: the first outage's count stayed, so a Retry had one try and no waits.
+      yield* continuePapers(root, user, { unreached: "retry" });
+      yield* outage;
+      // A sign-in had started before the connection went: the next tries only look.
+      fetched.passive.length = 0;
+      yield* requestPapers(root, [{ doi: "10.1/signs-in-then-browser-down" }], user);
+      yield* outage;
+      expect(fetched.passive).toEqual([false, true, true, true, true]);
+    }),
+  ),
 );

@@ -12,10 +12,14 @@ import {
 import { ProviderInstanceId } from "./providerInstance.ts";
 import { BrowserProfileId } from "./browserProfile.ts";
 
+// SCIENT-FORK:START — A signed link, such as a publisher's PDF, is longer than the address a tab's
+// record keeps, and the browser opens it like any other.
+const PREVIEW_AUTOMATION_URL_MAX_LENGTH = 32_768;
 const BoundedUrl = Schema.String.check(Schema.isTrimmed())
   .check(Schema.isNonEmpty())
-  .check(Schema.isMaxLength(2048));
-const URL_GUIDANCE = "Absolute http(s) URL, or a bare host (https; http for loopback).";
+  .check(Schema.isMaxLength(PREVIEW_AUTOMATION_URL_MAX_LENGTH));
+const URL_GUIDANCE = "Absolute http(s) URL or a bare host (https; http for loopback).";
+// SCIENT-FORK:END
 const PROFILE_GUIDANCE =
   "Profile id or name from preview_status, for a new tab. Default: the user's. A tab keeps its profile.";
 const OptionalTimeoutMs = Schema.optional(
@@ -176,6 +180,8 @@ export const PreviewAutomationStatus = Schema.Struct({
   ),
   // SCIENT-FORK:START — Scient Browser: an action that starts a download returns the file.
   download: Schema.optional(PreviewAutomationDownload),
+  /** The host still has a transfer or file copy in progress on this tab. */
+  downloadsPending: Schema.optional(Schema.Boolean),
   // SCIENT-FORK:END
   // SCIENT-FORK: Scient agents act in any of the thread's tabs.
   /** Server hosts: an agent reads and acts in any of the thread's tabs no human controls. */
@@ -1041,9 +1047,13 @@ export class PreviewAutomationControlInterruptedError extends Schema.TaggedError
     ...PreviewAutomationRequestErrorFields,
     ...PreviewAutomationRemoteDiagnosticFields,
     reason: Schema.optional(PreviewAutomationControlReason),
+    // SCIENT-FORK: the in-process browser's own words.
+    guidance: Schema.optional(Schema.String),
   },
 ) {
   override get message(): string {
+    // SCIENT-FORK: a person's short use, their sign-in and a takeover each need another next step.
+    if (this.guidance !== undefined && this.reason !== "closed") return this.guidance;
     // SCIENT-FORK: only closing another session's tab unasked is refused.
     if (this.reason === "agentMismatch")
       return "This browser tab belongs to another agent session.";
@@ -1097,7 +1107,8 @@ export class PreviewAutomationInvalidSelectorError extends Schema.TaggedError<Pr
     if (this.selectorKind !== undefined && this.selectorLength !== undefined) {
       const guidance =
         this.selectorKind === "locator"
-          ? "Use aria-ref=<ref> from the latest snapshot or a Playwright role/text selector; put CSS in selector."
+          ? // SCIENT-FORK: agents write Playwright's getByRole() calls here, which are code.
+            'Use aria-ref=<ref> from the latest snapshot, or a selector string such as role=button[name="Save"] or text=Save, not getByRole(...) code; put CSS in selector.'
           : "selector takes CSS; use locator for aria-ref=<ref>, role, or text targets.";
       return `Preview automation ${this.operation} received an invalid ${this.selectorKind} (${this.selectorLength} characters). ${guidance}`;
     }

@@ -23,12 +23,16 @@ export const isLoginPlace = (url: URL) =>
   /(?:^|[/_-])(?:log[\s_-]?in|sign[\s_-]?in|sso|auth)(?:[/_-]|$)/i.test(url.pathname) ||
   /^(?:login|signin|sso|auth|idp)\./i.test(url.hostname);
 
+/** An address where a sign-in service asks or answers, on whichever host shows it. */
+export const isIdentityPath = (url: URL) =>
+  /\/(?:idp|adfs|cas|saml2?|simplesaml)\/|\/shibboleth/i.test(url.pathname);
+
 /** University and company sign-in services, which many sites hand a sign-in to. */
 export const isIdentityPage = (url: URL) =>
   url.hostname === "login.microsoftonline.com" ||
   url.hostname.endsWith(".okta.com") ||
   url.hostname.endsWith(".openathens.net") ||
-  /\/(?:idp|adfs|cas|saml2?|simplesaml)\/|\/shibboleth/i.test(url.pathname);
+  isIdentityPath(url);
 
 const HANDOFF_INSTRUCTIONS: Readonly<Record<AccountHandoff["kind"], string>> = {
   push: msg("Approve on your phone"),

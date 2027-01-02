@@ -164,7 +164,7 @@ import {
   presentAsChrome,
   ServerBrowserContexts,
 } from "./ServerBrowserContexts.ts";
-import { BrowserControlInterrupted, SessionControl } from "./SessionControl.ts";
+import { BrowserControlInterrupted, SessionControl, startDeadline } from "./SessionControl.ts";
 // SCIENT-FORK:START — Temporary human intervention on built-in tabs.
 import { BrowserActivity, PERSON_SESSION_METHOD } from "../scient/browser/BrowserActivity.ts";
 import { publicProxy } from "../htmlRender/publicProxy.ts";
@@ -360,6 +360,8 @@ class ServerBrowserDownloadsCleanupError extends Schema.TaggedError<ServerBrowse
 /** A tab's setup overlapped a Clear's rollover of its profile: it is made again, in the new data. */
 class RolledOver extends Schema.TaggedError<RolledOver>()("ServerBrowserRolledOver", {}) {}
 const isRolledOver = Schema.is(RolledOver);
+// SCIENT-FORK
+const isControlInterrupted = Schema.is(BrowserControlInterrupted);
 // SCIENT-FORK:END
 
 export class ServerBrowserLaunchError extends Schema.TaggedError<ServerBrowserLaunchError>()(
@@ -658,7 +660,8 @@ interface ServerTab {
   readonly profileId: string | undefined;
   readonly openerTabId: string | undefined;
 
-  readonly downloads: Array<ServerDownload>;
+  // SCIENT-FORK: A desktop tab can reconnect while Playwright is copying a file.
+  readonly downloads: { files: ServerDownload[]; copying: number };
   fileChooser: {
     readonly id: string;
     readonly chooser: FileChooser;
@@ -756,6 +759,9 @@ const READ_OPERATIONS: ReadonlySet<PreviewAutomationRequest["operation"]> = new 
   "status",
   "snapshot",
   "waitFor",
+  // SCIENT-FORK: inspecting recorded requests must not take control from a person.
+  "networkList",
+  "networkRequest",
 ]);
 
 const AGENT_TAB_LIMIT = 8;
@@ -889,6 +895,7 @@ const make = Effect.gen(function* () {
       promise?: Promise<ServerTab>;
       // SCIENT-FORK:START — Scient Browser: the server loads an agent's first page itself.
       readonly firstUrl?: string;
+      readonly checkOpen?: () => void;
       // SCIENT-FORK:END
       /** Rejects once a desktop page has kept the setup waiting too long. */
       stalled?: Promise<never>;
@@ -921,6 +928,8 @@ const make = Effect.gen(function* () {
   const trialOpens = new WeakMap<PreviewAutomationRequest, PreviewSessionSnapshot["tabId"]>();
   // SCIENT-FORK:END
   const closedSessions = new Set<string>();
+  // SCIENT-FORK: A temporary disconnect doesn't end the tab or its file copies.
+  const detachedDownloads = new Map<string, ServerTab["downloads"]>();
   // SCIENT-FORK: tabs still on a page someone typed into from another device, open or lost.
   const guestTabs = new Set<string>();
   let hostConnectionId: string | null = null;
@@ -1094,7 +1103,8 @@ const make = Effect.gen(function* () {
     const gate = Promise.withResolvers<void>();
     const reopened = affected.map((tab) => {
       const key = tabKey(tab.threadId, tab.tabId);
-      const url = ServerBrowserPage.withoutDataPayload(tab.page.url()).slice(0, 2048);
+      // SCIENT-FORK: Restore from the live address. A display prefix can name a different page.
+      const url = ServerBrowserPage.withoutDataPayload(tab.page.url());
       const promise = gate.promise
         .then(async () => {
           const { sessions } = await runPromise(manager.list({ threadId: tab.threadId }));
@@ -1104,11 +1114,8 @@ const make = Effect.gen(function* () {
           if (!snapshot)
             throw new ServerBrowserTabNotFoundError({ threadId: tab.threadId, tabId: tab.tabId });
           // The page it was on loads again, as a new tab's first page does, now in the new data.
-          return createTab(
-            /^https?:/.test(url)
-              ? { ...snapshot, navStatus: { _tag: "Loading", url, title: "" } }
-              : snapshot,
-          );
+          // SCIENT-FORK: Keep the full URL out of the bounded session snapshot.
+          return createTab(snapshot, undefined, /^https?:/.test(url) ? url : undefined);
         })
         .finally(() => {
           pendingTabs.delete(key);
@@ -1648,7 +1655,26 @@ const make = Effect.gen(function* () {
     // SCIENT-FORK:START — Retire this tab's capture and its private sign-in watcher together.
     if (tab.recording) void retireRecording(tab, tab.recording);
     // SCIENT-FORK:END
-    void NodeFSP.rm(downloadDir(tab), { recursive: true, force: true }).catch(Function.constVoid);
+    // SCIENT-FORK:START
+    if (
+      end === "reconnect" &&
+      tab.desktop &&
+      (tab.downloads.files.length || tab.downloads.copying)
+    ) {
+      detachedDownloads.set(key, tab.downloads);
+      // Detached tabs no longer count toward the live tab limit. Keep at most
+      // one server's worth, oldest first, without evicting a tab being restored.
+      if (detachedDownloads.size > SERVER_TAB_LIMIT) {
+        for (const old of detachedDownloads.keys()) {
+          if (pendingTabs.has(old)) continue;
+          removeDownloads(old);
+          break;
+        }
+      }
+    } else {
+      removeDownloads(key);
+    }
+    // SCIENT-FORK:END
     reportLiveTabs();
     // SCIENT-FORK:START — Scient Browser: a task's signed-in browsing stays in one persistent store.
     // A window that closes leaves the session open: its next page takes the key's server store.
@@ -1905,7 +1931,7 @@ const make = Effect.gen(function* () {
     const control = new SessionControl(
       snapshot.automationOwner ?? null,
       () => ServerBrowserPage.invalidateRefs(page),
-      (run, agent, leavesPage) => whilePainting(tab, run, agent, leavesPage),
+      (run, agent, leavesPage, expired) => whilePainting(tab, run, agent, leavesPage, expired), // SCIENT-FORK
     );
     let pendingFileChooserOffer = Promise.resolve();
     const tab: ServerTab = {
@@ -1953,7 +1979,11 @@ const make = Effect.gen(function* () {
       openerTabId:
         adopted?.openerTabId ?? (popupId === undefined ? undefined : snapshot.openerTabId),
       // SCIENT-FORK:END
-      downloads: [],
+      // SCIENT-FORK
+      downloads: detachedDownloads.get(tabKey(snapshot.threadId, snapshot.tabId)) ?? {
+        files: [],
+        copying: 0,
+      },
       fileChooser: null,
       dialog: null,
       authWaiters: new Set(),
@@ -2318,6 +2348,8 @@ const make = Effect.gen(function* () {
     // meanwhile is never published there (rounds 6n, 6o).
     try {
       refuseHeldContext(page.context());
+      // Stop during setup leaves no tab and sends no initial navigation.
+      pendingTabs.get(key)?.checkOpen?.();
     } catch (cause) {
       await control.close().catch(Function.constVoid);
       throw cause;
@@ -2341,6 +2373,7 @@ const make = Effect.gen(function* () {
     // SCIENT-FORK: a pop-up's window closes with its session from here on.
     if (popupId !== undefined || operation) popupWindows.add(key);
     tabs.set(key, tab);
+    detachedDownloads.delete(key); // SCIENT-FORK: the live tab owns the list again.
     reportLiveTabs();
     // Desktop pages and popups navigate on their own and can finish loading before these listeners attach.
     if (desktop || adopted) {
@@ -2367,7 +2400,7 @@ const make = Effect.gen(function* () {
       tab.initialNavigation = settleOnAuth(tab, () =>
         ((desktop || adopted) && page.url() === url
           ? page.reload(options)
-          : page.goto(url, options)
+          : ServerBrowserPage.goTo(page, url, NAVIGATION_TIMEOUT_MS)
         ).catch((cause: unknown) => {
           throw ServerBrowserPage.toOperationError(cause, NAVIGATION_TIMEOUT_MS);
         }),
@@ -2410,11 +2443,14 @@ const make = Effect.gen(function* () {
     ),
   );
   // Tab ids are opaque server strings; hashing keeps them out of the path.
-  const downloadDir = (tab: ServerTab) =>
-    NodePath.join(
-      downloadsRoot,
-      NodeCrypto.createHash("sha256").update(tabKey(tab.threadId, tab.tabId)).digest("hex"),
-    );
+  // SCIENT-FORK:START — a detached tab can close with no live Playwright page.
+  const downloadDir = (key: string) =>
+    NodePath.join(downloadsRoot, NodeCrypto.createHash("sha256").update(key).digest("hex"));
+  const removeDownloads = (key: string) => {
+    detachedDownloads.delete(key);
+    void NodeFSP.rm(downloadDir(key), { recursive: true, force: true }).catch(Function.constVoid);
+  };
+  // SCIENT-FORK:END
 
   const clearAbortedNavigation = (tab: ServerTab) => {
     if (tab.abortedNavigation !== null) clearTimeout(tab.abortedNavigation.timer);
@@ -2466,8 +2502,15 @@ const make = Effect.gen(function* () {
     const id = NodeCrypto.randomUUID();
     // Clients and asset previews pick a viewer from the path's extension.
     const extension = NodePath.extname(download.suggestedFilename()).toLowerCase();
+    // SCIENT-FORK: Only a live tab or the same store in transit can accept a late copy.
+    const key = tabKey(tab.threadId, tab.tabId);
+    const directory = downloadDir(key);
+    const retained = () =>
+      !tab.closing ||
+      (tab.ended === "reconnect" &&
+        (detachedDownloads.get(key) ?? tabs.get(key)?.downloads) === tab.downloads);
     const path = NodePath.join(
-      downloadDir(tab),
+      directory,
       /^\.[a-z0-9]{1,10}$/.test(extension) ? `${id}${extension}` : id,
     );
     const navigation =
@@ -2483,14 +2526,22 @@ const make = Effect.gen(function* () {
     });
     // SCIENT-FORK:END
     // SCIENT-FORK:START — Scient analytics: how the download ended.
+    // Unrelated to the file's id. This pair can be counted even if the tab closes first.
+    const downloadRef = NodeCrypto.randomBytes(8).toString("hex");
+    tabNotes.note({ type: "download-started", tabId: tab.tabId, downloadRef });
     let ended: BrowserDownloadOutcome = "failed";
     let endedBytes: number | undefined;
     // SCIENT-FORK:END
+    tab.downloads.copying++;
     try {
       if (await download.failure()) return;
-      await NodeFSP.mkdir(downloadDir(tab), { recursive: true, mode: 0o700 });
+      if (!retained()) {
+        ended = "discarded";
+        return;
+      }
+      await NodeFSP.mkdir(directory, { recursive: true, mode: 0o700 });
       // mkdir leaves the mode of a folder that already exists, such as one an older build made.
-      await NodeFSP.chmod(downloadDir(tab), 0o700);
+      await NodeFSP.chmod(directory, 0o700);
       await download.saveAs(path);
       // saveAs copies with the process umask; a download should stay readable by its owner only.
       await NodeFSP.chmod(path, 0o600);
@@ -2498,9 +2549,9 @@ const make = Effect.gen(function* () {
       // SCIENT-FORK:START — Scient analytics: how the download ended.
       endedBytes = size;
       // SCIENT-FORK:END
-      if (tab.closing || size > DOWNLOAD_MAX_BYTES) {
+      if (!retained() || size > DOWNLOAD_MAX_BYTES) {
         // SCIENT-FORK:START — Scient analytics: how the download ended.
-        ended = tab.closing ? "discarded" : "too_large";
+        ended = !retained() ? "discarded" : "too_large";
         // SCIENT-FORK:END
         await NodeFSP.rm(path, { force: true });
         return;
@@ -2515,13 +2566,14 @@ const make = Effect.gen(function* () {
         completedAt: new Date().toISOString(),
         mimeType: started.mimeType,
       };
-      tab.downloads.push(saved);
+      const { files } = tab.downloads;
+      files.push(saved);
       started.saved(saved);
       // SCIENT-FORK:END
       // SCIENT-FORK:START — Scient analytics: how the download ended.
       ended = "saved";
       // SCIENT-FORK:END
-      for (const evicted of tab.downloads.splice(0, tab.downloads.length - DOWNLOAD_LIMIT)) {
+      for (const evicted of files.splice(0, files.length - DOWNLOAD_LIMIT)) {
         await NodeFSP.rm(evicted.path, { force: true }).catch(Function.constVoid);
       }
       offered = { id, fileName: saved.fileName };
@@ -2540,8 +2592,10 @@ const make = Effect.gen(function* () {
       runFork(Effect.logWarning("server preview download failed", { cause }));
     } finally {
       // SCIENT-FORK:START — Scient analytics: how the download ended.
+      tab.downloads.copying--;
       tabNotes.note({
         type: "download",
+        downloadRef,
         tabId: tab.tabId,
         url: download.url(),
         pageUrl: tab.page.url(),
@@ -2687,7 +2741,7 @@ const make = Effect.gen(function* () {
     Effect.sync(() => {
       const download = tabs
         .get(tabKey(input.threadId, input.tabId))
-        ?.downloads.find((candidate) => candidate.id === input.downloadId);
+        ?.downloads.files.find((candidate) => candidate.id === input.downloadId);
       return download === undefined
         ? Option.none()
         : Option.some({ path: download.path, fileName: download.fileName });
@@ -2853,6 +2907,8 @@ const make = Effect.gen(function* () {
       promise: opening,
       // SCIENT-FORK: The server loads an agent's first page itself.
       ...(pending?.firstUrl === undefined ? {} : { firstUrl: pending.firstUrl }),
+      // SCIENT-FORK
+      ...(pending?.checkOpen ? { checkOpen: pending.checkOpen } : {}),
       stalled: stalled.promise,
     });
     return opening;
@@ -2956,13 +3012,15 @@ const make = Effect.gen(function* () {
       readonly firstUrl?: string;
     },
     // SCIENT-FORK:END
-    options: { readonly reclaimIdleSlot?: boolean } = {},
+    options: { readonly reclaimIdleSlot?: boolean; readonly checkOpen?: () => void } = {},
   ) {
     let key: string = NodeCrypto.randomUUID();
     // SCIENT-FORK
     const reservation = {
       agentId: input.automationOwner ?? null,
       ...(firstUrl === undefined ? {} : { firstUrl }),
+      // SCIENT-FORK
+      ...(options.checkOpen ? { checkOpen: options.checkOpen } : {}),
     };
     return yield* Effect.acquireUseRelease(
       Effect.tryPromise({
@@ -3059,13 +3117,17 @@ const make = Effect.gen(function* () {
     run: () => Promise<A>,
     agent: boolean,
     leavesPage: boolean,
+    expired?: Promise<never>, // SCIENT-FORK
   ): Promise<A> => {
     tab.working += 1;
     if (agent) tab.usedAt = Date.now();
     syncPainting(tab);
     try {
       // `run` then checks that the request has time left and the tab still the same owner.
-      if (agent && !leavesPage && !tab.dialog) await tab.caughtUp;
+      // SCIENT-FORK: Release this action's painting claim at its deadline. Another action
+      // may still need the same catch-up, so leave that shared promise alone.
+      if (agent && !leavesPage && !tab.dialog)
+        await (expired ? Promise.race([tab.caughtUp, expired]) : tab.caughtUp);
       return await run();
     } finally {
       tab.working -= 1;
@@ -3502,14 +3564,17 @@ const make = Effect.gen(function* () {
         })),
       ...profileStatus(),
       // SCIENT-FORK:START — Scient Browser: an action that starts a download returns the file.
-      downloads: tab.downloads.map(({ fileName, path, sizeBytes, mimeType, url, completedAt }) => ({
-        fileName,
-        path,
-        sizeBytes,
-        ...(mimeType === undefined ? {} : { mimeType }),
-        url,
-        completedAt,
-      })),
+      downloadsPending: tab.downloads.copying > 0,
+      downloads: tab.downloads.files.map(
+        ({ fileName, path, sizeBytes, mimeType, url, completedAt }) => ({
+          fileName,
+          path,
+          sizeBytes,
+          ...(mimeType === undefined ? {} : { mimeType }),
+          url,
+          completedAt,
+        }),
+      ),
       // SCIENT-FORK:END
     };
   };
@@ -3524,8 +3589,16 @@ const make = Effect.gen(function* () {
   };
 
   /** A pending dialog also leaves the probe unanswered, but its script is waiting, not stuck. */
-  const leaveBusyPage = (tab: ServerTab, cdp: CDPSession, budgetMs?: number) =>
-    tab.dialog ? Promise.resolve() : ServerBrowserPage.stopUnresponsiveScript(cdp, budgetMs);
+  // SCIENT-FORK: Recheck the caller before terminating a busy page.
+  const leaveBusyPage = (
+    tab: ServerTab,
+    cdp: CDPSession,
+    budgetMs?: number,
+    assertCurrent?: () => void,
+  ) =>
+    tab.dialog
+      ? Promise.resolve()
+      : ServerBrowserPage.stopUnresponsiveScript(cdp, budgetMs, assertCurrent);
 
   const navigate = async (
     tab: ServerTab,
@@ -3541,7 +3614,9 @@ const make = Effect.gen(function* () {
     // SCIENT-FORK: A download is this navigation's only if it ended one begun from here.
     const startGeneration = tab.navigationGeneration;
     const remaining = () => Math.max(1, timeout - (performance.now() - startedAt));
-    await leaveBusyPage(tab, tab.cdp, remaining() / 2);
+    // SCIENT-FORK
+    assertCurrent();
+    await leaveBusyPage(tab, tab.cdp, remaining() / 2, assertCurrent);
     // SCIENT-FORK: The busy-page check can outlive an ownership change.
     assertCurrent();
     // Chromium would still open the page, although the agent hears that it did not.
@@ -3553,7 +3628,8 @@ const make = Effect.gen(function* () {
         reason: "dialogPending",
       });
     const navigation = settleOnAuth(tab, () =>
-      tab.page.goto(url, { timeout: remaining(), waitUntil: "commit" }),
+      // SCIENT-FORK
+      ServerBrowserPage.goTo(tab.page, url, remaining()),
     );
     if (readiness === "none") {
       tab.control.track(navigation);
@@ -4065,63 +4141,24 @@ const make = Effect.gen(function* () {
     tab.control.agentId ?? agentSessionId;
   // SCIENT-FORK:END
 
-  const requireTab = async (
+  // SCIENT-FORK:START — A write waits while the person uses the tab and goes on once they
+  // pause. A use that outlasts the call's time is handed back, for the agent to look again.
+  const yieldToPerson = async (
+    tab: ServerTab,
     request: PreviewAutomationRequest,
-    // SCIENT-FORK:START — a recording start still waiting for the person has not joined the queue.
     deadlineMs: number,
-    signInInspection: boolean,
-    // SCIENT-FORK:END
+    signInInspection = false,
   ) => {
-    if (!request.agentSessionId)
-      throw new BrowserControlInterrupted({
-        message: "The agent session is missing. Reconnect the provider.",
-      });
-    const owned = [...tabs.values()].filter(
-      (tab) => tab.threadId === request.threadId && tab.control.agentId === request.agentSessionId,
-    );
-    if (!request.tabIdExplicit && owned.length > 1)
-      throw new BrowserControlInterrupted({
-        message:
-          "Multiple tabs belong to this agent session. Pass a tabId from preview_open or preview_status tabs.",
-        reason: "tabRequired",
-      });
-    const tab =
-      request.tabId === undefined
-        ? latestThreadTab(request.threadId, request.agentSessionId)
-        : await runPromise(
-            findTab(request.threadId, request.tabId).pipe(Effect.orElseSucceed(Function.constVoid)),
-          );
-    if (!tab) {
-      throw new ServerBrowserPage.ServerBrowserOperationError({
-        tag: "PreviewAutomationTabNotFoundError",
-        message: "No server preview tab is open for this thread. Call preview_open first.",
-      });
-    }
-    if (
-      // SCIENT-FORK:START — any agent of the thread acts in any of its tabs, as the person can,
-      // and closes one when asked. Scient's own cleanup closes only its own tabs.
-      request.operation === "close" &&
-      !agentAskedToClose(request) &&
-      // SCIENT-FORK:END
-      !tab.control.agentMayAct(request.agentSessionId)
-    )
-      throw new BrowserControlInterrupted({
-        // SCIENT-FORK: only a close is refused now.
-        message: "This tab belongs to another agent session.",
-        reason: "agentMismatch",
-      });
-    // SCIENT-FORK:START — Scient Browser: a keyed request acts only in a tab of its bound store.
-    await checkTabBinding(tab, request);
-    // SCIENT-FORK:END
-    // SCIENT-FORK:START — A write waits while the person uses the tab and goes on once they
-    // pause. A use that outlasts the call's time is handed back, for the agent to look again.
     const writes = !onlyReads(request);
     if (writes && !(tab.control.agentId === null && personRun(request.agentSessionId))) {
       await tab.human.waitForPerson(deadlineMs - 1000);
       if (tab.human.busy)
         throw new BrowserControlInterrupted({
           reason: "humanControl",
-          message: tab.human.guidance,
+          // An open dialog blocks the look the guidance asks for.
+          message: tab.dialog
+            ? "A human controls this tab and its dialog. Call preview_dialog again once they pause."
+            : tab.human.guidance,
         });
     }
     // A person at a streamed view reserves control synchronously. Once they pause or leave, the
@@ -4148,8 +4185,11 @@ const make = Effect.gen(function* () {
           temporary.landing === 0 &&
           temporary.pressedButtons.size === 0 &&
           temporary.pressedKeys.size === 0
-        )
-          await temporary.returnControl();
+        ) {
+          // The handback drains the work ahead, which can outlast this request. It goes on then.
+          const deadline = startDeadline(deadlineMs, "handback");
+          await Promise.race([temporary.returnControl(), deadline.passed]).finally(deadline.clear);
+        }
       });
     }
     // The person left a page dialog open and paused: an answer is the agent's to give. Control
@@ -4169,6 +4209,66 @@ const make = Effect.gen(function* () {
         )
           void temporary.returnControl().catch(Function.constVoid);
       });
+  };
+  // SCIENT-FORK:END
+
+  const requireTab = async (
+    request: PreviewAutomationRequest,
+    // SCIENT-FORK:START — a recording start still waiting for the person has not joined the queue.
+    deadlineMs: number,
+    signInInspection: boolean,
+    // SCIENT-FORK:END
+  ) => {
+    if (!request.agentSessionId)
+      throw new BrowserControlInterrupted({
+        message: "The agent session is missing. Reconnect the provider.",
+      });
+    const owned = [...tabs.values()].filter(
+      (tab) => tab.threadId === request.threadId && tab.control.agentId === request.agentSessionId,
+    );
+    if (!request.tabIdExplicit && owned.length > 1)
+      throw new BrowserControlInterrupted({
+        message:
+          "Multiple tabs belong to this agent session. Pass a tabId from preview_open or preview_status tabs.",
+        reason: "tabRequired",
+      });
+    const tab =
+      request.tabId === undefined
+        ? latestThreadTab(request.threadId, request.agentSessionId)
+        : // SCIENT-FORK: A tab whose page can't start is not missing: say why, and keep it.
+          await runPromise(
+            findTab(request.threadId, request.tabId).pipe(
+              Effect.catchTags({
+                ServerBrowserTabNotFoundError: () => Effect.void,
+                ServerBrowserLaunchError: (error) =>
+                  Effect.fail(ServerBrowserPage.toOperationError(error.cause)),
+              }),
+            ),
+          );
+    if (!tab) {
+      throw new ServerBrowserPage.ServerBrowserOperationError({
+        tag: "PreviewAutomationTabNotFoundError",
+        message: "No server preview tab is open for this thread. Call preview_open first.",
+      });
+    }
+    if (
+      // SCIENT-FORK:START — any agent of the thread acts in any of its tabs, as the person can,
+      // and closes one when asked. Scient's own cleanup closes only its own tabs.
+      request.operation === "close" &&
+      !agentAskedToClose(request) &&
+      // SCIENT-FORK:END
+      !tab.control.agentMayAct(request.agentSessionId)
+    )
+      throw new BrowserControlInterrupted({
+        // SCIENT-FORK: only a close is refused now.
+        message: "This tab belongs to another agent session.",
+        reason: "agentMismatch",
+      });
+    // SCIENT-FORK:START — Scient Browser: a keyed request acts only in a tab of its bound store.
+    await checkTabBinding(tab, request);
+    // SCIENT-FORK:END
+    // SCIENT-FORK:START
+    await yieldToPerson(tab, request, deadlineMs, signInInspection);
     if (tab.wake) await wakeTab(tab, request, deadlineMs);
     // SCIENT-FORK:END
     return tab;
@@ -4245,6 +4345,25 @@ const make = Effect.gen(function* () {
     assertCurrent();
     return assertCurrent;
   };
+  /**
+   * Stop cancels pending agent input, including a requested tab close. Scient's own cleanup
+   * still finishes what it began.
+   */
+  const refuseAfterStop = (
+    request: PreviewAutomationRequest & {
+      readonly [PreviewAutomationBroker.callerSignal]?: AbortSignal;
+    },
+  ) => {
+    if (
+      request[PreviewAutomationBroker.callerSignal]?.aborted &&
+      !onlyReads(request) &&
+      !scientOwnWork(request) &&
+      request.scientSignIn !== true
+    )
+      throw new BrowserControlInterrupted({
+        message: "The call was stopped, so nothing more was sent.",
+      });
+  };
   // SCIENT-FORK:END
 
   // SCIENT-FORK: Record the same implicit target requireTab picks before a handoff can change it.
@@ -4254,6 +4373,8 @@ const make = Effect.gen(function* () {
   const runOperation = async (
     request: PreviewAutomationRequest & {
       readonly [PreviewAutomationBroker.onEvaluationTarget]?: (tabId: string) => void;
+      // SCIENT-FORK
+      readonly [PreviewAutomationBroker.callerSignal]?: AbortSignal;
     },
     deadlineMs: number,
     signal: AbortSignal,
@@ -4272,6 +4393,7 @@ const make = Effect.gen(function* () {
       // Closed as it is, without a page.
       const own = sleeping?.automationOwner === request.agentSessionId;
       if (sleeping && (own || agentAskedToClose(request))) {
+        if (agentAskedToClose(request)) refuseAfterStop(request);
         await runPromise(manager.close({ threadId: request.threadId, tabId: sleeping.tabId }));
         return {};
       }
@@ -4405,6 +4527,8 @@ const make = Effect.gen(function* () {
           ? undefined
           : (binding?.binding.profileId ?? resolveOpenProfile(open.profileId));
         // SCIENT-FORK:END
+        // SCIENT-FORK
+        refuseAfterStop(request);
         if (!existing) closeIdleAgentTabs();
         const tab =
           existing ??
@@ -4430,7 +4554,8 @@ const make = Effect.gen(function* () {
                 ...(binding === undefined ? {} : { binding }),
                 // SCIENT-FORK:END
               },
-              { reclaimIdleSlot: true },
+              // SCIENT-FORK
+              { reclaimIdleSlot: true, checkOpen: () => refuseAfterStop(request) },
             ),
           ));
         if (existing?.dialog)
@@ -4439,10 +4564,30 @@ const make = Effect.gen(function* () {
               "A browser dialog is pending. Read preview_status and use preview_dialog first.",
             reason: "dialogPending",
           });
-        // SCIENT-FORK:START — Scient Accounts: nothing from a tab where a code Scient typed may show.
+        // SCIENT-FORK:START — The person in a tab it reuses goes first, as for any other step.
+        if (existing) await yieldToPerson(existing, request, deadlineMs);
+        // Scient Accounts: nothing from a tab where a code Scient typed may show.
         if (existing?.wake) await wakeTab(existing, request, deadlineMs);
         const agentSessionId = request.agentSessionId;
-        const assertCurrent = writeGuard(tab, request);
+        // Once the page is open, a person who began using it keeps it as they have it. The agent
+        // still gets the tab, whose status asks it to look first.
+        let opened = existing === undefined;
+        const keptByPerson = async (cause: unknown) => {
+          if (
+            !opened ||
+            !isControlInterrupted(cause) ||
+            (cause.reason !== "humanControl" && cause.reason !== "interrupted")
+          )
+            throw cause;
+          const status = await statusWithTitle(tab, agentSessionId);
+          return download === undefined ? status : { ...status, download };
+        };
+        let assertCurrent: () => void;
+        try {
+          assertCurrent = writeGuard(tab, request);
+        } catch (cause) {
+          return await keptByPerson(cause);
+        }
         // A sign-in joins an agent's tab whose person is still at its streamed view: joining only
         // observes, and its first look waits for their pause.
         const joinsPerson =
@@ -4473,16 +4618,22 @@ const make = Effect.gen(function* () {
                 reason: "dialogPending",
               });
             if (existing) {
-              // SCIENT-FORK:START
-              if (url)
-                download = await navigate(
-                  tab,
-                  url,
-                  "load",
-                  navigationTimeout,
-                  undefined,
-                  assertCurrent,
-                );
+              // SCIENT-FORK:START — A navigation held for the person is refused if they go on.
+              if (url) {
+                const input = keepInterruption(() => {
+                  refuseAfterStop(request);
+                  assertCurrent();
+                });
+                tab.guardInput = input.check;
+                try {
+                  download = await input.run(() =>
+                    navigate(tab, url, "load", navigationTimeout, undefined, input.check),
+                  );
+                } finally {
+                  tab.guardInput = Function.constVoid;
+                }
+                opened = true;
+              }
               // SCIENT-FORK:END
             } else {
               // A failed open returns no tabId; a leftover hidden tab would block later reuse.
@@ -4512,7 +4663,12 @@ const make = Effect.gen(function* () {
                     // SCIENT-FORK:END
                     throw cause;
                   }
-                  // SCIENT-FORK: A person may have started using the tab during its first load.
+                  // SCIENT-FORK: Even a short gesture makes this the person's tab to keep.
+                  if (tab.human.usedByPerson)
+                    throw new BrowserControlInterrupted({
+                      reason: "humanControl",
+                      message: tab.human.guidance,
+                    });
                   assertCurrent();
                   await runPromise(manager.close({ threadId: tab.threadId, tabId: tab.tabId }));
                   dropTab(tab, false);
@@ -4521,6 +4677,7 @@ const make = Effect.gen(function* () {
             }
             const reveal = open.open ?? open.show;
             // SCIENT-FORK:START — explicit hidden opens also publish a fresh presentation intent.
+            refuseAfterStop(request);
             assertCurrent();
             const { offscreen } = await runPromise(
               manager.requestReveal({
@@ -4563,7 +4720,8 @@ const make = Effect.gen(function* () {
           },
           deadlineMs,
           Boolean(existing && url),
-        );
+          // SCIENT-FORK
+        ).catch(keptByPerson);
       }
       case "recordingStop": {
         if (
@@ -4671,6 +4829,7 @@ const make = Effect.gen(function* () {
         });
       // SCIENT-FORK:START — Scient Accounts: nothing from a tab where a code Scient typed may show.
       return offPrivateHistory(tab, request, async () => {
+        if (agentAskedToClose(request)) refuseAfterStop(request);
         assertCurrent();
         await runPromise(manager.close({ threadId: tab.threadId, tabId: tab.tabId }));
         dropTab(tab, false);
@@ -4694,6 +4853,7 @@ const make = Effect.gen(function* () {
       const { dialogId, accept, promptText, authChallengeId } = response;
       // SCIENT-FORK:START — Scient Accounts: nothing from a tab where a code Scient typed may show.
       return offPrivateHistory(tab, request, async () => {
+        refuseAfterStop(request);
         assertCurrent();
         // A dialog the person left: the agent reads what it asks before answering it.
         const left = tab.dialog;
@@ -4746,7 +4906,10 @@ const make = Effect.gen(function* () {
           !signInRead &&
           (request.operation !== "evaluate" || request.scientAgentScript === true);
         // SCIENT-FORK:START
-        const input = keepInterruption(assertCurrent);
+        const input = keepInterruption(() => {
+          refuseAfterStop(request);
+          assertCurrent();
+        });
         tab.guardInput = input.check;
         tab.inputDeadline = Date.now() + (deadlineMs - performance.now());
         // SCIENT-FORK:END
@@ -4755,9 +4918,9 @@ const make = Effect.gen(function* () {
           // SCIENT-FORK:START — Scient Accounts: no agent operation where a code Scient typed may show.
           const execute = () =>
             offPrivateHistory(tab, request, () => {
-              assertCurrent();
+              input.check();
               return input.run(() =>
-                executeTabOperation(tab, request, deadlineMs, signal, assertCurrent),
+                executeTabOperation(tab, request, deadlineMs, signal, input.check),
               );
             });
           // A failed or withheld snapshot cannot hand the page back.
@@ -4831,7 +4994,10 @@ const make = Effect.gen(function* () {
 
   const executeTabOperation = async (
     tab: ServerTab,
-    request: PreviewAutomationRequest,
+    // SCIENT-FORK: A cancelled script or wait leaves the tab's queue at once.
+    request: PreviewAutomationRequest & {
+      readonly [PreviewAutomationBroker.callerSignal]?: AbortSignal;
+    },
     deadlineMs: number,
     signal: AbortSignal,
     // SCIENT-FORK:START
@@ -4860,7 +5026,7 @@ const make = Effect.gen(function* () {
           assertCurrent,
         );
       case "accountWaitForLoad":
-        return waitForAccountPage(tab.page, input, request.timeoutMs);
+        return waitForAccountPage(tab.page, input, timeoutMs);
       case "accountHistory":
         return accountHistory(tab.page, tab.cdp, input);
       // SCIENT-FORK:END
@@ -4979,6 +5145,7 @@ const make = Effect.gen(function* () {
           ...tab,
           renderScale: tab.desktop ? "display" : RENDER_SCALE,
           // SCIENT-FORK
+          deadlineMs,
           query: snapshotInput?.query,
           otherBytes: snapshotInput?.otherBytes,
           fullScreenshot: snapshotInput?.fullScreenshot,
@@ -5032,9 +5199,15 @@ const make = Effect.gen(function* () {
         const generation = tab.navigationGeneration;
         // SCIENT-FORK:END
         // SCIENT-FORK
-        const { downloadLink } = await recordAction(tab, "click", () =>
+        const { downloadLink, pending } = await recordAction(tab, "click", () =>
           // SCIENT-FORK
-          ServerBrowserPage.click(tab.page, clickInput, pointerFor(tab), assertCurrent),
+          ServerBrowserPage.click(
+            tab.page,
+            clickInput,
+            pointerFor(tab),
+            assertCurrent,
+            request[PreviewAutomationBroker.callerSignal],
+          ),
         );
         // SCIENT-FORK:START — Scient Browser: a click that downloads returns the file.
         // A dialog the click opened stops the page until it is answered.
@@ -5049,7 +5222,8 @@ const make = Effect.gen(function* () {
             (tab.navigationGeneration > generation &&
               tab.settledGeneration < tab.navigationGeneration),
         );
-        return download === undefined ? undefined : { download };
+        if (download !== undefined) return { download };
+        return pending ? { observationWarning: ServerBrowserPage.CLICK_PENDING } : undefined;
         // SCIENT-FORK:END
       }
       case "hover":
@@ -5161,12 +5335,19 @@ const make = Effect.gen(function* () {
             // answer, which may name a job to wait on, must reach the broker before it gives up.
             Math.max(1, timeoutMs - EVALUATE_ANSWER_MARGIN_MS),
             // SCIENT-FORK:END
-            // SCIENT-FORK
+            // SCIENT-FORK:START
             assertCurrent,
+            request[PreviewAutomationBroker.callerSignal],
+            // SCIENT-FORK:END
           )
         );
       case "waitFor":
-        return ServerBrowserPage.waitFor(tab.page, input as PreviewAutomationWaitForInput);
+        return ServerBrowserPage.waitFor(
+          tab.page,
+          input as PreviewAutomationWaitForInput,
+          // SCIENT-FORK
+          request[PreviewAutomationBroker.callerSignal],
+        );
       case "recordingStart": {
         const recording = await startRecording(tab, signal);
         return { tabId: tab.tabId, recording: true, startedAt: recording.startedAt };
@@ -5257,6 +5438,8 @@ const make = Effect.gen(function* () {
         runFork(desktopChannel.closeWindow({ threadId: event.threadId, tabId: event.tabId }));
       // SCIENT-FORK:END
       if (event.type === "closed" && !tab && pendingTabs.has(key)) closedPendingTabs.add(key);
+      // SCIENT-FORK
+      if (event.type === "closed" && !tab && detachedDownloads.has(key)) removeDownloads(key);
       if (!tab) return;
       if (event.type === "closed") {
         closedSessions.add(key);

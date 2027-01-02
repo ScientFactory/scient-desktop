@@ -7,7 +7,13 @@ import { BrowserProfileId } from "@t3tools/contracts/browserProfile";
 import { expect, it } from "@effect/vitest";
 import * as Redacted from "effect/Redacted";
 import { foldStoredAccounts, withStoredAccountsFolded } from "./AccountPersistence.ts";
-import { isSignInTab, isUniversitySignInService, withSignInService } from "./signInTabs.ts";
+import {
+  isSignInTab,
+  isUniversityPage,
+  isUniversitySignInService,
+  onUniversitySignIn,
+  withSignInService,
+} from "./signInTabs.ts";
 
 const ID = AccountId.make("acc_university1");
 const SIGN_IN = "https://login.microsoftonline.com";
@@ -155,4 +161,31 @@ it("keeps OpenAthens out of scripts for a university that signs in there", () =>
   expect(isUniversitySignInService([university()], "https://login.example.org/")).toBe(true);
   expect(isUniversitySignInService([university()], "https://moodle.example.edu/my")).toBe(false);
   expect(isUniversitySignInService([], "https://login.example.org/")).toBe(false);
+});
+
+it("keeps the managed proxy's pages out of scripts, journals included", () => {
+  const journal = "https://www-chronicle-com.eu1.proxy.openathens.net/article/politics";
+  expect(isUniversitySignInService([university()], journal)).toBe(true);
+  // Already brought in through the university: never sent round again.
+  expect(isUniversityPage({ sites: ["example.edu"] }, journal)).toBe(true);
+});
+
+it("keeps a proxied site's identity pages private, with no sign-in under way or learned", () => {
+  for (const url of [
+    "https://www-journal-org.eu1.proxy.openathens.net/saml2/acs",
+    "https://www-journal-org.eu1.proxy.openathens.net/adfs/ls/?wa=wsignin1.0",
+    "https://www-journal-org.eu1.proxy.openathens.net/Shibboleth.sso/Session",
+    "https://www-journal-org.eu1.proxy.openathens.net/idp/profile/SAML2/Redirect/SSO",
+    "https://www-journal-org.eu1.proxy.openathens.net/cas/",
+    "https://ijmed.org.us1.proxy.openathens.net/simplesaml/module.php",
+  ]) {
+    // regression: only an address named like a login counted, so these opened to agents.
+    expect(onUniversitySignIn([], url), url).toBe(true);
+    expect(onUniversitySignIn([university()], url), url).toBe(true);
+  }
+  // The same words in an article's address name no service.
+  for (const path of ["/article/saml2-explained", "/adfs-migration", "/journal/cas", "/"])
+    expect(onUniversitySignIn([], `https://www-journal-org.eu1.proxy.openathens.net${path}`)).toBe(
+      false,
+    );
 });

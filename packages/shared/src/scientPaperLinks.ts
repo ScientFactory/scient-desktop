@@ -108,6 +108,14 @@ export function libraryLink(proxyUrl: string) {
 export const openAthensLink = (domain: string, articleUrl: string) =>
   `https://go.openathens.net/redirector/${encodeURIComponent(domain)}?url=${encodeURIComponent(articleUrl)}`;
 
+/**
+ * A site OpenAthens' managed proxy shows at its own address, such as
+ * `www-nature-com.eu1.proxy.openathens.net`: the site's page, not OpenAthens'. The proxy's own
+ * hosts, where it signs a reader in, name no site before the region.
+ */
+export const openAthensProxiedSite = (url: URL) =>
+  /^(?:[a-z0-9-]+\.)+[a-z]{2}\d+\.proxy\.openathens\.net$/u.test(url.hostname);
+
 /** The person's own OpenAthens page; it asks the university to sign them in when it has to. */
 const OPEN_ATHENS_HOME = "https://my.openathens.net";
 

@@ -66,6 +66,14 @@ export const explicitReveal = Symbol("explicitReveal");
 // Only the in-process browser can report its resolved tab separately from page data.
 export const onEvaluationTarget = Symbol("onEvaluationTarget");
 
+// SCIENT-FORK:START
+/**
+ * Aborts once nobody waits for the request's answer: the call was cancelled, or timed out. Only the
+ * in-process browser can be told.
+ */
+export const callerSignal = Symbol("callerSignal");
+// SCIENT-FORK:END
+
 export interface PreviewAutomationInvokeInput {
   // SCIENT-FORK:START — Scient callers pass the transport-neutral invocation scope.
   readonly scope: AgentInvocationContext.AgentInvocationScope;
@@ -358,6 +366,10 @@ const classifyResponseError = (
         ...context,
         ...remoteDiagnostics,
         ...(Option.isSome(reason) ? { reason: reason.value } : {}),
+        // SCIENT-FORK: what the agent should do next, which the reason alone doesn't say.
+        ...(context.clientId === SERVER_BROWSER_AUTOMATION_CLIENT_ID && error.message !== ""
+          ? { guidance: truncateReason(error.message) }
+          : {}),
       });
     }
     case "PreviewAutomationInvalidSelectorError": {
@@ -633,7 +645,11 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
           };
           // A person using the tab is told apart from a failure, as in the server browser.
           return isBrowserControlInterrupted(error)
-            ? new PreviewAutomationControlInterruptedError({ ...failure, reason: error.reason })
+            ? new PreviewAutomationControlInterruptedError({
+                ...failure,
+                reason: error.reason,
+                guidance: truncateReason(error.message),
+              })
             : new PreviewAutomationExecutionError({
                 ...failure,
                 reason: truncateReason(
@@ -778,6 +794,8 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
       return { ...next, pending };
     });
     const awaitResponse = Effect.fn("PreviewAutomationBroker.awaitResponse")(function* () {
+      // SCIENT-FORK
+      const caller = yield* Effect.abortSignal;
       const offered = yield* SynchronizedRef.modifyEffect(state, (current) => {
         // Serialize generation checks and offers with queue closure; routes can outlive eviction.
         if (
@@ -801,6 +819,11 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
                   },
                 }
               : {}),
+            // SCIENT-FORK:START
+            ...(connection.clientId === SERVER_BROWSER_AUTOMATION_CLIENT_ID
+              ? { [callerSignal]: caller }
+              : {}),
+            // SCIENT-FORK:END
             tabIdExplicit: input.tabId !== undefined,
             agentSessionId: hostAssignmentKey(input.scope),
             // SCIENT-FORK:START — Never derive this from a page or model-supplied input.
@@ -825,9 +848,14 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
         return yield* new PreviewAutomationRequestQueueClosedError(requestContext);
       }
       // The browser timer starts on delivery; allow its timeout response before evicting the host.
-      const responseTimeoutMs =
-        input.updateCurrentTab === false ? timeoutMs : timeoutMs + HOST_RESPONSE_GRACE_MS;
-      const result = yield* Deferred.await(deferred).pipe(Effect.timeoutOption(responseTimeoutMs));
+      // SCIENT-FORK:START — The grace is its own timer. macOS counts sleep, so after one a single
+      // timer is overdue together with the browser's, and would end the call before the browser
+      // could answer.
+      const response = Deferred.await(deferred);
+      let result = yield* response.pipe(Effect.timeoutOption(timeoutMs));
+      if (Option.isNone(result) && input.updateCurrentTab !== false)
+        result = yield* response.pipe(Effect.timeoutOption(HOST_RESPONSE_GRACE_MS));
+      // SCIENT-FORK:END
       return yield* Option.match(result, {
         // The enclosing operation owns the span for this inline handler.
         onNone: Effect.fnUntraced(function* () {
@@ -886,6 +914,8 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
         ...(assignment.tabId === tabId ? { tabId: undefined } : {}),
       }));
     const result = yield* awaitResponse().pipe(
+      // SCIENT-FORK: ends the caller's signal with the wait.
+      Effect.scoped,
       Effect.ensuring(removePending),
       Effect.catchTags({
         PreviewAutomationTabNotFoundError: Effect.fnUntraced(function* (error) {

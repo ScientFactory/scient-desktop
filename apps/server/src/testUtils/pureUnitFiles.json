@@ -417,7 +417,6 @@
   "src/preview/PreviewBrowserHost.test.ts",
   "src/preview/PreviewFrameWindow.test.ts",
   "src/preview/ServerBrowserStream.scient.test.ts",
-  "src/preview/SessionControl.scient.test.ts",
   "src/preview/SessionControl.test.ts",
   "src/preview/ThreadBrowser.test.ts",
   "src/preview/http.test.ts",
