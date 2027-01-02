@@ -1074,6 +1074,17 @@ export function createInkSession(
       const last = step.at + before.length - 1;
       const end = start(last) + before.at(-1)!.source.length;
       if (at < end && !project.map({ snapshotId: snapshot.id, assembled: { from: at, to: end } })) {
+        // A parent can open the table that owns a row in another file.
+        // A verified literal field in that row is still a local write.
+        if (
+          range &&
+          step.fieldRange &&
+          project.map({
+            snapshotId: snapshot.id,
+            assembled: { from: at + range.from, to: at + range.to },
+          })
+        )
+          return write(step, "edit", range, group);
         // An include can add a separator, or consume one when the file becomes
         // empty. Rebuild from the accepted source and keep the host's physical
         // inverses, never a diff of the flattened text.
@@ -1351,16 +1362,66 @@ export function createInkSession(
     replaceSelection,
     paste,
     selectedRange: selectedBlockRange,
-  } = createClipboard(edit, (entry, point, text, deleting) => {
-    const changed = prepareField(entry, point, text, deleting);
+  } = createClipboard(edit, literalEdit);
+
+  function literalEdit(entry: Entry, from: InkPoint, to: InkPoint, text: string, group?: object) {
+    if (from.block !== to.block || from.field !== to.field || entry.view.listing) return;
+    const field = entry.view.fields[from.field];
+    if (!field) return;
+    const value = field.text.slice(0, from.caret) + text + field.text.slice(to.caret);
+    if (
+      !value &&
+      !field.address &&
+      !entry.view.slide &&
+      !entry.textArgumentRanges?.has(entry.ranges[from.field]!)
+    )
+      return;
+    const point = { ...from, caret: from.caret + text.length };
+    const changed = prepareField(entry, point, value, !text);
     if (!changed) return;
     const { next } = changed;
-    const caret = Math.min(
+    point.caret = Math.min(
       next.view.fields[point.field]!.text.length,
       Math.max(0, point.caret - (changed.leading ?? 0)),
     );
-    return { next, point: { ...point, caret } };
-  });
+    const offset = entry.ranges[from.field]!;
+    return commitField(entry, from, point, value, changed, field.math ? undefined : group, {
+      prefix: offset + from.caret,
+      suffix: entry.source.length - offset - to.caret,
+    });
+  }
+
+  // Typing, pasting and deleting within a field have identical ownership and
+  // history rules. Retain the original selection if it crosses file boundaries.
+  function commitField(
+    current: Entry,
+    before: InkPoint,
+    after: InkPoint,
+    text: string,
+    changed: NonNullable<ReturnType<typeof prepareField>>,
+    group?: object,
+    selection?: Step["selection"],
+  ) {
+    const { from, to, next, replacement } = changed;
+    return commit(
+      {
+        at: before.block,
+        ...(from < to && replacement.length
+          ? { fieldRange: { from, beforeEnd: to, afterEnd: from + replacement.length } }
+          : {}),
+        ...(selection && { selection }),
+        before: { point: before, items: [current] },
+        after: { point: after, items: [next] },
+      },
+      {
+        from,
+        to,
+        text: replacement,
+        tail: group && replacement === text ? text.length - after.caret : undefined,
+      },
+      group,
+    );
+  }
   const touchesTitle = (from: InkPoint, to: InkPoint) =>
     !!blocks[from.block]?.title || !!blocks[to.block]?.title;
   function selectedRange(selected: Parameters<typeof selectedBlockRange>[0]) {
@@ -2159,28 +2220,17 @@ export function createInkSession(
       }
       const changed = prepareField(current, point, text);
       if (!changed) return false;
-      const { caret, field: k } = point;
-      const field = current.view.fields[k]!;
-      const { from, to, next } = changed;
+      const field = current.view.fields[point.field]!;
       const prior = Math.max(
         0,
-        Math.min(field.text.length, caret + field.text.length - text.length),
+        Math.min(field.text.length, point.caret + field.text.length - text.length),
       );
-      return commit(
-        {
-          at: i,
-          ...(from < to && changed.replacement.length
-            ? { fieldRange: { from, beforeEnd: to, afterEnd: from + changed.replacement.length } }
-            : {}),
-          before: { point: { ...point, caret: prior }, items: [current] },
-          after: { point: { ...point }, items: [next] },
-        },
-        {
-          from,
-          to,
-          text: changed.replacement,
-          tail: typingGroup && changed.replacement === text ? text.length - caret : undefined,
-        },
+      return commitField(
+        current,
+        { ...point, caret: prior },
+        { ...point },
+        text,
+        changed,
         typingGroup,
       );
     },

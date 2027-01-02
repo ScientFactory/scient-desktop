@@ -216,12 +216,14 @@ export function pointByteOffset(entry: Entry, fieldIdx: number, caret: number): 
 
 export function createClipboard(
   edit: EditContext,
-  prepareLiteral: (
+  // Undefined means the field cannot take this edit. Never retry a rejected write.
+  literalEdit: (
     entry: Entry,
-    point: InkPoint,
-    value: string,
-    deleting: boolean,
-  ) => { next: Entry; point: InkPoint } | undefined,
+    from: InkPoint,
+    to: InkPoint,
+    text: string,
+    typingGroup?: object,
+  ) => boolean | undefined,
 ) {
   const { blocks, owner, start, compile, compileFresh, commit } = edit;
   function checkProjectOwnership(fromBlock: number, toBlock: number): boolean {
@@ -1232,56 +1234,6 @@ export function createClipboard(
         before: { point: from, items: [entry] },
         after: { point: { block: from.block, field: target, caret: 0 }, items: [next] },
       })
-    );
-  }
-
-  // A literal edit stays inside one source field. Reuse typing's projection
-  // and neighbor checks when a container cannot be parsed in isolation.
-  // Undefined means no applicable edit. A rejected commit must never retry.
-  function literalEdit(
-    entry: Entry,
-    from: InkPoint,
-    to: InkPoint,
-    text: string,
-    typingGroup?: object,
-  ) {
-    if (from.block !== to.block || from.field !== to.field || entry.view.listing) return;
-    const field = entry.view.fields[from.field];
-    if (!field) return;
-    const value = field.text.slice(0, from.caret) + text + field.text.slice(to.caret);
-    if (
-      !value &&
-      !field.address &&
-      !entry.view.slide &&
-      !entry.textArgumentRanges?.has(entry.ranges[from.field]!)
-    )
-      return;
-    const changed = prepareLiteral(
-      entry,
-      { ...from, caret: from.caret + text.length },
-      value,
-      !text,
-    );
-    if (!changed) return;
-    const { next, point } = changed;
-    const offset = entry.ranges[from.field]!;
-    const group = field.math ? undefined : typingGroup;
-    return commit(
-      {
-        at: from.block,
-        ...(group
-          ? {
-              selection: {
-                prefix: offset + from.caret,
-                suffix: entry.source.length - offset - to.caret,
-              },
-            }
-          : {}),
-        before: { point: from, items: [entry] },
-        after: { point, items: [next] },
-      },
-      undefined,
-      group,
     );
   }
 

@@ -305,6 +305,37 @@ it("replaces from the parent into an input and undoes both files in one step", (
   expect(f.chapter.getSnapshot().draftSource).toBe("dy.");
 });
 
+it.each(["paste", "delete", "type", "insert"] as const)(
+  "can %s within a table row owned by an included file",
+  (kind) => {
+    const main = "\\begin{tabular}{cc}\n\\input{chapter}\n\\end{tabular}";
+    const chapter = "a&Blue dots\\\\\nb&Green";
+    using f = multiOwnerFixture(main, chapter);
+    const { paper } = open(f);
+    const field = paper.block(0).fields.findIndex((item) => item.text === "Blue dots");
+    expect(field).toBeGreaterThanOrEqual(0);
+    const start = { block: 0, field, caret: 0 },
+      end = { ...start, caret: kind === "insert" ? 0 : 4 };
+    const value = kind === "delete" ? "" : "Red";
+    const group = kind === "type" ? {} : undefined;
+    const saved =
+      kind === "paste" || kind === "insert"
+        ? paper.paste!(paper.revision, start, end, { plain: value })
+        : paper.replaceSelection!(paper.revision, start, end, value, undefined, group);
+    expect(saved).toBe(true);
+    expect(f.root.getSnapshot().draftSource).toBe(main);
+    if (group)
+      expect(paper.replace(paper.revision, { ...start, caret: 4 }, "Reds dots", group)).toBe(true);
+    const edited = chapter.replace("Blue", kind === "insert" ? "RedBlue" : group ? "Reds" : value);
+    expect(f.chapter.getSnapshot().draftSource).toBe(edited);
+    expect(paper.history(false)).toBe(true);
+    expect(f.chapter.getSnapshot().draftSource).toBe(chapter);
+    expect(f.root.getSnapshot().draftSource).toBe(main);
+    expect(paper.history(true)).toBe(true);
+    expect(f.chapter.getSnapshot().draftSource).toBe(edited);
+  },
+);
+
 it("preserves both endpoints of a plain paste in one paragraph spanning two files", () => {
   using f = multiOwnerFixture("Lead \\input{chapter}\n\nEnd.");
   const { paper } = open(f);
