@@ -210,6 +210,7 @@ export async function makeProject({ dir, files, commits = 3 }) {
 
 export async function startServer({ target, home, base }) {
   const env = isolatedEnv({ home, base });
+  env.PROBE_READ_ONE = ["turn","both"].includes(process.env.VARIANT) ? "1" : "0";
   const port = await freePort();
   const errors = path.join(home, "server-stderr.log");
   const spawnedAt = performance.now();

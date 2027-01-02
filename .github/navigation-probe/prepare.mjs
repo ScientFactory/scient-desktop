@@ -13,10 +13,44 @@ for (const tree of ['candidate','reference']){
   const run='  const onInterruptStable = useStableCallback(onInterrupt);';
   patch(tree,view,run,run+'\n  globalThis.__stopNote?.(canInterruptRunningThread ? "view-running":"view-idle");');
 }
-patch('candidate','components/chat/useStreamingBlockEntrance.ts','if (reducedMotion?.matches) return;', 'if (reducedMotion?.matches || globalThis.__skipReveal) return;');
-patch('candidate','components/ChatView.tsx','canInterruptRunningThread ? routeThreadDetailRef : null,\n    selectInterrupts,','!globalThis.__direct && canInterruptRunningThread ? routeThreadDetailRef : null,\n    selectInterrupts,');
-patch('candidate','components/ChatView.tsx','const { isStopping, onInterrupt } = useStopGeneration({','const stopHook = useStopGeneration({');
-patch('candidate','components/ChatView.tsx','  const onInterruptStable = useStableCallback(onInterrupt);',`
-  const isStopping = !globalThis.__direct && stopHook.isStopping;
-  const onInterrupt = globalThis.__direct ? performInterruptStable : stopHook.onInterrupt;
-  const onInterruptStable = useStableCallback(onInterrupt);`);
+for (const tree of ['candidate','reference']){
+  const entry='export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps) {';
+  patch(tree,'components/chat/ChatComposer.tsx',entry,entry+'\n  globalThis.__observeProps?.("composer",props);');
+  const footer='  return (\n    <>\n      <ComposerPrimaryActions';
+  patch(tree,'components/chat/ComposerFooterControls.tsx',footer,'  globalThis.__observeProps?.("footer",props);\n'+footer);
+}
+const composer='components/chat/ChatComposer.tsx';
+patch('candidate',composer,'  useLayoutEffect,\n  useRef,','  useLayoutEffect,\n  useMemo,\n  useRef,');
+const child=`<OwnerRoomAgentToggle
+                        threadRef={
+                          props.activeThreadShell !== null && activeThreadId
+                            ? { environmentId, threadId: activeThreadId }
+                            : null
+                        }
+                      />`;
+const marker='  const primaryEnvironmentId = usePrimaryEnvironmentId();';
+patch('candidate',composer,marker,`
+  const roomThread = props.activeThreadShell !== null && activeThreadId ? activeThreadId : null;
+  const cachedRoomAction = useMemo(() => (
+    <OwnerRoomAgentToggle threadRef={roomThread ? {environmentId, threadId: roomThread} : null} />
+  ), [environmentId,roomThread]);
+`+marker);
+patch('candidate',composer,child,'{globalThis.__stableFooter ? cachedRoomAction : ('+child+')}');
+function server(file,needle,change){
+  patch('candidate','../../server/src/orchestration-v2/'+file,needle,change);
+}
+const records='      getThreadRecords: (threadId, fields, filter) =>';
+server('ProjectionStore.ts',records,`
+      probeReadTurn: readOnReader(Effect.fn("ProjectionStore.probeReadTurn")(function* (threadId, providerTurnId) {
+        const rows = yield* sql<PayloadRow>\`
+          SELECT p.payload_json FROM orchestration_v2_projection_provider_turns AS p
+          WHERE p.provider_turn_id = \${providerTurnId} AND +p.thread_id = \${threadId}
+          AND EXISTS (SELECT 1 FROM orchestration_v2_projection_threads WHERE thread_id = \${threadId})
+          LIMIT 1
+        \`;
+        return (yield* decodeRows(decodeProviderTurnPayload, threadId)(rows))[0];
+      })),
+`+records);
+const turn='    const storedProviderTurn = (threadId: ThreadId, providerTurnId: ProviderTurnId) =>';
+server('ProviderEventIngestor.ts',turn,turn+`
+      process.env.PROBE_READ_ONE === "1" ? projections.probeReadTurn(threadId,providerTurnId) :`);

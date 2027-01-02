@@ -46,9 +46,31 @@ async function runOnce(target, round) {
     const context = await browser.newContext({ viewport: { width: 1512, height: 900 }, deviceScaleFactor: 2 });
     const page = await context.newPage();
     result.variant=process.env.VARIANT||'candidate';
+    const network=await context.newCDPSession(page);
+    await network.send('Network.enable');
+    let sent,received=[];
+    network.on('Network.webSocketFrameSent',event=>{
+      if(event.response.payloadData.includes('thread.stop')){
+        sent=event.timestamp;
+        received=[];
+      }
+    });
+    network.on('Network.webSocketFrameReceived',event=>{
+      if(sent===undefined||received.length>=32)return;
+      const msg=event.response.payloadData;
+      const label=/interrupted|cancelled|interrupt_result/.test(msg)?'terminal-msg':/interrupt_request|thread.stop/.test(msg)?'request-msg':'other-msg';
+      received.push([label,Math.round(1000*(event.timestamp-sent)),msg.length]);
+    });
     await page.addInitScript(variant=>{
-      window.__skipReveal=variant==="instant"||variant==="direct";
-      window.__direct=variant==="direct";
+      window.__stableFooter=variant==="footer"||variant==="both";
+      const past=new Map();
+      window.__observeProps=(place,props)=>{
+        const prev=past.get(place);
+        past.set(place,props);
+        if(!prev || !window.__stopSample?.click || window.__stopSample.idle) return;
+        const changed=Object.keys(props).filter(k=>!Object.is(prev[k],props[k]));
+        window.__stopNote(place+":"+changed.join(","));
+      };
       window.__stopNote=label=>{
         const state=window.__stopSample;
         if(state?.click && !state.idle)state.notes.push([label,Math.round(performance.timeOrigin+performance.now()-state.click)]);
@@ -105,9 +127,11 @@ async function runOnce(target, round) {
           requestAnimationFrame(tick);
         },{once:true,capture:true})
       });
+      sent=undefined; received=[];
       await button.click({timeout:3000});
       await page.waitForFunction(()=>window.__stopSample.idle,null,{polling:"raf",timeout:15000});
       const state=await page.evaluate(()=>window.__stopSample);
+      const wire=received.slice();sent=undefined;
       await composer.click();
       const follow="probe-short-"+i;
       await page.keyboard.type(follow);
@@ -115,7 +139,7 @@ async function runOnce(target, round) {
       await page.waitForFunction(()=>[...document.querySelectorAll('[data-message-role="assistant"]')].some(el=>el.textContent.includes("ENDMARK")),null,{timeout:20000});
       const marks=fs.readFileSync(agentLog,"utf8").trim().split(String.fromCharCode(10)).map(x=>JSON.parse(x));
       const delta=(name)=>Math.round(marks.find(x=>x.step===name && x.at>=state.click && (!x.token || x.token===follow))?.at-state.click);
-      const sample={wait:i%2?2100:600,click:state.click,front:state.front,notes:state.notes,frames:state.frames,pending:state.pending?Math.round(state.pending-state.click):null, cancel:delta("cancel"), cancelled:delta("cancelled"), stopGone:Math.round(state.idle-state.click), nextPrompt:delta("prompt")};
+      const sample={wire,wait:i%2?2100:600,click:state.click,front:state.front,notes:state.notes,frames:state.frames,pending:state.pending?Math.round(state.pending-state.click):null, cancel:delta("cancel"), cancelled:delta("cancelled"), stopGone:Math.round(state.idle-state.click), nextPrompt:delta("prompt")};
       if(![sample.cancel,sample.cancelled,sample.nextPrompt].every(Number.isFinite)) throw Error("Missing provider receipt "+JSON.stringify(sample));
       result.samples.push(sample);
       log(result.variant,i,sample.cancel,sample.cancelled,sample.stopGone);
@@ -127,7 +151,7 @@ async function runOnce(target, round) {
       try{
         const x=JSON.parse(line);
         if(!Number.isFinite(x.durationMs)|| !x.startTimeUnixNano) return [];
-        if(x.durationMs<0.5&&!/interrupt|stop|settle|dispatch|publish|commit/i.test(x.name)) return [];
+        if(x.durationMs<0.5&&!/probeReadTurn|interrupt|stop|settle|dispatch|publish|commit/i.test(x.name)) return [];
         return [[x.name,Number(x.startTimeUnixNano)/1e6,x.durationMs]];
       }catch{return []}
     });

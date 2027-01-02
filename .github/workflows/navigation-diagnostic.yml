@@ -1,4 +1,4 @@
-name: Trace Stop from agent response to visible controls
+name: Isolate Stop composer renders and provider lookups
 on:
   push:
     branches: [perf/position-diagnostic-0102]
@@ -57,7 +57,7 @@ jobs:
       - name: Isolate the time after cancellation
         run: |
           failed=0
-          for trial in reference-1 candidate-1 instant-1 direct-1 direct-2 instant-2 candidate-2 reference-2; do
+          for trial in reference-1 candidate-1 footer-1 turn-1 both-1 both-2 turn-2 footer-2 candidate-2 reference-2; do
             tree=candidate
             export VARIANT="${trial%-*}"
             if [[ "$VARIANT" == reference ]]; then tree=reference; fi
@@ -68,6 +68,6 @@ jobs:
         if: "!cancelled()"
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: stop-stages
+          name: stop-isolation
           path: measurements/
           retention-days: 14
