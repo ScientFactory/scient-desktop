@@ -783,7 +783,11 @@ export function inkProse(
   end = text.length,
   depth = 0,
   proof = false,
-  options?: ParseMathOptions & { readonly literalUrls?: boolean },
+  options?: ParseMathOptions & {
+    readonly literalUrls?: boolean;
+    /** Widens trimmed text over the spaces typed at its edges. */
+    readonly typedEdges?: (range: { from: number; to: number }) => { from: number; to: number };
+  },
 ): InkNode | null {
   if (depth >= 24 || start > end) return null;
   const items: InkNode[] = [];
@@ -1357,6 +1361,8 @@ export function inkProse(
       // Inter-item whitespace belongs to the list, not an empty paragraph.
       while (itemFrom < itemTo && /\s/u.test(text[itemFrom]!)) itemFrom++;
       while (itemTo > itemFrom && /\s/u.test(text[itemTo - 1]!)) itemTo--;
+      if (options?.typedEdges)
+        ({ from: itemFrom, to: itemTo } = options.typedEdges({ from: itemFrom, to: itemTo }));
       const itemNode = inkProse(text, context, itemFrom, itemTo, depth + 1, proof, options);
       if (itemNode)
         listItems.push(trailing ? { kind: "row", items: [itemNode, trailing] } : itemNode);

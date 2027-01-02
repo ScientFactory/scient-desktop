@@ -9,7 +9,7 @@ const figure = (caption: string) =>
 
 function open(body: string, eol = "\n", type = "article") {
   const source =
-    `\\documentclass{${type}}\n\\usepackage{booktabs,multirow,longtable,graphicx}\n\\begin{document}\n${body}\n\\end{document}`.replaceAll(
+    `\\documentclass{${type}}\n\\usepackage{booktabs,multirow,longtable,graphicx,algorithm,algpseudocode}\n\\newtheorem{theorem}{Theorem}\n\\begin{document}\n${body}\n\\end{document}`.replaceAll(
       "\n",
       eol,
     );
@@ -79,6 +79,23 @@ it.each([
   ["table caption with a label", captioned("Plain Target\\label{t}")],
   ["figure caption", figure("Plain Target")],
   ["figure caption before a line break", figure("Plain Target\n")],
+  ["list item", "\\begin{itemize}\n\\item Target\n\\item Last\n\\end{itemize}"],
+  ["last list item", "\\begin{enumerate}\n\\item First\n  \\item $x$ Target\n\\end{enumerate}"],
+  [
+    "nested list item",
+    "\\begin{itemize}\n\\item A\n\\begin{itemize}\n\\item Target\n\\end{itemize}\n\\end{itemize}",
+  ],
+  [
+    "second paragraph of a list item",
+    "\\begin{itemize}\n\\item A\n\n$y$ Target\n\\item B\n\\end{itemize}",
+  ],
+  [
+    "list in a theorem",
+    "\\begin{theorem}\nA\n\\begin{itemize}\n\\item Target\n\\end{itemize}\n\\end{theorem}",
+  ],
+  ["description", "\\begin{description}\n\\item[A] Target\n\\item[B] C\n\\end{description}"],
+  ["description label", "\\begin{description}\n\\item[Target] B\n\\end{description}"],
+  ["algorithm step", "\\begin{algorithmic}\n\\State Target\n\\State y\n\\end{algorithmic}"],
 ])("types a space and a word in a %s, key by key, and takes each key back", (_name, body) => {
   for (const eol of ["\n", "\r\n"]) {
     const f = open(body, eol);
@@ -158,4 +175,55 @@ it("edits a cell whose source holds several spaces or a line break", () => {
   expect(f.session.source()).toBe(f.source.replace("spaces", "spaces more"));
   f.keys(f.after("Target"), " word");
   expect(f.session.source()).toContain("a\n  Target word \\\\");
+});
+
+it("keeps a space typed before the first word of a paragraph, until the file is read again", () => {
+  const f = open("Let $x$ hold.");
+  const at = f.keys(f.point("Let"), " ");
+  expect(f.session.source()).toBe(f.source.replace("Let", " Let"));
+  f.keys({ ...at, caret: 0 }, "So");
+  expect(f.session.source()).toBe(f.source.replace("Let", "So Let"));
+  for (let i = 0; i < 3; i++) expect(f.paper.history(false)).toBe(true);
+  expect(f.session.source()).toBe(f.source);
+  expect(f.paper.block(0).fields[0]!.text).toBe("Let ");
+});
+
+it("splits and joins list items at the spaces typed at their edges", () => {
+  const f = open("\\begin{itemize}\n\\item Target\n\\item Last\n\\end{itemize}");
+  const end = f.keys(f.after("Target"), " ");
+  const start = f.keys(f.point("Last"), " ");
+  const typed = f.session.source();
+  expect(f.paper.actions!(end)).toContain("joinNext");
+  const first = { ...start, caret: 0 };
+  expect(f.paper.actions!(first)).toContain("joinPrevious");
+  expect(f.paper.transform!(f.paper.revision, first, 0, "joinPrevious")).toBe(true);
+  expect(f.session.source()).toContain("\\item Target  Last\n");
+  expect(f.paper.history(false)).toBe(true);
+  expect(f.session.source()).toBe(typed);
+  expect(f.paper.transform!(f.paper.revision, end, end.caret, "split")).toBe(true);
+  expect(f.session.source()).toContain("\\item Target \n\\item \n\\item  Last\n");
+  while (f.paper.canUndo) expect(f.paper.history(false)).toBe(true);
+  expect(f.session.source()).toBe(f.source);
+});
+
+it.each([
+  ["a quotation", "\\begin{quote}\nA\n\nQ\n\\end{quote}"],
+  ["a theorem", "\\begin{theorem}\nQ\n\nC $y$\n\\end{theorem}"],
+  ["a description", "\\begin{description}\n\\item[A] Q\n\\end{description}"],
+  ["text after a formula", "$x$Q"],
+])("deletes the only letter of a field in %s, and puts it back", (_name, body) => {
+  const f = open(body);
+  expect(f.paper.replace(f.paper.revision, f.point("Q"), "")).toBe(true);
+  expect(f.session.source()).toBe(f.source.replace("Q", ""));
+  expect(f.paper.history(false)).toBe(true);
+  expect(f.session.source()).toBe(f.source);
+  f.point("Q");
+});
+
+it("starts a word after a bare \\item", () => {
+  const f = open("\\begin{itemize}\n\\item A\n\\item\n\\end{itemize}");
+  f.keys({ block: 0, field: 1, caret: 0 }, "new one");
+  expect(f.session.source()).toBe(f.source.replace("\\item\n", "\\item new one\n"));
+  while (f.paper.canUndo) expect(f.paper.history(false)).toBe(true);
+  expect(f.session.source()).toBe(f.source);
 });

@@ -36,7 +36,7 @@ export interface SourceRange {
   readonly from: number;
   readonly to: number;
 }
-// TeX ignores spaces around a table cell or caption, so their readers leave that
+// TeX ignores spaces around a table cell, list item or caption, so their readers leave that
 // padding out. A space just typed there is the start of the next word. Remember
 // the edited field's own bytes, so the reader can tell it from the padding.
 const typedRanges = new WeakMap<LatexVisualSourceBlock, readonly SourceRange[]>();
@@ -58,7 +58,10 @@ export function typedRangesAfter(
   });
 }
 // Extend a trimmed range over the spaces typed at its edges, and over nothing else.
-export function withTypedSpaces(state: BlockState, range: SourceRange): SourceRange {
+export function withTypedSpaces(
+  state: Pick<BlockState, "block" | "source">,
+  range: SourceRange,
+): SourceRange {
   const blank = (from: number, to: number) => !state.source.slice(from, to).trim();
   for (const typed of typedRanges.get(state.block) ?? []) {
     // An empty range can lie anywhere in the padding, also on another line.
@@ -304,6 +307,17 @@ export function cell(
   allowChips: boolean | "atoms" | "literals" = false,
   tableCell = false,
 ): InkNode {
+  // Most readers trim the text they pass.
+  let typedEdges: ((range: SourceRange) => SourceRange) | undefined;
+  if (hasTypedSpaces(state.block) && state.source.startsWith(value, base)) {
+    const typed = withTypedSpaces(state, { from: base, to: base + value.length });
+    base = typed.from;
+    value = state.source.slice(typed.from, typed.to);
+    typedEdges = ({ from, to }) => {
+      const range = withTypedSpaces(state, { from: typed.from + from, to: typed.from + to });
+      return { from: range.from - typed.from, to: range.to - typed.from };
+    };
+  }
   // Recover an empty inline slot at its actual source position. Do not
   // normalize the file on open or reinterpret display math in prose.
   const emptyCell = tableCell && emptyTableMath(value);
@@ -324,12 +338,13 @@ export function cell(
       tree.items.some((n) => n.kind === "run" && !n.math && unsafe.test(n.text)))
   ) {
     const literalUrls = state.node.type === "paragraph" && base === 0 && value === state.source;
-    tree = inkProse(value, state.context, 0, value.length, 0, proof, { literalUrls });
+    const edges = { literalUrls, ...(typedEdges && { typedEdges }) };
+    tree = inkProse(value, state.context, 0, value.length, 0, proof, edges);
     if (!tree && allowChips) {
       let usedChip = false;
       let opaque = false;
       const fallback = inkProse(value, state.context, 0, value.length, 0, proof, {
-        literalUrls,
+        ...edges,
         allowProtectedChips: true,
         onProtectedChip: (kind) => {
           usedChip = true;

@@ -4,10 +4,17 @@ import "./scient-latex.css";
 import { createScientexSession } from "@scientfactory/scientex";
 import { mountInk } from "@scientfactory/ink";
 
-it.each(["Target", "Plain"])("types words after %s with the keyboard", async (word) => {
-  const source =
-    "\\documentclass{article}\n\\begin{document}\n\\begin{table}\n\\caption{Plain}\n" +
-    "\\begin{tabular}{lr}\nTarget & 1 \\\\\nLast & 2 \\\\\n\\end{tabular}\n\\end{table}\n\\end{document}";
+const table =
+  "\\begin{table}\n\\caption{Plain}\n" +
+  "\\begin{tabular}{lr}\nTarget & 1 \\\\\nLast & 2 \\\\\n\\end{tabular}\n\\end{table}";
+const list = "\\begin{itemize}\n\\item Item\n\\item Last\n\\end{itemize}";
+
+it.each([
+  ["Target", table],
+  ["Plain", table],
+  ["Item", list],
+])("types words after %s with the keyboard", async (word, body) => {
+  const source = "\\documentclass{article}\n\\begin{document}\n" + body + "\n\\end{document}";
   const doc = createScientexSession(source);
   const host = document.createElement("div");
   host.style.cssText = "height:560px;width:720px";

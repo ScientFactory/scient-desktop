@@ -1,5 +1,6 @@
 import type { InkAction, InkPoint } from "../display";
 import type { EditContext, EditTarget } from "./inkEditContext";
+import { withTypedSpaces } from "./inkFields";
 import type { Entry } from "./inkProjection";
 import { listItems } from "./inkLists";
 import type { LatexListItemSource } from "./lists";
@@ -18,6 +19,11 @@ type Item = {
 type ListRange = Pick<Item, "items" | "base" | "close">;
 export const slideLists = new WeakMap<Entry["view"]["fields"][number], ListRange>();
 
+// The text of an item, with the spaces typed at its edges.
+function bodyRange(entry: Entry, item: LatexListItemSource, base = 0) {
+  return withTypedSpaces(entry, { from: base + item.bodyFrom, to: base + item.bodyTo });
+}
+
 // Source ranges in a nested list are relative to that list, not the outer block.
 // Only edit a literal run. Never split a command, label or formula in half.
 function itemAt(entry: Entry, p: InkPoint) {
@@ -34,6 +40,8 @@ function itemAt(entry: Entry, p: InkPoint) {
     entry.source.slice(start, start + field.text.length) !== field.text
   )
     return;
+  // Spaces typed before the first word lie outside the parsed body.
+  const first = start + field.text.length - field.text.trimStart().length;
   let items = meta.items;
   let base = slideList?.base ?? 0,
     close = slideList?.close ?? entry.source.length;
@@ -48,8 +56,7 @@ function itemAt(entry: Entry, p: InkPoint) {
       // custom marker onto a new item could change the slide's timing.
       if (
         !/^\\item\s*$/u.test(entry.source.slice(base + item.from, start)) ||
-        (item.bodyFrom !== item.bodyTo &&
-          (start !== base + item.bodyFrom || start + field.text.length < base + item.bodyTo))
+        (item.bodyFrom !== item.bodyTo && start + field.text.length < base + item.bodyTo)
       )
         return;
       return here;
@@ -63,7 +70,7 @@ function itemAt(entry: Entry, p: InkPoint) {
       if (item.bodyFrom === item.bodyTo) return here;
       // Only text directly in the item can take a new \item. An argument, a quotation
       // or a table cell inside it cannot.
-      const text = item.blocks.find((b) => start >= origin + b.from && start <= origin + b.to);
+      const text = item.blocks.find((b) => first >= origin + b.from && first <= origin + b.to);
       if (
         !text ||
         (text.node.type !== "paragraph" &&
@@ -89,8 +96,8 @@ function joinRange(entry: Entry, here: Item, field: number, previous: boolean) {
   const right = previous ? field : field + 1;
   const from = entry.view.slide
     ? entry.ranges[right - 1]! + entry.view.fields[right - 1]!.text.length
-    : base + items[j - 1]!.bodyTo;
-  const to = entry.view.slide ? entry.ranges[right]! : base + items[j]!.bodyFrom;
+    : bodyRange(entry, items[j - 1]!, base).to;
+  const to = entry.view.slide ? entry.ranges[right]! : bodyRange(entry, items[j]!, base).from;
   return /^\s*\\item\s*$/u.test(entry.source.slice(from, to)) ? { from, to } : null;
 }
 
@@ -126,6 +133,7 @@ export function listConversion(entry: Entry) {
   let at = opening[0].length;
   let bodies: string[] | null = [];
   for (const item of items) {
+    const body = bodyRange(entry, item);
     const outside = source.slice(at, item.from) + source.slice(item.bodyTo, item.to);
     // Each body must be one block with text to hold the caret.
     if (
@@ -133,7 +141,7 @@ export function listConversion(entry: Entry) {
       !/^\\item\s*$/u.test(source.slice(item.from, item.bodyFrom)) ||
       (item.bodyFrom !== item.bodyTo &&
         (item.blocks.length !== 1 ||
-          !entry.ranges.some((start) => start >= item.bodyFrom && start <= item.bodyTo)))
+          !entry.ranges.some((start) => start >= body.from && start <= body.to)))
     ) {
       bodies = null;
       break;
@@ -149,7 +157,7 @@ export function listActions(entry: Entry, p: InkPoint, actions: InkAction[]) {
   if (!here) return;
   const { items, index, base } = here;
   const at = entry.ranges[p.field]! + p.caret;
-  const current = items[index]!;
+  const body = bodyRange(entry, items[index]!, base);
   if (entry.view.slide) {
     const field = entry.view.fields[p.field]!;
     const adjacent = (delta: number) => {
@@ -162,13 +170,9 @@ export function listActions(entry: Entry, p: InkPoint, actions: InkAction[]) {
     return;
   }
   if (leavesList(entry, here)?.allowed !== false) actions.push("split");
-  if (index && at === base + current.bodyFrom && joinRange(entry, here, p.field, true))
+  if (index && at === body.from && joinRange(entry, here, p.field, true))
     actions.push("joinPrevious");
-  if (
-    index + 1 < items.length &&
-    at === base + current.bodyTo &&
-    joinRange(entry, here, p.field, false)
-  )
+  if (index + 1 < items.length && at === body.to && joinRange(entry, here, p.field, false))
     actions.push("joinNext");
 }
 

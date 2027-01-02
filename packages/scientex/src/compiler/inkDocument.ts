@@ -10,6 +10,7 @@ import {
   latexPreambleEnd,
   latexSourceArgument,
   latexNeedsArgumentSeparator,
+  latexNeedsCommandSeparator,
 } from "../latexSourceSyntax";
 import { latexVisualFontMetrics, latexVisualLayoutProfile } from "../latexVisualLayout";
 import { citationTarget, inkContext, numbersDisplays } from "./inkProse";
@@ -1479,17 +1480,18 @@ export function createInkSession(
       ((current.source[from - 1] === "$" && current.source[to] === "$") ||
         (current.source.slice(from - 2, from) === "\\(" &&
           current.source.slice(to, to + 2) === "\\)"));
-    const optionalArgument =
-      editing &&
-      !field.math &&
-      !current.view.listing &&
-      latexNeedsArgumentSeparator(current.source.slice(0, from), text, current.source.slice(to));
+    const prose = editing && !field.math && !current.view.listing;
+    const before = current.source.slice(0, from);
+    const after = current.source.slice(to);
+    const optionalArgument = prose && latexNeedsArgumentSeparator(before, text, after);
     const braces = group || separate || emptyInline || mode === "emptyMath";
     // Keep the separator before the run. A closing brace after the caret
     // would make the next inserted character non-contiguous in history.
-    const prefix = braces ? "{" : optionalArgument ? "{}" : "";
+    // A word typed straight after `\item` would lengthen the command.
+    const afterWord = prose && /^[A-Za-z@]/u.test(text) && latexNeedsCommandSeparator(before, text);
+    const prefix = braces ? "{" : optionalArgument ? "{}" : afterWord ? " " : "";
     const replacement = prefix + text + (braces ? "}" : "");
-    const value = current.source.slice(0, from) + replacement + current.source.slice(to);
+    const value = before + replacement + after;
     const cell = current.owners[k];
     if (
       cell &&
@@ -1508,7 +1510,10 @@ export function createInkSession(
         ? typedRangesAfter(current.block, { from, to, length: replacement.length })
         : undefined;
     // Cutting the first or last word of a cell leaves padding, handled below.
-    if (typed && keepSpace) typed.push({ from, to: from + replacement.length });
+    if (typed && keepSpace) {
+      const start = from + prefix.length;
+      typed.push({ from: start, to: start + text.length });
+    }
     const next = compile(
       current,
       value,
@@ -2202,24 +2207,33 @@ export function createInkSession(
       const current = typed(i);
       if (version !== revision || !current) return false;
       // A formula edit can rewrite the group around it, so each one stays its own step.
-      const typingGroup = current.view.fields[point.field]?.math ? undefined : group;
+      const field = current.view.fields[point.field];
+      if (!field) return false;
+      const typingGroup = field.math ? undefined : group;
       if (macroOrigins.has(current.block)) return replaceArgument(point, text, typingGroup);
       // A selected separator or a virtual keyboard deletion may reach
       // input without a preceding physical Backspace keydown.
-      const priorField = current.view.fields[point.field];
-      if (
-        !text &&
-        point.caret === 0 &&
-        priorField?.math &&
-        priorField.cell &&
-        /^ +$/u.test(priorField.text)
-      ) {
+      if (!text && point.caret === 0 && field.math && field.cell && /^ +$/u.test(field.text)) {
         const target = editTarget(blocks, point, point.caret);
         if (target && eraseCellSymbol(edit, target, true)) return true;
       }
       const changed = prepareField(current, point, text);
-      if (!changed) return false;
-      const field = current.view.fields[point.field]!;
+      if (!changed) {
+        // Without its last letter a field can leave the page. Delete that as a selection,
+        // which moves the caret to a field that remains.
+        const end = field.text.length - text.length + point.caret;
+        return (
+          current.view.fields.length > 1 &&
+          !field.math &&
+          !text.trim() &&
+          Number.isInteger(point.caret) &&
+          point.caret >= 0 &&
+          point.caret <= text.length &&
+          end > point.caret &&
+          text === field.text.slice(0, point.caret) + field.text.slice(end) &&
+          (paper.replaceSelection?.(version, point, { ...point, caret: end }, "") ?? false)
+        );
+      }
       const prior = Math.max(
         0,
         Math.min(field.text.length, point.caret + field.text.length - text.length),
