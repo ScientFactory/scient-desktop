@@ -1073,6 +1073,13 @@ describe("only a declaration the counter reader receives can establish a number"
         },
         unknown,
       ],
+      "a hidden reset inside an opaque heading does not produce a plausible suffix": [
+        local(
+          raw`\newcommand\section{\ifcustom\else\setcounter{equation}\z@\fi\@startsection{section}{1}{0pt}{0pt}{0pt}{}}` +
+            raw`\renewcommand\theequation{\thesection.\@arabic\c@equation}`,
+        ),
+        unknown,
+      ],
       "a possible restart invalidates even a plain numeric format": [
         local(
           raw`\newif\if@maybe\if@maybe\@addtoreset{equation}{section}\fi`,

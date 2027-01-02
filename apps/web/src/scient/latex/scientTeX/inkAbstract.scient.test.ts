@@ -321,6 +321,17 @@ describe("an abstract inside a wrapper Visual cannot read", () => {
 });
 
 describe("keywords and terms inside an abstract", () => {
+  it("keeps prose editable when a description term is an unresolved equation reference", () => {
+    const source = doc(
+      within("description", "\\item[\\eqref{pending}] first\n\\item[Next] second"),
+    );
+    const view = open(source).paper.block(0);
+    expect(view.description?.items).toHaveLength(2);
+    expect(view.fields.some((field) => field.text.includes("pending"))).toBe(false);
+    typesBefore(source, "first");
+    typesBefore(source, "second");
+  });
+
   it("keeps a braced closing bracket in the term and an unlabelled item in its own row", () => {
     const body = within("description", "\\item[Score {]}] first\n\\item second\n\\item[End] third");
     const source = doc(body);

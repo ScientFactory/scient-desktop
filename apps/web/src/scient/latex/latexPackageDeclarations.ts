@@ -555,7 +555,13 @@ export class ProjectDeclarations {
       // A style that sets a counter to zero restarts it, until another style replaces it.
       for (const set of this.styleSets.get(parent) ?? [])
         this.numbering.restart({ name: set, parent, removes: true }, certain);
-      if (!certain) continue;
+      if (!certain) {
+        // A class may reset a counter inside a conditional heading definition.
+        // The section prefix can be readable even when this code is not.
+        for (const set of statement.matchAll(/\\setcounter\s*\{([A-Za-z]+)\}/gu))
+          this.numbering.restart({ name: set[1]!, parent }, false);
+        continue;
+      }
       const sets = Array.from(statement.matchAll(STYLE_RESTART), (match) => match[1]!);
       this.styleSets.set(parent, sets);
       for (const set of sets) this.numbering.restart({ name: set, parent }, true);
