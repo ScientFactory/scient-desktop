@@ -1,4 +1,5 @@
-import { savedInkHistory } from "./scientTeX/inkSavedHistory";
+import { savedProjectHistory } from "./scientTeX/inkProjectHistory";
+import { historyFixture } from "./inkMultiOwnerFixture";
 import { expect, it } from "vite-plus/test";
 import { createInkSession } from "./scientTeX/inkDocument";
 import { rangeFixture } from "./scientTeXRangeFixture";
@@ -79,24 +80,25 @@ it("changes the loop count and template through any occurrence without materiali
 });
 
 it("deletes and restores a loop as one physical change, even after reopening", () => {
-  const f = open();
-  const from = f.initial.indexOf(loop);
-  const patch = latexOwnedSourcePatch(f.initial, from, from + loop.length, "")!;
-  expect(f.session.editSource({ source: f.initial, patches: [patch] }, f.session.current())).toBe(
+  const { initial } = rangeFixture(body, declarations);
+  using f = historyFixture(initial);
+  const from = initial.indexOf(loop);
+  const patch = latexOwnedSourcePatch(initial, from, from + loop.length, "")!;
+  expect(f.session.editSource({ source: initial, patches: [patch] }, f.session.current())).toBe(
     true,
   );
-  expect(f.generated()).toEqual([]);
-  expect(f.session.current().source).toBe(f.initial.replace(loop, ""));
-  const delta = savedInkHistory(f.session).undo.at(-1)!;
-  expect(f.paper.history(false)).toBe(true);
-  expect(f.generated()).toHaveLength(3);
-  expect(f.session.current().source).toBe(f.initial);
-  const next = open();
-  expect(next.session.restoreHistory([], [delta])).toBe(true);
-  expect(next.paper.history(true)).toBe(true);
-  expect(next.session.current().source).toBe(f.initial.replace(loop, ""));
-  expect(next.paper.history(false)).toBe(true);
-  expect(next.session.current().source).toBe(f.initial);
+  expect(f.session.projection().generated).toBeUndefined();
+  expect(f.root.getSnapshot().draftSource).toBe(initial.replace(loop, ""));
+  expect(f.session.paper.history(false)).toBe(true);
+  expect(f.session.paper.block(2).generatedInvocation).toBeTruthy();
+  expect(f.root.getSnapshot().draftSource).toBe(initial);
+  const { undo, redo } = savedProjectHistory(f.session, [f.root]);
+  using next = historyFixture(initial);
+  expect(next.session.restoreProjectHistory(next.identity(), undo, redo)).toBe(true);
+  expect(next.session.paper.history(true)).toBe(true);
+  expect(next.root.getSnapshot().draftSource).toBe(initial.replace(loop, ""));
+  expect(next.session.paper.history(false)).toBe(true);
+  expect(next.root.getSnapshot().draftSource).toBe(initial);
 });
 
 it("keeps physical text outside a loop sharing a paragraph out of the drawer selection", () => {

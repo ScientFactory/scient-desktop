@@ -1,5 +1,4 @@
 import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
-import { savedInkHistory } from "./scientTeX/inkSavedHistory";
 import { savedProjectHistory } from "./scientTeX/inkProjectHistory";
 import { expect, it } from "vite-plus/test";
 import { createScientexSession } from "@scientfactory/scientex";
@@ -161,10 +160,6 @@ it("keeps older edits in both saved histories when a typing burst is undone", ()
     ).toBe(true);
   }
   expect(p.history(false)).toBe(true);
-  expect(savedInkHistory(session)).toMatchObject({
-    undo: [{ inserted: "O" }],
-    redo: [{ inserted: "ld!" }],
-  });
   expect(savedProjectHistory(session, [f.root, f.chapter])).toMatchObject({
     undo: [[{ inserted: "O" }]],
     redo: [[{ inserted: "ld!" }]],
@@ -267,7 +262,6 @@ it("saves the original rich selection when typing continues after replacement", 
   ).toBe(true);
   expect(p.replace(p.revision, { block: 1, field: 0, caret: 8 }, "Start ab.", group)).toBe(true);
   const change = { removed: "old $x$ end", inserted: "ab" };
-  expect(savedInkHistory(session).undo).toMatchObject([change]);
   expect(savedProjectHistory(session, [f.root, f.chapter]).undo).toMatchObject([[change]]);
   expect(p.history(false)).toBe(true);
   expect(f.chapter.getSnapshot().draftSource).toBe(original);

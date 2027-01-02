@@ -1,49 +1,33 @@
 import { expect, it, vi } from "vite-plus/test";
 import { randomUUID } from "~/lib/utils";
-import { multiOwnerFixture } from "./inkMultiOwnerFixture";
-import { compileScientex } from "./latexVisualDocument";
+import { historyFixture } from "./inkMultiOwnerFixture";
 import { latexOwnedSourcePatch } from "./latexSourceEditPlan";
-import { createInkSession } from "./scientTeX/inkDocument";
 import { trackProjectHistory } from "./scientTeX/inkProjectHistory";
 import { cacheHistory } from "./scientTeX/inkSavedHistory";
-import { SourceSessionHistory } from "./sourceSessionHistory";
 
-function open(key: string, ...args: Parameters<typeof multiOwnerFixture>) {
-  const f = multiOwnerFixture(...args);
-  const history = new SourceSessionHistory(f.root);
-  const files = Array.from(f.read().files, ([path, file]) => ({
-    path,
-    contents: file.contents,
-    ...file.owner!,
-  }));
-  const identity = { ...files[0]!, files };
-  const current = f.read().editorSnapshot;
-  const session = createInkSession(
-    compileScientex(current.source, 0, current.setupSource),
-    current,
-    {
-      write: f.write,
-      read: f.read,
-      reveal: () => {},
+function open(key: string, ...args: Parameters<typeof historyFixture>) {
+  const f = historyFixture(...args);
+  const { history, session } = f;
+  const restored = vi.fn();
+  let detach: (() => void) | undefined;
+  function track() {
+    detach?.();
+    const identity = f.identity();
+    history.setHistoryOwner(identity);
+    detach = trackProjectHistory(
+      key,
+      session,
       history,
       identity,
-    },
-  );
-  history.setHistoryOwner(identity);
-  history.registerHistory(session.paper.history);
-  const restored = vi.fn();
-  const detach = trackProjectHistory(
-    key,
-    session,
-    history,
-    identity,
-    [f.root, f.chapter],
-    f.read,
-    restored,
-  );
+      [f.root, f.chapter],
+      f.read,
+      restored,
+    );
+  }
+  track();
   return {
     ...f,
-    session,
+    track,
     restored,
     [Symbol.dispose]() {
       detach?.();
@@ -51,6 +35,100 @@ function open(key: string, ...args: Parameters<typeof multiOwnerFixture>) {
     },
   };
 }
+
+it("restores single-file structural undo across a trailing newline without writing on open", async () => {
+  const key = randomUUID();
+  const block = "\\begin{customunknown}\nopaque block\n\\end{customunknown}";
+  const initial = "\\documentclass{article}\n\\begin{document}\n" + block + "\n\\end{document}\n";
+  const edited = initial.replace(block, "First.\n\nSecond.");
+  try {
+    using first = open(key, initial);
+    const current = first.session.current();
+    const patch = latexOwnedSourcePatch(
+      current.source,
+      0,
+      current.source.length,
+      edited.trimEnd(),
+    )!;
+    expect(first.session.editSource({ source: current.source, patches: [patch] }, current)).toBe(
+      true,
+    );
+    expect(await first.root.flushNow()).toBe(true);
+    const root = first.root.getSnapshot();
+    expect(root.baselineSource).toBe(edited);
+    await expect
+      .poll(() => cacheHistory(key))
+      .toMatchObject({ project: { undo: [expect.anything()] } });
+    const revisions = { root: root.baselineRevision, chapter: "chapter-0" };
+    using stale = open(key, edited.trimEnd(), undefined, revisions);
+    using next = open(key, edited, undefined, revisions);
+    await expect.poll(() => next.restored.mock.calls.length).toBe(1);
+    expect(stale.session.paper.canUndo).toBe(false);
+    expect(next.root.getSnapshot().editVersion).toBe(0);
+    expect(next.session.paper.history(false)).toBe(true);
+    expect(next.root.getSnapshot().draftSource).toBe(initial);
+    expect(next.session.paper.history(true)).toBe(true);
+    expect(next.root.getSnapshot().draftSource).toBe(edited);
+    expect(next.root.getSnapshot().editVersion).toBe(2);
+  } finally {
+    await clearHistory(key);
+  }
+});
+
+it("saves a change in project membership and restores the include itself after reopening", async () => {
+  const key = randomUUID();
+  const initial = "\\documentclass{article}\n\\begin{document}\nStart.\n\\end{document}\n% notes\n";
+  const chapter = "\\begin{tabular}{l}RESULT\\end{tabular}";
+  const include = "\n\n\\input{chapter}";
+  const edited = initial.replace("Start.", "Start.!" + include);
+  try {
+    using f = open(key, initial, chapter);
+    const { paper } = f.session;
+    expect(paper.replace(paper.revision, { block: 0, field: 0, caret: 7 }, "Start.!")).toBe(true);
+    const typed = f.session.current();
+    const start = typed.source.indexOf("Start.!") + "Start.!".length;
+    const patch = {
+      start,
+      end: start,
+      expected: "",
+      replacement: include,
+      insertionAffinity: "before" as const,
+    };
+    expect(f.session.editSource({ source: typed.source, patches: [patch] }, typed)).toBe(true);
+    f.track();
+    expect(await f.root.flushNow()).toBe(true);
+    expect(f.root.getSnapshot().baselineSource).toBe(edited);
+    await expect
+      .poll(() => cacheHistory(key))
+      .toMatchObject({
+        project: { undo: [expect.anything(), expect.anything()], redo: [] },
+      });
+    expect(paper.history(false)).toBe(true);
+    f.track();
+    expect(paper.history(false)).toBe(true);
+    expect(await f.root.flushNow()).toBe(true);
+    const root = f.root.getSnapshot();
+    expect(root.baselineSource).toBe(initial);
+    await expect
+      .poll(() => cacheHistory(key))
+      .toMatchObject({
+        project: { undo: [], redo: [expect.anything(), expect.anything()] },
+      });
+    using reopened = open(key, initial, chapter, {
+      root: root.baselineRevision,
+      chapter: f.chapter.getSnapshot().baselineRevision,
+    });
+    await expect.poll(() => reopened.restored.mock.calls.length).toBe(1);
+    expect(reopened.root.getSnapshot().editVersion).toBe(0);
+    expect(reopened.session.paper.history(true)).toBe(true);
+    expect(reopened.session.paper.history(true)).toBe(true);
+    expect(reopened.root.getSnapshot().draftSource).toBe(edited);
+    expect(reopened.chapter.getSnapshot().editVersion).toBe(0);
+    expect(reopened.session.current().source).toContain("RESULT");
+  } finally {
+    await clearHistory(key);
+  }
+});
 
 it("drops stale undo offsets when a listener edits during a deletion, including on disk", async () => {
   const key = randomUUID();

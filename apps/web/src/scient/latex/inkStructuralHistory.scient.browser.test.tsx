@@ -5,12 +5,6 @@ import { expect, it } from "vite-plus/test";
 import { userEvent } from "vitest/browser";
 import { randomUUID } from "~/lib/utils";
 import { render } from "../../../test/render";
-import { SourceSessionHistory } from "./sourceSessionHistory";
-import type { MarkdownPersistenceLease } from "../markdownEditor/persistence/markdownPersistenceRegistry";
-import { compileScientTeX } from "./latexVisualDocument";
-import { latexOwnedSourcePatch } from "./latexSourceEditPlan";
-import { trackInkHistory } from "./scientTeX/inkSavedHistory";
-import { createInkSession } from "./scientTeX/inkDocument";
 import { createLatexVisualTestOwner } from "./latexVisualTestOwner";
 import { LatexVisualEditor } from "./scientTeX/LatexVisualEditor";
 import { clearVisualDraft } from "./scientTeX/visualDrafts";
@@ -103,88 +97,3 @@ it.each(["apply", "delete"] as const)(
     }
   },
 );
-
-it("reopens committed structural history in a new file session without writing until Undo", async () => {
-  const key = randomUUID();
-  const edited = initial.replace(block, "First.\n\nSecond.");
-  function open(source: string, revision: string) {
-    const owner = createLatexVisualTestOwner(source);
-    let version = 0;
-    let baseline = source;
-    let changed = () => {};
-    const lease = {
-      documentId: randomUUID(),
-      target: { relativePath: "doc.tex" },
-      getPendingInput: () => null,
-      getSnapshot: () => ({
-        editVersion: version,
-        draftSource: owner.snapshot.source,
-        baselineSource: baseline,
-        baselineRevision: revision,
-      }),
-      subscribe(listener: () => void) {
-        changed = listener;
-        return () => {
-          changed = () => {};
-        };
-      },
-    } as unknown as MarkdownPersistenceLease;
-    const history = new SourceSessionHistory(lease);
-    const session = createInkSession(compileScientTeX(source), owner.snapshot, {
-      history,
-      reveal() {},
-      write(request) {
-        const result = owner.edit(request);
-        if (result.accepted) version++;
-        return result;
-      },
-    });
-    history.registerHistory(session.paper.history);
-    let restored = false;
-    const close = trackInkHistory(key, session, history, lease, () => {
-      restored = true;
-    });
-    return {
-      session,
-      writes: () => version,
-      restored: () => restored,
-      save(next: string) {
-        baseline = owner.snapshot.source;
-        revision = next;
-        changed();
-      },
-      [Symbol.dispose]: close,
-    };
-  }
-  try {
-    {
-      using first = open(initial, "r1");
-      const patch = latexOwnedSourcePatch(initial, 0, initial.length, edited)!;
-      expect(
-        first.session.editSource({ source: initial, patches: [patch] }, first.session.current()),
-      ).toBe(true);
-      first.save("r2");
-    }
-    using next = open(edited, "r2");
-    await expect.poll(next.restored).toBe(true);
-    expect(next.writes()).toBe(0);
-    expect(next.session.paper.history(false)).toBe(true);
-    expect(next.session.current().source).toBe(initial);
-    expect(next.session.paper.history(true)).toBe(true);
-    expect(next.session.current().source).toBe(edited);
-    expect(next.writes()).toBe(2);
-  } finally {
-    await new Promise<void>((resolve, reject) => {
-      const request = indexedDB.open("scient-ink-saved-history", 1);
-      request.onerror = () => reject(request.error);
-      request.onsuccess = () => {
-        const db = request.result;
-        const tx = db.transaction("history", "readwrite");
-        tx.objectStore("history").delete(key);
-        tx.oncomplete = () => resolve();
-        tx.onabort = () => reject(tx.error);
-        db.close();
-      };
-    });
-  }
-});

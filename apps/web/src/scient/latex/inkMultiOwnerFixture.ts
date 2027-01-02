@@ -16,6 +16,10 @@ import {
   type LatexVisualEditRequest,
 } from "./latexSourceEditPlan";
 
+import { compileScientex } from "./latexVisualDocument";
+import { createInkSession } from "./scientTeX/inkDocument";
+import { SourceSessionHistory } from "./sourceSessionHistory";
+
 const defaultRoot =
   "\\documentclass{article}\r\n\\begin{document}\r\nStart.\r\n\r\n\\input{chapter}\r\n\r\nEnd.\r\n\\end{document}";
 
@@ -152,4 +156,32 @@ export function multiOwnerFixture(
     dispose,
     [Symbol.dispose]: dispose,
   };
+}
+
+export function historyFixture(...args: Parameters<typeof multiOwnerFixture>) {
+  const f = multiOwnerFixture(...args);
+  const history = new SourceSessionHistory(f.root);
+  function identity() {
+    const { document, files } = f.read();
+    const members = document.paths.map((path) => {
+      const file = files.get(path)!;
+      return { path, contents: file.contents, ...file.owner! };
+    });
+    return { ...members[0]!, files: members };
+  }
+  const current = f.read().editorSnapshot;
+  const session = createInkSession(
+    compileScientex(current.source, 0, current.setupSource),
+    current,
+    {
+      write: f.write,
+      read: f.read,
+      reveal: () => {},
+      history,
+      identity: identity(),
+    },
+  );
+  history.setHistoryOwner(identity());
+  history.registerHistory(session.paper.history);
+  return { ...f, history, session, identity };
 }

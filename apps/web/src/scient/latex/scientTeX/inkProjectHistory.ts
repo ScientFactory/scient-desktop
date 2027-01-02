@@ -2,17 +2,13 @@ import type { MarkdownPersistenceLease } from "../../markdownEditor/persistence/
 import type { VisualProjectSource } from "../latexProjectRanges";
 import type { SourceOwner, SourceSessionHistory } from "../sourceSessionHistory";
 import type { createInkSession } from "./inkDocument";
-import {
-  historyWindow,
-  cacheHistory,
-  maxChars,
-  maxSource,
-  maxSteps,
-  validSteps,
-} from "./inkSavedHistory";
+import type { HistoryFileChange as Change } from "@scientfactory/scientex";
+import { cacheHistory } from "./inkSavedHistory";
 
+const maxSteps = 100;
+const maxChars = 256 * 1024;
+const maxSource = 1024 * 1024;
 type Session = ReturnType<typeof createInkSession>;
-type Change = { path: string; start: number; removed: string; inserted: string };
 type Steps = { undo: Change[][]; redo: Change[][] };
 type FileState = { path: string; source: string; revision: string };
 type SavedProject = Steps & { files: FileState[] };
@@ -25,19 +21,31 @@ function cost(changes: Change[]) {
 }
 
 function validStack(value: unknown, paths: Set<string>): value is Change[][] {
-  return (
-    Array.isArray(value) &&
-    value.length <= maxSteps &&
-    value.every(
-      (group: unknown) =>
-        Array.isArray(group) &&
-        group.length > 0 &&
-        group.length <= paths.size &&
-        group.every((item: Change) => paths.has(item?.path)) &&
-        validSteps(group),
-    ) &&
-    value.reduce((total, changes) => total + cost(changes), 0) <= maxChars
-  );
+  if (!Array.isArray(value) || value.length > maxSteps) return false;
+  let remaining = maxChars;
+  for (const group of value) {
+    if (
+      !Array.isArray(group) ||
+      !group.length ||
+      group.length > paths.size ||
+      group.length > maxSteps
+    )
+      return false;
+    for (const item of group) {
+      if (
+        !paths.has(item?.path) ||
+        !Number.isSafeInteger(item.start) ||
+        item.start < 0 ||
+        typeof item.removed !== "string" ||
+        typeof item.inserted !== "string" ||
+        item.removed === item.inserted
+      )
+        return false;
+    }
+    remaining -= cost(group);
+    if (remaining < 0) return false;
+  }
+  return true;
 }
 
 function matches(saved: unknown, files: FileState[]): saved is SavedProject {
@@ -58,25 +66,29 @@ function matches(saved: unknown, files: FileState[]): saved is SavedProject {
   );
 }
 
-export function savedProjectHistory(session: Session, leases: Iterable<MarkdownPersistenceLease>) {
-  // Bind to today's paths. The cache has no authority to identify a document.
-  const paths = new Map(
-    Array.from(leases, (lease) => [lease.documentId, lease.target.relativePath]),
-  );
-  return historyWindow(
-    session,
-    ({ changes }) => {
-      if (!changes?.length || changes.length > maxSteps) return;
-      const result: Change[] = [];
-      for (const { documentId, start, removed, inserted } of changes) {
-        const path = paths.get(documentId);
-        if (!path) return;
-        result.push({ path, start, removed, inserted });
-      }
-      return result;
-    },
-    cost,
-  );
+export function savedProjectHistory(
+  session: Pick<Session, "historyEntries">,
+  leases: Iterable<MarkdownPersistenceLease>,
+) {
+  const paths = new Map<string, string>();
+  for (const lease of leases) {
+    // Duplicate ownership makes the saved path ambiguous.
+    if (paths.has(lease.documentId)) return { undo: [], redo: [] };
+    paths.set(lease.documentId, lease.target.relativePath);
+  }
+  // Never skip a gap to reach an older step at now meaningless offsets.
+  function window(forward: boolean) {
+    const steps: Change[][] = [];
+    let remaining = maxChars;
+    for (const group of session.historyEntries(forward, paths)) {
+      remaining -= cost(group);
+      if (remaining < 0 || group.length > maxSteps) break;
+      steps.push(group);
+      if (steps.length === maxSteps) break;
+    }
+    return steps.reverse();
+  }
+  return { undo: window(false), redo: window(true) };
 }
 
 const live = new WeakMap<
@@ -102,7 +114,7 @@ export function trackProjectHistory(
   const members = [...identity.files].sort((a, b) =>
     a.path < b.path ? -1 : a.path === b.path ? 0 : 1,
   );
-  if (members.length < 2 || members.length !== initial.document.paths.length) return;
+  if (!members.length || members.length !== initial.document.paths.length) return;
   const bound = new Map<string, MarkdownPersistenceLease>();
   for (const file of members) {
     const lease = leases.find(
@@ -128,7 +140,9 @@ export function trackProjectHistory(
   const record = {
     current: initial,
     generation,
-    dirty: !!resume && prior.dirty,
+    // Adding or removing an include replaces the subscription after the
+    // edit. Save that step even if the user closes without typing again.
+    dirty: resume ? prior.dirty : !!(session.paper.canUndo || session.paper.canRedo),
   };
   live.set(owner, record);
   let active = true;

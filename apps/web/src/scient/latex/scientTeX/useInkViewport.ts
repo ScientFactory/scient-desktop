@@ -1,7 +1,6 @@
 import { createMathRenderer } from "./mathRenderer";
 import "../mathCommandCompletion.css";
 import { trackProjectHistory } from "./inkProjectHistory";
-import { trackInkHistory } from "./inkSavedHistory";
 import { inkClipboardPort } from "./inkClipboardPort";
 import { highlightListing } from "./inkListing";
 import { useInkSourceDrawer } from "./useInkSourceDrawer";
@@ -536,26 +535,11 @@ export function useInkViewport(options: InkDocumentOptions) {
   ]);
 
   const historyOwner = settings.sourceSession;
-  const historyLease =
-    settings.singleFileDocument === true && settings.sourceOwner
-      ? settings.documentPersistence?.find(
-          (lease) => lease.documentId === settings.sourceOwner?.documentId,
-        )
-      : undefined;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- bind durable history to the current physical lease for a single-file paper
-  useLayoutEffect(() => {
-    if (canOpen && historyOwner && historyLease)
-      return trackInkHistory(draftKey, session, historyOwner, historyLease, () => {
-        if (mountedSessionRef.current === session) bindingRef.current?.refreshHistory();
-      });
-  }, [bindingRef, canOpen, draftKey, historyLease, historyOwner, session]);
-
   // A new array of leases is supplied on every publication. Keep the
   // subscription across typing, rebind only when actual membership changes.
-  const members =
-    settings.singleFileDocument === false && settings.sourceOwner?.files
-      ? JSON.stringify(settings.sourceOwner.files.map(({ path, documentId }) => [path, documentId]))
-      : null;
+  const members = settings.sourceOwner?.files
+    ? JSON.stringify(settings.sourceOwner.files.map(({ path, documentId }) => [path, documentId]))
+    : null;
   const projectInputs = useStableCallback(() => ({
     identity: settings.sourceOwner,
     leases: settings.documentPersistence,

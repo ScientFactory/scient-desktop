@@ -5,7 +5,6 @@ import { multiOwnerFixture } from "../inkMultiOwnerFixture";
 import { rangeFixture } from "../scientTeXRangeFixture";
 import { SourceSessionHistory } from "../sourceSessionHistory";
 import { createInkSession } from "./inkDocument";
-import { savedInkHistory } from "./inkSavedHistory";
 import { savedProjectHistory } from "./inkProjectHistory";
 
 type Paper = ReturnType<typeof createScientexSession>["paper"];
@@ -295,7 +294,6 @@ describe("across project files", () => {
       const label = textOf(paper, at).indexOf("Alpha") + 5;
       type(paper, at, label, typed);
       expect(f.chapter.getSnapshot().draftSource).toBe(edited);
-      expect(savedInkHistory(session).undo).toMatchObject([{ removed: "", inserted: typed }]);
       expect(savedProjectHistory(session, [f.root, f.chapter]).undo).toEqual([
         [
           {

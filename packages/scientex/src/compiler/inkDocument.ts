@@ -2165,18 +2165,6 @@ export function createInkSession(
       }
       return journal.restoreProject(project.files, allowed, back, ahead);
     },
-    restoreHistory(back: readonly Delta[], ahead: readonly Delta[]) {
-      if (
-        stale ||
-        writing ||
-        revision ||
-        (snapshot.rootSource !== undefined && snapshot.rootSource !== snapshot.source) ||
-        (owner.identity?.files && owner.identity.files.length !== 1) ||
-        (owner.read && owner.read()?.editorSnapshot !== snapshot)
-      )
-        return false;
-      return journal.restore(snapshot.source, back, ahead);
-    },
     editSource(edit: LatexSourceEdit, expected: LatexEditorSourceSnapshot): boolean | undefined {
       if (expected !== snapshot || stale || writing || edit.source !== snapshot.source)
         return false;

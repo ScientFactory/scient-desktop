@@ -1,4 +1,4 @@
-import { savedInkHistory } from "./scientTeX/inkSavedHistory";
+import { savedProjectHistory } from "./scientTeX/inkProjectHistory";
 import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
 import { expect, it } from "vite-plus/test";
 import type { MarkdownPersistenceLease } from "../markdownEditor/persistence/markdownPersistenceRegistry";
@@ -107,6 +107,10 @@ function open(body: string, declarations = "") {
     history,
     lease,
     identity,
+    project: () => ({
+      ...identity(),
+      files: [{ ...identity(), contents: f.read().files.get(path)!.contents }],
+    }),
     mount,
     check,
     edit,
@@ -313,7 +317,8 @@ it("refuses a saved insertion when the host shifts its offset during an earlier 
   const edited = session.current().source;
   expect(p.history(false)).toBe(true);
   expect(p.canUndo).toBe(false);
-  expect(savedInkHistory(session)).toEqual({ undo: [], redo: [expect.anything()] });
+  expect(p.canUndo).toBe(false);
+  expect(p.canRedo).toBe(true);
   expect(p.history(false)).toBe(false);
   expect(session.current().source).toBe(initial.replace("One.", "\r\nne."));
   expect(p.history(true)).toBe(true);
@@ -328,7 +333,7 @@ it("replays the earlier edit if the host normalizes the last paragraph break dur
   expect(p.history(false)).toBe(true);
   const normalized = initial.replace("Two.", "Two.\r\n");
   expect(session.current().source).toBe(normalized.replace("One.", "XOne."));
-  expect(savedInkHistory(session).undo).toMatchObject([{ inserted: "X" }]);
+  expect(p.canUndo).toBe(true);
   expect(p.history(false)).toBe(true);
   expect(session.current().source).toBe(normalized);
   expect(p.canUndo).toBe(false);
@@ -453,7 +458,7 @@ it("restores undo and redo in their original order without reapplying saved chan
   const middle = "One." + gap + table;
   const delta = (before: string, after: string) => {
     expect(original.edit(before, after)).toBe(true);
-    const { undo, redo } = savedInkHistory(original.session);
+    const { undo, redo } = savedProjectHistory(original.session, [original.lease]);
     expect(redo).toEqual([]);
     return undo.at(-1)!;
   };
@@ -463,11 +468,11 @@ it("restores undo and redo in their original order without reapplying saved chan
   const fourth = delta("One.", "Fourth.");
   const f = open(middle);
   const { session } = f;
-  expect(session.restoreHistory([first, second], [fourth, third])).toBe(true);
+  expect(session.restoreProjectHistory(f.project(), [first, second], [fourth, third])).toBe(true);
   expect(f.writes).toHaveLength(0);
   expect(session.paper.canUndo).toBe(true);
   expect(session.paper.canRedo).toBe(true);
-  expect(session.restoreHistory([first, second], [])).toBe(false);
+  expect(session.restoreProjectHistory(f.project(), [first, second], [])).toBe(false);
   for (const body of [opaque, "Start."]) {
     expect(f.history.replay(false)).toBe(true);
     expect(session.paper.canRedo).toBe(true);
@@ -492,23 +497,27 @@ it("rejects a damaged stored chain as a unit without hiding newer edits", () => 
   const f = open("Text \u{1F4D6}" + gap + "Tail.");
   const { session } = f;
   const start = f.initial.indexOf("Text");
-  const valid = { start, removed: "Old", inserted: "Text" };
-  const stale = { start, removed: "Older", inserted: "Wrong" };
-  expect(session.restoreHistory([stale, valid], [])).toBe(false);
+  const valid = [{ path, start, removed: "Old", inserted: "Text" }];
+  const stale = [{ path, start, removed: "Older", inserted: "Wrong" }];
+  expect(session.restoreProjectHistory(f.project(), [stale, valid], [])).toBe(false);
   for (const offset of [
     f.initial.indexOf(gap) + 1,
     f.initial.indexOf("\u{1F4D6}") + 1,
     f.initial.length + 1,
   ]) {
-    expect(session.restoreHistory([valid], [{ start: offset, removed: "", inserted: "x" }])).toBe(
-      false,
-    );
+    expect(
+      session.restoreProjectHistory(
+        f.project(),
+        [valid],
+        [[{ path, start: offset, removed: "", inserted: "x" }]],
+      ),
+    ).toBe(false);
   }
   expect(session.paper.canUndo).toBe(false);
   expect(session.paper.canRedo).toBe(false);
   expect(f.writes).toHaveLength(0);
   expect(f.edit("Tail.", opaque)).toBe(true);
-  expect(session.restoreHistory([valid], [])).toBe(false);
+  expect(session.restoreProjectHistory(f.project(), [valid], [])).toBe(false);
   expect(session.paper.history(false)).toBe(true);
   f.check(f.initial);
   expect(session.paper.history(false)).toBe(false);

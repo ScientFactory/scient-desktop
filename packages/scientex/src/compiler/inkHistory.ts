@@ -8,10 +8,6 @@ import type { Step, VisualProjectSource } from "./inkEditContext";
 export type Delta = { start: number; removed: string; inserted: string };
 export type FileDelta = Delta & { path: string };
 export type BoundChange = FileDelta & { documentId: string };
-export type HistoryEntry = {
-  delta: Delta | undefined;
-  changes: readonly BoundChange[] | undefined;
-};
 type HistoryStep = {
   // A live transaction always replays the owner's exact inverse, including
   // physical files that disappeared from the assembled view after deletion.
@@ -63,10 +59,15 @@ export function localInverse(inverse: LatexSourceEdit): BoundChange | undefined 
   return file.patches.length === 1 ? fileChange(file) : undefined;
 }
 
+// A compound receipt is immutable. Fold it at most once, off the typing path,
+// and let its saved form go with the receipt when the step leaves history.
+const folded = new WeakMap<LatexSourceEdit, BoundChange[]>();
 function fileChanges(replay: HistoryStep["replay"]) {
   if ("changes" in replay) return replay.changes;
   if (!("physical" in replay) || replay.root || replay.patches.length || !replay.physical?.length)
     return;
+  const cached = folded.get(replay);
+  if (cached) return cached;
   const changes: BoundChange[] = [];
   try {
     for (const file of replay.physical) {
@@ -74,6 +75,7 @@ function fileChanges(replay: HistoryStep["replay"]) {
       if (!change) return;
       changes.push(change);
     }
+    folded.set(replay, changes);
     return changes;
   } catch (error) {
     // A compound inverse without safe boundaries ends the saved window.
@@ -174,21 +176,6 @@ export function createHistory(previous?: HistoryState) {
     into.push(next);
   }
 
-  function restore<T>(
-    back: readonly T[],
-    ahead: readonly T[],
-    bind: (changes: readonly T[], forward: boolean) => HistoryStep[] | null,
-  ) {
-    const count = back.length + ahead.length;
-    if (undo.length || redo.length || !count || count > historyLimit) return false;
-    const priorUndo = bind(back, false);
-    const priorRedo = bind(ahead, true);
-    if (!priorUndo || !priorRedo) return false;
-    undo.push(...priorUndo);
-    redo.push(...priorRedo);
-    return true;
-  }
-
   // After a full compile, the same IDs can refer to entirely different blocks.
   // An insertion in particular has no previous entry to check by identity.
   function rebuilt(action: HistoryAction, before: string, after: string) {
@@ -233,35 +220,39 @@ export function createHistory(previous?: HistoryState) {
     rebuilt,
     peek: (forward: boolean) => (forward ? redo : undo).at(-1),
     state: (): HistoryState => ({ undo, redo }),
-    restore(source: string, back: readonly Delta[], ahead: readonly Delta[]) {
-      return restore(back, ahead, (steps, forward) => restoredSteps(source, steps, forward));
-    },
     restoreProject(
       files: NonNullable<VisualProjectSource["files"]>,
       allowed: ReadonlySet<string>,
       back: readonly (readonly FileDelta[])[],
       ahead: readonly (readonly FileDelta[])[],
     ) {
-      return restore(back, ahead, (steps, forward) =>
-        restoredProjectSteps(files, allowed, steps, forward),
-      );
+      const count = back.length + ahead.length;
+      if (undo.length || redo.length || !count || count > historyLimit) return false;
+      const priorUndo = restoredProjectSteps(files, allowed, back, false);
+      const priorRedo = restoredProjectSteps(files, allowed, ahead, true);
+      if (!priorUndo || !priorRedo) return false;
+      undo.push(...priorUndo);
+      redo.push(...priorRedo);
+      return true;
     },
-    // Nearest edit first so a saved window can stop at its first gap.
-    // Both sides of the saved cursor describe the original forward edits.
-    *entries(forward: boolean): IterableIterator<HistoryEntry> {
+    // Save forward changes nearest the cursor first. An assembled offset
+    // cannot stand in for a physical receipt, even with one file open.
+    *entries(forward: boolean, paths: ReadonlyMap<string, string>): IterableIterator<FileDelta[]> {
       const stack = forward ? redo : undo;
-      const orient = (delta: Delta) => (forward ? { ...delta } : inverseDelta(delta));
       for (let i = stack.length - 1; i >= 0; i--) {
-        const step = stack[i]!;
-        const delta = assembledDelta(step);
-        yield {
-          delta: delta && orient(delta),
-          changes: fileChanges(step.replay)?.map(({ path, documentId, ...change }) => ({
-            path,
-            documentId,
-            ...orient(change),
-          })),
-        };
+        const changes = fileChanges(stack[i]!.replay);
+        if (!changes?.length) return;
+        const group: FileDelta[] = [];
+        for (const { documentId, start, removed, inserted } of changes) {
+          const path = paths.get(documentId);
+          if (!path) return;
+          group.push(
+            forward
+              ? { path, start, removed, inserted }
+              : { path, start, removed: inserted, inserted: removed },
+          );
+        }
+        yield group;
       }
     },
   };
@@ -336,31 +327,6 @@ export function replayEdit(
       },
     ],
   };
-}
-
-// Validate both chains before exposing either stack. A stored step has no
-// authority to select a path, a document ID, or a historical editVersion.
-function restoredSteps(source: string, changes: readonly Delta[], forward: boolean) {
-  const steps: HistoryStep[] = [];
-  for (let i = changes.length - 1; i >= 0; i--) {
-    const change = changes[i];
-    if (!change) return null;
-    const replay = {
-      start: change.start,
-      removed: forward ? change.removed : change.inserted,
-      inserted: forward ? change.inserted : change.removed,
-    };
-    const edit = replayEdit(source, replay);
-    if (!edit) return null;
-    try {
-      source = applyDocumentSourcePatches(source, edit.patches);
-    } catch (error) {
-      if (error instanceof DocumentSourcePatchError) return null;
-      throw error;
-    }
-    steps.push({ replay });
-  }
-  return steps.reverse();
 }
 
 // Validate every file on both sides before exposing any saved step.
