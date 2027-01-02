@@ -4,7 +4,7 @@ import {
   type DocumentSourcePatch,
 } from "@scientfactory/scient-document/patches";
 
-import type { LatexSourceRange } from "@scientfactory/scient-document/latex";
+import { latexWithoutComments, type LatexSourceRange } from "@scientfactory/scient-document/latex";
 export {
   latexSourceArgument,
   latexSourceCommands,
@@ -143,8 +143,17 @@ export const latexNeedsCommandSeparator = (before: string, after: string) =>
   (COMMAND_END.test(before) && /^[A-Za-z@\s]/u.test(after)) ||
   (COMMAND_SPACED.test(before) && /^\s/u.test(after));
 
-/** A literal bracket exposed by typing, pasting or deleting the first word
- * would otherwise be consumed as the optional argument of an unlabelled item. */
-export const latexStartsItemLabel = (before: string, text: string, suffix = "") =>
-  (text.trimStart() || suffix.trimStart()).startsWith("[") &&
-  /(?<!\\)(?:\\\\)*\\item(?:\s*<[^<>]*>)?\s*$/u.test(before);
+/** Brackets and stars exposed by an edit can become part of the *preceding*
+ * command. A comment or line ending between the two does not prevent this. */
+export function latexNeedsArgumentSeparator(before: string, text: string, suffix = "") {
+  const next = (text.trimStart() || suffix.trimStart())[0];
+  if (next !== "[" && next !== "*") return false;
+  const prefix = before.includes("%") ? latexWithoutComments(before) : before;
+  if (/(?<!\\)(?:\\\\)*\\(?:\\|tabularnewline)\s*$/u.test(prefix)) return true;
+  return (
+    next === "[" &&
+    /(?<!\\)(?:\\\\)*\\(?:(?:\\|tabularnewline)\s*\*|item(?:\s*<[^<>]*>)?|toprule|midrule|bottomrule|addlinespace)\s*$/u.test(
+      prefix,
+    )
+  );
+}

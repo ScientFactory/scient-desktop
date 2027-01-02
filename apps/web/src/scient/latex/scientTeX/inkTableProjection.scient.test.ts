@@ -18,6 +18,64 @@ const grid = "\\begin{tabular}{cc}a&b\\end{tabular}";
 
 const second = "\\begin{tabular}{cc}ee&ff\\\\ gg&hh\\end{tabular}";
 
+it("preserves leading stars and brackets during rectangular paste", () => {
+  const { source, paper, session, point } = openTable(second);
+  expect(paper.replaceCells!(paper.revision, point("ee"), point("hh", 2), "A\tB\n[1] x\t*y")).toBe(
+    true,
+  );
+  expect(session.source()).toBe(source.replace("ee&ff\\\\ gg&hh", "A&B\\\\ {[1] x}&*y"));
+  expect(paper.block(0).fields.map((f) => f.text)).toEqual(["A", "B", "[1] x", "*y"]);
+  expect(paper.history(false)).toBe(true);
+  expect(session.source()).toBe(source);
+});
+
+it("does not add redundant guards to an existing optional row break or an ordinary cell", () => {
+  const { source, paper, session, point } = openTable(second.replace("\\\\", "\\\\[3pt]"));
+  for (const word of ["gg", "hh"]) {
+    expect(paper.replace(paper.revision, point(word, 2), "[2]")).toBe(true);
+    expect(session.source()).toBe(source.replace(word, "[2]"));
+    expect(paper.history(false)).toBe(true);
+  }
+});
+
+it.each([
+  ["row break", "\\\\", "[1] x"],
+  ["row break before a star", "\\\\", "*x"],
+  ["starred row break", "\\\\*", "[1] x"],
+  ["row break before a comment", "\\\\ % keep\n", "*"],
+  ["named row break", "\\tabularnewline", "[1] x"],
+  ["booktabs rule", "\\\\ \\midrule", "[1] x"],
+  ["rule spacing", "\\\\ \\addlinespace", "[1] x"],
+  ["note after a line break", "", "[1] x"],
+  ["star in a note", "", "*"],
+])(
+  "keeps text after a %s literal across typing, paste and selection replacement",
+  (_, prefix, text) => {
+    const body = prefix ? second.replace("\\\\ gg", prefix + " Original") : grid + "\\\\ Original";
+    const { source, paper, session, point } = openTable(body);
+    const start = point("Original");
+    const end = point("Original", "Original".length);
+    for (const [kind, apply] of [
+      ["selection", () => paper.replaceSelection!(paper.revision, start, end, text)],
+      ["typing", () => paper.replace(paper.revision, { ...start, caret: text.length }, text)],
+      ["plain paste", () => paper.paste!(paper.revision, start, end, { plain: text })],
+      ["rich paste", () => paper.paste!(paper.revision, start, end, { plain: text, markup: text })],
+    ] as const) {
+      expect(apply(), kind).toBe(true);
+      const saved = session.source();
+      expect(
+        [source.replace("Original", `{${text}}`), source.replace("Original", `{}${text}`)],
+        kind,
+      ).toContain(saved);
+      const reopened = createScientexSession(saved).paper.block(0);
+      expect(reopened, kind).toEqual(paper.block(0));
+      expect(reopened.fields[start.field]?.text, kind).toBe(text);
+      expect(paper.history(false)).toBe(true);
+      expect(session.source()).toBe(source);
+    }
+  },
+);
+
 it("does not extend a multirow into a sibling grid or allow deletion of the whole float from a cell", () => {
   const { source, view, session, point, paper } = openTable(
     grid.replace("a&b", "\\multirow{2}{*}{a}&b") + second,

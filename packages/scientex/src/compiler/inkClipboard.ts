@@ -1,4 +1,4 @@
-import { latexNeedsCommandSeparator, latexStartsItemLabel } from "../latexSourceSyntax";
+import { latexNeedsArgumentSeparator, latexNeedsCommandSeparator } from "../latexSourceSyntax";
 import { escapeText } from "./tokens";
 import {
   type InkNode,
@@ -96,10 +96,7 @@ function latexEquationPasteSource(
 // selection offsets in the original prefix and suffix.
 function proseReplacement(prefix: string, text: string, suffix: string) {
   const next = text || suffix;
-  if (
-    latexNeedsCommandSeparator(prefix, next) ||
-    (/(?<!\\)(?:\\\\)+[ \t]*$/u.test(prefix) && /^[ \t]*(?:\[|\*)/u.test(next))
-  )
+  if (latexNeedsCommandSeparator(prefix, next) || latexNeedsArgumentSeparator(prefix, text, suffix))
     return "{}" + text;
   return text;
 }
@@ -1208,7 +1205,8 @@ export function createClipboard(
         overlapsProtected(entry, loc.from, loc.to)
       )
         return false;
-      patches.push({ ...loc, text: value });
+      const separate = latexNeedsArgumentSeparator(entry.source.slice(0, loc.from), value);
+      patches.push({ ...loc, text: separate ? "{" + value + "}" : value });
     }
     if (patches.length !== (bounds.bottom - bounds.top + 1) * (bounds.right - bounds.left + 1))
       return false;
@@ -1408,11 +1406,11 @@ export function createClipboard(
         !left.view.fields[to.field]?.math
       )
         text = proseReplacement(before, text, after);
-      if (
+      else if (
         !group &&
         !left.view.fields[from.field]?.math &&
         !left.view.listing &&
-        latexStartsItemLabel(before, text, after)
+        latexNeedsArgumentSeparator(before, text, after)
       )
         text = "{}" + text;
       const value = before + (group?.text ?? (emptyMath ? "{}" : text)) + after;
@@ -1721,7 +1719,7 @@ export function createClipboard(
       else if (
         !inMath &&
         !left.view.listing &&
-        latexStartsItemLabel(expanded.prefix, markup, expanded.suffix)
+        latexNeedsArgumentSeparator(expanded.prefix, markup, expanded.suffix)
       )
         markup = "{}" + markup;
       if (
