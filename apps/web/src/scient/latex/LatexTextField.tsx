@@ -87,6 +87,46 @@ function historyState(
   return -1;
 }
 
+/** Records the `text` an input left in the field; returns the runs it kept. */
+function recordText(
+  run: { states: { text: string; kept: LatexKeptRuns | null }[]; at: number },
+  text: string,
+  kept: LatexKeptRuns | null,
+  history: "undo" | "redo" | null,
+): LatexKeptRuns | null {
+  const found = history ? historyState(run.states, run.at, text, history) : -1;
+  if (found >= 0) {
+    // Undo and Redo bring back an earlier text with the runs it kept.
+    run.at = found;
+    return run.states[found]!.kept;
+  }
+  // An Undo to a text this run never had has lost its runs: none is known kept.
+  const known = history ? [] : kept;
+  run.states.splice(run.at + 1, Infinity, { text, kept: known });
+  run.at = run.states.length - 1;
+  return known;
+}
+
+/**
+ * Runs an editing command in `element`, so that the browser's own undo history holds it;
+ * `running` is true meanwhile.
+ */
+function runFieldCommand(
+  element: HTMLTextAreaElement,
+  running: { current: boolean },
+  command: string,
+  text?: string,
+) {
+  // A command edits whatever has focus.
+  if (element.ownerDocument.activeElement !== element) return false;
+  running.current = true;
+  try {
+    return element.ownerDocument.execCommand(command, false, text);
+  } finally {
+    running.current = false;
+  }
+}
+
 type Props = Omit<ComponentPropsWithoutRef<"textarea">, "value" | "onChange"> & {
   value: string;
   /** `kept` are the runs of `value` the new text keeps; null when that is unknown. */
@@ -175,19 +215,56 @@ export function LatexTextField({
   const composing = useRef(false);
   // The text and selection a composition started from.
   const beforeComposition = useRef<{ text: string; start: number; end: number } | null>(null);
-  /**
-   * Puts back what the field held `before` an input that left a blank line, such as a word
-   * deleted between two line ends; true when it did, and the caller then says so.
-   */
-  const undoBlankResult = (
+  // True while the field edits its own text below: those inputs are not the user's.
+  const editingText = useRef(false);
+  /** Puts back what the field held `before`, as an edit Undo can step over. */
+  const putBack = (
     element: HTMLTextAreaElement,
     before: { text: string; start: number; end: number } | null,
   ) => {
-    if (prose !== true || !latexGainsBlankLine(element.value, before?.text ?? draft)) return false;
-    element.value = before?.text ?? draft;
+    const text = before?.text ?? draft.replace(/\r\n?/gu, "\n");
+    const left = element.value;
+    const shorter = Math.min(left.length, text.length);
+    let prefix = 0;
+    while (prefix < shorter && left[prefix] === text[prefix]) prefix += 1;
+    let suffix = 0;
+    while (suffix < shorter - prefix && left.at(-1 - suffix) === text.at(-1 - suffix)) suffix += 1;
+    element.setSelectionRange(prefix, left.length - suffix);
+    const taken = text.slice(prefix, text.length - suffix);
+    runFieldCommand(element, editingText, taken ? "insertText" : "delete", taken);
+    if (element.value !== text) element.value = text;
     if (before) element.setSelectionRange(before.start, before.end);
-    return true;
   };
+  const gainsBlank = (
+    element: HTMLTextAreaElement,
+    before: { readonly text: string } | null,
+  ): boolean => prose === true && latexGainsBlankLine(element.value, before?.text ?? draft);
+  /**
+   * Takes back an input that left a blank line, such as a word deleted between two line ends;
+   * true when nothing is left of it. What was typed before it stays pending.
+   */
+  const settleInput = useStableCallback((element: HTMLTextAreaElement, inputType?: string) => {
+    if (editingText.current) return true;
+    const before = beforeInput.current;
+    if (composing.current || !gainsBlank(element, before)) return false;
+    if (inputType?.startsWith("history")) {
+      // A refused edit and what took it back are steps of the browser's history, whatever
+      // brought Undo or Redo here: it goes on past both, to the next text the field shows.
+      const command = inputType === "historyUndo" ? "undo" : "redo";
+      while (gainsBlank(element, before) || element.value === before?.text) {
+        const shown = element.value;
+        // Some browsers report success at the end of their history.
+        if (!runFieldCommand(element, editingText, command) || element.value === shown) break;
+      }
+      if (!gainsBlank(element, before) && element.value !== before?.text) return false;
+    }
+    beforeInput.current = null;
+    if (gainsBlank(element, before)) {
+      putBack(element, before);
+      refuseBlankLine();
+    } else if (before) element.setSelectionRange(before.start, before.end);
+    return true;
+  });
   const field = useRef<HTMLTextAreaElement>(null);
   const cancelJournal = useRef<(() => void) | null>(null);
   const publish = useRef(onValueChange);
@@ -291,6 +368,7 @@ export function LatexTextField({
       journal.clear(draftKey);
     };
     const read = (event: InputEvent) => {
+      if (editingText.current) return;
       if (element && prose === true && endsLatexArgument(element, event)) {
         event.preventDefault();
         refuseBlankLine();
@@ -308,11 +386,17 @@ export function LatexTextField({
     };
     element?.addEventListener("scient-latex-replace-field-draft", replace);
     element?.addEventListener("beforeinput", read);
+    // Before React, which would set the field's text and so end the browser's undo history.
+    const settle = (event: Event) => {
+      if (element && settleInput(element, (event as InputEvent).inputType)) event.stopPropagation();
+    };
+    element?.addEventListener("input", settle);
     return () => {
       element?.removeEventListener("scient-latex-replace-field-draft", replace);
       element?.removeEventListener("beforeinput", read);
+      element?.removeEventListener("input", settle);
     };
-  }, [draftKey, id, journal, prose, publication, refuseBlankLine, reportDraft]);
+  }, [draftKey, id, journal, prose, publication, refuseBlankLine, reportDraft, settleInput]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- persists pending input to the journal on pagehide and checkpoint window events until unmount
   useEffect(() => {
     const persist = () => {
@@ -362,6 +446,8 @@ export function LatexTextField({
         pending.current = null;
         journal.clear(draftKey);
       }
+      // Nor are the texts typed before it, which the browser's history no longer holds.
+      run.current = null;
       const element = field.current;
       const focused = element === document.activeElement;
       const start = element?.selectionStart ?? 0;
@@ -399,18 +485,8 @@ export function LatexTextField({
           };
     run.current = states;
     // Several inputs before one publication: what none of them changed is unchanged.
-    let kept = entry.kept && step ? latexKeptThrough(entry.kept, step) : null;
-    const found = history ? historyState(states.states, states.at, text, history) : -1;
-    if (found >= 0) {
-      // Undo and Redo bring back an earlier text with the runs it kept.
-      states.at = found;
-      kept = states.states[found]!.kept;
-    } else {
-      // An Undo to a text this run never had has lost its runs: none is known kept.
-      if (history) kept = [];
-      states.states.splice(states.at + 1, Infinity, { text, kept });
-      states.at = states.states.length - 1;
-    }
+    const through = entry.kept && step ? latexKeptThrough(entry.kept, step) : null;
+    const kept = recordText(states, text, through, history);
     pending.current =
       !composing.current && entry.key === draftKey && entry.base === value && text === value
         ? null
@@ -468,10 +544,22 @@ export function LatexTextField({
         ) {
           event.stopPropagation();
           // Typing not yet published is published first, as its own step, however soon the
-          // undo came; input that cannot be published yet stays in the native field's history.
+          // undo came; input that cannot be published yet stays in the native field's history,
+          // where text undone to the source's own can also be redone.
+          const redo = key === "y" || event.shiftKey;
+          const states = run.current;
+          if (
+            redo &&
+            commitOn === "blur" &&
+            states &&
+            states.key === draftKey &&
+            states.base === value &&
+            states.at < states.states.length - 1
+          )
+            return;
           if (draft === value || (commitOn === "idle" && publishBeforeUndo())) {
             event.preventDefault();
-            undo(key === "y" || event.shiftKey);
+            undo(redo);
           }
           return;
         }
@@ -479,12 +567,8 @@ export function LatexTextField({
       }}
       onChange={(event) => {
         const element = event.currentTarget;
-        // What was typed before a refused input stays pending.
-        if (!composing.current && undoBlankResult(element, beforeInput.current)) {
-          beforeInput.current = null;
-          refuseBlankLine();
-          return;
-        }
+        // A field left while its input was still being handled changes before it is settled.
+        if (settleInput(element)) return;
         const text = element.value;
         const caret = element.selectionStart === element.selectionEnd ? element.selectionEnd : null;
         const history = beforeInput.current?.history
@@ -510,7 +594,8 @@ export function LatexTextField({
         const element = event.currentTarget;
         // Composed text becomes prose once the composition ends.
         if (prose) latexProseCompositionEnd(element, event.data);
-        const refused = undoBlankResult(element, beforeComposition.current);
+        const refused = gainsBlank(element, beforeComposition.current);
+        if (refused) putBack(element, beforeComposition.current);
         beforeComposition.current = null;
         const text = element.value;
         // A refused composition is taken back, as Undo would.
@@ -524,6 +609,8 @@ export function LatexTextField({
       onBlur={(event) => {
         publication.cancel();
         publishPending();
+        // The browser's history is the document's again once the field is left.
+        if (commitOn === "blur" && !pending.current) run.current = null;
         onBlur?.(event);
       }}
     />

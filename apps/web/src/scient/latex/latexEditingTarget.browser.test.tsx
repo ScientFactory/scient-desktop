@@ -10,6 +10,7 @@ import {
 } from "../../../test/render";
 
 import { LatexInlineField } from "./LatexInlineField";
+import { batch, press } from "./latexCdpInput.testkit";
 import { LatexDraftContext, LatexTextField, replaceLatexFieldDraft } from "./LatexTextField";
 
 describe("rich-cell pending input", () => {
@@ -140,6 +141,7 @@ describe("rich-cell pending input", () => {
 
 describe("pending LaTeX field ownership", () => {
   const publish = vi.fn();
+  const undo = vi.fn();
   const pending = new Set<string>();
   const reportDraft = (id: string, value: boolean) => {
     if (value) pending.add(id);
@@ -148,6 +150,7 @@ describe("pending LaTeX field ownership", () => {
   async function _setupFixture0(_fixture: _Fixture) {
     _fixture.stack.use(_fixtureFakeTimers());
     publish.mockReset();
+    undo.mockReset();
     pending.clear();
     localStorage.clear();
     _fixture.host = document.createElement("div");
@@ -171,7 +174,7 @@ describe("pending LaTeX field ownership", () => {
     await act(
       async () =>
         await _fixture.root0.rerender(
-          <LatexDraftContext value={{ reportDraft, undo: () => {} }}>
+          <LatexDraftContext value={{ reportDraft, undo }}>
             <LatexTextField
               value={value}
               draftKey={key}
@@ -193,6 +196,42 @@ describe("pending LaTeX field ownership", () => {
       expect(pending.size).toBe(isPending ? 1 : 0);
     });
   const tick = async () => await act(() => vi.advanceTimersByTime(300));
+
+  it.each([
+    ["text replaced from outside and put back", "Replaced", "field-a", "field-a"],
+    ["another field of the same text", "Original", "field-b", "field-b"],
+  ])("sends Redo to the document once the field shows %s", async (_case, value, key, last) => {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+    await render(_fixture, "Original", "field-a", "blur");
+    const redo = () =>
+      act(() => {
+        field(_fixture).dispatchEvent(
+          new KeyboardEvent("keydown", {
+            key: "z",
+            code: "KeyZ",
+            ctrlKey: true,
+            shiftKey: true,
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+      });
+    await act(() => {
+      field(_fixture).focus();
+      document.execCommand("insertText", false, "More");
+    });
+    await act(() => batch(press("F13", "F13", 124, { commands: ["undo"] })));
+    expect(field(_fixture).value).toBe("Original");
+    // The browser can redo it.
+    await redo();
+    expect(undo).not.toHaveBeenCalled();
+    await render(_fixture, value, key, "blur");
+    await render(_fixture, "Original", last, "blur");
+    await redo();
+    expect(undo).toHaveBeenLastCalledWith(true);
+  });
 
   it("holds explicit field edits until Enter or blur and clears the acknowledged draft", async () => {
     await using _fixture = _createFixture();
