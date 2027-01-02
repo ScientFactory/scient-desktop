@@ -12,6 +12,53 @@ function open(text: string) {
     "\\documentclass{article}\n\\begin{document}\n" + text + "\n\\end{document}",
   );
 }
+
+it("re-reads both paragraph edges when a selection removes a display", () => {
+  const original = "Alpha one.\n\\[y=z\\]\nBeta two.";
+  const point = (block: number, caret = 0) => ({ block, field: 0, caret });
+  for (const [from, to, value, expected, focus] of [
+    [point(1), point(2, 4), "ZZ", "Alpha one.\nZZ two.", { ...point(0, 2), field: 1 }],
+    [point(0, 6), point(1, 3), "theta", "Alpha theta\nBeta two.", point(0, 11)],
+  ] as const) {
+    const doc = open(original);
+    const p = doc.paper;
+    let caret;
+    p.subscribe((at) => {
+      caret = at;
+    });
+    expect(p.replaceSelection!(p.revision, from, to, value)).toBe(true);
+    const fresh = open(expected);
+    expect(doc.source()).toBe(fresh.source());
+    expect(p.length).toBe(1);
+    expect(p.block(0)).toEqual(fresh.paper.block(0));
+    expect(caret).toEqual(focus);
+    expect(p.history(false)).toBe(true);
+    expect(doc.source()).toBe(open(original).source());
+    expect(p.history(true)).toBe(true);
+    expect(p.block(0)).toEqual(fresh.paper.block(0));
+  }
+});
+
+it("updates the preceding row when deleting a display joins two line ends", () => {
+  const doc = open("Text.\n\\[y=z\\]\nNext.");
+  const p = doc.paper;
+  const invalidated = new Set<number>();
+  p.subscribe((point, start = point.block, count = 1, dirty = []) => {
+    for (let i = start; i < start + count; i++) invalidated.add(i);
+    for (const i of dirty) invalidated.add(i);
+  });
+  expect(p.command!(p.revision, { block: 1, field: 0, caret: 0 }, 0, { kind: "deleteBlock" })).toBe(
+    true,
+  );
+  expect(doc.source()).toBe(open("Text.\n\nNext.").source());
+  expect(p.block(0).paragraphBreak).toBe(true);
+  expect(invalidated.has(0)).toBe(true);
+  invalidated.clear();
+  expect(p.history(false)).toBe(true);
+  expect(p.block(0).paragraphBreak).toBeUndefined();
+  expect(invalidated.has(0)).toBe(true);
+});
+
 it("keeps the physical chapter line ending across Enter, another edit and Undo", () => {
   const body = "Alpha beta.\n\nGamma delta.\n";
   using fixture = multiOwnerFixture(undefined, body);

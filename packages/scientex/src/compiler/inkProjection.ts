@@ -1108,6 +1108,21 @@ function argumentFields(state: BlockState, view: InkBlock) {
   return { view: { ...view, tree, fields, rich: true, generatedInvocation: true }, ranges };
 }
 
+export function hasBlankLine(gap: string) {
+  return /\n[ \t]*\r?\n/u.test(gap);
+}
+
+// A structural edit can keep a paragraph's fields but change its trailing
+// whitespace. Refresh that part of the view without parsing its text again.
+export function refreshParagraphBreak(entry: Entry, last: boolean) {
+  if (entry.block.node.type !== "paragraph" || !entry.view.tree) return false;
+  const separated = !last && hasBlankLine(entry.gap);
+  if (separated === !!entry.view.paragraphBreak) return false;
+  const { paragraphBreak: _, ...rest } = entry.view;
+  entry.view = Object.freeze(separated ? { ...rest, paragraphBreak: true as const } : rest);
+  return true;
+}
+
 export function describe(
   block: LatexVisualSourceBlock,
   gap: string,
@@ -1139,9 +1154,7 @@ export function describe(
           ...((state.node.type === "paragraph" && state.rich) || state.proseFlow
             ? { richParagraph: true }
             : {}),
-          ...(state.node.type === "paragraph" && /\n[ \t]*\r?\n/u.test(gap)
-            ? { paragraphBreak: true }
-            : {}),
+          ...(state.node.type === "paragraph" && hasBlankLine(gap) ? { paragraphBreak: true } : {}),
           ...(state.context.title?.printId === state.block.id
             ? {
                 title: state.context.title.lines,

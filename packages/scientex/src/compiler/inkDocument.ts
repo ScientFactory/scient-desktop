@@ -35,6 +35,7 @@ import { compileScientex, type LatexVisualDocument } from "../latexVisualDocumen
 import { openFrontMatter, plainTitle, splitsFrontMatter } from "./inkTitle";
 import {
   changedOnlyWords,
+  joinsNeighbor,
   localInverse,
   localRequest,
   normalizeLocalInsertion,
@@ -51,7 +52,7 @@ import {
   unsafeFieldText,
   type SourceRange,
 } from "./inkFields";
-import { type Entry, describe } from "./inkProjection";
+import { type Entry, describe, hasBlankLine, refreshParagraphBreak } from "./inkProjection";
 import { protectedBlockLabel } from "./inkProtected";
 import {
   restoredSteps,
@@ -424,8 +425,11 @@ export function createInkSession(
       if (owner.history) retained.delete(owner.history);
       const next = result.snapshot;
       if (
-        !samePatchedSource(next.source, old, at, original.length, value) &&
-        !(project && reconcileGap(old, next.source, at, original.length, value, before, after))
+        (!samePatchedSource(next.source, old, at, original.length, value) &&
+          !(
+            project && reconcileGap(old, next.source, at, original.length, value, before, after)
+          )) ||
+        joinsNeighbor(blocks, i, before, after)
       )
         return installSource(
           next,
@@ -842,7 +846,14 @@ export function createInkSession(
     after: readonly Entry[],
     replay = false,
   ) {
-    const derived = refreshContextIfStructural(before, after);
+    let derived = refreshContextIfStructural(before, after);
+    if (before.length !== after.length || before.at(-1)?.gap !== after.at(-1)?.gap) {
+      after.forEach((entry, i) => refreshParagraphBreak(entry, at + i === blocks.length - 1));
+      const prev = blocks[at - 1];
+      if (prev && refreshParagraphBreak(prev, at === blocks.length)) {
+        (derived ||= []).push(at - 1);
+      }
+    }
     // A history entry can miss a bibliography update while detached.
     // Restore its source with the current labels.
     if (replay) {
@@ -882,7 +893,7 @@ export function createInkSession(
     before: readonly Entry[],
     after: readonly Entry[],
     bibliographyChanged = false,
-  ) {
+  ): number[] | false {
     // Every local shortcut requires the same proof, including table cells,
     // equations and structural edits. Check only the spliced blocks.
     const sameBibliography =
@@ -1030,7 +1041,7 @@ export function createInkSession(
   // paragraph. Count only separators that will survive writing to the file.
   function missingSeparator(gap: string, newline: string) {
     const space = withoutVisualComments(gap);
-    if (/\n[ \t]*\r?\n/u.test(space)) return "";
+    if (hasBlankLine(space)) return "";
     return space.includes("\n") ? newline : newline.repeat(2);
   }
   function paragraphSuffix(i: number, newline: string) {
@@ -1786,11 +1797,11 @@ export function createInkSession(
       const starts =
         !previous ||
         (!previous.view.heading &&
-          /\n[ \t]*\r?\n/u.test(macroOrigins.get(previous.block)?.gap ?? previous.gap));
+          hasBlankLine(macroOrigins.get(previous.block)?.gap ?? previous.gap));
       return {
         justify: profile.textAlign === "justify",
         indent: starts && !entry.view.noIndent ? Math.max(0, profile.paragraphIndentEm) : 0,
-        gap: /\n[ \t]*\r?\n/u.test(gap) ? Math.max(0, profile.paragraphGapEm) : 0,
+        gap: hasBlankLine(gap) ? Math.max(0, profile.paragraphGapEm) : 0,
       };
     },
     runningPage(page, firstBlock = 0) {

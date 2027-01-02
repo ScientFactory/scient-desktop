@@ -1,4 +1,4 @@
-import type { Entry } from "./inkProjection";
+import { type Entry, hasBlankLine } from "./inkProjection";
 import type { Slice, Step, VisualProjectSource } from "./inkEditContext";
 import {
   type LatexEditorSourceSnapshot,
@@ -237,6 +237,30 @@ export function changedOnlyWords(before: Entry, after: Entry) {
     b.text.trim() !== "" &&
     before.source.startsWith(a.text, at) &&
     samePatchedSource(after.source, before.source, at, a.text.length, b.text)
+  );
+}
+
+// An equation or heading can interrupt an ordinary paragraph without a
+// blank line. Once it disappears, the compiler owns the new paragraph
+// boundaries. The isolated replacement cannot tell us where they fall.
+export function joinsNeighbor(blocks: readonly Entry[], at: number, before: Slice, after: Slice) {
+  const prose = (entry: Entry | undefined) =>
+    !!entry?.source && (entry.block.node.type === "paragraph" || entry.view.richParagraph);
+  const left = blocks[at - 1];
+  const right = blocks[at + before.items.length];
+  const first = after.items[0];
+  const last = after.items.at(-1);
+  if (!first || !last) {
+    return (
+      !!left &&
+      prose(left) &&
+      prose(right) &&
+      !hasBlankLine(left.gap + (before.items.at(-1)?.gap ?? ""))
+    );
+  }
+  return (
+    (!!left && prose(left) && prose(first) && !prose(before.items[0]) && !hasBlankLine(left.gap)) ||
+    (prose(right) && prose(last) && !prose(before.items.at(-1)) && !hasBlankLine(last.gap))
   );
 }
 
