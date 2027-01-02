@@ -1,0 +1,78 @@
+--- a/apps/web/src/components/chat/MessagesTimeline.tsx
++++ b/apps/web/src/components/chat/MessagesTimeline.tsx
+@@ -1189,7 +1189,7 @@
+     !positionHistoryLoading &&
+     !waitingForReadingHistory;
+   // The unkeyed list positions an opening frames after its rows commit, so it would first paint
+-  // at the previous thread's offset. Until it reports positioned (at most OPENING_REVEAL_FALLBACK_MS)
++  // at the previous thread's offset. Until it aligns (at most OPENING_REVEAL_FALLBACK_MS)
+   // a cover hides it, shields it from blind presses and passes the wheel on; the list stays
+   // readable and focusable.
+   const hiddenForOpening =
+@@ -1374,9 +1374,13 @@
+           followPromptId: readingFollowPromptId,
+           // SCIENT-FORK:END
+         }),
+-      // SCIENT-FORK: the opening cover lifts once the user message first sits in place; other
+-      // openings stay covered until positioned.
++      // SCIENT-FORK:START — only ordinary openings can show before the scroll promise resolves.
+       onAligned: anchorLastUserMessage ? () => setOpeningShownKey(listIdentityKey) : () => {},
++      onOpeningVisible:
++        !findOpenAtOpening && !citationRequest && !anchorMessageId && !opensAtLastUserMessage
++          ? () => setOpeningShownKey(listIdentityKey)
++          : undefined,
++      // SCIENT-FORK:END
+       // SCIENT-FORK: the restore's end is seen at once (restoreRunningRef).
+       onPositioned,
+     });
+--- a/apps/web/src/components/chat/useTimelinePositionRestore.ts
++++ b/apps/web/src/components/chat/useTimelinePositionRestore.ts
+@@ -123,6 +123,7 @@
+   onLeftEnd,
+   onAnchored,
+   onAligned,
++  onOpeningVisible,
+   onPositioned,
+   onUnsettled,
+ }: {
+@@ -142,6 +143,8 @@
+   readonly onAnchored: (target: TimelineRowTarget) => void;
+   /** The target row first sits where it belongs; the settle may still confirm it. */
+   readonly onAligned: () => void;
++  /** SCIENT-FORK: uncover an ordinary opening without ending the restore. */
++  readonly onOpeningVisible?: (() => void) | undefined;
+   readonly citationPending: boolean;
+   /**
+    * Find was open when the list started showing the thread. Opening find is
+@@ -222,6 +225,31 @@
+             cancelled ? undefined : list.scrollToEnd({ animated: false }),
+           );
+   const settlesAtEnd = target === null && scrolling !== undefined;
++  // SCIENT-FORK:START — Legend can reach the right position several frames before it
++  // resolves the scroll. Confirm the unclamped target twice while it is pending.
++  // Only lift the cover. The restore still owns scrolling, cancellation and saving.
++  const view = viewport.scrollNode.ownerDocument.defaultView;
++  if (onOpeningVisible && view && (settlesAtEnd || index >= 0)) {
++    let remaining = 4;
++    let aligned = false;
++    const checkOpening = () => {
++      if (cancelled) return;
++      const element = list.getScrollableNode();
++      const state = list.getState();
++      if (element !== viewport.scrollNode || state.data !== rows || !element.clientHeight) return;
++      const offset = target
++        ? rowTargetOffset(list, element, target)
++        : state.elementAtIndex(rows.length - 1)
++          ? measuredEndOffset(element)
++          : undefined;
++      const matches = offset !== undefined && Math.abs(element.scrollTop - offset) <= 1;
++      if (matches && aligned) return onOpeningVisible();
++      aligned = matches;
++      if (--remaining > 0) view.requestAnimationFrame(checkOpening);
++    };
++    view.requestAnimationFrame(checkOpening);
++  }
++  // SCIENT-FORK:END
+   void Promise.resolve(scrolling).then(async () => {
+     if (cancelled) return;
+     let settled = true;
