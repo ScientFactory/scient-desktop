@@ -1201,11 +1201,17 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
       const owner = pageFirstNote[previousPage - 1]!;
       if (owner >= 0) left = Math.min(left, owner);
     }
+    // Rows follow the overlays in document order. Each new one goes after its
+    // predecessor: moving a mounted row would end a composition inside it.
+    let previous: HTMLElement = notice;
     for (const [i, row] of painted) {
       if (i < left || tops[i]! > high) {
         // A background measurement may temporarily move the focused row
         // outside the window. Keep its caret geometry until focus moves.
-        if (active?.block === i && focused()) continue;
+        if (active?.block === i && focused()) {
+          if (i < left) previous = row.element;
+          continue;
+        }
         row.element.remove();
         painted.delete(i);
         paintedChanged = true;
@@ -1232,12 +1238,16 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
     }
     const unmeasuredPainted: number[] = [];
     for (let i = left; i < paper.length && tops[i]! <= high; i++) {
-      if (!heights[i]) continue;
       let row = painted.get(i);
+      if (!heights[i]) {
+        // A mounted row that measured empty still holds its place.
+        if (row) previous = row.element;
+        continue;
+      }
       if (!row && recent.has(i)) {
         row = recent.get(i)!;
         recent.delete(i);
-        layer.append(row.element);
+        previous.after(row.element);
         painted.set(i, row);
         paintedChanged = true;
         if (
@@ -1249,7 +1259,7 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
       if (!row) {
         const plan = planFor(i);
         const element = createBlockElement(i, plan);
-        layer.append(element);
+        previous.after(element);
         row = { plan, element };
         painted.set(i, row);
         paintedChanged = true;
@@ -1259,6 +1269,7 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
         top = tops[i] + "px";
       if (row.element.dataset.page !== page) row.element.dataset.page = page;
       if (row.element.style.top !== top) row.element.style.top = top;
+      previous = row.element;
     }
     if (unmeasuredPainted.length) {
       let needsRepaginate = false;

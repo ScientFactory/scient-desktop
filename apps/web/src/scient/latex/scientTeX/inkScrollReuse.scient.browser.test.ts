@@ -4,11 +4,13 @@ import { expect, it } from "vite-plus/test";
 import { userEvent } from "vitest/browser";
 import "../scient-latex.css";
 
-it("reuses formula bitmaps without carrying math or selection into a different row", async () => {
-  // Only unnumbered display math is still drawn as a bitmap.
-  const paragraphs = Array.from({ length: 240 }, (_, i) =>
+// Only unnumbered display math is still drawn as a bitmap.
+const mixedRows = () =>
+  Array.from({ length: 240 }, (_, i) =>
     i % 4 === 0 ? "\\[\\frac{1}{2}+x_{" + i + "}\\]" : "Ordinary paragraph " + i + ".",
   );
+
+function mountRows(paragraphs: string[]) {
   const session = createScientexSession(
     ["\\documentclass{article}", "\\begin{document}", ...paragraphs, "\\end{document}"].join(
       "\n\n",
@@ -38,6 +40,12 @@ it("reuses formula bitmaps without carrying math or selection into a different r
       fontSize: 16,
     },
   });
+  return { session, host, view };
+}
+
+it("reuses formula bitmaps without carrying math or selection into a different row", async () => {
+  const paragraphs = mixedRows();
+  const { session, host, view } = mountRows(paragraphs);
   const canvas = (i: number) =>
     host.querySelector<HTMLCanvasElement>('canvas[data-block="' + i + '"]')!;
   try {
@@ -90,6 +98,52 @@ it("reuses formula bitmaps without carrying math or selection into a different r
     expect(canvas(0).querySelector("math")?.textContent).toBe("12+x0");
     expect(canvas(4).toDataURL()).toBe(neighbor);
   } finally {
+    view.unmount();
+    host.remove();
+  }
+});
+
+it("mounts overlapping rows in document order without moving the ones already there", async () => {
+  const paragraphs = mixedRows();
+  paragraphs[101] = "Composing beside $x$ here.";
+  const { host, view } = mountRows(paragraphs);
+  const observer = new MutationObserver(() => {});
+  const rows = () => [...host.querySelectorAll<HTMLElement>("[data-block]")];
+  // Overlap the previous window, so most rows stay mounted across each step.
+  const scrollThrough = (from: number, to: number) => {
+    for (let y = from; from < to ? y <= to : y >= to; y += from < to ? 200 : -200) {
+      const before = rows();
+      view.setScrollTop(y);
+      const after = rows();
+      const blocks = after.map((row) => Number(row.dataset.block));
+      expect(blocks).toEqual(blocks.toSorted((a, b) => a - b));
+      const removed = observer.takeRecords().flatMap((record) => [...record.removedNodes]);
+      expect(removed.filter((node) => node.isConnected)).toEqual([]);
+      if (y !== from) expect(after.some((row) => before.includes(row))).toBe(true);
+    }
+  };
+  try {
+    await document.fonts.ready;
+    observer.observe(rows()[0]!.parentElement!, { childList: true });
+    scrollThrough(0, 3000);
+    scrollThrough(3000, 0);
+
+    // A composing row outlives its window on either side. Detaching it, even to
+    // put it back in place, would end the composition.
+    view.goToBlock(101);
+    view.focus();
+    const live = document.activeElement as HTMLElement;
+    expect(live.dataset.block).toBe("101");
+    live.dispatchEvent(new CompositionEvent("compositionstart"));
+    const home = host.scrollTop;
+    scrollThrough(home, home + 1400);
+    expect(rows()[0]).toBe(live);
+    scrollThrough(home + 1400, home - 1400);
+    expect(rows().at(-1)).toBe(live);
+    scrollThrough(home - 1400, home);
+    expect(document.activeElement).toBe(live);
+  } finally {
+    observer.disconnect();
     view.unmount();
     host.remove();
   }
