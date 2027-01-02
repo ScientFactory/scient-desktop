@@ -76,8 +76,11 @@ gates (a queue candidate or main push may reuse an exact earlier qualification, 
   (`apps/web/src/testUtils/browserLifecycleDiagnostics.ts`) records page close/crash, navigation
   category, browser disconnect and browser-API socket open/close/error as fixed event names and
   per-process ordinals, never URLs, payloads or error messages. It marks the first close no
-  shutdown or page replacement explains and keeps that window. Only a failed shard uploads it,
-  as `browser-lifecycle-<shard>-attempt-<n>` for 14 days; it is evidence for investigating a
+  shutdown or page replacement explains and keeps that window. Separately, the job's log names the
+  step of a page that spends 90 s on it, or 180 s after finishing its file while no page moves on,
+  and says whether the page still answers. A failed shard uploads the record, and a cancelled one
+  tries to, as `browser-lifecycle-<shard>-attempt-<n>` for 14 days. A job cancelled at its time
+  limit may keep only the log. The record is evidence for investigating a
   lost browser connection, not a qualification input, and does not change test results. Raw
   TCP close carries no WebSocket close code or reason.
 - **Test Server**: six shards of `vp run --filter t3 test --shard N/6 --fileParallelism
@@ -109,8 +112,7 @@ gates (a queue candidate or main push may reuse an exact earlier qualification, 
   Lint writes the full Linux store on fresh CI runs. Jobs that need the whole workspace restore it
   (Build, Release notes and `Test`), as does packaging. Unpacking it takes about 45 s, so jobs whose tests
   load only part of the workspace install that part from the registry instead
-  (`install-args` with `restore-pnpm-store: "false"`), and restore the store only when that install
-  fails, with a `pnpm store fallback` warning. A test that starts importing a package outside its
+  (`install-args` with `restore-pnpm-store: "false"`). A test that starts importing a package outside its
   job's filter fails with `Cannot find package`; add the package to the filter.
   Pull requests and queue runs never save the Windows Vite+ toolchain. A reused main push saves main's store in `Main dependency store`, which first looks up the
   exact store and verification record without downloading them and refreshes only when one is

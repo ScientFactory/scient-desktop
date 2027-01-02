@@ -63,6 +63,13 @@ const ONLY_IN_JOB = {
   "Show a password's eye in Electron's browser": "Test 3",
   "Save a download in Electron's browser": "Test 3",
 };
+// Steps the full Windows tier leaves to a job that `needs` the one in which they are skipped. Only
+// their success in that job shows that they ran; on the PR tier, which has no such job, they did not.
+const INSTALLED_APP = "windows_packaging / Windows packaging / Installed app";
+const RUN_DOWNSTREAM = {
+  "Install into a fresh folder and launch it": INSTALLED_APP,
+  "Require the fresh install to accept its server bytecode": INSTALLED_APP,
+};
 const GATE = "Check";
 // ci-check.cjs ADVISORY jobs: evidence and upkeep beside the gate, which never block.
 const ADVISORY_JOBS = [
@@ -272,20 +279,27 @@ function ending(text) {
   return exit < 0 ? null : lines.slice(Math.max(0, exit - ENDING_LINES), exit).join("\n");
 }
 
-function mayBeSkipped(name, job) {
+function mayBeSkipped(name, job, jobs) {
   if (Object.hasOwn(ONLY_IN_JOB, name) && /^Test(?: \d+)?$/.test(job.name))
     return job.name !== ONLY_IN_JOB[name];
+  if (Object.hasOwn(RUN_DOWNSTREAM, name)) {
+    const proof = jobs.find((other) => other.name === RUN_DOWNSTREAM[name]);
+    return (
+      proof?.conclusion === "success" &&
+      Boolean(proof.steps?.some((step) => step.name === name && step.conclusion === "success"))
+    );
+  }
   return AFTER_FAILURE.test(name) || RUN_DESPITE_FAILURE.includes(name);
 }
 
 /** A failed job's steps must have run up to the failure, and only housekeeping skipped after. */
-function unrunSteps(job) {
+function unrunSteps(job, jobs) {
   const steps = job.steps ?? [];
   const first = steps.findIndex((step) => step.conclusion === "failure");
   return steps.filter(
     (step, index) =>
       (index < first && step.conclusion !== "success" && step.conclusion !== "skipped") ||
-      (index > first && step.conclusion === "skipped" && !mayBeSkipped(step.name, job)) ||
+      (index > first && step.conclusion === "skipped" && !mayBeSkipped(step.name, job, jobs)) ||
       (step.conclusion !== "success" &&
         step.conclusion !== "skipped" &&
         step.conclusion !== "failure"),
@@ -293,12 +307,12 @@ function unrunSteps(job) {
 }
 
 /** Explains one failed Actions API job with open rows: the rows it matched, or why it blocks. */
-function explainJob(job, log, rows) {
+function explainJob(job, log, rows, jobs = [job]) {
   const candidates = rows.filter((row) => jobMatches(row.job, job.name));
   const failedSteps = (job.steps ?? []).filter((step) => step.conclusion === "failure");
   if (failedSteps.length === 0) return { blocked: `${job.name}: failed without a failed step` };
   if (typeof log !== "string" || log.length === 0) return { blocked: `${job.name}: no log` };
-  const unrun = unrunSteps(job);
+  const unrun = unrunSteps(job, jobs);
   if (unrun.length)
     return {
       blocked: `${job.name}: ${unrun.map((s) => `${s.name} (${s.conclusion})`).join(", ")} did not run`,
@@ -362,7 +376,7 @@ function evaluate({ jobs, logs, register, now = new Date() }) {
       consequences.push({ job, consequence });
       continue;
     }
-    const result = explainJob(job, logs[job.id], open);
+    const result = explainJob(job, logs[job.id], open, jobs);
     if (result.blocked) {
       const lapsed = expired.find((row) => jobMatches(row.job, job.name));
       blocked.push(
@@ -385,7 +399,7 @@ function evaluate({ jobs, logs, register, now = new Date() }) {
       steps[0].name !== consequence.step ||
       // Its own checks all ran and passed: only the wait for the other job failed.
       earlier.some((step) => step.conclusion !== "success") ||
-      unrunSteps(job).length ||
+      unrunSteps(job, jobs).length ||
       !consequence.evidence.test((text ?? "").split(/\r?\n/).map(strip).join("\n")) ||
       waited.length === 0 ||
       !waited.every((name) => explained.has(name))
@@ -479,6 +493,7 @@ module.exports = {
   CONSEQUENCES,
   WITNESSES,
   ONLY_IN_JOB,
+  RUN_DOWNSTREAM,
   RUN_DESPITE_FAILURE,
   QUARANTINE_DAYS,
   REGISTER,

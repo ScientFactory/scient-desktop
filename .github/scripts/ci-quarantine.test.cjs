@@ -8,6 +8,7 @@ const {
   CONSEQUENCES,
   WITNESSES,
   ONLY_IN_JOB,
+  RUN_DOWNSTREAM,
   RUN_DESPITE_FAILURE,
   evaluate,
   isOpen,
@@ -659,6 +660,63 @@ test("steps that run despite an earlier failure say so in their workflow, wherev
     for (const [, condition] of conditions)
       assert.match(condition, /^(\$\{\{ !cancelled\(\) && |always\(\) && )/, name);
   }
+});
+
+test("an installer failure needs the installed app's checks to pass, here or in the job after it", () => {
+  const row = {
+    ...ROWS.voice,
+    id: "engine-bytecode",
+    step: "Require the packaged engine to accept its server bytecode",
+    signature: "Error: the engine rejected its server bytecode",
+  };
+  const [appJob, ...others] = [...new Set(Object.values(RUN_DOWNSTREAM))];
+  assert.deepEqual(others, []);
+  // The job's own steps after the failure, as windows-packaging.yml lists them.
+  const workflow = fs.readFileSync(
+    path.join(ROOT, ".github/workflows/windows-packaging.yml"),
+    "utf8",
+  );
+  const [later] = stepsAfter(workflow, row.step);
+  const moved = later.filter((s) => s.if.includes("env.INSTALLED_APP_ELSEWHERE != 'true'"));
+  assert.deepEqual(
+    moved.map((s) => s.name),
+    Object.keys(RUN_DOWNSTREAM),
+  );
+  const downstream = workflow.slice(workflow.indexOf("\n  installed_windows:\n"));
+  assert.ok(downstream.includes(`name: ${appJob.split(" / ").slice(1).join(" / ")}\n`));
+  assert.match(downstream, /^\n {2}installed_windows:\n(?: {4}.*\n)*? {4}needs: package_windows\n/);
+  const installer = job(3, row.job, [
+    step(row.step, "failure", at(9), at(11)),
+    ...later.map((s) => step(s.name, "skipped")),
+  ]);
+  const wsl = job(8, WITNESSES[0].witness, [], "skipped");
+  const decide = (...installed) =>
+    evaluate({
+      jobs: [installer, wsl, ...installed],
+      logs: { 3: log(row.signature, "##[error]Process completed with exit code 1.") },
+      register: register(row),
+      now: NOW,
+    });
+  const app = (conclusion, ran = {}) =>
+    job(
+      5,
+      appJob,
+      moved.map((s) => step(s.name, ran[s.name] ?? "success")),
+      conclusion,
+    );
+  const proven = decide(app("success"));
+  assert.equal(proven.ok, true, proven.blocked.join("\n"));
+  const refused = (result, names = moved.map((s) => s.name)) => {
+    assert.equal(result.ok, false);
+    for (const name of names)
+      assert.ok(result.blocked.join("\n").includes(`${name} (skipped)`), result.blocked.join("\n"));
+  };
+  // The PR tier skips the downstream job; a run that never reached it does not list it.
+  refused(decide(job(5, appJob, [], "skipped")));
+  refused(decide());
+  for (const conclusion of ["failure", "cancelled", null]) refused(decide(app(conclusion)));
+  // Each step answers for itself.
+  for (const { name } of moved) refused(decide(app("success", { [name]: "skipped" })), [name]);
 });
 
 test("a package job's quarantined failure blocks only when one of its own checks did not run", () => {

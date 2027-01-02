@@ -19,7 +19,7 @@ inputs:
     default: "true"
   # SCIENT-FORK:START — a filtered install from the registry is faster than unpacking the store.
   restore-pnpm-store:
-    description: Set to "false" to install from the registry, using the pnpm store only if that fails. Such a job never saves a store.
+    description: Set to "false" to install from the registry, as Windows does. Such a job never saves a store.
     required: false
     default: "true"
   # SCIENT-FORK:END
@@ -145,46 +145,16 @@ runs:
         key: pnpm-verified-v1-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'package.json') }}
 
     - name: Install dependencies
-      # SCIENT-FORK: the id, and USE_STORE below.
-      id: install
       if: inputs.install == 'true'
       shell: bash
       env:
         INSTALL_ARGS: ${{ inputs.install-args }}
-        USE_STORE: ${{ inputs.restore-pnpm-store == 'true' || runner.os == 'Windows' }}
       # Git Bash puts its GNU tar first, which reads C:\... as a remote host and
       # breaks postinstall scripts. INSTALL_ARGS is unquoted so each filter is its
       # own argument.
       run: |
         if [[ "$RUNNER_OS" == Windows ]]; then PATH="$(cygpath -S):$PATH"; fi
-        # SCIENT-FORK:START — without the store, a registry failure falls back to it below.
-        if [[ "$USE_STORE" != true ]]; then
-          vp install $INSTALL_ARGS && exit 0
-          echo "::warning title=pnpm store fallback::Installing from the registry failed; restoring the pnpm store and installing again."
-          echo "failed=true" >> "$GITHUB_OUTPUT"
-          # A half-written store must not mix with the restored one.
-          rm -rf "$(vp pm cache dir)"
-          exit 0
-        fi
-        # SCIENT-FORK:END
         vp install $INSTALL_ARGS
-
-    # SCIENT-FORK:START — the fallback for a job that started without the store.
-    - name: Restore pnpm store after a failed install
-      if: steps.install.outputs.failed == 'true'
-      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      with:
-        path: ${{ steps.pnpm_store.outputs.path }}
-        key: pnpm-full-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'package.json') }}
-        restore-keys: pnpm-full-v1-${{ runner.os }}-${{ runner.arch }}-
-
-    - name: Install dependencies from the pnpm store
-      if: steps.install.outputs.failed == 'true'
-      shell: bash
-      env:
-        INSTALL_ARGS: ${{ inputs.install-args }}
-      run: vp install $INSTALL_ARGS
-    # SCIENT-FORK:END
 
     - name: Save lockfile verification
       # SCIENT-FORK:START — a merge-queue ref's caches serve only reruns of that entry.
