@@ -31,6 +31,11 @@ export function verticalMathField(field: Element, up: boolean, x: number) {
           target = parent.children[up ? 2 : 1];
         break;
       }
+      case "mmultiscripts":
+        // Each subscript has its superscript on the same side of the operator.
+        if (up && (slot === 1 || slot === 4)) target = parent.children[slot + 1];
+        if (!up && (slot === 2 || slot === 5)) target = parent.children[slot - 1];
+        break;
       case "mtr": {
         const row = up ? parent.previousElementSibling : parent.nextElementSibling;
         target = row?.children[slot];

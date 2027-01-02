@@ -117,6 +117,24 @@ it.each([
   expect(math(source)).toBe(expected);
 });
 
+it("edits the corners of a sideset in reading order and restores their exact arguments", () => {
+  const source = raw`\documentclass{article}
+\usepackage{amsmath}
+\begin{document}
+\[\sideset{_a^b}{_c^d}{\prod}_{i}^N\]
+\end{document}`;
+  const s = createScientexSession(source);
+  const p = s.paper;
+  const fields = p.block(0).fields.map((f) => f.text);
+  expect(fields).toEqual(["a", "b", "c", "d", "i", "N"]);
+  for (const [field, argument] of ["_a", "^b", "_c", "^d", "_{i}", "^N"].entries()) {
+    expect(p.replace(p.revision, { block: 0, field, caret: 1 }, "Z")).toBe(true);
+    expect(s.source()).toBe(source.replace(argument, argument.replace(fields[field]!, "Z")));
+    expect(p.history(false)).toBe(true);
+    expect(s.source()).toBe(source);
+  }
+});
+
 it("keeps layout commands out of the printed formula", () => {
   expect(math(raw`$\text{a\,b}$`)).toBe(`roman("a" "b")`);
   expect(math(raw`$x\phantom{yz}w$`)).toBe(`"x" "w"`);

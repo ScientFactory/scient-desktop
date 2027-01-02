@@ -1,3 +1,4 @@
+import { visitInkChildren } from "./inkTraversal";
 import { emptyMath } from "../latexDocumentMacros";
 import { requiresNumber } from "../latexTableSyntax";
 import { hasCaretStop, hasEditableRun } from "./inkRuns";
@@ -486,17 +487,14 @@ export function registerCell(
         }
         break;
       }
-      case "grid":
-        for (const row of n.rows) for (const item of row) visit(item, part, styles);
-        break;
       case "frac":
         visit(n.top, "numerator", styles);
         split = state.fields.length;
         visit(n.bottom, "denominator", styles);
         break;
       case "root":
-        if (n.index) visit(n.index, part, styles);
-        visit(n.body, part, styles);
+      case "grid":
+        visitInkChildren(n, (child) => visit(child, part, styles));
         break;
       case "block":
         break;
@@ -509,9 +507,7 @@ export function registerCell(
               : null;
         if (singleBase && /[_^]/u.test(value[singleBase.to] ?? ""))
           (state.singleTokenRanges ??= new Set<number>()).add(base + singleBase.from);
-        visit(n.base, part, styles);
-        if (n.sub) visit(n.sub, part, styles);
-        if (n.sup) visit(n.sup, part, styles);
+        visitInkChildren(n, (child) => visit(child, part, styles));
         break;
       }
     }

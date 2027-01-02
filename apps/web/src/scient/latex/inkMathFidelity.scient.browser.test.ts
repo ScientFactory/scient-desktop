@@ -1,4 +1,5 @@
 import { expect, it, vi } from "vite-plus/test";
+import { userEvent } from "vitest/browser";
 import { mountInk } from "@scientfactory/ink";
 import { createInkSession } from "./scientTeX/inkDocument";
 import { createMathRenderer } from "./scientTeX/mathRenderer";
@@ -267,6 +268,51 @@ it.each([raw`\[%\]`, raw`\begin{equation}%\end{equation}`])(
     }
   },
 );
+
+it("keeps a right prime beside the sum while the index stays below in display math", () => {
+  using f = formula(raw`\[\sideset{}{'}\sum_{n}\]`);
+  const equation = f.host.querySelector("math")!;
+  const sum = equation.querySelector("mo")!;
+  expect(sum.textContent).toBe("∑");
+  const prime = equation.querySelector("msup")?.lastElementChild;
+  expect(prime?.textContent).toBe("′");
+  const index = equation.querySelector("munder")?.lastElementChild;
+  expect(index?.textContent).toBe("n");
+  const box = sum.getBoundingClientRect();
+  expect(prime!.getBoundingClientRect().left).toBeGreaterThan(box.left + box.width / 2);
+  expect(index!.getBoundingClientRect().top).toBeGreaterThan(box.top + box.height / 2);
+  expect(f.paper.block(0).fields.map((field) => field.text)).toEqual(["n"]);
+});
+
+it("keeps the four corners of a sideset distinct from its ordinary limits", async () => {
+  using f = formula(raw`\[\sideset{_a^b}{_c^d}{\prod}_{i=1}^N\]`);
+  await document.fonts.ready;
+  const product = f.host.querySelector("mo")!;
+  expect(product.textContent).toBe("∏");
+  const center = product.getBoundingClientRect();
+  const [a, b, c, d] = [..."abcd"].map((text) =>
+    [...f.host.querySelectorAll("mi")].find((x) => x.textContent === text)!.getBoundingClientRect(),
+  );
+  expect(a!.right).toBeLessThanOrEqual(center.left + 1);
+  expect(b!.right).toBeLessThanOrEqual(center.left + 1);
+  expect(c!.left).toBeGreaterThanOrEqual(center.right - 1);
+  expect(d!.left).toBeGreaterThanOrEqual(center.right - 1);
+  expect(a!.top).toBeGreaterThan(b!.bottom);
+  expect(c!.top).toBeGreaterThan(d!.bottom);
+  expect(f.host.querySelector("munderover")?.lastElementChild?.textContent).toBe("N");
+  const input = f.host.querySelector("textarea")!;
+  for (const [lower, upper] of [
+    ["a", "b"],
+    ["c", "d"],
+  ] as const) {
+    await userEvent.click([...f.host.querySelectorAll("mi")].find((x) => x.textContent === lower)!);
+    expect(input.value).toBe(lower);
+    await userEvent.keyboard("{ArrowUp}");
+    expect(input.value).toBe(upper);
+    await userEvent.keyboard("{ArrowDown}");
+    expect(input.value).toBe(lower);
+  }
+});
 
 it("places explicit operator limits even when they differ from the surrounding style", () => {
   using f = formula("Inline $\\sum\\limits_{i=1}^n x_i$.\r\n\r\n\\[\\sum\\nolimits_{j=0}^k y_j\\]");

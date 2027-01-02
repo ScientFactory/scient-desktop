@@ -201,8 +201,9 @@ export type InkNode =
       base: InkNode;
       sup?: InkNode;
       sub?: InkNode;
-      /** A stretchable relation keeps its labels above and below even inline. */
-      placement?: "stacked" | "stretch" | "side" | "auto";
+      /** "before" puts the pair to the left of the base. A stretchable relation
+       * keeps its labels above and below even inline. */
+      placement?: "stacked" | "stretch" | "side" | "before" | "auto";
     }
   | { kind: "block"; block: InkEmbeddedBlock };
 

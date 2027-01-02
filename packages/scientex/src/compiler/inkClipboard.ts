@@ -1,3 +1,4 @@
+import { visitInkChildren } from "./inkTraversal";
 import { allowsCellEdit } from "./inkTableEditing";
 import {
   latexNeedsArgumentSeparator,
@@ -315,29 +316,8 @@ export function createClipboard(
         case "run":
           field++;
           break;
-        case "row":
-          node.items.forEach(visit);
-          visit(node.annotation);
-          break;
-        case "grid":
-          node.rows.forEach((row) => row.forEach(visit));
-          break;
-        case "frac":
-          visit(node.top);
-          visit(node.bottom);
-          break;
-        case "script":
-          visit(node.base);
-          visit(node.sub);
-          visit(node.sup);
-          break;
-        case "root":
-          visit(node.index);
-          visit(node.body);
-          break;
-        case "block":
-          visit(node.block.tree);
-          break;
+        default:
+          visitInkChildren(node, visit);
       }
     }
     if (entry.sourceCells) {

@@ -1064,6 +1064,22 @@ export function createNodeRenderer(
       r.append(draw(n.body, true));
       return r;
     }
+    if (n.placement === "before") {
+      // MathML puts the post-scripts first. Empty slots reserve a corner
+      // without creating an editable placeholder or a phantom base.
+      const right = n.base.kind === "script" && n.base.placement === "side" ? n.base : undefined;
+      const slot = (item?: InkNode) => (item ? draw(item, true) : math("mrow"));
+      const group = math("mmultiscripts");
+      group.append(
+        draw(right?.base ?? n.base, true),
+        slot(right?.sub),
+        slot(right?.sup),
+        math("mprescripts"),
+        slot(n.sub),
+        slot(n.sup),
+      );
+      return group;
+    }
     // Movable limits stack in display equations and sit beside inline operators.
     const limits =
       n.placement !== undefined

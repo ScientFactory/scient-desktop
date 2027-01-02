@@ -1926,17 +1926,7 @@ export function parseMath(
           items: [{ kind: "row", presentation: "cancel", items: [body] }],
         };
       }
-      if (name === "sideset" || name === "sidesetr" || name === "sidesetl" || name === "sidesetn") {
-        if (depth >= maxDepth) return;
-        skipSpace();
-        const first = argument(depth + 1);
-        skipSpace();
-        const second = first && argument(depth + 1);
-        skipSpace();
-        const third = name === "sideset" ? second && argument(depth + 1) : undefined;
-        const parts = [first, second, third].filter((v): v is InkNode => Boolean(v));
-        if (parts.length) return { kind: "row", items: parts };
-      }
+      if (name === "sideset") return sideSet(depth);
       if (name === "stackrelthree") {
         if (depth >= maxDepth) return;
         skipSpace();
@@ -2218,6 +2208,66 @@ export function parseMath(
     return bare && item && severalAtoms.has(item) ? undefined : item;
   }
 
+  type Scripts = Pick<Extract<InkNode, { kind: "script" }>, "sub" | "sup">;
+  function scripts(depth: number, side = false): Scripts | undefined {
+    const pair: Scripts = {};
+    while (pos < end) {
+      if (side && source[pos] === "'") {
+        if (pair.sup) return;
+        const from = pos;
+        while (pos < end && source[pos] === "'") pos++;
+        pair.sup = { kind: "symbol", text: "′".repeat(pos - from), from, to: pos };
+      } else if (source[pos] === "_" || source[pos] === "^") {
+        const slot = source[pos++] === "^" ? "sup" : "sub";
+        if (pair[slot]) return;
+        if (macros) skipSpace();
+        const value = scriptArgument(depth);
+        if (!value) return;
+        pair[slot] = value;
+      } else break;
+      if (side) skipSpace();
+      else {
+        const next = scriptPosition(pos);
+        if (next < 0) break;
+        pos = next;
+      }
+    }
+    return pair;
+  }
+
+  function sideArgument(depth: number) {
+    skipSpace();
+    if (source[pos] !== "{") return;
+    pos++;
+    skipSpace();
+    const pair = scripts(depth, true);
+    if (!pair || source[pos] !== "}") return;
+    pos++;
+    return pair;
+  }
+
+  // amsmath sets both side pairs on a display-style operator. The result
+  // is itself an operator, so its following limits are a separate pair.
+  function sideSet(depth: number): InkNode | undefined {
+    if (depth >= maxDepth) return;
+    const left = sideArgument(depth + 1);
+    const right = left && sideArgument(depth + 1);
+    if (!left || !right) return;
+    skipSpace();
+    let base = argument(depth + 1);
+    if (!base) return;
+    if (right.sub || right.sup) base = { kind: "script", placement: "side", base, ...right };
+    if (left.sub || left.sup) base = { kind: "script", placement: "before", base, ...left };
+    const result: InkNode = {
+      kind: "row",
+      mathClass: "operator",
+      mathStyle: "display",
+      items: [base],
+    };
+    limitPlacement.set(result, "auto");
+    return result;
+  }
+
   function row(depth: number, inCell?: string, inline = false): InkNode | undefined {
     const items: InkNode[] = [];
     // Keep the span consumed by the row parser. An atom's own selection
@@ -2459,15 +2509,9 @@ export function parseMath(
           text: "",
           cellBoundary: true,
         };
-        const script: Extract<InkNode, { kind: "script" }> = { kind: "script", base: emptyBase };
-        while (source[pos] === "^" || source[pos] === "_") {
-          const slot = source[pos++] === "^" ? "sup" : "sub";
-          if (script[slot]) return;
-          const value = scriptArgument(depth);
-          if (!value) return;
-          script[slot] = value;
-        }
-        items.push(script);
+        const pair = scripts(depth);
+        if (!pair) return;
+        items.push({ kind: "script", base: emptyBase, ...pair });
         continue;
       }
       if (!delimiter) inDisplay = displayed();
@@ -2558,7 +2602,9 @@ export function parseMath(
         }
         continue;
       }
-      const script: Extract<InkNode, { kind: "script" }> = { kind: "script", base };
+      const pair = scripts(depth);
+      if (!pair) return;
+      const script: Extract<InkNode, { kind: "script" }> = { kind: "script", base, ...pair };
       if (modified) script.placement = modified;
       else {
         const placement = scriptPlacement(base);
@@ -2566,16 +2612,6 @@ export function parseMath(
         if (placement === "auto" && base.kind !== "symbol") {
           if (displayed()) script.placement = "stacked";
         } else if (placement) script.placement = placement;
-      }
-      while (source[pos] === "^" || source[pos] === "_") {
-        const slot = source[pos++] === "^" ? "sup" : "sub";
-        if (script[slot]) return;
-        if (macros) skipSpace();
-        const value = scriptArgument(depth);
-        if (!value) return;
-        script[slot] = value;
-        const nextScript = scriptPosition(pos);
-        if (nextScript >= 0) pos = nextScript;
       }
       // A script on a structure belongs to the same cell atom. Its
       // outer stop must come after the complete script argument.

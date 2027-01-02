@@ -1,3 +1,4 @@
+import { visitInkChildren } from "./inkTraversal";
 import type { InkNode, InkRowPresentation } from "../display";
 import { emptyMath, withoutMathNames } from "../latexDocumentMacros";
 import { latexSourceArgument, latexSourceCommands, maskLatexSource } from "../latexSourceSyntax";
@@ -325,29 +326,11 @@ class EntryReader {
 
   /** Names each command a formula could not draw, in place: the nodes carry selection scopes. */
   private nameChips(node: InkNode): void {
-    switch (node.kind) {
-      case "symbol":
-        if (!node.chip) return;
-        this.opaque = true;
-        node.text = chipText(this.value.slice(node.from, node.to));
-        return;
-      case "row":
-        node.items.forEach((item) => this.nameChips(item));
-        if (node.annotation) this.nameChips(node.annotation);
-        return;
-      case "grid":
-        node.rows.flat().forEach((item) => this.nameChips(item));
-        return;
-      case "frac":
-        this.nameChips(node.top);
-        this.nameChips(node.bottom);
-        return;
-      case "root":
-        this.nameChips(node.body);
-        if (node.index) this.nameChips(node.index);
-        return;
-      case "script":
-        for (const part of [node.base, node.sub, node.sup]) if (part) this.nameChips(part);
+    if (node.kind === "symbol" && node.chip) {
+      this.opaque = true;
+      node.text = chipText(this.value.slice(node.from, node.to));
+    } else {
+      visitInkChildren(node, (child) => this.nameChips(child));
     }
   }
 
