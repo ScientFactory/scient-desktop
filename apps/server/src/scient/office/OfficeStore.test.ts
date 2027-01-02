@@ -1711,6 +1711,120 @@ describe("Word file identity", () => {
   );
 
   const insert = (id: string) => [{ op: "insert" as const, after: id, text: ["Extra"] }];
+  // The look for the file misses it first, and then the save after that look.
+  it.effect.each([
+    { back: "before the save", misses: 1 },
+    { back: "after a failed save", misses: 2 },
+  ])("never says both saved and moved when its folder is back $back", ({ misses }) =>
+    Effect.gen(function* () {
+      const on = yield* fixture;
+      const [papers, moved] = ["papers", "moved"].map((name) => NodePath.join(on.cwd, name)) as [
+        string,
+        string,
+      ];
+      const file = NodePath.join(papers, "a.docx");
+      NodeFS.mkdirSync(papers);
+      NodeFS.writeFileSync(file, smallFile(["One", "Done"]));
+      const { realpath } = NodeFS.promises;
+      const { writeSync } = realFS;
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          NodeFS.promises.realpath = realpath;
+          realFS.writeSync = writeSync;
+          NodeModule.syncBuiltinESMExports();
+        }),
+      );
+      yield* serve(on, (store) =>
+        Effect.gen(function* () {
+          const { editor } = yield* windowOn(on, store, "ada", undefined, "papers/a.docx");
+          editor.type(0, "Her ");
+          yield* settled(editor);
+          const heard: Array<string> = [];
+          editor.client.subscribe(() => {
+            const status = editor.client.view().status;
+            heard.push(`${status?.saved ? "saved" : "unsaved"}, ${status?.problem ?? "fine"}`);
+          });
+          const documentId = editor.client.had.documentId!;
+          // Something else makes the store say how it is while it still notes the save.
+          const noted = yield* Deferred.make<void>();
+          yield* Deferred.await(noted).pipe(
+            Effect.andThen(store.send({ clientId: "ada", documentId, said: [] })),
+            Effect.forkScoped({ startImmediately: true }),
+          );
+          realFS.writeSync = ((
+            file: number,
+            data: Uint8Array,
+            at: number,
+            n: number,
+            to?: number,
+          ) => {
+            const written = writeSync(file, data, at, n, to);
+            if (Buffer.from(data).includes('{"saved":')) Deferred.doneUnsafe(noted, Effect.void);
+            return written;
+          }) as typeof writeSync;
+          let missed = 0;
+          NodeFS.promises.realpath = (async (...args: Parameters<typeof realpath>) => {
+            try {
+              return await realpath(...args);
+            } catch (cause) {
+              if (++missed === misses) NodeFS.renameSync(moved, papers);
+              throw cause;
+            }
+          }) as typeof realpath;
+          NodeModule.syncBuiltinESMExports();
+          NodeFS.renameSync(papers, moved);
+          editor.client.save();
+          yield* whenVisible(editor, () => heard.includes("unsaved, moved"));
+          // Its turn comes after the save that failed.
+          if (misses === 2) editor.client.save();
+          yield* whenVisible(editor, () => heard.some((status) => status.startsWith("saved")));
+          expect(heard).not.toContain("saved, moved");
+          expect(missed).toBe(misses);
+        }).pipe(Effect.scoped),
+      );
+      expect(textIn(file)).toBe("Her One|Done");
+    }),
+  );
+
+  it.effect("keeps the warning of an edit that missed the journal during a save", () =>
+    Effect.gen(function* () {
+      const on = yield* fixture;
+      NodeFS.writeFileSync(on.file, smallFile(["One", "Done"]));
+      const { writeSync } = realFS;
+      const restore = Effect.sync(() => {
+        realFS.writeSync = writeSync;
+        NodeModule.syncBuiltinESMExports();
+      });
+      yield* Effect.addFinalizer(() => restore);
+      const [writing, goOn] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+      yield* serve(
+        on,
+        (store) =>
+          Effect.gen(function* () {
+            const { editor } = yield* windowOn(on, store, "ada");
+            const status = () => editor.client.view().status;
+            editor.type(0, "Her ");
+            yield* settled(editor);
+            editor.client.save();
+            yield* Deferred.await(writing);
+            realFS.writeSync = ((file: number, data: Uint8Array, at: number, n: number) => {
+              if (Buffer.from(data).includes('{"id":')) throw new Error("ENOSPC");
+              return writeSync(file, data, at, n);
+            }) as typeof writeSync;
+            NodeModule.syncBuiltinESMExports();
+            editor.type(1, "Not ");
+            yield* whenVisible(editor, () => status()?.problem === "not-written");
+            yield* Deferred.succeed(goOn, undefined);
+            yield* whenVisible(editor, () => status()?.saveMs !== undefined);
+            expect(status()).toMatchObject({ saved: false, problem: "not-written" });
+            yield* restore;
+          }).pipe(Effect.scoped),
+        Effect.andThen(Deferred.succeed(writing, undefined), Deferred.await(goOn)),
+      );
+      expect(textIn(on.file)).toBe("Her One|Not Done");
+    }),
+  );
+
   it.live("does not save to a copy that its folder leads to by now", () =>
     Effect.gen(function* () {
       const on = yield* fixture;

@@ -556,6 +556,10 @@ export const makeOfficeStore = Effect.gen(function* () {
     open.base = saved.bytes;
     open.savedEntries = saved.entries;
     open.savedPkg = saved.pkg;
+    // Its editors hear that it is saved and that this is over at once.
+    open.fileProblem = null;
+    // An edit made during the write can have failed to reach the journal.
+    if (journaled && open.unwritten.length === 0) open.saveProblem = null;
     // The next look reads it once more: someone else may have written it right after this.
     open.mtimeMs = -1;
     if (journaled) yield* attempt(() => journalSaved(open.journal, saved.bytes, saved.entries));
