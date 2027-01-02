@@ -1,11 +1,13 @@
 import { expect, it, vi } from "vite-plus/test";
 import { mountInk } from "@scientfactory/ink";
+import { createLayout } from "@scientfactory/ink/ink/layout";
 import { createInkSession } from "./scientTeX/inkDocument";
+import { createMathRenderer } from "./scientTeX/mathRenderer";
 import { rangeFixture } from "./scientTeXRangeFixture";
 import "./scient-latex.css";
 import "katex/dist/katex-swap.min.css";
 
-function formula(body: string) {
+function formula(body: string, font = "") {
   const f = rangeFixture(body);
   const session = createInkSession(f.doc, f.read().editorSnapshot, {
     read: f.read,
@@ -14,6 +16,7 @@ function formula(body: string) {
   });
   const host = document.createElement("div");
   host.style.cssText = "height:540px;width:840px";
+  host.style.setProperty("--scient-latex-font-family", font);
   document.body.append(host);
   const view = mountInk(host, session.paper, {
     writing: "Text",
@@ -23,6 +26,7 @@ function formula(body: string) {
     unstored: "Unstored",
     editing: () => {},
     hold: () => true,
+    renderMath: createMathRenderer(),
   });
   return {
     host,
@@ -123,10 +127,75 @@ it("distinguishes ordinary, explicit-sized and automatic norm pairs from relatio
   expect(bars[4]!.getBoundingClientRect().height).toBeGreaterThan(
     bars[0]!.getBoundingClientRect().height,
   );
-  for (const op of f.host.querySelectorAll("mo")) {
-    if (op.textContent === "∣" || op.textContent === "∥")
-      expect(op.hasAttribute("lspace")).toBe(false);
-  }
+  // As relations they have the space of one on both sides. A bar around contents has none.
+  const space = (text: string) =>
+    [...f.host.querySelectorAll("mo")]
+      .filter((n) => n.textContent === text)
+      .map((n) => n.getAttribute("lspace") + " " + n.getAttribute("rspace"));
+  expect([...space("∥"), ...space("∣")]).toEqual(["0.27778em 0.27778em", "0.27778em 0.27778em"]);
+  expect(space("‖").slice(0, 1)).toEqual(["0 0"]);
+});
+
+const raw = String.raw;
+// From the left edge of one letter to the left edge of another, in em, in pdfTeX with Latin
+// Modern at 10pt. The letters have no italic correction, which the bundled faces leave out.
+const distances = [
+  // Typed in one field, in neighbouring fields, and around groups.
+  [raw`a+(b)+c`, "ac", 4.18],
+  [raw`(a,b)=(c,d)`, "ad", 4.391],
+  [raw`\hat{a}+b`, "ab", 1.751],
+  [raw`a\times b`, "ab", 1.751],
+  [raw`a\left(b\right)c`, "ac", 2.069],
+  [raw`a\log b`, "ab", 2.152],
+  // A sign without an operand on one side has no space there.
+  [raw`a=\pm b`, "ab", 2.64],
+  [raw`a\otimes -b`, "ab", 2.529],
+  [raw`a=\overset{k}{+}b`, "ab", 2.64],
+  // Relations share one space, and have none beside a fence.
+  [raw`a=\stackrel{k}{=}b`, "ab", 2.64],
+  [raw`a,\overset{k}{=}b`, "ab", 2.029],
+  [raw`a(=)b`, "ab", 2.084],
+  // The author chooses the class.
+  [raw`a\mathrel{\overset{k}{b}}c`, "ac", 1.513],
+  [raw`a{=}c`, "ac", 1.306],
+  [raw`a\textcolor{red}{\to}b`, "ab", 1.529],
+  [raw`a\mathrel{\xrightarrow{k}}b`, "ab", 2.084],
+  [raw`a{\xrightarrow{k}}b`, "ab", 1.529],
+  [raw`\begin{aligned}a&=b\\c&=d\end{aligned}`, "cd", 1.766],
+] as const;
+
+it("sets the atoms of inline and display formulas at TeX's distances", async () => {
+  for (const [body, [from, to], distance] of distances)
+    for (const shown of [`Let $${body}$ hold.`, `\\[${body}\\]`]) {
+      using f = formula(shown, "'Latin Modern Roman',serif");
+      await Promise.all([...document.fonts].map((face) => face.load().catch(() => undefined)));
+      const math = f.host.querySelector("math")!;
+      let across: number;
+      if (math.closest("canvas")) {
+        // A plain display is painted, and its MathML only describes it.
+        const ctx = document.createElement("canvas").getContext("2d")!;
+        ctx.textRendering = "geometricPrecision";
+        const { glyphs } = createLayout(ctx).layout(f.paper.block(0).tree!, 800, 20, true);
+        const x = (text: string) => glyphs.find((glyph) => glyph.text === text)!.x;
+        across = (x(to!) - x(from!)) / 20;
+      } else {
+        const atoms = [...math.querySelectorAll("mi")];
+        const x = (text: string) =>
+          atoms.find((atom) => atom.textContent === text)!.getBoundingClientRect().left;
+        across = (x(to!) - x(from!)) / parseFloat(getComputedStyle(math).fontSize);
+      }
+      expect(Math.abs(across - distance), `${shown}: ${across}`).toBeLessThan(0.02);
+    }
+});
+
+it("gives operators in a script no space, and a named one a thin space", () => {
+  using f = formula(raw`$x^{a+b\le c,d}+y_{a\log b}$`);
+  const space = (text: string) => {
+    const op = [...f.host.querySelectorAll("mo")].find((n) => n.textContent === text)!;
+    return [op.getAttribute("lspace"), op.getAttribute("rspace")];
+  };
+  for (const text of ["≤", ","]) expect(space(text)).toEqual(["0", "0"]);
+  expect(space("log")).toEqual(["0.16667em", "0.16667em"]);
 });
 
 it("preserves display style locally within a cases cell and stacks a multi-line index", () => {

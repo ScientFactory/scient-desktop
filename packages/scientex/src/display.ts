@@ -148,8 +148,16 @@ export type InkNode =
       raise?: InkLength;
       /** A box without a width of its own, which prints over what is on this side of it. */
       lap?: "left" | "right" | "center";
-      /** A construction that is spaced as one operator. */
-      mathClass?: "relation" | "binary";
+      /** The class of the one atom that TeX makes of these contents. It decides their spacing. */
+      mathClass?:
+        | "ordinary"
+        | "operator"
+        | "binary"
+        | "relation"
+        | "opening"
+        | "closing"
+        | "punctuation"
+        | "inner";
       /** A whole formula inside text. Its first and last operators have no outer space. */
       formula?: true;
       color?: string;

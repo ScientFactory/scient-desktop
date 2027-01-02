@@ -9,6 +9,7 @@ import type {
 
 import { alphabetWithin, letterClass, applyFace, type Alphabet } from "./mathAlphabets";
 import { mapAlphabetField } from "./fieldRange";
+import { spaceFormula, type AtomSpace, type FormulaSpacing } from "./mathSpacing";
 
 const citationTargets = new WeakMap<Element, { citation: InkCitation; index: number | null }>();
 
@@ -49,28 +50,18 @@ function renderCitation(citation: InkCitation) {
 
 /** Optional renderer. Only exact text matches may become editable fields. */
 export type MathRenderer = (expression: string, upright?: boolean) => MathMLElement | null;
-export type DrawNode = (node: InkNode, inMath?: boolean, prior?: InkNode) => Element;
+export type DrawNode = (node: InkNode, inMath?: boolean, display?: boolean) => Element;
 const math = (tag: string) => document.createElementNS("http://www.w3.org/1998/Math/MathML", tag);
 
 // MathML normally maps a lone identifier to a mathematical Unicode
 // code point. The bundled TeX faces use the original letter instead.
 // Leave fences and large operators to the browser's stretchy math font.
 function typesetAtom(atom: MathMLElement, token: string) {
-  // Infinity is an ordinary symbol, including after a unary sign.
-  if (token === "∞") {
-    atom.setAttribute("lspace", "0");
-    atom.setAttribute("rspace", "0");
-  }
   // Bare bars, braces and other delimiters have their own glyph height.
   // Only an automatic pair may stretch to its contents. In particular the
   // opening bar in a squared norm must ignore a neighbouring large operator.
-  if (atom.localName === "mo" && /^[()[\]{}|‖∣∥⌊⌋⌈⌉⟨⟩/]$/u.test(token)) {
+  if (atom.localName === "mo" && /^[()[\]{}|‖∣∥⌊⌋⌈⌉⟨⟩/]$/u.test(token))
     atom.setAttribute("stretchy", "false");
-    if (token !== "∣" && token !== "∥") {
-      atom.setAttribute("lspace", "0");
-      atom.setAttribute("rspace", "0");
-    }
-  }
   if (atom.localName === "mi" && /^[a-zA-Zα-ωϵϑϕϖϱϰ]$/u.test(token)) {
     atom.style.textTransform = "none";
     atom.style.fontFamily = "var(--ink-alphabet,KaTeX_Math,'Latin Modern Math',math)";
@@ -85,47 +76,28 @@ function typesetAtom(atom: MathMLElement, token: string) {
   }
 }
 
-// Built-in named operators are upright words. Chromium treats an unknown
-// multi-letter mo as an infix relation, adding space even before a fence.
+// Built-in named operators are upright words.
 const operatorName =
   /^(?:sin|cos|tan|cot|sec|csc|arcsin|arccos|arctan|sinh|cosh|tanh|log|ln|lg|exp|lim(?: inf| sup)?|max|min|sup|inf|det|dim|deg|arg|gcd|hom|ker|Pr)$/u;
 
-/** The edge of a neighbouring atom that decides operator spacing. Undefined for a structure. */
-function atomText(node: InkNode | undefined) {
-  if (node?.kind === "symbol" || node?.kind === "run") return node.text;
-  return node?.kind === "row" && node.mathClass ? "=" : undefined;
-}
+const em = (width: number) => (width ? Number(width.toFixed(5)) + "em" : "0");
 
-function spaceOperator(atom: Element, prior: InkNode | undefined, next: InkNode | undefined) {
-  // Adjacent ordinary atoms get one thin space. Punctuation, relations,
-  // binary signs and explicit spacing already carry their own glue.
-  const left = atomText(prior)?.trimEnd();
-  const right = atomText(next)?.trimStart();
-  atom.setAttribute(
-    "lspace",
-    prior && (left === undefined || /[\p{L}\p{N})\]}∞]$/u.test(left)) ? "0.16667em" : "0",
-  );
-  atom.setAttribute(
-    "rspace",
-    next && (right === undefined || (/^[\p{L}\p{N}∞]/u.test(right) && !operatorName.test(right)))
-      ? "0.16667em"
-      : "0",
-  );
-  if (atom instanceof MathMLElement) atom.style.fontFamily = "KaTeX_Main,'Latin Modern Math',math";
-}
-
-// An editable run is an mrow. Its first sign can follow an operand in
-// another field (x_i+G), and its middle sign can be unary (f(-k)).
-// Classify against the preceding math atom, ignoring source whitespace.
-function spaceSign(sign: MathMLElement, display: boolean, prior: InkNode | undefined, local = "") {
-  const before = local || (atomText(prior)?.trimEnd() ?? (prior ? "operand" : ""));
-  const unary = !before || /[([{,;:=<>≤≥≈≠∈+\-−±×÷⋅→]$/u.test(before);
-  // Retain the native compact spacing of inline formulas in paragraphs.
-  if (!unary && !display) return;
-  sign.setAttribute("form", unary ? "prefix" : "infix");
-  const glue = unary ? "0" : "0.22222em";
-  sign.setAttribute("lspace", glue);
-  sign.setAttribute("rspace", glue);
+/** Give an atom the space TeX puts beside it, in place of the browser's own for operators. */
+function spaceAtom(atom: Element, space: AtomSpace | undefined, after = space?.after ?? 0) {
+  if (!(atom instanceof MathMLElement)) return;
+  const before = space?.before ?? 0;
+  if (atom.localName === "mo") {
+    atom.setAttribute("lspace", em(before));
+    atom.setAttribute("rspace", em(after));
+    if (/^[+\u2212]$/u.test(atom.textContent))
+      atom.setAttribute("form", space?.unary ? "prefix" : "infix");
+    return;
+  }
+  // A fraction has side bearings of its own.
+  if (before)
+    atom.style.marginInlineStart = `calc(${atom.style.marginInlineStart || "0px"} + ${em(before)})`;
+  if (after)
+    atom.style.marginInlineEnd = `calc(${atom.style.marginInlineEnd || "0px"} + ${em(after)})`;
 }
 
 type Row = Extract<InkNode, { kind: "row" }>;
@@ -162,35 +134,6 @@ function placeBox(content: Element, { raise, lap, mathStyle }: Row) {
   }
   box.append(content);
   return box;
-}
-
-/** A source space or an insertion point, which prints nothing beside its neighbour. */
-const printsNothing = (atom: Element) =>
-  atom.hasAttribute("data-ink-boundary") || (atom.localName === "mi" && !atom.textContent.trim());
-
-/**
- * MathML gives an operator its space even where a formula begins or ends. TeX does not.
- * A construction spaced as one operator has its space outside, so its edges have none either.
- */
-function trimEdges(list: Element) {
-  for (const [edge, inward, side, margin] of [
-    ["firstElementChild", "nextElementSibling", "lspace", "marginInlineStart"],
-    ["lastElementChild", "previousElementSibling", "rspace", "marginInlineEnd"],
-  ] as const) {
-    let atom: Element | null = list;
-    while (atom) {
-      if (atom.localName === "mo") atom.setAttribute(side, "0");
-      if (atom !== list && atom instanceof MathMLElement && atom.hasAttribute("data-ink-operator"))
-        atom.style[margin] = "0";
-      // Scripts and limits leave the spacing to their base.
-      if (/^(?:msub|msup|msubsup|mover|munder|munderover)$/u.test(atom.localName))
-        atom = atom.firstElementChild;
-      else if (/^(?:mrow|mpadded)$/u.test(atom.localName)) {
-        atom = atom[edge];
-        while (atom && printsNothing(atom)) atom = atom[inward];
-      } else break;
-    }
-  }
 }
 
 export function formulaElement(display: boolean) {
@@ -324,7 +267,7 @@ export function renderEquationNumber(
   const body = document.createElement("div");
   body.style.cssText = "grid-column:2;min-width:0;scrollbar-width:none";
   const formula = formulaElement(true);
-  formula.append(draw(tree, true));
+  formula.append(draw(tree, true, true));
   body.append(formula);
   body.dataset.inkScrollable = "";
   body.style.overflowX = "auto";
@@ -372,18 +315,6 @@ function singleAccentGlyph(node: InkNode): boolean {
     (node.items.length === 1 || (node.items.length === 2 && exit?.kind === "run" && !!exit.exit)) &&
     singleAccentGlyph(first)
   );
-}
-
-/** TeX suppresses binary and relation glue at script sizes. */
-function tightenScript(script: Element) {
-  for (const op of script.querySelectorAll("mo")) {
-    if (!op.closest("mfrac,mtable") && /^[+−=<>±×÷≥≤∈→←↔]$/u.test(op.textContent ?? "")) {
-      op.setAttribute("lspace", "0");
-      op.setAttribute("rspace", "0");
-    }
-  }
-  for (const op of script.querySelectorAll<MathMLElement>("[data-ink-operator]"))
-    op.style.marginInline = "0";
 }
 
 /** A rule as wide as the contents. Its character has no size and only names it to a reader. */
@@ -488,7 +419,6 @@ function drawPresentation(n: Extract<InkNode, { kind: "row" }>, draw: DrawNode, 
     const body = math("mrow");
     for (const item of n.items) body.append(draw(item, true));
     const note = n.annotation ? draw(n.annotation, true) : math("mrow");
-    tightenScript(note);
     wrap.append(body, note);
     return wrap;
   }
@@ -671,18 +601,24 @@ export function createNodeRenderer(
   renderMath?: MathRenderer,
 ): DrawNode {
   const indices = new Map(b.fields.map((f, i) => [f.from, i]));
+  const spacing: FormulaSpacing = new Map();
   // A change of alphabet is local to a group, including its fractions
   // and scripts. Reuse the same renderer until another group changes it.
   function drawIn(outer?: Alphabet): DrawNode {
-    return function render(n, inMath = false, prior) {
+    return function render(n, inMath = false, display = false) {
       const face = n.kind === "row" ? alphabetWithin(n, outer) : outer;
-      return drawNode(n, inMath, prior, face, face === outer ? render : drawIn(face));
+      // Every node inside a formula gets its space with the whole formula.
+      const style = n.kind === "row" ? n.presentation : undefined;
+      if ((inMath || style === "math" || style === "display") && !spacing.has(n))
+        spaceFormula(n, display ? "display" : "text", spacing);
+      const drawn = drawNode(n, inMath, face, face === outer ? render : drawIn(face));
+      if (inMath && n.kind !== "run") spaceAtom(drawn, spacing.get(n)?.get(0));
+      return drawn;
     };
   }
   function drawNode(
     n: InkNode,
     inMath: boolean,
-    prior: InkNode | undefined,
     alphabet: Alphabet | undefined,
     draw: DrawNode,
   ): Element {
@@ -723,8 +659,9 @@ export function createNodeRenderer(
     // Untagged math in a cell still forms one equation. Splitting it into
     // separate inline formulas loses spacing at every operator and script.
     if (!inMath && mathContent(n)) {
-      const m = formulaElement(n === b.tree && !!b.display && !b.table);
-      m.append(draw(n, true));
+      const display = n === b.tree && !!b.display && !b.table;
+      const m = formulaElement(display);
+      m.append(draw(n, true, display));
       return m;
     }
     if (n.kind === "symbol" && n.uprightOperator && !face) {
@@ -816,26 +753,12 @@ export function createNodeRenderer(
         /[a-zA-Zα-ω\s=+\-<>(),;:/|]/u.test(n.text)
       ) {
         const index = indices.get(n.from);
-        if (
-          !alphabet &&
-          index !== undefined &&
-          // Drawn alone, a leading sign would be unary.
-          !(b.display && prior && n.text.startsWith("+")) &&
-          n.text.length <= 128 &&
-          /^[a-zA-Z0-9+=.(),]+$/u.test(n.text)
-        ) {
-          const rendered = renderMath?.(n.text);
-          if (rendered && rendered.textContent === n.text) {
-            rendered.setAttribute("data-ink-field", String(index));
-            return rendered;
-          }
-        }
-        // One source field, several typographic atoms. Let MathML space
-        // operators and punctuation, without adding characters to the field.
+        // One source field, several typographic atoms. Space operators and
+        // punctuation without adding characters to the field.
         const group = math("mrow");
         if (index !== undefined) group.setAttribute("data-ink-field", String(index));
-        let previous = "";
-        for (const [token] of n.text.matchAll(/\d+(?:\.\d+)?|\s+|:=|=:|./gu)) {
+        const spaces = spacing.get(n);
+        for (const { 0: token, index: at } of n.text.matchAll(/\d+(?:\.\d+)?|\s+|:=|=:|./gu)) {
           // A definition sign is one relation. Keep both literal characters
           // for DOM caret offsets, with relation glue only on the outside.
           const definition = token === ":=" || token === "=:";
@@ -851,14 +774,9 @@ export function createNodeRenderer(
           const kind = alphabet && letterClass(token);
           const own = kind && alphabet?.[kind];
           if (own) applyFace(atom, own);
-          if (token === "+" || token === "-") spaceSign(atom, !!b.display, prior, previous);
-          if (definition) {
-            atom.style.fontFamily = "KaTeX_Main,math";
-            atom.setAttribute("lspace", "0.27778em");
-            atom.setAttribute("rspace", "0.27778em");
-          }
+          spaceAtom(atom, spaces?.get(at), spaces?.get(at + token.length - 1)?.after);
+          if (definition) atom.style.fontFamily = "KaTeX_Main,math";
           if (/^\s+$/u.test(token)) atom.style.fontSize = "0";
-          else previous = token;
           if (/^[()[\]]$/u.test(token)) {
             atom.style.fontFamily = "KaTeX_Main,math";
           }
@@ -906,13 +824,9 @@ export function createNodeRenderer(
       // Each text atom is a separate MathML box. Keep its word spaces at the edges.
       if (inMath && n.kind === "run" && n.upright && /^ | $/u.test(n.text))
         r.style.whiteSpace = "pre";
-      if (
-        inMath &&
-        r instanceof MathMLElement &&
-        r.localName === "mo" &&
-        (n.text === "+" || n.text === "-")
-      )
-        spaceSign(r, !!b.display, prior);
+      if (inMath && n.kind === "run") spaceAtom(r, spacing.get(n)?.get(0));
+      if (r.localName === "mo" && operatorName.test(n.text) && r instanceof MathMLElement)
+        r.style.fontFamily = "KaTeX_Main,'Latin Modern Math',math";
       if (inMath && n.kind === "symbol" && n.operatorPrefix) {
         r.setAttribute("data-ink-operator-prefix", "");
         r.style.textTransform = "none";
@@ -924,8 +838,6 @@ export function createNodeRenderer(
         r.setAttribute("minsize", height);
         r.setAttribute("maxsize", height);
       }
-      if (inMath && n.kind === "symbol" && n.text.endsWith("(")) r.setAttribute("rspace", "0");
-
       if (index !== undefined) r.setAttribute("data-ink-field", String(index));
       if (!n.text && b.placeholder && index === b.fields.length - 1) {
         r.setAttribute("style", "display:inline-block;min-width:1px");
@@ -964,10 +876,6 @@ export function createNodeRenderer(
       }
       const r = inMath ? math("mrow") : document.createElement("span");
       if (n.mathStyle && r instanceof MathMLElement) setMathStyle(r, n.mathStyle);
-      if (n.mathClass && r instanceof MathMLElement) {
-        r.setAttribute("data-ink-operator", "");
-        r.style.marginInline = n.mathClass === "relation" ? "0.27778em" : "0.22222em";
-      }
       if (n.mathGroup) {
         r.setAttribute("data-ink-argument", "");
         const face =
@@ -975,34 +883,18 @@ export function createNodeRenderer(
         r.style.setProperty("--ink-alphabet", "KaTeX_" + face + ",serif");
         r.style.setProperty("--ink-slant", n.mathGroup === "italic" ? "italic" : "normal");
       }
-      let previous: InkNode | undefined;
-      for (const [index, v] of n.items.entries()) {
-        const child = draw(v, inMath, previous);
-        if (
-          inMath &&
-          v.kind === "symbol" &&
-          child.localName === "mo" &&
-          operatorName.test(v.text)
-        ) {
-          let after = index + 1;
-          // Ignore editable source blanks, preserving explicit spacing atoms.
-          let next = n.items[after];
-          while (next?.kind === "run" && !next.text.trim()) next = n.items[++after];
-          spaceOperator(child, previous, next);
-        }
-        r.append(child);
-        if (inMath && ((v.kind !== "run" && v.kind !== "symbol") || v.text.trim())) previous = v;
-      }
-      if (inMath && (n.formula || n.mathClass)) trimEdges(r);
+      for (const v of n.items) r.append(draw(v, inMath));
       if (n.stretchFences) {
-        // Chromium reserves the width of the largest slash it could use. Beside one line of
+        // Chromium reserves the width of the largest delimiter it could use. Beside one line of
         // text the delimiter has its natural size, so leave that one alone.
-        const oneLine = n.items.slice(1, -1).every((v) => v.kind === "run" || v.kind === "symbol");
-        for (const fence of [r.firstElementChild, r.lastElementChild]) {
-          if (fence?.localName !== "mo") continue;
-          if (!oneLine || !/^[/\\]$/u.test(fence.textContent))
-            fence.setAttribute("stretchy", "true");
-        }
+        const oneLine = n.items
+          .slice(1, -1)
+          .every(
+            (v) => v.kind === "run" || (v.kind === "symbol" && !/^[∏-∑∫-∳⋀-⋃⨀-⨆]/u.test(v.text)),
+          );
+        if (!oneLine)
+          for (const fence of [r.firstElementChild, r.lastElementChild])
+            if (fence?.localName === "mo") fence.setAttribute("stretchy", "true");
       }
       // Use the bundled display-size parentheses only for simple
       // fractions. Nested tall material still needs native stretching.
@@ -1127,9 +1019,9 @@ export function createNodeRenderer(
     }
     if (n.kind === "frac") {
       const r = math("mfrac");
-      // TeX leaves a small side bearing around a display fraction, even
-      // when neither side has an explicit delimiter.
-      if (n.displayStyle || (b.display && !b.table && !n.compact)) r.style.marginInline = ".03em";
+      // TeX leaves the space of an empty delimiter on each side, in every style.
+      r.style.paddingInline = "0";
+      if (!n.binom) r.style.marginInline = ".12em";
       if (n.compact) r.style.mathStyle = "compact";
       if (n.displayStyle) r.style.mathStyle = "normal";
       if (n.binom) r.setAttribute("linethickness", "0");
@@ -1215,7 +1107,6 @@ export function createNodeRenderer(
         if (part === n.sup && !n.sub && n.base.kind === "run" && /^[A-Za-z0-9]$/u.test(n.base.text))
           child.style.transform = "translateY(.12em)";
       }
-      tightenScript(child);
       if (n.placement === "stretch" && child instanceof MathMLElement)
         child.style.paddingInline = ".35em";
       r.append(child);

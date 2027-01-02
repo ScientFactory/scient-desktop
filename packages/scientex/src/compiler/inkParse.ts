@@ -479,14 +479,6 @@ function placesBoxes(node: InkNode): boolean {
   return node.kind === "row" && (!!node.raise || !!node.lap || node.items.some(placesBoxes));
 }
 
-/** Whether an expression holds a box, whose operators give no space to what is around it. */
-function holdsBox(node: InkNode): boolean {
-  return (
-    node.kind === "row" &&
-    (!!node.raise || !!node.lap || !!node.formula || node.items.some(holdsBox))
-  );
-}
-
 // amsmath, mathtools and extarrows use [below]{above} in that order.
 const labelledArrows = new Map([
   ["xleftarrow", "←"],
@@ -513,22 +505,24 @@ const labelledArrows = new Map([
   ["xlongequal", "="],
 ]);
 
-const relationSign =
-  /^[=<>:\u2190-\u21ff\u2208-\u220d\u221d\u2223-\u2226\u2236-\u223d\u2241-\u228b\u228f-\u2292\u22a2-\u22b8\u22c8-\u22cd\u22d0\u22d1\u22d4-\u22ed\u27c2\u27f5-\u27ff\u2a7d-\u2ae0]+$/u;
-const binarySign =
-  /^[+\-*\u00b1\u00b7\u00d7\u00f7\u2020\u2021\u2022\u2212-\u2219\u2227-\u222a\u2240\u228c-\u228e\u2293-\u22a1\u22c4-\u22c7\u22ce\u22cf\u22d2\u22d3]$/u;
-
-/** How TeX spaces an expression that is one operator. */
-function operatorClass(node: InkNode): "relation" | "binary" | undefined {
-  if (node.kind === "symbol" || (node.kind === "run" && !node.upright)) {
-    const sign = node.text.trim();
-    return relationSign.test(sign) ? "relation" : binarySign.test(sign) ? "binary" : undefined;
-  }
-  if (node.kind !== "row" || node.raise || node.lap) return;
-  if (node.mathClass) return node.mathClass;
-  const [item, ...others] = node.items.filter((v) => v.kind !== "run" || v.text.trim());
-  return item && !others.length ? operatorClass(item) : undefined;
+/** Whether an expression prints an operator that could space itself from its neighbours. */
+function printsSign(node: InkNode): boolean {
+  if (node.kind === "row")
+    return !!node.mathClass || (!node.raise && !node.lap && node.items.some(printsSign));
+  return (node.kind === "run" || node.kind === "symbol") && /[^\p{L}\p{N}\s]/u.test(node.text);
 }
+
+/** The commands that make one atom of their argument. */
+const mathClasses = {
+  mathord: "ordinary",
+  mathop: "operator",
+  mathbin: "binary",
+  mathrel: "relation",
+  mathopen: "opening",
+  mathclose: "closing",
+  mathpunct: "punctuation",
+  mathinner: "inner",
+} as const;
 
 const mathStyles = {
   displaystyle: "display",
@@ -1788,7 +1782,10 @@ export function parseMath(
         const group = alphabet ?? (name === "text" || name === "mbox" ? "roman" : undefined);
         if (!group) return body;
         const result: InkNode = { kind: "row", mathGroup: group, items: [body] };
-        if (name === "operatorname") operatorNames.set(result, { stacked });
+        if (name === "operatorname") {
+          result.mathClass = "operator";
+          operatorNames.set(result, { stacked });
+        }
         return result;
       }
       if (
@@ -1801,14 +1798,7 @@ export function parseMath(
         name === "mathllap" ||
         name === "mathclap" ||
         name === "mathrlap" ||
-        name === "mathrel" ||
-        name === "mathbin" ||
-        name === "mathop" ||
-        name === "mathord" ||
-        name === "mathopen" ||
-        name === "mathclose" ||
-        name === "mathpunct" ||
-        name === "mathinner" ||
+        Object.hasOwn(mathClasses, name) ||
         name === "mathnormal" ||
         name === "mathit"
       ) {
@@ -1824,14 +1814,12 @@ export function parseMath(
         if (macros && name !== "mathit" && item.kind === "run" && !item.text) return glyph("");
         if (Object.hasOwn(mathLaps, name))
           return { kind: "row", lap: mathLaps[name as keyof typeof mathLaps], items: [item] };
-        // One operator glyph has its own spacing. A box does not.
-        if ((name === "mathrel" || name === "mathbin") && holdsBox(item))
-          return {
-            kind: "row",
-            mathClass: name === "mathrel" ? "relation" : "binary",
-            items: [item],
-          };
-        if (name === "mathop" && item.kind === "row") operatorNames.set(item, { stacked: true });
+        if (Object.hasOwn(mathClasses, name)) {
+          const mathClass = mathClasses[name as keyof typeof mathClasses];
+          const made: InkNode = { kind: "row", mathClass, items: [item] };
+          if (name === "mathop" && item.kind === "row") operatorNames.set(made, { stacked: true });
+          return made;
+        }
         return name === "mathit" ? { kind: "row", mathGroup: "italic", items: [item] } : item;
       }
       if (
@@ -1976,8 +1964,7 @@ export function parseMath(
           items: [body],
         };
         // `\stackrel` makes a relation of any base. The other two keep the class of theirs.
-        const mathClass = name === "stackrel" ? "relation" : operatorClass(body);
-        return mathClass ? { kind: "row", mathClass, items: [stack] } : stack;
+        return name === "stackrel" ? { kind: "row", mathClass: "relation", items: [stack] } : stack;
       }
       const arrow = labelledArrows.get(name);
       if (arrow) {
@@ -2397,7 +2384,8 @@ export function parseMath(
         continue;
       }
       if (!delimiter) inDisplay = displayed();
-      const base = delimiter ?? atom(depth);
+      const grouped = !delimiter && /^(?:\{|\\textcolor\{)/u.test(source.slice(pos, pos + 11));
+      let base = delimiter ?? atom(depth);
       if (!base) return;
       const open = delimiter ? undefined : openExpansions.get(base);
       if (open) {
@@ -2431,6 +2419,9 @@ export function parseMath(
           });
         }
       }
+      // Braces make one ordinary atom of their contents, as in `1{,}000` and `n{=}1`.
+      if (grouped && !open && printsSign(base))
+        base = { kind: "row", mathClass: "ordinary", items: [base] };
       const modifier = /^\s*\\(limits|nolimits|displaylimits)(?![A-Za-z])\s*/u.exec(
         source.slice(pos, end),
       );

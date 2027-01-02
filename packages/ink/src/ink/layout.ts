@@ -1,5 +1,7 @@
 import type { InkNode } from "@scientfactory/scientex/display";
 
+import { spaceFormula, type AtomSpace, type FormulaSpacing } from "./mathSpacing";
+
 export type Stop = {
   x: number;
   y: number;
@@ -107,6 +109,9 @@ export function createLayout(ctx: CanvasRenderingContext2D, family?: string, lin
     const glyphs: Glyph[] = [];
     const strokes: Stroke[] = [];
     const stops: Stop[] = [];
+    const spacing: FormulaSpacing = new Map();
+    // Plain text holds no atoms to space.
+    if (tree.kind !== "run" || tree.math) spaceFormula(tree, display ? "display" : "text", spacing);
     const line = (width: number, ...points: number[]) => strokes.push({ points, width });
     function run(
       text: string,
@@ -114,6 +119,7 @@ export function createLayout(ctx: CanvasRenderingContext2D, family?: string, lin
       math: boolean,
       em: number,
       end = from + text.length,
+      spaces?: ReadonlyMap<number, AtomSpace>,
     ): Box {
       const cells: {
         text: string;
@@ -127,19 +133,16 @@ export function createLayout(ctx: CanvasRenderingContext2D, family?: string, lin
       const slanted = math ? fontFor(em, true) : upright;
       let width = 0;
       const add = (char: string, at: number) => {
-        const italic = math && /^[a-zA-Zα-ω]$/u.test(char);
+        // A named operator is one symbol with an upright word.
+        const italic = math && (spaces || text.length === 1) && /^[a-zA-Zα-ω]$/u.test(char);
         const font = italic ? slanted : upright;
-        const pad = !math
-          ? 0
-          : /^[=≤≥≠≈∈→↔]$/.test(char)
-            ? em * 0.19
-            : /^[+\-×±÷⋅]$/.test(char)
-              ? em * 0.13
-              : 0;
+        const space = spaces?.get(at);
+        const pad = (space?.before ?? 0) * em;
         const ink = math && char === "-" ? "−" : char;
-        const glyphWidth = advance(font, ink);
+        // TeX ignores a blank in the source of a formula.
+        const glyphWidth = math && spaces && /\s/u.test(char) ? 0 : advance(font, ink);
         if (!measureOnly) cells.push({ text: ink, at, font, dx: width, pad, width: glyphWidth });
-        width += glyphWidth + 2 * pad;
+        width += pad + glyphWidth + (space?.after ?? 0) * em;
       };
       if (/^[\x20-\x7e]*$/.test(text)) {
         for (let i = 0; i < text.length; i++) add(text.charAt(i), i);
@@ -198,7 +201,18 @@ export function createLayout(ctx: CanvasRenderingContext2D, family?: string, lin
         },
       };
     }
+    /** A structure with the space of its one atom. Runs and symbols space their own glyphs. */
     function box(node: InkNode, em: number, displayStyle = false): Box {
+      const body = structure(node, em, displayStyle);
+      const space = node.kind === "run" ? undefined : spacing.get(node)?.get(0);
+      if (!space?.before && !space?.after) return body;
+      return {
+        ...body,
+        width: body.width + (space.before + space.after) * em,
+        draw: (x, y) => body.draw(x + space.before * em, y),
+      };
+    }
+    function structure(node: InkNode, em: number, displayStyle: boolean): Box {
       const gap = em * 0.13;
       switch (node.kind) {
         case "run":
@@ -214,7 +228,7 @@ export function createLayout(ctx: CanvasRenderingContext2D, family?: string, lin
               },
             };
           }
-          return run(node.text, node.from, node.math, em);
+          return run(node.text, node.from, node.math, em, undefined, spacing.get(node));
         case "symbol":
           return run(
             node.text,
@@ -244,8 +258,10 @@ export function createLayout(ctx: CanvasRenderingContext2D, family?: string, lin
             node.env === "doubleBar";
           const left = node.env === "table" ? em * 0.41 : fenced ? em * 0.52 : gap;
           const aligned = node.env.startsWith("align");
-          const spacing = (j: number) => (aligned && j % 2 === 0 ? gap : em * 0.82);
-          const width = 2 * left + widths.reduce((w, v, j) => w + v + (j ? spacing(j - 1) : 0), 0);
+          // The operator at an alignment point brings its own space.
+          const columnGap = (j: number) => (aligned && j % 2 === 0 ? 0 : em * 0.82);
+          const width =
+            2 * left + widths.reduce((w, v, j) => w + v + (j ? columnGap(j - 1) : 0), 0);
           const total = heights.reduce((h, v) => h + v.up + v.down + 2 * gap, 0);
           const up = total / 2 + em * 0.26;
           return {
@@ -320,7 +336,7 @@ export function createLayout(ctx: CanvasRenderingContext2D, family?: string, lin
                     for (const s of here) s.above ??= above;
                     for (const s of above) s.below ??= here;
                   }
-                  start += widths[j]! + spacing(j);
+                  start += widths[j]! + columnGap(j);
                   if (node.env === "table")
                     line(
                       1,
