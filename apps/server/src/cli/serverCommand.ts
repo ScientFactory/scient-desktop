@@ -57,6 +57,14 @@ const runServerCommand = Effect.fnUntraced(
       Promise.all([
         import("../persistence/DatabaseMaintenance.ts"),
         platform === "win32" ? import("../server.ts") : undefined,
+        // SCIENT-FORK:START — overlap the Windows process probe with server loading.
+        // Reconciliation needs this identity. Only the first lock waits for PowerShell.
+        platform === "win32"
+          ? import("@scientfactory/provider-runtime").then(
+              ({ prepareManagedRuntimeLockIdentity }) => prepareManagedRuntimeLockIdentity(),
+            )
+          : undefined,
+        // SCIENT-FORK:END
       ]),
     );
     const logLevel = yield* GlobalFlag.LogLevel;

@@ -17,6 +17,7 @@ export * from "./runtimeFiles.ts";
 export * from "./runtimeFilesystem.ts";
 export {
   ManagedRuntimeMutationLockLostError,
+  prepareManagedRuntimeLockIdentity,
   tryAcquireManagedRuntimeMutationLock,
   type ManagedRuntimeMutationLock,
 } from "./runtimeMutationLock.ts";

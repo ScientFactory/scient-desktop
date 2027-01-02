@@ -19,7 +19,9 @@ candidate's `upstream-state.json`. Ordinary PRs and the merge queue run no extra
 
 For each pair, one Linux runner measures both revisions in A, B, B, A order. A is the reference.
 On PRs, B is GitHub’s test merge with that base.
-The server uses synthetic state without provider turns. Chromium loads production builds,
+The server uses synthetic state without provider turns. Its heap samples precede the first
+message language analysis and citation style search. Both modules stay loaded after use.
+Chromium loads production builds,
 switches short and long threads, types, scrolls and opens the command palette.
 An authenticated client can redirect from `/welcome` to `/getting-started`. The report
 groups setup loads by destination and shows unmatched rows as `n/a`. Older samples
@@ -27,8 +29,9 @@ without a destination appear under `setup-unrecorded`. Use the thread load for a
 opens `/` and waits for the editable composer in the seeded project.
 
 On opt-in PRs the comparison fails when the reporter flags a regression in cold script
-count or decoded JavaScript size against the PR base. Timing changes, T3 comparisons and manual runs
-remain advisory. Download `performance` (base) or `performance-t3` (upstream) for the raw
+count or decoded JavaScript size against the PR base. Timing changes and differences
+measured against T3 or in manual runs are advisory. Incomplete or skipped workloads
+fail every comparison, including T3 and manual runs. Download `performance` (base) or `performance-t3` (upstream) for the raw
 samples, revisions and machine load. For each page, the first cold sample of each run
 includes `scriptAssetBytes`, the decoded bytes received per local JavaScript asset.
 Compare the names and sizes to distinguish a split into many small files from a new
@@ -43,7 +46,6 @@ and sampled CPU time by source. The raw Chrome traces stay on the runner.
 Chromium’s `domNodes` includes text, detached nodes and separate image documents.
 Use `pageElements` for elements in the current document and `documents` to spot
 additional documents such as SVGs. These counts are taken after garbage collection.
-Missing rounds and skipped cases fail the job.
 Repeat noisy results with more rounds before drawing conclusions. These runs do not
 measure packaged Electron memory, paid model latency or long-running leaks.
 

@@ -148,6 +148,11 @@ function ownStartIdentity() {
   return (ownStart ??= processStartIdentity(process.pid));
 }
 
+/** Start the process probe early when startup will reconcile managed runtimes. */
+export function prepareManagedRuntimeLockIdentity(): void {
+  void ownStartIdentity();
+}
+
 async function isReusedPid(pid: number, ownerStartedAt: string | undefined): Promise<boolean> {
   if (!ownerStartedAt) return false;
   const actual = await processStartIdentity(pid);
