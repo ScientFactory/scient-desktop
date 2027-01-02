@@ -85,6 +85,14 @@ export type InkRowPresentation =
   | "list"
   | "orderedList";
 
+/** A distance in the formula. Points are TeX points. */
+export interface InkLength {
+  readonly width: number;
+  readonly unit: "em" | "ex" | "pt";
+  /** `em` and `ex` of the text font, which scripts do not shrink. */
+  readonly text?: true;
+}
+
 export type InkEmbeddedBlock = Omit<InkBlock, "fields" | "display" | "pageBreak">;
 
 export type InkNode =
@@ -119,7 +127,7 @@ export type InkNode =
       footnote?: boolean;
       /** Fixed delimiter height in em. Automatic pairs are sized by their row. */
       delimiterSize?: number;
-      space?: { width: number; unit: "em" | "ex" | "pt" };
+      space?: InkLength;
       text: string;
       from: number;
       to: number;
@@ -134,6 +142,14 @@ export type InkNode =
       mathStyle?: "display" | "text" | "script" | "scriptscript";
       equationNumber?: string;
       mathGroup?: "roman" | "sans" | "mono" | "italic" | "bold" | "argument";
+      /** A box moved up from the baseline, or down when negative. */
+      raise?: InkLength;
+      /** A box without a width of its own, which prints over what is on this side of it. */
+      lap?: "left" | "right" | "center";
+      /** A construction that is spaced as one operator. */
+      mathClass?: "relation" | "binary";
+      /** A whole formula inside text. Its first and last operators have no outer space. */
+      formula?: true;
       color?: string;
       scale?: number;
       level?: number;

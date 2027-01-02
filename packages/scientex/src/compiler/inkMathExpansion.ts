@@ -116,6 +116,44 @@ export function expandMathMacro(
   return { text, segments };
 }
 
+const everyStyle = ["display", "text", "script", "scriptscript"];
+/** These boxes are set in the text size, so inside them the style has to stay named. */
+const textSized = /\\(?:raise|lower|raisebox|[rl]lap|clap|hbox\s*(?:to|spread))(?![A-Za-z])/u;
+
+/**
+ * Replace a `\mathchoice` whose four branches are one expression, each branch only naming
+ * its own style, with that expression. It prints in the style already in force. Other
+ * choices stay unread: this reader does not follow the style through every construction.
+ */
+export function withoutMathChoice(definition: string): string {
+  const choice = /\\mathchoice(?![A-Za-z@])/u.exec(definition);
+  if (!choice) return definition;
+  let end = choice.index + choice[0].length;
+  const branches = new Set<string>();
+  for (const style of everyStyle) {
+    while (/\s/u.test(definition[end] ?? "")) end++;
+    const from = end;
+    if (definition[end] !== "{") return definition;
+    for (let depth = 0; end < definition.length; end++) {
+      if (definition[end] === "\\") end++;
+      else if (definition[end] === "{") depth++;
+      else if (definition[end] === "}" && --depth === 0) break;
+    }
+    if (end >= definition.length) return definition;
+    const own = new RegExp("(^|\\$)\\s*\\\\" + style + "style(?![A-Za-z])\\s*", "gu");
+    branches.add(
+      definition
+        .slice(from + 1, end++)
+        .replace(own, "$1")
+        .trim(),
+    );
+  }
+  const [branch] = branches;
+  if (branches.size !== 1 || !branch || textSized.test(branch)) return definition;
+  if (/\\[a-z]+style(?![A-Za-z])/u.test(branch)) return definition;
+  return definition.slice(0, choice.index) + "{" + branch + "}" + definition.slice(end);
+}
+
 export function expansionRange({ segments }: MathExpansion, from: number, to: number) {
   const owner = segments.find(
     ({ start, end, bare }) =>
@@ -161,6 +199,7 @@ function operatorText(node: InkNode, upright: boolean): string | undefined {
         ? node.text.replace(/\s+/gu, "")
         : undefined;
   if (node.kind !== "row" || node.presentation || node.mathStyle || node.stretchFences) return;
+  if (node.raise || node.lap) return;
   if (node.mathGroup && node.mathGroup !== "roman") return;
   const parts = node.items.map((item) => operatorText(item, upright || node.mathGroup === "roman"));
   return parts.every((part) => part !== undefined) ? parts.join("") : undefined;

@@ -439,6 +439,7 @@ export function registerCell(
         // spelling it in the source. Choose layout from the parsed shape.
         if (structuredCells.has(n) || n.mathStyle || n.stretchFences || n.presentation || n.color)
           state.requiresMathLayout = true;
+        if (n.raise || n.lap || n.mathClass) state.requiresMathLayout = true;
         const p = n.presentation;
         const nextStyles =
           (p === "bold" || p === "italic" || p === "underline" || p === "code" || p === "strike") &&

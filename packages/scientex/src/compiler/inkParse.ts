@@ -3,7 +3,8 @@ import {
   writtenMathDefinitions,
   type DocumentMathMacro,
 } from "../latexDocumentMacros";
-import type { InkNode } from "../display";
+import type { InkLength, InkNode } from "../display";
+import { readMathLength, spaceInFormula } from "./inkMathLength";
 import { maskLatexSource } from "../latexSourceSyntax";
 import mathSymbolCatalog from "../mathSymbolCatalog.json";
 import { pairedDelimiterForm } from "../mathPairedDelimiters";
@@ -20,6 +21,7 @@ import {
   scriptPlacement,
   selectionScopes,
   structuredCells,
+  withoutMathChoice,
   type MacroArgument,
 } from "./inkMathExpansion";
 import { mathAlphabet, mathAlphabetCommand } from "../mathAlphabets";
@@ -121,6 +123,7 @@ const symbols: Readonly<Record<string, string>> = {
   backslash: "\\",
   lbrack: "[",
   rbrack: "]",
+  slash: "/",
   Box: "\u25a1",
   dotsc: "\u2026",
   dotso: "\u2026",
@@ -464,18 +467,24 @@ const glue: Readonly<Record<string, number>> = {
   qquad: 36,
 };
 
-type MathSpace = NonNullable<Extract<InkNode, { kind: "symbol" }>["space"]>;
-const lengthPattern = /^([+-]?(?:\d+(?:\.\d*)?|\.\d+))\s*(mu|em|ex|pt|mm|cm|in|bp|pc)\b/u;
-function mathSpace(length: string): MathSpace | undefined {
-  const match = lengthPattern.exec(length);
-  if (!match || match[0].length !== length.length) return;
-  const width = Number(match[1]);
-  const unit = match[2]!;
-  if (!Number.isFinite(width)) return;
-  if (unit === "em" || unit === "ex") return { width, unit };
-  if (unit === "mu") return { width: width / 18, unit: "em" };
-  const points = { pt: 1, mm: 72.27 / 25.4, cm: 72.27 / 2.54, in: 72.27, bp: 72.27 / 72, pc: 12 };
-  return { width: width * points[unit as keyof typeof points], unit: "pt" };
+/** Boxes that take no width, by the side their contents print on. */
+const laps = { rlap: "right", llap: "left", clap: "center" } as const;
+const mathLaps = { mathrlap: "right", mathllap: "left", mathclap: "center" } as const;
+const placing = new Set(["raise", "lower", "raisebox", ...Object.keys(laps)]);
+/** `\hbox to 0pt{#1\hss}`, the definition of `\rlap`, and its mirror images. */
+const zeroWidth = /^\s*to\s*(?:0+(?:\.0*)?|\.0+)\s*(?:pt|em|ex|mm|cm|in|bp|pc)\s*(?=\{)/u;
+
+/** Whether an expression moves or overlaps its parts by fixed lengths. */
+function placesBoxes(node: InkNode): boolean {
+  return node.kind === "row" && (!!node.raise || !!node.lap || node.items.some(placesBoxes));
+}
+
+/** Whether an expression holds a box, whose operators give no space to what is around it. */
+function holdsBox(node: InkNode): boolean {
+  return (
+    node.kind === "row" &&
+    (!!node.raise || !!node.lap || !!node.formula || node.items.some(holdsBox))
+  );
 }
 
 const mathStyles = {
@@ -649,7 +658,8 @@ function inkWidth(node: InkNode): number {
       (width, token) => width + (/[=+\-\u2192\u2264\u2265]/u.test(token) ? 0.78 : 0.5),
       0,
     );
-  if (node.kind === "row") return node.items.reduce((width, item) => width + inkWidth(item), 0);
+  if (node.kind === "row")
+    return node.lap ? 0 : node.items.reduce((width, item) => width + inkWidth(item), 0);
   if (node.kind === "frac") return Math.max(inkWidth(node.top), inkWidth(node.bottom)) * 0.7;
   if (node.kind === "root") return inkWidth(node.body) + 0.8;
   if (node.kind === "script")
@@ -666,6 +676,7 @@ function printsSeveralAtoms(node: InkNode): boolean {
   if (node.kind === "script") return true;
   if (node.kind !== "row" || node.presentation || node.mathGroup || node.stretchFences)
     return false;
+  if (node.raise || node.lap || node.mathClass) return false;
   const items = node.items.filter(
     (item) => !((item.kind === "run" || item.kind === "symbol") && !item.text.trim()),
   );
@@ -945,7 +956,9 @@ export function parseMath(
         if (source[pos] === "$") return;
         const math = row(depth + 1, undefined, true);
         if (!math || pos >= end || source[pos] !== "$") return;
-        items.push(scoped({ kind: "row", mathGroup: "italic", items: [math] }, from, ++pos));
+        items.push(
+          scoped({ kind: "row", mathGroup: "italic", formula: true, items: [math] }, from, ++pos),
+        );
         continue;
       }
       if (macros && source[pos] === "{") {
@@ -996,6 +1009,25 @@ export function parseMath(
             to: pos,
             ...(width ? { space: { width: width / 18, unit: "em" as const } } : {}),
           });
+          continue;
+        }
+        if (builtin && /^(?:hskip|kern|hspace|hss)$/u.test(cmdName)) {
+          const from = pos;
+          pos = cmdEnd;
+          // At its natural width, a box gives `\hss` no space.
+          const space =
+            cmdName === "hss" ? { width: 0, unit: "pt" as const } : lengthArgument(cmdName);
+          if (!space) return;
+          if (cmdName === "hss") skipSpace();
+          items.push({ kind: "symbol", text: "", from, to: pos, space });
+          continue;
+        }
+        if (builtin && (placing.has(cmdName) || (cmdName === "hbox" && !bracedNext(cmdEnd)))) {
+          const from = pos;
+          pos = cmdEnd;
+          const box = placedBox(cmdName, from, depth + 1, true);
+          if (!box) return;
+          items.push(box);
           continue;
         }
         const face = builtin ? textFonts[cmdName] : undefined;
@@ -1081,6 +1113,102 @@ export function parseMath(
     return { kind: "row", items };
   }
 
+  const bracedNext = (at: number) => /^\s*\{/u.test(source.slice(at, end));
+
+  function lengthArgument(name: string): InkLength | undefined {
+    if (name === "hspace" && source[pos] === "*") pos++;
+    skipSpace();
+    if (source[pos] === "{") {
+      const group = skipBalanced("{", "}");
+      if (!group) return;
+      const arg = source.slice(group.from, group.to);
+      const read = readMathLength(arg, name);
+      if (read && !arg.slice(read.end).trim()) return read.length;
+      return;
+    }
+    const read = readMathLength(source.slice(pos, end), name);
+    if (!read) return;
+    pos += read.end;
+    return read.length;
+  }
+
+  /** The text of a box: a group, or one character without braces. */
+  function boxText(depth: number): InkNode | undefined {
+    skipSpace();
+    if (source[pos] === "{") return textArg(depth);
+    if (pos >= end || source[pos] === "[" || special.test(source[pos]!)) return;
+    const from = pos;
+    pos += source.codePointAt(pos)! > 0xffff ? 2 : 1;
+    const text: InkNode = {
+      kind: "run",
+      math: true,
+      upright: true,
+      text: source.slice(from, pos),
+      from,
+      to: pos,
+    };
+    bareArguments.add(text);
+    return text;
+  }
+
+  /**
+   * A box that TeX moves off the baseline, or that takes no width: `\raise`, `\lower`,
+   * `\raisebox`, `\rlap`, `\llap`, `\clap` and `\hbox to 0pt`. The cursor is after the name.
+   */
+  function placedBox(
+    name: string,
+    from: number,
+    depth: number,
+    inText: boolean,
+  ): InkNode | undefined {
+    if (depth >= maxDepth) return;
+    let place: Pick<Extract<InkNode, { kind: "row" }>, "raise" | "lap"> | undefined;
+    let body: InkNode | undefined;
+    if (Object.hasOwn(laps, name)) {
+      place = { lap: laps[name as keyof typeof laps] };
+      body = boxText(depth);
+    } else if (name === "hbox") {
+      const width = zeroWidth.exec(source.slice(pos, end));
+      if (!width) return;
+      pos += width[0].length;
+      const start = pos;
+      const inner = skipBalanced("{", "}");
+      const text = inner ? source.slice(inner.from, inner.to) : "";
+      const left = /^\s*\\hss(?![A-Za-z])/u.test(text);
+      const right = /\\hss\s*$/u.test(text);
+      // Without glue at an end, or with more elsewhere, the text prints in another place.
+      const glue = text.match(/\\hss(?![A-Za-z])/gu)?.length;
+      if (!glue || glue !== Number(left) + Number(right)) return;
+      place = { lap: !left ? "right" : right ? "center" : "left" };
+      pos = start;
+      body = textArg(depth);
+    } else {
+      const raise = lengthArgument(name);
+      if (!raise) return;
+      place = { raise: name === "lower" ? { ...raise, width: -raise.width } : raise };
+      if (name === "raisebox") body = boxText(depth);
+      else {
+        // TeX takes only a box here.
+        const box = /^\s*\\(hbox|[rl]lap|clap)(?![A-Za-z])/u.exec(source.slice(pos, end));
+        if (!box || redefined(box[1]!)) return;
+        const at = pos + box[0].indexOf("\\");
+        pos += box[0].length;
+        body =
+          box[1] === "hbox" && bracedNext(pos)
+            ? boxText(depth)
+            : placedBox(box[1]!, at, depth + 1, true);
+      }
+    }
+    if (!body) return;
+    // In a formula a box keeps the text size, even in a script, and measures its lengths in it.
+    const style = inText ? {} : { mathStyle: "text" as const };
+    return scoped(
+      { kind: "row", mathGroup: "roman", ...style, ...place, items: [body] },
+      from,
+      pos,
+    );
+  }
+
   // One TeX argument: a group, or a single token.
   function macroArgument(): MacroArgument | undefined {
     skipSpace();
@@ -1103,7 +1231,7 @@ export function parseMath(
     display: boolean,
   ): InkNode | undefined {
     const args: MacroArgument[] = [];
-    let definition = writtenMathDefinitions.get(macro) ?? macro.def;
+    let definition = withoutMathChoice(writtenMathDefinitions.get(macro) ?? macro.def);
     if (macro.delimiters) {
       skipSpace();
       const form = pairedDelimiterForm(macro.delimiters, source, pos);
@@ -1501,17 +1629,30 @@ export function parseMath(
         if (!skipBalanced("{", "}")) return;
         return glyph("");
       }
-      if (name === "hspace" || name === "mspace" || name === "mkern" || name === "kern") {
-        if (source[pos] === "*") pos++;
-        skipSpace();
-        const arg = skipBalanced("{", "}");
-        const length = arg
-          ? source.slice(arg.from, arg.to).trim()
-          : lengthPattern.exec(source.slice(pos, end))?.[0];
-        if (length === undefined) return;
-        if (!arg) pos += length.length;
-        const space = mathSpace(length);
-        return space ? { ...glyph(""), space } : glyph("");
+      if (
+        name === "hspace" ||
+        name === "mspace" ||
+        name === "mkern" ||
+        name === "kern" ||
+        (macros && (name === "hskip" || name === "mskip"))
+      ) {
+        // A null delimiter is drawn with no width. TeX uses this kern to cancel that width.
+        if (macros && name === "kern" && !redefined("nulldelimiterspace")) {
+          const cancel = /^\s*-\s*\\nulldelimiterspace(?![A-Za-z])/u.exec(source.slice(pos, end));
+          if (cancel) {
+            pos += cancel[0].length;
+            return glyph("");
+          }
+        }
+        const space = lengthArgument(name);
+        return space && { ...glyph(""), space: spaceInFormula(space, name) };
+      }
+      if (macros && (placing.has(name) || (name === "hbox" && !bracedNext(pos)))) {
+        const saved = pos;
+        const box = placedBox(name, from, depth, false);
+        // Only a call whose arguments are all in braces can become one protected chip below.
+        if (box || !(name === "raisebox" || Object.hasOwn(laps, name))) return box;
+        pos = saved;
       }
       if (
         name === "text" ||
@@ -1551,6 +1692,10 @@ export function parseMath(
         }
         const face = macros && textStyles[name];
         if (face) return fontRow(face, [body]);
+        // A script does not shrink a box. Words are still drawn at the size of their script, but
+        // parts that meet at fixed lengths have to keep the size those lengths were chosen for.
+        if (macros && (name === "hbox" || name === "mbox") && placesBoxes(body))
+          return { kind: "row", mathGroup: "roman", mathStyle: "text", items: [body] };
         const group = alphabet ?? (name === "text" || name === "mbox" ? "roman" : undefined);
         if (!group) return body;
         const result: InkNode = { kind: "row", mathGroup: group, items: [body] };
@@ -1588,6 +1733,15 @@ export function parseMath(
           return { ...glyph(""), space: { width: inkWidth(item), unit: "em" } };
         // `\mathopen{}` only changes spacing.
         if (macros && name !== "mathit" && item.kind === "run" && !item.text) return glyph("");
+        if (Object.hasOwn(mathLaps, name))
+          return { kind: "row", lap: mathLaps[name as keyof typeof mathLaps], items: [item] };
+        // One operator glyph has its own spacing. A box does not.
+        if ((name === "mathrel" || name === "mathbin") && holdsBox(item))
+          return {
+            kind: "row",
+            mathClass: name === "mathrel" ? "relation" : "binary",
+            items: [item],
+          };
         if (name === "mathop" && item.kind === "row") operatorNames.set(item, { stacked: true });
         return name === "mathit" ? { kind: "row", mathGroup: "italic", items: [item] } : item;
       }
@@ -1725,12 +1879,16 @@ export function parseMath(
         skipSpace();
         const body = annotation && argument(depth + 1);
         if (!annotation || !body) return;
-        return {
+        const stack: InkNode = {
           kind: "row",
           presentation: name === "underset" ? "underset" : "overset",
           annotation,
           items: [body],
         };
+        // `\stackrel` makes a relation of any base. The other two keep the class of theirs.
+        return name === "stackrel" && holdsBox(body)
+          ? { kind: "row", mathClass: "relation", items: [stack] }
+          : stack;
       }
       if (
         name === "xrightarrow" ||
