@@ -5,6 +5,42 @@ import { createInkSession } from "./scientTeX/inkDocument";
 import { compileScientex } from "./latexVisualDocument";
 import { latexOwnedSourcePatch } from "./latexSourceEditPlan";
 
+it("keeps earlier undo when the chapter normalizes a replacement back to its original newline", () => {
+  using f = multiOwnerFixture(undefined, "One\nTwo.");
+  const old = f.read().editorSnapshot;
+  const session = createInkSession(compileScientex(old.source, 0, old.setupSource), old, {
+    write: f.write,
+    read: f.read,
+    reveal: () => {},
+  });
+  const { paper } = session;
+  expect(paper.replace(paper.revision, { block: 0, field: 0, caret: 7 }, "Start.!")).toBe(true);
+  const typed = session.current();
+  const at = typed.source.indexOf("One\n") + 3;
+  const newline = { start: at, end: at + 1, expected: "\n", replacement: "\r\n" };
+  expect(session.editSource({ source: typed.source, patches: [newline] }, typed)).toBe(true);
+  expect(session.current()).toBe(typed);
+  expect(paper.canUndo).toBe(true);
+  const start = typed.source.indexOf("Start.!");
+  expect(
+    session.editSource(
+      {
+        source: typed.source,
+        patches: [latexOwnedSourcePatch(typed.source, start, start + 5, "New")!, newline],
+      },
+      typed,
+    ),
+  ).toBe(true);
+  expect(f.root.getSnapshot().draftSource).toContain("New.!");
+  expect(f.chapter.getSnapshot().editVersion).toBe(0);
+  expect(paper.history(false)).toBe(true);
+  expect(session.current().rootSource).toBe(typed.rootSource);
+  expect(paper.history(false)).toBe(true);
+  expect(session.current().rootSource).toBe(old.rootSource);
+  expect(f.chapter.getSnapshot().editVersion).toBe(0);
+  expect(paper.history(false)).toBe(false);
+});
+
 it("writes, undoes and redoes a root declaration and chapter use as one observable edit", async () => {
   using f = multiOwnerFixture();
   const old = f.read().editorSnapshot;

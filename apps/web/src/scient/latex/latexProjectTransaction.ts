@@ -102,15 +102,6 @@ export function commitProjectEdit(
   const plan = planVisualProjectEdit(document, edit, files, root, expectedTarget);
   if (plan.error) return refuse(plan.error);
   if (expectedTarget) traceLive("range-planned", []);
-  if (!plan.edits.size)
-    return {
-      accepted: true,
-      reading: current,
-      writes: [],
-      inverseEdit: { source: document.source, patches: [], physical: [] },
-      reusedAssembly: false,
-    };
-
   // These edits rest on the whole include tree, also where a file needs no write.
   const wholeTree = plan.edits.size > 1 || !!edit.projectSelection || !!acceptsProjection;
   const batch: (DocumentLeaseEdit & { readonly path: string })[] = [];
@@ -122,6 +113,9 @@ export function commitProjectEdit(
     // A lease follows its document through a rename that this tree has not read yet.
     if (!lease || (wholeTree && lease.target.relativePath !== path)) return changed();
     const contents = applyDocumentSourcePatches(before.contents, owned.patches);
+    // A line-ending conversion can make a patch a no-op. The lease only
+    // advances its version for a real change, so predict and invert those alone.
+    if (contents === before.contents) continue;
     batch.push({ path, lease, edit: owned });
     predicted.set(path, {
       ...before,
@@ -135,6 +129,15 @@ export function commitProjectEdit(
       patches: invertLatexSourcePatches(before.contents, owned.patches),
     });
   }
+
+  if (!batch.length)
+    return {
+      accepted: true,
+      reading: current,
+      writes: [],
+      inverseEdit: { source: document.source, patches: [], physical: [] },
+      reusedAssembly: false,
+    };
 
   if (expectedTarget) traceLive("range-assemble", []);
   const target = expectedTarget?.path;
