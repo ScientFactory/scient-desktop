@@ -6,6 +6,7 @@ import { macroOrigins, projectBlockMacros } from "./inkBlockMacros";
 import { loopOffsets, projectInkBlocks } from "./inkLoopProjection";
 import { latexRunningPageStyle, latexRunningPageFields } from "../latexPageLayouts";
 import { latexGraphicsPaths } from "../latexGraphics";
+import { planSourceInsertion, type SourceInsertion } from "./inkSourceInsertion";
 import {
   latexPreambleEnd,
   latexSourceArgument,
@@ -1536,7 +1537,9 @@ export function createInkSession(
       value,
       plain(current) || needsWrapper(current),
       current.gap,
-      false,
+      // Adding text after a lone braced group makes it part of a paragraph.
+      // Re-read the new shape, then verify every surviving field below.
+      current.block.node.attrs?.layout?.kind === "contentGroup",
       typed,
     );
     if (!next) return null;
@@ -2365,6 +2368,20 @@ export function createInkSession(
       if (edit.root && edit.root.source !== snapshot.rootSource) return false;
       if (!edit.patches.length && !edit.root?.patches.length) return false;
       return writeSource(edit, "edit");
+    },
+    /**
+     * Adds authored source at the caret, or after its block, with the declarations it needs.
+     * They can belong to the root and the text to a file it includes, so both go to the host
+     * as one edit and come back as one step.
+     */
+    insertSource(
+      place: { point: InkPoint; end: number },
+      insertion: SourceInsertion,
+      expected: LatexEditorSourceSnapshot,
+    ): boolean {
+      if (expected !== snapshot || stale || writing) return false;
+      const plan = planSourceInsertion(edit, place, insertion, paragraphSuffix);
+      return !!plan && writeSource(plan, "edit");
     },
     adoptSource(
       next: LatexEditorSourceSnapshot,

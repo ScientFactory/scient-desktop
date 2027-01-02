@@ -1,0 +1,134 @@
+import type { InkPoint } from "../display";
+import { latexLabelInventory } from "../latexLabelAuthoring";
+import { ensureLatexPackages } from "../latexPackages";
+import {
+  latexOwnedSourcePatch,
+  type LatexEditorSourceSnapshot,
+  type LatexSourceEdit,
+} from "../latexSourceEditPlan";
+import { latexDocumentBoundary, latexPreambleEnd } from "../latexSourceSyntax";
+import { numericCellRefuses } from "../latexVisualDocument";
+import { macroOrigins } from "./inkBlockMacros";
+import { bodyPoint } from "./inkCommands";
+import { editTarget, plain, type EditContext } from "./inkEditContext";
+import { loopOffsets } from "./inkLoopProjection";
+
+export interface SourceInsertion {
+  readonly source: string;
+  /** A float after the current block, or a value at the caret. */
+  readonly display: boolean;
+  readonly packages: readonly string[];
+  readonly preamble?: string | undefined;
+}
+
+// Generated floats have one suggested label. Keep the original target and
+// every existing reference, including references awaiting their own target.
+function labelFloat(source: string, snapshot: LatexEditorSourceSnapshot) {
+  const { targets } = latexLabelInventory(source);
+  if (!targets.length) return source;
+  const target = targets[0]!;
+  const { key, from, to } = target;
+  if (targets.length > 1 || source.slice(from, to) !== key) return null;
+  const taken = new Set<string>();
+  for (const text of new Set([snapshot.source, snapshot.setupSource])) {
+    const inventory = latexLabelInventory(text);
+    for (const label of inventory.targets) taken.add(label.key);
+    for (const missing of inventory.unresolved) taken.add(missing);
+  }
+  if (!taken.has(key)) return source;
+  if (target.uses) return null;
+  let suffix = 2;
+  while (taken.has(`${key}-${suffix}`)) suffix++;
+  return source.slice(0, to) + `-${suffix}` + source.slice(to);
+}
+
+/** Plan root declarations and a body edit together. Neither is published on a refusal. */
+export function planSourceInsertion(
+  edit: EditContext,
+  place: { point: InkPoint; end: number },
+  insertion: SourceInsertion,
+  paragraphSuffix: (i: number, newline: string) => string,
+): LatexSourceEdit | null {
+  const { blocks, snapshot } = edit;
+  const inTitle = insertion.display && blocks[place.point.block]?.title;
+  const point = inTitle ? bodyPoint(edit) : place.point;
+  const target = point && editTarget(blocks, point, inTitle ? 0 : place.end);
+  if (!target) return null;
+  const { i, k, current, field, p, end } = target;
+  // A generated iteration has no independent source. A float after a slide leaves the slide.
+  if (loopOffsets.has(current.block) || (insertion.display && current.view.slide)) return null;
+  const at = edit.start(i);
+  const eol = edit.lineEnd(i);
+  const source = insertion.display ? labelFloat(insertion.source, snapshot) : insertion.source;
+  if (!source) return null;
+  let replacement = source.replace(/\r?\n/gu, eol);
+  let from = at;
+  let to = at + (macroOrigins.get(current.block)?.invocation.length ?? current.source.length);
+  if (insertion.display) {
+    if (!plain(current) || current.source.trim()) {
+      from = to;
+      replacement = eol + eol + replacement + paragraphSuffix(i, eol);
+    }
+  } else {
+    const offset = at + current.ranges[k]!;
+    if (
+      field.math ||
+      current.view.listing ||
+      macroOrigins.has(current.block) ||
+      !snapshot.source.startsWith(field.text, offset)
+    )
+      return null;
+    from = offset + p.caret;
+    to = offset + end;
+    if (/[^\s([{~/-]$/u.test(field.text.slice(0, p.caret))) replacement = " " + replacement;
+    const cell = current.owners[k];
+    if (
+      cell &&
+      numericCellRefuses(
+        current.block.node.attrs?.sourceMeta?.columnKinds ?? undefined,
+        cell.column,
+        current.source,
+        cell.loc,
+        current.source.slice(cell.loc.from, from - at) +
+          replacement +
+          current.source.slice(to - at, cell.loc.to),
+      )
+    )
+      return null;
+  }
+  const body = {
+    start: from,
+    end: to,
+    expected: snapshot.source.slice(from, to),
+    replacement,
+    insertionAffinity: from === at ? ("after" as const) : ("before" as const),
+  };
+  const root = snapshot.rootSource ?? snapshot.source;
+  const newline = root.includes("\r\n") ? "\r\n" : "\n";
+  let declared = ensureLatexPackages(
+    root,
+    insertion.packages,
+    newline,
+    undefined,
+    snapshot.setupSource,
+  );
+  if (insertion.preamble) {
+    const before = latexPreambleEnd(declared);
+    const lead = before && declared[before - 1] !== "\n" ? newline : "";
+    declared =
+      declared.slice(0, before) + lead + insertion.preamble + newline + declared.slice(before);
+  }
+  if (declared === root) return { source: snapshot.source, patches: [body] };
+  const boundary = latexDocumentBoundary(root);
+  if (!boundary) return null;
+  const setup = latexOwnedSourcePatch(
+    root,
+    0,
+    boundary.from,
+    declared.slice(0, declared.length - root.length + boundary.from),
+  );
+  if (!setup) return null;
+  return root === snapshot.source
+    ? { source: root, patches: [setup, body] }
+    : { source: snapshot.source, patches: [body], root: { source: root, patches: [setup] } };
+}

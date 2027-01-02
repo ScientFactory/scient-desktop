@@ -1,3 +1,4 @@
+import { hasCaretStop, hasEditableRun } from "./inkRuns";
 import { slideMathOptions } from "./inkSlideMath";
 import { emptyTableMath } from "./fields";
 import { matchingEnvironmentEnd } from "./syntax";
@@ -227,22 +228,7 @@ export function unsafeFieldText(field: { address?: "literal" | "argument" }, val
     ? /[\\{}\r\n\t\u200e\u200f\u202a-\u202e\u2066-\u2069]/u.test(value)
     : unsafe.test(value);
 }
-export function hasEditableRun(n: InkNode): boolean {
-  if (n.kind === "run") return n.text.trim().length > 0;
-  if (n.kind === "symbol") return false;
-  if (n.kind === "block") return n.block.tree ? hasEditableRun(n.block.tree) : false;
-  if (n.kind === "row")
-    return n.items.some(hasEditableRun) || (n.annotation ? hasEditableRun(n.annotation) : false);
-  if (n.kind === "grid") return n.rows.some((r) => r.some(hasEditableRun));
-  if (n.kind === "frac") return hasEditableRun(n.top) || hasEditableRun(n.bottom);
-  if (n.kind === "root")
-    return hasEditableRun(n.body) || (n.index ? hasEditableRun(n.index) : false);
-  return (
-    hasEditableRun(n.base) ||
-    (n.sup ? hasEditableRun(n.sup) : false) ||
-    (n.sub ? hasEditableRun(n.sub) : false)
-  );
-}
+
 export function makeDisplaySymbol(state: BlockState, text: string, bold = false): InkNode {
   const sym: InkNode = {
     kind: "symbol",
@@ -543,7 +529,7 @@ export function registerCell(
     const first = tree.items[0];
     if (
       (first?.kind !== "run" || first.math) &&
-      ((first?.kind === "symbol" && first.reference) || hasEditableRun(tree))
+      ((first?.kind === "symbol" && first.reference) || hasCaretStop(tree))
     )
       tree.items.unshift({ kind: "run", math: false, text: "", from: 0, to: 0 });
   }

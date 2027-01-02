@@ -323,9 +323,13 @@ function parseSpannedTable(
   );
   const rows = Array.from({ length: count }, () => Array.from({ length: width }, () => ""));
   const ranges: (FieldRange | null)[][] = rows.map((row) => row.map(() => null));
-  const sources: ({ raw: string; display: string; from: number; to: number } | null)[][] = rows.map(
-    (row) => row.map(() => null),
-  );
+  const sources: ({
+    raw: string;
+    bodyOffset?: number;
+    display: string;
+    from: number;
+    to: number;
+  } | null)[][] = rows.map((row) => row.map(() => null));
   // A cell the one-line field cannot hold opens locked; its source is never rewritten.
   const locked: (string | null)[][] = rows.map((row) => row.map(() => null));
   const rules = Array.from({ length: count + 1 }, () => Array.from({ length: width }, () => false));
@@ -519,6 +523,7 @@ function parseSpannedTable(
         };
       sources[ownerRow]![column] = {
         raw,
+        ...("locked" in editable ? { bodyOffset: offset + editable.from } : {}),
         display: editable.display,
         from: editable.from,
         to: editable.to,

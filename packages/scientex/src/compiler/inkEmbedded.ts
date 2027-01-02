@@ -1,3 +1,4 @@
+import { hasEditableRun } from "./inkRuns";
 import { hasTableGrid } from "../latexTableAuthoring";
 import {
   latexDelimitedOption,
@@ -34,7 +35,6 @@ import { compileScientex, type LatexVisualSourceBlock } from "../latexVisualDocu
 import {
   BlockState,
   listingTheme,
-  hasEditableRun,
   makeDisplaySymbol,
   cell,
   proseCell,

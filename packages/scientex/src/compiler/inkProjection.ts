@@ -1,3 +1,4 @@
+import { hasEditableRun } from "./inkRuns";
 import { hasTableGrid } from "../latexTableAuthoring";
 import { projectionLimit, structuredBlockLimit } from "./model";
 import { matchingEnvironmentEnd } from "./syntax";
@@ -39,7 +40,6 @@ import {
   displayCell,
   makeDisplaySymbol,
   unwrapEnvironment,
-  hasEditableRun,
   readSubequations,
   registerCell,
   withTypedSpaces,
@@ -877,6 +877,23 @@ function readTable(state: BlockState): InkNode | null {
       ? withTypedSpaces(state, { from, to })
       : null;
   }
+  // A serializer that would have to rewrite a whole cell cannot safely open
+  // an author-defined command. The prose reader can keep the call intact and
+  // edit only the text around it. Require its exact, unexpanded location.
+  function declaredCell(row: number, column: number) {
+    const source = meta?.originalCells?.[row]?.[column];
+    const macros = state.context.setup?.math.macros;
+    if (source?.bodyOffset === undefined || !macros) return null;
+    const body = source.raw.slice(source.from, source.to);
+    if (
+      !body.includes("\\") ||
+      !latexSourceCommands(body).some(({ name }) => Object.hasOwn(macros, name))
+    )
+      return null;
+    const original = body.trim();
+    const from = source.bodyOffset + body.length - body.trimStart().length;
+    return address({ from, to: from + original.length, original });
+  }
   const captionRange = address(meta?.captionRange ?? null);
   if ((attrs.caption && !captionRange) || style.notes.length || /\\caption\*/u.test(state.source)) {
     const tab = readRawTabular(state);
@@ -903,34 +920,34 @@ function readTable(state: BlockState): InkNode | null {
       const span = layout?.[r]?.[c];
       const column = style.columnEdges[c];
       if (span && (span.row !== r || span.column !== c)) continue;
-      const loc = address(range);
+      const locked = typeof meta?.lockedCells?.[r]?.[c] === "string";
+      const loc = locked ? declaredCell(r, c) : address(range);
       const start = state.fields.length;
-      const saved = state.offset;
-      const prior = state.invalid;
-      state.invalid = false;
       let content: InkNode | null = null;
-      if (loc && typeof meta?.lockedCells?.[r]?.[c] !== "string") {
+      if (loc) {
+        const restore = state.mark();
+        const prior = state.invalid;
+        state.invalid = false;
         content = cell(
           state,
           state.source.slice(loc.from, loc.to),
           loc.from,
+          locked,
           false,
-          false,
-          true,
+          !locked,
           true,
         );
         if (state.invalid) {
           content = null;
-          while (state.scopes.length && state.scopes.at(-1)!.first >= start) state.scopes.pop();
-          state.fields.length = state.ranges.length = start;
-          state.offset = saved;
-        } else
+          restore();
+        } else {
+          state.invalid = prior;
           for (let j = start; j < state.fields.length; j++) {
             state.owners[j] = { row: r, column: c, loc };
             state.fields[j] = { ...state.fields[j]!, cell: { row: r, column: c } };
           }
+        }
       }
-      state.invalid = prior;
       details.push({
         column: c,
         ...(span

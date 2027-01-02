@@ -1,3 +1,4 @@
+import type { SourceInsertion } from "@scientfactory/scientex";
 import { useInkInsertActions } from "./useInkInsertActions";
 import { createPortal } from "react-dom";
 import {
@@ -67,6 +68,7 @@ import { LatexInsertMenu, LatexInsertMenuContent } from "../LatexInsertMenu";
 import { LatexMathMenuItems } from "../LatexMathMenuItems";
 import { LatexLinkDialog } from "../LatexLinkDialog";
 import { LatexFigureInsertDialog } from "../LatexFigureInsertDialog";
+import { LatexResultPicker } from "../../results/LatexResultPicker";
 import { LatexBibliographyDialog } from "../LatexBibliographyDialog";
 import type { LatexDocumentSettingsSection } from "../LatexDocumentSettings";
 import { LatexDocumentAuthoring } from "../latexAuthoringContext";
@@ -336,6 +338,50 @@ export function InkEditor({
     if (!outside) binding.current?.focus({ preventScroll: true });
   });
 
+  // Placing a result takes time and can rewrite files the paper already includes. Ink keeps the
+  // caret when its own paragraph is untouched; otherwise it has none, and would start at the top.
+  const readCaret = useStableCallback(() => {
+    const at = binding.current?.readSelection();
+    return {
+      draft: settings.draftKey,
+      root: settings.rootRelativePath,
+      block: at?.active?.block,
+      source: at?.active
+        ? session.paper.blockIdentity?.(at.active.block)
+        : session.current().source,
+      field: at?.active?.field,
+      start: at?.selectionStart,
+      end: at?.selectionEnd,
+    };
+  });
+  const [resultCaret, setResultCaret] = useState<ReturnType<typeof readCaret> | null>(null);
+  const resultCaretKept = useStableCallback(() => {
+    const next = readCaret();
+    return (
+      resultCaret !== null &&
+      next.draft === resultCaret.draft &&
+      next.root === resultCaret.root &&
+      next.block === resultCaret.block &&
+      next.source === resultCaret.source &&
+      next.field === resultCaret.field &&
+      next.start === resultCaret.start &&
+      next.end === resultCaret.end
+    );
+  });
+  const readResultSetup = useStableCallback(() => session.current().setupSource);
+  const insertResult = useStableCallback((result: SourceInsertion) => {
+    const view = binding.current;
+    if (settings.canEditRoot === false && (result.preamble || result.packages.length)) return false;
+    if (readOnly || view?.state() !== "clean") return false;
+    if (!view.readSelection().active) view.focus({ preventScroll: true });
+    const { active, multiBlock, selectionEnd } = view.readSelection();
+    return (
+      !!active &&
+      !multiBlock &&
+      session.insertSource({ point: active, end: selectionEnd }, result, session.current())
+    );
+  });
+
   const {
     findOpen,
     closeFind,
@@ -362,6 +408,8 @@ export function InkEditor({
     canInsertFigure: Boolean(settings.environmentId && settings.cwd && settings.rootRelativePath),
     readSelectedText,
     openFigure: () => setFigureOpen(true),
+    hasResults: Boolean(settings.environmentId && settings.cwd),
+    openResult: () => setResultCaret(readCaret()),
     openReference(mode) {
       setReferenceMode(mode);
       setReferenceOpen(true);
@@ -1371,6 +1419,26 @@ export function InkEditor({
                       caption: choice.caption,
                       ...(choice.width ? { width: `${widthFactor}\\linewidth` } : {}),
                     });
+                  }}
+                />
+              ) : null}
+              {resultCaret !== null &&
+              !readOnly &&
+              settings.environmentId &&
+              settings.cwd &&
+              settings.rootRelativePath ? (
+                <LatexResultPicker
+                  environmentId={settings.environmentId}
+                  cwd={settings.cwd}
+                  rootPath={settings.rootRelativePath}
+                  setup={readResultSetup}
+                  canEditPreamble={settings.canEditRoot !== false}
+                  prepareFiles={settings.prepareIncludedFiles ?? (() => Promise.resolve(true))}
+                  caretKept={resultCaretKept}
+                  insert={insertResult}
+                  onClose={(outside) => {
+                    setResultCaret(null);
+                    returnToEditor(outside);
                   }}
                 />
               ) : null}

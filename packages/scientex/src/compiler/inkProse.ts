@@ -1,3 +1,4 @@
+import { hasCaretStop } from "./inkRuns";
 import { counterBlocks, type NumberedBlock } from "./inkCounterBlocks";
 import { numberDisplay } from "./inkEquationNumbers";
 import { displayOrigins, DisplayTags } from "./inkDisplayTags";
@@ -887,6 +888,8 @@ export function inkProse(
     if (!body) return false;
     items.push(styledProse(style, body));
     at = grp.end;
+    // `{\result}` prints only the command's words, so nothing inside holds the caret.
+    if (!hasCaretStop(body)) stopAfterArgument();
     return true;
   }
   function readMath(ch: string): boolean {

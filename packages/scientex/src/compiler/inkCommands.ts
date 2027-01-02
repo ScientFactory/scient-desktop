@@ -8,20 +8,26 @@ const insertsBlock = (cmd: InkCommand) =>
   /^insert(?:Table|Block|Statement|Bibliography|Figure)$/u.test(cmd.kind) ||
   ("display" in cmd && !!cmd.display);
 
+/** The first place in the body that takes a caret, past the title. */
+export function bodyPoint({ blocks, context }: EditContext): InkPoint | null {
+  const after = context.title?.bodyAfter;
+  const boundary = blocks.findIndex(({ block }) => block.id === after);
+  if (boundary < 0) return null;
+  const body = blocks.findIndex(
+    ({ title, view }, j) => j > boundary && !title && view.fields.length,
+  );
+  return body < 0 ? null : { block: body, field: 0, caret: 0 };
+}
+
 export function createCommand(edit: EditContext, transform: NonNullable<InkDocument["transform"]>) {
   const { blocks, compile, compileFresh, insertBlocksAt, commit } = edit;
   function command(version: number, p: InkPoint, end: number, cmd: InkCommand) {
     if (version !== edit.revision) return false;
 
     if (blocks[p.block]?.title && insertsBlock(cmd)) {
-      const after = edit.context.title?.bodyAfter;
-      const boundary = blocks.findIndex(({ block }) => block.id === after);
-      if (boundary < 0) return false;
-      const body = blocks.findIndex(
-        ({ title, view }, j) => j > boundary && !title && view.fields.length,
-      );
-      if (body < 0) return false;
-      p = { block: body, field: 0, caret: 0 };
+      const body = bodyPoint(edit);
+      if (!body) return false;
+      p = body;
       end = 0;
     }
     const targetEdit = editTarget(blocks, p, end);

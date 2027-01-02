@@ -122,7 +122,9 @@ vi.mock("./scientTeX/LatexVisualEditor", () => ({
 }));
 
 import {
+  applyDocumentEditBatch,
   markdownPersistenceRegistry,
+  type DocumentLeaseEdit,
   type MarkdownPersistenceLease,
 } from "~/scient/markdownEditor/persistence/markdownPersistenceRegistry";
 import { createMarkdownPersistenceTransport } from "~/scient/markdownEditor/persistence/markdownPersistenceTransport";
@@ -253,6 +255,36 @@ describe("retiring the project's recovery copy", () => {
     useLayoutEffect(() => {
       binding.current = rendered;
     });
+    const edit = (
+      request: LatexVisualEditRequest,
+      companions?: readonly DocumentLeaseEdit[],
+    ): LatexVisualEditOutcome => {
+      const bound = binding.current;
+      const current = props.lease.getSnapshot();
+      if (
+        !bound ||
+        request.snapshot.id !== bound.snapshot.id ||
+        bound.version !== current.editVersion ||
+        request.edit.source !== current.draftSource
+      )
+        return { accepted: false, reason: "The fixture source changed." };
+      // The production surface's step: plan against the open file's owner, then apply.
+      const outcome = applyVisualFileEdit(
+        props.lease,
+        bound.version,
+        request,
+        companions
+          ? (owned) => applyDocumentEditBatch([{ lease: props.lease, edit: owned }, ...companions])
+          : undefined,
+      );
+      if (!outcome.accepted || outcome.snapshot === request.snapshot) return outcome;
+      binding.current = {
+        version: props.lease.getSnapshot().editVersion,
+        snapshot: outcome.snapshot,
+      };
+      setStored(binding.current);
+      return outcome;
+    };
     return (
       <LatexProjectVisualEditor
         environmentId={environmentId}
@@ -266,26 +298,8 @@ describe("retiring the project's recovery copy", () => {
         selectedPending={snapshot.pending}
         draftKey="unused"
         disabled={false}
-        onEdit={(request) => {
-          const bound = binding.current;
-          const current = props.lease.getSnapshot();
-          if (
-            !bound ||
-            request.snapshot.id !== bound.snapshot.id ||
-            bound.version !== current.editVersion ||
-            request.edit.source !== current.draftSource
-          )
-            return { accepted: false, reason: "The fixture source changed." };
-          // The production surface's step: plan against the open file's owner, then apply.
-          const outcome = applyVisualFileEdit(props.lease, bound.version, request);
-          if (!outcome.accepted || outcome.snapshot === request.snapshot) return outcome;
-          binding.current = {
-            version: props.lease.getSnapshot().editVersion,
-            snapshot: outcome.snapshot,
-          };
-          setStored(binding.current);
-          return outcome;
-        }}
+        onEdit={edit}
+        onProjectEdit={edit}
         flushReferenceEdits={props.lease.flushNow}
         sourceSession={props.history}
         documentPersistence={[props.lease]}
@@ -699,6 +713,62 @@ describe("retiring the project's recovery copy", () => {
     });
     await settle(5);
     expect(checkpointRevision).toBe(visual.props!.fileRevision);
+  });
+
+  it("adds a result to a chapter and its declaration to the root as one edit", async () => {
+    await using fixture = await setup();
+    const original = tex("Start.\n\n\\input{chapter}");
+    const values = "results/fit/values.tex";
+    const line = `\\input{${values}}`;
+    disk.set(path, { source: original, revision: "r1" });
+    disk.set("chapter.tex", { source: "Ratio", revision: "c1" });
+    const root = acquire(path, {});
+    const chapter = acquire("chapter.tex", {});
+    await mount(fixture, <Surface lease={root} />);
+    await settle(20);
+    // Placed beside the paper, as the server does before the page includes it.
+    disk.set(values, { source: "\\newcommand{\\resultHr}{0.72}\n", revision: "v1" });
+    let loaded!: Promise<boolean>;
+    await act(() => {
+      loaded = visual.props!.prepareIncludedFiles!([values]);
+    });
+    await settle(20);
+    expect(await loaded).toBe(true);
+    const open = () => {
+      const snapshot = visual.props!.sourceSnapshot;
+      return createInkSession(compileScientex(snapshot.source, 0, snapshot.setupSource), snapshot, {
+        write: (request) => visual.props!.onEdit(request),
+        read: () => visual.props!.readLiveProject!(),
+        reveal: () => {},
+        projectSelection: true,
+      });
+    };
+    const insert = (session: ReturnType<typeof open>) =>
+      session.insertSource(
+        { point: { block: 1, field: 0, caret: 5 }, end: 5 },
+        { source: "{\\resultHr}", display: false, packages: [], preamble: line },
+        session.current(),
+      );
+    const drafts = () => [root.getSnapshot().draftSource, chapter.getSnapshot().draftSource];
+    const inserted = [
+      original.replace("\\begin{document}", `${line}\n\\begin{document}`),
+      "Ratio {\\resultHr}",
+    ];
+
+    const stale = open();
+    await act(() => chapter.change("Ratios", chapter.getSnapshot().editVersion));
+    await act(() => expect(insert(stale)).toBe(false));
+    expect(drafts()).toEqual([original, "Ratios"]);
+    await act(() => chapter.change("Ratio", chapter.getSnapshot().editVersion));
+
+    const session = open();
+    await act(() => expect(insert(session)).toBe(true));
+    expect(drafts()).toEqual(inserted);
+    expect(visual.props!.source).toContain("{0.72}");
+    await act(() => expect(session.paper.history(false)).toBe(true));
+    expect(drafts()).toEqual([original, "Ratio"]);
+    await act(() => expect(session.paper.history(true)).toBe(true));
+    expect(drafts()).toEqual(inserted);
   });
 
   it("recovers both physical edits before the file timers and retires only after both receipts", async () => {

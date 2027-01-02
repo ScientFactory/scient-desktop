@@ -1,3 +1,4 @@
+import type { SourceInsertion } from "@scientfactory/scientex";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useAtomValue } from "@effect/atom-react";
 import { useGT } from "gt-react";
@@ -5,6 +6,8 @@ import { useEffect, useRef } from "react";
 
 import { computeEnvironment } from "~/state/compute";
 import { useAtomCommand } from "~/state/use-atom-command";
+import { latexDefinitionSites } from "../latex/latexCommandSignatures";
+import { latexPackageInventory } from "../latex/latexPackages";
 import { RESULTS_PLACED_EVENT } from "./LatexResultsStatus";
 import { ResultPicker, type ResultChoice } from "./ResultPicker";
 import { resultErrorMessage } from "./resultState";
@@ -20,12 +23,13 @@ export function LatexResultPicker(props: {
   readonly rootPath: string;
   /** The editor's preamble with its included files, so new macro names avoid every one in use. */
   readonly setup: () => string;
+  readonly canEditPreamble: boolean;
   /** Reads the placed files into the editor before an insertion includes them. */
   readonly prepareFiles: (paths: ReadonlyArray<string>) => Promise<boolean>;
-  /** Adds a preamble line unless `present` finds it in the setup already; false when it cannot. */
-  readonly ensurePreambleLine: (line: string, present: RegExp) => boolean;
-  readonly insertMacro: (macro: { name: string; definition: string; source: string }) => boolean;
-  readonly insertBlock: (source: string) => boolean;
+  /** Whether the caret is still where the picker was opened from. */
+  readonly caretKept: () => boolean;
+  /** Adds the result and the preamble lines it needs together; false changes neither. */
+  readonly insert: (result: SourceInsertion) => boolean;
   readonly onClose: (outside?: boolean) => void;
 }) {
   const canPlace = useAtomValue(
@@ -62,41 +66,36 @@ export function LatexResultPicker(props: {
     if (result._tag !== "Success")
       return resultErrorMessage(result, gt`The result could not be placed in the project.`);
     const placed = result.value;
-    let preambleChanged = false;
     window.dispatchEvent(new Event(RESULTS_PLACED_EVENT));
     if (!(await props.prepareFiles(placed.files)))
       return gt`The placed files could not be read yet. Try again in a moment.`;
     if (!open.current) return null;
-    for (const name of placed.packages)
-      if (
-        !props.ensurePreambleLine(
-          `\\usepackage{${name}}`,
-          new RegExp(String.raw`\\usepackage\s*(?:\[[^\]]*\])?\s*\{[^}]*\b${name}\b`, "u"),
-        )
-      )
-        return preambleRefused(`\\usepackage{${name}}`);
-      else preambleChanged = true;
-    // A refused body leaves the preamble line it needed; say so, since nothing else does.
-    if (placed.insert.kind === "block")
-      return props.insertBlock(placed.insert.source)
-        ? null
-        : preambleChanged
-          ? gt`This spot cannot take a block. Place the cursor between paragraphs, then try again. Any preamble line Scient added stays; it does nothing until a result uses it.`
-          : gt`This spot cannot take a block. Place the cursor between paragraphs, then try again.`;
-    if (placed.macro === null) return gt`The result could not be placed in the project.`;
-    if (
-      placed.preambleInput !== null &&
-      // The values file's own first line shows it is included; a definition of the same name in
-      // the paper does not.
-      !props.ensurePreambleLine(
-        placed.preambleInput,
-        new RegExp(placed.macro.includedMarker.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&"), "u"),
-      )
-    )
-      return preambleRefused(placed.preambleInput);
-    return props.insertMacro({ ...placed.macro, source: placed.insert.source })
-      ? null
-      : gt`Place the cursor in ordinary text, then try again. The ${{ input: String.raw`\input` }} line Scient added to the preamble stays; it does nothing until a result uses it.`;
+    if (!props.caretKept())
+      return gt`The document changed while the picker was open. Place the cursor and try again.`;
+    const setup = props.setup();
+    const { loaded, preamble: declarations } = latexPackageInventory(setup);
+    const packages = placed.packages.filter((name) => !loaded.has(name));
+    let preamble = placed.preambleInput ?? undefined;
+    if (placed.macro) {
+      // Tables from the same script share its header. Require the value's
+      // definition in the preamble, and check again after the async work.
+      const { name, includedMarker } = placed.macro;
+      const sites = latexDefinitionSites(declarations).filter((site) => site.name === name);
+      if (sites.length) {
+        if (sites.length !== 1 || !setup.slice(0, sites[0]!.index).includes(includedMarker))
+          return gt`This paper already defines ${{ command: "\\" + name }}. Rename or remove that definition, then insert again.`;
+        preamble = undefined;
+      }
+    }
+    if (!props.canEditPreamble && (packages.length > 0 || preamble !== undefined))
+      return preambleRefused(
+        [...packages.map((name) => `\\usepackage{${name}}`), preamble].filter(Boolean).join(" "),
+      );
+    const display = placed.insert.kind === "block";
+    if (props.insert({ source: placed.insert.source, display, packages, preamble })) return null;
+    return display
+      ? gt`This spot cannot take a block. Place the cursor between paragraphs, then try again.`
+      : gt`Place the cursor in ordinary text to insert this item.`;
   };
 
   return (
@@ -107,7 +106,11 @@ export function LatexResultPicker(props: {
       figures={(output) => !/\.svg$/iu.test(output)}
       tables={() => true}
       onPick={pick}
-      onClose={props.onClose}
+      onClose={(outside) => {
+        if (!open.current) return;
+        open.current = false;
+        props.onClose(outside);
+      }}
     />
   );
 }

@@ -42,6 +42,8 @@ type SourceMetadata = {
   lockedCells?: readonly (readonly unknown[])[] | null;
   originalCells?: readonly (readonly ({
     raw: string;
+    /** Body position of a cell that cannot be serialized as one inline field. */
+    bodyOffset?: number;
     display: string;
     from: number;
     to: number;
