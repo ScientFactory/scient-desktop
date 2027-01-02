@@ -53,7 +53,7 @@ import { BackgroundBrowserHost } from "../scient/accounts/BackgroundBrowser";
 // SCIENT-FORK: thread rooms replace T3's single-guest dialog.
 import { RoomDialogHost } from "../scient/room/RoomDialog";
 // SCIENT-FORK:START — the Share link dialog.
-import { ShareLinkDialogHost } from "../scient/cloud/ShareLinkDialogHost";
+import { ShareLinkDialogHost } from "../scient/cloud/ShareLinkDialog";
 // SCIENT-FORK:END
 import { ThreadWorkspaceDialogHost } from "../components/chat/ThreadWorkspaceDialog";
 import { ConfirmDialogHost } from "../components/ConfirmDialogHost";

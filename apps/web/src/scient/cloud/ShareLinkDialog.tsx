@@ -1,4 +1,5 @@
 import { getMessages, msg, T, useGT, useMessages, plural, part } from "gt-react";
+import { useAtomValue } from "@effect/atom-react";
 import {
   CloudConversation,
   shareLink,
@@ -33,9 +34,11 @@ import {
 } from "~/components/ui/select";
 import { Switch } from "~/components/ui/switch";
 import { namedClipboardTarget, useCopyToClipboard } from "~/hooks/useCopyToClipboard";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
 
 import { buildShare, fetchShareBlob } from "./serverCloud";
 import { forgetShareKey, readShareKey, rememberShareKey } from "./shareKeys";
+import { cloudShareDialogThreadAtom } from "./shareDialogState";
 import { accessLabel, EXPIRY_CHOICES, expiresAtFor, type ExpiryChoice } from "./shareOptions";
 import { publishShare } from "./sharePublish";
 import {
@@ -52,8 +55,20 @@ import type { MessageResolver } from "~/i18n/messages";
 
 const decodeDocument = Schema.decodeUnknownSync(Schema.fromJsonString(CloudConversation));
 
-/** Loaded on first open by ShareLinkDialogHost. */
-export function ShareLinkDialogSignedIn({
+/** Rendered once at the app root; the thread menu opens it for one thread. */
+export function ShareLinkDialogHost() {
+  const threadRef = useAtomValue(cloudShareDialogThreadAtom);
+  if (threadRef === null) return null;
+  return (
+    <ShareLinkDialogSignedIn
+      key={`${threadRef.environmentId}:${threadRef.threadId}`}
+      threadRef={threadRef}
+      onClose={() => appAtomRegistry.set(cloudShareDialogThreadAtom, null)}
+    />
+  );
+}
+
+function ShareLinkDialogSignedIn({
   threadRef,
   onClose,
 }: {
