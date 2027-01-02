@@ -240,14 +240,14 @@ function focusedField(view: EditorView) {
 }
 
 /** Opens the equation as the writer does: a click on it, caret at the end of its TeX. */
-async function clickEquation(view: EditorView) {
-  // Typeset first: the click's locator must not name the source stand-in KaTeX replaces.
-  // The equation reads "valid" before React has drawn it, so wait for the drawing itself.
+async function clickEquation(view: EditorView, tex: string) {
+  // Validation can finish while React still shows the previous equation. Vitest builds
+  // the click locator from that text, so wait for KaTeX to draw the current TeX.
   const typeset = () =>
     view.dom.querySelector<HTMLElement>(
-      ".scient-markdown-math[data-scient-markdown-math-validity='valid'] .scient-markdown-math-render:has(.katex)",
+      ".scient-markdown-math[data-scient-markdown-math-validity='valid'] .scient-markdown-math-render",
     );
-  await expect.poll(typeset).not.toBeNull();
+  await expect.poll(() => typeset()?.querySelector(".katex annotation")?.textContent).toBe(tex);
   await userEvent.click(typeset()!);
   expect(document.activeElement).toBe(mathField(view));
 }
@@ -261,7 +261,7 @@ describe("undo and redo in an equation's field", () => {
     await caretAfter(screen.view, "שלום");
     await userEvent.keyboard("Z");
     await expect.poll(screen.source).toBe(withZ);
-    await clickEquation(screen.view);
+    await clickEquation(screen.view, "a+b");
     await userEvent.keyboard("X");
     await expect.poll(screen.source).toBe(withBoth);
 
@@ -287,7 +287,7 @@ describe("undo and redo in an equation's field", () => {
   it("undoes and redoes each accepted TeX edit in the field, caret following", async () => {
     const source = "Text $a$ end\n";
     await using screen = await renderPaired("tex-steps", source);
-    await clickEquation(screen.view);
+    await clickEquation(screen.view, "a");
     await userEvent.keyboard("bc");
     await expect.poll(screen.source).toBe("Text $abc$ end\n");
     await userEvent.keyboard(UNDO);
@@ -310,7 +310,7 @@ describe("undo and redo in an equation's field", () => {
     await caretAfter(t.view, "Prose");
     await userEvent.keyboard("Z");
     expect(t.source()).toBe("ProseZ here $a+b$ end\n");
-    await clickEquation(t.view);
+    await clickEquation(t.view, "a+b");
     await userEvent.keyboard("X");
     expect(t.source()).toBe("ProseZ here $a+bX$ end\n");
     await userEvent.keyboard(UNDO);
@@ -334,7 +334,7 @@ describe("undo and redo in an equation's field", () => {
     const t = mountStandalone(fixture, source, history);
     await caretAfter(t.view, "שלום");
     await userEvent.keyboard("Z");
-    await clickEquation(t.view);
+    await clickEquation(t.view, "a+b");
     await userEvent.keyboard("X");
     expect(t.source()).toBe(`${prefix}שלוםZ עולם $a+bX$ סוף\n`);
     if (rebuilt) {
@@ -345,7 +345,7 @@ describe("undo and redo in an equation's field", () => {
       );
       history.joinLast();
       expect(t.source()).toBe("## שלוםZ עולם $a+bX$ סוף\n");
-      await clickEquation(t.view);
+      await clickEquation(t.view, "a+bX");
     }
     const opened = mathField(t.view);
     await userEvent.keyboard(UNDO);
@@ -372,7 +372,7 @@ describe("outside changes to an equation being edited", () => {
   it("keeps the writer in the field when the file changes on disk, and history goes on", async () => {
     const source = "שלום עולם $a+b$ סוף\n";
     await using screen = await renderPaired("disk-change", source);
-    await clickEquation(screen.view);
+    await clickEquation(screen.view, "a+b");
     mathField(screen.view).setSelectionRange(2, 2);
     // Another program turns `b` into `c!` and adds a line; the Rendered view adopts it.
     screen.setDisk("שלום עולם $a+c!$ סוף\n\nAdded.\n");
@@ -392,7 +392,7 @@ describe("outside changes to an equation being edited", () => {
   it("shows them in the focused field, so the next key keeps them", async () => {
     await using fixture = createFixture();
     const t = mountStandalone(fixture, "Text $a+b$ end\n");
-    await clickEquation(t.view);
+    await clickEquation(t.view, "a+b");
     const field = mathField(t.view);
     // The caret after "a+"; an outside change turns `b` into `c` and adds `!` at the end.
     field.setSelectionRange(2, 2);
@@ -417,7 +417,7 @@ describe("outside changes to an equation being edited", () => {
   it("merges an input method's text with a change that came while it composed", async () => {
     await using fixture = createFixture();
     const t = mountStandalone(fixture, "Text $a+b$ end\n");
-    await clickEquation(t.view);
+    await clickEquation(t.view, "a+b");
     const field = mathField(t.view);
     field.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true, data: "" }));
     field.value = "a+bש";
