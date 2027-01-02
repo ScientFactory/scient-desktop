@@ -149,6 +149,50 @@ describe("a chapter", () => {
   });
 });
 
+it("uses the same outline for recovered headings and locally recompiled headings", () => {
+  const source = book(String.raw`\newcommand{\photo}{\begin{figure}\begin{center}
+\end{center}\end{figure}}
+\makeatletter\@namedef{subjclassname@2020}{Topics}\makeatother
+\tableofcontents
+\chapter* {First}
+\section{Next}
+Last.`);
+  const { session, paper, find, headings, blocks } = open(source);
+  const point = find("First");
+  const check = () => {
+    const fresh = open(session.source());
+    expect(headings()).toEqual(fresh.headings());
+    const outline = (read: typeof blocks) =>
+      read().map(({ heading, contents }) => ({ heading, contents }));
+    expect(outline(blocks)).toEqual(outline(fresh.blocks));
+  };
+  expect(paper.transform!(paper.revision, point, point.caret, "toggleHeadingNumbered")).toBe(true);
+  expect(headings()).toEqual([
+    [0, "1", "First"],
+    [1, "1.1", "Next"],
+  ]);
+  expect(session.source()).toBe(source.replace("\\chapter*", "\\chapter"));
+  check();
+  for (const redo of [false, true]) {
+    expect(paper.history(redo)).toBe(true);
+    check();
+  }
+});
+
+it("retains comments when removing the command that ended a paragraph", () => {
+  const source = book("\\section*{Appendix}\n% Notes\n\\subsection*{Title}\n% More\n\nBody.");
+  const { session, paper, find, blocks } = open(source);
+  const point = find("Title");
+  expect(paper.transform!(paper.revision, point, 0, "paragraph")).toBe(true);
+  expect(session.source()).toBe(source.replace("\\subsection*{Title}", "Title"));
+  const check = () => expect(blocks()).toEqual(open(session.source()).blocks());
+  check();
+  for (const redo of [false, true]) {
+    expect(paper.history(redo)).toBe(true);
+    check();
+  }
+});
+
 it("reads a protected command inside heading math", () => {
   const { blocks, find } = open(book("\\section{The $\\protect\\alpha$ decay}\n\nText."));
   const view = blocks()[find("decay").block]!;

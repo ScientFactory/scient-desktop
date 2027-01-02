@@ -10,7 +10,7 @@ import { macroOrigins } from "./inkBlockMacros";
 import { latexListingDefaults } from "../latexLiteral";
 import { latexDocumentCommand } from "../latexDocumentStructure";
 import { latexSourceArgument, latexSourceCommands } from "../latexSourceSyntax";
-import { latexHeadingLevel, latexHeadingSource } from "../latexHeadingSource";
+import { latexHeadingLevel, standaloneHeading } from "../latexHeadingSource";
 import {
   counterCommands,
   inkProse,
@@ -108,16 +108,12 @@ function applyEmbedded(state: BlockState, embedded: InkEmbeddedBlock | null): In
 }
 
 function readHeading(state: BlockState): InkNode | null {
-  const h = latexHeadingSource(state.source);
-  if (!h || state.source.slice(h.end).trim()) return null;
+  const h = standaloneHeading(state.source);
+  if (!h) return null;
   state.heading = {
     level: latexHeadingLevel(h.command),
-    number: state.context.headings.get(state.block.id) ?? "",
     numbered: !h.starred,
-    ...(state.context.headingSuccessors.get(state.block.id)
-      ? { nextLevel: state.context.headingSuccessors.get(state.block.id)! }
-      : {}),
-    ...(state.context.pageLeads.has(state.block.id) ? { startsPage: true } : {}),
+    ...(state.context.headings.get(state.block.id) ?? { number: "" }),
   };
   return cell(state, state.source.slice(h.title.from, h.title.to), h.title.from, true, false, true);
 }

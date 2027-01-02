@@ -817,7 +817,7 @@ export function createInkSession(
       !after.some(contributes) &&
       !(
         before.length !== after.length &&
-        (context.labels.size || context.headingSuccessors.size || context.bibliography)
+        (context.labels.size || context.headings.size || context.bibliography)
       )
     )
       return false;
@@ -845,6 +845,7 @@ export function createInkSession(
       const entry = blocks[j]!;
       const { id } = entry.block;
       const view = entry.view;
+      const position = context.headings.get(id);
       const priorTitle = previous.slideTitles.get(id);
       const nextTitle = context.slideTitles.get(id);
       const slideTitleChanged =
@@ -862,12 +863,13 @@ export function createInkSession(
         !slideTitleChanged &&
         !(referencesChanged && view.referenceList) &&
         !entry.reads?.changed(previous, context) &&
-        !(view.heading && view.heading.number !== (context.headings.get(id) ?? "")) &&
+        (!view.heading ||
+          (view.heading.number === (position?.number ?? "") &&
+            view.heading.nextLevel === position?.nextLevel &&
+            view.heading.startsPage === position?.startsPage)) &&
         view.statement?.label === context.statements.get(id)?.label &&
         previous.figureNumbers.get(id) === context.figureNumbers.get(id) &&
         previous.noteStarts.get(id) === context.noteStarts.get(id) &&
-        previous.pageLeads.has(id) === context.pageLeads.has(id) &&
-        previous.headingSuccessors.get(id) === context.headingSuccessors.get(id) &&
         previous.tableNumbers.get(id) === context.tableNumbers.get(id) &&
         sameDisplayTags(previous.displayTags.get(id), context.displayTags.get(id)) &&
         previous.algorithmNumbers.get(id) === context.algorithmNumbers.get(id) &&
@@ -917,20 +919,19 @@ export function createInkSession(
       const prefix =
         prev?.block.node.type === "paragraph" ? missingSeparator(prev.gap, newline) : "";
       const suffix = paragraphSuffix(i, newline);
-      if (prefix || suffix) {
-        // Reparse both neighbours when removing the command that separated
-        // them. Never consume whitespace belonging to another file.
-        if (macroOrigins.has(subject.block) || blocks[i] !== subject) return false;
-        const from = start(i);
-        const replacement = prefix + step.after.items[0]!.source + suffix;
-        const patch = latexOwnedSourcePatch(
-          snapshot.source,
-          from,
-          from + subject.source.length,
-          replacement,
-        );
-        return !!patch && writeSource({ source: snapshot.source, patches: [patch] }, "edit");
-      }
+      // A command separated this heading from the surrounding paragraphs.
+      // Its replacement now inherits the surrounding syntax and comments.
+      // Reparse without taking whitespace from a neighbouring file.
+      if (macroOrigins.has(subject.block) || blocks[i] !== subject) return false;
+      const from = start(i);
+      const replacement = prefix + step.after.items[0]!.source + suffix;
+      const patch = latexOwnedSourcePatch(
+        snapshot.source,
+        from,
+        from + subject.source.length,
+        replacement,
+      );
+      return !!patch && writeSource({ source: snapshot.source, patches: [patch] }, "edit");
     }
     if (step.selection && owner.projectSelection && owner.read) {
       const project = owner.read();

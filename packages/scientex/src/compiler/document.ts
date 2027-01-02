@@ -1,5 +1,5 @@
 import { type JSONContent } from "../nodes";
-import { latexHeadingSource } from "../latexHeadingSource";
+import { standaloneHeading } from "../latexHeadingSource";
 import { parseInline, commentEnd, sourcePieceNode } from "./inline";
 import {
   LATEX_HEADING_STYLES,
@@ -106,8 +106,8 @@ export function createScientexCompiler(
   const { parsePageLayoutStructure, parseEnvironmentContainer, parseScientificStructure } =
     createLayoutReader(compileScientex);
   function parseHeading(source: string): JSONContent | null {
-    const heading = latexHeadingSource(source);
-    if (!heading || source.slice(heading.end).trim()) return null;
+    const heading = standaloneHeading(source);
+    if (!heading) return null;
     // `\section*[Short]{Long}` does not print as a heading in standard classes.
     if (heading.starred && heading.shortTitle) return null;
     const content = parseInline(source.slice(heading.title.from, heading.title.to));

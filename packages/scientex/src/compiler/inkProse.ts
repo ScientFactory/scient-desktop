@@ -51,7 +51,7 @@ import { latexDocumentColors, resolveLatexColor } from "../latexColorBoxes";
 import { plainTitle } from "./inkTitle";
 import type { LatexVisualLayoutProfile } from "../latexVisualLayout";
 import { documentLengths } from "./inkMathLength";
-import { latexHeadingLevel, latexHeadingSource } from "../latexHeadingSource";
+import { latexHeadingLevel, standaloneHeading } from "../latexHeadingSource";
 import { emptyMath, type DocumentMathMacro } from "../latexDocumentMacros";
 import { inlineLatexLiteral, latexInlineLiteralLocked } from "../latexLiteral";
 import {
@@ -86,6 +86,8 @@ export interface CustomEnvironmentStyle {
   readonly scale?: number;
 }
 
+type HeadingPosition = { number: string; nextLevel?: number; startsPage?: boolean };
+
 export type InkContext = {
   readonly reads?: ReferenceReads;
   readonly listAccess?: LatexVisualSourceBlock["listAccess"];
@@ -114,11 +116,9 @@ export type InkContext = {
   tracksEquationReferences: boolean;
   tableNumbers: Map<string, string>;
   noteStarts: Map<string, number>;
-  pageLeads: Set<string>;
-  headingSuccessors: Map<string, number>;
   figureNumbers: Map<string, string>;
   displayTags: Map<string, DisplayTags>;
-  headings: Map<string, string>;
+  headings: ReadonlyMap<string, HeadingPosition>;
   readonly chapters: boolean;
   headingsList: readonly {
     readonly level: number;
@@ -206,7 +206,7 @@ export function inkContext(
   const tableNumbers = new Map<string, string>(),
     figureNumbers = new Map<string, string>(),
     displayTags = new Map<string, DisplayTags>(),
-    headings = new Map<string, string>();
+    headings = new Map<string, HeadingPosition>();
   const headingsList: { level: number; number: string; label: string }[] = [];
   const labelsList: { key: string; number: string; kind: string }[] = [];
   const citationsList: { key: string; number: string }[] = [];
@@ -221,8 +221,7 @@ export function inkContext(
   const numbered = counterBlocks(blocks, input, shorthands);
   let tableCounter = 0;
   const noteStarts = new Map<string, number>();
-  const pageLeads = new Set<string>();
-  const headingSuccessors = new Map<string, number>();
+  let priorHeading: HeadingPosition | undefined;
   let noteNumber = 1;
   let startsPage = true;
   let figureCounter = 0;
@@ -367,7 +366,26 @@ export function inkContext(
       continue;
     }
     const scanned = scan(block, b);
-    if (startsPage) pageLeads.add(b.id);
+    // A heading recovered from a raw block has the same number, neighbours
+    // and contents entry as one the inline parser could read on its own.
+    const info =
+      b.node.type === "heading" || b.node.type === "latexRawBlock"
+        ? standaloneHeading(b.source)
+        : null;
+    if (info) {
+      const level = latexHeadingLevel(info.command);
+      if (priorHeading && level) priorHeading.nextLevel = level;
+      const listed = !info.starred && level <= 3;
+      const number = listed ? scanned.heading : "";
+      priorHeading = { number, ...(startsPage && { startsPage: true }) };
+      headings.set(b.id, priorHeading);
+      if (listed)
+        headingsList.push({
+          level,
+          number,
+          label: b.source.slice(info.title.from, info.title.to).trim(),
+        });
+    } else priorHeading = undefined;
     startsPage = /^\s*\\(?:newpage|clearpage)\s*$/u.test(b.source);
     if (b.source.includes("\\footnote") && b.node.attrs?.environment !== "lstlisting") {
       noteStarts.set(b.id, noteNumber);
@@ -522,22 +540,6 @@ export function inkContext(
       const statement = existingStatementStyle(env, setup, scanned.statement);
       if (statement) statements.set(b.id, statement);
     }
-    if (b.node.type !== "heading") continue;
-    const next = blocks[destination + 1]?.node;
-    const nextHeading =
-      next?.type === "heading" ? latexHeadingSource(blocks[destination + 1]!.source) : undefined;
-    headingSuccessors.set(b.id, nextHeading ? latexHeadingLevel(nextHeading.command) : 0);
-    const info = latexHeadingSource(b.source);
-    if (!info || info.starred) continue;
-    const level = latexHeadingLevel(info.command);
-    if (level > 3) continue;
-    const number = scanned.heading;
-    if (number) headings.set(b.id, number);
-    headingsList.push({
-      level,
-      number,
-      label: b.source.slice(info.title.from, info.title.to).trim(),
-    });
   }
   return {
     abstractScope: abstractScope(blocks, preamble, setup?.math.packages.loaded),
@@ -549,8 +551,6 @@ export function inkContext(
     ...(bibliography ? { bibliography } : {}),
     tableNumbers,
     noteStarts,
-    pageLeads,
-    headingSuccessors,
     figureNumbers,
     displayTags,
     colors,

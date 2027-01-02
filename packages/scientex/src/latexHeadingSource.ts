@@ -42,6 +42,12 @@ function argumentGap(source: string, at: number): number {
   return at + gap.length;
 }
 
+/** A heading the display can treat as one block, without losing following prose. */
+export function standaloneHeading(source: string) {
+  const heading = latexHeadingSource(source);
+  return heading && !source.slice(heading.end).trim() ? heading : null;
+}
+
 /**
  * Reads `\section*[Short]{Title}\label{key}` with the whitespace TeX allows
  * between those parts. Short titles stay authored bytes; only the long title
