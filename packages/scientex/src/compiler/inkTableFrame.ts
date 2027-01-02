@@ -84,10 +84,13 @@ function mathCloser(source: string, at: number): string | undefined {
   if (source.startsWith("\\[", at)) return "\\]";
 }
 
+const DISPLAY_ENVIRONMENT = /^\\begin\{(?:equation|align|gather)\*?\}/u;
+
 /** Stop a text run at its enclosing layout token. Always consume groups within
  * the gap: if a command argument continues into the next grid we cannot show it. */
 function textEnd(gap: string, start: number): number | null {
   let at = start;
+  let option = false;
   while (at < gap.length) {
     const char = gap[at]!;
     if (char === "}") break;
@@ -96,19 +99,28 @@ function textEnd(gap: string, start: number): number | null {
       const close = findDelimiter(gap, end, at + end.length);
       if (close < 0) return null;
       at = close + end.length;
-    } else if (char === "{" || char === "[") {
+      option = false;
+    } else if (char === "{" || (option && char === "[")) {
+      // A bracket in ordinary prose (for example [0,1)) is not a group.
       const arg = latexSourceArgument(gap, at, char, char === "{" ? "}" : "]");
       if (!arg) return null;
       at = arg.end;
     } else if (char === "\\") {
-      if (/^\\begin\{(?:equation|align|gather)\*?\}/u.test(gap.slice(at))) {
+      if (DISPLAY_ENVIRONMENT.test(gap.slice(at))) {
         const end = matchingEnvironmentEnd(gap, at);
         if (!end) return null;
         at = end;
+        option = false;
         continue;
       }
-      const cmd = /^\\([A-Za-z@]+|.)/u.exec(gap.slice(at));
+      const cmd = /^\\([A-Za-z@]+|[^])/u.exec(gap.slice(at));
       if (!cmd) return null;
+      // Inline spacing and labels are part of the same sentence.
+      if (at > start && /^(?:\s|quad|qquad|hspace|hfill|label)$/u.test(cmd[1]!)) {
+        at += cmd[0].length;
+        option = false;
+        continue;
+      }
       if (
         /^(?:begin|end|caption|captionof|subcaption)$/u.test(cmd[1]!) ||
         latexTableLayoutTokenEnd(gap, at, true) !== at
@@ -117,7 +129,11 @@ function textEnd(gap: string, start: number): number | null {
       if (/^(?:def|newcommand|newenvironment|includegraphics|input|include|item)$/u.test(cmd[1]!))
         return null;
       at += cmd[0].length;
-    } else at++;
+      option = true;
+    } else {
+      if (!/[\s*]/u.test(char)) option = false;
+      at++;
+    }
   }
   return at > start ? at : null;
 }
@@ -184,8 +200,8 @@ export function tableFrame(
         if (!end) return null;
         if (noteEnv !== "comment") {
           const items = notes(masked, from + at, from + end, noteEnv);
-          if (!items) return null;
-          for (const item of items) parts.push(item);
+          if (items) parts.push(...items);
+          else parts.push({ from: from + at, to: from + end, prose: false });
         }
         at = end;
         continue;
@@ -214,6 +230,15 @@ export function tableFrame(
       const wrapper = gap[at] === "\\" && /^\\([A-Za-z@]+)\s*(?=\{)/u.exec(gap.slice(at));
       if (wrapper && wrapsContent(context, wrapper[1]!)) {
         at += wrapper[0].length;
+        continue;
+      }
+      // An unrelated, balanced environment confined to one gap can be
+      // preserved verbatim. A wrapper spanning a grid must still be proved.
+      if (gap.startsWith("\\begin{", at) && !DISPLAY_ENVIRONMENT.test(gap.slice(at))) {
+        const end = matchingEnvironmentEnd(gap, at);
+        if (!end) return null;
+        parts.push({ from: from + at, to: from + end, prose: false });
+        at = end;
         continue;
       }
       const end = textEnd(gap, at);

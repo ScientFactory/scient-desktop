@@ -525,8 +525,11 @@ const GRID_ENVIRONMENTS = signatures({
 });
 
 /** Cheap filter only. The reader below verifies commands, arguments and matching ends. */
-export const hasTableGrid = (source: string) =>
-  /\\begin\s*\{(?:(?:mp)?supertabular\*?|tabular[xy*]?|longtable|xltabular)\}/u.test(source);
+export function hasTableGrid(source: string) {
+  for (const match of source.matchAll(/\\begin\s*\{([a-z]+\*?)\}/gu))
+    if (GRID_ENVIRONMENTS.has(match[1]!)) return true;
+  return false;
+}
 
 /** Each outer grid owns exactly one matching environment, even when its
  * column settings rule out structural edits. Null denotes a broken grid.

@@ -18,6 +18,38 @@ const grid = "\\begin{tabular}{cc}a&b\\end{tabular}";
 
 const second = "\\begin{tabular}{cc}ee&ff\\\\ gg&hh\\end{tabular}";
 
+it.each([
+  "Scores lie in [0, 1).",
+  "Smith et al.\\ (2020) report values.",
+  "Smith et al.\\\n(2020) report values.",
+  "Scores\\quad agree.",
+  "Scores\\hspace{1em}agree.",
+  "Scores\\label{tab:score} agree.",
+])("keeps a table note in one paragraph for %s", (sentence) => {
+  const { source, session, paper, view, point } = openTable(grid + sentence);
+  expect(view.table?.annotations?.get(1)).toHaveLength(1);
+  const field = view.fields.findIndex((f) => /Scores|Smith/u.test(f.text));
+  expect(field).toBeGreaterThanOrEqual(0);
+  const old = view.fields[field]!.text;
+  expect(paper.replace(paper.revision, point(old, 1), "X" + old)).toBe(true);
+  expect(session.source()).toBe(source.replace(sentence, "X" + sentence));
+  expect(paper.history(false)).toBe(true);
+  expect(session.source()).toBe(source);
+});
+
+it.each(["quote", "raggedright", "tablenotes", "tabbing", "tikzpicture"])(
+  "keeps a complete %s environment separate from both adjacent tables",
+  (name) => {
+    const environment = `\\begin{${name}}Between\\end{${name}}`;
+    const { view, paper, session, source, point } = openTable(grid + environment + second);
+    expect(view.table?.annotations?.get(1)).toMatchObject([{ chip: true, text: environment }]);
+    expect(paper.replace(paper.revision, point("ee"), "New")).toBe(true);
+    expect(session.source()).toBe(source.replace("ee&ff", "New&ff"));
+    expect(paper.history(false)).toBe(true);
+    expect(session.source()).toBe(source);
+  },
+);
+
 it("preserves leading stars and brackets during rectangular paste", () => {
   const { source, paper, session, point } = openTable(second);
   expect(paper.replaceCells!(paper.revision, point("ee"), point("hh", 2), "A\tB\n[1] x\t*y")).toBe(
@@ -346,6 +378,8 @@ it("does not replace a containing block, hidden branch or macro argument with it
     "\\begin{table}\\caption{" + grid + "}\\end{table}",
     "\\begin{table}\\captionof{table}{" + grid + "}\\end{table}",
     "\\begin{table}\\caption{Title}\\foo[opt]{" + grid + "}\\end{table}",
+    "\\begin{table}\\foo*[opt][" + grid + "]\\end{table}",
+    "\\begin{table}\\begin{unknown}" + grid + "\\end{unknown}\\end{table}",
     "\\begin{table}" + grid.replace("Secret", "\\iffalse Secret\\fi Shown") + "\\end{table}",
   ]) {
     const src = "\\documentclass{article}\n\\begin{document}\n" + body + "\n\\end{document}";
