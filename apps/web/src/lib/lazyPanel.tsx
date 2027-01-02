@@ -35,5 +35,11 @@ export function lazyPanel<Props extends object>(
     return usePanel() ? <Suspense fallback={null}>{children}</Suspense> : null;
   }
 
-  return Object.assign(Panel, { preload: () => preloadChunk(read), Ready });
+  // SCIENT-FORK: a route can require its panel before mounting. Keep subsequent
+  // navigations synchronous and leave the module out of the router's loader data.
+  function ensureLoaded() {
+    if (!loaded) return trackRequiredChunkLoad(read).then(() => undefined);
+  }
+
+  return Object.assign(Panel, { preload: () => preloadChunk(read), ensureLoaded, Ready });
 }
