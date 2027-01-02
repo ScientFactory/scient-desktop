@@ -9,13 +9,10 @@ function edit(file, pairs) {
   writeFileSync(file, text);
 }
 
-// Test the same bundle with the fast path off, one alignment check and two.
+// Same production bundle with guarded early reveal enabled or disabled.
 edit("candidate/apps/web/src/components/chat/useTimelinePositionRestore.ts", [
-  ["if (onOpeningVisible && view &&", 'if (globalThis.__trial !== "normal" && onOpeningVisible && view &&'],
-  ["if (matches && aligned) return onOpeningVisible();", `if (matches && (aligned || globalThis.__trial === "exact")) {
-      globalThis.__note?.(target ? "saved-aligned" : "end-aligned");
-      return onOpeningVisible();
-    }`],
+  ["if (onOpeningAligned && view &&", 'if (globalThis.__trial !== "normal" && onOpeningAligned && view &&'],
+  ["        onOpeningAligned();", '        globalThis.__note?.(target ? "saved-aligned" : "end-aligned"); onOpeningAligned();'],
 ]);
 const page = 'const page = yield* browserPromise("page", () => context.newPage());';
 const ready = "return { ...timing, ...network,";

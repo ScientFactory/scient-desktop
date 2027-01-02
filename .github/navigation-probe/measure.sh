@@ -3,7 +3,7 @@ set -euo pipefail
 root="$PWD"
 cd candidate
 failed=0
-for sample in reference-1 normal-1 exact-1 confirm-1 confirm-2 exact-2 normal-2 reference-2; do
+for sample in reference-1 normal-1 exact-1 exact-2 normal-2 reference-2; do
   tree=candidate
   export TRIAL="${sample%-*}"
   if [[ "$TRIAL" == reference ]]; then tree=reference; fi

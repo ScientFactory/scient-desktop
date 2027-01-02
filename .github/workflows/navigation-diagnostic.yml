@@ -1,4 +1,4 @@
-name: Compare one and two verified frames when resuming a conversation
+name: Measure active Stop and guarded conversation opening
 on:
   push:
     branches: [perf/position-diagnostic-0102]
@@ -7,7 +7,7 @@ permissions:
 jobs:
   diagnostics:
     runs-on: ubuntu-24.04
-    timeout-minutes: 55
+    timeout-minutes: 75
     env:
       GIT_CONFIG_COUNT: "1"
       GIT_CONFIG_KEY_0: http.version
@@ -21,7 +21,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           path: candidate
-          ref: 27bfef160ca9182d884373bce5add57ace474c63
+          ref: 9a17923974a8c631e9b69863bbc4ff6f44268811
           persist-credentials: false
           sparse-checkout: &sources |
             /*
@@ -48,7 +48,6 @@ jobs:
         run: |
           mkdir -p measurements
           cp probes/.github/navigation-probe/visibility.mjs candidate/scripts/metrics/web/
-          git -C candidate apply ../probes/.github/navigation-probe/opening.patch
           node probes/.github/navigation-probe/prepare.mjs
           for tree in reference candidate; do
             git -C "$tree" rev-parse HEAD | tee -a "$GITHUB_STEP_SUMMARY"
@@ -63,11 +62,11 @@ jobs:
         run: |
           cd candidate
           export WHEELS=12 RESULTS="$RUNNER_TEMP/film.ndjson"
-          for TRIAL in normal exact confirm; do
+          for TRIAL in normal exact; do
             export TRIAL FILM="$GITHUB_WORKSPACE/measurements/$TRIAL"
             node scripts/metrics/web/client-metrics.ts run --checkout "$PWD" --out "$RUNNER_TEMP/$TRIAL-film.json" --skip-build --cases "short,long" --loads thread --switch-rounds 3 --long-turns 20
           done
-      - name: Check restore, navigation and live follow in the two-frame variant
+      - name: Check restore, navigation and live follow with guardrails
         if: "!cancelled() && steps.builds.outcome == 'success'"
         working-directory: candidate/apps/web
         env:
@@ -77,9 +76,24 @@ jobs:
           ./node_modules/.bin/vp test run --maxWorkers=1 \
             src/components/chat/readerScrolling.browser.test.tsx \
             src/components/chat/MessagesTimeline.browser.test.tsx \
+            src/components/chat/useTimelinePositionRestore.scient.test.ts \
             src/components/chat/useTimelinePositionRestore.test.ts \
             src/components/chat/useTimelineFollow.policy.browser.test.tsx \
             src/components/chat/responseFollow.browser.test.tsx
+      - name: Press Stop during a live synthetic stream and send a follow-up
+        if: "!cancelled() && steps.builds.outcome == 'success'"
+        run: |
+          failed=0
+          for trial in reference-1 before-1 candidate-1 candidate-2 before-2 reference-2; do
+            tree=candidate
+            case "$trial" in
+              reference-*) tree=reference ;;
+              before-*) git -C candidate apply -R ../probes/.github/navigation-probe/stop.patch ;;
+            esac
+            node probes/.github/navigation-probe/stop.mjs "source:$PWD/$tree" "$PWD/candidate" "$PWD/measurements/stop-$trial.json" 6 || failed=1
+            if [[ $trial == before-* ]]; then git -C candidate apply ../probes/.github/navigation-probe/stop.patch; fi
+          done
+          exit "$failed"
       - name: Retain measurements
         if: "!cancelled()"
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
