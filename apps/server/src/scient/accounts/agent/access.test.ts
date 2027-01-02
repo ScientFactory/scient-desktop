@@ -376,3 +376,42 @@ it.effect(
       expect((yield* read()).accountsNote).toBeUndefined();
     }).pipe(Effect.scoped),
 );
+
+it.effect("opens a journal on OpenAthens' managed proxy, and never a university's sign-in", () =>
+  Effect.gen(function* () {
+    const read = (url: string) =>
+      authorizePreviewTab(
+        scope,
+        { ...status, url, tabs: [{ ...status.tabs![0]!, url }] },
+        undefined,
+      ).pipe(
+        Effect.provideService(
+          AccountsService,
+          fakeAccounts({ profiles: [defaultBrowserProfileRecord(workId)] }).service,
+        ),
+        Effect.result,
+      );
+    // regression: an agent reading the article was told the user was signing in there.
+    for (const host of ["www-chronicle-com.eu1", "ijmed.org.us1"])
+      expect(
+        (yield* read(`https://${host}.proxy.openathens.net/article/politics`))._tag,
+        host,
+      ).toBe("Success");
+    for (const url of [
+      "https://go.openathens.net/redirector/example.edu?url=https%3A%2F%2Fwww.chronicle.com",
+      "https://login.openathens.net/saml/2/sso",
+      "https://my.openathens.net/app/research",
+      "https://proxy.openathens.net/login?qurl=https%3A%2F%2Fwww.chronicle.com",
+      "https://eu1.proxy.openathens.net/session",
+      "https://www-chronicle-com.eu1.proxy.openathens.net/login",
+      "https://www-chronicle-com.eu1.proxy.openathens.net.example.org.openathens.net/article",
+    ])
+      expect(yield* read(url), url).toMatchObject({
+        _tag: "Failure",
+        failure: {
+          reason: "denied",
+          message: expect.stringContaining("university sign-in page"),
+        },
+      });
+  }),
+);

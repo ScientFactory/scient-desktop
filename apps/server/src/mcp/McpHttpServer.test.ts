@@ -21,6 +21,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as Tracer from "effect/Tracer";
@@ -66,6 +67,10 @@ import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 // SCIENT-FORK:START — tool analytics.
 import { MessageId, RunId } from "@t3tools/contracts/baseSchemas";
+import { AccountSessionFiles, makeSessionFiles } from "../scient/accounts/agent/sessionFiles.ts";
+import { BrowserToolCalls, BrowserToolCallLedger } from "../telemetry/ScientMcpAnalytics.ts";
+import { ScientBrowserNetworkToolkitHandlersLive } from "./toolkits/browserNetwork/handlers.ts";
+import { ScientBrowserNetworkToolkit } from "./toolkits/browserNetwork/tools.ts";
 import { AttachmentToolkit } from "./toolkits/attachment/tools.ts";
 import * as ToolFailures from "./ToolFailures.ts";
 import {
@@ -695,6 +700,127 @@ it.effect.each([
       ),
     ),
   );
+});
+
+const serveBrowserFailure = (replaceTurn?: () => void) =>
+  Effect.gen(function* () {
+    const broker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
+    const clientId = "private-browser-client";
+    const connected = yield* Deferred.make<void>();
+    const events = yield* broker.connect({
+      clientId,
+      environmentId,
+      supportedOperations: ["snapshot", "networkRequest"],
+    });
+    yield* Stream.runForEach(events, (event) => {
+      if (event.type === "connected") return Deferred.succeed(connected, undefined);
+      const reply = {
+        clientId,
+        connectionId: event.connectionId,
+        requestId: event.request.requestId,
+      };
+      if (replaceTurn) {
+        replaceTurn();
+        // A missing entry is an empty host answer. The tool converts it to not-found.
+        return broker.respond({ ...reply, ok: true, result: undefined });
+      }
+      return broker.respond({
+        ...reply,
+        ok: false,
+        error: {
+          _tag: "PreviewAutomationTimeoutError",
+          message: "private-message",
+          detail: {
+            timeoutMs: 1250,
+            pendingStages: event.request.operation === "snapshot" ? ["page state"] : [],
+            reason: "private-reason",
+          },
+        },
+      });
+    }).pipe(Effect.forkScoped);
+    yield* Deferred.await(connected);
+  });
+
+it.effect.each([false, true])(
+  "keeps network diagnostics when a call outlives its turn (%s)",
+  (late) => {
+    const { analytics, recorded } = captureToolEvent();
+    const calls = new ToolCallLedger();
+    const browser = new BrowserToolCallLedger();
+    calls.begin(threadId, "first");
+    const files = Layer.effect(
+      AccountSessionFiles,
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        return yield* makeSessionFiles(yield* fs.makeTempDirectoryScoped());
+      }),
+    );
+    const network = McpHttpServer.registerScientToolkit(ScientBrowserNetworkToolkit).pipe(
+      Layer.provide(ScientBrowserNetworkToolkitHandlersLive),
+      Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+      Layer.provide(layerNoWorkspaceBindings),
+      Layer.provide(McpToolAccessTestkit.liveThreadsLayer),
+      Layer.provide(files),
+      Layer.provideMerge(PreviewAutomationBroker.layer),
+      Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      Layer.provide(analytics),
+      Layer.provide(Layer.succeed(ScientAnalyticsAvailability, { available: true })),
+      Layer.provide(Layer.succeed(ToolCalls, calls)),
+      Layer.provide(Layer.succeed(BrowserToolCalls, browser)),
+    );
+    return Effect.scoped(
+      Effect.gen(function* () {
+        yield* serveBrowserFailure(late ? () => calls.begin(threadId, "replacement") : undefined);
+        const result = yield* callTool("preview_network", { requestId: "private-request" });
+        expect(result.isError).toBe(true);
+        const event = yield* Deferred.await(recorded);
+        expect(event).toMatchObject({
+          tool: "preview_network",
+          outcome: "error",
+          failureOwner: "unknown",
+          browserOperation: "networkRequest",
+          ...(late
+            ? { errorCode: "not_found", browserStage: "request_lookup" }
+            : {
+                errorCode: "timeout",
+                failureClass: "page_not_ready",
+                browserRoute: "client",
+                browserTimeoutMs: 1250,
+              }),
+        });
+        expect(JSON.stringify(event)).not.toContain("private");
+        expect(browser.take(threadId, Infinity).calls).toBe(late ? 0 : 1);
+      }),
+    ).pipe(Effect.provide(network));
+  },
+);
+
+it.effect("records an answered snapshot timeout through the broker without the host detail", () => {
+  const { analytics, recorded } = captureToolEvent();
+  return Effect.scoped(
+    Effect.gen(function* () {
+      yield* serveBrowserFailure();
+      const snapshot = yield* callSnapshot({ tabId: alternateTabId });
+      expect(snapshot.isError).toBe(true);
+      expect(snapshot.structuredContent).toMatchObject({
+        error: { _tag: "PreviewAutomationTimeoutError" },
+      });
+      const event = yield* Deferred.await(recorded);
+      expect(event).toMatchObject({
+        tool: "preview_snapshot",
+        outcome: "error",
+        failureClass: "page_not_ready",
+        failureOwner: "unknown",
+        browserOperation: "snapshot",
+        browserRoute: "client",
+        browserTimeoutMs: 1250,
+        browserStage: "host_response",
+        pendingStage: "page_state",
+      });
+      expect(JSON.stringify(event)).not.toContain("private");
+      expect(JSON.stringify(event)).not.toContain(alternateTabId);
+    }),
+  ).pipe(Effect.provide(layerTest.pipe(Layer.provideMerge(analytics))));
 });
 
 it.effect("answers with the page's text and why when the requested picture failed", () => {
@@ -1449,6 +1575,113 @@ it.effect("runs work after a written tool reply, never after a cancelled call's 
       expect((yield* call(3, false)).text).toContain('"ok":true');
       yield* Deferred.await(written);
       expect(ran).toEqual([{ hold: false, replyWritten: true }]);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("reports progress while a long tool call runs on either protocol", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const registryContext = yield* Layer.build(layerSessionRegistry);
+      const registry = Context.get(registryContext, McpSessionRegistry.McpSessionRegistry);
+      const issued = yield* registry.issue({
+        threadId: ThreadId.make("thread-provider"),
+        providerInstanceId: ProviderInstanceId.make("cursor"),
+        capabilities: new Set(["orchestration"]),
+      });
+      const started = yield* Queue.unbounded<void>();
+      const WaitToolkit = Toolkit.make(
+        Tool.make("wait", {
+          description: "Waits for the user.",
+          success: Schema.Struct({ ok: Schema.Boolean }),
+        }),
+      );
+      const layerServer = McpHttpServer.layerMcpTransport(
+        McpHttpServer.toolkitRegistration(
+          WaitToolkit,
+          McpToolAccess.toLayer(WaitToolkit, {
+            wait: McpToolAccess.reads(() =>
+              Queue.offer(started, undefined).pipe(
+                Effect.andThen(Effect.sleep("75 seconds")),
+                Effect.as({ ok: true }),
+              ),
+            ),
+          }),
+        ),
+      ).pipe(
+        Layer.provide(layerNoWorkspaceBindings),
+        Layer.provide(ServerSettings.layerTest()),
+        Layer.provide(Layer.succeedContext(registryContext)),
+      );
+      yield* HttpRouter.serve(layerServer, {
+        disableListenLog: true,
+        disableLogger: true,
+      }).pipe(Layer.build);
+      const httpClient = yield* HttpClient.HttpClient;
+      const post = (message: object, headers: Record<string, string> = {}) =>
+        httpClient.post("/mcp", {
+          headers: {
+            accept: "application/json, text/event-stream",
+            authorization: issued.config.authorizationHeader,
+            ...headers,
+          },
+          body: HttpBody.text(JSON.stringify({ jsonrpc: "2.0", ...message }), "application/json"),
+        });
+      const initialize = yield* post({
+        id: 1,
+        method: "initialize",
+        params: {
+          protocolVersion: "2025-06-18",
+          capabilities: {},
+          clientInfo: { name: "mcp-test", version: "1.0.0" },
+        },
+      });
+      const progress = (value: number) => ({
+        method: "notifications/progress",
+        params: { progressToken: 0, progress: value },
+      });
+
+      // Effect carries request metadata differently on each protocol. Token 0 is valid.
+      const clients: ReadonlyArray<readonly [Record<string, string>, object]> = [
+        [
+          {
+            "mcp-session-id": initialize.headers["mcp-session-id"]!,
+            "mcp-protocol-version": "2025-06-18",
+          },
+          {},
+        ],
+        [
+          { "mcp-method": "tools/call", "mcp-name": "wait", "mcp-protocol-version": "2026-07-28" },
+          {
+            "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+            "io.modelcontextprotocol/clientCapabilities": {},
+          },
+        ],
+      ];
+      for (const [headers, meta] of clients) {
+        const pending = yield* post(
+          {
+            id: 2,
+            method: "tools/call",
+            params: { name: "wait", arguments: {}, _meta: { ...meta, progressToken: 0 } },
+          },
+          headers,
+        ).pipe(
+          Effect.flatMap((response) => response.text),
+          Effect.forkScoped,
+        );
+        yield* Queue.take(started);
+        yield* TestClock.adjust("75 seconds");
+        const messages = (yield* Fiber.join(pending))
+          .split("\n")
+          .filter((line) => line !== "")
+          .map((line) => JSON.parse(line.replace(/^data: /u, "")) as unknown);
+        expect(messages).toMatchObject([
+          progress(1),
+          progress(2),
+          { id: 2, result: { structuredContent: { ok: true } } },
+        ]);
+      }
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

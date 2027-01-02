@@ -24,6 +24,10 @@ export const NEEDS_OWN_PROCESS = new Map([
     "apps/server/src/scient/extensions/connectors/connectorTemplate.test.ts",
     "the template server replaces the console",
   ],
+  [
+    "apps/server/src/scient/providerLifecycle/CursorSdkConnectionActions.test.ts",
+    "the Cursor SDK installs a process-wide request context",
+  ],
   ["apps/server/src/scient/sources/ScientSourcesCoordinator.test.ts", LOADS_PDFJS],
   ["apps/server/src/scient/sources/SourceFullText.test.ts", LOADS_PDFJS],
   ["apps/server/src/scient/sources/agentAdd.test.ts", LOADS_PDFJS],

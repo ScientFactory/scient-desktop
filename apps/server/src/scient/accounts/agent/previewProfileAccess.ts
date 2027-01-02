@@ -99,11 +99,21 @@ const privateTabs = Effect.fn("AccountsAgent.privateTabs")(function* (
     (typeof tab.url === "string" && onUniversitySignIn(rows, tab.url));
 });
 
-const signingInHere = () =>
-  new AccountsError({
+/** The refusal for a private tab. A university's page can show with no sign-in under way to wait for. */
+const signingInHere = Effect.fn("AccountsAgent.signingInHere")(function* (tab: {
+  readonly tabId: string;
+  readonly url?: string | null | undefined;
+}) {
+  const accounts = yield* AccountsService;
+  const attempted = (yield* accounts.attempts).some((attempt) => attempt.tabId === tab.tabId);
+  return yield* new AccountsError({
     reason: "denied",
-    message: "The user is signing in on this tab. Wait for scient_account_sign_in.",
+    message:
+      !attempted && tab.url && onUniversitySignIn((yield* accounts.snapshot).accounts, tab.url)
+        ? "This tab is on a university sign-in page, which stays private to the user. You can use the tab again once it leaves that page. If it stays there, ask the user to sign in on it."
+        : "The user is signing in on this tab. Wait for scient_account_sign_in.",
   });
+});
 
 /**
  * The preview tabs this session may see: in a profile it may use, and none a user signs in on. A
@@ -135,6 +145,16 @@ export const visiblePreviewSessions = Effect.fn("AccountsAgent.visiblePreviewSes
   );
 });
 
+/** Why {@link visiblePreviewSessions} keeps this tab from the session: its profile, or a sign-in on it. */
+export const hiddenSessionRefusal = Effect.fn("AccountsAgent.hiddenSessionRefusal")(function* (
+  scope: AccountSessionScope,
+  { profileId, tabId, navStatus }: PreviewSessionSnapshot,
+) {
+  const visible = yield* visibleProfiles(scope, profileId ? [profileId] : []);
+  if (!visible(profileId)) return yield* profileUnavailable();
+  return yield* signingInHere({ tabId, url: "url" in navStatus ? navStatus.url : undefined });
+});
+
 export const authorizePreviewTab = Effect.fn("AccountsAgent.authorizePreviewTab")(function* (
   scope: AccountSessionScope,
   status: PreviewAutomationStatus,
@@ -161,7 +181,7 @@ export const authorizePreviewTab = Effect.fn("AccountsAgent.authorizePreviewTab"
       message:
         "This tab was handed to the user to fill personal details. Leave it to them to finish.",
     });
-  if ((yield* privateTabs([tab.tabId]))(tab)) return yield* signingInHere();
+  if ((yield* privateTabs([tab.tabId]))(tab)) return yield* signingInHere(tab);
   // Autofill fills every tab for the user; a tab holding a sign-in this agent may not use stays
   // closed to it while it shows that site (a page may change its address without clearing the
   // form), so the agent cannot read the filled password.
@@ -260,7 +280,8 @@ export const authorizePreviewProfile = Effect.fn("AccountsAgent.authorizePreview
         ? status.tabs?.find((tab) => tab.tabId === (input.tabId ?? status.tabId))
         : undefined;
     // Opening reuses a tab only while no one signs in on it.
-    if (existing && (yield* privateTabs([existing.tabId]))(existing)) return yield* signingInHere();
+    if (existing && (yield* privateTabs([existing.tabId]))(existing))
+      return yield* signingInHere(existing);
     const profile =
       input.profileId === undefined
         ? undefined

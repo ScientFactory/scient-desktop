@@ -60,10 +60,12 @@ const withoutBrowserTools = (state: T3AcpInstructionState): T3AcpInstructionStat
 });
 
 /** Prompt-delivered awareness goes first, inside the instructions block. */
-const withAwareness = (awareness: string | undefined) =>
-  awareness === undefined
+const withAwareness = (awareness: string | undefined, nativeSubagents = true) => {
+  const instructions = nativeSubagents
     ? SCIENT_ORCHESTRATION_INSTRUCTIONS
-    : `\n\n${awareness}${SCIENT_ORCHESTRATION_INSTRUCTIONS}`;
+    : scientOrchestrationSections(false).join("\n\n");
+  return awareness === undefined ? instructions : `\n\n${awareness}\n\n${instructions.trim()}`;
+};
 
 /**
  * ACP has no system/developer prompt field, so send Scient's copy of the shared
@@ -93,27 +95,31 @@ export function buildScientAcpPromptWithInstructions(
  * context in the prompt until it is delivered, and again after compaction.
  * Keep the wrapper explicit so it cannot be mistaken for text authored by the user.
  */
-export function buildScientOrchestrationPrompt(input: {
-  readonly prompt: string;
-  readonly hasT3Mcp: boolean;
-  readonly hasDeviceTools: boolean;
-  readonly hasBrowserTools: boolean;
-  readonly orchestrationDelivered: boolean;
-  readonly deviceInstructionsDelivered: boolean;
-  readonly browserInstructionsDelivered: boolean;
-  readonly awareness?: string;
-  /** A provider's own tool guidance, in upstream's words. */
-  readonly providerInstructions?: string;
-  readonly providerInstructionsDelivered?: boolean;
-}): string {
-  return t3OrchestrationPrompt({
+export function buildScientOrchestrationPrompt(
+  input: {
+    readonly prompt: string;
+    readonly hasT3Mcp: boolean;
+    readonly hasDeviceTools: boolean;
+    readonly hasBrowserTools: boolean;
+    readonly orchestrationDelivered: boolean;
+    readonly deviceInstructionsDelivered: boolean;
+    readonly browserInstructionsDelivered: boolean;
+    readonly awareness?: string;
+    /** A provider's own tool guidance, in upstream's words. */
+    readonly providerInstructions?: string;
+    readonly providerInstructionsDelivered?: boolean;
+    readonly nativeSubagents?: boolean;
+  },
+  render: typeof t3OrchestrationPrompt = t3OrchestrationPrompt,
+): string {
+  return render({
     ...input,
     ...(input.providerInstructions === undefined
       ? {}
       : { providerInstructions: scientAgentCopy(input.providerInstructions) }),
     // Scient's awareness carries the browser text.
     hasBrowserTools: false,
-    instructions: withAwareness(input.awareness),
+    instructions: withAwareness(input.awareness, input.nativeSubagents),
     deviceInstructions: SCIENT_DEVICE_TOOL_INSTRUCTIONS,
     wrapperElement: "scient_orchestration_instructions",
   });

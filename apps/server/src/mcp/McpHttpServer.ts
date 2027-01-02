@@ -388,6 +388,10 @@ const trackToolReplies = (
 const normalizeMcpHttpResponse = (
   response: HttpServerResponse.HttpServerResponse,
 ): HttpServerResponse.HttpServerResponse => {
+  // Progress must reach the agent as it is sent; compression can hold an event stream back.
+  if (response.body._tag === "Stream") {
+    return HttpServerResponse.setHeader(response, "cache-control", "no-store, no-transform");
+  }
   const bodyIsEmpty =
     response.body._tag === "Empty" ||
     (response.body._tag === "Uint8Array" && response.body.contentLength === 0) ||
@@ -1092,7 +1096,7 @@ const previewSnapshotFailure = Effect.fn("previewSnapshotFailure")(function <E>(
     operation: "snapshot",
     errorTag,
     failureCount: failures.length,
-  }).pipe(Effect.as(result));
+  }).pipe(Effect.andThen(noteToolFailure(firstFailure)), Effect.as(result)); // SCIENT-FORK: keep the typed failure for analytics.
 });
 
 const registerPreviewSnapshot = Effect.fn("McpHttpServer.registerPreviewSnapshot")(function* () {
@@ -1992,13 +1996,10 @@ const withToolAnalytics =
                     // SCIENT-FORK:START — each call's outcome and time, counted per turn: the
                     // browser's with its site, every other tool's for its success rate.
                     // A call whose run ended or was replaced while it ran counts in no run.
-                    if (
-                      collecting.available &&
-                      invocation !== undefined &&
-                      toolCalls.current(invocation.threadId, startedIn)
-                    ) {
+                    if (collecting.available && invocation !== undefined) {
+                      const current = toolCalls.current(invocation.threadId, startedIn);
                       if (isBrowserTool(tool))
-                        recordBrowserCall(browserCalls, invocation.threadId, {
+                        recordBrowserCall(current ? browserCalls : undefined, invocation.threadId, {
                           tool,
                           args: payload,
                           result: analyticsResult,
@@ -2006,7 +2007,7 @@ const withToolAnalytics =
                           startedAt,
                           endedAt,
                         });
-                      else
+                      else if (current)
                         toolCalls.record(
                           invocation.threadId,
                           {
@@ -2595,6 +2596,31 @@ export const layerInProcessMcpServer = McpServer.middleware<{
   { global: true },
 ).pipe(Layer.provideMerge(McpServer.McpServer.layer));
 
+// Well under the 60 s idle timeout of the MCP TypeScript SDK and the 120 s of Grok Build's.
+const PROGRESS_INTERVAL = Duration.seconds(30);
+const isProgressToken = Schema.is(McpSchema.ProgressToken);
+
+/**
+ * Secret cards, clones and device boots can take many minutes, while some MCP clients drop a call
+ * that stays silent. A call whose client asked for progress reports it until the call ends.
+ */
+const layerProgressHeartbeat = McpServer.middleware(
+  Effect.map(McpServer.McpServer, (server) => (effect, { method, requestContext }) => {
+    const progressToken = requestContext.requestMetadata?.progressToken;
+    if (method !== "tools/call" || !isProgressToken(progressToken)) return effect;
+    let progress = 0;
+    const heartbeat = Effect.suspend(() =>
+      server.notifications["notifications/progress"]({ progressToken, progress: ++progress }),
+    ).pipe(Effect.delay(PROGRESS_INTERVAL), Effect.forever);
+    return Effect.acquireUseRelease(
+      Effect.forkChild(heartbeat, { startImmediately: true }),
+      () => effect,
+      Fiber.interrupt,
+    );
+  }),
+  { global: true },
+);
+
 // SCIENT-FORK:START — Scient's server name, request-scoped tool discovery and per-session greeting.
 export const makeLayerMcpTransport =
   (toolList: ReturnType<typeof makeScientToolListLayer>) =>
@@ -2605,7 +2631,7 @@ export const makeLayerMcpTransport =
       path: MCP_HTTP_PATH,
       protocols: mcpProtocols,
       allowSessionTermination: true,
-      registrations,
+      registrations: Layer.merge(registrations, layerProgressHeartbeat),
     }).pipe(Layer.provide(layerMcpAuthMiddleware), Layer.provide(toolList));
 
 export const layerMcpTransport = makeLayerMcpTransport(layerScientToolList);
@@ -2853,7 +2879,10 @@ const registerToolCall = Effect.fn("McpHttpServer.registerToolCall")(function* (
                 })
               : Effect.fail(new McpSchema.InvalidParams({ message: `Tool '${name}' not found` })),
           ),
-          Effect.provideService(McpSchema.McpServerClient, client),
+          Effect.provideService(McpSchema.McpServerClient, {
+            ...client,
+            requestMetadata: undefined,
+          }),
           Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
           Effect.catch(
             (

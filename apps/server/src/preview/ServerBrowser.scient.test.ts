@@ -65,6 +65,7 @@ import * as Manager from "./Manager.ts";
 import * as PreviewAgentActivity from "./PreviewAgentActivity.ts";
 import * as ServerBrowser from "./ServerBrowser.ts";
 import * as PreviewBrowser from "./PreviewBrowser.ts";
+import { SessionControl } from "./SessionControl.ts";
 
 // SCIENT-FORK:START — Scient Accounts: the jar's quarantine, as the jar hands it over (round 6m).
 const quarantined: string[] = [];
@@ -1592,6 +1593,11 @@ it.live(
         });
         expect(status.control).toMatchObject({ owner: "human", ownedByCaller: true });
         expect(status.control?.intervention).toBe("waiting");
+        expect(yield* askBrowser("networkList", tabId)).toEqual([]);
+        expect(
+          yield* askBrowser("networkRequest", tabId, { requestId: "missing" }),
+        ).toBeUndefined();
+        expect((yield* askBrowser("status", tabId)).control).toEqual(status.control);
         const snapshot = yield* broker.invoke<PreviewAutomationSnapshot>({
           scope,
           tabId,
@@ -2400,6 +2406,10 @@ it.live.each(["box", "prompt"])(
           }),
         );
         privateSignIns.endCard(card.handoffId);
+        for (const operation of ["networkList", "networkRequest"] as const) {
+          const denied = yield* Effect.flip(askBrowser(operation, tabId, { requestId: "missing" }));
+          expect(denied.message).toContain("another device");
+        }
         // Answered, and followed by its redirect, only after the sign-in is over.
         respond(typed);
         page.emit("request", request("555666", typed));
@@ -2865,6 +2875,8 @@ it.live(
         const marked = yield* mark(theirs);
         yield* mark(owned);
         const [ownedPage, page] = context.pages();
+        expect(yield* agent(theirs, "networkList")).toEqual(refused);
+        expect(yield* agent(owned, "networkRequest", { requestId: "missing" })).toEqual(refused);
 
         // A read, an existing tab's open (with or without an address) and a recording's stop are refused.
         expect(
@@ -3336,6 +3348,25 @@ it.effect("honors a binding an earlier server run recorded, and records its own 
   ).pipe(Effect.provide(layer)),
 );
 
+it.effect("reloads the complete long address after a profile clear", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const browser = yield* ServerBrowser.ServerBrowser;
+      const broker = yield* Broker.PreviewAutomationBroker;
+      yield* browserHostReady;
+      yield* reportWorkAndHome(browser);
+      const url = "https://example.test/report?key=" + "a".repeat(3000) + "&end=1";
+      yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        operation: "open",
+        input: { url, reuseExistingTab: false, show: false, profileId: "profile-work" },
+      });
+      yield* browser.closeProfile!("profile-work");
+      expect(contexts.at(-1)!.page.goto.mock.calls[0]?.[0]).toBe(url);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
 it.effect("closes a keyed tab on a Clear instead of reopening it in the new data", () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -3583,6 +3614,148 @@ it.live("a script started after the person's pause answers with its job inside t
   ).pipe(Effect.provide(layer)),
 );
 
+it.effect("an account load after queueing only spends the time remaining", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker, tabId } = yield* ready;
+      using clock = vi.spyOn(performance, "now").mockReturnValue(0);
+      const agent = SessionControl.prototype.agent;
+      using _admission = vi
+        .spyOn(SessionControl.prototype, "agent")
+        .mockImplementationOnce(function (this: SessionControl, ...args) {
+          clock.mockReturnValue(3_000);
+          return agent.apply(this, args);
+        });
+      yield* broker.invoke<void>({
+        scope,
+        tabId,
+        operation: "accountWaitForLoad",
+        input: {},
+        timeoutMs: 4_500,
+      });
+      expect(contexts[0]!.page.waitForLoadState).toHaveBeenLastCalledWith("load", {
+        timeout: 1500,
+      });
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.live("calls on a tab answer inside their own time, whatever ran before them", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const launched = yield* Effect.acquireRelease(
+        Effect.promise(() => chromium.launch({ headless: true })),
+        (browser) => Effect.promise(() => browser.close()),
+      );
+      const context = yield* Effect.promise(() => launched.newContext());
+      realContextOverride = context;
+      const { broker, tabId } = yield* ready;
+      const page = context.pages()[0]!;
+      const marks: Array<string> = [];
+      page.on("console", (message) => marks.push(message.text()));
+      using queue = vi.spyOn(SessionControl.prototype, "agent");
+      const until = (reached: () => boolean) =>
+        Effect.promise(() => expect.poll(reached, { interval: 5 }).toBe(true));
+      const call = (operation: "evaluate" | "waitFor", input: object, timeoutMs = 10_000) =>
+        broker.invoke<string>({ scope, tabId, operation, input, timeoutMs });
+      const script = (expression: string, timeoutMs?: number) =>
+        call("evaluate", { expression }, timeoutMs);
+      /** Starts `work`, and waits until it logs `mark` from the page. */
+      const started = Effect.fn(function* (mark: string, work: ReturnType<typeof call>) {
+        const fiber = yield* work.pipe(Effect.forkScoped);
+        yield* until(() => marks.includes(mark));
+        return fiber;
+      });
+
+      // Queued behind a script that outlasts it, a call answers at its own limit and never runs.
+      const ahead = yield* started(
+        "ahead",
+        script("console.log('ahead'); new Promise((done) => { window.finish = done; })", 600_000),
+      );
+      const expired = yield* script("window.ran = 'ran'", 300).pipe(Effect.flip);
+      // The browser's answer, not the broker giving up on it.
+      expect(expired).toMatchObject({
+        remoteTag: "PreviewAutomationTimeoutError",
+        cause: { detail: { waitStage: "queue" } },
+      });
+      expect(expired.message).toContain("expired in the queue before it could start");
+      yield* Effect.promise(() => page.evaluate("window.finish('kept')"));
+      expect(yield* Fiber.join(ahead)).toBe("kept");
+      expect(yield* script("window.ran ?? 'never ran'")).toBe("never ran");
+
+      // A cancelled call frees the tab, and one cancelled while queued never runs.
+      yield* Effect.promise(() =>
+        page.evaluate(`Object.defineProperty(document.body, "innerText", {
+          get() { console.log("waits for text"); return ""; },
+        })`),
+      );
+      for (const [mark, work] of [
+        ["waits", script("console.log('waits'); new Promise(() => {})", 600_000)],
+        ["busy", script("console.log('busy'); for (;;) {}", 600_000)],
+        ["waits for text", call("waitFor", { text: "never shown" }, 60_000)],
+      ] as const) {
+        const running = yield* started(mark, work);
+        const calls = queue.mock.calls.length;
+        const queued = yield* script("window.ran = 'ran'").pipe(Effect.forkScoped);
+        yield* until(() => queue.mock.calls.length > calls);
+        yield* Fiber.interrupt(queued);
+        yield* Fiber.interrupt(running);
+        expect(yield* script("window.ran ?? 'never ran'"), mark).toBe("never ran");
+      }
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.live("a call that waits for the person's control back answers inside its own time", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { browser, broker, tabId } = yield* ready;
+      const began = Promise.withResolvers<void>();
+      const sent: Array<string> = [];
+      for (const session of contexts[0]!.sessions) {
+        const send = session.send.getMockImplementation()!;
+        session.send.mockImplementation((method, input) => {
+          const { expression } = (input ?? {}) as { readonly expression?: string };
+          if (method !== "Runtime.evaluate" || !expression?.endsWith("()"))
+            return send(method, input);
+          sent.push(expression);
+          began.resolve();
+          return new Promise(() => {});
+        });
+      }
+      const evaluate = (expression: string, timeoutMs: number) =>
+        broker.invoke<string>({
+          scope,
+          tabId,
+          operation: "evaluate",
+          input: { expression },
+          timeoutMs,
+        });
+      yield* evaluate("ahead()", 600_000).pipe(Effect.forkScoped);
+      yield* Effect.promise(() => began.promise);
+      let skipped = 0;
+      const now = performance.now.bind(performance);
+      using _clock = vi.spyOn(performance, "now").mockImplementation(() => now() + skipped);
+      const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
+      // Taking control waits for the script too.
+      using take = vi.spyOn(SessionControl.prototype, "take");
+      yield* viewer.input({ type: "takeControl" }).pipe(Effect.forkScoped);
+      yield* Effect.promise(() => expect.poll(() => take.mock.calls.length).toBe(1));
+
+      const error = yield* waitsForPerson(evaluate("behind()", 4_500).pipe(Effect.flip), () => {
+        skipped = 3_200;
+      });
+
+      expect(error).toMatchObject({
+        _tag: "PreviewAutomationTimeoutError",
+        remoteTag: "PreviewAutomationTimeoutError",
+        cause: { detail: { waitStage: "handback" } },
+      });
+      expect(sent).toEqual(["ahead()"]);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
 /** The first event of the tabs' events that `pick` answers. */
 const nextManagerEvent = <A>(
   events: PubSub.Subscription<PreviewEvent>,
@@ -3768,8 +3941,58 @@ it.effect(
         expect(opened.downloads).toEqual([
           expect.objectContaining({ fileName: "Budget.csv", sizeBytes: 8, mimeType: "text/csv" }),
         ]);
+        const tabId = PreviewTabId.make(opened.tabId!);
+        yield* windowCloses(tabId);
+        desktopTabs.add(tabId);
+        const after = yield* askBrowser("status", tabId);
+        expect(after.downloads).toEqual(opened.downloads);
+        const saved = opened.download!.path!;
+        expect(yield* Effect.promise(() => NodeFSP.readFile(saved, "utf8"))).toBe("a,b\n1,2\n");
+        desktopReleased = Promise.withResolvers<void>();
+        yield* windowCloses(tabId);
+        yield* (yield* Manager.PreviewManager).close({ threadId: scope.threadId, tabId });
+        yield* Effect.promise(() =>
+          vi.waitFor(() => expect(NodeFSP.stat(saved)).rejects.toMatchObject({ code: "ENOENT" })),
+        );
       }),
     ).pipe(Effect.provide(layer)),
+);
+
+it.effect("a desktop download already copying can finish across a reconnect", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker } = yield* ready;
+      desktopRendersNext = true;
+      const opened = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        operation: "open",
+        input: { reuseExistingTab: false, show: false },
+      });
+      const tabId = PreviewTabId.make(opened.tabId!);
+      const copying = Promise.withResolvers<void>();
+      const resume = Promise.withResolvers<void>();
+      const finished = Promise.withResolvers<void>();
+      const file = fakeDownload("https://example.test/data.csv", "data.csv", "abc");
+      desktopConnections[0]!.context.page.emit("download", {
+        ...file,
+        saveAs: async (path: string) => {
+          await file.saveAs(path);
+          copying.resolve();
+          await resume.promise;
+        },
+        delete: async () => finished.resolve(),
+      });
+      yield* Effect.promise(() => copying.promise);
+      yield* windowCloses(tabId);
+      desktopTabs.add(tabId);
+      expect((yield* askBrowser("status", tabId)).downloadsPending).toBe(true);
+      resume.resolve();
+      yield* Effect.promise(() => finished.promise);
+      const status = yield* askBrowser("status", tabId);
+      expect(status.downloadsPending).toBe(false);
+      expect(status.downloads).toMatchObject([{ fileName: "data.csv", sizeBytes: 3 }]);
+    }),
+  ).pipe(Effect.provide(layer)),
 );
 
 it.effect("navigating a tab to a file returns the saved file instead of an error", () =>
@@ -3998,4 +4221,406 @@ it.live(
         expect(press).toHaveBeenCalledOnce();
       }),
     ).pipe(Effect.provide(layer)),
+);
+
+it.live.each(["open", "navigate"] as const)(
+  "%s reaches its page when the page it leaves was already moving on",
+  (operation) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const launched = yield* Effect.acquireRelease(
+          Effect.promise(() => chromium.launch({ headless: true })),
+          (browser) => Effect.promise(() => browser.close()),
+        );
+        const context = yield* Effect.promise(() => launched.newContext());
+        const wanted = "https://article.example/wanted";
+        yield* Effect.promise(() =>
+          context.route("https://article.example/**", (route) =>
+            route.fulfill({ contentType: "text/html", body: `<h1>${route.request().url()}</h1>` }),
+          ),
+        );
+        realContextOverride = context;
+        const { broker, tabId } = yield* ready;
+        const page = context.pages()[0]!;
+        yield* Effect.promise(() => page.goto("https://article.example/start"));
+        // What Playwright answers when a redirect of the old page commits first; the navigation
+        // it was asked for goes on.
+        const goto = page.goto.bind(page);
+        page.goto = async (url, options) => {
+          const requested = page.waitForRequest(url);
+          void goto(url, options).catch(() => {});
+          await requested;
+          throw new Error(
+            `page.goto: Navigation to "${url}" is interrupted by another navigation to "https://article.example/start?redirected"`,
+          );
+        };
+        const status = yield* broker.invoke<PreviewAutomationStatus>({
+          scope,
+          tabId,
+          operation,
+          input: operation === "open" ? { url: wanted, show: false } : { url: wanted },
+        });
+        expect(status).toMatchObject({ tabId, url: wanted, loading: false });
+      }),
+    ).pipe(Effect.provide(layer)),
+);
+
+it.live("a navigation the page really replaced, or whose site fails, is still a failure", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const launched = yield* Effect.acquireRelease(
+        Effect.promise(() => chromium.launch({ headless: true })),
+        (browser) => Effect.promise(() => browser.close()),
+      );
+      const context = yield* Effect.promise(() => launched.newContext());
+      yield* Effect.promise(() =>
+        context.route("https://article.example/**", (route) => {
+          const { pathname } = new URL(route.request().url());
+          if (pathname === "/refused") return route.abort("connectionrefused");
+          // Never answered, so the next navigation replaces it.
+          if (pathname === "/replaced") return undefined;
+          return route.fulfill({ contentType: "text/html", body: "<h1>Here</h1>" });
+        }),
+      );
+      realContextOverride = context;
+      const { broker, tabId } = yield* ready;
+      const page = context.pages()[0]!;
+      const goto = page.goto.bind(page);
+      for (const [path, message] of [
+        ["refused", /ERR_CONNECTION_REFUSED/],
+        ["replaced", /interrupted by another navigation/],
+      ] as const) {
+        page.goto = async (url, options) => {
+          const requested = page.waitForRequest(url);
+          void goto(url, options).catch(() => {});
+          await requested;
+          if (path === "replaced") void goto("https://article.example/other").catch(() => {});
+          throw new Error(
+            `page.goto: Navigation to "${url}" is interrupted by another navigation to "https://article.example/start"`,
+          );
+        };
+        const error = yield* broker
+          .invoke<PreviewAutomationStatus>({
+            scope,
+            tabId,
+            operation: "navigate",
+            input: { url: `https://article.example/${path}` },
+          })
+          .pipe(Effect.flip);
+        expect(error._tag).toBe("PreviewAutomationExecutionError");
+        expect(error.message).toMatch(message);
+      }
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.effect("says why a tab could not start, instead of calling it missing, and keeps it", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker } = yield* ready;
+      const manager = yield* Manager.PreviewManager;
+      contextFailure = new Error("Chromium did not start");
+      const { tabId } = yield* manager.open({ threadId: scope.threadId, runtime: "server" });
+      const error = yield* broker
+        .invoke<PreviewAutomationSnapshot>({
+          scope,
+          tabId,
+          operation: "snapshot",
+          input: { pixelsRequired: false },
+        })
+        .pipe(Effect.flip);
+      expect(error._tag).toBe("PreviewAutomationExecutionError");
+      expect(error.message).toContain("Chromium did not start");
+
+      // A tab that is really gone is still called missing.
+      const missing = yield* broker
+        .invoke<PreviewAutomationSnapshot>({
+          scope,
+          tabId: PreviewTabId.make("no-such-tab"),
+          operation: "snapshot",
+          input: { pixelsRequired: false },
+        })
+        .pipe(Effect.flip);
+      expect(missing._tag).toBe("PreviewAutomationTabNotFoundError");
+
+      contextFailure = null;
+      const status = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        tabId,
+        operation: "status",
+        input: {},
+      });
+      expect(status.tabId).toBe(tabId);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.live("opens a signed link longer than a tab's record keeps", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const launched = yield* Effect.acquireRelease(
+        Effect.promise(() => chromium.launch({ headless: true })),
+        (browser) => Effect.promise(() => browser.close()),
+      );
+      const context = yield* Effect.promise(() => launched.newContext());
+      yield* Effect.promise(() =>
+        context.route("https://pdf.publisher.example/**", (route) =>
+          route.fulfill({ contentType: "text/html", body: "<h1>Article</h1>" }),
+        ),
+      );
+      realContextOverride = context;
+      yield* browserHostReady;
+      const broker = yield* Broker.PreviewAutomationBroker;
+      const url = `https://pdf.publisher.example/main?X-Amz-Security-Token=${"a".repeat(3_000)}`;
+      const opened = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        operation: "open",
+        input: { url, reuseExistingTab: false, show: false },
+      });
+      expect(opened).toMatchObject({ url, title: null, loading: false });
+      const snapshot = yield* broker.invoke<PreviewAutomationSnapshot>({
+        scope,
+        tabId: PreviewTabId.make(opened.tabId!),
+        operation: "snapshot",
+        input: { pixelsRequired: false },
+      });
+      expect(snapshot.visibleText).toBe("Article");
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+// regression: preview_open skipped the wait every other step gives the person, so it loaded another
+// page under their typing, or was refused for good once they had touched a streamed view.
+it.live("preview_open waits for the person in the tab it reuses, then loads the page once", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { browser, broker, tabId } = yield* ready;
+      let now = 0;
+      using _clock = vi.spyOn(performance, "now").mockImplementation(() => now);
+      const call = (operation: PreviewAutomationOperation, input: object) =>
+        broker.invoke<PreviewAutomationStatus>({ scope, tabId, operation, input });
+      const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
+      yield* viewer.input({
+        type: "takeControl",
+        temporary: true,
+        generation: (yield* call("status", {})).control!.generation,
+      });
+      yield* viewer.input({ type: "text", text: "synthetic-human-input" });
+      const { goto } = contexts[0]!.page;
+      const opened = yield* waitsForPerson(
+        call("open", { url: "https://example.test/next", reuseExistingTab: true }),
+        () => {
+          expect(goto).not.toHaveBeenCalled();
+          now += 3_000;
+        },
+      );
+      expect(opened).toMatchObject({ tabId, url: "https://example.test/next" });
+      expect(goto).toHaveBeenCalledTimes(1);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.live("preview_open never leaves a page the person is still typing in", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      desktopRendersNext = true;
+      const { broker, tabId } = yield* ready;
+      let now = 0;
+      using _clock = vi.spyOn(performance, "now").mockImplementation(() => now);
+      const { page, sessions } = desktopConnections[0]!.context;
+      const typing = () =>
+        sessions[0]!.emit("Runtime.bindingCalled", {
+          name: "__scientBrowserActivity",
+          payload: JSON.stringify(["keydown", 1, true, false]),
+        });
+      const open = broker.invoke<PreviewAutomationStatus>({
+        scope,
+        tabId,
+        operation: "open",
+        input: { url: "https://example.test/next", reuseExistingTab: true },
+      });
+      typing();
+      const refused = yield* waitsForPerson(Effect.flip(open), () => {
+        for (let typed = 0; typed < 12_000; typed += 2_000) {
+          now += 2_000;
+          typing();
+        }
+      });
+      expect(refused).toMatchObject({ reason: "humanControl", tabId });
+      // regression: it said to wait until they release control, which nobody does, so agents stopped.
+      expect(refused.message).toContain("Call preview_snapshot");
+      expect(page.goto).not.toHaveBeenCalled();
+      // It was told to look first, and after that look the same open goes through.
+      now += 3_000;
+      yield* broker.invoke({ scope, tabId, operation: "snapshot", input: {} });
+      expect((yield* open).url).toBe("https://example.test/next");
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.live("Stop during setup prevents a new tab's first navigation", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker } = yield* ready;
+      contextGate = Promise.withResolvers<void>();
+      contextEntered = Promise.withResolvers<void>();
+      const opening = yield* broker
+        .invoke({
+          scope,
+          operation: "open",
+          input: { url: "https://example.test/stopped", reuseExistingTab: false },
+        })
+        .pipe(Effect.forkChild);
+      yield* Effect.promise(() => contextEntered!.promise);
+      yield* Fiber.interrupt(opening);
+      contextGate.resolve();
+      yield* Effect.promise(() =>
+        vi.waitFor(() => {
+          expect(contexts[1]).toBeDefined();
+          expect(
+            contexts[1]!.page.goto.mock.calls.length || contexts[1]!.page.close.mock.calls.length,
+          ).toBeGreaterThan(0);
+        }),
+      );
+      expect(contexts[1]!.page.goto).not.toHaveBeenCalled();
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.live("a failed first load keeps a tab a person just touched", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker } = yield* ready;
+      desktopRendersNext = true;
+      initialNavigation = async () => {
+        desktopConnections[0]!.context.sessions[0]!.emit("Runtime.bindingCalled", {
+          name: "__scientBrowserActivity",
+          payload: JSON.stringify(["keydown", 1, true, false]),
+        });
+        throw new Error("net::ERR_NAME_NOT_RESOLVED");
+      };
+      const opened = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        operation: "open",
+        input: { url: "https://example.test/unavailable", reuseExistingTab: false },
+      });
+      expect(opened.tabId).toBeTruthy();
+      expect(desktopConnections[0]!.context.page.close).not.toHaveBeenCalled();
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.live("a tab the person starts using as it first loads is still returned, not lost", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      desktopRendersNext = true;
+      const { broker, tabId: earlier } = yield* ready;
+      let now = 0;
+      using _clock = vi.spyOn(performance, "now").mockImplementation(() => now);
+      desktopRendersNext = true;
+      initialNavigation = async () => {
+        const session = desktopConnections[1]!.context.sessions[0]!;
+        session.emit("Runtime.bindingCalled", {
+          name: "__scientBrowserActivity",
+          payload: JSON.stringify(["keydown", 1, true, false]),
+        });
+        // A sign-in redirect moves the page under them, which asks the agent for a fresh look.
+        session.emit("Page.frameNavigated", { frame: { id: "main" } });
+        now += 5_000;
+      };
+      const opened = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        operation: "open",
+        input: { url: "https://example.test/sign-in", reuseExistingTab: false },
+      });
+      expect(opened.tabId).not.toBe(earlier);
+      expect(opened).toMatchObject({
+        url: "https://example.test/sign-in",
+        control: { intervention: "ready" },
+      });
+      const tabId = PreviewTabId.make(opened.tabId!);
+      // Opening it gave the agent no leave to act before it looks.
+      const act = broker.invoke<string>({
+        scope,
+        tabId,
+        operation: "evaluate",
+        input: { expression: "act()" },
+      });
+      expect(yield* Effect.flip(act)).toMatchObject({ reason: "humanControl", tabId });
+      yield* broker.invoke({ scope, tabId, operation: "snapshot", input: {} });
+      expect(yield* act).toBe("evaluated");
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+// regression: Stop ended the call but not its wait, so the key went to the page once the person
+// paused, and a page the agent had asked for still replaced theirs.
+it.live("a step still waiting for the person is never sent after Stop", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      desktopRendersNext = true;
+      const { broker, tabId } = yield* ready;
+      let now = 0;
+      using _clock = vi.spyOn(performance, "now").mockImplementation(() => now);
+      const { page, sessions } = desktopConnections[0]!.context;
+      const press = vi.fn(async () => {});
+      Object.assign(page, { keyboard: { press } });
+      const call = (operation: PreviewAutomationOperation, input: object) =>
+        broker.invoke<PreviewAutomationStatus>({ scope, tabId, operation, input });
+      const enter = call("press", { key: "Enter" });
+      const steps = [
+        enter,
+        call("navigate", { url: "https://example.test/next" }),
+        call("open", { url: "https://example.test/next", reuseExistingTab: true }),
+        call("close", AGENT_CLOSE_INPUT),
+      ];
+      for (const step of steps) {
+        sessions[0]!.emit("Runtime.bindingCalled", {
+          name: "__scientBrowserActivity",
+          payload: JSON.stringify(["keydown", 1, true, false]),
+        });
+        const stopped = yield* step.pipe(Effect.forkChild);
+        // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- a short window that shows the step still waits for the person; nothing marks waiting
+        yield* Effect.sleep("150 millis");
+        expect(stopped.pollUnsafe()).toBeUndefined();
+        yield* Fiber.interrupt(stopped);
+        now += 3_000;
+        // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- a stopped step sends nothing, so nothing marks that its wait is over
+        yield* Effect.sleep("300 millis");
+        // The next step queues behind whatever the stopped one would still do.
+        yield* call("evaluate", { expression: "read()" });
+      }
+      expect(press).not.toHaveBeenCalled();
+      expect(page.goto).not.toHaveBeenCalled();
+      // Stop ends that step alone.
+      yield* enter;
+      expect(press).toHaveBeenCalledTimes(1);
+
+      // A dialog is answered outside the queue, and waits for the person just the same.
+      const accept = vi.fn(async () => undefined);
+      page.emit("dialog", {
+        type: () => "confirm",
+        message: () => "Delete this record?",
+        defaultValue: () => "",
+        accept,
+        dismiss: async () => undefined,
+      });
+      sessions[0]!.emit("Runtime.bindingCalled", {
+        name: "__scientBrowserActivity",
+        payload: JSON.stringify(["keydown", 1, true, false]),
+      });
+      const answer = call("dialog", { accept: true });
+      const unanswered = yield* answer.pipe(Effect.forkChild);
+      // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- a short window that shows the step still waits for the person; nothing marks waiting
+      yield* Effect.sleep("150 millis");
+      expect(unanswered.pollUnsafe()).toBeUndefined();
+      yield* Fiber.interrupt(unanswered);
+      now += 3_000;
+      // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- a stopped step sends nothing, so nothing marks that its wait is over
+      yield* Effect.sleep("300 millis");
+      expect(accept).not.toHaveBeenCalled();
+      yield* answer;
+      expect(accept).toHaveBeenCalledTimes(1);
+    }),
+  ).pipe(Effect.provide(layer)),
 );

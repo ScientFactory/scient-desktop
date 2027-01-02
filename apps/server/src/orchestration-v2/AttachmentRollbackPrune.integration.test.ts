@@ -495,6 +495,7 @@ it.live("rechecks a later retained reference and refuses managed reuse after cle
             Layer.succeed(ThreadCommandExecutor, {
               activeKeys: commands.activeKeys,
               withDeletionLock: commands.withDeletionLock,
+              withProjectLock: commands.withProjectLock,
               withLock: (key, effect) =>
                 Deferred.succeed(entered, undefined).pipe(
                   Effect.andThen(Deferred.await(resume)),

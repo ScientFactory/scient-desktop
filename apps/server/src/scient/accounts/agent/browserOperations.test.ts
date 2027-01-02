@@ -2,7 +2,32 @@ import { afterEach, describe, expect, it } from "@effect/vitest";
 import { cookieValueDigest } from "@t3tools/shared/scientCookieWriteBack";
 import type { CDPSession, Page } from "playwright-core";
 
-import { clearAccountCookies, typeAccountValue, writeAccountCookie } from "./browserOperations.ts";
+import {
+  clearAccountCookies,
+  typeAccountValue,
+  waitForAccountPage,
+  writeAccountCookie,
+} from "./browserOperations.ts";
+
+it("does not start an unlimited load or a settle delay beyond the account request budget", async () => {
+  const waited: number[] = [];
+  const page = {
+    waitForLoadState: async (_state: string, { timeout }: { timeout: number }) => {
+      waited.push(timeout);
+    },
+    waitForTimeout: async (ms: number) => {
+      waited.push(ms);
+    },
+  } as unknown as Page;
+  await waitForAccountPage(page, { loadMs: 0 }, 100);
+  expect(waited).toEqual([]);
+  await waitForAccountPage(page, { loadMs: 3000 }, 150);
+  expect(waited).toEqual([150]);
+  await expect(waitForAccountPage(page, { loadMs: 0, settleMs: 1000 }, 100)).rejects.toMatchObject({
+    name: "TimeoutError",
+  });
+  expect(waited).toEqual([150]);
+});
 
 /** A tab's jar over CDP: `jar` is what Network.getCookies answers; writes are recorded. */
 const cdpWith = (jar: Array<Record<string, unknown>>) => {

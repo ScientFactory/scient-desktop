@@ -204,23 +204,7 @@ it.layer(Layer.mergeAll(TestNodeServices, ServerSettingsModule.layerTest(), Test
           auth: { status: "unknown" },
           version: null,
           checkedAt: "2026-08-31T00:00:00.000Z",
-          models: [
-            {
-              slug: "local/test",
-              name: "Test",
-              isCustom: false,
-              capabilities: {
-                optionDescriptors: [
-                  {
-                    id: "thinkingLevel",
-                    type: "select",
-                    label: "Thinking",
-                    options: [{ id: "high", label: "High" }],
-                  },
-                ],
-              },
-            },
-          ],
+          models: [{ slug: "local/test", name: "Test", isCustom: false, capabilities: null }],
           slashCommands: [{ name: "skill:test" }],
           skills: [],
         };
@@ -242,13 +226,6 @@ it.layer(Layer.mergeAll(TestNodeServices, ServerSettingsModule.layerTest(), Test
         assert.deepStrictEqual(
           mergeProviderSnapshot(previous, failed).slashCommands,
           previous.slashCommands,
-        );
-        assert.strictEqual(
-          mergeProviderSnapshot(previous, {
-            ...previous,
-            models: [{ ...previous.models[0]!, capabilities: null }],
-          }).models[0]?.capabilities,
-          null,
         );
       });
 

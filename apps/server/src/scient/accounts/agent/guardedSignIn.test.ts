@@ -2987,3 +2987,160 @@ it.effect("an expired HUJI session renews only with verified codes and renewal e
     expect(attempt.operations.filter((op) => op === "click")).toHaveLength(1);
   }),
 );
+
+it.effect("a connection lost before anything was typed leaves the sign-in as it was", () =>
+  Effect.gen(function* () {
+    /** The browser's own page, where the sign-in page would have been. */
+    const lost = {
+      origin: "null",
+      username: null,
+      password: null,
+      otp: null,
+      submit: null,
+      challenge: null,
+      signedIn: false,
+      broken: true,
+      unreached: true,
+    };
+    for (const caller of [{ kind: "renewal" }, paper("agent"), { kind: "connector" }] as const) {
+      const rows = [row("lost", at("signed-out"))];
+      const { run, opened, operations, fake } = world(
+        rows,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        () => lost,
+      );
+      const ended = yield* run(rows[0]!, caller);
+      expect(ended, caller.kind).toMatchObject({ outcome: "failed", unreached: true });
+      // regression: one reset held every automatic sign-in until the person signed in.
+      expect(rows[0]!.signIn, caller.kind).toEqual(at("signed-out").signIn);
+      expect(fake.needs.size, caller.kind).toBe(0);
+      expect(operations).not.toContain("accountType");
+      const before = opened.length;
+      yield* run(rows[0]!, caller);
+      expect(opened.length, caller.kind).toBeGreaterThan(before);
+    }
+    // The site answered with an error page: as before, this waits for the person.
+    const answered = [row("answered", at("signed-out"))];
+    const { unreached: _, ...errorPage } = lost;
+    yield* world(answered, undefined, undefined, undefined, undefined, () => errorPage).run(
+      answered[0]!,
+      { kind: "renewal" },
+    );
+    expect(answered[0]!.signIn?.state).toBe("needs-you");
+    // The password had gone out: the site may have it, so nothing sends it again by itself.
+    const sent = [row("sent", at("signed-out"))];
+    const typed = world(sent, undefined, undefined, undefined, undefined, () =>
+      typed.operations.includes("click") ? lost : signInPage(),
+    );
+    const uncertain = yield* typed.run(sent[0]!, paper("user"));
+    expect(uncertain).not.toHaveProperty("unreached");
+    expect(sent[0]!.signIn?.state).toBe("needs-you");
+    const clicks = () => typed.operations.filter((operation) => operation === "click").length;
+    expect(clicks()).toBe(1);
+    yield* typed.run(sent[0]!, paper("user"));
+    expect(clicks()).toBe(1);
+  }),
+);
+
+/** The browser's own page, where the site's would have been. */
+const lostPage = {
+  origin: "null",
+  username: null,
+  password: null,
+  otp: null,
+  submit: null,
+  challenge: null,
+  signedIn: false,
+  broken: true,
+  unreached: true,
+};
+
+it.effect("a lost connection still ends the session of a sign-out made meanwhile", () =>
+  Effect.gen(function* () {
+    for (const caller of [{ kind: "renewal" }, paper("user"), { kind: "connector" }] as const) {
+      const rows = [row("lost-late", at("signed-out"))];
+      const { run, operations, asAgent, cleared, service, fake } = world(
+        rows,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        () => lostPage,
+      );
+      let sequence = 0;
+      const late = AccountsService.of({
+        ...service,
+        signedOut: Effect.succeed([]),
+        signOutSequence: Effect.sync(() => sequence),
+        signOutsSince: (since) =>
+          Effect.sync(() => {
+            sequence = 1;
+            return since < 1
+              ? [{ profileId: DEFAULT_BROWSER_PROFILE_ID, site: "example.com" }]
+              : [];
+          }),
+      });
+      const before = rows[0]!.signIn;
+      const result = yield* run(rows[0]!, caller, late);
+      expect(result, caller.kind).toMatchObject({
+        outcome: "failed",
+        message: expect.stringContaining("You signed out"),
+      });
+      // The sign-out decides, so no caller waits for the connection to sign in after all.
+      expect(result, caller.kind).not.toHaveProperty("unreached");
+      expect(rows[0]!.signIn, caller.kind).toEqual(before);
+      expect(fake.needs.size, caller.kind).toBe(0);
+      // regression: a lost page returned first, and a late answer's session stayed signed in.
+      expect(operations.filter((operation) => operation !== "status").slice(-4)).toEqual([
+        "accountClearCookies",
+        "accountWaitForLoad",
+        "accountClearCookies",
+        "close",
+      ]);
+      expect(cleared.at(-1)).toEqual(["https://example.com/"]);
+      expect(asAgent).toEqual([]);
+    }
+  }),
+);
+
+it.effect(
+  "a press with nothing typed whose result is unknown is never pressed again by itself",
+  () =>
+    Effect.gen(function* () {
+      const bare = { ...signInPage(), username: null, password: null, submit: null };
+      const pages = {
+        account: {
+          ...bare,
+          accountChoices: [{ email: "Fixture-User", selector: "#saved" }],
+        },
+        stay: { ...bare, stay: "#yes" },
+        link: { ...bare, signInLink: "#login", signInLinkName: "sign in" },
+      };
+      for (const [name, asked] of Object.entries(pages))
+        for (const ending of ["lost", "timed-out"] as const) {
+          const rows = [row("pressed", at("signed-out"))];
+          const site = world(
+            rows,
+            undefined,
+            new Set(ending === "timed-out" ? ["click"] : []),
+            undefined,
+            undefined,
+            () => (ending === "lost" && site.operations.includes("click") ? lostPage : asked),
+          );
+          const clicks = () => site.operations.filter((operation) => operation === "click").length;
+          const result = yield* site.run(rows[0]!, paper("user"));
+          // regression: the site may have taken the press, yet the next run pressed it again.
+          expect(result, `${name} ${ending}`).not.toHaveProperty("unreached");
+          expect(rows[0]!.signIn?.state, `${name} ${ending}`).toBe(
+            ending === "lost" ? "needs-you" : "failed",
+          );
+          expect(clicks(), `${name} ${ending}`).toBe(1);
+          yield* site.run(rows[0]!, paper("user"));
+          yield* site.run(rows[0]!, { kind: "connector" });
+          expect(clicks(), `${name} ${ending}`).toBe(1);
+        }
+    }),
+);

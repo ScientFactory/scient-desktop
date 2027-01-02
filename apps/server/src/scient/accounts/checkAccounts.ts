@@ -502,11 +502,15 @@ const lookOnce = Effect.fn("AccountsCheck.one")(function* (
     if (result.pending && result.tabId) tabs.delete(result.tabId);
     else if (result.tabId) tabs.add(result.tabId);
     // Nothing reached the site, so nothing else says what was seen here.
-    else
+    if (!result.tabId || result.unreached)
       yield* record({
         state,
         ...(result.message === undefined ? {} : { detail: result.message }),
       });
+    if (result.unreached) {
+      visit.unreachable = true;
+      return "unknown" as const;
+    }
     if (result.outcome === "signed-in") visit.renewed = true;
     return result.outcome === "signed-in" ? ("signed-in" as const) : state;
   }).pipe(

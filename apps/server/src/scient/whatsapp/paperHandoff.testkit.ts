@@ -47,6 +47,7 @@ export const paperSite = Effect.gen(function* () {
   const bytes = new TextEncoder().encode("%PDF-1.7 synthetic paper");
   let submitted = false;
   let passwords = 0;
+  const downloadUrl = "blob:https://example.com/paper";
   let downloads = 0;
   const broker = PreviewAutomationBroker.of({
     connect: () => Effect.succeed(Stream.empty),
@@ -77,6 +78,8 @@ export const paperSite = Effect.gen(function* () {
               institutionUrl: null,
               buy: false,
             } as A;
+          if (expression === "window.__scientPaper")
+            return (downloads ? downloadUrl : "working") as A;
           if (signedIn && expression.includes("window.__scientPaper")) {
             downloads++;
             return true as A;
@@ -94,7 +97,7 @@ export const paperSite = Effect.gen(function* () {
         return {
           tabId,
           tabs: [{ tabId, url, profileId, ownedByCaller: true }],
-          downloads: downloads ? [{ path: "in-memory-paper" }] : [],
+          downloads: downloads ? [{ path: "in-memory-paper", url: downloadUrl }] : [],
         } as A;
       }),
   });

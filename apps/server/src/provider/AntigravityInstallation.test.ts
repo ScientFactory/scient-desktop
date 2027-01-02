@@ -35,6 +35,7 @@ import { AntigravityInstallationError } from "./AntigravityInstallation.ts";
 import * as AntigravityInstallation from "./AntigravityInstallation.ts";
 import * as ModelManifest from "./ModelManifest.ts";
 import { type AntigravityReleaseAsset } from "./antigravityRelease.ts";
+import * as VendorCliInstallation from "./VendorCliInstallation.ts";
 
 const serverContents = "antigravity runtime\n";
 const harnessContents = "local harness\n";
@@ -668,6 +669,28 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
         const { installation } = yield* makeHarness({ baseDir });
         expect((yield* installation.state).canRemove).toBe(false);
       }),
+  );
+
+  it.effect("offers no removal after cancelling the first vendor fallback download", () =>
+    Effect.gen(function* () {
+      const { installation, baseDir } = yield* makeHarness({ body: Stream.never });
+      const vendor = yield* VendorCliInstallation.make({
+        scriptCommand: () => ({ command: process.execPath, args: ["-e", "process.exit(1)"] }),
+      });
+      const started = yield* vendor.start({
+        driver: "antigravity",
+        env: { PATH: baseDir },
+        fallback: installation,
+      });
+      yield* vendor.changes("antigravity").pipe(
+        Stream.filter((state) => state.totalBytes !== null),
+        Stream.runHead,
+      );
+      const cancelled = yield* vendor.cancel("antigravity", started.operationId!);
+      const expected = { phase: "cancelled", canRemove: false };
+      expect(yield* installation.state).toMatchObject(expected);
+      expect(cancelled).toMatchObject(expected);
+    }),
   );
 
   it.effect.skipIf(hostPlatform === "win32" || process.getuid?.() === 0)(
@@ -1374,6 +1397,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
       yield* installation.start;
       const state = yield* terminalState(installation);
       expect(state.phase).toBe("failed");
+      expect(state.canRemove).toBe(true);
       expect(state.message).toBeTruthy();
       expect(validations).toEqual([]);
       yield* Deferred.await(stagingReleased);

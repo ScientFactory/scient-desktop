@@ -2275,6 +2275,8 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
                 ),
               )
         ).pipe(
+          // SCIENT-FORK: install cancellation cleanup before accepting an immediate interrupt.
+          Effect.interruptible,
           Effect.mapError(
             wrapFailure("verify", "Could not verify the installed Antigravity runtime."),
           ),
@@ -2299,6 +2301,9 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
                       }
                     : {}),
                   phase: cancelled ? "cancelled" : "failed",
+                  canRemove: yield* holdsManagedRuntime.pipe(
+                    Effect.orElseSucceed(() => value.canRemove),
+                  ),
                   message: cancelled
                     ? "Installation cancelled. The previous runtime is unchanged."
                     : Option.isSome(error)
@@ -2315,7 +2320,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
             }),
           ),
         );
-        const fiber = yield* Effect.forkIn(Effect.interruptible(work), serviceScope);
+        const fiber = yield* Effect.forkIn(work, serviceScope, { uninterruptible: true });
         running = {
           operationId,
           fiber,
@@ -2379,6 +2384,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
           };
           yield* SubscriptionRef.set(state, next);
           const work = install(asset).pipe(
+            Effect.interruptible,
             Effect.onExit((exit) =>
               Exit.isFailure(exit)
                 ? SubscriptionRef.update(state, (value) => {
@@ -2405,7 +2411,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
               }),
             ),
           );
-          const fiber = yield* Effect.forkIn(Effect.interruptible(work), serviceScope);
+          const fiber = yield* Effect.forkIn(work, serviceScope, { uninterruptible: true });
           running = { operationId, releaseId, fiber };
           return next;
         }).pipe(Effect.uninterruptible),

@@ -258,6 +258,13 @@ function makeContext(onClose?: (context: BrowserContext) => void, initialUrl = "
     reload: vi.fn(async () => {}),
     emulateMedia: vi.fn(async () => {}),
     waitForLoadState: vi.fn(async (_state?: string, _options?: { timeout?: number }) => {}),
+    // SCIENT-FORK: The navigation observer ends with goto in this fixture.
+    waitForNavigation: vi.fn(
+      async ({ signal }: { signal: AbortSignal }) =>
+        new Promise<null>((resolve) =>
+          signal.addEventListener("abort", () => resolve(null), { once: true }),
+        ),
+    ),
     consoleMessages: vi.fn(async () => []),
     pageErrors: vi.fn(async () => []),
     evaluate: vi.fn(async (script?: unknown) =>
@@ -4465,6 +4472,48 @@ it.effect("status falls back to the remaining tab when the remembered tab closed
         input: {},
       });
       expect(explicit.tabId).toBeNull();
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.effect("new agent tabs open at the reported default viewport and reused tabs keep theirs", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { browser, broker, tabId: unreported } = yield* ready;
+      const manager = yield* Manager.PreviewManager;
+      const reportProfiles = yield* browser.profileReporter;
+      const report = { profiles: [], defaultProfileId: "default" };
+      const size = { width: 1440, height: 900 };
+      const open = (input: { tabId?: PreviewTabId; reuseExistingTab: boolean }) =>
+        broker.invoke<PreviewAutomationStatus>({
+          scope,
+          operation: "open",
+          ...(input.tabId === undefined ? {} : { tabId: input.tabId }),
+          input: { reuseExistingTab: input.reuseExistingTab, show: false },
+        });
+      expect(contexts[0]!.page.viewportSize()).toEqual({ width: 1280, height: 800 });
+
+      yield* reportProfiles({ ...report, defaultViewport: { _tag: "freeform", ...size } });
+      // Browser clients and older desktops omit it, which keeps the last reported size.
+      yield* reportProfiles(report);
+      const reused = yield* open({ tabId: unreported, reuseExistingTab: true });
+      expect(reused.viewportSetting).toEqual({ _tag: "fill" });
+      expect(contexts[0]!.page.viewportSize()).toEqual({ width: 1280, height: 800 });
+
+      const opened = yield* open({ reuseExistingTab: false });
+      expect(opened).toMatchObject({
+        viewportSetting: { _tag: "freeform", ...size },
+        viewport: size,
+      });
+      expect(contexts[1]!.page.viewportSize()).toEqual(size);
+
+      // The desktop draws its tabs itself, at the size the session names.
+      desktopRendersNext = true;
+      const onDesktop = yield* open({ reuseExistingTab: false });
+      const { sessions } = yield* manager.list({ threadId: scope.threadId });
+      expect(sessions.find((session) => session.tabId === onDesktop.tabId)).toMatchObject({
+        viewport: { _tag: "freeform", ...size },
+      });
     }),
   ).pipe(Effect.provide(layer)),
 );

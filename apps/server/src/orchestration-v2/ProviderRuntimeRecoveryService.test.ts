@@ -88,7 +88,7 @@ it.effect(
               committedInput = input;
               return Effect.succeed({
                 committed: true,
-                cancelledEffectCount: 0,
+                cancelledEffectIds: [],
               } as never);
             },
           }),
@@ -188,7 +188,7 @@ it.effect("cancels a stale waiting run when no checkpoint capture can finish it"
         Layer.mock(EventSink.EventSinkV2)({
           commitCommand: (input) => {
             committedInput = input;
-            return Effect.succeed({ committed: true, cancelledEffectCount: 0 } as never);
+            return Effect.succeed({ committed: true, cancelledEffectIds: [] } as never);
           },
         }),
         IdAllocator.layer.pipe(Layer.provide(AllocatorCrypto.layerSecureRandom)),
@@ -295,7 +295,7 @@ it.effect(
           Layer.mock(EventSink.EventSinkV2)({
             commitCommand: (input) => {
               committedInput = input;
-              return Effect.succeed({ committed: true, cancelledEffectCount: 0 } as never);
+              return Effect.succeed({ committed: true, cancelledEffectIds: [] } as never);
             },
           }),
           IdAllocator.layer.pipe(Layer.provide(AllocatorCrypto.layerSecureRandom)),
@@ -542,7 +542,7 @@ it.effect.each([
         Layer.mock(EventSink.EventSinkV2)({
           commitCommand: (input) => {
             committedInput = input;
-            return Effect.succeed({ committed: true, cancelledEffectCount: 0 } as never);
+            return Effect.succeed({ committed: true, cancelledEffectIds: [] } as never);
           },
           writeWithEffects: (input) => {
             written.push(...input.effects);
@@ -716,7 +716,10 @@ it.effect(
           Layer.mock(EventSink.EventSinkV2)({
             commitCommand: (input) => {
               committedInput = input;
-              return Effect.succeed({ committed: true, cancelledEffectCount: 2 } as never);
+              return Effect.succeed({
+                committed: true,
+                cancelledEffectIds: ["effect:1", "effect:2"],
+              } as never);
             },
           }),
           IdAllocator.layer.pipe(Layer.provide(AllocatorCrypto.layerSecureRandom)),
@@ -855,7 +858,7 @@ it.effect("cancels workflow members and child roots without run ids after restar
         Layer.mock(EventSink.EventSinkV2)({
           commitCommand: (input) => {
             committed.push(input);
-            return Effect.succeed({ committed: true, cancelledEffectCount: 0 } as never);
+            return Effect.succeed({ committed: true, cancelledEffectIds: [] } as never);
           },
         }),
         IdAllocator.layer.pipe(Layer.provide(AllocatorCrypto.layerSecureRandom)),
@@ -1021,7 +1024,7 @@ it.effect(
           Layer.mock(EventSink.EventSinkV2)({
             commitCommand: (input) => {
               committedInput = input;
-              return Effect.succeed({ committed: true, cancelledEffectCount: 0 } as never);
+              return Effect.succeed({ committed: true, cancelledEffectIds: [] } as never);
             },
           }),
           IdAllocator.layer.pipe(Layer.provide(AllocatorCrypto.layerSecureRandom)),
@@ -1185,7 +1188,7 @@ it.effect(
           Layer.mock(EventSink.EventSinkV2)({
             commitCommand: (input) => {
               committedInput = input;
-              return Effect.succeed({ committed: true, cancelledEffectCount: 0 } as never);
+              return Effect.succeed({ committed: true, cancelledEffectIds: [] } as never);
             },
           }),
           IdAllocator.layer.pipe(Layer.provide(AllocatorCrypto.layerSecureRandom)),
@@ -1346,7 +1349,7 @@ it.effect("leaves delegated tasks to their own child threads after process loss"
         Layer.mock(EventSink.EventSinkV2)({
           commitCommand: (input) => {
             committedInput = input;
-            return Effect.succeed({ committed: true, cancelledEffectCount: 0 } as never);
+            return Effect.succeed({ committed: true, cancelledEffectIds: [] } as never);
           },
         }),
         IdAllocator.layer.pipe(Layer.provide(AllocatorCrypto.layerSecureRandom)),

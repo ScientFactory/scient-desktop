@@ -89,6 +89,7 @@ export interface AppModelOption {
   notice?: string;
   isUnavailable?: boolean;
   unavailableReason?: string;
+  isHidden?: boolean;
 }
 
 function appendUnavailableDynamicModelSelection(
@@ -179,9 +180,10 @@ function applyInstanceModelPreferences(
 ): AppModelOption[] {
   const hiddenModels = new Set(preferences.hiddenModels);
   return sortModelsForProviderInstance(
-    options.filter(
-      (option) => option.isCustom || !hiddenModels.has(option.slug) || option.slug === keptSlug,
-    ),
+    options.flatMap((option) => {
+      if (option.isCustom || !hiddenModels.has(option.slug)) return [option];
+      return option.slug === keptSlug ? [{ ...option, isHidden: true }] : [];
+    }),
     { modelOrder: preferences.modelOrder },
   );
 }

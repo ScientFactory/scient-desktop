@@ -48,10 +48,6 @@ import * as AgentInvocationContext from "../../../scient/operations/AgentInvocat
 import { WorkspaceBindingResolver } from "../../../scient/projectScope/WorkspaceBindingResolver.ts";
 import { ComputeMcpGateway } from "./ComputeMcpGateway.ts";
 
-// MCP clients require an object schema even when a read operation has no
-// arguments. This rejects arrays and scalar payloads instead of publishing a
-// broad JSON schema that can cause a client to discard the tool catalog.
-const EmptyToolInput = Schema.Record(Schema.String, Schema.Never);
 const dependencies = [
   AgentInvocationContext.AgentInvocationContext,
   ComputeMcpGateway,
@@ -483,6 +479,16 @@ export const ComputeToolLanguage = Schema.Struct({
   /** The runtime this project uses by default. */
   default: Schema.NullOr(Schema.String),
   runtimes: Schema.Array(ComputeToolRuntime),
+  /** Fresh shell guidance for the thread's checkout, only when requested. */
+  shell: Schema.optional(
+    Schema.Struct({
+      cwd: Schema.NullOr(Schema.String),
+      environment: Schema.Literals(["project", "machine", "scient", "configured", "none"]),
+      selection: Schema.Literals(["automatic", "explicit", "project", "unknown"]),
+      problem: Schema.NullOr(Schema.String),
+      packages: Schema.String,
+    }),
+  ),
   toolkits: Schema.optional(Schema.Array(Schema.String)),
 });
 export type ComputeToolLanguage = typeof ComputeToolLanguage.Type;
@@ -498,8 +504,10 @@ export type ComputeToolInventory = typeof ComputeToolInventory.Type;
 
 const ScientComputeInventoryTool = Tool.make("scient_compute_inventory", {
   description:
-    "List what this computer has for each language: the default runtime, every program found, this project's environments, and how to use each, including tools Scient Compute cannot run yet. Starts nothing.",
-  parameters: EmptyToolInput,
+    "List runtimes and tools. For shell Python, pythonOnly: true refreshes this checkout. Check shell.cwd, shell.packages and shell.problem before using default. Starts nothing.",
+  parameters: Schema.Struct({
+    pythonOnly: Schema.optional(Schema.Boolean),
+  }),
   success: ComputeToolInventory,
   failure: ScientComputeToolError,
   dependencies,

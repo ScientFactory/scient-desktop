@@ -196,7 +196,7 @@ interface AttachedTab {
   readonly debuggee: DesktopBrowserTabDebugger;
   relay: CdpRelayConnection | null;
   navigation: number;
-  screenshotTurn: object | null;
+  screenshotTurn: { readonly clipped: boolean } | null;
   /** Each keeps the guest painting while whoever queued it still waits, and focused while `held`. */
   readonly waitingScreenshots: Array<{
     readonly start: () => void;
@@ -429,6 +429,7 @@ export const make = Effect.gen(function* () {
   const takeScreenshot = (
     tab: AttachedTab,
     relay: CdpRelayConnection,
+    clipped: boolean,
     ownerLive: () => boolean,
     /** Sends only while `current` holds; holds focus only while `held`. */
     capture: (current: () => boolean, held: boolean) => Promise<unknown>,
@@ -442,7 +443,7 @@ export const make = Effect.gen(function* () {
             nextScreenshot(tab);
             return;
           }
-          const turn = {};
+          const turn = { clipped };
           tab.screenshotTurn = turn;
           capture(() => tab.screenshotTurn === turn && live(), waiting.held)
             .finally(() => {
@@ -889,6 +890,32 @@ export const make = Effect.gen(function* () {
     const { webContents, debugger: debuggee, cookiesCleared } = tab.debuggee;
     const routeHidden = routeMouseToFrame(debuggee, tab.frameSessions, watchFrameDetach(tab));
     const routeKeys = routeKeysToFrame(debuggee, tab.frameSessions, watchFrameDetach(tab));
+    // SCIENT-FORK:START — Playwright may queue both halves of a click at once.
+    // A release still goes through after a refused press, but only a delivered pair
+    // can make a download the agent's. Keep physical codes only, never typed text.
+    const held = new Map<string | undefined, Set<unknown>>();
+    const agentActed = (owner: string | undefined, params: Record<string, unknown>) => {
+      const type = params["type"];
+      if (POINTER_TRAVEL.has(type)) return;
+      if (RELAYED_PRESS.has(type) || INPUT_COMPLETIONS.has(type)) {
+        const key =
+          type === "mousePressed" || type === "mouseReleased"
+            ? "mouse:" + String(params["button"])
+            : type === "touchStart" || type === "touchEnd" || type === "touchCancel"
+              ? "touch"
+              : (params["code"] ?? params["windowsVirtualKeyCode"]);
+        const down = held.get(owner) ?? new Set<unknown>();
+        if (INPUT_COMPLETIONS.has(type)) {
+          if (!down.delete(key)) return;
+          if (down.size === 0) held.delete(owner);
+        } else {
+          down.add(key);
+          held.set(owner, down);
+        }
+      }
+      tab.agentActedAt = now();
+    };
+    // SCIENT-FORK:END
     // Read when the pointer queue reaches the event: a guest the window shows routes its own input.
     const routeMouse: PointerRoute = (params) =>
       isShown(tab.key) ? Promise.resolve(null) : routeHidden(params);
@@ -940,14 +967,14 @@ export const make = Effect.gen(function* () {
       let pressSent = false;
       const beforeDispatch = () => {
         checkInput();
+        // SCIENT-FORK: Count input only after the last check before dispatch.
+        if (lease) agentActed(owner, params);
         if (pressSent || !method.startsWith("Input.") || !RELAYED_PRESS.has(params["type"])) return;
         pressSent = true;
         tab.relayedPresses += 1;
       };
-      // Pointer input can wait its turn, and a person's press until then is still theirs.
-      if (method === "Input.dispatchMouseEvent" || method === "Input.dispatchTouchEvent")
-        checkInput();
-      else beforeDispatch();
+      // Input can wait its turn or be refused, and a person's press until then is still theirs.
+      checkInput();
       if (sessionId === undefined) {
         const blocked = tab.leave?.state === "blocked" ? tab.leave : null;
         if (blocked && method === "Page.handleJavaScriptDialog") {
@@ -1075,13 +1102,7 @@ export const make = Effect.gen(function* () {
               const change = tab.focusChange;
               return change === null ? run() : change.then(run);
             };
-            return admitted
-              ? admitted.then(() => {
-                  // Held while the person acts, the press counts once it reaches the page.
-                  if (!POINTER_TRAVEL.has(params["type"])) tab.agentActedAt = now();
-                  return countAgentInput(tab, go);
-                })
-              : go();
+            return admitted ? admitted.then(() => countAgentInput(tab, go)) : go();
             // SCIENT-FORK:END
           };
           // SCIENT-FORK:START
@@ -1096,6 +1117,7 @@ export const make = Effect.gen(function* () {
             ? takeScreenshot(
                 tab,
                 relay,
+                sessionId === undefined && params["clip"] !== undefined,
                 () => owner === undefined || !detachedOwners.has(owner),
                 (current, held) => {
                   // SCIENT-FORK: the agent's turn ended while this waited; drawing for it would
@@ -1147,6 +1169,7 @@ export const make = Effect.gen(function* () {
         },
         sessionDetached: (owner) => {
           detachedOwners.add(owner);
+          held.delete(owner); // SCIENT-FORK
           dropSessionHolds(tab, owner);
         },
         receivesScreencast: (owner) => tab.screencasts.has(owner),
@@ -1383,6 +1406,13 @@ export const make = Effect.gen(function* () {
         dropFocusHolds(tab);
         // A press taken after the navigation started still aimed at the document it replaced.
         tab.navigation++;
+        if (tab.screenshotTurn?.clipped) {
+          // Chromium emulates the old viewport for a clipped capture. If navigation drops
+          // its reply, the new document keeps that size even when the webview resizes.
+          void debuggee.debugger
+            .sendCommand("Emulation.clearDeviceMetricsOverride")
+            .catch(() => {});
+        }
         if (tab.screenshotTurn !== null) nextScreenshot(tab);
       },
       stopWaiting: null,

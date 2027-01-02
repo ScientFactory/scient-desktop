@@ -19,6 +19,7 @@ import {
 } from "./NetworkMasking.ts";
 
 const KEEP = 200;
+export const NETWORK_LIST_LIMIT = 60;
 const REQUEST_BODY_CHARS = 8 * 1024;
 const RESPONSE_BODY_CHARS = 32 * 1024;
 /** A larger body is saved to a file, cut at this size. */
@@ -179,7 +180,11 @@ const shownWith =
 const makeNetworkStudy = (page: Page) => {
   const entries: Entry[] = [];
   const byRequest = new WeakMap<Request, Entry>();
+  // A new tab or a reattached page must never answer an old id with another request.
+  // Leave room for the counter within the tool's 32-character limit.
+  const prefix = Buffer.from(globalThis.crypto.getRandomValues(new Uint8Array(9))).toString("hex");
   let sequence = 0;
+  const listed: Set<string>[] = [];
   let eagerBytes = 0;
 
   /** A tab reading reused for a few seconds, so recording and listing never wait long. */
@@ -304,7 +309,10 @@ const makeNetworkStudy = (page: Page) => {
 
   const forget = () => {
     while (entries.length > KEEP) {
-      const old = entries.shift();
+      // Two lists pin at most 120 of 200. Keep room for fresh traffic even
+      // when the agent is comparing two filters that match only older requests.
+      const index = entries.findIndex((entry) => !listed.some((ids) => ids.has(entry.id)));
+      const [old] = entries.splice(index, 1);
       if (old?.body !== undefined) eagerBytes -= old.body.length;
     }
   };
@@ -357,7 +365,7 @@ const makeNetworkStudy = (page: Page) => {
         secrets: [...secretsInHeaders(headers, undefined), ...tabCookies, ...typed],
       }));
       const entry: Entry = {
-        id: `r${++sequence}`,
+        id: `${prefix}-${(++sequence).toString(36)}`,
         request,
         startedAt: Date.now(),
         sent,
@@ -462,23 +470,24 @@ const makeNetworkStudy = (page: Page) => {
     list: async (filter?: string): Promise<ReadonlyArray<NetworkListItem>> => {
       // One snapshot: the secrets gathered are those of exactly the requests listed.
       const kept = entries.map((entry) => ({ ...entry }));
-      if (kept.length === 0) return [];
+      const match = filter?.toLowerCase();
+      const visible = kept
+        .filter((entry) => match === undefined || entry.request.url().toLowerCase().includes(match))
+        .slice(-NETWORK_LIST_LIMIT);
+      // Pin before awaiting the masking reads. Incoming traffic can evict entries meanwhile.
+      if (visible.length === 0) return [];
+      listed.push(new Set(visible.map((entry) => entry.id)));
+      if (listed.length > 2) listed.shift();
       const shown = shownWith(await knownFor(kept));
-      return kept
-        .filter(
-          (entry) =>
-            filter === undefined ||
-            entry.request.url().toLowerCase().includes(filter.toLowerCase()),
-        )
-        .map((entry) => ({
-          id: entry.id,
-          method: shown(entry.request.method()),
-          url: shownUrl(entry.request.url(), shown),
-          status: entry.status,
-          type: entry.request.resourceType(),
-          ...(entry.finishedAt === undefined ? {} : { ms: entry.finishedAt - entry.startedAt }),
-          ...(entry.failed === undefined ? {} : { failed: shown(entry.failed) }),
-        }));
+      return visible.map((entry) => ({
+        id: entry.id,
+        method: shown(entry.request.method()),
+        url: shownUrl(entry.request.url(), shown),
+        status: entry.status,
+        type: entry.request.resourceType(),
+        ...(entry.finishedAt === undefined ? {} : { ms: entry.finishedAt - entry.startedAt }),
+        ...(entry.failed === undefined ? {} : { failed: shown(entry.failed) }),
+      }));
     },
     detail: async (id: string): Promise<NetworkDetail | undefined> => {
       const kept = entries.map((item) => ({ ...item }));

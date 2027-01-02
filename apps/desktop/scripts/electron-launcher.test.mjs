@@ -6,6 +6,7 @@ import * as NodeVM from "node:vm";
 import { assert, it } from "vite-plus/test";
 
 // SCIENT-FORK:START scient-dev-app
+import { unwrapBracketedIpv6Host } from "@t3tools/shared/Net";
 import {
   SCIENT_DEV_APP_BACKGROUND_SERVICE_ENV,
   SCIENT_DEV_APP_FAILURE_FILE_ENV,
@@ -73,6 +74,7 @@ async function runDevElectronStartup({
       resolveDevProtocolClient: () => ({ appBundlePath: "/tmp/Scient (Dev).app" }),
       resolveElectronLaunchCommand: (args) => ({ electronPath: "electron", args }),
       waitForResources: async () => undefined,
+      unwrapBracketedIpv6Host,
       URL,
       ...makeFakeClock(),
       process: {

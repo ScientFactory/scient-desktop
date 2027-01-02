@@ -48,6 +48,10 @@ import {
   PreviewAutomationRecordingDesktopUpdateRequiredError,
   PreviewAutomationRecordingArtifact,
   PreviewAutomationActInputs,
+  // SCIENT-FORK:START
+  type PreviewAutomationAction,
+  type PreviewAutomationActInput,
+  // SCIENT-FORK:END
   type PreviewAutomationOperation,
   type PreviewAutomationOpenInput,
   type PreviewAutomationRecordingStatus,
@@ -343,7 +347,11 @@ const targetChangeReason = (
 };
 // Chrome wraps CDP failures as execution errors. Only a matching tab owner's
 // temporary state may replace either error with a fresh observation.
-const resumeAfterGesture = <A, E, R>(work: Effect.Effect<A, E, R>) =>
+const resumeAfterGesture = <A, E, R>(
+  work: Effect.Effect<A, E, R>,
+  /** False for a failure whose tab isn't the one the call was for. */
+  namesItsTab: (error: { readonly operation: PreviewAutomationOperation }) => boolean = () => true,
+) =>
   work.pipe(
     Effect.catchIf(
       (
@@ -358,6 +366,7 @@ const resumeAfterGesture = <A, E, R>(work: Effect.Effect<A, E, R>) =>
         Effect.gen(function* () {
           if (
             !error.tabId ||
+            !namesItsTab(error) ||
             (error._tag === "PreviewAutomationControlInterruptedError" &&
               error.reason !== "humanControl" &&
               error.reason !== "interrupted")
@@ -431,6 +440,32 @@ const evaluationValue = Effect.fn("PreviewToolkit.evaluationValue")(function* (v
 const decodeActInput = Record.map(PreviewAutomationActInputs, (schema) =>
   Schema.decodeUnknownEffect(schema),
 );
+
+// SCIENT-FORK:START — The flat schema offers every field to every action, and decoding silently
+// drops those the action lacks. Dropping one of these would act somewhere else, or with another key.
+const ACT_TARGETS = [
+  "locator",
+  "selector",
+  "x",
+  "y",
+  "coordinateSpace",
+  "source",
+  "target",
+] as const;
+const unusedActInput = (
+  action: PreviewAutomationAction,
+  input: Omit<PreviewAutomationActInput, "action" | "observe">,
+) => {
+  const { fields } = PreviewAutomationActInputs[action];
+  if (input.modifiers !== undefined && !("modifiers" in fields))
+    return `${action} does not take modifiers; only press does.`;
+  const unused = ACT_TARGETS.filter((name) => input[name] !== undefined && !(name in fields));
+  if (unused.length === 0) return undefined;
+  return "locator" in fields || "source" in fields
+    ? `${action} does not take ${unused.join(" or ")}, so nothing was sent.`
+    : `${action} goes to the focused element and does not take ${unused.join(" or ")}, so nothing was sent. Click the target first, then ${action} without it.`;
+};
+// SCIENT-FORK:END
 
 const UploadedRecordingArtifact = Schema.Struct({
   ...PreviewAutomationRecordingArtifact.fields,
@@ -566,7 +601,7 @@ const handlers = {
           : {}),
       });
     });
-    return withPreviewAccounts(openThenTarget(input), (scope) =>
+    const opening = withPreviewAccounts(openThenTarget(input), (scope) =>
       Effect.gen(function* () {
         const status = yield* invokeTargeted<PreviewAutomationStatus & { chromeListing?: string }>(
           "status",
@@ -638,6 +673,12 @@ const handlers = {
         return yield* filterPreviewProfiles(scope, checked);
       }),
     );
+    // A failed open of a new tab can name the tab used before it, which is not the one to look at.
+    return resumeAfterGesture(
+      opening,
+      ({ operation }) =>
+        operation !== "open" || (input.reuseExistingTab !== false && !createChrome),
+    );
   }),
   // SCIENT-FORK:END
   // SCIENT-FORK:START — Scient Accounts: flag access failures after navigating an existing tab.
@@ -682,21 +723,17 @@ const handlers = {
     });
   }),
   // SCIENT-FORK
-  preview_act: McpToolAccess.actsAsCaller(({ action, observe, ...input }) =>
-    // The flat schema offers modifiers to every action; decoding would silently drop them.
-    (input.modifiers !== undefined && !("modifiers" in PreviewAutomationActInputs[action].fields)
-      ? Effect.fail(
-          new OrchestratorMcpFailure({
-            code: "invalid_request",
-            message: `${action} does not take modifiers; only press does.`,
-          }),
-        )
-      : decodeActInput[action](input).pipe(
-          Effect.mapError(
-            (cause) =>
-              new OrchestratorMcpFailure({ code: "invalid_request", message: cause.message }),
-          ),
-        )
+  preview_act: McpToolAccess.actsAsCaller(({ action, observe, ...input }) => {
+    const refusal = unusedActInput(action, input);
+    return (
+      refusal !== undefined
+        ? Effect.fail(new OrchestratorMcpFailure({ code: "invalid_request", message: refusal }))
+        : decodeActInput[action](input).pipe(
+            Effect.mapError(
+              (cause) =>
+                new OrchestratorMcpFailure({ code: "invalid_request", message: cause.message }),
+            ),
+          )
     ).pipe(
       // SCIENT-FORK:START
       Effect.flatMap((decoded) =>
@@ -734,12 +771,13 @@ const handlers = {
                 spent,
             },
           );
-          return { ...result, ...observed };
+          // A warning about dispatch takes priority over a later warning about the optional read.
+          return { ...observed, ...result };
         }),
       ),
       // SCIENT-FORK:END
-    ),
-  ),
+    );
+  }),
   // SCIENT-FORK:START — The agent's limit is the browser's, and a large result comes as a file.
   preview_evaluate: McpToolAccess.actsAsCaller(({ tabId, timeoutMs, ...input }) =>
     resumeAfterGesture(

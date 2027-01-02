@@ -142,7 +142,8 @@ const PreviewOpenTool = browserTool(
       (fields) => ({ ...fields, target: Schema.optional(EnvironmentPortTarget) }),
       { unsafePreserveChecks: true },
     ),
-    success: PreviewAutomationStatus,
+    // SCIENT-FORK
+    success: Schema.Union([InterruptedAction, PreviewAutomationStatus]),
     failure: PreviewToolFailure,
     dependencies,
   })

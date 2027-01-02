@@ -59,6 +59,17 @@ describe("Scient awareness", () => {
     expect(prompt).toContain("external app or OS open command only if explicitly requested");
   });
 
+  it("directs shell Python to the checkout through the available inventory tool", () => {
+    const grants = toMcpCapabilities(new Set(["compute"]));
+    expect(buildScientAwareness(grants, CLAUDE_SCIENT_TOOL_PROJECTION)).toContain(
+      "mcp__scient__scient_compute_inventory` with pythonOnly: true",
+    );
+    expect(buildScientAwareness(grants)).toContain(
+      "`scient_compute_inventory` with pythonOnly: true",
+    );
+    expect(buildScientAwareness(new Set())).not.toContain("pythonOnly");
+  });
+
   it("names the live Word tools as exposed by the provider", () => {
     const grants = toMcpCapabilities(new Set(["documents:build"]));
     for (const name of [

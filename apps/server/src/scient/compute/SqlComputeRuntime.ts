@@ -19,6 +19,7 @@ import { normalizeDiagnosticText } from "./PythonDiagnostic.ts";
 import { PYTHON_LANGUAGE_ID, buildLaunchPlan } from "./PythonRuntimeAdapter.ts";
 import { discoveryContext, type DiscoveryContext } from "./RuntimeDiscovery.ts";
 import { readPythonFacts } from "./RuntimeFacts.ts";
+import { isConfiguredRuntime } from "./RuntimeSelection.ts";
 
 export const SQL_LANGUAGE_ID = ComputeLanguageId.make("sql");
 const SQL_KERNEL_SCRIPT_NAME = "scient_sql_kernel.py";
@@ -129,8 +130,12 @@ export function makeSqlRuntimeBinding(host: KernelBridgeHost): ComputeRuntimeBin
       const context = yield* discoveryContext;
       // Scient-managed Python carries DuckDB, so it leads unless a Python was chosen for SQL.
       const found = (yield* python.discover(request))
-        .filter((profile) => mayHaveDuckdb(context, profile.source, profile.executable))
-        .toSorted((a, b) => Number(b.source === "configured") - Number(a.source === "configured"))
+        .filter(
+          (profile) =>
+            isConfiguredRuntime(profile) ||
+            mayHaveDuckdb(context, profile.source, profile.executable),
+        )
+        .toSorted((a, b) => Number(isConfiguredRuntime(b)) - Number(isConfiguredRuntime(a)))
         .map((profile) => {
           const duckdb = readPythonFacts(context, profile.executable).packages("duckdb");
           const version = duckdb.state === "present" ? duckdb.version : null;

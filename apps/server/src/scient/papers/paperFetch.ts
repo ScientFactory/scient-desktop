@@ -15,7 +15,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { PreviewAutomationBroker } from "../../mcp/PreviewAutomationBroker.ts";
 import { AgentInvocationContext } from "../operations/AgentInvocationContext.ts";
-import { universityDetails } from "@t3tools/shared/scientPaperLinks";
+import { openAthensProxiedSite, universityDetails } from "@t3tools/shared/scientPaperLinks";
 import type { AccountsService } from "../accounts/AccountsService.ts";
 import { isUniversityPage } from "../accounts/signInTabs.ts";
 import { guardedSignIn, type SignInCaller } from "../accounts/agent/guardedSignIn.ts";
@@ -29,9 +29,14 @@ const MAX_STEPS = 6;
 const DOWNLOAD_WAIT_MS = 60_000;
 /** A file link either starts its download within this, or was a page after all. */
 const NAVIGATED_DOWNLOAD_WAIT_MS = 15_000;
+/** Files one address sends together finish apart: this long after one that isn't the paper. */
+const OTHER_FILES_WAIT_MS = 3_000;
 /** A bot check that passes by itself takes seconds; one still up after this wants a person. */
 const BOT_CHECK_WAIT_MS = 20_000;
 const SETTLE_MS = 2_000;
+
+/** The connection ended before the page did, which says nothing about the paper. */
+const UNREACHED = "The page could not be opened. Try again later.";
 
 const decodePage = Schema.decodeUnknownOption(PaperPage);
 /** The page checks that stop a paper, as browser analytics names them per site. */
@@ -160,7 +165,7 @@ const downloadScript = (url: string) => `(() => {
     document.documentElement.append(link);
     link.click();
     link.remove();
-    window.__scientPaper = "saved";
+    window.__scientPaper = link.href;
   })().catch(() => { window.__scientPaper = "failed"; });
   return true;
 })()`;
@@ -211,7 +216,11 @@ export interface PageRequest {
   readonly beforeSignIn?: Effect.Effect<void, AccountsError>;
   /** After a handoff, reacquire the publisher and recheck authority before touching the page. */
   readonly afterSignIn?: Effect.Effect<boolean, AccountsError, AccountsService>;
-  readonly accept: (bytes: Uint8Array) => Effect.Effect<ReturnType<typeof pdfVerdict>>;
+  /** What a file is; `amongOthers` when it isn't the only one, so its own text has to name it. */
+  readonly accept: (
+    bytes: Uint8Array,
+    amongOthers: boolean,
+  ) => Effect.Effect<ReturnType<typeof pdfVerdict>>;
 }
 
 /** The profile a page opens in when no university names one: the browser's default. */
@@ -285,7 +294,7 @@ export const fetchFromPage = Effect.fn("Papers.fetchFromPage")(function* (reques
   });
   const tab = opened.tabId;
   if (!tab) return yield* new AccountsError({ reason: "unavailable", message: "No browser tab." });
-  const known = new Set((opened.downloads ?? []).map((item) => item.path));
+  const known = new Set<string>();
   tabNotes.note({ type: "opened-for", tabId: tab, feature: "papers" });
 
   const stopped = (
@@ -315,26 +324,64 @@ export const fetchFromPage = Effect.fn("Papers.fetchFromPage")(function* (reques
     }
   });
   let preview = false;
-  /** The newest download's bytes, when it is the paper. */
-  const arrived = Effect.fn("Papers.fetchFromPage.arrived")(function* (waitMs: number) {
+  /**
+   * The paper's bytes, among the files the tab receives within `waitMs`. Several can come at once,
+   * such as a supplement beside the article. Two different ones that both pass are nobody's guess:
+   * neither is taken.
+   */
+  const arrived = Effect.fn("Papers.fetchFromPage.arrived")(function* (
+    waitMs: number,
+    from: {
+      /** The page is copying the PDF itself, and says how that goes. */
+      readonly copying?: true;
+      /** The address of a file known to be on its way. */
+      readonly pending?: string | undefined;
+    } = {},
+  ) {
     const deadline = (yield* Clock.currentTimeMillis) + waitMs;
+    let landed = 0;
+    let candidate: Uint8Array | undefined;
+    let othersUntil = deadline;
     while ((yield* Clock.currentTimeMillis) < deadline) {
-      const current = yield* invoke<PreviewAutomationStatus>("status", {}, tab);
-      const fresh = current.downloads?.find((item) => !known.has(item.path));
-      if (fresh) {
-        known.add(fresh.path);
-        const bytes = yield* fs.readFile(fresh.path).pipe(Effect.orElseSucceed(() => undefined));
-        if (!bytes || !isPdf(bytes)) return undefined;
-        const verdict = yield* accept(bytes);
-        if (verdict === "preview") preview = true;
-        return verdict === "the-paper" ? bytes : undefined;
-      }
-      const inPage = yield* invoke<unknown>(
-        "evaluate",
-        { expression: "window.__scientPaper" },
+      const { downloads = [], downloadsPending } = yield* invoke<PreviewAutomationStatus>(
+        "status",
+        {},
         tab,
-      ).pipe(Effect.orElseSucceed(() => undefined));
-      if (inPage === "failed") return undefined;
+      );
+      const fresh = downloads.filter((item) => !known.has(item.path));
+      landed += fresh.length;
+      // Read only for the page's own copy: a later download leaves the page, and its old answer.
+      const copy = from.copying
+        ? yield* invoke<unknown>("evaluate", { expression: "window.__scientPaper" }, tab).pipe(
+            Effect.orElseSucceed(() => undefined),
+          )
+        : undefined;
+      // Clicking a blob link precedes the browser's download event. Only the
+      // matching file confirms the copy, even when no transfer is visible yet.
+      const blob = typeof copy === "string" && copy.startsWith("blob:") ? copy : undefined;
+      const missing =
+        from.pending !== undefined && !downloads.some(({ url }) => url === from.pending);
+      const coming =
+        copy === "working" ||
+        (blob !== undefined && !downloads.some(({ url }) => url === blob)) ||
+        (missing && downloadsPending !== false);
+      for (const { path } of fresh) {
+        known.add(path);
+        const bytes = yield* fs.readFile(path).pipe(Effect.orElseSucceed(() => undefined));
+        if (!bytes || !isPdf(bytes)) continue;
+        const verdict = yield* accept(bytes, landed > 1 || coming || missing);
+        if (verdict === "preview") preview = true;
+        if (verdict !== "the-paper") continue;
+        if (candidate && Buffer.compare(candidate, bytes) !== 0) return undefined;
+        candidate = bytes;
+      }
+      // A correction can name the same article and arrive before the requested PDF.
+      // Compare across polls while that download is outstanding, keeping just one copy.
+      if (candidate && !coming) return candidate;
+      if (copy === "failed") return undefined;
+      const now = yield* Clock.currentTimeMillis;
+      if (fresh.length > 0) othersUntil = now + OTHER_FILES_WAIT_MS;
+      if (!coming && now >= othersUntil) return undefined;
       yield* Effect.sleep("1 second");
     }
     return undefined;
@@ -345,7 +392,7 @@ export const fetchFromPage = Effect.fn("Papers.fetchFromPage")(function* (reques
       { expression: downloadScript(address) },
       tab,
     );
-    return started === true ? yield* arrived(DOWNLOAD_WAIT_MS) : undefined;
+    return started === true ? yield* arrived(DOWNLOAD_WAIT_MS, { copying: true }) : undefined;
   });
   /** Same site: fetched in the page. Elsewhere, or if that fails: opened as a page of its own. */
   const tryAddress = Effect.fn("Papers.fetchFromPage.tryAddress")(function* (
@@ -381,6 +428,14 @@ export const fetchFromPage = Effect.fn("Papers.fetchFromPage")(function* (reques
     });
   };
   const run = Effect.gen(function* () {
+    // The tab is new, so a file it already has is what this address sent instead of a page.
+    if (opened.download?.state === "downloading" || opened.downloads?.length) {
+      const bytes = yield* arrived(DOWNLOAD_WAIT_MS, {
+        pending: opened.download?.state === "downloading" ? opened.download.url : undefined,
+      });
+      if (bytes) return { status: "saved" as const, bytes };
+      if (preview) return stopped("no-access", "preview", "The publisher provided only a preview.");
+    }
     const tried = new Set<string>();
     let signedIn = false;
     for (let step = 0; step < MAX_STEPS; step += 1) {
@@ -406,6 +461,8 @@ export const fetchFromPage = Effect.fn("Papers.fetchFromPage")(function* (reques
         return stopped(outcome, reason, message);
       };
       switch (state.state) {
+        case "unreachable":
+          return stop("no-access", "unavailable", UNREACHED);
         case "pdf": {
           const bytes = yield* copyInPage(page.url).pipe(Effect.orElseSucceed(() => undefined));
           if (bytes) return { status: "saved" as const, bytes };
@@ -450,7 +507,9 @@ export const fetchFromPage = Effect.fn("Papers.fetchFromPage")(function* (reques
           if (signedIn) return stop("needs-sign-in", "sign-in", asks);
           const details = request.university && universityDetails(request.university.details);
           const expected =
-            details && isUniversityPage(details, page.url)
+            details &&
+            isUniversityPage(details, page.url) &&
+            !openAthensProxiedSite(new URL(page.url))
               ? request.university?.accountId
               : undefined;
           // Only another prompt at the university itself can hold the university.
@@ -471,6 +530,7 @@ export const fetchFromPage = Effect.fn("Papers.fetchFromPage")(function* (reques
               ...stop("needs-sign-in", "sign-in", asks),
               ...(expected ? { universityPrompt: expected } : {}),
             };
+          if (result.unreached) return stop("no-access", "unavailable", UNREACHED);
           // A sign-in waiting at a second factor keeps this tab, for the person to finish there.
           if (result.pending) kept = true;
           if (result.outcome !== "signed-in")

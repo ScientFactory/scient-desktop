@@ -22,6 +22,43 @@ const settle = (work: Promise<unknown>) =>
     () => undefined,
   );
 
+// SCIENT-FORK:START
+export class BrowserWaitTimeout extends DOMException {
+  readonly waitStage: "queue" | "handback";
+  constructor(waitStage: "queue" | "handback" = "queue") {
+    super(
+      waitStage === "queue"
+        ? "This browser request expired in the queue before it could start."
+        : "This browser request expired while waiting for control to return.",
+      "TimeoutError",
+    );
+    this.waitStage = waitStage;
+  }
+}
+
+/**
+ * Bounds a request's wait for its turn: `passed` rejects at the deadline, unless it is cleared
+ * once the turn comes. The work ahead can outlast any one request, and goes on.
+ */
+export const startDeadline = (deadlineMs: number, stage: "queue" | "handback" = "queue") => {
+  const { promise: passed, reject } = Promise.withResolvers<never>();
+  let fired = false;
+  // oxlint-disable-next-line effecttsgo/global-timers -- The action queue runs outside the Effect runtime.
+  const timer = setTimeout(() => {
+    fired = true;
+    reject(new BrowserWaitTimeout(stage));
+  }, deadlineMs - performance.now());
+  return {
+    passed,
+    clear: () => clearTimeout(timer),
+    // A timer can fire slightly early or run late after the computer sleeps.
+    get expired() {
+      return fired || performance.now() >= deadlineMs;
+    },
+  };
+};
+// SCIENT-FORK:END
+
 /** Reserves control immediately, but drains running work before the new owner can act. */
 export class SessionControl {
   readonly agentId: string | null;
@@ -30,6 +67,7 @@ export class SessionControl {
     run: () => Promise<A>,
     agent: boolean,
     leavesPage: boolean,
+    expired?: Promise<never>, // SCIENT-FORK: includes the wait for a page to wake.
   ) => Promise<A>;
   private tail: Promise<unknown> = Promise.resolve();
   private latestHuman: {
@@ -46,8 +84,7 @@ export class SessionControl {
     agentId: string | null,
     onGenerationChange: () => void = () => {},
     /** Wraps each piece of work once its turn comes, so the page paints for it. */
-    around: <A>(run: () => Promise<A>, agent: boolean, leavesPage: boolean) => Promise<A> = (run) =>
-      run(),
+    around: SessionControl["around"] = (run) => run(), // SCIENT-FORK
   ) {
     this.agentId = agentId;
     this.onGenerationChange = onGenerationChange;
@@ -76,9 +113,19 @@ export class SessionControl {
   }
   // SCIENT-FORK:END
 
-  private enqueue<A>(run: () => Promise<A>, agent = false, leavesPage = false): Promise<A> {
+  // SCIENT-FORK:START — an expired entry must not wake the page when it reaches the front.
+  private enqueue<A>(
+    run: () => Promise<A>,
+    agent = false,
+    leavesPage = false,
+    deadline?: ReturnType<typeof startDeadline>,
+  ): Promise<A> {
     this.latestHuman = null;
-    const result = this.tail.then(() => this.around(run, agent, leavesPage));
+    const result = this.tail.then(() => {
+      if (deadline?.expired) throw new BrowserWaitTimeout();
+      return this.around(run, agent, leavesPage, deadline?.passed);
+    });
+    // SCIENT-FORK:END
     this.tail = result.then(
       () => this.pending,
       () => this.pending,
@@ -125,28 +172,31 @@ export class SessionControl {
       throw new BrowserControlInterrupted({ message: "You do not control this browser tab." });
     // SCIENT-FORK:START — queued work can sit behind a navigation, so a request already past its
     // deadline answers now; waiting would outlast the broker and disconnect the browser host.
-    if (deadlineMs !== undefined && performance.now() >= deadlineMs) {
-      throw new DOMException("This browser request expired before it could start.", "TimeoutError");
-    }
+    if (deadlineMs !== undefined && performance.now() >= deadlineMs) throw new BrowserWaitTimeout();
     // SCIENT-FORK:END
     const epoch = this.epoch;
     // Only agents act while nobody controls the tab.
     const agent = this.owner === null;
-    return this.enqueue(
+    // SCIENT-FORK:START — a request still queued at its deadline answers then. Its turn runs
+    // nothing, so what was reported as not started never starts.
+    const deadline = deadlineMs === undefined ? undefined : startDeadline(deadlineMs);
+    const work = this.enqueue(
       async () => {
+        deadline?.clear();
         this.assertOpen();
         if (epoch !== this.epoch || !allowed()) throw new BrowserControlInterrupted();
-        if (deadlineMs !== undefined && performance.now() >= deadlineMs) {
-          throw new DOMException(
-            "This browser request expired before it could start.",
-            "TimeoutError",
-          );
-        }
+        // The deadline can also pass while the page wakes.
+        if (deadline?.expired) throw new BrowserWaitTimeout();
         return run();
       },
       agent,
       leavesPage,
+      deadline,
     );
+    return deadline === undefined
+      ? work
+      : Promise.race([work, deadline.passed]).finally(deadline.clear);
+    // SCIENT-FORK:END
   }
 
   agentMayAct(agentId: string) {
