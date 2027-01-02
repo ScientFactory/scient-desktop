@@ -17,10 +17,17 @@ if (
       row.heights.length > 0 &&
       row.heights.every((h) => !h.empty && h.content > 0) &&
       row.treatment.variant === process.env.TRIAL &&
-      (process.env.TRIAL !== "answers" || row.treatment.answer === "hidden") &&
-      (process.env.TRIAL !== "sidebar" || row.treatment.sidebar === "hidden") &&
-      (process.env.TRIAL !== "table" || row.treatment.decorated === 0) &&
-      (process.env.TRIAL !== "pointer" || row.treatment.pointer === "none") &&
+      row.treatment.answer === "visible" &&
+      row.treatment.sidebar === (process.env.TRIAL === "sidebar" ? "hidden" : "visible") &&
+      (!["transitions", "animation", "outside", "upstream"].includes(process.env.TRIAL) ||
+        row.treatment.transition === "none") &&
+      (!["transitions", "animation", "answer", "timeline", "upstream"].includes(
+        process.env.TRIAL,
+      ) ||
+        row.treatment.answerTransition === "none") &&
+      (!["animation", "keyframes"].includes(process.env.TRIAL) ||
+        row.treatment.play === "paused") &&
+      (row.mode.kind !== "trace" || row.motion != null) &&
       (row.mode.kind === "trace" || row.gesture?.intervals > 0),
   )
 )

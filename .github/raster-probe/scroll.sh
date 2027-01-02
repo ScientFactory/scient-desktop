@@ -4,10 +4,10 @@ root="$PWD"
 cd candidate
 failed=0
 # Only one CSS change per condition, never active during project startup.
-for sample in reference-1 normal-1 sidebar-1 animation-1 table-1 pointer-1 glass-1 answers-1 answers-2 glass-2 pointer-2 table-2 animation-2 sidebar-2 normal-2 reference-2; do
+for sample in reference-1 normal-1 transitions-1 sidebar-1 timeline-1 outside-1 minimap-1 answer-1 keyframes-1 animation-1 upstream-1 upstream-2 animation-2 keyframes-2 answer-2 minimap-2 outside-2 timeline-2 sidebar-2 transitions-2 normal-2 reference-2; do
   export TRIAL="${sample%-*}"
   tree=candidate
-  if [[ "$TRIAL" == reference ]]; then tree=reference; fi
+  if [[ "$TRIAL" == reference || "$TRIAL" == upstream ]]; then tree=reference; fi
   prefix="$root/measurements/$sample"
   export GESTURE_LOG="$RUNNER_TEMP/$sample.ndjson"
   : > "$GESTURE_LOG"

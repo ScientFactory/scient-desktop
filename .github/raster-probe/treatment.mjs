@@ -2,19 +2,21 @@
 export async function applyTreatment(page, variant, trace) {
   return page.evaluate(
     ({ variant, trace }) => {
+      const stop = (selector) =>
+        `:is(${selector}), :is(${selector})::before, :is(${selector})::after {transition:none!important}`;
       const trial = {
         reference: "",
         normal: "",
-        answers:
-          '[data-message-role="assistant"], [data-message-role="assistant"] * { visibility:hidden!important }',
         sidebar: '[data-slot="sidebar"],[data-slot="sidebar"] * {visibility:hidden!important}',
         animation:
           "*,*::before,*::after {animation-play-state:paused!important;transition:none!important}",
-        table: ".chat-markdown table :is(th,td) { background-image:none!important }",
-        pointer:
-          ".messages-timeline-scroll [data-timeline-row-id], .messages-timeline-scroll [data-timeline-row-id] * {pointer-events:none!important}",
-        glass:
-          "*,*::before,*::after {backdrop-filter:none!important; -webkit-backdrop-filter:none!important}",
+        keyframes: "*,*::before,*::after {animation-play-state:paused!important}",
+        transitions: stop("*"),
+        upstream: stop("*"),
+        timeline: stop(".messages-timeline-scroll, .messages-timeline-scroll *"),
+        outside: stop("*:not(.messages-timeline-scroll, .messages-timeline-scroll *)"),
+        minimap: stop("[data-minimap-strip]"),
+        answer: stop('[data-message-role="assistant"], [data-message-role="assistant"] *'),
       };
       if (!Object.hasOwn(trial, variant)) throw Error("Unknown variant");
       if (!window.__trialSheet) {
@@ -24,10 +26,61 @@ export async function applyTreatment(page, variant, trace) {
         window.__trialSheet = sheet;
       }
       const answer = document.querySelector('[data-message-role="assistant"]');
+      if (trace) {
+        const counts = Object.create(null);
+        const record = (e) => {
+          const el = e.target;
+          if (!(el instanceof Element)) return;
+          const scope = el.closest("[data-minimap-strip]")
+            ? "minimap"
+            : el.closest('[data-slot="scroll-area-scrollbar"]')
+              ? "scrollbar"
+              : el.closest(".chat-markdown[data-streaming]")
+                ? "stream"
+                : el.closest(".chat-markdown")
+                  ? "markdown"
+                  : el.closest('[data-message-role="assistant"]')
+                    ? "answer"
+                    : el.closest(".messages-timeline-scroll")
+                      ? "timeline"
+                      : el.closest('[data-slot="sidebar"]')
+                        ? "sidebar"
+                        : el.closest('[data-slot="composer-shell"]')
+                          ? "composer"
+                          : "outside";
+          const prop = e.propertyName ?? e.animationName;
+          const key = [
+            scope,
+            el.tagName,
+            el
+              .closest("[data-slot]")
+              ?.getAttribute("data-slot")
+              ?.match(/^[a-z-]{1,50}$/)?.[0] ?? "-",
+            e.pseudoElement || "-",
+            e.type,
+            /^[a-zA-Z-]{1,64}$/.test(prop) ? prop : "other",
+          ].join("/");
+          counts[key] = (counts[key] ?? 0) + 1;
+        };
+        const events = ["transitionrun", "transitioncancel", "animationstart"];
+        events.forEach((name) => document.addEventListener(name, record, true));
+        window.__motionCapture = (start) => {
+          if (start) {
+            for (const k in counts) delete counts[k];
+            return;
+          }
+          events.forEach((name) => document.removeEventListener(name, record, true));
+          return counts;
+        };
+      }
       const sidebar = document.querySelector('[data-slot="sidebar"]');
       const cells = [...document.querySelectorAll(".chat-markdown table :is(th,td)")];
       const counts = {
         variant,
+        strips: document.querySelectorAll("[data-minimap-strip]").length,
+        transition: getComputedStyle(document.body).transitionProperty,
+        play: getComputedStyle(document.body).animationPlayState,
+        answerTransition: answer && getComputedStyle(answer).transitionProperty,
         backdrops: trace
           ? [...document.querySelectorAll("*")].filter((el) =>
               [null, "::before", "::after"].some((pseudo) => {
@@ -52,6 +105,19 @@ export async function applyTreatment(page, variant, trace) {
     },
     { variant, trace },
   );
+}
+
+// Restore navigation after the timed rounds. The trace applies its own fresh treatment.
+export async function restoreNavigation(page) {
+  await page.evaluate(() => {
+    const sheet = window.__trialSheet;
+    if (!sheet) throw Error("No probe stylesheet to restore");
+    document.adoptedStyleSheets = document.adoptedStyleSheets.filter((s) => s !== sheet);
+    delete window.__trialSheet;
+    const sidebar = document.querySelector('[data-slot="sidebar"]');
+    if (!sidebar || getComputedStyle(sidebar).visibility !== "visible")
+      throw Error("Sidebar still hidden before hub navigation");
+  });
 }
 
 // Layer IDs allow raster tasks to be joined to the elements that own them.

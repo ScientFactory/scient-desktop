@@ -19,7 +19,11 @@ const traveled = "const travelled = end.fromBottom - start.fromBottom;";
 edit(harness, [
   [
     "import * as NodeHttp from",
-    'import {applyTreatment,inspectLayers} from "./treatment.mjs";\nimport {appendFileSync} from "node:fs";\nimport * as NodeHttp from',
+    'import {applyTreatment,inspectLayers,restoreNavigation} from "./treatment.mjs";\nimport {appendFileSync} from "node:fs";\nimport * as NodeHttp from',
+  ],
+  [
+    'yield* Console.error("tracing one more round...");',
+    'yield* Console.error("tracing one more round...");\n    yield* browserPromise("restore sidebar for navigation", () => restoreNavigation(h.page));',
   ],
   [
     setup,
@@ -41,7 +45,7 @@ edit(harness, [
   [
     begin,
     `if (mode.kind === "trace") {
-      yield* browserPromise("trace heartbeat", () => h.page.evaluate("window.__pulse=requestAnimationFrame(function tick(){performance.mark('scroll-pulse');window.__pulse=requestAnimationFrame(tick)})"));
+      yield* browserPromise("trace heartbeat", () => h.page.evaluate("window.__motionCapture(true);window.__pulse=requestAnimationFrame(function tick(){performance.mark('scroll-pulse');window.__pulse=requestAnimationFrame(tick)})"));
     }
     ` + begin,
   ],
@@ -61,6 +65,7 @@ edit(harness, [
     traveled +
       `
     const gesture=mode.kind==="measure" ? yield* browserPromise("read gesture", ()=>h.page.evaluate("window.__gesture")) : null;
-    const layers = stopInspect ? yield* browserPromise("map layers",stopInspect) : null;\n    appendFileSync(process.env.GESTURE_LOG, JSON.stringify({mode,treatment,layers,heights,travelled,gesture,scrollable:start.scrollable})+"\\n");`,
+    const motion = stopInspect ? yield* browserPromise("collect transitions",()=>h.page.evaluate("window.__motionCapture(false)")) : null;
+    const layers = stopInspect ? yield* browserPromise("map layers",stopInspect) : null;\n    appendFileSync(process.env.GESTURE_LOG, JSON.stringify({mode,treatment,motion,layers,heights,travelled,gesture,scrollable:start.scrollable})+"\\n");`,
   ],
 ]);
