@@ -683,7 +683,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   // SCIENT-FORK:START — the thread whose positioning ran out of frames before it held
   // still (scient-fork/forkLanding.ts). No settling identity: nothing pins the end.
   const [abandonedPositionKey, setAbandonedPositionKey] = useState<string | null>(null);
-  // The thread whose opening was shown before it reported positioned (OPENING_REVEAL_FALLBACK_MS).
+  // The opening can become visible before the restore finishes and position saving resumes.
   const [openingShownKey, setOpeningShownKey] = useState<string | null>(null);
   // SCIENT-FORK:END
   const ownerWindow = useOwnerWindow();
@@ -1189,7 +1189,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     !positionHistoryLoading &&
     !waitingForReadingHistory;
   // The unkeyed list positions an opening frames after its rows commit, so it would first paint
-  // at the previous thread's offset. Until it reports positioned (at most OPENING_REVEAL_FALLBACK_MS)
+  // at the previous thread's offset. Until it aligns (at most OPENING_REVEAL_FALLBACK_MS)
   // a cover hides it, shields it from blind presses and passes the wheel on; the list stays
   // readable and focusable.
   const hiddenForOpening =
@@ -1374,9 +1374,13 @@ const ConversationTimeline = memo(function ConversationTimeline({
           followPromptId: readingFollowPromptId,
           // SCIENT-FORK:END
         }),
-      // SCIENT-FORK: the opening cover lifts once the user message first sits in place; other
-      // openings stay covered until positioned.
+      // SCIENT-FORK:START — only ordinary openings can show before the scroll promise resolves.
       onAligned: anchorLastUserMessage ? () => setOpeningShownKey(listIdentityKey) : () => {},
+      onOpeningAligned:
+        !findOpenAtOpening && !citationRequest && !anchorMessageId && !opensAtLastUserMessage
+          ? () => setOpeningShownKey(listIdentityKey)
+          : undefined,
+      // SCIENT-FORK:END
       // SCIENT-FORK: the restore's end is seen at once (restoreRunningRef).
       onPositioned,
     });
