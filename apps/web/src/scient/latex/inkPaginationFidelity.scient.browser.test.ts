@@ -168,9 +168,9 @@ it("paginates a single editable proof at paragraph breaks without overlapping th
   check();
 });
 
-it("applies the same paragraph geometry to canvas stops and rich text", () => {
+it("applies the same paragraph geometry to plain and rich text", () => {
   using f = embedded(
-    "\\section{Model}\nFirst.\n\nSecond paragraph with enough words to wrap once.\n\n" +
+    "\\section{Model}\nFirst.\n\nSecond paragraph with enough words to wrap once in this narrow column.\n\n" +
       "Third \\emph{paragraph}.\n\n\\noindent Fourth.",
     "\\setlength{\\parindent}{2em}\n\\setlength{\\parskip}{5pt}\n",
   );
@@ -181,13 +181,17 @@ it("applies the same paragraph geometry to canvas stops and rich text", () => {
   expect(spacing(3)?.indent).toBe(2);
   expect(parseFloat(getComputedStyle(f.row(3)).textIndent)).toBe(32);
   expect(spacing(4)?.indent).toBe(0);
+  const row = f.row(2);
+  const text = lines(row.querySelector("[data-ink-field]")!);
+  const left = row.getBoundingClientRect().left;
+  expect(text[0]!.left - left).toBeCloseTo(32, 0);
+  expect(text.find((line) => line.top > text[0]!.top)!.left - left).toBeCloseTo(0, 0);
+  // The skip ends the painted row and the estimate for an unpainted one.
+  expect(parseFloat(getComputedStyle(row).paddingBlockEnd)).toBe(8);
   const layout = createLayout(document.createElement("canvas").getContext("2d")!);
-  const tree = f.paper.block(2).tree!;
-  const plan = layout.layout(tree, 180, 16, false, spacing(2));
-  expect(plan.stops[0]?.x).toBe(32);
-  expect(plan.stops.find((s) => s.y > plan.stops[0]!.y)?.x).toBe(0);
-  expect(layout.measureHeight(tree, 180, 16, false, spacing(2))).toBe(plan.height);
-  expect(plan.height - layout.layout(tree, 180, 16, false, { indent: 2, gap: 0 }).height).toBe(8);
+  const height = (gap: number) =>
+    layout.measureHeight(f.paper.block(2).tree!, 180, 16, false, { indent: 2, gap });
+  expect(height(spacing(2)!.gap) - height(0)).toBe(8);
   expect(f.source()).toBe(f.initial);
 });
 

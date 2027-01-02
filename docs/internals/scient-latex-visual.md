@@ -98,9 +98,10 @@ equations horizontally reachable without a visible scrollbar inside the page.
 Ink lays out a continuous document and mounts the rows and sheets near the
 viewport. Preserve the reading position as measurements arrive. Keep the owner
 of a visible footnote available even if its paragraph is above the viewport.
-Reuse a canvas only after clearing the previous pixels and accessible content.
+Each formula is one MathML tree, which is painted, hit, selected and read aloud.
+Text metrics only estimate the height of a row that has not been laid out.
 A selection, caret, search match or reference highlight belongs to its original
-range. A redraw must not transfer it to a recycled row.
+range. A redraw must not transfer it to another row.
 
 Compare the same source revision at the same page width. Inspect title and
 heading spacing, line wrapping, mathematical glyphs, fractions and delimiters,

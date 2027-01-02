@@ -103,6 +103,9 @@ export function adjacentLine(
 function formulaCaret(formula: Element, x: number, up: boolean) {
   const box = formula.getBoundingClientRect();
   const y = up ? box.bottom : box.top;
+  // From beside the formula, enter at its near corner. Otherwise the sideways
+  // distance would outweigh the row of a fraction or matrix.
+  x = Math.min(Math.max(x, box.left), box.right);
   let best: Element | undefined;
   let score = Infinity;
   for (const el of formula.querySelectorAll("[data-ink-field]")) {

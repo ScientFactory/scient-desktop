@@ -16,11 +16,11 @@ The script samples disjoint sequences of 20 letters within PDF lines, retaining 
 
 ## Measure wrapped lines in the Playwright capture
 
-From the repository root, inject the helper once before mounting Ink in the offline browser. It records canvas text during painting. Wait for fonts and layout to settle before visiting each sheet.
+From the repository root, inject the helper once in the offline browser. Wait for fonts and layout to settle before visiting each sheet.
 
 ```js
-await page.addScriptTag({ path: "apps/web/scripts/latex-visual-lines.js" });
 // Mount the document here.
+await page.addScriptTag({ path: "apps/web/scripts/latex-visual-lines.js" });
 await page.evaluate(() => document.fonts.ready);
 ```
 
@@ -36,7 +36,7 @@ const rows = Array.from(document.querySelectorAll("[data-block]"), (e) => ({
 }));
 ```
 
-Run this only during offline capture, at 100% scale with no CSS transforms. Each tuple is `[from, to, top, bottom]` with a half-open UTF-16 range into the captured text. DOM rows use range rectangles. Canvas rows use painted text and glyph bounds in draw order, excluding spaces skipped by the painter. Canvas ink tops and DOM line boxes can differ slightly even on the same baseline. The helper bisects wrapped ranges and groups adjacent text with identical vertical bounds. A single rendered line can have several fragments. A pair of null coordinates means the text has no measurable box. The checker validates continuous offsets and maps each phrase to its actual fragments. Only phrases touching more than one sheet remain ambiguous when measured this way.
+Run this only during offline capture, at 100% scale with no CSS transforms. Each tuple is `[from, to, top, bottom]` with a half-open UTF-16 range into the captured text. The helper uses range rectangles. It bisects wrapped ranges and groups adjacent text with identical vertical bounds. A single rendered line can have several fragments. A pair of null coordinates means the text has no measurable box. The checker validates continuous offsets and maps each phrase to its actual fragments. Only phrases touching more than one sheet remain ambiguous when measured this way.
 
 With line data the report includes vertical distances for unique same-page matches. Positive distances mean Visual runs lower on the page. The positions compare the first letter's range top to Poppler's first word top. Font metrics can shift these boxes even when baselines coincide. The metric is informational until you choose a tolerance in PDF points. This example uses 12 points.
 

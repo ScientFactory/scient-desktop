@@ -94,6 +94,22 @@ it("walks through a heading, list, table and formulas in both directions", async
   expect(f.source()).toBe(f.initial);
 });
 
+it.each(["\\[\\frac{abc}{d}\\]", "\\begin{equation}\\frac{abc}{d}\\end{equation}"])(
+  "enters %s from beside it at the nearest row",
+  async (display) => {
+    using f = mounted("Up\n\n" + display + "\n\nOn");
+    await userEvent.keyboard("{ArrowDown}");
+    expect(f.input.value).toBe("abc");
+    await userEvent.keyboard("{ArrowDown}");
+    expect(f.input.value).toBe("d");
+    await userEvent.keyboard("{ArrowDown}");
+    expect(f.input.value).toBe("On");
+    await userEvent.keyboard("{ArrowUp}");
+    expect(f.input.value).toBe("d");
+    expect(f.source()).toBe(f.initial);
+  },
+);
+
 it("extends a selection of several paragraphs by line and to the document edge", async () => {
   using f = mounted("Alpha\n\nBeta gamma\n\nDelta");
   const selected = () => f.view.readSelection().selectedText;

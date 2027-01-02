@@ -1,13 +1,12 @@
 import { fieldRange, fieldText } from "./fieldRange";
 import type { InkBlock, InkDocument, InkSelection } from "@scientfactory/scientex/display";
 import type { createSearch } from "./search";
-import type { Paragraph } from "./layout";
 
-type Rows = ReadonlyMap<number, { element: HTMLElement; plan: Paragraph | null }>;
+type Rows = ReadonlyMap<number, HTMLElement>;
 type Span = InkSelection;
 
-/** Selection in display coordinates, shared by the canvas and MathML. */
-export function printedRange(fields: InkBlock["fields"], i: number, selection: Span) {
+/** Selection in display coordinates. */
+function printedRange(fields: InkBlock["fields"], i: number, selection: Span) {
   const { from, to, printedFrom, printedTo } = selection;
   const first = i === from.block ? from.field : 0;
   const last = i === to.block ? to.field : fields.length - 1;
@@ -83,11 +82,10 @@ export function createHighlights(
     const base = layer.getBoundingClientRect();
     const scale = currentScale(base);
     for (const [i, row] of painted) {
-      if (row.plan) continue;
       const hits = matchesInBlock(i);
       if (!hits.length) continue;
       for (const hit of hits) {
-        const field = row.element.querySelector('[data-ink-field="' + hit.field + '"]');
+        const field = row.querySelector('[data-ink-field="' + hit.field + '"]');
         const range = field && fieldRange(field, hit.from, hit.to);
         if (!range) continue;
         drawRange(searchMarks, base, scale, range, hit.active);
@@ -101,11 +99,11 @@ export function createHighlights(
     const base = layer.getBoundingClientRect();
     const scale = currentScale(base);
     for (const [i, row] of painted) {
-      if (row.plan || i < selection.from.block || i > selection.to.block) continue;
+      if (i < selection.from.block || i > selection.to.block) continue;
       const { fields, table } = paper.block(i);
       if (selection.cells && table) {
         const { top, bottom, left, right } = selection.cells;
-        for (const cell of row.element.querySelectorAll<HTMLTableCellElement>(
+        for (const cell of row.querySelectorAll<HTMLTableCellElement>(
           "[data-ink-table] td,[data-ink-table] th",
         )) {
           const row = cell.parentElement as HTMLTableRowElement;
@@ -123,7 +121,7 @@ export function createHighlights(
       const span = printedRange(fields, i, selection);
       if (!span) continue;
       const { first: sf, last: ef, from: lo, to: hi } = span;
-      for (const el of row.element.querySelectorAll("[data-ink-field],[data-ink-symbol]")) {
+      for (const el of row.querySelectorAll("[data-ink-field],[data-ink-symbol]")) {
         const symbol = el.getAttribute("data-ink-symbol");
         const f = symbol === null ? Number(el.getAttribute("data-ink-field")) : -1;
         if (symbol === null ? f < sf || f > ef : Number(symbol) < lo || Number(symbol) >= hi)

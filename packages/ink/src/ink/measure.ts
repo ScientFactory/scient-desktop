@@ -176,7 +176,7 @@ export function measureDocument(
       !!cuts?.some((cut, j) => cut !== previous?.[j])
     );
   }
-  // Interleave neither DOM reads nor canvas metrics with live row insertion.
+  // Do not interleave DOM reads with live row insertion.
   // Limit temporary nodes even on manuscripts consisting entirely of native rows.
   function measureRows(start: number, count: number) {
     const result = new Array<number>(count);
@@ -194,7 +194,7 @@ export function measureDocument(
     for (let slot = 0; slot < count; slot++) {
       const block = paper.block(start + slot);
       noteHeights[start + slot] = 0;
-      if (nativeLayout(block) || runInWidth(start + slot - 1)) {
+      if (nativeLayout(block)) {
         const el = styleRow(
           start + slot,
           semanticRow(block, width, protectedContent, size, undefined, renderMath),
@@ -204,17 +204,7 @@ export function measureDocument(
         pending.push({ slot, el });
         if (pending.length === 64) flush();
       } else {
-        result[slot] = block.tree
-          ? layout.measureHeight(
-              block.tree,
-              width,
-              size,
-              block.display,
-              paragraphLayout(start + slot),
-            )
-          : block.pageBreak
-            ? 0
-            : 36;
+        result[slot] = block.pageBreak ? 0 : 36;
       }
     }
     flush();
@@ -241,8 +231,8 @@ export function measureDocument(
   function estimateBlockHeight(i: number, prevHeight?: number, prevWidth?: number): number {
     const block = paper.block(i);
     if (block.pageBreak) return 0;
-    // Reuse Ink's text advances as an estimate for newly browser-shaped
-    // paragraphs. The DOM still supplies the final height during hydration.
+    // Text advances estimate a paragraph or a plain formula. The DOM still
+    // supplies the final height during hydration.
     if (!structuredLayout(block) && !runInWidth(i - 1)) {
       return block.tree
         ? layout.measureHeight(block.tree, width, size, block.display, paragraphLayout(i))
@@ -285,7 +275,7 @@ export function measureDocument(
       if (pending.length >= batchSize || (pending.length && performance.now() - started >= 3))
         break;
       const block = paper.block(i);
-      if (nativeLayout(block) || runInWidth(i - 1)) {
+      if (nativeLayout(block)) {
         const el = styleRow(
           i,
           semanticRow(block, width, protectedContent, size, undefined, renderMath),
@@ -294,11 +284,7 @@ export function measureDocument(
         el.style.visibility = "hidden";
         pending.push({ index: i, el });
       } else {
-        heights[i] = block.tree
-          ? layout.measureHeight(block.tree, width, size, block.display, paragraphLayout(i))
-          : block.pageBreak
-            ? 0
-            : 36;
+        heights[i] = block.pageBreak ? 0 : 36;
         measured[i] = 1;
       }
     }
@@ -336,7 +322,7 @@ export function measureDocument(
     const len = paper.length;
     let nativeCount = 0;
     for (let i = 0; i < len; i++) {
-      if (nativeLayout(paper.block(i)) || runInWidth(i - 1)) {
+      if (nativeLayout(paper.block(i))) {
         nativeCount++;
         if (nativeCount > SYNC_NATIVE_BUDGET) break;
       }
@@ -352,15 +338,11 @@ export function measureDocument(
     const sameCount = prevHeights?.length === len;
     for (let i = 0; i < len; i++) {
       const block = paper.block(i);
-      if (nativeLayout(block) || runInWidth(i - 1)) {
+      if (nativeLayout(block)) {
         heights[i] = estimateBlockHeight(i, sameCount ? prevHeights[i] : undefined, prevWidth);
         measured[i] = 0;
       } else {
-        heights[i] = block.tree
-          ? layout.measureHeight(block.tree, width, size, block.display, paragraphLayout(i))
-          : block.pageBreak
-            ? 0
-            : 36;
+        heights[i] = block.pageBreak ? 0 : 36;
         measured[i] = 1;
       }
     }

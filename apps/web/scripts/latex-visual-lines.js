@@ -1,4 +1,4 @@
-// Offline Playwright helper. Inject once before mounting the page, never in the editor bundle.
+// Offline Playwright helper. Inject once, never in the editor bundle.
 // Offsets are DOM UTF-16 indices into block.textContent, including hidden text.
 window.captureInkLines = function captureInkLines(block, originY) {
   const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
@@ -55,50 +55,7 @@ window.captureInkLines = function captureInkLines(block, originY) {
   return fragments;
 };
 
-// Canvas fallback DOM is only for accessibility. Record the text Ink actually
-// paints and its alphabetic baseline, resetting on each full row repaint.
-// These hooks are confined to the throwaway Playwright capture document.
-{
-  const painted = new WeakMap();
-  const context = CanvasRenderingContext2D.prototype;
-  const { clearRect, fillText } = context;
-  context.clearRect = function (...args) {
-    const result = clearRect.apply(this, args);
-    painted.delete(this.canvas);
-    return result;
-  };
-  context.fillText = function (value, x, y, ...rest) {
-    const result = fillText.call(this, value, x, y, ...rest);
-    // A newly created row can be painted before its first DOM insertion.
-    if (!value) return result;
-    const row = painted.get(this.canvas) ?? { text: "", lines: [] };
-    const metrics = this.measureText(value);
-    const start = row.text.length;
-    row.text += value;
-    row.lines.push([
-      start,
-      row.text.length,
-      y - metrics.actualBoundingBoxAscent,
-      y + metrics.actualBoundingBoxDescent,
-    ]);
-    painted.set(this.canvas, row);
-    return result;
-  };
-  window.captureInkRow = function (block, originY) {
-    if (!(block instanceof HTMLCanvasElement)) {
-      return { text: block.textContent, lines: window.captureInkLines(block, originY) };
-    }
-    const row = painted.get(block);
-    if (!row) {
-      if (block.textContent.trim() || block.getAttribute("aria-label")?.trim()) {
-        throw new Error("Missing canvas paint. Inject the helper before mounting Ink.");
-      }
-      return { text: "", lines: [] };
-    }
-    const origin = block.getBoundingClientRect().top - originY;
-    return {
-      text: row.text,
-      lines: row.lines.map(([a, b, top, bottom]) => [a, b, origin + top, origin + bottom]),
-    };
-  };
-}
+window.captureInkRow = (block, originY) => ({
+  text: block.textContent,
+  lines: window.captureInkLines(block, originY),
+});

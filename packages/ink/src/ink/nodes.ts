@@ -980,6 +980,13 @@ export function createNodeRenderer(
           }
           if (aligned) td.style.mathStyle = "normal";
           td.append(draw(cell, true));
+          if (!column && !aligned && n.env !== "plain") {
+            // TeX gives each matrix row the height and depth of a text line.
+            const strut = math("mspace");
+            strut.setAttribute("height", ".84em");
+            strut.setAttribute("depth", ".36em");
+            td.append(strut);
+          }
           tr.append(td);
         }
         grid.append(tr);

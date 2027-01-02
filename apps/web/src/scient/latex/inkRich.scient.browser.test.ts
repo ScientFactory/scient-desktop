@@ -407,32 +407,61 @@ it("keeps a large replacement within one history slot and restricts typing searc
   expect(f.source()).toBe(f.initial);
 });
 
-it("reuses evicted canvases with the new formula on a long scroll past prose", () => {
+it("keeps each formula on its own row and the page bounded on a long scroll past prose", () => {
   using f = mounted(
     Array.from({ length: 360 }, (_, j) =>
       j % 3 === 0 ? "\\[x_{" + j + "}\\]" : "Paragraph " + j,
     ).join("\r\n\r\n"),
   );
-  const seen = new Map<HTMLCanvasElement, number>();
-  let reused = 0;
+  const visited = new Set<number>();
   for (let block = 0; block < 360; block += 9) {
     f.view.goToBlock(block);
-    for (const row of f.host.querySelectorAll<HTMLElement>("[data-block]")) {
+    const rows = [...f.host.querySelectorAll<HTMLElement>("[data-block]")];
+    expect(rows.length).toBeLessThan(60);
+    expect(f.host.querySelectorAll("math")).toHaveLength(
+      rows.filter((row) => Number(row.dataset.block) % 3 === 0).length,
+    );
+    for (const row of rows) {
       const j = Number(row.dataset.block);
-      if (j % 3) {
-        expect(row.textContent).toBe("Paragraph " + j);
-        continue;
-      }
-      expect(row).toBeInstanceOf(HTMLCanvasElement);
-      expect(row.hasAttribute("aria-label")).toBe(false);
-      expect(row.querySelector("math")?.textContent).toBe("x" + j);
-      const canvas = row as HTMLCanvasElement;
-      if (seen.has(canvas) && seen.get(canvas) !== j) reused++;
-      seen.set(canvas, j);
+      expect(row.textContent).toBe(j % 3 ? "Paragraph " + j : "x" + j);
+      visited.add(j);
     }
   }
-  expect(reused).toBeGreaterThan(0);
-  expect(seen.size).toBeLessThan(100);
+  expect(visited.size).toBe(360);
+});
+
+it.each(["\\[\\sum\\]", "\\begin{equation}\\sum\\end{equation}"])(
+  "opens Source only from an uneditable display in %s",
+  async (display) => {
+    using f = mounted(display + "\r\n\r\n\\[\\alpha+x\\]");
+    const row = (i: number) => f.host.querySelector<HTMLElement>('[data-block="' + i + '"]')!;
+    expect(f.paper.block(0).fields).toHaveLength(0);
+    await userEvent.click(row(0));
+    expect(f.opened).toEqual([f.initial.indexOf(display)]);
+    await userEvent.click(row(1).querySelector("math")!, { position: { x: 2, y: 8 } });
+    expect(f.opened).toHaveLength(1);
+    expect(f.input.value).toBe("+x");
+  },
+);
+
+it("scrolls a wide plain display to the caret without widening the page", async () => {
+  using f = mounted(
+    "\\[" + Array.from({ length: 90 }, (_, j) => "x_{" + j + "}").join("+") + "\\]",
+  );
+  const row = f.host.querySelector<HTMLElement>('[data-block="0"]')!;
+  const page = f.host.querySelector<HTMLElement>("[data-scient-ink]")!;
+  const width = page.scrollWidth;
+  const last = f.paper.block(0).fields.length - 1;
+  f.view.goToBlock(0);
+  await userEvent.click(row, { position: { x: 4, y: row.offsetHeight / 2 } });
+  await userEvent.keyboard("{Tab>" + last + "/}");
+  expect(f.input.value).toBe("89");
+  expect(row.scrollLeft).toBeGreaterThan(0);
+  const caret = f.input.getBoundingClientRect().left;
+  const box = row.getBoundingClientRect();
+  expect(caret).toBeGreaterThanOrEqual(box.left);
+  expect(caret).toBeLessThanOrEqual(box.right + 1);
+  expect(page.scrollWidth).toBe(width);
 });
 
 it.each(["\\begin{equation}\r\nx+\r\n\\end{equation}", "$x+$", "$\\frac{x+}{2}$"])(

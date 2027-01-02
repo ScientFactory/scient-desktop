@@ -1,4 +1,3 @@
-import { createLayout } from "@scientfactory/ink/ink/layout";
 import { semanticRow } from "@scientfactory/ink/ink/semantic";
 import {
   compileScientex,
@@ -171,10 +170,10 @@ it.each(["^", "_"])("keeps a leading %s script attached without painting a vacan
   try {
     const anchor = row.querySelector("[data-ink-boundary]")!;
     expect(anchor.getBoundingClientRect().width).toBeLessThanOrEqual(1);
-    expect(row.querySelectorAll(".ink-empty-slot")).toHaveLength(1);
-    const canvas = document.createElement("canvas");
-    const line = createLayout(canvas.getContext("2d")!).layout(block.tree!, 500, 16);
-    expect(line.stops.filter((stop) => stop.vacantWidth)).toHaveLength(1);
+    const vacant = row.querySelectorAll(".ink-empty-slot");
+    expect(vacant).toHaveLength(1);
+    expect(vacant[0]!.contains(anchor)).toBe(false);
+    expect(vacant[0]!.getBoundingClientRect().width).toBeGreaterThan(5);
     const field = Number(anchor.getAttribute("data-ink-field"));
     const point = { block: 0, field, caret: 0 };
     const before = edit.source();

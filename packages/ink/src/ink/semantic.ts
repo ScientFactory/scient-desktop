@@ -5,14 +5,13 @@ import { createNodeRenderer, type MathRenderer, formulaElement } from "./nodes";
 import { renderBody } from "./blocks";
 import { renderSlideOutline, renderSlideTitle } from "./slides";
 
-// The browser shapes, wraps and edits all prose, and computes table spans.
-// Only a display formula with no structure around it is drawn on canvas.
+// The browser lays out every row with content: prose, formulas and tables.
 export function nativeLayout(b: InkBlock) {
-  return !!b.paragraph || !!b.richParagraph || structuredLayout(b);
+  return !!b.tree || structuredLayout(b);
 }
 
 // A field index addresses a display run even inside a fraction in a merged
-// cell. Canvas advances cannot estimate the height of these blocks.
+// cell. Text advances cannot estimate the height of these blocks.
 export function structuredLayout(b: InkBlock) {
   return (
     !!b.statement ||
@@ -637,6 +636,10 @@ export function semanticRow(
     }
   if (b.statement?.environment === "proof") el.dataset.inkProof = "";
   if (b.display && !b.equationNumber && el.firstElementChild?.localName === "math") {
+    // Halfway between TeX's short and full skips. The choice depends on where
+    // the line above ends, which is unknown here.
+    el.style.paddingBlock = ".5em";
+    el.style.setProperty("--ink-align-padding", ".24em");
     el.dataset.inkScrollable = "";
     el.style.overflowX = "auto";
     el.style.scrollbarWidth = "none";

@@ -1,6 +1,5 @@
 import { expect, it, vi } from "vite-plus/test";
 import { mountInk } from "@scientfactory/ink";
-import { createLayout } from "@scientfactory/ink/ink/layout";
 import { createInkSession } from "./scientTeX/inkDocument";
 import { createMathRenderer } from "./scientTeX/mathRenderer";
 import { rangeFixture } from "./scientTeXRangeFixture";
@@ -200,20 +199,10 @@ it("sets the atoms of inline and display formulas at TeX's distances", async () 
       using f = formula(shown, "'Latin Modern Roman',serif");
       await Promise.all([...document.fonts].map((face) => face.load().catch(() => undefined)));
       const math = f.host.querySelector("math")!;
-      let across: number;
-      if (math.closest("canvas")) {
-        // A plain display is painted, and its MathML only describes it.
-        const ctx = document.createElement("canvas").getContext("2d")!;
-        ctx.textRendering = "geometricPrecision";
-        const { glyphs } = createLayout(ctx).layout(f.paper.block(0).tree!, 800, 20, true);
-        const x = (text: string) => glyphs.find((glyph) => glyph.text === text)!.x;
-        across = (x(to!) - x(from!)) / 20;
-      } else {
-        const atoms = [...math.querySelectorAll("mi")];
-        const x = (text: string) =>
-          atoms.find((atom) => atom.textContent === text)!.getBoundingClientRect().left;
-        across = (x(to!) - x(from!)) / parseFloat(getComputedStyle(math).fontSize);
-      }
+      const atoms = [...math.querySelectorAll("mi")];
+      const x = (text: string) =>
+        atoms.find((atom) => atom.textContent === text)!.getBoundingClientRect().left;
+      const across = (x(to!) - x(from!)) / parseFloat(getComputedStyle(math).fontSize);
       expect(Math.abs(across - distance), `${shown}: ${across}`).toBeLessThan(0.02);
     }
 });
@@ -238,6 +227,24 @@ it("preserves display style locally within a cases cell and stacks a multi-line 
   expect(getComputedStyle(op.closest("mtd")!.nextElementSibling!).mathStyle).toBe("compact");
   expect(f.host.querySelector("[data-ink-chip]")).toBeNull();
 });
+
+it.each([raw`\[%\]`, raw`\begin{equation}%\end{equation}`])(
+  "sets matrix and cases rows one text line apart in %s",
+  (display) => {
+    for (const env of ["pmatrix", "cases"]) {
+      const grid = String.raw`\begin{${env}}a&b\\c&e\end{${env}}`;
+      using f = formula(
+        display.replace("%", () => grid),
+        "'Latin Modern Roman',serif",
+      );
+      const [a, , c] = [...f.host.querySelectorAll("mi")];
+      const em = parseFloat(getComputedStyle(a!).fontSize);
+      const pitch = (c!.getBoundingClientRect().top - a!.getBoundingClientRect().top) / em;
+      expect(pitch, env).toBeGreaterThan(1.15);
+      expect(pitch, env).toBeLessThan(1.35);
+    }
+  },
+);
 
 it("places explicit operator limits even when they differ from the surrounding style", () => {
   using f = formula("Inline $\\sum\\limits_{i=1}^n x_i$.\r\n\r\n\\[\\sum\\nolimits_{j=0}^k y_j\\]");

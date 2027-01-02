@@ -1,31 +1,71 @@
 import { expect, it } from "vite-plus/test";
+import { userEvent } from "vitest/browser";
 import { createLayout } from "@scientfactory/ink/ink/layout";
-import { renderInkBlock } from "@scientfactory/ink";
+import { fieldRange } from "@scientfactory/ink/ink/fieldRange";
+import { mountInk, renderInkBlock } from "@scientfactory/ink";
 import { createScientexSession } from "@scientfactory/scientex";
 
-it("justifies wrapped lines with identical stops and measurement, retaining the short last line", () => {
+it("justifies wrapped lines, places the caret at each letter and keeps the short last line", async () => {
   const body =
     "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau omega";
   const session = createScientexSession(
     "\\documentclass{article}\n\\begin{document}\n" + body + "\n\\end{document}",
   );
-  const tree = session.paper.block(0).tree!;
   const spacing = session.paper.paragraphLayout!(0)!;
   expect(spacing.justify).toBe(true);
-  const layout = createLayout(document.createElement("canvas").getContext("2d")!, "monospace");
-  const plan = layout.layout(tree, 450, 16, false, spacing);
-  expect(plan.height).toBe(layout.measureHeight(tree, 450, 16, false, spacing));
-  expect(plan.stops.map((s) => s.offset)).toEqual(
-    Array.from({ length: body.length + 1 }, (_, i) => i),
-  );
-  const firstY = plan.stops[0]!.y;
-  expect(plan.stops[0]!.x).toBe(24);
-  expect(plan.stops.findLast((s) => s.y === firstY)!.x).toBeCloseTo(450, 4);
-  expect(plan.stops.find((s) => s.y > firstY)!.x).toBe(0);
-  expect(plan.stops.at(-1)!.x).toBeLessThan(450);
-  for (const glyph of plan.glyphs) {
-    expect(plan.stops[glyph.offset]!.x).toBeCloseTo(glyph.x, 4);
-    expect(glyph.text).toEqual(body[glyph.offset]);
+  const host = document.createElement("div");
+  host.style.cssText =
+    "position:relative;width:450px;height:600px;overflow:auto;scrollbar-width:none;--scient-latex-font-family:monospace";
+  document.body.append(host);
+  const view = mountInk(host, session.paper, {
+    scrollContainer: host,
+    toolbar: false,
+    pageMetrics: {
+      paperWidth: 450,
+      paperHeight: 600,
+      marginLeft: 0,
+      marginRight: 0,
+      marginTop: 0,
+      marginBottom: 0,
+      gap: 0,
+      fontSize: 16,
+    },
+    writing: "Text",
+    formula: "Formula",
+    protectedContent: "Protected",
+    refused: "Refused",
+    unstored: "Unstored",
+    editing: () => {},
+    hold: () => true,
+  });
+  try {
+    const row = host.querySelector<HTMLElement>('[data-block="0"]')!;
+    const field = row.querySelector('[data-ink-field="0"]')!;
+    const origin = row.getBoundingClientRect().left;
+    const letters = Array.from(body, (letter, offset) => {
+      const range = fieldRange(field, offset, offset + 1)!;
+      expect(range.toString()).toBe(letter);
+      const rect = range.getBoundingClientRect();
+      return { letter, offset, left: rect.left - origin, right: rect.right - origin, y: rect.top };
+    }).filter(({ letter }) => letter !== " ");
+    const first = letters.filter((letter) => letter.y === letters[0]!.y);
+    const next = letters.find((letter) => letter.y > letters[0]!.y)!;
+    expect(first[0]!.left).toBeCloseTo(24, 0);
+    expect(Math.abs(first.at(-1)!.right - 450)).toBeLessThan(1);
+    expect(next.left).toBeCloseTo(0, 0);
+    expect(letters.at(-1)!.right).toBeLessThan(440);
+    const input = host.querySelector("textarea")!;
+    for (const { offset, left, y } of letters.filter((_, i) => i % 9 === 0)) {
+      await userEvent.click(host, { position: { x: left + 1, y: y + 8 } });
+      expect(input.selectionStart).toBe(offset);
+    }
+    // The estimate used before a row is laid out is within one line.
+    const layout = createLayout(document.createElement("canvas").getContext("2d")!, "monospace");
+    const estimate = layout.measureHeight(session.paper.block(0).tree!, 450, 16, false, spacing);
+    expect(Math.abs(estimate - row.offsetHeight)).toBeLessThan(20);
+  } finally {
+    view.unmount();
+    host.remove();
   }
 });
 

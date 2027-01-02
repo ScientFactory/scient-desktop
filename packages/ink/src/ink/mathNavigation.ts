@@ -1,4 +1,4 @@
-// DOM math has no canvas stops. Follow the innermost fraction or script
+// Follow the innermost fraction or script
 // before crossing into another row of the same matrix.
 export function verticalMathField(field: Element, up: boolean, x: number) {
   let branch = field;

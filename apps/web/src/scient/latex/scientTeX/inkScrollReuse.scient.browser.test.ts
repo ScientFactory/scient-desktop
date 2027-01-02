@@ -4,7 +4,6 @@ import { expect, it } from "vite-plus/test";
 import { userEvent } from "vitest/browser";
 import "../scient-latex.css";
 
-// Only unnumbered display math is still drawn as a bitmap.
 const mixedRows = () =>
   Array.from({ length: 240 }, (_, i) =>
     i % 4 === 0 ? "\\[\\frac{1}{2}+x_{" + i + "}\\]" : "Ordinary paragraph " + i + ".",
@@ -43,37 +42,42 @@ function mountRows(paragraphs: string[]) {
   return { session, host, view };
 }
 
-it("reuses formula bitmaps without carrying math or selection into a different row", async () => {
+it("rebuilds scrolled formulas without carrying math or selection into a different row", async () => {
   const paragraphs = mixedRows();
   const { session, host, view } = mountRows(paragraphs);
-  const canvas = (i: number) =>
-    host.querySelector<HTMLCanvasElement>('canvas[data-block="' + i + '"]')!;
+  const row = (i: number) => host.querySelector<HTMLElement>('[data-block="' + i + '"]')!;
+  const marks = (kind: string) =>
+    [...host.querySelectorAll<HTMLElement>(kind)].map((mark) => mark.getBoundingClientRect());
+  const over = (rect: DOMRect, i: number) => {
+    const box = row(i).getBoundingClientRect();
+    return rect.top < box.bottom && rect.bottom > box.top;
+  };
   try {
     await document.fonts.ready;
-    const first = canvas(0);
-    const bitmap = first.toDataURL();
-    const neighbor = canvas(4).toDataURL();
-    expect(neighbor).not.toBe(bitmap);
-    const seen = new Set<HTMLCanvasElement>();
+    const formula = row(0).outerHTML;
+    const neighbor = row(4).outerHTML;
     for (let y = 0; y < host.scrollHeight; y += 300) {
       view.setScrollTop(y);
-      for (const row of host.querySelectorAll<HTMLElement>("[data-block]")) {
-        const index = Number(row.dataset.block);
-        if (index % 4 === 0) {
-          expect(row).toBeInstanceOf(HTMLCanvasElement);
-          seen.add(row as HTMLCanvasElement);
-          expect(row.getAttribute("aria-label")).toBeNull();
-          expect(row.querySelector("math")?.textContent).toBe("12+x" + index);
-        } else {
-          expect(row.textContent).toBe(paragraphs[index]);
-          expect(row.querySelector("math")).toBeNull();
-        }
+      for (const el of host.querySelectorAll<HTMLElement>("[data-block]")) {
+        const index = Number(el.dataset.block);
+        // One formula, both seen and read aloud.
+        expect(el.querySelectorAll("math")).toHaveLength(index % 4 === 0 ? 1 : 0);
+        expect(el.closest("canvas,[aria-hidden]")).toBeNull();
+        expect(el.textContent).toBe(index % 4 === 0 ? "12+x" + index : paragraphs[index]);
       }
     }
-    expect(seen.size).toBeLessThan(paragraphs.length / 4);
     view.setScrollTop(0);
-    expect(canvas(0).toDataURL()).toBe(bitmap);
-    expect(canvas(4).toDataURL()).toBe(neighbor);
+    expect(row(0).outerHTML).toBe(formula);
+    expect(row(4).outerHTML).toBe(neighbor);
+    view.find("x");
+    const found = marks("[data-scient-markdown-search-match]");
+    expect(found.some((rect) => over(rect, 0))).toBe(true);
+    for (const rect of found.filter((rect) => over(rect, 0)))
+      expect(rect.left).toBeGreaterThan(
+        row(0).querySelector("mfrac")!.getBoundingClientRect().right,
+      );
+    view.clearFind();
+    expect(marks("[data-scient-markdown-search-match]")).toHaveLength(0);
     view.goToBlock(0);
     view.focus();
     await userEvent.keyboard("{ArrowRight}");
@@ -81,22 +85,30 @@ it("reuses formula bitmaps without carrying math or selection into a different r
     expect(input.value).toBe("1");
     input.setSelectionRange(0, 1);
     input.dispatchEvent(new Event("selectionchange"));
-    const selected = canvas(0).toDataURL();
-    expect(selected).not.toBe(bitmap);
+    const numerator = () => {
+      const [rect, ...rest] = marks("[data-ink-selection]");
+      expect(rest).toHaveLength(0);
+      const digit = row(0).querySelector("mfrac")!.firstElementChild!.getBoundingClientRect();
+      expect(rect!.left).toBeCloseTo(digit.left, 0);
+      expect(rect!.right).toBeCloseTo(digit.right, 0);
+      expect(over(rect!, 0)).toBe(true);
+      expect(over(rect!, 4)).toBe(false);
+    };
+    numerator();
     view.setScrollTop(host.scrollHeight);
     view.setScrollTop(0);
-    expect(canvas(0).toDataURL()).toBe(selected);
-    expect(canvas(4).toDataURL()).toBe(neighbor);
+    numerator();
+    expect(row(4).outerHTML).toBe(neighbor);
     expect(session.paper.replace(0, { block: 0, field: 1, caret: 1 }, "7")).toBe(true);
-    expect(canvas(0).querySelector("math")?.textContent).toBe("72+x0");
-    // A bitmap kept while its row is away must not survive an undo.
-    const away = canvas(4);
+    expect(row(0).querySelector("math")?.textContent).toBe("72+x0");
+    // A row that leaves the window must not survive an undo.
+    const away = row(4);
     view.setScrollTop(host.scrollHeight);
     expect(away.isConnected).toBe(false);
     expect(view.history(false)).toBe(true);
     view.setScrollTop(0);
-    expect(canvas(0).querySelector("math")?.textContent).toBe("12+x0");
-    expect(canvas(4).toDataURL()).toBe(neighbor);
+    expect(row(0).querySelector("math")?.textContent).toBe("12+x0");
+    expect(row(4).outerHTML).toBe(neighbor);
   } finally {
     view.unmount();
     host.remove();
