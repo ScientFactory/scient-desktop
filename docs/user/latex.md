@@ -150,6 +150,12 @@ In Visual's main text, press Ctrl+Home or Ctrl+End to move to the first or
 last editable text. On a Mac, use Command+Up or Command+Down. Hold Shift to
 select to that point. Inside a table cell, the keys stay within the cell.
 
+If Visual cannot resolve an included file, you may still be able to correct
+plain text in a paragraph that belongs to one known file. Formatting, formulas
+and structural changes need more context. Use **Source** for those edits or
+resolve the include first. If Visual cannot tell which files supply the text,
+it keeps the document read-only.
+
 Visual tries to reopen where you left off during the current session. For a
 paper with several files, Scient first finds and reads the included chapters.
 It shows the text around your reading position once the formulas on that

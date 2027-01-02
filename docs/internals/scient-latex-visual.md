@@ -2,7 +2,7 @@
 
 Owner: Yaacov
 
-Updated: 2027-01-01
+Updated: 2027-01-02
 
 ## Purpose and scope
 
@@ -25,6 +25,8 @@ retains the earlier control map and construct-specific cases for regression
 review. This page owns the current architecture and expected
 behavior. The [performance guide](scient-latex-visual-performance.md) defines
 what to measure and how to report regressions.
+
+Read [design decisions and their limits](scient-latex-visual-decisions.md) for the reasons behind these boundaries and when to change them.
 
 ## Component ownership
 
