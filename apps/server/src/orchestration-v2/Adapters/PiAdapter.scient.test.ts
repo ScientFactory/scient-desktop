@@ -1714,7 +1714,7 @@ describe("PiAdapter Recovery", () => {
   )("$caseTitle", ({ error }) => expectModelFailure(error, piContextErrorMessage(error)));
 
   it.effect.each(
-    ["context-limit", "extension-error", "continue"].map((failure) => ({
+    ["context-limit", "extension-error", "process-exit", "continue"].map((failure) => ({
       caseTitle: `settles guarded native Pi context recovery after ${failure}`,
       failure,
     })),
@@ -1740,7 +1740,8 @@ describe("PiAdapter Recovery", () => {
           event.turnItem.type === "system_notice" &&
           event.turnItem.message === "scient:context-recovery: compacting",
       );
-      yield* fake.emit({ type: "agent_settled" });
+      // Pi compacts by aborting the request it has not sent yet.
+      yield* fake.emit({ type: "agent_settled", aborted: true });
       yield* fake.takeRequest("get_state");
       yield* fake.emit({
         type: "extension_ui_request",
@@ -1767,6 +1768,7 @@ describe("PiAdapter Recovery", () => {
           event: "send_message",
           error: "synthetic continuation failure",
         });
+      else if (failure === "process-exit") yield* fake.closeStdout;
       else {
         yield* fake.emit({ type: "agent_start" });
         yield* fake.emit({ type: "message_start", message: { role: "assistant" } });
@@ -1786,7 +1788,7 @@ describe("PiAdapter Recovery", () => {
           terminal.status === (failure === "continue" ? "completed" : "failed"),
       );
       if (terminal.type === "turn.terminal" && terminal.status === "failed")
-        assert.include(terminal.failure.message, "Saved");
+        assert.include(terminal.failure.message, failure === "process-exit" ? "exited" : "Saved");
       assert.equal(observed.filter((event) => event.type === "turn.terminal").length, 1);
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );

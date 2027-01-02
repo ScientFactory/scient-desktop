@@ -1,3 +1,4 @@
+import type { TiptapEditorHTMLElement } from "@tiptap/core";
 import type { MathfieldElement } from "mathlive";
 
 const pending = new WeakMap<MathfieldElement, () => void>();
@@ -29,7 +30,11 @@ export function focusAdmittedMathField(math: MathfieldElement, fallback: HTMLEle
     if (event.target === math || math.contains(event.target)) {
       if (newer?.isConnected) {
         event.stopImmediatePropagation();
-        newer.focus({ preventScroll: true });
+        // Focusing an editor's element puts the browser caret at its start, and the editor moves
+        // it back 20 ms later: a key in between would type there. Its view restores the caret.
+        const view = (newer as TiptapEditorHTMLElement).editor?.view;
+        if (view) view.focus();
+        else newer.focus({ preventScroll: true });
       }
     } else newer = event.target;
   };

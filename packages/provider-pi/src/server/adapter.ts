@@ -2364,7 +2364,10 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           const turn = extensionOutputTurn(state);
           const message = recordString(event, "message") ?? "";
           if (turn === null || message.length === 0) return;
-          if (message.startsWith("scient:context-recovery:")) turn.contextRecoveryPending = true;
+          if (message.startsWith("scient:context-recovery:")) {
+            turn.contextRecoveryPending = true;
+            turn.nativeAborted = false; // SCIENT-FORK: see `agent_settled`.
+          }
           if (message.startsWith("scient:context-limit:")) {
             turn.contextRecoveryPending = false;
             turn.failure = makeProviderFailure({
@@ -3529,7 +3532,9 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               return;
             }
             if (turn !== null) {
-              turn.nativeAborted = event["aborted"] === true;
+              // SCIENT-FORK: context recovery aborts Pi's request itself, which interrupts nothing.
+              // A user's Stop sets `interrupted`.
+              turn.nativeAborted = event["aborted"] === true && !turn.contextRecoveryPending;
               turn.settleWhenIdle = true;
               turn.settleProbeGeneration += 1;
               if (
@@ -5418,7 +5423,8 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                 if (adoptedWork !== null) {
                   for (const record of adoptedWork.records) {
                     if (joiningWork && record["type"] === "agent_settled") {
-                      activeTurn.nativeAborted = record["aborted"] === true;
+                      activeTurn.nativeAborted =
+                        record["aborted"] === true && !activeTurn.contextRecoveryPending; // SCIENT-FORK
                       activeTurn.settleWhenIdle = true;
                       continue;
                     }

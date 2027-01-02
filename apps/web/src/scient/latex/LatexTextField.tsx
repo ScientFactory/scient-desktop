@@ -166,28 +166,29 @@ export function LatexTextField({
     at: number;
   } | null>(null);
   const notice = useLatexActionNotice();
-  const refuseBlankLine = useStableCallback(() =>
-    notice(m(msg("This edit is unavailable in Visual. Edit this part in Source."))),
-  );
+  const [publication] = useState(() => createEditorBackgroundTask(180));
+  const refuseBlankLine = useStableCallback(() => {
+    // Accepting text clears the notice, so the text typed before this is published first.
+    publication.flush();
+    notice(m(msg("This edit is unavailable in Visual. Edit this part in Source.")));
+  });
   const composing = useRef(false);
   // The text and selection a composition started from.
   const beforeComposition = useRef<{ text: string; start: number; end: number } | null>(null);
   /**
    * Puts back what the field held `before` an input that left a blank line, such as a word
-   * deleted between two line ends; true when it did.
+   * deleted between two line ends; true when it did, and the caller then says so.
    */
-  const refuseBlankResult = (
+  const undoBlankResult = (
     element: HTMLTextAreaElement,
     before: { text: string; start: number; end: number } | null,
   ) => {
     if (prose !== true || !latexGainsBlankLine(element.value, before?.text ?? draft)) return false;
     element.value = before?.text ?? draft;
     if (before) element.setSelectionRange(before.start, before.end);
-    refuseBlankLine();
     return true;
   };
   const field = useRef<HTMLTextAreaElement>(null);
-  const [publication] = useState(() => createEditorBackgroundTask(180));
   const cancelJournal = useRef<(() => void) | null>(null);
   const publish = useRef(onValueChange);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps a ref mirroring the publish callback for deferred publication to call
@@ -479,8 +480,9 @@ export function LatexTextField({
       onChange={(event) => {
         const element = event.currentTarget;
         // What was typed before a refused input stays pending.
-        if (!composing.current && refuseBlankResult(element, beforeInput.current)) {
+        if (!composing.current && undoBlankResult(element, beforeInput.current)) {
           beforeInput.current = null;
+          refuseBlankLine();
           return;
         }
         const text = element.value;
@@ -508,13 +510,15 @@ export function LatexTextField({
         const element = event.currentTarget;
         // Composed text becomes prose once the composition ends.
         if (prose) latexProseCompositionEnd(element, event.data);
-        const refused = refuseBlankResult(element, beforeComposition.current);
+        const refused = undoBlankResult(element, beforeComposition.current);
         beforeComposition.current = null;
         const text = element.value;
         // A refused composition is taken back, as Undo would.
         if (refused) retain(text, null, "undo");
         else retain(text, text === pending.current?.text ? latexKeptAll(text.length) : null);
         schedule();
+        // Starting the composition held back the text before it, which goes first here too.
+        if (refused) refuseBlankLine();
         onCompositionEnd?.(event);
       }}
       onBlur={(event) => {
