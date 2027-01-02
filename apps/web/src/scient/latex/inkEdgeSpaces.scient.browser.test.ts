@@ -34,8 +34,11 @@ it.each(["Target", "Plain"])("types words after %s with the keyboard", async (wo
     await userEvent.keyboard("two words");
     expect(doc.source()).toBe(source.replace(word, word + " two words"));
     expect(host.textContent).not.toContain("Refused");
-    for (let i = 0; i < 10; i++) expect(view.history(false)).toBe(true);
+    expect(view.history(false)).toBe(true);
     expect(doc.source()).toBe(source);
+    expect(doc.paper.canUndo).toBe(false);
+    expect(view.history(true)).toBe(true);
+    expect(doc.source()).toBe(source.replace(word, word + " two words"));
   } finally {
     view.unmount();
     host.remove();

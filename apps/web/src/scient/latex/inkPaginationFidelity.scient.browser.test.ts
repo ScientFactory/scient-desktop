@@ -310,9 +310,13 @@ it("edits a generated heading argument without overwriting the template", async 
   await userEvent.keyboard("{Home}Wide");
   expect(f.source()).toBe(f.initial.replace("{A}", "{WideA}"));
   expect(check()).toBeGreaterThan(before);
-  for (let i = 0; i < 4; i++) expect(f.view.history(false)).toBe(true);
+  expect(f.view.history(false)).toBe(true);
   expect(f.source()).toBe(f.initial);
   expect(check()).toBeCloseTo(before, 1);
+  expect(f.paper.canUndo).toBe(false);
+  expect(f.view.history(true)).toBe(true);
+  expect(f.source()).toBe(f.initial.replace("{A}", "{WideA}"));
+  expect(check()).toBeGreaterThan(before);
 });
 
 it("keeps figure numbering separate from the editable caption and its undo history", () => {

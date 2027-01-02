@@ -942,6 +942,8 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
     )
       input.scrollIntoView({ block: "nearest", inline: "nearest" });
   }
+  // The last typed insertion. Choosing another caret ends its undo step.
+  let typing: { group: object; until: number; revision: number; point: InkPoint } | undefined;
   function choose(p: InkPoint, reveal = true) {
     const fields = paper.block(p.block).fields;
     const field = fields[p.field];
@@ -949,6 +951,7 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
     verticalColumn = undefined;
     atLineEnd = false;
     scopeHistory = [];
+    typing = undefined;
     const previous = active;
     const hadSelection = !!selection;
     selection = undefined;
@@ -2171,8 +2174,11 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
       e.preventDefault();
       return;
     }
-    if (key.startsWith("arrow") || key === "home" || key === "end" || key === "tab")
+    if (key.startsWith("arrow") || key === "home" || key === "end" || key === "tab") {
       enteredContent = true;
+      // Moving away and back can leave the caret where it was. The next word is still a new edit.
+      typing = undefined;
+    }
     const extending = e.shiftKey && !!paper.selection;
     const plain = !e.altKey && !e.metaKey && !e.ctrlKey;
     if (plain && (key === "arrowup" || key === "arrowdown") && (extending || !e.shiftKey)) {
@@ -2489,9 +2495,6 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
       overflow: "auto",
     });
   }
-  let typing:
-    | { group: object; until: number; revision: number; block: number; caret: number }
-    | undefined;
   function commit(event?: Event) {
     if (isReadOnly || detached || !active || composing) {
       if (composing && prose.active) prose.fitComposition();
@@ -2535,8 +2538,7 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
             group,
             until: performance.now() + 750,
             revision: version,
-            block: active.block,
-            caret: input.selectionEnd,
+            point: { ...active, caret: input.selectionEnd },
           };
         return;
       }
@@ -2602,7 +2604,6 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
       const after = input.value.slice(caret);
       if (
         !field.math &&
-        !field.cell &&
         data &&
         from >= 0 &&
         input.value === original.slice(0, from) + data + after &&
@@ -2610,20 +2611,23 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
         original.endsWith(after)
       ) {
         const now = performance.now();
-        const block = active.block;
+        const point = { ...active, caret };
         // Typing over a selection begins a new edit, undone with what follows.
         const inserted = original.length === from + after.length;
         const group =
           inserted &&
           typing &&
-          typing.block === block &&
+          typing.point.block === point.block &&
+          typing.point.field === point.field &&
+          typing.point.caret === from &&
           typing.revision === version &&
-          typing.caret === from &&
           now < typing.until
             ? typing.group
             : {};
-        typing = { group, block, revision: version + 1, caret, until: now + 750 };
-        if (paper.replace(version, { ...active, caret }, input.value, group)) return;
+        if (paper.replace(version, point, input.value, group)) {
+          typing = { group, point, revision: version, until: now + 750 };
+          return;
+        }
       } else if (paper.replace(version, { ...active, caret }, input.value)) return;
     }
     refused = true;

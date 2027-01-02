@@ -1238,7 +1238,13 @@ export function createClipboard(
   // A literal edit stays inside one source field. Reuse typing's projection
   // and neighbor checks when a container cannot be parsed in isolation.
   // Undefined means no applicable edit. A rejected commit must never retry.
-  function literalEdit(entry: Entry, from: InkPoint, to: InkPoint, text: string) {
+  function literalEdit(
+    entry: Entry,
+    from: InkPoint,
+    to: InkPoint,
+    text: string,
+    typingGroup?: object,
+  ) {
     if (from.block !== to.block || from.field !== to.field || entry.view.listing) return;
     const field = entry.view.fields[from.field];
     if (!field) return;
@@ -1258,11 +1264,25 @@ export function createClipboard(
     );
     if (!changed) return;
     const { next, point } = changed;
-    return commit({
-      at: from.block,
-      before: { point: from, items: [entry] },
-      after: { point, items: [next] },
-    });
+    const offset = entry.ranges[from.field]!;
+    const group = field.math ? undefined : typingGroup;
+    return commit(
+      {
+        at: from.block,
+        ...(group
+          ? {
+              selection: {
+                prefix: offset + from.caret,
+                suffix: entry.source.length - offset - to.caret,
+              },
+            }
+          : {}),
+        before: { point: from, items: [entry] },
+        after: { point, items: [next] },
+      },
+      undefined,
+      group,
+    );
   }
 
   function replaceSelection(
@@ -1277,7 +1297,7 @@ export function createClipboard(
     const left = blocks[from.block]!,
       right = blocks[to.block]!;
     if (unit !== "block" && left.view.fields[from.field]?.address)
-      return literalEdit(left, from, to, text) ?? false;
+      return literalEdit(left, from, to, text, typingGroup) ?? false;
     const acrossRuns =
       unit === undefined && from.block === to.block && from.field !== to.field && isProse(left);
     // Quote only literal prose. Keep command input, math and rich clipboard
@@ -1321,12 +1341,16 @@ export function createClipboard(
         if (!item?.view.tree) return false;
         items.push(item);
       }
-      return commit({
-        at: from.block,
-        selection: { prefix: prefix.length, suffix: suffix.length },
-        before: { point: { ...from }, items: blocks.slice(from.block, to.block + 1) },
-        after: { items, point: { block: from.block + last, field: 0, caret } },
-      });
+      return commit(
+        {
+          at: from.block,
+          selection: { prefix: prefix.length, suffix: suffix.length },
+          before: { point: { ...from }, items: blocks.slice(from.block, to.block + 1) },
+          after: { items, point: { block: from.block + last, field: 0, caret } },
+        },
+        undefined,
+        from.block === to.block && items.length === 1 ? typingGroup : undefined,
+      );
     }
     if (
       !text &&
@@ -1359,7 +1383,7 @@ export function createClipboard(
       unit === undefined &&
       (left.view.table || left.view.slide || left.block.node.type === "latexRawBlock")
     ) {
-      const result = literalEdit(left, from, to, text);
+      const result = literalEdit(left, from, to, text, typingGroup);
       if (result !== undefined) return result;
     }
     // A paragraph break in a literal run needs a separate compiled entry
@@ -1472,10 +1496,7 @@ export function createClipboard(
           },
         },
         undefined,
-        acrossRuns &&
-          !cell &&
-          !left.view.fields[from.field]?.math &&
-          !left.view.fields[to.field]?.math
+        !left.view.fields[from.field]?.math && !left.view.fields[to.field]?.math
           ? typingGroup
           : undefined,
       );

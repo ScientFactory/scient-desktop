@@ -115,6 +115,8 @@ function sameOwner(a: SourceOwner, b: SourceOwner) {
       }))
   );
 }
+/** A field edit in block coordinates. `tail` counts unchanged UTF-16 units after the caret. */
+type FieldEdit = { from: number; to: number; text: string; tail?: number | undefined };
 function joined(items: Entry[]) {
   return items.map((item, i) => item.source + (i === items.length - 1 ? "" : item.gap)).join("");
 }
@@ -313,7 +315,8 @@ export function createInkSession(
     }
     return (
       previous.at === step.at &&
-      previous.after.items[0] === step.before.items[0] &&
+      previous.after.items.length === step.before.items.length &&
+      previous.after.items.every((item, i) => item === step.before.items[i]) &&
       previous.after.point.field === step.before.point.field &&
       previous.after.point.caret === step.before.point.caret
     );
@@ -353,6 +356,7 @@ export function createInkSession(
             previous.fieldRange.from === step.fieldRange.from
           )
             combined.fieldRange = { ...previous.fieldRange, afterEnd: step.fieldRange.afterEnd };
+          if (invocationEdits.has(previous)) invocationEdits.add(combined);
         }
         inverseDeltas.set(combined, delta);
         merged = { delta: lastDelta, prefix: inverse.removed };
@@ -373,12 +377,7 @@ export function createInkSession(
     writing = false;
   const stale = initial.source !== doc.source;
   const observers = new Set<Parameters<InkDocument["subscribe"]>[0]>();
-  function write(
-    step: Step,
-    action: "edit" | "undo" | "redo",
-    range?: { from: number; to: number; text: string },
-    group?: object,
-  ) {
+  function write(step: Step, action: "edit" | "undo" | "redo", range?: FieldEdit, group?: object) {
     const forward = action !== "undo";
     const i = step.at;
     const before = forward ? step.before : step.after;
@@ -397,8 +396,22 @@ export function createInkSession(
     if (at < 0 || old.slice(at, at + original.length) !== original) return false;
     if (restoredGap && !old.startsWith(restoredGap, at)) return false;
     const patch = range
-      ? latexOwnedSourcePatch(old, at + range.from, at + range.to, range.text)
-      : latexOwnedSourcePatch(old, at, at + original.length, value);
+      ? latexOwnedSourcePatch(
+          old,
+          at + range.from,
+          at + range.to,
+          range.text,
+          undefined,
+          range.tail,
+        )
+      : latexOwnedSourcePatch(
+          old,
+          at,
+          at + original.length,
+          value,
+          undefined,
+          group && step.selection?.suffix,
+        );
     if (!patch) return false;
     const project = owner.read?.();
     if (owner.read && project?.editorSnapshot !== snapshot) return false;
@@ -466,11 +479,7 @@ export function createInkSession(
     const title = blocks[index]!.title;
     return title ? titleStart(title) : sourceStart(index);
   }
-  function commitTitle(
-    step: Step,
-    range: { from: number; to: number; text: string },
-    group?: object,
-  ): boolean {
+  function commitTitle(step: Step, range: FieldEdit, group?: object): boolean {
     const title = step.before.items[0]!.title!;
     const at = titleStart(title);
     if (stale || !snapshot.source.startsWith(title.value, at)) return false;
@@ -485,6 +494,8 @@ export function createInkSession(
         at + range.from,
         at + range.to,
         range.text,
+        undefined,
+        range.tail,
       );
       return (
         !!patch &&
@@ -529,7 +540,7 @@ export function createInkSession(
           before: { items: [block], point: step.before.point },
           after: { items: [next], point: step.after.point },
         },
-        { from, to, text: range.text },
+        { ...range, from, to },
         group,
       )
     );
@@ -1023,11 +1034,7 @@ export function createInkSession(
     }
     return missingSeparator(gap, newline);
   }
-  function commit(
-    step: Step,
-    range?: { from: number; to: number; text: string },
-    group?: object,
-  ): boolean {
+  function commit(step: Step, range?: FieldEdit, group?: object): boolean {
     const [subject] = step.before.items;
     if (subject?.title && subject !== blocks[step.at])
       return !!range && commitTitle(step, range, group);
@@ -1576,7 +1583,7 @@ export function createInkSession(
     invocationEdits.add(step);
     return step;
   }
-  function replaceArgument(point: InkPoint, text: string) {
+  function replaceArgument(point: InkPoint, text: string, group?: object) {
     const current = blocks[point.block]!;
     const origin = macroOrigins.get(current.block)!;
     const field = current.view.fields[point.field];
@@ -1602,9 +1609,9 @@ export function createInkSession(
       return false;
     const value = invocation.slice(0, from) + text + invocation.slice(to);
 
-    const group = reprojectInvocation(point.block, value);
-    if (!group) return false;
-    const { at, before, items } = group;
+    const reprojected = reprojectInvocation(point.block, value);
+    if (!reprojected) return false;
+    const { at, before, items } = reprojected;
     const delta = text.length - field.text.length;
     for (const [k, item] of items.entries()) {
       const prior = before[k]!;
@@ -1633,7 +1640,7 @@ export function createInkSession(
       fieldRange: { from, beforeEnd: to, afterEnd: from + text.length },
     };
     invocationEdits.add(step);
-    return commit(step, { from, to, text });
+    return commit(step, { from, to, text, tail: group && text.length - point.caret }, group);
   }
   function prepareField(current: Entry, point: InkPoint, text: string, deleting = false) {
     const field = current.view.fields[point.field];
@@ -2134,7 +2141,9 @@ export function createInkSession(
       const i = point.block;
       const current = typed(i);
       if (version !== revision || !current) return false;
-      if (macroOrigins.has(current.block)) return replaceArgument(point, text);
+      // A formula edit can rewrite the group around it, so each one stays its own step.
+      const typingGroup = current.view.fields[point.field]?.math ? undefined : group;
+      if (macroOrigins.has(current.block)) return replaceArgument(point, text, typingGroup);
       // A selected separator or a virtual keyboard deletion may reach
       // input without a preceding physical Backspace keydown.
       const priorField = current.view.fields[point.field];
@@ -2166,13 +2175,13 @@ export function createInkSession(
           before: { point: { ...point, caret: prior }, items: [current] },
           after: { point: { ...point }, items: [next] },
         },
-        { from, to, text: changed.replacement },
-        (current.block.node.type === "paragraph" || current.title) &&
-          !field.math &&
-          !field.cell &&
-          !current.owners[k]
-          ? group
-          : undefined,
+        {
+          from,
+          to,
+          text: changed.replacement,
+          tail: typingGroup && changed.replacement === text ? text.length - caret : undefined,
+        },
+        typingGroup,
       );
     },
     history(forward) {
