@@ -37,6 +37,9 @@ In `bundles/`, each Vite manifest (`reference.json`, `candidate.json`) has a mat
 `.sizes` file with the raw byte count and relative path of each built script.
 Follow `imports` from an entry and count each output file once to check its static cost.
 Use the browser measurements to identify which dynamic imports actually loaded.
+After the timed interactions, the opt-in job traces one additional round per run.
+Inspect `runs[].trace` in `web/a.json` and `web/b.json` for forced layout, long tasks
+and sampled CPU time by source. The raw Chrome traces stay on the runner.
 Missing rounds and skipped cases fail the job.
 Repeat noisy results with more rounds before drawing conclusions. These runs do not
 measure packaged Electron memory, paid model latency or long-running leaks.

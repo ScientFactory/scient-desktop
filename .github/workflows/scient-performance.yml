@@ -102,7 +102,7 @@ jobs:
         run: |
           bash candidate/.github/scripts/measure-performance.sh web \
             scripts/metrics/web/client-metrics.ts --skip-build --loads thread,welcome,home --switch-rounds 2 \
-            --cases short,long,type-short,type-long,scroll-long,palette
+            --cases short,long,type-short,type-long,scroll-long,palette --trace
 
       - name: Keep raw measurements, including partial runs
         if: "!cancelled()"
