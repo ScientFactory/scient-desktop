@@ -14,14 +14,14 @@ const file = "candidate/apps/web/src/components/chat/MessagesTimeline.tsx";
 edit(file, [
   [
     "const hiddenForOpening =",
-    `const probeEnd = globalThis.__trial === "native" && !rememberedPosition && !findActive &&
+    `const probeEnd = globalThis.__trial === "hybrid" && !rememberedPosition && !findActive &&
     !openAtLastUserMessageAtOpening && citationRequest === null && !positionHistoryLoading && !anchorMessageId;
-  const hiddenForOpening = !probeEnd &&`,
+  const hiddenForOpening = globalThis.__trial !== "exposed" && !probeEnd &&`,
   ],
   ["initialScrollAtEnd={false}", "initialScrollAtEnd={probeEnd}"],
   [
     "onAligned: anchorLastUserMessage ?",
-    'onAligned: (anchorLastUserMessage || globalThis.__trial === "aligned") ?',
+    'onAligned: (anchorLastUserMessage || globalThis.__trial === "hybrid") ?',
   ],
 ]);
 edit("candidate/apps/web/src/components/chat/useTimelinePositionRestore.ts", [
@@ -30,7 +30,7 @@ edit("candidate/apps/web/src/components/chat/useTimelinePositionRestore.ts", [
     `const settlesAtEnd = target === null && scrolling !== undefined;
     // Observe where the existing restore actually lands. Keep the original hold,
     // two-frame settling, cancellation and follow logic completely intact.
-    if(globalThis.__trial==="aligned" && !releaseForFind && !anchorLastUserMessage){
+    if(globalThis.__trial==="hybrid" && !releaseForFind && !anchorLastUserMessage){
       const view=viewport.scrollNode.ownerDocument.defaultView;
       const showWhenAligned=()=>{
         if(cancelled || !view) return;
@@ -64,8 +64,8 @@ edit("candidate/scripts/metrics/web/client-metrics.ts", [
     page +
       `
     const probeCode="(() => {const direct=decodeURIComponent(location.pathname).endsWith("+
-      JSON.stringify("/"+seeded.threads.medium)+");(" +install.toString()+ ")(direct?"+
-      JSON.stringify(process.env.TRIAL)+":" + JSON.stringify(process.env.TRIAL)+
+      JSON.stringify("/"+seeded.threads.medium)+");(" +install.toString()+ ")("+
+      JSON.stringify(process.env.TRIAL)+
       ");if(direct) window.__measure("+
       JSON.stringify(rowKeyOf(seeded,"medium"))+",0);})();";
     yield* browserPromise("install visibility probe",()=>page.addInitScript(probeCode));`,
@@ -91,6 +91,20 @@ edit("candidate/scripts/metrics/web/client-metrics.ts", [
     read +
       `
     const visibility=yield* browserPromise("collect switch",()=>page.evaluate("window.__collect()"));
-    appendFileSync(process.env.RESULTS, JSON.stringify({action:"switch",name,round:mode.round,brief,visibility,reading:read.reading})+"\\n");`,
+    appendFileSync(process.env.RESULTS, JSON.stringify({action:"switch",name,round:mode.round,brief,visibility,reading:read.reading})+"\\n");
+    if (name==="long" && mode.round===1) {
+      yield* browserPromise("move to an earlier answer",async()=>{
+        const pane=page.locator(".messages-timeline-scroll").first();
+        const box=await pane.boundingBox();
+        if(!box) throw Error("Long thread missing");
+        await page.mouse.move(box.x+box.width*0.45,box.y+box.height*0.45);
+        for(let i=0;i<12;i++){
+          await page.mouse.wheel(0,-240);
+          await page.waitForTimeout(40);
+        }
+        await page.waitForTimeout(750);
+        await page.evaluate((key)=>window.__remember(key),rowKey);
+      });
+    }`,
   ],
 ]);
