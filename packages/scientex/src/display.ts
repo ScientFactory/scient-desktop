@@ -71,6 +71,8 @@ export type InkEmbeddedBlock = Omit<InkBlock, "fields" | "display" | "pageBreak"
 export type InkNode =
   | {
       kind: "run";
+      /** Only a direct URL can accept TeX punctuation verbatim. */
+      address?: "literal" | "argument";
       upright?: boolean;
       /** A caret stop just past a closing brace, with no printable width. */
       exit?: boolean;
@@ -529,6 +531,7 @@ export interface InkBlock {
     from: number;
     text: string;
     math: boolean;
+    address?: "literal" | "argument";
     cellBoundary?: true;
     part?: "numerator" | "denominator";
     cell?: { row: number; column: number };

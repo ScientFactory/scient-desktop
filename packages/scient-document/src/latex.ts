@@ -605,6 +605,15 @@ function newifNames(source: string): ReadonlySet<string> {
   return names;
 }
 
+/** A test whose missing closing \fi cannot be explained by an unknown text macro. */
+export function latexKnownConditional(name: string, source: string): boolean {
+  return (
+    /^(?:if|if(?:x|cat|num|dim|odd|vmode|hmode|mmode|inner|void|hbox|vbox|eof|true|false|case|defined|csname|fontchar|primitive|incsname|pdf|pdfabsnum|pdfabsdim|xetex|luatex|PDFTeX|XeTeX|LuaTeX|tutex|TUTeX))$/u.test(
+      name,
+    ) || newifNames(source).has(name)
+  );
+}
+
 /**
  * Whether `\name`, ending at `at` in `source` (comments kept), opens a conditional closed by
  * `\fi`: every `\if…` but `\iff` and an argument test before a brace group, unless the project's

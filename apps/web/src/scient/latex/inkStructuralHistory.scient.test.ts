@@ -264,7 +264,8 @@ it("records a multi-patch edit atomically and preserves redo across a denied wri
 });
 
 it("adopts an edit of protected text without indexing discarded fields", () => {
-  const f = open("Body.% c");
+  // An explicit direction mark has no editable slot. Comments alone are safe prose.
+  const f = open("Body. \u200f");
   const { session, history } = f;
   expect(session.paper.block(0).fields).toHaveLength(0);
   const previous = f.identity();

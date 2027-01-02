@@ -37,6 +37,7 @@ import {
   rememberTyped,
   typedRangesAfter,
   unsafe,
+  unsafeFieldText,
   type SourceRange,
 } from "./inkFields";
 import { type Entry, protectedBlockLabel, describe } from "./inkProjection";
@@ -1474,6 +1475,7 @@ export function createInkSession(
         return (
           !f ||
           f.math !== old.math ||
+          f.address !== old.address ||
           f.text !== (j === k ? expected : old.text) ||
           f.cell?.row !== old.cell?.row ||
           f.cell?.column !== old.cell?.column
@@ -1616,7 +1618,7 @@ export function createInkSession(
           (current.block.node.attrs?.environment === "verbatim"
             ? /\\end\s*\{\s*verbatim\s*\}/u.test(text)
             : /\\end\s*\{\s*lstlisting\s*\}/u.test(text))
-        : unsafe.test(text)) ||
+        : unsafeFieldText(field, text)) ||
       text.length > editLimit(current) ||
       !Number.isInteger(point.caret) ||
       point.caret < 0 ||
@@ -1855,6 +1857,8 @@ export function createInkSession(
     },
     typeText(version, point, text, selectionEnd = point.caret) {
       if (version !== revision) return false;
+      // Ordinary field input writes an address literally, without shortcuts or escapes.
+      if (blocks[point.block]?.view.fields[point.field]?.address) return false;
       if (text === "/" || text === "^" || text === "_") {
         const target = editTarget(blocks, point, selectionEnd);
         if (
@@ -2009,6 +2013,7 @@ export function createInkSession(
         version !== revision ||
         !current ||
         !field ||
+        field.address ||
         (!field.math && !field.cell && !current.view.paragraph) ||
         caret < 1 ||
         caret > text.length

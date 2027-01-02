@@ -1,4 +1,5 @@
 import { projectionLimit } from "./model";
+import { matchingEnvironmentEnd } from "./syntax";
 import { guidanceText } from "../latexGuidanceText";
 import { latexDirectionOpening } from "../latexLanguage";
 import { latexLengthInches } from "../latexVisualLayout";
@@ -230,6 +231,13 @@ function readRaw(state: BlockState): InkNode | null | undefined {
       return readHeading(state);
     const desc = state.context.statements.get(state.block.id);
     const rawEnv = /^\\begin\{([A-Za-z]+\*?)\}/u.exec(state.source.trim())?.[1];
+    if (
+      (rawEnv === "quote" || rawEnv === "quotation") &&
+      !state.context.customEnvs.has(rawEnv) &&
+      !state.context.setup?.opaque?.commands.has(rawEnv) &&
+      matchingEnvironmentEnd(state.source, 0) === state.source.length
+    )
+      return readQuote(state, rawEnv);
     if ((desc && desc.environment) || rawEnv) {
       const envName = desc?.environment ?? rawEnv!;
       const lead = state.source.length - state.source.trimStart().length;
@@ -428,18 +436,22 @@ function readDisplay(state: BlockState): InkNode | null | undefined {
   }
   if (state.node.type === "blockquote") {
     const env = state.source.startsWith("\\begin{quotation}") ? "quotation" : "quote";
-    const range = unwrapEnvironment(state, env);
-    if (!range) return null;
-    state.callout = { kind: env };
-    state.rich = true;
-    return calloutBody(state, range);
+    return readQuote(state, env);
   }
+}
+
+function readQuote(state: BlockState, env: "quote" | "quotation") {
+  const range = unwrapEnvironment(state, env);
+  if (!range) return null;
+  state.callout = { kind: env };
+  state.rich = true;
+  return calloutBody(state, range);
 }
 
 function calloutBody(state: BlockState, range: { from: number; to: number }): InkNode {
   const body = state.source.slice(range.from, range.to);
   const guide = guidanceText(body);
-  if (!guide) return cell(state, body, range.from, true);
+  if (!guide) return cell(state, body, range.from, true, false, true);
   return { kind: "row", items: [guidedRun(state, guide, range)] };
 }
 
@@ -521,7 +533,7 @@ function readScientific(state: BlockState): InkNode | null | undefined {
       // it can split into two independently owned blocks.
       state.proseFlow = /^\\noindent\b/u.test(state.source);
       state.rich = true;
-      return cell(state, state.source, 0, true);
+      return cell(state, state.source, 0, true, false, true);
     }
     if (layoutKind === "alignment") {
       const env = String(attrs.environment ?? "");
@@ -529,7 +541,7 @@ function readScientific(state: BlockState): InkNode | null | undefined {
       if (!range) return null;
       state.alignment = env === "flushleft" ? "left" : env === "flushright" ? "right" : "center";
       state.rich = true;
-      return cell(state, state.source.slice(range.from, range.to), range.from, true);
+      return cell(state, state.source.slice(range.from, range.to), range.from, true, false, true);
     }
     if (
       layoutKind === "small" ||
@@ -542,7 +554,7 @@ function readScientific(state: BlockState): InkNode | null | undefined {
         scale: state.context.fontScales[attrs.environment ?? "small"] ?? 1,
       };
       state.rich = true;
-      return cell(state, state.source.slice(range.from, range.to), range.from, true);
+      return cell(state, state.source.slice(range.from, range.to), range.from, true, false, true);
     }
     if (layoutKind === "environment" && !state.context.statements.has(state.block.id)) {
       const env = String(attrs.environment ?? "");

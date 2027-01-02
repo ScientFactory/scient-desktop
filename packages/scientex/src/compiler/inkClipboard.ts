@@ -433,6 +433,18 @@ export function createClipboard(
     const writing = mode !== "copy";
     if (writing && !checkProjectOwnership(from.block, to.block)) return false;
     const left = blocks[from.block]!;
+    // Address fragments have no standalone LaTeX meaning. Within one
+    // address only literal replacement can preserve its enclosing command.
+    if (
+      unit !== "block" &&
+      (left.view.fields[from.field]?.address || blocks[to.block]!.view.fields[to.field]?.address)
+    )
+      return (
+        mode === "replace" &&
+        from.block === to.block &&
+        from.field === to.field &&
+        (unit === undefined || unit === "field")
+      );
     if (left.sourceCells && from.block === to.block && unit !== "block") {
       if (from.field !== to.field && crossesSlideCommand(left, from.field, to.field)) return false;
       // A formula can be selected by dragging or by expanding to a named
@@ -969,6 +981,11 @@ export function createClipboard(
     }
     const html = htmlParts.join("");
     const fallback = { plain: plainText, ...(html ? { html } : {}) };
+    if (
+      unit !== "block" &&
+      (entry.view.fields[from.field]?.address || blocks[to.block]!.view.fields[to.field]?.address)
+    )
+      return fallback;
     const whole = !!selectedSource(entry, from, to, "block");
     // A caption-to-last-cell selection denotes the float, unlike a grid
     // rectangle. Never expose hidden commands or locked cells on copy.
@@ -1223,7 +1240,12 @@ export function createClipboard(
     const field = entry.view.fields[from.field];
     if (!field) return;
     const value = field.text.slice(0, from.caret) + text + field.text.slice(to.caret);
-    if (!value && !entry.view.slide && !entry.textArgumentRanges?.has(entry.ranges[from.field]!))
+    if (
+      !value &&
+      !field.address &&
+      !entry.view.slide &&
+      !entry.textArgumentRanges?.has(entry.ranges[from.field]!)
+    )
       return;
     const changed = prepareLiteral(
       entry,
@@ -1251,6 +1273,8 @@ export function createClipboard(
     if (text.length > 1000000 || !validRange(version, from, to, "replace", unit)) return false;
     const left = blocks[from.block]!,
       right = blocks[to.block]!;
+    if (unit !== "block" && left.view.fields[from.field]?.address)
+      return literalEdit(left, from, to, text) ?? false;
     const acrossRuns =
       unit === undefined && from.block === to.block && from.field !== to.field && isProse(left);
     // Quote only literal prose. Keep command input, math and rich clipboard
@@ -1574,6 +1598,8 @@ export function createClipboard(
     payload: InkClipboardPayload,
     unit?: InkSelection["unit"],
   ): boolean {
+    if (unit !== "block" && blocks[from.block]?.view.fields[from.field]?.address)
+      return !payload.localOnly && replaceSelection(version, from, to, payload.plain, unit);
     // API callers can hand a copied grid straight back without going
     // through the browser's custom clipboard format.
     let markup = payload.localOnly

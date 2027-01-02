@@ -216,6 +216,12 @@ export class BlockState {
 }
 
 export const unsafe = /[\\{}^_$%&#~\r\n\t\u200e\u200f\u202a-\u202e\u2066-\u2069]/u;
+
+export function unsafeFieldText(field: { address?: "literal" | "argument" }, value: string) {
+  return field.address === "literal"
+    ? /[\\{}\r\n\t\u200e\u200f\u202a-\u202e\u2066-\u2069]/u.test(value)
+    : unsafe.test(value);
+}
 export function hasEditableRun(n: InkNode): boolean {
   if (n.kind === "run") return n.text.trim().length > 0;
   if (n.kind === "symbol") return false;
@@ -289,13 +295,15 @@ export function cell(
   if (
     !tree ||
     (tree.kind === "row" &&
-      tree.items.some((n) => n.kind === "run" && !n.math && /[\\$~\t\r\n{}]/u.test(n.text)))
+      tree.items.some((n) => n.kind === "run" && !n.math && unsafe.test(n.text)))
   ) {
-    tree = inkProse(value, state.context, 0, value.length, 0, proof);
+    const literalUrls = state.node.type === "paragraph" && base === 0 && value === state.source;
+    tree = inkProse(value, state.context, 0, value.length, 0, proof, { literalUrls });
     if (!tree && allowChips) {
       let usedChip = false;
       let opaque = false;
       const fallback = inkProse(value, state.context, 0, value.length, 0, proof, {
+        literalUrls,
         allowProtectedChips: true,
         onProtectedChip: (kind) => {
           usedChip = true;
@@ -339,16 +347,19 @@ export function registerCell(
         if (n.delimiterSize || (n.kind === "symbol" && (n.space || /^[‖∣∥]$/u.test(n.text))))
           state.requiresMathLayout = true;
         const from = n.from;
-        // A running-text label or index entry has no visible extent. Keep its
-        // source range here, while we still have the original token coordinates.
-        if (
-          n.kind === "symbol" &&
-          ((n.chip && (state.node.type === "paragraph" || state.proseFlow)) ||
+        // A chip may be produced on the first parse, without the fallback
+        // reader. Register it here while we still know its source coordinates,
+        // regardless of whether this is a paragraph, theorem or nested cell.
+        if (n.kind === "symbol") {
+          if (n.chip && !n.reference) state.hasProtectedChip = state.hasOpaqueChip = true;
+          if (
+            n.chip ||
             (n.prose &&
               !n.text &&
-              /^\\(?:label|index)(?![A-Za-z@])/u.test(value.slice(from, n.to))))
-        )
-          (state.protectedRanges ??= []).push({ from: base + from, to: base + n.to });
+              /^\\(?:label|index|nocite)(?![A-Za-z@])/u.test(value.slice(from, n.to)))
+          )
+            (state.protectedRanges ??= []).push({ from: base + from, to: base + n.to });
+        }
         if (n.kind === "symbol" && n.reference)
           (state.references ??= []).push({ from: base + from, to: base + n.to });
         n.from = state.offset;
@@ -357,13 +368,14 @@ export function registerCell(
         if (n.kind === "run") {
           if (n.upright) (state.textArgumentRanges ??= new Set()).add(base + from);
           if (bareArguments.has(n)) (state.singleTokenRanges ??= new Set()).add(base + from);
-          if (unsafe.test(n.text) || value.slice(from, from + n.text.length) !== n.text)
+          if (unsafeFieldText(n, n.text) || value.slice(from, from + n.text.length) !== n.text)
             state.invalid = true;
           const activeStyles = n.style && !styles.includes(n.style) ? [...styles, n.style] : styles;
           state.fields.push({
             from: n.from,
             text: n.text,
             math: n.math,
+            ...(n.address ? { address: n.address } : {}),
             ...(n.cellBoundary ? { cellBoundary: true } : {}),
             ...(part ? { part } : {}),
             ...(activeStyles.length ? { styles: Object.freeze(activeStyles.slice()) } : {}),

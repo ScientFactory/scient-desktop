@@ -78,7 +78,7 @@ export function createActions(edit: EditContext) {
     const f = item?.view.fields[p.field];
     if (!item || !f || !Number.isInteger(p.caret) || p.caret < 0 || p.caret > f.text.length)
       return [];
-    if (item.view.listing || item.title) return [];
+    if (item.view.listing || item.title || f.address) return [];
     const a: InkAction[] = ["fraction", "root", "power", "subscript"];
     if (!f.math && !item.view.table) {
       a.push("bold", "italic", "underline", "code", "strike");

@@ -1,5 +1,5 @@
 import { textSymbol, textAccent } from "./tokens";
-import { isBalancedLatexSlice } from "./syntax";
+import { isBalancedLatexSlice, matchingEnvironmentEnd } from "./syntax";
 import { latexDocumentCommand } from "../latexDocumentStructure";
 import {
   latexListOverlayShown,
@@ -28,12 +28,36 @@ import {
 } from "./inkCounters";
 import { sampleParagraphs } from "./inkSampleText";
 import { macroOrigins } from "./inkBlockMacros";
+import { expandMathMacro, type MacroArgument } from "./inkMathExpansion";
+import { latexConditionalEnd } from "../latexConditionalSpans";
+import { latexKnownConditional } from "@scientfactory/scient-document/latex";
+import { latexConditionalHere, latexOwnTextOf } from "../latexOwnText";
+import {
+  PROSE_EXPANSION_LIMIT,
+  fillProseWrapper,
+  openProseStyle,
+  printsProse,
+  projectProseExpansion,
+  proseCommands,
+  proseDefinition,
+  proseWordEnd,
+  proseWrapper,
+  readProseSwitches,
+  styledProse,
+  type ProseStyle,
+} from "./inkProseExpansion";
 import { SCIENTIFIC_ENVIRONMENTS } from "./rich";
 import { latexDocumentColors } from "../latexColorBoxes";
 import { plainTitle } from "./inkTitle";
 import { latexHeadingSource } from "../latexHeadingSource";
+import type { DocumentMathMacro } from "../latexDocumentMacros";
 import { inlineLatexLiteral, latexInlineLiteralLocked } from "../latexLiteral";
-import { latexSourceArgument, latexWithoutComments, maskLatexSource } from "../latexSourceSyntax";
+import {
+  latexSourceArgument,
+  latexVerbatimArgumentEnd,
+  latexWithoutComments,
+  maskLatexSource,
+} from "../latexSourceSyntax";
 import type { LatexVisualSourceBlock } from "../latexVisualDocument";
 import type { LatexVisualSetup } from "./model";
 import { scoped, parseMath, type ParseMathOptions } from "./inkParse";
@@ -672,6 +696,24 @@ export function statementBody(source: string, env: string) {
   };
 }
 
+function hasChip(node: InkNode, from: number, to: number): boolean {
+  if (node.kind === "symbol") return !!node.chip && node.from === from && node.to === to;
+  return node.kind === "row" && node.items.some((item) => hasChip(item, from, to));
+}
+
+// A citation printed by a macro follows the words before the call, not those in the definition.
+function placeCitations(nodes: readonly InkNode[], text: string, position: number) {
+  for (const node of nodes) {
+    if (node.kind === "row") placeCitations(node.items, text, position);
+    const target = node.kind === "symbol" && node.citation && citationsByView.get(node.citation);
+    if (target)
+      citationsByView.set(node.citation!, {
+        ...target,
+        before: () => text.slice(0, position).replace(/\\([%&_#$])/gu, "$1"),
+      });
+  }
+}
+
 function skipBalancedGroup(
   text: string,
   pos: number,
@@ -704,11 +746,12 @@ export function inkProse(
   end = text.length,
   depth = 0,
   proof = false,
-  options?: ParseMathOptions,
+  options?: ParseMathOptions & { readonly literalUrls?: boolean },
 ): InkNode | null {
   if (depth >= 24 || start > end) return null;
   const items: InkNode[] = [];
   let at = start;
+  const commands = proseCommands(context.preamble, context.setup?.math, context);
   const fixed = (
     value: string,
     to: number,
@@ -797,71 +840,12 @@ export function inkProse(
       const overlay = /^\s*\\overlay\s*\d+\s*/u.exec(text.slice(inner, grp.to));
       if (overlay) inner += overlay[0].length;
     }
-    let sans = false;
-    let pres: InkRowPresentation | undefined;
-    let color: string | undefined;
-    let scale: number | undefined;
-    while (inner < grp.to) {
-      while (inner < grp.to && /\s/u.test(text[inner]!)) inner++;
-      const sw = /^\\([A-Za-z]+)(?![A-Za-z])/u.exec(text.slice(inner, grp.to));
-      if (!sw) break;
-      const cmd = sw[1]!;
-      if (cmd === "bf" || cmd === "bfseries") {
-        pres = "bold";
-        inner += sw[0].length;
-      } else if (cmd === "em" || cmd === "it" || cmd === "itshape" || cmd === "sl") {
-        pres = "italic";
-        inner += sw[0].length;
-      } else if (cmd === "sffamily" || cmd === "sf") {
-        sans = true;
-        if (!pres) pres = "sans";
-        inner += sw[0].length;
-      } else if (cmd === "rmfamily" || cmd === "rm" || cmd === "normalfont" || cmd === "upshape") {
-        if (!pres) pres = "serif";
-        inner += sw[0].length;
-      } else if (cmd === "ttfamily" || cmd === "tt") {
-        pres = "code";
-        inner += sw[0].length;
-      } else if (cmd === "fontsize") {
-        // Keep the size declaration and the separator after any following
-        // switches outside the run. Inserting before that separator would
-        // extend the control word instead of editing the first letter.
-        const size =
-          /^\\fontsize\s*\{\s*(\d+(?:\.\d+)?)(?:pt)?\s*\}\s*\{\s*\d+(?:\.\d+)?(?:pt)?\s*\}\s*\\selectfont(?![A-Za-z])/u.exec(
-            text.slice(inner, grp.to),
-          );
-        if (!size || Number(size[1]) <= 0 || !Number.isFinite(Number(size[1]))) break;
-        scale = Number(size[1]) / context.fontSizePt;
-        inner += size[0].length;
-      } else if (Object.hasOwn(context.fontScales, cmd)) {
-        scale = context.fontScales[cmd];
-        inner += sw[0].length;
-      } else if (cmd === "color") {
-        const arg = latexSourceArgument(text, inner + sw[0].length);
-        if (!arg || arg.end > grp.to) break;
-        color = context.colors[arg.value.trim()] ?? color;
-        inner = arg.end;
-      } else {
-        break;
-      }
-      // Skip single separator space after a switch command.
-      if (inner < grp.to && text[inner] === " ") inner++;
-    }
-    const body = inkProse(text, context, inner, grp.to, depth + 1, proof, options);
+    const { style, end: from } = readProseSwitches(text, inner, grp.to, commands, {
+      lenient: true,
+    });
+    const body = inkProse(text, context, from, grp.to, depth + 1, proof, options);
     if (!body) return false;
-    if (pres || color || scale !== undefined) {
-      items.push({
-        kind: "row",
-        ...(pres ? { presentation: pres } : {}),
-        ...(color ? { color } : {}),
-        ...(scale !== undefined ? { scale } : {}),
-        items: [
-          sans && pres === "bold" ? { kind: "row", presentation: "sans", items: [body] } : body,
-        ],
-      });
-    } else {
-      items.push(body);
-    }
+    items.push(styledProse(style, body));
     at = grp.end;
     return true;
   }
@@ -869,7 +853,7 @@ export function inkProse(
     const close =
       ch === "$" ? (text[at + 1] === "$" ? "$$" : "$") : text[at + 1] === "[" ? "\\]" : "\\)";
     const from = at + close.length;
-    const last = text.indexOf(close, from);
+    const last = mathEnd(close, from);
     if (last <= from || last + close.length > end) return false;
     const display = close === "\\]" || close === "$$";
     let to = last;
@@ -892,7 +876,7 @@ export function inkProse(
       if (!options?.allowProtectedChips) return false;
       const body = text.slice(from, last);
       if (
-        /[%$]|\\(?:[()[\]]|begin\b|end\b|verb\b)|\\$/u.test(body) ||
+        /%|\\(?:[()[\]]|begin\b|end\b|verb\b)|\\$/u.test(body.replace(/\\[%$]/gu, "")) ||
         text[last + close.length] === "$" ||
         !isBalancedLatexSlice(body)
       )
@@ -909,6 +893,20 @@ export function inkProse(
     if (to !== last) fixed("\u25a1", last + close.length);
     at = last + close.length;
     return true;
+  }
+  // An escaped dollar prints one, and a dollar inside a group opens text or math of its own.
+  function mathEnd(close: string, from: number): number {
+    for (let index = from, braces = 0; index < end; index++) {
+      if (!braces && text.startsWith(close, index)) return index;
+      const ch = text[index];
+      if (ch === "\\") index++;
+      else if (ch === "%") {
+        index = text.indexOf("\n", index);
+        if (index < 0) return -1;
+      } else if (ch === "{") braces++;
+      else if (ch === "}" && --braces < 0) return -1;
+    }
+    return -1;
   }
   // A display Visual cannot read is set off by its own delimiters. Protect the formula alone,
   // and keep the prose around it editable. Its counter still advances.
@@ -976,27 +974,88 @@ export function inkProse(
   }
   // A bare switch lasts until the group or argument around it closes.
   function readSwitch(name: string, cursor: number): boolean | undefined {
-    const upright = /^(?:rm|rmfamily|normalfont|upshape|mdseries|sc|scshape)$/u.test(name);
-    const presentation: InkRowPresentation | undefined = /^(?:bf|bfseries)$/u.test(name)
-      ? "bold"
-      : /^(?:em|it|itshape|sl|slshape)$/u.test(name)
-        ? "italic"
-        : undefined;
-    // In running text a visible switch can reach past the block, so it stays a chip there.
-    if (!upright && !(presentation && depth)) return;
-    while (cursor < end && text[cursor] === " ") cursor++;
-    if (upright) {
+    if (/^(?:rm|rmfamily|normalfont|upshape|mdseries|sc|scshape)$/u.test(name)) {
       at = cursor;
+      while (at < end && text[at] === " ") at++;
       return true;
     }
+    // In running text a visible switch can reach past the block, so it stays a chip there.
+    if (!depth) return;
+    const { style, end: to, found } = readProseSwitches(text, at, end, commands, { limit: 1 });
+    return found ? readStyled(style, to) : undefined;
+  }
+  function readStyled(style: ProseStyle, cursor: number): boolean {
+    while (cursor < end && text[cursor] === " ") cursor++;
     const body = inkProse(text, context, cursor, end, depth + 1, proof, options);
     if (!body) return false;
-    items.push({ kind: "row", presentation: presentation!, items: [body] });
+    items.push(styledProse(style, body));
     at = end;
+    return true;
+  }
+  // `\\begingroup … \\endgroup`, and an environment named after a switch, hold a style as braces do.
+  function readScope(tail: string): boolean | undefined {
+    const open = /^\\(?:(begin|b)group(?![A-Za-z@])|begin\{([A-Za-z]+)\})/u.exec(tail);
+    if (!open) return;
+    const env = open[2];
+    const switches = env
+      ? readProseSwitches("\\" + env, 0, env.length + 1, commands, { limit: 1 })
+      : undefined;
+    if (env && (!switches!.found || context.customEnvs.has(env))) return;
+    const pair = env
+      ? new RegExp(`\\\\(?:(begin)|end)\\{${env}\\}`, "gu")
+      : open[1] === "b"
+        ? /\\(?:(bgroup)|egroup)(?![A-Za-z@])[ \t]*/gu
+        : /\\(?:(begingroup)|endgroup)(?![A-Za-z@])[ \t]*/gu;
+    const masked = maskLatexSource(text, { literals: true });
+    pair.lastIndex = at;
+    let nested = 0;
+    for (let match; (match = pair.exec(masked)) && pair.lastIndex <= end;) {
+      if (match[1]) nested++;
+      else if (--nested === 0) {
+        const from = at + open[0].length;
+        if (!isBalancedLatexSlice(text.slice(from, match.index))) return;
+        if (!env) return readGroup({ from, to: match.index, end: pair.lastIndex });
+        const body = inkProse(text, context, from, match.index, depth + 1, proof, options);
+        if (!body) return false;
+        items.push(styledProse(switches!.style, body));
+        at = pair.lastIndex;
+        return true;
+      }
+    }
+    return;
+  }
+  // Which branch of a conditional prints is unknown, and the test before them is not text at all.
+  function readConditional(name: string): boolean | undefined {
+    const after = at + name.length + 1;
+    const own = latexOwnTextOf(() => context.preamble);
+    if (
+      Object.hasOwn(commands.macros, name) ||
+      latexConditionalHere(name, text, after, own) === false
+    )
+      return;
+    const close = latexConditionalEnd(text, at, own);
+    // An unknown word beginning with "if" followed by an explicit word boundary
+    // can name a unit such as \ifb\ . Keep the rest of that sentence readable.
+    if (
+      close === null &&
+      !latexKnownConditional(name, context.preamble) &&
+      (commands.own(name) ||
+        (/^(?:\\ | ?\{\})/u.test(text.slice(after)) &&
+          !/\\(?:else|or|fi)(?![A-Za-z@])/u.test(text.slice(after))))
+    )
+      return;
+    if (!options?.allowProtectedChips) return false;
+    options.onProtectedChip?.();
+    fixed("\u2b1a", close === null || close > end ? end : close, { chip: true });
     return true;
   }
   function readEscape(): boolean {
     const tail = text.slice(at, end);
+    const name = /^\\([A-Za-z]+|[^])/u.exec(tail)?.[1];
+    const conditional = name?.startsWith("if") ? readConditional(name) : undefined;
+    if (conditional !== undefined) return conditional;
+    // Every reader below knows a command by LaTeX's meaning for its name.
+    if (name && commands.own(name)) return readShorthand(tail) ?? readOwnCommand(name);
     // A verse is a group too. Its leading font declarations apply to
     // the lines inside it, and only those lines own editable ranges.
     if (
@@ -1107,8 +1166,9 @@ export function inkProse(
       );
     if (envChip) {
       const closeTag = `\\end{${envChip[1]!}}`;
-      const closeAt = text.indexOf(closeTag, at + envChip[0].length);
-      if (closeAt < 0 || closeAt + closeTag.length > end) return false;
+      const finish = matchingEnvironmentEnd(text, at);
+      if (finish === null || finish > end) return false;
+      const closeAt = finish - closeTag.length;
       if (envChip[1] === "center") {
         const inner = inkProse(
           text,
@@ -1121,14 +1181,14 @@ export function inkProse(
         );
         if (inner) {
           items.push(inner);
-          at = closeAt + closeTag.length;
+          at = finish;
           return true;
         }
       }
-      fixed("\u2b1a", closeAt + closeTag.length, { chip: true });
+      fixed("\u2b1a " + envChip[1], finish, { chip: true });
       return true;
     }
-    return readSymbol(tail);
+    return readScope(tail) ?? readSymbol(tail);
   }
   function seminarOverlays() {
     return (
@@ -1283,7 +1343,7 @@ export function inkProse(
       return true;
     }
     const accent = textAccent(tail);
-    if (accent && !Object.hasOwn(context.setup?.math.macros ?? {}, tail[1]!)) {
+    if (accent) {
       fixed(accent.text, at + accent.source.length);
       return true;
     }
@@ -1376,14 +1436,204 @@ export function inkProse(
     }
     return readWord(tail);
   }
+  // Print what the author's own macro prints. Undefined leaves the call to the readers below.
+  function readOwnMacro(macro: DocumentMathMacro, cursor: number): boolean | undefined {
+    const { macros } = commands;
+    const definition = proseDefinition(macro);
+    if (definition === undefined) return;
+    const args: MacroArgument[] = [];
+    let to = cursor;
+    while (args.length < macro.args) {
+      const arg = latexSourceArgument(text, to);
+      if (!arg || arg.end > end) return;
+      args.push({ from: arg.from, to: arg.to, bare: false });
+      to = arg.end;
+    }
+    const word = args.length ? undefined : proseWordEnd(text, to, end, definition, macros);
+    if (word) to = word.to;
+    const budget = options?.expansion?.budget ?? { characters: PROSE_EXPANSION_LIMIT };
+    const expansion = expandMathMacro(definition, text, args, budget.characters);
+    budget.characters -= expansion ? expansion.text.length + 1 : Infinity;
+    if (!expansion || budget.characters < 0) return;
+    let opaque = false,
+      unresolved = false;
+    const tree = inkProse(expansion.text, context, 0, expansion.text.length, depth + 1, false, {
+      expansion: { depth: (options?.expansion?.depth ?? 0) + 1, budget },
+      allowProtectedChips: true,
+      onProtectedChip(kind) {
+        if (kind === "reference") unresolved = true;
+        else opaque = true;
+      },
+    });
+    if (!tree) return;
+    const printed = projectProseExpansion(tree, expansion, { from: at, to }, (row, copy) => {
+      if (numberedDisplays.has(row)) numberedDisplays.add(copy);
+    });
+    // Part of an argument can stay protected in place. A part of the definition cannot.
+    if (opaque) {
+      if (printed.some((node) => hasChip(node, at, to))) return;
+      if (!options?.allowProtectedChips) return false;
+      options.onProtectedChip?.();
+    }
+    const open = openProseStyle(expansion, commands, depth > 0);
+    // A call that hides the author's words must not vanish from the page.
+    if (args.length && !open && !printsProse(printed)) return;
+    // In running text the style can reach past the block, so the call stays visible there.
+    if (open && !depth && !options?.allowProtectedChips) return false;
+    if (unresolved) {
+      if (!options?.allowProtectedChips) return false;
+      options.onProtectedChip?.("reference");
+    }
+    placeCitations(printed, text, at);
+    const previous = items.at(-1);
+    // A leading or trailing generated word is part of a selection only
+    // when its outer edge is selected. It has no editable bytes of its own.
+    if (
+      (!depth && at === start && !previous) ||
+      (previous?.kind === "symbol" && previous.text === "\u00a0")
+    )
+      items.push({ kind: "run", math: false, text: "", from: at, to: at });
+    items.push(...printed);
+    if (open) {
+      if (depth) return readStyled(open, to);
+      options?.onProtectedChip?.();
+      fixed("\u2b1a", to, { chip: true });
+      return true;
+    }
+    if (!printed.length || word?.space) {
+      const value = word?.space ? " " : "";
+      items.push({ kind: "symbol", prose: true, text: value, from: at, to });
+    }
+    at = to;
+    if (!depth && at === end && text[at - 1] !== "}")
+      items.push({ kind: "run", math: false, text: "", from: at, to: at });
+    else stopAfterArgument();
+    return true;
+  }
+  // No text follows to hold the caret, and a closing brace ends the command before it.
+  function stopAfterArgument() {
+    if (text[at - 1] === "}" && (at === end || /[\\$%~\n\r\t{}]/u.test(text[at]!)))
+      items.push({ kind: "run", math: false, text: "", from: at, to: at });
+  }
+  // A command that prints a formula without its own dollar signs.
+  function readPrintedMath(from: number, to: number, callEnd: number): boolean {
+    const settings = slideMathOptions(context, { ...options, display: false });
+    const math = parseMath(text, from, to, commands.macros, settings);
+    if (!math) return false;
+    items.push({ kind: "row", presentation: "math", items: [scoped(math, at, callEnd)] });
+    at = callEnd;
+    return true;
+  }
+  // A direct URL is read verbatim. A macro argument is tokenized before the
+  // URL reader sees it, so keep its original escapes and punctuation fixed.
+  function readUrl(name: string, from: number, to: number): InkNode {
+    const parts: InkNode[] = [];
+    const token = /\\[%#&_~{}]|[\r\n\t]+|[\\{}^_$%&#~]|[^\\{}^_$%&#~\r\n\t]+/gu;
+    const source = text.slice(from, to);
+    if (name === "url" && !depth && options?.literalUrls && !/[\\{}\r\n\t]/u.test(source))
+      return { kind: "run", math: false, address: "literal", text: source, from, to };
+    if (!source) parts.push({ kind: "run", math: false, address: "argument", text: "", from, to });
+    for (const match of source.matchAll(token)) {
+      const value = match[0],
+        start = from + match.index,
+        range = { from: start, to: start + value.length };
+      const plain = /^[^\\{}^_$%&#~\r\n\t]/u.test(value);
+      parts.push(
+        plain
+          ? { kind: "run", math: false, address: "argument", text: value, ...range }
+          : {
+              kind: "symbol",
+              prose: true,
+              text: /^\s/u.test(value) ? "" : value.slice(value.length > 1 ? 1 : 0),
+              ...range,
+            },
+      );
+    }
+    return { kind: "row", items: parts };
+  }
+  // A command the document defines prints what it defines, or stays a chip.
+  function readOwnCommand(name: string): boolean {
+    const cursor = at + name.length + 1;
+    const declared = Object.hasOwn(commands.macros, name) ? commands.macros[name]! : undefined;
+    if (declared?.quantity) {
+      const unit = latexSourceArgument(text, latexSourceArgument(text, cursor)?.end ?? end);
+      if (unit && unit.end <= end && readPrintedMath(at, unit.end, unit.end)) return true;
+    } else if (declared) {
+      const read = readOwnMacro(declared, cursor);
+      if (read !== undefined) return read;
+    }
+    const known = commands.standsFor(name);
+    if (known) return readCommand(known, cursor);
+    if (!declared || declared.optional) return protectCall(cursor);
+    const arg = latexSourceArgument(text, cursor);
+    if (!arg || arg.end > end) return protectCall(cursor);
+    const wrapper = options?.expansion ? undefined : proseWrapper(declared, commands);
+    if (wrapper) {
+      // A style Visual cannot draw still wraps words of the author's.
+      let opaque = false;
+      const frame = inkProse(wrapper, context, 0, wrapper.length, depth + 1, false, {
+        expansion: { depth: 1, budget: { characters: PROSE_EXPANSION_LIMIT } },
+        allowProtectedChips: true,
+        onProtectedChip: () => (opaque = true),
+      });
+      if (frame && !opaque) {
+        const body = inkProse(text, context, arg.from, arg.to, depth + 1, proof, options);
+        if (!body) return false;
+        const filled = fillProseWrapper(frame, body);
+        if (filled) {
+          items.push(filled);
+          at = arg.end;
+          return true;
+        }
+      }
+    }
+    if (declared.args < 2) return protectCall(cursor);
+    let to = arg.end;
+    for (let count = 1; count < declared.args; count++) {
+      while (to < end && /\s/u.test(text[to]!)) to++;
+      const extra = skipBalancedGroup(text, to, end);
+      if (!extra) return false;
+      to = extra.end;
+    }
+    options?.onProtectedChip?.();
+    fixed("\u2b1a", to, { chip: true });
+    return true;
+  }
+  // A call nobody here can read keeps its arguments, which may be keys or settings.
+  function protectCall(cursor: number): boolean {
+    if (!options?.allowProtectedChips) return false;
+    let to =
+      cursor + /^(?:\*(?=\s*[[{]))?(?:<[^<>{}\r\n]*>)?/u.exec(text.slice(cursor, end))![0].length;
+    if (text[to] === "[") {
+      const option = latexSourceArgument(text, to, "[", "]");
+      if (option && option.end <= end) to = option.end;
+    }
+    const arg = latexSourceArgument(text, to);
+    if (arg && arg.end <= end) {
+      to = arg.end;
+      for (;;) {
+        let next = to;
+        while (next < end && /[ \t]/u.test(text[next]!)) next++;
+        const extra = skipBalancedGroup(text, next, end);
+        if (!extra) break;
+        to = extra.end;
+      }
+    }
+    options.onProtectedChip?.();
+    fixed("\u2b1a", to, { chip: true });
+    return true;
+  }
   function readWord(tail: string): boolean {
     // Control word with optional/required arguments
     const wordMatch = /^\\([A-Za-z]+)(?![A-Za-z])/u.exec(tail);
-    if (!wordMatch) return false;
-    const name = wordMatch[1]!;
-    let cursor = at + wordMatch[0].length;
-
-    if (name === "lipsum" && text.length <= 24000 && items.length < 32) {
+    return !!wordMatch && readCommand(wordMatch[1]!, at + wordMatch[0].length);
+  }
+  // `name` is the command LaTeX provides. The source may call it by another name.
+  function readCommand(name: string, cursor: number): boolean {
+    const callFrom = cursor;
+    const tail = text.slice(at, end);
+    const renamed = text.slice(at, cursor) !== "\\" + name;
+    if (!renamed && name === "lipsum" && text.length <= 24000 && items.length < 32) {
       const sample = sampleParagraphs(tail, context.preamble);
       if (sample) {
         fixed(sample.text, at + sample.length);
@@ -1391,45 +1641,37 @@ export function inkProse(
       }
     }
 
-    // Zero-argument declared prose macros (e.g. \etal)
-    const declared =
-      context.setup?.math.macros && Object.hasOwn(context.setup.math.macros, name)
-        ? context.setup.math.macros[name]
-        : undefined;
-    if (declared && declared.args === 0 && !declared.optional) {
-      const rendered = declared.def.replace(/~/gu, "\u00a0").trim();
-      if (!/[\\{}]/u.test(rendered)) {
-        fixed(rendered, cursor);
-        return true;
-      }
-    }
-
-    const own = !!declared || !!context.setup?.math.unsupported.includes(name);
-    const symbol = !own && textSymbol(text.slice(at, end));
+    const symbol = textSymbol("\\" + name + text.slice(cursor, end));
     if (symbol) {
-      fixed(symbol.text, at + symbol.source.length);
+      fixed(symbol.text, cursor + symbol.source.length - name.length - 1);
       return true;
     }
-    if (!own && name === "hfill") {
+    if (name === "xspace") {
+      const { to, space } = proseWordEnd(text, cursor, end, "\\xspace", {});
+      fixed(space ? " " : "", to);
+      return true;
+    }
+    if (name === "degree" && context.setup?.math.packages.loaded.has("gensymb")) {
+      fixed("\u00b0", proseWordEnd(text, cursor, end, "", {}).to);
+      return true;
+    }
+    if (name === "hfill") {
       fixed(" ", cursor);
       return true;
     }
-    if (!own) {
-      const switched = readSwitch(name, cursor);
-      if (switched !== undefined) return switched;
-    }
-    if (!declared && (name === "TeX" || name === "LaTeX")) {
+    const switched = readSwitch(name, cursor);
+    if (switched !== undefined) return switched;
+    if (name === "TeX" || name === "LaTeX") {
       fixed(name, cursor);
       return true;
     }
     const deck = context.setup?.beamer;
-    if (name === "newblock" && !declared && !deck?.redefined.has(name)) {
+    if (name === "newblock" && !deck?.redefined.has(name)) {
       fixed(" ", cursor);
       return true;
     }
     if (deck?.enabled && !deck.redefined.has(name)) {
       if (
-        !declared &&
         context.setup?.math.packages.loaded.has("beamertexpower") &&
         (name === "step" || name === "restep" || name === "bstep")
       ) {
@@ -1441,7 +1683,7 @@ export function inkProse(
         at = arg.end;
         return true;
       }
-      if (!declared && (name === "alt" || name === "temporal")) {
+      if (!renamed && (name === "alt" || name === "temporal")) {
         // These branches occupy different source ranges. Keep the original
         // read-only atom and show equal labels once, even when styles vary.
         const atom = withLatexBeamerSetup(deck, () => latexBeamerInlineAtom(text, at));
@@ -1537,9 +1779,11 @@ export function inkProse(
     }
 
     // Commands with optional [...] then {...}
+    let optArg: { value: string; end: number } | null = null;
     if (text[cursor] === "[") {
       const opt = latexSourceArgument(text, cursor, "[", "]");
       if (opt && opt.end <= end) {
+        optArg = opt;
         cursor = opt.end;
       }
     }
@@ -1557,7 +1801,18 @@ export function inkProse(
       }
     }
 
-    const arg = latexSourceArgument(text, cursor);
+    // A percent sign in a URL is a character, so the usual reader would take it for a comment.
+    const address = /^(?:url|nolinkurl|path|href)$/u.test(name);
+    const closing = address && text[cursor] === "{" ? latexVerbatimArgumentEnd(text, cursor) : null;
+    const arg =
+      closing === null
+        ? latexSourceArgument(text, cursor)
+        : {
+            from: cursor + 1,
+            to: closing,
+            end: closing + 1,
+            value: text.slice(cursor + 1, closing),
+          };
     if (!arg || arg.end > end) {
       // Standalone font-size switch without braces (e.g., \footnotesize text)
       if (Object.hasOwn(context.fontScales, name)) {
@@ -1565,14 +1820,19 @@ export function inkProse(
         if (text[at] === " ") at++;
         return true;
       }
-      if (options?.allowProtectedChips) {
-        options.onProtectedChip?.();
-        fixed("\u2b1a", cursor, { chip: true });
-        return true;
-      }
-      return false;
+      return protectCall(callFrom);
     }
 
+    if (address && name !== "href") {
+      items.push({
+        kind: "row",
+        presentation: name === "path" ? "code" : "link",
+        items: [readUrl(name, arg.from, arg.to)],
+      });
+      at = arg.end;
+      stopAfterArgument();
+      return true;
+    }
     const style = proseMarks.get(name);
     if (style) {
       const body = inkProse(text, context, arg.from, arg.to, depth + 1, proof, options);
@@ -1633,14 +1893,7 @@ export function inkProse(
       at = second.end;
       return true;
     }
-    if (name === "url") {
-      const body = inkProse(text, context, arg.from, arg.to, depth + 1, proof, options);
-      if (!body) return false;
-      items.push({ kind: "row", presentation: "link", items: [body] });
-      at = arg.end;
-      return true;
-    }
-    if (name === "href") {
+    if (name === "href" || ((name === "hyperlink" || name === "hypertarget") && !optArg)) {
       const label = latexSourceArgument(text, arg.end);
       if (!label || label.end > end) return false;
       const body = inkProse(text, context, label.from, label.to, depth + 1, proof, options);
@@ -1649,6 +1902,36 @@ export function inkProse(
       at = label.end;
       return true;
     }
+    // `\\hyperref[label]{text}` prints the text. The target stays in the source.
+    if (name === "hyperref" && optArg) {
+      const body = inkProse(text, context, arg.from, arg.to, depth + 1, proof, options);
+      if (!body) return false;
+      items.push({ kind: "row", presentation: "link", items: [body] });
+      at = arg.end;
+      stopAfterArgument();
+      return true;
+    }
+    if (name === "textsuperscript") {
+      const body = inkProse(text, context, arg.from, arg.to, depth + 1, proof, options);
+      if (!body) return false;
+      items.push({ kind: "row", presentation: "superscript", items: [body] });
+      at = arg.end;
+      stopAfterArgument();
+      return true;
+    }
+    if (name === "textsubscript" && /^[0-9+=()-]+$/u.test(arg.value)) {
+      const lowered = Array.from(arg.value, (ch) =>
+        /\d/u.test(ch)
+          ? String.fromCodePoint(0x2080 + Number(ch))
+          : "\u208a\u208b\u208c\u208d\u208e"["+-=()".indexOf(ch)]!,
+      );
+      fixed(lowered.join(""), arg.end);
+      stopAfterArgument();
+      return true;
+    }
+    if (name === "ensuremath") {
+      if (readPrintedMath(arg.from, arg.to, arg.end)) return true;
+    }
     if (name === "footnote") {
       const body = inkProse(text, context, arg.from, arg.to, depth + 1, proof, options);
       if (!body) return false;
@@ -1656,7 +1939,7 @@ export function inkProse(
       at = arg.end;
       return true;
     }
-    if (name === "index" || name === "label") {
+    if (name === "index" || name === "label" || name === "nocite") {
       fixed("", arg.end);
       return true;
     }
@@ -1690,7 +1973,7 @@ export function inkProse(
       });
       return true;
     }
-    if (!own && (name === "cref" || name === "Cref" || name === "autoref")) {
+    if (name === "cref" || name === "Cref" || name === "autoref") {
       const reference = crossReferenceText(name, arg.value, context);
       if (!reference.resolved) {
         if (!options?.allowProtectedChips) return false;
@@ -1704,7 +1987,7 @@ export function inkProse(
       });
       return true;
     }
-    if (!own && name === "texorpdfstring") {
+    if (name === "texorpdfstring") {
       // The second argument is only for PDF bookmarks.
       const bookmark = latexSourceArgument(text, arg.end);
       const body =
@@ -1716,7 +1999,7 @@ export function inkProse(
       at = bookmark!.end;
       return true;
     }
-    if (!own && (name === "paragraph" || name === "subparagraph")) {
+    if (name === "paragraph" || name === "subparagraph") {
       const body = inkProse(text, context, arg.from, arg.to, depth + 1, proof, options);
       if (!body) return false;
       items.push({ kind: "row", presentation: "bold", items: [body] });
@@ -1749,65 +2032,6 @@ export function inkProse(
       });
       return true;
     }
-    if (declared && !declared.optional && declared.args === 1) {
-      const def = declared.def;
-      const body = inkProse(text, context, arg.from, arg.to, depth + 1, proof, options);
-      if (!body) return false;
-      const colorMatch = /\\(?:text)?color\{([A-Za-z][A-Za-z0-9-]*)\}/u.exec(def);
-      const color = colorMatch ? context.colors[colorMatch[1]!] : undefined;
-      const pres: InkRowPresentation | undefined = /\\url\{#1\}/u.test(def)
-        ? "link"
-        : /\\textsf|\\sffamily/u.test(def)
-          ? "sans"
-          : /\\textbf|\\bfseries/u.test(def)
-            ? "bold"
-            : /\\textit|\\emph/u.test(def)
-              ? "italic"
-              : /\\texttt|\\ttfamily/u.test(def)
-                ? "code"
-                : undefined;
-      items.push({
-        kind: "row",
-        ...(pres ? { presentation: pres } : {}),
-        ...(color ? { color } : {}),
-        items: [body],
-      });
-      at = arg.end;
-      return true;
-    }
-    if (declared && !declared.optional && declared.args >= 2) {
-      let nextEnd = arg.end;
-      let ok = true;
-      for (let a = 1; a < declared.args; a++) {
-        while (nextEnd < end && /\s/u.test(text[nextEnd]!)) nextEnd++;
-        const extra = skipBalancedGroup(text, nextEnd, end);
-        if (!extra) {
-          ok = false;
-          break;
-        }
-        nextEnd = extra.end;
-      }
-      if (!ok) return false;
-      fixed("\u2b1a", nextEnd, { chip: true });
-      return true;
-    }
-    if (options?.allowProtectedChips) {
-      let nextEnd = arg.end;
-      while (nextEnd < end) {
-        let look = nextEnd;
-        while (look < end && /[ \t]/u.test(text[look]!)) look++;
-        if (text[look] === "{") {
-          const extra = skipBalancedGroup(text, look, end);
-          if (!extra) break;
-          nextEnd = extra.end;
-        } else {
-          break;
-        }
-      }
-      options.onProtectedChip?.();
-      fixed("\u2b1a", nextEnd, { chip: true });
-      return true;
-    }
-    return false;
+    return protectCall(callFrom);
   }
 }

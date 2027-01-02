@@ -151,6 +151,7 @@ export function editTarget(blocks: readonly Entry[], p: InkPoint, end: number): 
     !current ||
     current.title ||
     !field ||
+    field.address ||
     !Number.isInteger(p.caret) ||
     p.caret < 0 ||
     p.caret > field.text.length ||
