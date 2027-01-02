@@ -1,8 +1,7 @@
 import type { InkNode } from "../display";
-import { unreadMathNames } from "../latexDocumentMacros";
+import { withoutMathNames } from "../latexDocumentMacros";
 import { latexDocumentOwnNames } from "../latexDocumentOwnCommands";
 import { latexPreambleEnd } from "../latexSourceSyntax";
-import { physicsMathCommands } from "../mathPhysics";
 import type { LatexVisualSetup } from "./model";
 
 // Keep source boundaries private to the compiler. A single run can be
@@ -45,13 +44,7 @@ export function withBodyMathNames(
   }
   let result = setup;
   if (names.size) {
-    const macros = Object.fromEntries(
-      Object.entries(setup.math.macros).filter(([name]) => !names.has(name)),
-    );
-    for (const name of unreadMathNames.get(setup.math.macros) ?? []) names.add(name);
-    unreadMathNames.set(macros, names);
-    const physics = physicsMathCommands.get(setup.math.macros);
-    if (physics) physicsMathCommands.set(macros, physics);
+    const macros = withoutMathNames(setup.math.macros, names);
     result = { ...setup, math: { ...setup.math, macros } };
   }
   bodySetups.set(setup, { body, setupSource, result });

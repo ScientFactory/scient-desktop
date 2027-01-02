@@ -1,5 +1,5 @@
 import {
-  unreadMathNames,
+  mathBindings,
   writtenMathDefinitions,
   type DocumentMathMacro,
 } from "../latexDocumentMacros";
@@ -7,7 +7,7 @@ import type { InkNode } from "../display";
 import { maskLatexSource } from "../latexSourceSyntax";
 import mathSymbolCatalog from "../mathSymbolCatalog.json";
 import { pairedDelimiterForm } from "../mathPairedDelimiters";
-import { followingToken, physicsMathCommands, readPhysicsCall } from "../mathPhysics";
+import { followingToken, readPhysicsCall } from "../mathPhysics";
 import { unsupportedQuantity } from "../mathQuantities";
 import {
   bareArguments,
@@ -715,8 +715,8 @@ export function parseMath(
 ): InkNode | undefined {
   let pos = start;
   let budgets: { characters: number } | undefined;
-  const unread = macros && unreadMathNames.get(macros);
-  const physics = macros && physicsMathCommands.get(macros);
+  const bindings = macros && mathBindings(macros);
+  const unread = bindings?.unread;
   /** Whether the document gives this command a meaning of its own, read or not. */
   const redefined = (name: string) =>
     !!macros && (Object.hasOwn(macros, name) || !!unread?.has(name));
@@ -1376,7 +1376,7 @@ export function parseMath(
       // A definition we cannot read also replaces it. Never draw the original meaning.
       if (name && unread?.has(name))
         return options?.allowProtectedChips ? protectedCall(from) : undefined;
-      const reader = physics?.get(name);
+      const reader = bindings?.physics.get(name)?.read;
       const call =
         reader && readPhysicsCall(reader, source, pos, end, options?.expansion?.following);
       if (call !== undefined) {
@@ -2374,7 +2374,7 @@ export function parseLine(
     const suffix = body.includes("eqno") ? equationTag.exec(maskLatexSource(body)) : null;
     const command = suffix?.[0].startsWith("\\leqno") ? "leqno" : "eqno";
     const tag =
-      suffix && !Object.hasOwn(macros, command) && !unreadMathNames.get(macros)?.has(command)
+      suffix && !Object.hasOwn(macros, command) && !mathBindings(macros)?.unread.has(command)
         ? suffix
         : null;
     const math = parseMath(

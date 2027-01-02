@@ -1,7 +1,5 @@
-import { latexDefinitionSites } from "@scientfactory/scient-document/latex";
 import type { MacroArgument } from "./compiler/inkMathExpansion";
 import type { DocumentMathMacro } from "./latexDocumentMacros";
-import type { latexPackageInventory } from "./latexPackages";
 
 // physics.sty gives one name several meanings, chosen by the delimiters that follow it.
 // Read the call as the package does, then return the plain LaTeX it prints. The macro
@@ -16,9 +14,6 @@ export interface PhysicsCall {
 /** Null when TeX would read past the formula. Undefined leaves the name its ordinary meaning. */
 type Reading = string | null | undefined;
 type Reader = (call: Call) => Reading;
-
-/** The physics commands of a document, kept beside its macro table. */
-export const physicsMathCommands = new WeakMap<object, ReadonlyMap<string, Reader>>();
 
 function skipSpace(source: string, at: number, end: number): number {
   for (; at < end; at++) {
@@ -130,7 +125,7 @@ const braces =
     const size = call.star() || call.size();
     const body = [call.group()];
     while (body.length < parts) body.push(call.argument());
-    return body[0] ? before + fence(size, open, body.join(","), close) : null;
+    return body[0] ? before + fence(size, open, `{${body.join(",")}}`, close) : null;
   };
 
 /** `\qty(x)`, `\qty[x]`, `\qty{x}` and `\qty|x|`. With none of them TeX prints `()`. */
@@ -143,13 +138,13 @@ const quantity: Reader = (call) => {
     ["|", "|", "\\lvert", "\\rvert"],
   ] as const) {
     const body = call.optional(open, close);
-    if (body) return fence(size, printed, body, end);
+    if (body) return fence(size, printed, open === "|" ? `{${body}}` : body, end);
   }
   return null;
 };
 
 const inner = (size: string, left: string, right: string) =>
-  fence(size, "\\langle", `${left}\\middle\\vert${right}`, "\\rangle");
+  fence(size, "\\langle", `{${left}}\\middle\\vert{${right}}`, "\\rangle");
 
 const innerProduct: Reader = (call) => {
   const size = call.star();
@@ -161,44 +156,50 @@ const bra: Reader = (call) => {
   const size = call.star();
   const left = call.argument();
   // The package joins a bra and the ket right after it into one inner product.
-  if (!call.take("\\ket")) return fence(size, "\\langle", left, "\\rvert");
+  if (!call.take("\\ket")) return fence(size, "\\langle", `{${left}}`, "\\rvert");
   const star = call.star();
   const right = call.group();
   return right ? inner(size || star, left, right) : null;
 };
 
-const ket: Reader = (call) => fence(call.star(), "\\lvert", call.argument(), "\\rangle");
+const ket: Reader = (call) => fence(call.star(), "\\lvert", `{${call.argument()}}`, "\\rangle");
 
 const outerProduct: Reader = (call) => {
   const size = call.star();
   const left = call.argument();
   const right = call.group() ?? left;
-  return fence(size, "\\lvert", `${left}\\middle\\rangle\\!\\middle\\langle${right}`, "\\rvert");
+  return fence(
+    size,
+    "\\lvert",
+    `{${left}}\\middle\\rangle\\!\\middle\\langle{${right}}`,
+    "\\rvert",
+  );
 };
 
 /** The operator does not stretch the fences around it, unless the call has two stars. */
-const sandwich = (call: Call, parts: (body: string) => readonly [string, string] | undefined) => {
+const sandwich = (call: Call, parts: (body: string) => readonly string[]) => {
   const star = call.star();
   const size = star && call.star() ? "" : "*";
   const first = call.argument();
-  const ends = parts(first);
-  return ends
-    ? fence(size, "\\langle", `${ends[0]}\\middle\\vert${ends[1]}`, "\\rangle")
-    : fence(star, "\\langle", first, "\\rangle");
+  const args = parts(first);
+  const body = args.map((part) => `{${part}}`).join("\\middle\\vert");
+  return fence(args.length === 1 ? star : size, "\\langle", body, "\\rangle");
 };
 const expectation: Reader = (call) =>
   sandwich(call, (body) => {
     const state = call.group();
-    return state ? [state, `${body}\\middle\\vert${state}`] : undefined;
+    return state ? [state, body, state] : [body];
   });
 const matrixElement: Reader = (call) =>
-  sandwich(call, (body) => [body, `${call.argument()}\\middle\\vert${call.argument()}`]);
+  sandwich(call, (body) => [body, call.argument(), call.argument()]);
 
 const differential =
   (sign: string): Reader =>
   (call) => {
     const order = call.optional("[", "]");
-    return order ? `${sign}^{${order}}` : sign;
+    const prefix = order ? `${sign}^{${order}}` : sign;
+    const body = call.group();
+    return body ? `\\mathinner{${prefix}${body}}` : prefix;
   };
 
 /** `\dv[n]{f}{x}` and `\pdv{f}{x}{y}`. A star prints the fraction on one line. */
@@ -210,6 +211,9 @@ const derivative =
     const first = call.argument();
     const second = call.group();
     const third = mixed && second && call.group();
+    // With a numerator TeX still consumes a following (…), but never prints it.
+    // Do not expose that text as a separate, editable term.
+    if (second && call.next("(")) return null;
     const power = third ? "^2" : order ? `^{${order}}` : "";
     const top = `${sign}${power}${second ? first : ""}`;
     const bottom = third ? `${sign}${second}${sign}${third}` : `${sign}${second ?? first}${power}`;
@@ -241,30 +245,79 @@ const trigonometric =
     return body ? `\\${name}^{${power}}${fence("", "(", body, ")")}` : undefined;
   };
 
-const table = (rows: readonly (readonly [names: string, reader: Reader])[]) =>
-  rows.flatMap(([names, reader]) => names.split(" ").map((name) => [name, reader] as const));
+/** A shorthand calls its long form at use time. It is not a copy of the meaning at load. */
+export interface PhysicsCommand {
+  readonly read: Reader;
+  readonly uses: readonly string[];
+}
 
-/** `d` is the differential sign, upright unless the package is loaded with `italicdiff`. */
-const commands = (d: string) =>
-  table([
-    ["bra", bra],
+type Entry = readonly [names: string, read: Reader, uses?: string];
+
+/** Names the package replaces even when we cannot yet represent their output. */
+const unsupported = (
+  "vnabla pmqty Pmqty bmqty vmqty matrixquantity mqty matrixdeterminant mdet " +
+  "spmqty sPmqty sbmqty svmqty smallmatrixquantity smqty smallmatrixdeterminant smdet " +
+  "argopen argclose braces fbraces evaluated eval gradient grad divergence divisionsymbol " +
+  "div curl laplacian real imaginary opbraces trigbraces arccsc arcsec arccot asin acos atan " +
+  "acsc asec acot csch sech qqtext qq qcomma qc qif qthen qelse qotherwise qunless qgiven " +
+  "qusing qassume qsince qlet qfor qall qeven qodd qinteger qand qor qas qin qcc " +
+  "identitymatrix imat xmatrix xmat zeromatrix zmat paulixmatrix pauliymatrix paulizmatrix " +
+  "paulimatrix pmat diagonalmatrix dmat antidiagonalmatrix admat flatfrac homework"
+).split(" ");
+
+const trigCopies = (
+  "sine cosine tangent cosecant secant cotangent arcsine arccosine arctangent arccosecant " +
+  "arcsecant arccotangent asine acosine atangent acosecant asecant acotangent hypsine " +
+  "hypcosine hyptangent hypcosecant hypsecant hypcotangent exponential logarithm " +
+  "naturallogarithm determinant Probability"
+).split(" ");
+
+const vector =
+  (mark?: "vec" | "hat"): Reader =>
+  (call) => {
+    const face = call.star() ? "\\boldsymbol" : "\\mathbf";
+    const body = `${face}{${call.argument()}}`;
+    return mark ? `\\${mark}{${body}}` : body;
+  };
+
+/** In each row the long name comes first, followed by its shorthands. */
+export function physicsCommands(optionList: string) {
+  const options = optionList.split(",").map((option) => option.trim());
+  const d = options.includes("italicdiff") ? "d" : "\\mathrm{d}";
+  const trig = !options.includes("notrig");
+  const fences = trig ? ["{", "[", "("] : [];
+  const rows: Entry[] = [
+    ["bra", bra, "braket"],
     ["ket", ket],
-    ["braket innerproduct ip", innerProduct],
-    ["ketbra outerproduct dyad op", outerProduct],
-    ["expval expectationvalue ev", expectation],
-    ["mel matrixel matrixelement", matrixElement],
-    ["dd differential", differential(d)],
-    ["dv derivative", derivative(d, false)],
-    ["pdv pderivative partialderivative", derivative("\\partial ", true)],
-    ["qty quantity", quantity],
+    ["innerproduct braket ip", innerProduct],
+    ["outerproduct dyad op", outerProduct],
+    ["ketbra", outerProduct, "dyad outerproduct"],
+    ["expectationvalue expval ev", expectation],
+    ["vev", (call) => `\\langle 0\\vert{${call.argument()}}\\vert 0\\rangle`, "expectationvalue"],
+    ["matrixelement mel matrixel", matrixElement],
+    ["differential dd", differential(d)],
+    ["derivative dv", derivative(d, false)],
+    ["partialderivative pdv pderivative", derivative("\\partial ", true)],
+    ["variation var", differential("\\delta ")],
+    ["functionalderivative fderivative fdv", derivative("\\delta ", false), "variation"],
+    ["vectorbold vb", vector()],
+    ["vectorarrow va", vector("vec")],
+    ["vectorunit vu", vector("hat")],
+    ["dotproduct vdot", () => "\\boldsymbol{\\cdot}"],
+    ["crossproduct cross cp", () => "\\boldsymbol{\\times}"],
+    ["principalvalue pv", () => "\\mathcal{P}"],
+    ["PV", () => "\\mathrm{P.V.}"],
+    ["quantity qty", quantity],
     ["pqty", braces("(", ")")],
     ["bqty", braces("\\lbrack", "\\rbrack")],
     ["Bqty", braces("\\lbrace", "\\rbrace")],
-    ["abs absolutevalue vqty", braces("\\lvert", "\\rvert")],
+    ["vqty", braces("\\lvert", "\\rvert")],
+    ["absolutevalue abs", braces("\\lvert", "\\rvert")],
     ["norm", braces("\\lVert", "\\rVert")],
     ["order", braces("(", ")", 1, "\\mathcal{O}")],
-    ["comm commutator", braces("\\lbrack", "\\rbrack", 2)],
-    ["acomm acommutator anticommutator pb poissonbracket", braces("\\lbrace", "\\rbrace", 2)],
+    ["commutator comm", braces("\\lbrack", "\\rbrack", 2)],
+    ["anticommutator acommutator acomm", braces("\\lbrace", "\\rbrace", 2)],
+    ["poissonbracket pb", braces("\\lbrace", "\\rbrace", 2)],
     ["Re", operator("Re", ["{"])],
     ["Im", operator("Im", ["{"])],
     ["trace", operator("tr", [])],
@@ -272,78 +325,46 @@ const commands = (d: string) =>
     ["rank", operator("rank", [])],
     ["erf", operator("erf", [])],
     ["Residue", operator("Res", [])],
-  ]);
-
-const traces = [
-  ["tr", "tr"],
-  ["Tr", "Tr"],
-  ["Res", "Res"],
-] as const;
-/** The default option `trig` also changes these. */
-const withTrig = [
-  ...traces.map(([name, printed]) => [name, operator(printed, ["{", "[", "("])] as const),
-  ...["exp", "det", "Pr"].map((name) => [name, bracedFunction(name)] as const),
-  ..."sin cos tan csc sec cot arcsin arccos arctan sinh cosh tanh coth log ln"
-    .split(" ")
-    .map((name) => [name, trigonometric(name)] as const),
-];
-const withoutTrig = traces.map(([name, printed]) => [name, operator(printed, [])] as const);
+    ["tr", operator("tr", fences), "trace"],
+    ["Tr", operator("Tr", fences), "Trace"],
+    ["Res", operator("Res", fences), "Residue"],
+  ];
+  if (trig) {
+    for (const name of ["exp", "det", "Pr"]) rows.push([name, bracedFunction(name)]);
+    for (const name of "sin cos tan csc sec cot arcsin arccos arctan sinh cosh tanh coth log ln".split(
+      " ",
+    ))
+      rows.push([name, trigonometric(name)]);
+  }
+  const bindings = new Map<string, PhysicsCommand | null>();
+  for (const name of unsupported) bindings.set(name, null);
+  if (trig) for (const name of trigCopies) bindings.set(name, null);
+  for (const [names, read, dependencies] of rows) {
+    const [name, ...aliases] = names.split(" ");
+    if (!name) continue;
+    const uses = dependencies?.split(" ") ?? [];
+    bindings.set(name, { read, uses });
+    for (const alias of aliases) bindings.set(alias, { read, uses: [name, ...uses] });
+  }
+  return bindings;
+}
 
 /** The bra-ket commands of braket.sty. Each takes one argument and has one meaning. */
 export function braketMacros(): readonly (readonly [string, DocumentMathMacro])[] {
   const commands = [
-    ["bra", "\\langle #1|"],
-    ["ket", "|#1\\rangle"],
-    ["braket", "\\langle #1\\rangle"],
+    ["bra", "\\langle{#1}|"],
+    ["ket", "|{#1}\\rangle"],
+    ["braket", "\\langle{#1}\\rangle"],
     ["Bra", "\\left\\langle #1\\right|"],
     ["Ket", "\\left|#1\\right\\rangle"],
     ["Braket", "\\left\\langle #1\\right\\rangle"],
+    ["set", "\\lbrace{#1}\\rbrace"],
+    ["Set", "\\left\\lbrace{#1}\\right\\rbrace"],
   ] as const;
   return commands.map(([name, def]) => [
     name,
     { def, args: 1, expand: false, captureSelection: true },
   ]);
-}
-
-/**
- * The commands whose meaning physics.sty decides, and the names the document defines where
- * their meaning is unknown. The package replaces an earlier definition without a warning,
- * and a later one, or braket.sty loaded after it, replaces the package's.
- */
-export function physicsCommands(packages: ReturnType<typeof latexPackageInventory>) {
-  const physics = packages.declarations.findIndex(({ name }) => name === "physics");
-  const load = packages.declarations[physics];
-  if (!load) return;
-  const options = load.options.split(",").map((option) => option.trim());
-  const known = new Map([
-    ...commands(options.includes("italicdiff") ? "d" : "\\mathrm{d}"),
-    ...(options.includes("notrig") ? withoutTrig : withTrig),
-  ]);
-  // A comma-separated list loads left to right. A second request for a
-  // package already loaded has no effect on its commands.
-  if (packages.declarations.findIndex(({ name }) => name === "braket") > physics)
-    for (const name of ["bra", "ket", "braket"]) known.delete(name);
-  const unknown = new Set<string>();
-  const definitions = latexDefinitionSites(packages.preamble).filter(
-    ({ name, index }) =>
-      known.has(name) && !/^\\[Pp]rovide/u.test(packages.preamble.slice(index, index + 9)),
-  );
-  // Sites are in source order. Follow only the groups leading to a
-  // redefinition, without building a per-character index of the preamble.
-  const tokens = /\\(?:[a-zA-Z]+|[^])|[{}]/gu;
-  let depth = 0;
-  for (const { name, index } of definitions) {
-    while (tokens.lastIndex < index) {
-      const token = tokens.exec(packages.preamble);
-      if (!token) break;
-      if (token[0] === "{" || token[0] === "\\begingroup") depth++;
-      else if (token[0] === "}" || token[0] === "\\endgroup") depth--;
-    }
-    // A definition inside another command runs when that command does.
-    if (depth) unknown.add(name);
-    if (depth || index > load.from) known.delete(name);
-  }
-  return { known, unknown };
 }
 
 /** Read a call from `at`, just after its name. `outer` is the token after this expansion. */

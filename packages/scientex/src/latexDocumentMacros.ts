@@ -1,5 +1,6 @@
 import { latexPackageInventory } from "./latexPackages";
-import { braketMacros, physicsCommands, physicsMathCommands } from "./mathPhysics";
+import { latexDefinitionSites } from "@scientfactory/scient-document/latex";
+import { braketMacros, physicsCommands, type PhysicsCommand } from "./mathPhysics";
 import { installQuantityMacros } from "./mathQuantities";
 import { latexCommands, maskLatexSource } from "./latexSourceSyntax";
 import { MATH_SYMBOLS } from "./mathSymbols";
@@ -103,8 +104,55 @@ function optionalArgumentEnd(source: string, from: number): number | null {
 /** Definitions as written, where `def` is adapted for MathLive and hides how far a font reaches. */
 export const writtenMathDefinitions = new WeakMap<DocumentMathMacro, string>();
 
-/** Names beside a macro table that the document gives a meaning the table does not hold. */
-export const unreadMathNames = new WeakMap<object, ReadonlySet<string>>();
+type Macros = Readonly<Record<string, DocumentMathMacro>>;
+interface MathBindings {
+  readonly unread: ReadonlySet<string>;
+  readonly physics: ReadonlyMap<string, PhysicsCommand>;
+}
+
+// The public table contains only literal macros. A command the document replaces can
+// also have a package grammar or a meaning Visual cannot represent. Neither may fall
+// through to a built-in symbol when reading in a different scope.
+const bindings = new WeakMap<Macros, MathBindings>();
+export const mathBindings = (macros: Macros) => bindings.get(macros);
+
+function bind(macros: Macros, unread: Set<string>, physics: ReadonlyMap<string, PhysicsCommand>) {
+  // A package shorthand resolves its long name when called. All dependencies in
+  // the table are direct or flattened, so no recursive evaluation is needed.
+  for (const [name, command] of physics)
+    if (command.uses.some((target) => !physics.has(target) || unread.has(target))) unread.add(name);
+  bindings.set(macros, { unread, physics });
+}
+
+/** Hide ambiguous names, preserving all other grammar and redefinition information. */
+export function withoutMathNames(macros: Macros, names: ReadonlySet<string>) {
+  const result = Object.fromEntries(Object.entries(macros).filter(([name]) => !names.has(name)));
+  const prior = mathBindings(macros);
+  const unread = new Set(prior?.unread);
+  for (const name of names) unread.add(name);
+  bind(result, unread, prior?.physics ?? new Map());
+  return result;
+}
+
+/** Package definitions take effect in source order. Comma lists load left to right,
+ * and the second load of a package is a no-op. */
+function mathPackageLoads(packages: ReturnType<typeof latexPackageInventory>, preamble: string) {
+  const loads = new Map<number, Map<string, DocumentMathMacro | PhysicsCommand | null>>();
+  if (!packages.loaded.has("physics") && !packages.loaded.has("braket")) return loads;
+  // Removing TeX comments may have changed the offsets used by the definition reader.
+  const inventory =
+    packages.preamble.length === preamble.length ? packages : latexPackageInventory(preamble);
+  const seen = new Set<string>();
+  for (const { name, from, options } of inventory.declarations) {
+    if (seen.has(name) || (name !== "braket" && name !== "physics")) continue;
+    seen.add(name);
+    const at = loads.get(from) ?? new Map<string, DocumentMathMacro | PhysicsCommand | null>();
+    for (const [key, command] of name === "physics" ? physicsCommands(options) : braketMacros())
+      at.set(key, command);
+    loads.set(from, at);
+  }
+  return loads;
+}
 
 /** The author's own name for an unnumbered row, such as `\nn`. */
 const unnumberedRow = /^\s*\\(nonumber|notag)\s*$/u;
@@ -143,13 +191,15 @@ export function latexDocumentMathSetup(source: string) {
       predefined.add(name);
     }
   }
-  const physics = physicsCommands(packages);
-  if (packages.loaded.has("braket")) {
-    for (const [name, macro] of braketMacros()) {
-      candidates.set(name, macro);
-      predefined.add(name);
-    }
-  }
+  const loads = mathPackageLoads(packages, preamble);
+  const physics = new Map<string, PhysicsCommand>();
+  // Hook bodies and other nested declarations may run later, in any order.
+  // Remove only sites the literal reader below can account for.
+  const unseen = new Map(
+    latexDefinitionSites(maskLatexSource(preamble, { literals: true }))
+      .filter((site) => site.overrides)
+      .map(({ name, index }) => [index, name]),
+  );
   const relaxed = new Set<string>();
   // `\let\x\phi` copies the symbol's meaning. Written as a call, the copy is only
   // right while nothing redefines the symbol.
@@ -169,6 +219,21 @@ export function latexDocumentMathSetup(source: string) {
       continue;
     }
     if (depth !== 0) continue;
+    const load = loads.get(token.index);
+    if (load) {
+      for (const [name, binding] of load) {
+        predefined.add(name);
+        relaxed.delete(name);
+        copied.delete(name);
+        physics.delete(name);
+        candidates.delete(name);
+        unsupported.delete(name);
+        if (!binding || conditional) unsupported.add(name);
+        else if ("read" in binding) physics.set(name, binding);
+        else candidates.set(name, binding);
+      }
+      continue;
+    }
     if (command === "newif") {
       const name = macroName(preamble, tokens.lastIndex);
       if (name) tokens.lastIndex = name.end;
@@ -210,7 +275,17 @@ export function latexDocumentMathSetup(source: string) {
     const named = macroName(preamble, at);
     if (!named) continue;
     const { name } = named;
+    unseen.delete(token.index);
     const wasRelaxed = relaxed.delete(name);
+    if (
+      !wasRelaxed &&
+      (command === "providecommand" || command === "ProvideDocumentCommand") &&
+      (declared.has(name) || predefined.has(name))
+    ) {
+      tokens.lastIndex = named.end;
+      continue;
+    }
+    physics.delete(name);
     copied.delete(name);
     if (command === "let") {
       // A literal \let copies the current meaning, even if the target is
@@ -219,7 +294,13 @@ export function latexDocumentMathSetup(source: string) {
       const rhs = preamble[start] === "=" ? skipSpace(preamble, start + 1) : start;
       const token = /^\\([A-Za-z]+)(?![A-Za-z@])/u.exec(preamble.slice(rhs));
       const target = !starred && preamble[at] === "\\" && !conditional ? token?.[1] : undefined;
-      const symbol = target && !declared.has(target) && predefined.has(target);
+      const symbol =
+        target &&
+        !declared.has(target) &&
+        predefined.has(target) &&
+        !physics.has(target) &&
+        !unsupported.has(target) &&
+        !candidates.has(target);
       const known = symbol
         ? { def: "\\" + target, args: 0, expand: false as const, captureSelection: true as const }
         : target && candidates.get(target);
@@ -318,14 +399,6 @@ export function latexDocumentMathSetup(source: string) {
     }
     tokens.lastIndex = body.end;
     if (
-      command === "providecommand" &&
-      !wasRelaxed &&
-      (declared.has(name) || predefined.has(name))
-    ) {
-      declared.add(name);
-      continue;
-    }
-    if (
       !wasRelaxed &&
       declared.has(name) &&
       !["renewcommand", "def", "gdef", "edef", "xdef"].includes(command)
@@ -375,17 +448,14 @@ export function latexDocumentMathSetup(source: string) {
       candidates.set(name, macro);
     } else unsupported.add(name);
   }
-  for (const name of physics?.known.keys() ?? []) {
+  for (const name of unseen.values()) {
     candidates.delete(name);
-    unsupported.delete(name);
-  }
-  for (const name of physics?.unknown ?? []) {
-    candidates.delete(name);
+    declared.add(name);
     unsupported.add(name);
   }
   for (const [name, target] of copied)
     if (
-      (declared.has(target) || physics?.known.has(target)) &&
+      (declared.has(target) || physics.has(target) || unsupported.has(target)) &&
       candidates.get(name)?.def === "\\" + target
     ) {
       candidates.delete(name);
@@ -424,13 +494,11 @@ export function latexDocumentMathSetup(source: string) {
   }
   if (packages.loaded.has("siunitx") && !/\\(?:sisetup|DeclareSIUnit)\b/u.test(preamble))
     // siunitx leaves \qty to physics when both are loaded.
-    installQuantityMacros(macros, physics ? new Set(declared).add("qty") : declared);
-  const unread = new Set(unsupported);
-  if (physics) {
-    physicsMathCommands.set(macros, physics.known);
-    if (!declared.has("div")) unread.add("div");
-  }
-  unreadMathNames.set(macros, unread);
+    installQuantityMacros(
+      macros,
+      packages.loaded.has("physics") ? new Set(declared).add("qty") : declared,
+    );
+  bind(macros, unsupported, physics);
   return { macros, unsupported: [...unsupported], declarations: [...declared], packages };
 }
 

@@ -74,8 +74,16 @@ it.each([
 it.each([
   [raw`\int\dd x f`, `∫d"xf"`],
   [raw`\dd{x}\dd[3]{y}`, `d"x"d^("3")"y"`],
+  [raw`\dd{a\over b}`, `frac(d"a")("b")`],
   [raw`\dd^4 x`, `d^("4")"x"`],
   [raw`\dv{x}`, `frac(d)(d"x")`],
+  // With both arguments TeX consumes (t) without printing it.
+  [raw`\dv{f}{x}(t)`, "unread"],
+  [raw`\pdv*{f}{x}{y} (t)`, "unread"],
+  [raw`\dv{x}(t)`, `frac(d)(d"x")"(t)"`],
+  [raw`\abs\big{a\over b}`, `|frac("a")("b")|`],
+  [raw`\ket*{a\over b}`, `|frac("a")("b")⟩`],
+  [raw`\mel{a}{H\over 2}{b}`, `⟨"a"|frac("H")("2")|"b"⟩`],
   [raw`\dv[2]{f}{x}`, `frac(d^(2)"f")(d"x"^(2))`],
   [raw`\dv*{f}{x}`, `d"f"/d"x"`],
   [raw`\pdv{f}{x}{y}`, `frac(∂^(2)"f")(∂"x"∂"y")`],
@@ -127,6 +135,22 @@ it.each([
   [raw`\dd[2`, physics, "unread"],
   [raw`\qty x`, physics, "unread"],
   [raw`\div x`, physics, "unread"],
+  [raw`\braket{a\over b}`, raw`\usepackage{braket}`, `⟨frac("a")("b")⟩`],
+  [raw`\braket{a}{b}`, raw`\newcommand{\braket}[2]{#1+#2}\usepackage{braket}`, `⟨"a"⟩"b"`],
+  [raw`\ket{a}`, raw`${physics}\renewcommand{\ket}[1]{K#1}\usepackage{braket}`, `|"a"⟩`],
+  [raw`\bk{a}{b}`, raw`${physics}\let\bk\braket\usepackage{braket}`, "unread"],
+  [raw`\tr(A)`, raw`${physics}\renewcommand{\trace}{\operatorname{Sp}}`, "unread"],
+  [raw`\dd x`, raw`${physics}\renewcommand{\differential}{D}`, "unread"],
+  [raw`\phi`, raw`\AtBeginDocument{\renewcommand{\phi}{\varphi}}`, "unread"],
+  [
+    raw`\abs{x}`,
+    raw`\DeclarePairedDelimiter{\abs}{|}{|}\AtBeginDocument{\renewcommand{\abs}[1]{N(#1)}}`,
+    "unread",
+  ],
+  [raw`\eval{x}`, raw`\newcommand{\eval}[1]{E(#1)}${physics}`, "unread"],
+  [raw`\eval{x}`, raw`${physics}\renewcommand{\eval}[1]{E(#1)}`, `E("x")`],
+  [raw`\var(X)`, raw`\DeclareMathOperator{\var}{Var}${physics}`, `δ"(X)"`],
+  [raw`\cp T`, raw`\newcommand{\cp}{c_p}${physics}`, `×"T"`],
 ])("reads %s by the packages and definitions in %s", (formula, preamble, expected) => {
   expect(math(formula, preamble)).toBe(expected);
 });
@@ -139,13 +163,17 @@ it("reads the package's commands inside the document's own", () => {
   // TeX reads on in the caller's text where the definition ends with an open call.
   expect(math(raw`\id[2] x`, own)).toBe("unread");
   expect(math(raw`\B{a}\ket{b}`, own)).toBe("unread");
+  expect(math(raw`\rate{f}(t)`, raw`${physics}\newcommand{\rate}[1]{\dv{#1}{x}}`)).toBe("unread");
 });
 
 it("draws no package meaning for a name the body redefines", () => {
-  const source = document(raw`\renewcommand{\ket}[1]{K#1}$\ket{a}$ and $\bra{a}$`);
+  const source = document(
+    raw`\renewcommand{\ket}[1]{K#1}\renewcommand{\commutator}[2]{#1+#2}$\ket{a}$ and $\bra{a}$ and $\comm{x}{y}$`,
+  );
   const { macros } = withBodyMathNames(visualSetup(source), source).math;
   expect(print(parseLine(raw`$\ket{a}$`, macros))).toBe(raw`"$\ket{a}$"`);
   expect(print(parseLine(raw`$\bra{a}$`, macros))).toBe(`«⟨"a"|»`);
+  expect(print(parseLine(raw`$\comm{x}{y}$`, macros))).toBe(raw`"$\comm{x}{y}$"`);
 });
 
 function open(body: string) {
@@ -186,6 +214,7 @@ it.each([
   [raw`\qty|a|`, "a", "a|"],
   [raw`\dd x`, " x", " [x"],
   [raw`\Tr x`, " x", " (x"],
+  [raw`\dv{f}{x}+a`, "+a", "(t)+a"],
 ])("refuses an edit that would break the delimiters of %s", (formula, from, to) => {
   const { source, session, paper, replace } = open(`Let $${formula}$ hold.`);
   expect(replace(from, to)).toBe(false);
