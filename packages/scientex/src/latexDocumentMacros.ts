@@ -1,4 +1,5 @@
 import { latexPackageInventory } from "./latexPackages";
+import { braketMacros, physicsCommands, physicsMathCommands } from "./mathPhysics";
 import { installQuantityMacros } from "./mathQuantities";
 import { latexCommands, maskLatexSource } from "./latexSourceSyntax";
 import { MATH_SYMBOLS } from "./mathSymbols";
@@ -135,14 +136,10 @@ export function latexDocumentMathSetup(source: string) {
       predefined.add(name);
     }
   }
-  // The lowercase commands of braket.sty. physics.sty gives the same names other meanings.
-  if (packages.loaded.has("braket") && !packages.loaded.has("physics")) {
-    for (const [name, def] of [
-      ["bra", "\\langle #1|"],
-      ["ket", "|#1\\rangle"],
-      ["braket", "\\langle #1\\rangle"],
-    ] as const) {
-      candidates.set(name, { def, args: 1, expand: false, captureSelection: true });
+  const physics = physicsCommands(packages);
+  if (packages.loaded.has("braket")) {
+    for (const [name, macro] of braketMacros()) {
+      candidates.set(name, macro);
       predefined.add(name);
     }
   }
@@ -353,8 +350,19 @@ export function latexDocumentMathSetup(source: string) {
       candidates.set(name, macro);
     } else unsupported.add(name);
   }
+  for (const name of physics?.known.keys() ?? []) {
+    candidates.delete(name);
+    unsupported.delete(name);
+  }
+  for (const name of physics?.unknown ?? []) {
+    candidates.delete(name);
+    unsupported.add(name);
+  }
   for (const [name, target] of copied)
-    if (declared.has(target) && candidates.get(name)?.def === "\\" + target) {
+    if (
+      (declared.has(target) || physics?.known.has(target)) &&
+      candidates.get(name)?.def === "\\" + target
+    ) {
       candidates.delete(name);
       unsupported.add(name);
     }
@@ -390,10 +398,13 @@ export function latexDocumentMathSetup(source: string) {
     else macros[name] = macro;
   }
   if (packages.loaded.has("siunitx") && !/\\(?:sisetup|DeclareSIUnit)\b/u.test(preamble))
-    installQuantityMacros(macros, declared);
+    // siunitx leaves \qty to physics when both are loaded.
+    installQuantityMacros(macros, physics ? new Set(declared).add("qty") : declared);
   const unread = new Set(unsupported);
-  if (packages.loaded.has("physics"))
-    for (const name of ["div", "Re", "Im"]) if (!declared.has(name)) unread.add(name);
+  if (physics) {
+    physicsMathCommands.set(macros, physics.known);
+    if (!declared.has("div")) unread.add("div");
+  }
   unreadMathNames.set(macros, unread);
   return { macros, unsupported: [...unsupported], declarations: [...declared], packages };
 }

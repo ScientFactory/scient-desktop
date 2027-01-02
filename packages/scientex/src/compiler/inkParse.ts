@@ -6,6 +6,7 @@ import {
 import type { InkNode } from "../display";
 import { maskLatexSource } from "../latexSourceSyntax";
 import mathSymbolCatalog from "../mathSymbolCatalog.json";
+import { followingToken, physicsMathCommands, readPhysicsCall } from "../mathPhysics";
 import { unsupportedQuantity } from "../mathQuantities";
 import {
   bareArguments,
@@ -628,7 +629,12 @@ export interface ParseMathOptions {
   /** The printed number of a label. Undefined when the formula has no document around it. */
   readonly referenceNumber?: (key: string) => string | undefined;
   /** Set while reading the expansion of a project macro. The budget is shared by one formula. */
-  readonly expansion?: { readonly depth: number; readonly budget: { characters: number } };
+  readonly expansion?: {
+    readonly depth: number;
+    readonly budget: { characters: number };
+    /** The caller's next token, which a command ending the expansion can still read. */
+    readonly following?: string;
+  };
   /** Whether the formula is set as a display, where limits stack. */
   readonly display?: boolean;
 }
@@ -709,6 +715,7 @@ export function parseMath(
   let pos = start;
   let budgets: { characters: number } | undefined;
   const unread = macros && unreadMathNames.get(macros);
+  const physics = macros && physicsMathCommands.get(macros);
   /** Whether the document gives this command a meaning of its own, read or not. */
   const redefined = (name: string) =>
     !!macros && (Object.hasOwn(macros, name) || !!unread?.has(name));
@@ -1111,10 +1118,19 @@ export function parseMath(
       )
         return;
     }
+    return expandDefinition(writtenMathDefinitions.get(macro) ?? macro.def, args, from, display);
+  }
+
+  /** Draw a call that ends at the cursor as the text TeX replaces it with. */
+  function expandDefinition(
+    definition: string,
+    args: readonly MacroArgument[],
+    from: number,
+    display: boolean,
+  ): InkNode | undefined {
     const depth = (options?.expansion?.depth ?? 0) + 1;
     const budget = (budgets ??= options?.expansion?.budget ?? { characters: maxExpansion });
     if (depth > maxDepth) return;
-    const definition = writtenMathDefinitions.get(macro) ?? macro.def;
     const expansion = expandMathMacro(definition, source, args, budget.characters);
     // A refused expansion is never retried larger, so one oversized call ends the formula's.
     budget.characters -= expansion ? expansion.text.length + 1 : Infinity;
@@ -1122,7 +1138,11 @@ export function parseMath(
     const call = { from, to: pos };
     const boundary = options?.onOverlayBoundary;
     const tree = parseMath(expansion.text, 0, expansion.text.length, macros, {
-      expansion: { depth, budget },
+      expansion: {
+        depth,
+        budget,
+        following: followingToken(source, pos, end, options?.expansion?.following),
+      },
       display,
       ...(options?.overlay ? { overlay: options.overlay } : {}),
       ...(boundary
@@ -1142,7 +1162,7 @@ export function parseMath(
     else if (printsSeveralAtoms(tree)) severalAtoms.add(node);
     const open = openExpansions.get(tree);
     if (open) openExpansions.set(node, open);
-    return macro.args ? scoped(node, from, pos) : node;
+    return args.length ? scoped(node, from, pos) : node;
   }
 
   const callGlyph = (from: number, text: string): Extract<InkNode, { kind: "symbol" }> => ({
@@ -1347,6 +1367,17 @@ export function parseMath(
       // A definition we cannot read also replaces it. Never draw the original meaning.
       if (name && unread?.has(name))
         return options?.allowProtectedChips ? protectedCall(from) : undefined;
+      const reader = physics?.get(name);
+      const call =
+        reader && readPhysicsCall(reader, source, pos, end, options?.expansion?.following);
+      if (call !== undefined) {
+        if (!call) return;
+        pos = call.end;
+        const node = expandDefinition(call.definition, call.args, from, display);
+        if (node || !options?.allowProtectedChips) return node;
+        options.onProtectedChip?.();
+        return { ...callGlyph(from, "\u2b1a"), chip: true };
+      }
       if (macros && name === "substack" && depth < maxDepth) {
         skipSpace();
         if (source[pos] !== "{") return;

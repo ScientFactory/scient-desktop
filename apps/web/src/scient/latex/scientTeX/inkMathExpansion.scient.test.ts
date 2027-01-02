@@ -125,12 +125,13 @@ it("keeps layout commands out of the printed formula", () => {
   expect(math(raw`$\left.x\right\vert_0$`)).toBe(`["x"|]_("0")`);
 });
 
-it("reads braket's commands, and not the ones physics gives another meaning", () => {
+it("reads the bra-ket commands as the loaded package defines them", () => {
   const overlap = raw`$\bra{\psi_{1}}\ket{b}$`;
   expect(math(overlap)).toBe("unread");
   expect(math(overlap, raw`\usepackage{braket}`)).toBe(`⟨[ψ]_("1")||"b"⟩`);
-  for (const source of [overlap, raw`$\div x$`, raw`$\Re x$`])
-    expect(math(source, raw`\usepackage{physics}`)).toBe("unread");
+  // physics joins the two into one inner product.
+  expect(math(overlap, raw`\usepackage{physics}`)).toBe(`⟨[ψ]_("1")|"b"⟩`);
+  expect(math(raw`$\div x$`, raw`\usepackage{physics}`)).toBe("unread");
 });
 
 it.each([
