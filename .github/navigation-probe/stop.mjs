@@ -9,24 +9,6 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 
 const [spec, harness, out, count] = process.argv.slice(2);
 const values={harness,out};
-// Pressure on the two storage reads only. No live profile, transcript playback or model.
-// Seed finished execution nodes on the active run in this throwaway server. They become
-// historical when the adapter confirms Stop. Item and tool counts are independent.
-function seedNodes(base, i) {
-  const db = new DatabaseSync(path.join(base,"userdata/statev2.sqlite"),{timeout:2000});
-  try {
-    const root=db.prepare("select node_id from orchestration_v2_projection_nodes where kind='root_turn' and status='running' order by rowid desc limit 1").get();
-    if(!root) throw Error("missing live root");
-    const result=db.prepare(`WITH RECURSIVE ids(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM ids WHERE x<7500)
-      INSERT INTO orchestration_v2_projection_nodes
-      (node_id, thread_id, run_id, parent_node_id, root_node_id, kind, status, provider_thread_id, provider_turn_id, started_at, completed_at, payload_json)
-      SELECT ? || x, thread_id, run_id, node_id, root_node_id, 'tool_call', 'completed',provider_thread_id,provider_turn_id,started_at,started_at,
-      json_set(payload_json,'$.id',? || x,'$.parentNodeId',node_id,'$.kind','tool_call','$.status','completed','$.nativeItemRef',NULL,'$.completedAt',started_at)
-      FROM orchestration_v2_projection_nodes CROSS JOIN ids WHERE node_id=?`).run("synthetic-"+i+"-","synthetic-"+i+"-",root.node_id);
-    if(result.changes!==7500) throw Error("seed failed");
-  }finally{db.close()}
-}
-
 const target={label:"probe",...resolveTarget(spec,process.execPath)};
 const COMPOSER = '.ProseMirror[contenteditable="true"]';
 async function newConversation(page) {
@@ -63,6 +45,30 @@ async function runOnce(target, round) {
     browser = await playwrightFrom(values.harness).chromium.launch({ headless: true });
     const context = await browser.newContext({ viewport: { width: 1512, height: 900 }, deviceScaleFactor: 2 });
     const page = await context.newPage();
+    result.variant=process.env.VARIANT||'candidate';
+    await page.addInitScript(variant=>{
+      window.__skipReveal=variant==="instant"||variant==="direct";
+      window.__direct=variant==="direct";
+      window.__stopNote=label=>{
+        const state=window.__stopSample;
+        if(state?.click && !state.idle)state.notes.push([label,Math.round(performance.timeOrigin+performance.now()-state.click)]);
+      };
+      const Original=window.WebSocket;
+      window.WebSocket=class extends Original {
+        constructor(...args){
+          super(...args);
+          this.addEventListener('message',event=>{
+            if(!window.__stopSample?.click || window.__stopSample.idle) return;
+            const msg=typeof event.data==='string'?event.data:'';
+            window.__stopNote(/interrupted|cancelled|interrupt_result/.test(msg)?'terminal-msg':/interrupt_request|thread.stop/.test(msg)?'request-msg':'other-msg');
+          });
+        }
+        send(value){
+          if(window.__stopSample?.click && !window.__stopSample.idle)window.__stopNote(typeof value==='string'&&value.includes('thread.stop')?'stop-rpc':'other-send');
+          super.send(value);
+        }
+      }
+    },result.variant);
     const pairing = /https?:\/\/\S+\/pair#token=\S+/.exec(await server.cli(["pair", "--label", "first-answer"]))?.[0];
     await page.goto(pairing);
     await page.waitForFunction(() => !location.pathname.startsWith("/pair"), undefined, { timeout: 30_000 });
@@ -79,15 +85,18 @@ async function runOnce(target, round) {
       await page.keyboard.type("Question probe-answer-"+i);
       await page.keyboard.press("Enter");
       await page.waitForFunction(()=>document.querySelector('[data-message-role="assistant"]')?.textContent.includes("cache owner"),null,{timeout:15000});
-      if(i%2) seedNodes(base,i);
-      await page.waitForTimeout(600);
+
+      await page.waitForTimeout(i%2?2100:600);
       const button=page.locator('button[aria-label="Stop generation"]:visible').first();
       await button.evaluate(el=>{
-        const state=window.__stopSample={};
+        const state=window.__stopSample={notes:[],frames:[]};
         el.addEventListener('click',e=>{
           state.click=performance.timeOrigin+e.timeStamp;
+          const mask=document.querySelector('.streamed-reveal');
+          state.front=mask?parseFloat(mask.style.getPropertyValue('--reveal-front')):null;
           const tick=()=>{
             const time=performance.timeOrigin+performance.now();
+            state.frames.push(Math.round(time-state.click));
             const stop=document.querySelector('button[aria-label="Stopping"],button[aria-label="Stop generation"]');
             if(stop?.getAttribute('aria-label')==="Stopping") state.pending??=time;
             if(!stop){state.idle=time;return;}
@@ -106,16 +115,27 @@ async function runOnce(target, round) {
       await page.waitForFunction(()=>[...document.querySelectorAll('[data-message-role="assistant"]')].some(el=>el.textContent.includes("ENDMARK")),null,{timeout:20000});
       const marks=fs.readFileSync(agentLog,"utf8").trim().split(String.fromCharCode(10)).map(x=>JSON.parse(x));
       const delta=(name)=>Math.round(marks.find(x=>x.step===name && x.at>=state.click && (!x.token || x.token===follow))?.at-state.click);
-      const sample={addedNodes:i%2?7500:0,pending:state.pending?Math.round(state.pending-state.click):null, cancel:delta("cancel"), cancelled:delta("cancelled"), stopGone:Math.round(state.idle-state.click), nextPrompt:delta("prompt")};
+      const sample={wait:i%2?2100:600,click:state.click,front:state.front,notes:state.notes,frames:state.frames,pending:state.pending?Math.round(state.pending-state.click):null, cancel:delta("cancel"), cancelled:delta("cancelled"), stopGone:Math.round(state.idle-state.click), nextPrompt:delta("prompt")};
       if(![sample.cancel,sample.cancelled,sample.nextPrompt].every(Number.isFinite)) throw Error("Missing provider receipt "+JSON.stringify(sample));
       result.samples.push(sample);
-      log(sample);
+      log(result.variant,i,sample.cancel,sample.cancelled,sample.stopGone);
       await page.waitForTimeout(750);
     }
     const trace = path.join(base,"userdata/logs/server.trace.ndjson");
-    if(fs.existsSync(trace))result.spans=fs.readFileSync(trace,"utf8").trim().split(String.fromCharCode(10)).flatMap(line=>{
-      try{const x=JSON.parse(line);return /^(EnvironmentCommands.interruptThreadTurn|Orchestrator.dispatchThreadStop|Orchestrator.dispatchBackgroundWorkSettle|Orchestrator.dismissPendingSecretRequests|ProviderTurnControlService.interrupt)$/.test(x.name)?[[x.name,x.durationMs]]:[];}catch{return [];}
+    await page.waitForTimeout(1800);
+    const spans=fs.readFileSync(trace,"utf8").trim().split(String.fromCharCode(10)).flatMap(line=>{
+      try{
+        const x=JSON.parse(line);
+        if(!Number.isFinite(x.durationMs)|| !x.startTimeUnixNano) return [];
+        if(x.durationMs<0.5&&!/interrupt|stop|settle|dispatch|publish|commit/i.test(x.name)) return [];
+        return [[x.name,Number(x.startTimeUnixNano)/1e6,x.durationMs]];
+      }catch{return []}
     });
+    for(const sample of result.samples){
+      sample.spans=spans.filter(([,at])=>at>=sample.click-10 && at<=sample.click+sample.stopGone+100)
+        .map(([name,at,duration])=>[name,+(at-sample.click).toFixed(2),+duration.toFixed(2)]).sort((a,b)=>a[1]-b[1]);
+      if(!sample.spans.some(([name])=>name==='Orchestrator.dispatchThreadStop'))throw Error('missing stop span');
+    }
   } finally {
     await browser?.close();
     await server.stop();

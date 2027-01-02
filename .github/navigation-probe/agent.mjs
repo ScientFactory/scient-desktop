@@ -33,6 +33,7 @@ const send = (message) => process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const models = { currentModelId: "showcase", availableModels: [{ modelId: "showcase", name: "Showcase" }] };
 const cancelled = new Set();
+let wake;
 
 async function handle({ method, params = {} }) {
   switch (method) {
@@ -50,7 +51,13 @@ async function handle({ method, params = {} }) {
       const words = (ANSWERS[token?.[1]] ?? ANSWERS.short).match(/\S+\s*/g);
       await sleep(TTFT_MS);
       for (let at = 0; at < words.length; at += WORDS) {
-        if (at > 0) await sleep(GAP_MS);
+        if (at > 0) {
+          await new Promise(resolve => {
+            const timer = setTimeout(resolve, GAP_MS);
+            wake = () => {clearTimeout(timer); resolve()};
+          });
+          wake = undefined;
+        }
         if (cancelled.delete(params.sessionId)) { mark("cancelled"); return { stopReason: "cancelled" }; }
         send({ method: "session/update", params: { sessionId: params.sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: words.slice(at, at + WORDS).join("") } } } });
         if (at === 0) mark("first-chunk", { token: token?.[0] ?? null });
@@ -67,7 +74,7 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
   try { message = JSON.parse(line); } catch { return; }
   if (message.method === undefined) return;
   if (message.id === undefined) {
-    if (message.method === "session/cancel") {mark("cancel"); cancelled.add(message.params?.sessionId); }
+    if (message.method === "session/cancel") {mark("cancel"); cancelled.add(message.params?.sessionId); wake?.(); }
     return;
   }
   if (message.method !== "session/prompt") mark(message.method);

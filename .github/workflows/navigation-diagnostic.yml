@@ -1,4 +1,4 @@
-name: Measure active Stop and guarded conversation opening
+name: Trace Stop from agent response to visible controls
 on:
   push:
     branches: [perf/position-diagnostic-0102]
@@ -47,7 +47,6 @@ jobs:
           RAYON_NUM_THREADS: "2"
         run: |
           mkdir -p measurements
-          cp probes/.github/navigation-probe/visibility.mjs candidate/scripts/metrics/web/
           node probes/.github/navigation-probe/prepare.mjs
           for tree in reference candidate; do
             git -C "$tree" rev-parse HEAD | tee -a "$GITHUB_STEP_SUMMARY"
@@ -55,49 +54,20 @@ jobs:
             (cd "$tree/apps/web" && ./node_modules/.bin/vp build)
           done
           node candidate/scripts/node_modules/playwright-core/cli.js install --with-deps --only-shell chromium
-      - name: Time direct page loads and switches to uncovered rows
-        run: bash probes/.github/navigation-probe/measure.sh
-      - name: Capture synthetic switches outside timing runs
-        if: "!cancelled() && steps.builds.outcome == 'success'"
-        run: |
-          cd candidate
-          export WHEELS=12 RESULTS="$RUNNER_TEMP/film.ndjson"
-          for TRIAL in normal exact; do
-            export TRIAL FILM="$GITHUB_WORKSPACE/measurements/$TRIAL"
-            node scripts/metrics/web/client-metrics.ts run --checkout "$PWD" --out "$RUNNER_TEMP/$TRIAL-film.json" --skip-build --cases "short,long" --loads thread --switch-rounds 3 --long-turns 20
-          done
-      - name: Check restore, navigation and live follow with guardrails
-        if: "!cancelled() && steps.builds.outcome == 'success'"
-        working-directory: candidate/apps/web
-        env:
-          NODE_OPTIONS: --max-old-space-size=5120
-          RAYON_NUM_THREADS: "2"
-        run: |
-          ./node_modules/.bin/vp test run --maxWorkers=1 \
-            src/components/chat/readerScrolling.browser.test.tsx \
-            src/components/chat/MessagesTimeline.browser.test.tsx \
-            src/components/chat/useTimelinePositionRestore.scient.test.ts \
-            src/components/chat/useTimelinePositionRestore.test.ts \
-            src/components/chat/useTimelineFollow.policy.browser.test.tsx \
-            src/components/chat/responseFollow.browser.test.tsx
-      - name: Press Stop during a live synthetic stream and send a follow-up
-        if: "!cancelled() && steps.builds.outcome == 'success'"
+      - name: Isolate the time after cancellation
         run: |
           failed=0
-          for trial in reference-1 before-1 candidate-1 candidate-2 before-2 reference-2; do
+          for trial in reference-1 candidate-1 instant-1 direct-1 direct-2 instant-2 candidate-2 reference-2; do
             tree=candidate
-            case "$trial" in
-              reference-*) tree=reference ;;
-              before-*) git -C candidate apply -R ../probes/.github/navigation-probe/stop.patch ;;
-            esac
-            node probes/.github/navigation-probe/stop.mjs "source:$PWD/$tree" "$PWD/candidate" "$PWD/measurements/stop-$trial.json" 6 || failed=1
-            if [[ $trial == before-* ]]; then git -C candidate apply ../probes/.github/navigation-probe/stop.patch; fi
+            export VARIANT="${trial%-*}"
+            if [[ "$VARIANT" == reference ]]; then tree=reference; fi
+            node probes/.github/navigation-probe/stop.mjs "source:$PWD/$tree" "$PWD/candidate" "$PWD/measurements/$trial.json" 8 || failed=1
           done
           exit "$failed"
       - name: Retain measurements
         if: "!cancelled()"
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: opening-diagnostics
+          name: stop-stages
           path: measurements/
           retention-days: 14
