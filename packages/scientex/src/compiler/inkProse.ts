@@ -11,6 +11,7 @@ import {
   withLatexBeamerSetup,
 } from "../latexBeamer";
 import { latexFrontMatterText } from "../latexFrontMatter";
+import { latexScriptText } from "../latexFieldPieces";
 import { slideMathOptions } from "./inkSlideMath";
 import {
   bibliographyFor,
@@ -310,6 +311,7 @@ export function inkContext(
       else if (part.kind === "display") {
         const rows = numberDisplay(part, {
           counters,
+          labels: numbers,
           label: equationLabel,
         });
         if (whole && rows.some(Boolean)) equationRows.set(blockId, rows);
@@ -1951,13 +1953,10 @@ export function inkProse(
       stopAfterArgument();
       return true;
     }
-    if (name === "textsubscript" && /^[0-9+=()-]+$/u.test(arg.value)) {
-      const lowered = Array.from(arg.value, (ch) =>
-        /\d/u.test(ch)
-          ? String.fromCodePoint(0x2080 + Number(ch))
-          : "\u208a\u208b\u208c\u208d\u208e"["+-=()".indexOf(ch)]!,
-      );
-      fixed(lowered.join(""), arg.end);
+    if (name === "textsubscript") {
+      const lowered = latexScriptText(arg.value, false);
+      if (lowered === undefined) return false;
+      fixed(lowered, arg.end);
       stopAfterArgument();
       return true;
     }

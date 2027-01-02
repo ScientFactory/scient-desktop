@@ -102,8 +102,11 @@ function mathRows(body: string): MathRow[] | null {
     if (depth !== 0 || environments.length !== 0) return null;
     let end = at + command[0].length;
     if (name === "label" || name === "tag") {
-      if (name === "tag" && body[end] === "*") end++;
-      while (/\s/u.test(body[end] ?? "") && end < body.length) end++;
+      while (/\s/u.test(body[end] ?? "")) end++;
+      if (name === "tag" && body[end] === "*") {
+        end++;
+        while (/\s/u.test(body[end] ?? "")) end++;
+      }
       const argument = argumentEnd(body, end);
       if (argument === null) return null;
       end = argument;

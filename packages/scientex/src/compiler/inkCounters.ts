@@ -1,4 +1,7 @@
 import { latexPackageInventory } from "../latexPackages";
+import { latexScriptText } from "../latexFieldPieces";
+import { latexMathGlyphs } from "../latexFrontMatter";
+import { textSymbol } from "./tokens";
 import { maskLatexSource } from "../latexSourceSyntax";
 import {
   classNumbering,
@@ -13,6 +16,8 @@ import type { LatexVisualSetup } from "./model";
 
 export { numberingInput } from "./inkCounterConditions";
 export type { DisplayShorthands } from "./inkCounterSource";
+
+const MAX_LABEL_LENGTH = 1024;
 
 function roman(value: number): string {
   let rest = value;
@@ -401,9 +406,22 @@ export class DocumentCounters {
     return prefix === undefined || number === undefined ? undefined : (prefix + number).trim();
   }
 
-  /** Read the counter references and literal text a tag can contain. */
-  tagText(source: string) {
-    return this.print(source.trim());
+  /** A tag can refer to an earlier label. Use its printed text once, without
+   * reparsing escapes or letting a chain of references grow without bound. */
+  tagText(source: string, labels?: ReadonlyMap<string, string>) {
+    if (source.length > MAX_LABEL_LENGTH) return;
+    const text = source.trim().replace(/\\[$\\]|\$([^$]*)\$/gu, (whole, math: string | undefined) =>
+      math === undefined
+        ? whole
+        : latexMathGlyphs(math)
+            .replace(/'/gu, "′")
+            .replace(
+              /([_^])\s*(?:\{([^{}]*)\}|([^\s{}\\]))/gu,
+              (script, op: string, group: string | undefined, one: string) =>
+                latexScriptText(group ?? one, op === "^") ?? script,
+            ),
+    );
+    return this.print(text, { parts: 64 }, labels);
   }
 
   private printed(name: string, budget = { parts: 64 }): string | undefined {
@@ -419,14 +437,44 @@ export class DocumentCounters {
    * The text a counter format prints. Formats can name each other, or themselves, so all the
    * formats behind one number share a budget.
    */
-  private print(format: string, budget = { parts: 64 }): string | undefined {
-    const part =
-      /\\the([A-Za-z]+)|\\@?(arabic|[Aa]lph|[Rr]oman)(?:\s*\{\s*([A-Za-z]+)\s*\}|\\c@([A-Za-z]+))|([A-Za-z0-9.,:;()[\]/*'+ -]+)|(~|\\ )|(\\,)|[{}]|\\(?:protect|relax|noindent|unskip|(?:text|math)?(?:rm|bf|it|sf|tt|up)|text|textnormal|normalfont|(?:rm|bf|sf|tt)(?:family|series)|(?:it|up)shape|mbox)(?![A-Za-z@])/uy;
+  private print(
+    format: string,
+    budget = { parts: 64 },
+    labels?: ReadonlyMap<string, string>,
+  ): string | undefined {
+    const counter =
+      /\\the([A-Za-z]+)|\\@?(arabic|[Aa]lph|[Rr]oman)(?:\s*\{\s*([A-Za-z]+)\s*\}|\\c@([A-Za-z]+))/uy;
+    const literal =
+      /((?:(?![$^~])[\p{L}\p{M}\p{N}\p{S}.,:;()[\]/*'’′†‡–—+ -])+)|\\([_%#&${}])|(~|\\ )|(\\,)|[{}]|\\(?:protect|relax|noindent|unskip|(?:text|math)?(?:rm|bf|it|sf|tt|up)|text|textsc|textnormal|normalfont|(?:rm|bf|sf|tt)(?:family|series)|(?:it|up)shape|mbox)(?![A-Za-z@])/uy;
     let text = "";
-    for (let at = 0; at < format.length; at = part.lastIndex) {
-      part.lastIndex = at;
-      const match = part.exec(format);
-      if (!match || !budget.parts--) return;
+    for (let at = 0; at < format.length;) {
+      if (!budget.parts-- || text.length > MAX_LABEL_LENGTH) return;
+      counter.lastIndex = at;
+      const match = counter.exec(format);
+      if (!match) {
+        literal.lastIndex = at;
+        const part = literal.exec(format);
+        if (part) {
+          text += part[1] ?? part[2] ?? (part[3] ? " " : part[4] ? "\u2009" : "");
+          at = literal.lastIndex;
+          continue;
+        }
+        const tail = format.slice(at);
+        const ref = labels && /^\\ref\*?\s*\{([^{}\\]+)\}/u.exec(tail);
+        if (ref) {
+          const value = labels.get(ref[1]!);
+          if (!value) return;
+          text += value;
+          at += ref[0].length;
+          continue;
+        }
+        const symbol = textSymbol(tail);
+        if (!symbol) return;
+        text += symbol.text;
+        at += symbol.source.length;
+        continue;
+      }
+      at = counter.lastIndex;
       if (match[1]) {
         const parent = this.printed(match[1], budget);
         if (parent === undefined) return;
@@ -442,8 +490,8 @@ export class DocumentCounters {
           const upper = !value ? "" : alphabetic ? String.fromCharCode(64 + value) : roman(value);
           text += /^[AR]/u.test(match[2]) ? upper : upper.toLowerCase();
         }
-      } else text += match[5] ?? (match[6] ? " " : match[7] ? "\u2009" : "");
+      }
     }
-    return text;
+    return text.length <= MAX_LABEL_LENGTH ? text : undefined;
   }
 }

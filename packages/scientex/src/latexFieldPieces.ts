@@ -80,6 +80,19 @@ export const LATEX_RAISED_DIGITS: Readonly<Record<string, string>> = {
   ",": "˒",
 };
 
+/** A one-line label can use Unicode scripts only when every glyph exists. */
+export function latexScriptText(value: string, raised: boolean): string | undefined {
+  const alphabet = raised ? "0123456789+-=()in" : "0123456789+-=()aehijklmnoprstuvx";
+  const glyphs = raised ? "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾ⁱⁿ" : "₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎ₐₑₕᵢⱼₖₗₘₙₒₚᵣₛₜᵤᵥₓ";
+  let text = "";
+  for (const character of value) {
+    const index = alphabet.indexOf(character);
+    if (index < 0) return;
+    text += glyphs[index];
+  }
+  return text;
+}
+
 /**
  * What a class command always prints, drawn only where it is drawn exactly: a logo, `\and`
  * between authors, `\sep` between keywords and Springer's numeric `\inst{1}`. Null shows the

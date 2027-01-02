@@ -1486,6 +1486,7 @@ export function parseMath(
         return result && scoped(result, from, pos, "grid");
       }
       if (macros && (name === "label" || name === "tag" || name === "cline")) {
+        skipSpace();
         if (name === "tag" && source[pos] === "*") pos++;
         skipSpace();
         if (!skipBalanced("{", "}")) return;

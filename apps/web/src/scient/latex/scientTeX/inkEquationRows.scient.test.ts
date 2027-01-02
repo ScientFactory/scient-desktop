@@ -52,6 +52,30 @@ it("shows explicit tags on otherwise unnumbered displays", () => {
   expect(open(raw`\[a=b\tag{IV}\]`).display.equationNumber).toBe("(IV)");
 });
 
+it.each([
+  ["הַנָּחָה 3", "הַנָּחָה 3"],
+  [raw`LP\_1`, "LP_1"],
+  [raw`\dag`, "†"],
+  [raw`$\ast$`, "∗"],
+  [raw`\text{condition $\alpha$}`, "condition α"],
+  [raw`P$_{12}$`, "P₁₂"],
+  [raw`$x_i^2$`, "xᵢ²"],
+])("preserves the printed tag %s and keeps the next equation at one", (tag, text) => {
+  const { display, next } = open(raw`\begin{equation}a=b\tag{${tag}}\label{a}\end{equation}`);
+  expect(display.equationNumber).toBe(`(${text})`);
+  expect(next.equationNumber).toBe("(1)");
+});
+
+it("uses an earlier tag as literal text and keeps unknown tags visible", () => {
+  const { display, next } = open(raw`\begin{align}
+x&=a\tag{LP\_1}\label{lp}\\
+y&=b\tag *{\ref{lp}$'$}\\
+z&=c\tag{\custom{d}}
+\end{align}`);
+  expect(display.equationRows).toEqual(["(LP_1)", "LP_1′", raw`\tag{\custom{d}}`]);
+  expect(next.equationNumber).toBe("(1)");
+});
+
 it("counts a trailing AMS row but never adds one to a matrix", () => {
   const { display, next } = open(raw`\begin{align}a&=b\\c&=d\\\end{align}`);
   expect(display.equationRows).toEqual(["(1)", "(2)", "(3)"]);
