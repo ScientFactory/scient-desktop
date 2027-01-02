@@ -2,21 +2,20 @@
 export async function applyTreatment(page, variant, trace) {
   return page.evaluate(
     ({ variant, trace }) => {
-      const stop = (selector) =>
-        `:is(${selector}), :is(${selector})::before, :is(${selector})::after {transition:none!important}`;
       const trial = {
         reference: "",
         normal: "",
-        sidebar: '[data-slot="sidebar"],[data-slot="sidebar"] * {visibility:hidden!important}',
+        visible: "",
+        upstream: "",
+        nomask: ".messages-timeline-scroll {mask-image:none!important}",
+        opaque: ".messages-timeline-scroll {mask:linear-gradient(black,black)!important}",
+        timeline: ".messages-timeline-scroll {will-change:transform!important}",
+        canvas: "[data-chat-canvas] {will-change:transform!important}",
+        composer: '[data-slot="composer-shell"] {will-change:transform!important}',
+        rail: "[data-minimap-strip] {will-change:transform!important}",
+        solid: ".messages-timeline-scroll {background:#fff!important}",
         animation:
           "*,*::before,*::after {animation-play-state:paused!important;transition:none!important}",
-        keyframes: "*,*::before,*::after {animation-play-state:paused!important}",
-        transitions: stop("*"),
-        upstream: stop("*"),
-        timeline: stop(".messages-timeline-scroll, .messages-timeline-scroll *"),
-        outside: stop("*:not(.messages-timeline-scroll, .messages-timeline-scroll *)"),
-        minimap: stop("[data-minimap-strip]"),
-        answer: stop('[data-message-role="assistant"], [data-message-role="assistant"] *'),
       };
       if (!Object.hasOwn(trial, variant)) throw Error("Unknown variant");
       if (!window.__trialSheet) {
@@ -25,6 +24,15 @@ export async function applyTreatment(page, variant, trace) {
         document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
         window.__trialSheet = sheet;
       }
+      const hideScrollbars = (() => {
+        const el = document.createElement("div");
+        el.style.cssText =
+          "position:fixed;top:-100px;left:-100px;overflow:scroll;width:50px;height:50px;scrollbar-gutter:auto;visibility:hidden;border:none";
+        document.body.appendChild(el);
+        const hidden = el.offsetWidth === el.clientWidth;
+        el.remove();
+        return hidden;
+      })();
       const answer = document.querySelector('[data-message-role="assistant"]');
       if (trace) {
         const counts = Object.create(null);
@@ -75,8 +83,26 @@ export async function applyTreatment(page, variant, trace) {
       }
       const sidebar = document.querySelector('[data-slot="sidebar"]');
       const cells = [...document.querySelectorAll(".chat-markdown table :is(th,td)")];
+      const list = document.querySelector(".messages-timeline-scroll");
+      const style = getComputedStyle(list);
+      const isPromoted = (sel) =>
+        [...document.querySelectorAll(sel)].filter(
+          (el) => getComputedStyle(el).willChange === "transform",
+        ).length;
       const counts = {
         variant,
+        hideScrollbars,
+        fadeClass: list.classList.contains("topbar-scroll-fade"),
+        masked: style.maskImage !== "none",
+        gutter: list.offsetWidth - list.clientWidth,
+        listWidth: list.clientWidth,
+        listHeight: list.clientHeight,
+        scrollStyle: style.scrollbarWidth,
+        background: style.backgroundColor,
+        promotedList: isPromoted(".messages-timeline-scroll"),
+        promotedCanvas: isPromoted("[data-chat-canvas]"),
+        promotedComposer: isPromoted('[data-slot="composer-shell"]'),
+        promotedStrips: isPromoted("[data-minimap-strip]"),
         strips: document.querySelectorAll("[data-minimap-strip]").length,
         transition: getComputedStyle(document.body).transitionProperty,
         play: getComputedStyle(document.body).animationPlayState,

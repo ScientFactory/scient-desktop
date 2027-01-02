@@ -17,16 +17,23 @@ if (
       row.heights.length > 0 &&
       row.heights.every((h) => !h.empty && h.content > 0) &&
       row.treatment.variant === process.env.TRIAL &&
+      row.treatment.hideScrollbars === !["visible", "upstream"].includes(process.env.TRIAL) &&
       row.treatment.answer === "visible" &&
-      row.treatment.sidebar === (process.env.TRIAL === "sidebar" ? "hidden" : "visible") &&
-      (!["transitions", "animation", "outside", "upstream"].includes(process.env.TRIAL) ||
-        row.treatment.transition === "none") &&
-      (!["transitions", "animation", "answer", "timeline", "upstream"].includes(
-        process.env.TRIAL,
-      ) ||
-        row.treatment.answerTransition === "none") &&
-      (!["animation", "keyframes"].includes(process.env.TRIAL) ||
-        row.treatment.play === "paused") &&
+      row.treatment.sidebar === "visible" &&
+      {
+        visible: row.treatment.gutter > 0,
+        upstream: row.treatment.gutter > 0,
+        nomask: !row.treatment.masked,
+        opaque: row.treatment.masked,
+        solid: row.treatment.background === "rgb(255, 255, 255)",
+        animation: row.treatment.play === "paused" && row.treatment.transition === "none",
+        timeline: row.treatment.promotedList > 0,
+        canvas: row.treatment.promotedCanvas > 0,
+        composer: row.treatment.promotedComposer > 0,
+        rail: row.treatment.promotedStrips > 0,
+        normal: true,
+        reference: true,
+      }[process.env.TRIAL] &&
       (row.mode.kind !== "trace" || row.motion != null) &&
       (row.mode.kind === "trace" || row.gesture?.intervals > 0),
   )

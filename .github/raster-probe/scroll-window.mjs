@@ -113,7 +113,22 @@ export function analyze(trace, label = "scroll-long:") {
     "forced",
   ];
   const late = frames.filter((frame) => frame.missed > 0);
+  // Retain clip geometry and numeric node IDs only. A paint clip is an upper bound.
+  const clips = new Map();
+  for (const e of spans) {
+    if (e.name !== "Paint" || e.ts < start.ts || e.ts >= to) continue;
+    const { nodeId, layerId, clip } = e.args?.data ?? {};
+    if (!Array.isArray(clip) || clip.length !== 8 || !clip.every(Number.isFinite)) continue;
+    const row = { nodeId: Number(nodeId), layerId: Number(layerId), clip: clip.map(Math.round) };
+    const key = JSON.stringify(row);
+    const prev = clips.get(key);
+    if (prev) {
+      prev.count++;
+      prev.ms += e.dur / 1000;
+    } else clips.set(key, { ...row, count: 1, ms: e.dur / 1000 });
+  }
   return {
+    paintClips: [...clips.values()].sort((a, b) => b.count - a.count || b.ms - a.ms).slice(0, 35),
     rasterByLayer: Object.entries(
       Object.groupBy(raster, (e) =>
         String(e.args?.tileData?.layerId ?? e.args?.data?.layerId ?? "unknown"),

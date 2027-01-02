@@ -18,6 +18,10 @@ const start = 'const start = yield* browserPromise("measure the bottom", measure
 const traveled = "const travelled = end.fromBottom - start.fromBottom;";
 edit(harness, [
   [
+    "headless: true,",
+    'headless: true, ...(["upstream","visible"].includes(process.env.TRIAL) ? {ignoreDefaultArgs:["--hide-scrollbars"]}:{}),',
+  ],
+  [
     "import * as NodeHttp from",
     'import {applyTreatment,inspectLayers,restoreNavigation} from "./treatment.mjs";\nimport {appendFileSync} from "node:fs";\nimport * as NodeHttp from',
   ],

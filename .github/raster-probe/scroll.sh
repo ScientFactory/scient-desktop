@@ -3,8 +3,8 @@ set -euo pipefail
 root="$PWD"
 cd candidate
 failed=0
-# Only one CSS change per condition, never active during project startup.
-for sample in reference-1 normal-1 transitions-1 sidebar-1 timeline-1 outside-1 minimap-1 answer-1 keyframes-1 animation-1 upstream-1 upstream-2 animation-2 keyframes-2 answer-2 minimap-2 outside-2 timeline-2 sidebar-2 transitions-2 normal-2 reference-2; do
+# Visible and upstream restore the scrollbar at launch. Other changes are applied before the gesture.
+for sample in reference-1 normal-1 visible-1 nomask-1 opaque-1 timeline-1 canvas-1 rail-1 composer-1 solid-1 animation-1 upstream-1 upstream-2 animation-2 solid-2 composer-2 rail-2 canvas-2 timeline-2 opaque-2 nomask-2 visible-2 normal-2 reference-2; do
   export TRIAL="${sample%-*}"
   tree=candidate
   if [[ "$TRIAL" == reference || "$TRIAL" == upstream ]]; then tree=reference; fi
