@@ -647,7 +647,8 @@ const CLAUDE_UNREQUESTED_STARTUP_RESULTS: ReadonlySet<string> = new Set([
 
 // SCIENT-FORK:START — hold launch on fd 4 until registered. Stop escaped descendants too,
 // checking process identity before killing. Look up sleep on the system PATH first so a hung
-// mount cannot prevent escalation to KILL.
+// mount cannot prevent escalation to KILL. Signal the group last: once the CLI exits, a server
+// that is still alive kills the whole group, and this watcher with it.
 const CLAUDE_GROUP_WATCH_SCRIPT = [
   "read -r _ <&4 || exit 1",
   "exec 4<&-",
@@ -656,7 +657,7 @@ const CLAUDE_GROUP_WATCH_SCRIPT = [
   "END { q[1] = root; n = 1; for (i = 1; i <= n; i++) for (k in p)",
   "if (p[k] == q[i] && !(k in s)) { s[k] = 1; q[++n] = k; if (g[k] != root) print k } }');",
   "ids() { [ -n \"$d\" ] && LC_ALL=C ps -o pid=,lstart=,comm= -p \"$(echo $d | tr ' ' ',')\" 2>/dev/null; };",
-  "before=$(ids); kill -TERM 0 $d; sleep 5;",
+  "before=$(ids); kill -TERM $d 0; sleep 5;",
   'k=$({ echo "$before"; echo --; ids; } | awk \'$0 == "--" { m = 1; next } !m { b[$0] = 1; next } ($0 in b) { print $1 }\');',
   "kill -KILL $k 0; } </dev/null >/dev/null 2>&1 &",
   // The shell enters the cwd itself: as a native cwd, a mount that hangs chdir freezes the server.
