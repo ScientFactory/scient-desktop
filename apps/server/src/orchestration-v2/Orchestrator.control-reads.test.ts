@@ -1276,7 +1276,19 @@ it.effect("settles only the stopped run's background work, once", () =>
       providerThreadId,
       providerTurnId: ProviderTurnId.make("provider-turn:settle-binding:1"),
     } as const;
+    // SCIENT-FORK:START — a completed tool from a past run is not part of Stop.
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`
+      INSERT INTO orchestration_v2_projection_nodes
+        (node_id, thread_id, run_id, root_node_id, kind, status, payload_json)
+      VALUES ('past-tool', ${threadId}, 'run:settle-binding:1', 'node:settle-binding:1',
+              'tool_call', 'completed', 'must not decode this historical leaf')
+    `;
+    // SCIENT-FORK:END
     yield* orchestrator.dispatch(settle);
+    // SCIENT-FORK:START — the assertions below read the full projection.
+    yield* sql`DELETE FROM orchestration_v2_projection_nodes WHERE node_id = 'past-tool'`;
+    // SCIENT-FORK:END
     assert.deepEqual(yield* itemStatuses, [
       `${commandItem(1)}:interrupted`,
       `${commandItem(2)}:running`,
@@ -3723,6 +3735,15 @@ const checkQueueAndStopReads = (type: "thread.stop" | "run.interrupt") =>
         assert.notInclude([oldRun.id, oldRun.userMessageId], payload.id, type);
       }
     }
+    // SCIENT-FORK:START — even a single run may contain thousands of settled tools.
+    const secretRead = statements.find(([, params]) => params.includes('["secret_request"]'));
+    assert.isDefined(secretRead);
+    const [query, params] = secretRead;
+    const plan = yield* sql.unsafe<{ detail: string }>(`EXPLAIN QUERY PLAN ${query}`, params);
+    assert.isTrue(
+      plan.some(({ detail }) => detail.includes("thread_id=? AND type=? AND status=?")),
+    );
+    // SCIENT-FORK:END
     walks.push(...(yield* historyWalks(type)));
 
     const after = yield* projections.getThreadProjection(threadId);
