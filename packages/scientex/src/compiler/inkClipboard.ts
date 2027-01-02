@@ -174,6 +174,15 @@ function insideMath(entry: Entry, from: InkPoint, to: InkPoint, start: number, e
   );
 }
 
+// TeX ends a paragraph on a blank line, which cannot occur within math.
+// Include adjacent line endings so pasting one newline cannot form a pair.
+function breaksMath(source: string, from: number, to: number, text: string) {
+  if (!/[\r\n]/u.test(text) && text.trim()) return false;
+  const left = /[\r\n][ \t]*$/u.test(source.slice(0, from)) ? "\n" : "";
+  const right = /^[ \t]*[\r\n]/u.test(source.slice(to)) ? "\n" : "";
+  return /\n[ \t]*\n/u.test(left + text.replace(/\r\n?/gu, "\n") + right);
+}
+
 // A bare exponent, subscript, base or fraction slot owns exactly one token.
 // Group the complete resulting argument, even for an insertion at its edge.
 function groupArgument(entry: Entry, field: number, start: number, end: number, text: string) {
@@ -1366,6 +1375,11 @@ export function createClipboard(
       const z = edgeOffset(to, from, false);
       if (a === null || z === null || a > z) return false;
       const expanded = splitRange(left.source, selected?.from ?? a, selected?.to ?? z);
+      if (
+        insideMath(left, from, to, expanded.from, expanded.to) &&
+        breaksMath(left.source, expanded.from, expanded.to, text)
+      )
+        return false;
       const cell = left.owners[from.field];
       const group = groupArgument(left, from.field, expanded.from, expanded.to, text);
       const before = group ? left.source.slice(0, group.from) : expanded.prefix;
@@ -1681,6 +1695,7 @@ export function createClipboard(
       )
         return false;
       if (inMath) {
+        if (breaksMath(left.source, a, z, markup)) return false;
         const mathBody =
           /^\$([^$]+)\$$/u.exec(markup)?.[1] ??
           /^\\\((?:(?!\\[()])[\s\S])+\\\)$/u.exec(markup)?.[0]?.slice(2, -2);

@@ -8,6 +8,25 @@ const session = (body: string) => createScientexSession(source(body));
 const point = (field: number, caret = 0, block = 0) => ({ block, field, caret });
 const replacement = { plain: "r", markup: "$r$" };
 
+it.each([
+  ["$x+y$", 1, "\n\n"],
+  ["\\[xy\\]", 1, "foo\r\n \r\nbar"],
+  ["\\[\nxy\n\\]", 0, "\n"],
+])("rejects a paragraph break pasted into %s", (body, caret, text) => {
+  const edit = session(body);
+  const { paper } = edit;
+  const at = point(
+    paper.block(0).fields.findIndex((f) => f.math),
+    caret,
+  );
+  expect(at.field).toBeGreaterThanOrEqual(0);
+  expect(paper.replaceSelection!(paper.revision, at, at, text)).toBe(false);
+  expect(paper.paste!(paper.revision, at, at, { plain: text })).toBe(false);
+  expect(paper.paste!(paper.revision, at, at, { plain: text, markup: text })).toBe(false);
+  expect(edit.source()).toBe(source(body));
+  expect(paper.canUndo).toBe(false);
+});
+
 it.each(["theorem", "abstract", "proof"])("keeps a leading bracket in the body of a %s", (name) => {
   const body = `\\begin{${name}}Word\\end{${name}}`;
   const original = source(body).replace(
