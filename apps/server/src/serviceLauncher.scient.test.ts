@@ -197,21 +197,20 @@ if (update === undefined) {
       const state = { protocol: SERVICE_LAUNCHER_PROTOCOL, activeVersion: "1.0.0" } as const;
       yield* Effect.promise(() => writeServiceState(statePath, state));
 
-      // These two waits pass at once, and the clock the launcher reads moves with them.
+      // These two waits pass at once, and only they move the clock the launcher reads.
       const waits: Array<number> = [];
-      const { setTimeout, performance } = globalThis;
-      const now = performance.now.bind(performance);
+      let now = 0;
+      const { setTimeout } = globalThis;
       const timers = vi.spyOn(globalThis, "setTimeout").mockImplementation(((
         run: () => void,
         ms: number,
       ) => {
         if (ms !== 2_000 && ms !== 100) return setTimeout(run, ms);
         waits.push(ms);
+        now += ms;
         return setTimeout(run, 0);
       }) as typeof setTimeout);
-      const clock = vi
-        .spyOn(performance, "now")
-        .mockImplementation(() => now() + waits.reduce((total, ms) => total + ms, 0));
+      const clock = vi.spyOn(performance, "now").mockImplementation(() => now);
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => {
           timers.mockRestore();
@@ -222,12 +221,7 @@ if (update === undefined) {
         expect(new Launcher(root, state).run()).rejects.toThrow("exited unexpectedly (0)"),
       );
 
-      assert.equal(waits[0], 2_000);
-      const held = waits.slice(1);
-      assert.isTrue(held.every((ms) => ms === 100));
-      // Real time passes too, so a slow machine needs fewer looks.
-      assert.isAbove(held.length, 25);
-      assert.isAtMost(held.length, 50);
+      assert.deepEqual(waits, [2_000, ...Array.from({ length: 50 }, () => 100)]);
     }),
   );
 });

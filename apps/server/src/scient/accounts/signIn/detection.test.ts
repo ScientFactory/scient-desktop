@@ -1172,6 +1172,7 @@ it("sends a key from the accounts world only for the very field, button and chal
   const browser = await chromium.launch({ headless: true, args: ["--site-per-process"] });
   // The site's answer to a code it was sent, held until released; posts counts what reached it.
   let held = Promise.withResolvers<void>();
+  let posted = Promise.withResolvers<void>();
   const holding: Array<Promise<void>> = [];
   const answerHeld = async () => {
     held.resolve();
@@ -1199,6 +1200,7 @@ it("sends a key from the accounts world only for the very field, button and chal
           body: url.hostname === "login.example.com" ? body : "",
         });
       posts++;
+      posted.resolve();
       const answered = held.promise.then(() => {
         answeredPosts++;
         return route.fulfill({
@@ -1382,9 +1384,12 @@ it("sends a key from the accounts world only for the very field, button and chal
     // for, and nothing is sent again.
     const posting = (to: string) =>
       `<form onsubmit="event.preventDefault(); fetch('${to}', { method: 'POST', body: document.getElementById('code').value });">${label}<input id="code" autocomplete="one-time-code"><button id="go">Verify</button></form>`;
-    // The site answers after 1 s, past the look for an answer: the send returns only with it.
+    // The site answers 1 s after it gets the code: the send returns only with that answer. Any send
+    // that returns without one fails the checks below.
     const answeredLate = async (html: string) => {
-      const sending = send(html, "", 500);
+      posted = Promise.withResolvers<void>();
+      const sending = send(html);
+      await Promise.race([posted.promise, sending]);
       await page.waitForTimeout(1_000);
       await answerHeld();
       return sending;
