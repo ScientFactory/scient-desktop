@@ -2,7 +2,6 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
-import { DatabaseSync } from "node:sqlite";
 import { log, machine, makeProject, playwrightFrom, prepareHome, resolveTarget, startServer } from "./lib.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -93,13 +92,31 @@ async function runOnce(target, round) {
 
     for(let i=0;i<Number(count);i++){
       if(i) await newConversation(page);
+      const countKids=[0,1,3,3,1,0][Math.floor(i/2)];
+      const parent="probe-answer-"+i;
+      const kids=Array.from({length:countKids},(_,j)=>"probe-child-"+(10*i+j+1));
+      const read=()=>fs.readFileSync(agentLog,"utf8").trim().split("\n").filter(Boolean).map(line=>JSON.parse(line));
+      const waitMarks=async(step,tokens)=>{
+        const deadline=Date.now()+15000;
+        for(;;){
+          const all=read().filter(m=>m.step===step).map(m=>m.token);
+          if(tokens.every(t=>all.includes(t)))return;
+          if(Date.now()>deadline){
+            log("Expected",step,tokens,"saw",all);
+            log("fixture",fs.readFileSync(path.join(home,"timing.ndjson"),"utf8").split("\n").filter(t=>/parent-ready|child-requested|fixture-error|running/.test(t)).slice(-16));
+            throw Error("Incomplete family for "+step);
+          }
+          await page.waitForTimeout(50);
+        }
+      };
       const composer=page.locator(COMPOSER).first();
       await composer.click();
-      await page.keyboard.type("Question probe-answer-"+i);
+      await page.keyboard.type("Question "+parent+" kids-"+countKids);
       await page.keyboard.press("Enter");
       await page.waitForFunction(()=>document.querySelector('[data-message-role="assistant"]')?.textContent.includes("cache owner"),null,{timeout:15000});
 
-      await page.waitForTimeout(i%2?2100:600);
+      await waitMarks("first-chunk",[parent,...kids]);
+      await page.waitForTimeout(1000);
       const button=page.locator('button[aria-label="Stop generation"]:visible').first();
       await button.evaluate(el=>{
         const state=window.__stopSample={notes:[],frames:[]};
@@ -123,14 +140,24 @@ async function runOnce(target, round) {
       await page.waitForFunction(()=>window.__stopSample.idle,null,{polling:"raf",timeout:15000});
       const state=await page.evaluate(()=>window.__stopSample);
       const wire=received.slice();sent=undefined;
+      await waitMarks("cancelled",[parent,...kids]);
+      const confirmed=Date.now();
+      const family=[parent,...kids].map(token=>{
+        const marks=read().filter(m=>m.token===token);
+        const at=step=>Math.round(marks.find(m=>m.step===step)?.at-state.click);
+        const start=at('first-chunk'), cancel=at('cancel'), done=at('cancelled');
+        if(!(start<0&&cancel>=0&&done>=cancel))throw Error('Bad family timing '+token);
+        return {token,start,cancel,done};
+      });
       await composer.click();
       const follow="probe-short-"+i;
       await page.keyboard.type(follow);
       await page.keyboard.press("Enter");
       await page.waitForFunction(()=>[...document.querySelectorAll('[data-message-role="assistant"]')].some(el=>el.textContent.includes("ENDMARK")),null,{timeout:20000});
       const marks=fs.readFileSync(agentLog,"utf8").trim().split(String.fromCharCode(10)).map(x=>JSON.parse(x));
+      if(!marks.some(x=>x.step==="last-chunk"&&x.token===follow))throw Error("Missing follow-up answer");
       const delta=(name)=>Math.round(marks.find(x=>x.step===name && x.at>=state.click && (!x.token || x.token===follow))?.at-state.click);
-      const sample={wire,wait:i%2?2100:600,click:state.click,front:state.front,notes:state.notes,frames:state.frames,pending:state.pending?Math.round(state.pending-state.click):null, cancel:delta("cancel"), cancelled:delta("cancelled"), stopGone:Math.round(state.idle-state.click), nextPrompt:delta("prompt")};
+      const sample={wire,wait:1000,countKids,childDelay:i%2?425:0,family,confirmed:confirmed-state.click,click:state.click,front:state.front,notes:state.notes,frames:state.frames,pending:state.pending?Math.round(state.pending-state.click):null, cancel:family[0].cancel, cancelled:family[0].done, stopGone:Math.round(state.idle-state.click), nextPrompt:delta("prompt")};
       if(![sample.cancel,sample.cancelled,sample.nextPrompt].every(Number.isFinite)) throw Error("Missing provider receipt "+JSON.stringify(sample));
       result.samples.push(sample);
       log(result.variant,i,sample.cancel,sample.cancelled,sample.stopGone);
@@ -148,10 +175,10 @@ async function runOnce(target, round) {
     });
     const ticks=fs.readFileSync(path.join(home,"timing.ndjson"),"utf8").trim().split("\n").map(x=>JSON.parse(x));
     for(const sample of result.samples){
-      sample.ticks=ticks.filter(([tag,at])=>at>=sample.click && at<sample.click+sample.stopGone+50)
+      sample.ticks=ticks.filter(([tag,at])=>at>=sample.click && at<sample.click+Math.max(sample.stopGone,sample.confirmed)+50)
         .map(([tag,at,size])=>[tag,+(at-sample.click).toFixed(2),size]);
-      log(sample.ticks);
-      sample.spans=spans.filter(([,at])=>at>=sample.click-10 && at<=sample.click+sample.stopGone+100)
+      log(sample.family);
+      sample.spans=spans.filter(([,at])=>at>=sample.click-10 && at<=sample.click+Math.max(sample.stopGone,sample.confirmed)+100)
         .map(([name,at,duration])=>[name,+(at-sample.click).toFixed(2),+duration.toFixed(2)]).sort((a,b)=>a[1]-b[1]);
       if(!sample.ticks.some(([name])=>name.startsWith("send-")))throw Error("Missing WebSocket send");
       if(!sample.spans.some(([name])=>name==='Orchestrator.dispatchThreadStop'))throw Error('missing stop span');

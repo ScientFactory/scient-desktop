@@ -29,42 +29,36 @@ for(const tree of ['reference','candidate']){
           coalesceThreadLiveStream,
           Stream.map(item=>{globalThis.__probeEvents("coalesced",[item]);return item}),`);
 }
-// Diagnostic schedules only. Keep the order of events within each subscriber.
-const file="candidate/apps/server/src/"+sink;
-const src=readFileSync(file,"utf8");
-const a=src.indexOf('        yield* PubSub.publishAll(liveEvents, events);');
-const b=src.indexOf('        if (!events.some((stored) => threadChannelCounts.has(stored.event.threadId))) return;',a);
-const c=src.indexOf('\n      });',b);
-if(a<0||b<a||c<b||!src.slice(b,c).includes('__probeEvents("thread"'))throw Error("channel ordering");
-const fanout=src.slice(a,b);
-writeFileSync(file,src.slice(0,a)+`        const prioritize = globalThis.__strategy.priority && events.some(({event})=>event.type==="run.updated" && event.payload.status==="interrupted");
-        const notifyOthers=()=>Effect.gen(function*(){
-`+fanout+`
+// Create real app-owned children through each build's own dispatcher. Only synthetic
+// first prompts match. No changes to Stop, effect order, scheduling or cancellation.
+for(const tree of ['reference','candidate']){
+ const entry='  return ThreadManagementService.of({';
+ edit(tree,'orchestration-v2/ThreadManagementService.ts',entry,`
+  const runProbe=Effect.runPromiseWith(yield* Effect.context());
+  const probeRuns=new Set();
+  globalThis.__delegateProbe=(threadId,runId)=>{
+    if(probeRuns.has(runId))return;
+    probeRuns.add(runId);
+    setTimeout(()=>runProbe(Effect.gen(function*(){
+      const state=yield* orchestrator.getThreadProjection(threadId);
+      if(state.thread.lineage.relationshipToParent==="subagent")return;
+      const run=state.runs.find(r=>r.id===runId);
+      if(!run || run.status!=="running")return;
+      const text=state.messages.find(m=>m.id===run.userMessageId)?.text ?? "";
+      const match=/^Question probe-answer-(\\d+) kids-(\\d+)$/.exec(text.trim());
+      if(!match)return;
+      globalThis.__signal('parent-ready',Number(match[2]));
+      for(let i=1;i<=Number(match[2]);i++){
+        const task="probe-child-"+(Number(match[1])*10+i);
+        yield* orchestrator.dispatch({
+          type:"delegated_task.request",commandId:"delegate:"+task,
+          parentThreadId:threadId,parentRunId:runId,parentNodeId:run.rootNodeId,
+          task,modelSelection:run.modelSelection,runtimeMode:run.runtimeMode,
+          interactionMode:"default",completionWake:"always",createdBy:"agent",creationSource:"mcp"
         });
-        if(!prioritize)yield* notifyOthers();
-        if(prioritize && !events.some((stored) => threadChannelCounts.has(stored.event.threadId)))return yield* notifyOthers();
-`+src.slice(b,c)+`
-        if(prioritize){
-          yield* Effect.yieldNow;
-          yield* notifyOthers();
-        }`+src.slice(c));
-const orchestrator='orchestration-v2/Orchestrator.ts';
-const cache='  const appOwnedSubagentParentThreadId = Effect.fn("Orchestrator.appOwnedSubagentParentThreadId")(';
-edit("candidate",orchestrator,cache,'  const knownRoots = new Set<ThreadId>();\n'+cache);
-const existing=`      const childThread = yield* projectionStore.getThread(childThreadId);
-      const lineage = childThread.lineage;
-      return lineage.relationshipToParent === "subagent" &&`;
-edit('candidate',orchestrator,existing,`      if(globalThis.__strategy.lineage && knownRoots.has(childThreadId)) {
-        globalThis.__signal("root-cache");return undefined;
+        globalThis.__signal('child-requested',i);
       }
-      const childThread = yield* projectionStore.getThread(childThreadId);
-      const lineage = childThread.lineage;
-      if(globalThis.__strategy.lineage && lineage.relationshipToParent!=="subagent")knownRoots.add(childThreadId);
-      return lineage.relationshipToParent === "subagent" &&`);
-for(const [path,needle] of [
-  ['orchestration-v2/ThreadPullRequestService.ts','    let snapshot = yield* readThreadSnapshot(request);'],
-  ['pullRequest/PullRequestService.ts','    yield* refreshProjectState(projectId, options);']
-]){
-  edit('candidate',path,needle,`    if(globalThis.__strategy.defer){globalThis.__signal("defer-refresh");yield* Effect.sleep("250 millis");}
-`+needle);
+    })).catch(()=>globalThis.__signal("fixture-error")),100);
+  };
+`+entry);
 }

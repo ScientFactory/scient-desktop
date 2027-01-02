@@ -5,8 +5,6 @@ const app=createRequire(resolve('package.json'));
 const runtime=createRequire(app.resolve('@effect/platform-node'));
 const shared=createRequire(runtime.resolve('@effect/platform-node-shared'));
 const {WebSocket}=shared('ws');
-const variant=process.env.PROBE_DELIVERY;
-globalThis.__strategy={defer:variant==="defer"||variant==="combined",lineage:variant==="lineage"||variant==="combined",priority:variant==="priority"||variant==="combined"};
 let batch=[];
 let pending=false;
 globalThis.__signal=(tag,size=0)=>{
@@ -22,6 +20,7 @@ globalThis.__probeEvents=(tag,events)=>{
   for(const {event} of events){
     if(event?.type!=="run.updated")continue;
     const status=event.payload.status;
+    if(tag==="live" && status==="running")globalThis.__delegateProbe?.(event.threadId,event.payload.id);
     if(["interrupted","cancelled","completed","failed","running"].includes(status))globalThis.__signal(tag+"-"+status);
   }
 };

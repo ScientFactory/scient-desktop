@@ -34,6 +34,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const models = { currentModelId: "showcase", availableModels: [{ modelId: "showcase", name: "Showcase" }] };
 const cancelled = new Set();
 let wake;
+let current;
 
 async function handle({ method, params = {} }) {
   switch (method) {
@@ -46,9 +47,10 @@ async function handle({ method, params = {} }) {
       return { models };
     case "session/prompt": {
       const text = (params.prompt ?? []).map((part) => part.text ?? "").join("\n");
-      const token = /probe-([a-z]+)-(\d+)/.exec(text);
+      const token = /probe-(short)-(\d+)/.exec(text) ?? /probe-(child)-(\d+)/.exec(text) ?? /probe-(answer)-(\d+)/.exec(text);
+      current=token?.[0];
       mark("prompt", { token: token?.[0] ?? null, chars: text.length });
-      const words = (ANSWERS[token?.[1]] ?? ANSWERS.short).match(/\S+\s*/g);
+      const words = (token?.[1]==="short"?ANSWERS.short:(ANSWERS.answer.replace("ENDMARK","")+"\n\n").repeat(10)).match(/\S+\s*/g);
       await sleep(TTFT_MS);
       for (let at = 0; at < words.length; at += WORDS) {
         if (at > 0) {
@@ -58,7 +60,8 @@ async function handle({ method, params = {} }) {
           });
           wake = undefined;
         }
-        if (cancelled.delete(params.sessionId)) { mark("cancelled"); return { stopReason: "cancelled" }; }
+        if (cancelled.delete(params.sessionId)) { await sleep(token?.[1]==="child" ? (Math.floor(Number(token[2])/10)%2 ? 425 : 0) : 40);
+          mark("cancelled",{token:current}); return { stopReason: "cancelled" }; }
         send({ method: "session/update", params: { sessionId: params.sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: words.slice(at, at + WORDS).join("") } } } });
         if (at === 0) mark("first-chunk", { token: token?.[0] ?? null });
       }
@@ -74,7 +77,7 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
   try { message = JSON.parse(line); } catch { return; }
   if (message.method === undefined) return;
   if (message.id === undefined) {
-    if (message.method === "session/cancel") {mark("cancel"); cancelled.add(message.params?.sessionId); wake?.(); }
+    if (message.method === "session/cancel") {mark("cancel",{token:current}); cancelled.add(message.params?.sessionId); wake?.(); }
     return;
   }
   if (message.method !== "session/prompt") mark(message.method);
