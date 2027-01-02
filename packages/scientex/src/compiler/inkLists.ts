@@ -7,11 +7,16 @@ import { latexListBullet, latexListLabelPresentation } from "../latexListOptions
 import type { LatexVisualSourceBlock } from "./model";
 import { type JSONContent } from "../nodes";
 import type { readSubBlock } from "./inkEmbedded";
-import { cell, proseCell, type BlockState } from "./inkFields";
+import { cell, proseCell, withTypedSpaces, type BlockState } from "./inkFields";
 import { documentListLabel } from "./inkListLabels";
 import { protectedBlockLabel } from "./inkProtected";
 import { metadataText } from "./inline";
-import { itemOpening, listNumberingOptions, type LatexListSource } from "./lists";
+import {
+  itemOpening,
+  listNumberingOptions,
+  type LatexListItemSource,
+  type LatexListSource,
+} from "./lists";
 
 function listNode({ node }: LatexVisualSourceBlock) {
   return node.type === "bulletList" || node.type === "orderedList"
@@ -164,6 +169,25 @@ function readPart(
   return { kind: "symbol", prose: true, chip: true, text, from, to: from + text.length };
 }
 
+// The parser includes whitespace through the next marker in an empty item's prefix.
+// Its caret and both join operations must instead agree on the end of this line.
+export function listBodyRange(
+  state: Pick<BlockState, "block" | "source">,
+  item: LatexListItemSource,
+  base = 0,
+) {
+  const from = base + item.bodyFrom;
+  if (item.bodyFrom !== item.bodyTo)
+    return withTypedSpaces(state, { from, to: base + item.bodyTo });
+  // A label may begin on a line after \item. Only the whitespace after
+  // the complete opening belongs to the insertion slot.
+  const marker = base + item.from;
+  const start = marker + state.source.slice(marker, from).trimEnd().length;
+  const newline = state.source.slice(start, from).search(/[\r\n]/u);
+  const at = newline < 0 ? from : start + newline;
+  return withTypedSpaces(state, { from: at, to: at });
+}
+
 function readItems(
   state: BlockState,
   source: string,
@@ -183,12 +207,9 @@ function readItems(
       for (const [spec] of prefix.matchAll(/<[^<>{}\r\n]*>/gu))
         if (!latexListOverlayShown(spec, deck)) return null;
     }
-    // An empty item owns whitespace up to the next command. Insert before
-    // the newline so typing doesn't consume the separator or indent the body.
     if (item.bodyFrom === item.bodyTo) {
-      const newline = prefix.search(/[\r\n]/u);
-      const insertion = newline < 0 ? item.bodyFrom : item.from + newline;
-      result.push(cell(state, "", base + insertion));
+      const { from, to } = listBodyRange(state, item, base);
+      result.push(cell(state, state.source.slice(from, to), from));
       continue;
     }
     if (!item.blocks.length) return null;
@@ -201,12 +222,11 @@ function readItems(
       continue;
     }
     const parts: InkNode[] = [];
-    let cursor = item.bodyFrom;
     for (const child of item.blocks) {
-      const at = source.indexOf(child.source, cursor);
-      if (at < 0 || at + child.source.length > item.bodyTo) return null;
+      const at = item.bodyFrom + child.from;
+      if (at + child.source.length > item.bodyTo || !source.startsWith(child.source, at))
+        return null;
       parts.push(readChild(state, child, base + at, depth, readEmbedded));
-      cursor = at + child.source.length;
     }
     result.push(parts.length === 1 ? parts[0]! : { kind: "row", items: parts });
   }

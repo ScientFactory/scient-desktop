@@ -297,7 +297,8 @@ export function createListReader(compileScientex: CompileSource) {
         [trimFrom, trimTo] = trimSourceRange(body, trimFrom, trimFrom + line.index);
       // Text after a blank line leaves the item's first slot empty: the body starts at its line end.
       const slot = /(\r?\n[\t ]*\r?\n\s*)$/u.exec(body.slice(matches[index]!.index, trimFrom));
-      if (!exam && slot) trimFrom -= slot[1]!.length;
+      // A wholly empty item already has one slot. Its blank lines belong to the gap.
+      if (!exam && slot && trimFrom < trimTo) trimFrom -= slot[1]!.length;
       const item = body.slice(trimFrom, trimTo);
       sourceRanges?.push({ from: bodyFrom + trimFrom, to: bodyFrom + trimTo });
       const projected = projectLatexItemBody(item, depth + 1, setup, environment);

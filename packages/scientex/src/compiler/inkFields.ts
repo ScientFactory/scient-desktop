@@ -526,6 +526,16 @@ export function registerCell(
   }
   // Give the browser a source position on both sides of a paragraph
   // object. An empty run consumes no bytes, even at a citation boundary.
+  if (state.inList && tree.kind === "row" && value) {
+    // Enter before math or a styled group creates an item whose first editable
+    // text is inside the object. Keep a prose caret just outside it as well.
+    const first = tree.items[0];
+    if (
+      (first?.kind !== "run" || first.math) &&
+      ((first?.kind === "symbol" && first.reference) || hasEditableRun(tree))
+    )
+      tree.items.unshift({ kind: "run", math: false, text: "", from: 0, to: 0 });
+  }
   if (state.node.type === "paragraph" && tree.kind === "row" && !base && value === state.source) {
     const first = tree.items[0];
     const last = tree.items.at(-1);

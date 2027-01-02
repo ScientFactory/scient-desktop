@@ -314,6 +314,7 @@ describe("one part the page cannot read", () => {
       "https://a.b/c",
       "d",
       " now",
+      "", // outside the link at the start of the next item
       "PM1",
       "",
     ]);
@@ -554,6 +555,62 @@ describe("turning a list into something else", () => {
 });
 
 describe("splitting and joining", () => {
+  it.each([
+    ["a word", "One", " two"],
+    ["a trailing space", "One ", "two"],
+    ["an empty item", "One", ""],
+    ["a padded line", "One", "  "],
+    ["a formula", "One", "$x$ more"],
+    ["styled text", "One ", "\\emph{two}"],
+    ["an internal link", "One", "\\hyperref[id]{two}"],
+    ["a reference", "One", "\\cite{two}"],
+    ["literal brackets", "One", " [two]"],
+  ])("splits before %s and rejoins without changing the text", (_, left, right) => {
+    const { source, session, paper } = open(itemize(`  \\item ${left}${right}`, "  \\item Last"));
+    let point = { block: 0, field: 0, caret: left.length };
+    paper.subscribe((next) => {
+      point = next;
+    });
+    expect(paper.transform!(paper.revision, point, point.caret, "split")).toBe(true);
+    const split = session.source();
+    expect(split).toContain(`${left}\n  \\item `);
+    expect(paper.block(0).listMarkers?.labels).toBeUndefined();
+    expect(paper.block(0).fields[point.field]?.math).toBe(false);
+    expect(point.caret).toBe(0);
+    expect(paper.actions!(point)).toContain("joinPrevious");
+    expect(paper.transform!(paper.revision, point, 0, "joinPrevious")).toBe(true);
+    expect(session.source()).toBe(source);
+    expect(paper.history(false)).toBe(true);
+    expect(session.source()).toBe(split);
+    expect(paper.history(true)).toBe(true);
+    expect(session.source()).toBe(source);
+  });
+
+  it("keeps the insertion point after an optional label on the next line", () => {
+    const { session, paper, field, source } = open(
+      enumerate("\\item\n  [custom] \n", "\\item End"),
+    );
+    expect(paper.block(0).fields.map((run) => run.text)).toEqual(["", "End"]);
+    const point = { block: 0, field: field(""), caret: 1 };
+    expect(paper.replace(paper.revision, point, "A")).toBe(true);
+    expect(session.source()).toBe(source.replace("[custom] ", "[custom] A"));
+    expect(paper.block(0).listMarkers?.labels).toEqual(["custom", "1."]);
+  });
+
+  it("keeps an empty middle item writable after Enter and Backspace", () => {
+    const body = enumerate("\\item First", "\\item ", "\\item Last");
+    const { session, source, paper, field } = open(body, doc(body).replaceAll("\n", "\r\n"));
+    let point = { block: 0, field: field(""), caret: 0 };
+    paper.subscribe((next) => {
+      point = next;
+    });
+    expect(paper.transform!(paper.revision, point, 0, "split")).toBe(true);
+    expect(paper.transform!(paper.revision, point, 0, "joinPrevious")).toBe(true);
+    expect(session.source()).toBe(source);
+    expect(paper.replace(paper.revision, { ...point, caret: 3 }, "שני")).toBe(true);
+    expect(session.source()).toBe(source.replace("\\item \r\n", "\\item שני\r\n"));
+  });
+
   it("keeps an item's label on the first half, and its siblings' labels", () => {
     const body = enumerate("\\item[(a)] First words", "\\item[(b)] Last");
     const { source, session, paper, field } = open(body);
