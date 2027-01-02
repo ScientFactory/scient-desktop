@@ -4238,7 +4238,7 @@ function OpenCommandPaletteDialog(props: {
     ) : isThreadSearchPending &&
       !isLinkedThreadSearch &&
       !isBrowsing &&
-      resultRows.rows.length > 0 ? (
+      (resultRows.rows.length > 0 || resultRows.pinnedRows.length > 0) ? (
       // In the footer, so the list keeps its height while message results may
       // still arrive below it.
       <span className="text-muted-foreground text-xs">
@@ -4454,6 +4454,7 @@ function OpenCommandPaletteDialog(props: {
       <CommandPaletteThreadQueryContext value={threadSearchQuery}>
         <CommandPaletteVirtualizedResults
           rows={resultRows.rows}
+          pinnedRows={resultRows.pinnedRows}
           listRef={resultListRef}
           highlight={highlight}
           highlightsFirstRow={autoHighlightsFirstRow}

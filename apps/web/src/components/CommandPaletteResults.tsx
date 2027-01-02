@@ -127,6 +127,7 @@ interface CommandPaletteVirtualizedResultsProps extends Omit<
   /** Shows the first row as active until the user highlights one, matching what Enter runs. */
   highlightsFirstRow: boolean;
   rows: ReadonlyArray<CommandPaletteRow>;
+  pinnedRows: ReadonlyArray<CommandPaletteRow>; // SCIENT-FORK
   listRef: RefObject<LegendListRef | null>;
   onHoverItem?: (value: string) => void;
   /** The pointer moved over, pressed or scrolled the results, even on the highlighted one. */
@@ -159,14 +160,10 @@ export function CommandPaletteVirtualizedResults(props: CommandPaletteVirtualize
     highlightsFirstRow: props.highlightsFirstRow,
   };
 
-  if (props.rows.length === 0) {
+  if (props.rows.length === 0 && props.pinnedRows.length === 0) {
     return <CommandPaletteEmptyState {...props} />;
   }
 
-  // SCIENT-FORK:START — pinned groups stay below the scrolling list.
-  const scrollingRows = props.rows.filter((row) => !row.pinned);
-  const pinnedRows = props.rows.filter((row) => row.pinned);
-  // SCIENT-FORK:END
   const renderRow = (row: CommandPaletteRow) =>
     row.kind === "label" ? (
       <div className={row.first ? undefined : "pt-1.5"}>
@@ -195,7 +192,7 @@ export function CommandPaletteVirtualizedResults(props: CommandPaletteVirtualize
       >
         <LegendList<CommandPaletteRow>
           ref={scrollRef}
-          data={scrollingRows}
+          data={props.rows}
           initialScrollOffset={0}
           keyExtractor={(row) => row.key}
           itemsAreEqual={commandPaletteRowsAreEqual}
@@ -217,9 +214,9 @@ export function CommandPaletteVirtualizedResults(props: CommandPaletteVirtualize
         />
       </CommandListVirtualized>
       {/* SCIENT-FORK:START — pinned groups stay below the scrolling list. */}
-      {pinnedRows.length > 0 ? (
+      {props.pinnedRows.length > 0 ? (
         <div className="shrink-0 border-t px-2 py-2">
-          {pinnedRows.map((row) => (
+          {props.pinnedRows.map((row) => (
             <div key={row.key}>{renderRow(row)}</div>
           ))}
         </div>
