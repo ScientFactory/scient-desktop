@@ -6,7 +6,12 @@ import {
   INLINE_ATOMS,
   latexCitationParts,
 } from "./inline";
-import { latexSavedVerbatimEnd, latexSourceCommands, maskLatexSource } from "../latexSourceSyntax";
+import {
+  latexSavedVerbatimEnd,
+  latexSourceCommands,
+  latexSpacesEnd,
+  maskLatexSource,
+} from "../latexSourceSyntax";
 import { latexContentDeclarations, latexContentBoundary } from "../latexContentLayouts";
 import { latexClassPanel } from "../latexMacroLayouts";
 import { latexBeamerBlockEnd, LATEX_SOURCE_PIECE } from "../latexBeamer";
@@ -32,7 +37,7 @@ import { LATEX_FRONT_MATTER_FIELD_NAMES } from "../latexFrontMatterFields";
 import { LATEX_INLINE_MARKS, latexTextDeclarationAt } from "../latexTextFormatting";
 import { TEXT_SYMBOLS, TEXT_ACCENTS } from "./tokens";
 import { type JSONContent } from "../nodes";
-import { latexDefinitionSpans } from "../latexDocumentRedefinitions";
+import { latexDefinitionSpans, type LatexDocumentNames } from "../latexDocumentRedefinitions";
 
 export const SOURCE_ONLY_INLINE_COMMANDS = new Set([
   "begin",
@@ -502,7 +507,7 @@ function unaccountedSource(
   raw: string,
   node: JSONContent,
   proved: (name: string, at: number, literal?: string) => boolean,
-  forwardsHeading: (name: string, short?: boolean) => boolean,
+  names: LatexDocumentNames,
 ): string {
   // Formulas are drawn by the math reader with the document's macros, and kept as written.
   let masked = callMask(raw).replace(MATH_TEXT, (math, environment?: string) => {
@@ -525,13 +530,22 @@ function unaccountedSource(
     if (
       item.type === "heading" &&
       typeof attrs.latexCommand === "string" &&
-      forwardsHeading(
+      names.forwardsHeading(
         attrs.latexCommand,
         !!latexHeadingSource(String(attrs.latexSource ?? ""))?.shortTitle,
       )
     ) {
       const command = attrs.latexCommand;
       blank("\\" + command, (at) => !/[A-Za-z@]/u.test(raw[at + command.length + 1] ?? ""));
+    }
+    // Account for a forwarding opener only where this node actually read
+    // it. A containing slide or minipage may also contain an unrelated list.
+    if (item.type === "bulletList" || item.type === "orderedList") {
+      const env = attrs.sourceMeta?.environment;
+      if (typeof env === "string" && names.forwardsList(env)) {
+        const opener = `\\begin{${env}}`;
+        blank(opener, (at) => masked[latexSpacesEnd(masked, at + opener.length)] !== "[");
+      }
     }
     if (item.type === "latexInlineCommand" && name === LATEX_SOURCE_PIECE) return blank(itemRaw);
     if (item.type === "latexInlineCommand" && name === "proseMacro") {
@@ -590,7 +604,7 @@ export function readsUnprovedName(
       !/[\\{}#$%&^_~\r\n]/u.test(literal)
     );
   };
-  const masked = node ? unaccountedSource(raw, node, proved, names.forwardsHeading) : callMask(raw);
+  const masked = node ? unaccountedSource(raw, node, proved, names) : callMask(raw);
   // A name only ever created by the document has no built-in meaning for a reader to assume.
   // A reader draws a name from its built-in reading or from the document's lasting definition.
   const drawn = (name: string) => readerKnowsCommand(name) || names.names.has(name);
@@ -605,14 +619,6 @@ export function readsUnprovedName(
     )
       return false;
     const found = meaning(call.name, call.at);
-    if (
-      found.kind !== "builtin" &&
-      call.environment &&
-      (node?.type === "bulletList" || node?.type === "orderedList") &&
-      names.forwardsList(call.name) &&
-      !/^\\begin\s*\{[^{}]*\}\s*\[/u.test(masked.slice(call.at))
-    )
-      return false;
     return (
       found.kind === "unknown" ||
       (found.kind === "defined" &&

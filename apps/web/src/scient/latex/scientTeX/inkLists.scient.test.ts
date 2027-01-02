@@ -103,6 +103,37 @@ describe("one part the page cannot read", () => {
       expect(open(list, doc(list, setup + "\n")).view.protectedBlock, setup).toBeDefined();
     }
   });
+  it("verifies each forwarded opener inside a slide or minipage", () => {
+    const saved = "\\let\\saved\\itemize\n";
+    const items = itemize("\\item First", "\\item Last");
+    for (const [env, heading] of [
+      ["frame", "{Intro}"],
+      ["minipage", "{.5\\linewidth}Intro"],
+    ] as const) {
+      const body = list(env, heading, items);
+      for (const [tail, shown] of [
+        ["\\setlength{\\itemsep}{1pt}", true],
+        [" Extra", false],
+      ] as const) {
+        const setup = saved + "\\renewcommand{\\itemize}{\\saved" + tail + "}\n";
+        const source = doc(body, setup).replace(
+          "{article}",
+          env === "frame" ? "{beamer}" : "{article}",
+        );
+        const { view, session, paper, field } = open(body, source);
+        expect(view.fields.map((f) => f.text.trim())).toContain("Intro");
+        expect(view.fields.some((f) => f.text === "Last")).toBe(shown);
+        if (shown) {
+          expect(
+            paper.replace(paper.revision, { block: 0, field: field("Last"), caret: 3 }, "End"),
+          ).toBe(true);
+          expect(session.source()).toBe(source.replace("Last", "End"));
+          expect(paper.history(false)).toBe(true);
+        }
+        expect(session.source()).toBe(source);
+      }
+    }
+  });
   it("does not treat a later stored definition as an earlier list opener", () => {
     const list = itemize("\\item First", "\\item Last");
     const change = "\\newcommand{\\change}{\\def\\item{Other}}";
