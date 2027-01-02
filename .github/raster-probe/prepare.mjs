@@ -18,8 +18,12 @@ const start = 'const start = yield* browserPromise("measure the bottom", measure
 const traveled = "const travelled = end.fromBottom - start.fromBottom;";
 edit(harness, [
   [
-    "headless: true,",
-    'headless: true, ...(["upstream","visible"].includes(process.env.TRIAL) ? {ignoreDefaultArgs:["--hide-scrollbars"]}:{}),',
+    "const VIEWPORT = { width: 1512, height: 900 };",
+    'const VIEWPORT = { width: process.env.TRIAL==="wide" ? 1516 : process.env.TRIAL==="narrow" ? 1508 : 1512, height: 900 };',
+  ],
+  [
+    '"disabled-by-default-devtools.timeline.stack",',
+    '"disabled-by-default-devtools.timeline.stack", "disabled-by-default-devtools.timeline.invalidationTracking",',
   ],
   [
     "import * as NodeHttp from",

@@ -128,6 +128,16 @@ export function analyze(trace, label = "scroll-long:") {
     } else clips.set(key, { ...row, count: 1, ms: e.dur / 1000 });
   }
   return {
+    // Keep only counts and normalized structural tags. Never retain page text or stacks.
+    invalidations: Object.entries(Object.groupBy(
+      main.filter(e => e.ts >= start.ts && e.ts < to && e.name?.endsWith("InvalidationTracking")),
+      e => {
+        const data = e.args?.data;
+        const tag = data?.nodeName?.match(/^[A-Z]+(?=[.# ]|$)/)?.[0] ?? "-";
+        const reason = /^[a-zA-Z -]{1,50}$/.test(data?.reason ?? "") ? data.reason : "-";
+        return [e.name, tag, reason].join("/");
+      }
+    )).map(([kind, arr])=>({kind, count:arr.length})).sort((a,b)=>b.count-a.count).slice(0,40),
     paintClips: [...clips.values()].sort((a, b) => b.count - a.count || b.ms - a.ms).slice(0, 35),
     rasterByLayer: Object.entries(
       Object.groupBy(raster, (e) =>

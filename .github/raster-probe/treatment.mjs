@@ -5,17 +5,14 @@ export async function applyTreatment(page, variant, trace) {
       const trial = {
         reference: "",
         normal: "",
-        visible: "",
-        upstream: "",
+        wide: "",
+        narrow: "",
+        bare: ".messages-timeline-scroll {mask-image:none!important}",
         nomask: ".messages-timeline-scroll {mask-image:none!important}",
-        opaque: ".messages-timeline-scroll {mask:linear-gradient(black,black)!important}",
-        timeline: ".messages-timeline-scroll {will-change:transform!important}",
         canvas: "[data-chat-canvas] {will-change:transform!important}",
-        composer: '[data-slot="composer-shell"] {will-change:transform!important}',
-        rail: "[data-minimap-strip] {will-change:transform!important}",
-        solid: ".messages-timeline-scroll {background:#fff!important}",
-        animation:
-          "*,*::before,*::after {animation-play-state:paused!important;transition:none!important}",
+        inset: '[data-slot="sidebar-inset"] {will-change:transform!important}',
+        grain: "body, .surface-grain {background-image:none!important}",
+        contain: "[data-chat-canvas] {contain:paint!important}",
       };
       if (!Object.hasOwn(trial, variant)) throw Error("Unknown variant");
       if (!window.__trialSheet) {
@@ -92,6 +89,11 @@ export async function applyTreatment(page, variant, trace) {
       const counts = {
         variant,
         hideScrollbars,
+        width: innerWidth,
+        containment: getComputedStyle(list.closest("[data-chat-canvas]")).contain,
+        promotedInset: isPromoted('[data-slot="sidebar-inset"]'),
+        bodyTexture: getComputedStyle(document.body).backgroundImage !== "none",
+        insetTexture: getComputedStyle(list.closest('[data-slot="sidebar-inset"]')).backgroundImage !== "none",
         fadeClass: list.classList.contains("topbar-scroll-fade"),
         masked: style.maskImage !== "none",
         gutter: list.offsetWidth - list.clientWidth,

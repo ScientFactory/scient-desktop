@@ -3,11 +3,11 @@ set -euo pipefail
 root="$PWD"
 cd candidate
 failed=0
-# Visible and upstream restore the scrollbar at launch. Other changes are applied before the gesture.
-for sample in reference-1 normal-1 visible-1 nomask-1 opaque-1 timeline-1 canvas-1 rail-1 composer-1 solid-1 animation-1 upstream-1 upstream-2 animation-2 solid-2 composer-2 rail-2 canvas-2 timeline-2 opaque-2 nomask-2 visible-2 normal-2 reference-2; do
+# Change one variable at a time on a disposable build.
+for sample in reference-1 normal-1 nomask-1 bare-1 canvas-1 inset-1 grain-1 contain-1 wide-1 narrow-1 narrow-2 wide-2 contain-2 grain-2 inset-2 canvas-2 bare-2 nomask-2 normal-2 reference-2; do
   export TRIAL="${sample%-*}"
   tree=candidate
-  if [[ "$TRIAL" == reference || "$TRIAL" == upstream ]]; then tree=reference; fi
+  if [[ "$TRIAL" == reference || "$TRIAL" == bare || "$TRIAL" == narrow ]]; then tree=reference; fi
   prefix="$root/measurements/$sample"
   export GESTURE_LOG="$RUNNER_TEMP/$sample.ndjson"
   : > "$GESTURE_LOG"

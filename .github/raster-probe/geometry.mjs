@@ -17,20 +17,19 @@ if (
       row.heights.length > 0 &&
       row.heights.every((h) => !h.empty && h.content > 0) &&
       row.treatment.variant === process.env.TRIAL &&
-      row.treatment.hideScrollbars === !["visible", "upstream"].includes(process.env.TRIAL) &&
+      row.treatment.hideScrollbars &&
+      row.treatment.masked === !["bare", "nomask"].includes(process.env.TRIAL) &&
       row.treatment.answer === "visible" &&
       row.treatment.sidebar === "visible" &&
       {
-        visible: row.treatment.gutter > 0,
-        upstream: row.treatment.gutter > 0,
+        wide: row.treatment.width === 1516,
+        narrow: row.treatment.width === 1508,
+        bare: !row.treatment.masked,
         nomask: !row.treatment.masked,
-        opaque: row.treatment.masked,
-        solid: row.treatment.background === "rgb(255, 255, 255)",
-        animation: row.treatment.play === "paused" && row.treatment.transition === "none",
-        timeline: row.treatment.promotedList > 0,
+        grain: !row.treatment.insetTexture && !row.treatment.bodyTexture,
         canvas: row.treatment.promotedCanvas > 0,
-        composer: row.treatment.promotedComposer > 0,
-        rail: row.treatment.promotedStrips > 0,
+        inset: row.treatment.promotedInset > 0,
+        contain: row.treatment.containment === "paint",
         normal: true,
         reference: true,
       }[process.env.TRIAL] &&
