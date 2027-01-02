@@ -90,22 +90,38 @@ const unnamedAttempts = ({
     payload,
   }));
 
-/** Codex hands over to Claude, whose session reports `window` and can record injected history. */
+/** Codex hands over to Claude, whose session reports `window`. Either can record injected history. */
 const handoffStory = (
   name: string,
   options: Pick<StoryOptions, "wrapProjectionStore"> & {
     readonly window?: number | ((selection: ModelSelection) => number);
     readonly injects?: boolean;
+    readonly codexInjects?: boolean;
     readonly losesSession?: boolean;
     readonly adapt?: (session: StorySession) => StorySession;
   } = {},
 ) => {
-  const { adapt, injects, losesSession: scriptResumeThread = false, window } = options;
+  const {
+    adapt,
+    codexInjects,
+    injects,
+    losesSession: scriptResumeThread = false,
+    window,
+  } = options;
   const injected: Array<ProviderAdapter.ProviderAdapterHistoricalContext> = [];
   const replacements = { count: 0 };
   const turns: Array<StoryTurn> = [];
-  const counted = (session: StorySession): StorySession => ({
+  const counted = (session: StorySession, takesHistory?: boolean): StorySession => ({
     ...recordsTurns(turns, session),
+    ...(takesHistory === true
+      ? {
+          injectHistory: (history) =>
+            Effect.sync(() => {
+              injected.push(history);
+              return true;
+            }),
+        }
+      : {}),
     ensureThread: (input) => {
       if (input.forceNewNativeThread === true) replacements.count += 1;
       return session.ensureThread(input);
@@ -120,29 +136,20 @@ const handoffStory = (
     providers: {
       codex: {
         driver: "codex",
-        adapt: adaptSession(counted),
+        adapt: adaptSession((session) => counted(session, codexInjects)),
       },
       claude: {
         driver: "claudeAgent",
         scriptResumeThread,
         adapt: adaptSession((session) => {
           const reported: StorySession = {
-            ...counted(session),
+            ...counted(session, injects),
             ...(window === undefined
               ? {}
               : {
                   getModelContextWindow: (selection) =>
                     typeof window === "number" ? window : window(selection),
                 }),
-            ...(injects === true
-              ? {
-                  injectHistory: (history) =>
-                    Effect.sync(() => {
-                      injected.push(history);
-                      return true;
-                    }),
-                }
-              : {}),
           };
           return adapt?.(reported) ?? reported;
         }),
@@ -1431,6 +1438,11 @@ describe("Spec: a native session that cannot continue", () => {
   it.effect.each([
     { failure: "a rejected history", code: "invalid_encrypted_content", fresh: true },
     {
+      failure: "a rejected history that cannot be injected",
+      code: "invalid_encrypted_content",
+      fresh: true,
+    },
+    {
       failure: "a rejected history of an unnamed session",
       code: "invalid_encrypted_content",
       fresh: true,
@@ -1453,7 +1465,27 @@ describe("Spec: a native session that cannot continue", () => {
           : "Encrypted content could not be verified";
       let nativeId: string | null | undefined;
       const next = Thread.send(t, "CONTINUE");
-      const { story, replacements, turns, codex } = handoffStory("rejected-history", legacy);
+      const injects = failure !== "a rejected history that cannot be injected";
+      const { story, injected, replacements, turns, codex } = handoffStory("rejected-history", {
+        ...legacy,
+        codexInjects: injects,
+      });
+      const injectsOnce = () => {
+        assert.deepEqual(
+          injected.map(({ messages }) => messages.map(({ role, text }) => [role, text])),
+          fresh && injects
+            ? [
+                [
+                  ["user", "REMEMBER_THIS"],
+                  ["assistant", "BASELINE"],
+                  ["user", "REJECTED"],
+                  ["assistant", message],
+                ],
+              ]
+            : [],
+        );
+        assert.notMatch(JSON.stringify(injected), /CONTINUE|"encrypted_content"/);
+      };
       return story(
         Story.runningTurn(t, "REMEMBER_THIS"),
         Story.emit(Provider.assistantMessage(t, "BASELINE")),
@@ -1495,7 +1527,7 @@ describe("Spec: a native session that cannot continue", () => {
         ...answers(
           t,
           codex,
-          fresh
+          fresh && !injects
             ? /^(?![\s\S]*"encrypted_content")[\s\S]*REMEMBER_THIS[\s\S]*BASELINE[\s\S]*CONTINUE$/
             : "CONTINUE",
           { reply: "RECOVERED" },
@@ -1509,6 +1541,7 @@ describe("Spec: a native session that cannot continue", () => {
           );
           assert.equal(replacements.count, fresh ? 1 : 0);
           assert.equal(turns[2]?.providerThread.id, turns[1]?.providerThread.id);
+          injectsOnce();
           nativeId = nativeIdOf(providerThreads[0]);
           assert.equal(/:fresh-\d+$/.test(nativeId ?? ""), fresh);
           assert.lengthOf(contextHandoffs, fresh ? 1 : 0);
@@ -1518,6 +1551,7 @@ describe("Spec: a native session that cannot continue", () => {
         Story.projection(t, ({ contextHandoffs, providerThreads, runs }) => {
           assert.equal(runs.at(-1)?.status, "completed");
           assert.equal(replacements.count, fresh ? 1 : 0);
+          injectsOnce();
           assert.equal(sentTo(turns[3]), nativeId);
           assert.equal(nativeIdOf(providerThreads[0]), nativeId);
           assert.lengthOf(contextHandoffs, fresh ? 1 : 0);

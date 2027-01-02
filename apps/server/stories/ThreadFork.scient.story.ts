@@ -11,13 +11,22 @@ import type {
   OrchestrationV2ThreadProjection,
   OrchestrationV2ThreadShell,
 } from "@t3tools/contracts/orchestrationV2";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ClaudeProviderCapabilities } from "../src/orchestration-v2/Adapters/ClaudeAdapterSupport.ts";
 import { CodexProviderCapabilities } from "../src/orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as Effect from "effect/Effect";
 
 import { makeRun, makeTurnItem, runEvent } from "../testkit/PersistenceFixtures.ts";
 import type { CommandBuilder } from "../testkit/story/ThreadCommands.ts";
-import { altersCommand, answers, makeLegacyRecords } from "../testkit/story/ScientStory.ts";
+import {
+  adaptSession,
+  altersCommand,
+  answers,
+  makeLegacyRecords,
+  recordsTurns,
+  sentTo,
+  type StoryTurn,
+} from "../testkit/story/ScientStory.ts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 
 /** Forks or merges back at one run instead of the source's latest. */
@@ -157,6 +166,74 @@ describe("Spec: where a fork starts", () => {
       }),
     );
   });
+
+  // Claude rewinds by reopening the same session at an earlier message.
+  it.effect("a rewound Claude fork continues its own session from the message it kept", () => {
+    const source = Thread.ref("cursor-source");
+    const fork = Thread.ref("cursor-fork");
+    const turns: Array<StoryTurn> = [];
+    const cursor = {
+      driver: ProviderDriverKind.make("claudeAgent"),
+      nativeId: "kept-message",
+      strength: "weak",
+    } as const;
+    const story = Story.make({
+      name: "cursor-fork",
+      providers: {
+        claude: {
+          driver: "claudeAgent",
+          capabilities: ClaudeProviderCapabilities,
+          adapt: adaptSession((session) => ({
+            ...recordsTurns(turns, session),
+            rollbackThread: (input) =>
+              session.rollbackThread(input).pipe(
+                Effect.map((snapshot) => ({
+                  ...snapshot,
+                  providerThread: {
+                    ...snapshot.providerThread,
+                    nativeConversationHeadRef: cursor,
+                  },
+                })),
+              ),
+          })),
+        },
+      },
+    });
+    const { claude } = story.providers;
+    return story(
+      Story.runningTurn(source, "ALPHA"),
+      Story.emit(Provider.assistantMessage(source, "ALPHA_ANSWER")),
+      Story.emit(Provider.turnCompleted(source)),
+      Story.when(Thread.fork(source, fork)),
+      Story.when(Thread.send(fork, "FORK_FIRST")),
+      ...forksNatively(fork),
+      ...answers(fork, claude, "FORK_FIRST", { reply: "FIRST_ANSWER" }),
+      Story.when(Thread.send(fork, "FORK_SECOND")),
+      ...answers(fork, claude, "FORK_SECOND", { reply: "SECOND_ANSWER" }),
+      ...rewinds(fork, 1),
+      Story.when(Thread.send(fork, "FORK_THIRD")),
+      ...answers(fork, claude, "FORK_THIRD", { reply: "THIRD_ANSWER" }),
+      Story.runs(fork, ["completed", "rolled_back", "completed"]),
+      Story.projection(fork, ({ providerThreads, visibleTurnItems }) => {
+        assert.deepEqual(
+          turns.map(({ providerThread }) => providerThread.nativeConversationHeadRef),
+          [null, null, null, cursor],
+        );
+        const native = sentTo(turns[1]);
+        assert.isString(native);
+        assert.notEqual(native, sentTo(turns[0]));
+        assert.equal(sentTo(turns[3]), native);
+        assert.equal(providerThreads[0]?.nativeThreadRef?.nativeId, native);
+        assert.deepEqual(
+          visibleTurnItems.flatMap(({ item }) =>
+            item.type === "user_message" || item.type === "assistant_message" ? [item.text] : [],
+          ),
+          ["ALPHA", "ALPHA_ANSWER", "FORK_FIRST", "FIRST_ANSWER", "FORK_THIRD", "THIRD_ANSWER"],
+        );
+      }),
+    );
+  });
+
   it.effect.each(["interrupted", "failed"] as const)(
     "a fork of an %s turn carries its ancestors, not rewound or later turns",
     (status) => {
@@ -639,9 +716,14 @@ describe("Spec: merging back", () => {
     }));
     const nativeIds: Array<string | undefined> = [];
     const mergedRuns: Array<RunId> = [];
+    let original: OrchestrationV2ProviderThread["nativeThreadRef"] | undefined;
     return story(
       Story.runningTurn(parent, "PARENT_WORK"),
       Story.emit(Provider.turnCompleted(parent)),
+      Story.projection(parent, ({ providerThreads }) => {
+        original = providerThreads[0]?.nativeThreadRef;
+        assert.isString(original?.nativeId);
+      }),
       ...forks.flatMap(({ name, t }) => [
         Story.when(Thread.fork(parent, t)),
         Story.when(Thread.send(t, `${name}_REQUEST`)),
@@ -666,6 +748,9 @@ describe("Spec: merging back", () => {
             `^(?![\\s\\S]*(PARENT_WORK|${name === "FIRST" ? "SECOND" : "FIRST"}_))[\\s\\S]*${name}_REQUEST[\\s\\S]*${name}_FINDING[\\s\\S]*USE_${name}$`,
           ),
         ),
+        Story.projection(parent, ({ providerThreads }) => {
+          assert.deepEqual(providerThreads[0]?.nativeThreadRef, original);
+        }),
       ]),
       Story.when(Thread.send(parent, "RECALL")),
       ...answers(parent, codex, "RECALL", { reply: "RECALLED" }),
@@ -683,7 +768,7 @@ describe("Spec: merging back", () => {
             merges.map(({ status }) => status),
             ["consumed", "consumed"],
           );
-          assert.sameDeepMembers(
+          assert.deepEqual(
             merges.map(({ sourcePoint, sourceThreadId }) => [sourceThreadId, sourcePoint.runId]),
             forks.map(({ t }, index) => [t, mergedRuns[index]]),
           );
@@ -694,8 +779,8 @@ describe("Spec: merging back", () => {
             assert.isNotEmpty(handoff.delivery?.itemIds);
           }
           assert.notInclude(JSON.stringify(visibleTurnItems), "Context handoff (");
-          nativeIds.push(providerThreads[0]?.nativeThreadRef?.nativeId ?? undefined);
-          assert.lengthOf(new Set(nativeIds), 3);
+          assert.deepEqual(providerThreads[0]?.nativeThreadRef, original);
+          assert.lengthOf(new Set([...nativeIds, original?.nativeId]), 3);
         },
       ),
     );

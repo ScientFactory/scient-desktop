@@ -291,17 +291,25 @@ describe("Spec: queued and steered switches", () => {
     (released) => {
       const t = Thread.ref("queued-account-switch");
       const turns: Array<StoryTurn> = [];
+      const unloaded: Array<OrchestrationV2ProviderThread["nativeThreadRef"]> = [];
       let opened = 0;
       const account = {
         driver: "codex",
         scriptResumeThread: true,
         continuationKey: "codex:shared-history",
-        adapt: recording(turns),
+        adapt: (stub) =>
+          adaptSession((session) => ({
+            ...session,
+            unloadThread: (input) => {
+              unloaded.push(input.providerThread.nativeThreadRef);
+              return session.unloadThread!(input);
+            },
+          }))(recording(turns)(stub)),
         // Sharing the history needs no portable handoff.
         capabilities: {
           context: { ...CodexProviderCapabilities.context, canConsumeHandoffSummaries: false },
         },
-      } as const;
+      } satisfies StoryProviderConfig;
       const story = Story.make({
         name: "queued-account-switch",
         defaultModel: codexModel,
@@ -332,6 +340,12 @@ describe("Spec: queued and steered switches", () => {
         );
         assert.isEmpty(p.contextHandoffs);
         assert.equal(opened, released ? 1 : 0);
+        // The old account lets go of the session the queued turn then names, even while held.
+        assert.deepEqual(unloaded, [native]);
+        assert.deepEqual(
+          p.providerThreads.find(({ id }) => id === p.runs[1]?.providerThreadId)?.nativeThreadRef,
+          native,
+        );
         assert.deepEqual(
           turns.map(({ message }) => message.text),
           released ? ["FIRST", "SECOND"] : ["FIRST"],
@@ -357,11 +371,6 @@ describe("Spec: queued and steered switches", () => {
               ...answers(t, alternate, "SECOND"),
               Story.projection(t, (p) => {
                 ends(p);
-                assert.deepEqual(
-                  p.providerThreads.find(({ id }) => id === p.runs[1]?.providerThreadId)
-                    ?.nativeThreadRef,
-                  native,
-                );
                 assert.equal(sentTo(turns[1]), native?.nativeId);
               }),
             ]
