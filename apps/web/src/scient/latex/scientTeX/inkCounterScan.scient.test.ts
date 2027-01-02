@@ -429,6 +429,25 @@ describe("the author's own commands", () => {
 describe("displays", () => {
   const only = raw`\usepackage{mathtools}\mathtoolsset{showonlyrefs}`;
   check({
+    "a filtered equation with no tag can inherit the surrounding remark's number": [
+      {
+        preamble: only + raw`\newtheorem{remark}{Remark}[section]`,
+        body: [
+          heading("section", "s"),
+          raw`\setcounter{remark}{6}
+\begin{remark}
+\begin{equation}x \label{shown}\end{equation}
+\begin{equation}x \label{off} \nonumber\end{equation}
+\begin{equation*}\begin{split}\label{starred}a&=b\\b&=c\end{split}\end{equation*}
+\begin{equation}x \label{unused}\end{equation}
+\begin{align}a&=b\label{row}\notag\\b&=c\end{align}
+\end{remark}`,
+          equation("last"),
+          raw`See \eqref{shown}, \eqref{off}, \eqref{row} and \eqref{last}.`,
+        ],
+      },
+      "shown=1 off=1.7 starred=1.7 unused=1.7 row=2 last=3",
+    ],
     "only active references request numbers, including aliases and forced lists": [
       {
         preamble: only + raw`\newcommand{\see}[1]{\eqref{#1}}`,

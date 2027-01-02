@@ -703,6 +703,7 @@ export function* numberingParts(
             .join("");
         if (
           !display.endsWith("*") ||
+          (display === "equation*" && /\\label(?![A-Za-z@])/u.test(body)) ||
           /\\(?:tag(?![A-Za-z@])|(?:set|addto|(?:ref)?step)counter)/u.test(body)
         )
           yield {

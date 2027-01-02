@@ -7,7 +7,7 @@ import type { DocumentCounters } from "./inkCounters";
 interface EquationContext {
   readonly counters: DocumentCounters;
   readonly numberFor: (key: string) => string | undefined;
-  /** An unreferenced mathtools equation leaves the surrounding reference in effect. */
+  /** Omitting the value keeps the enclosing reference in effect. */
   readonly label: (key: string, value?: string, target?: string) => void;
 }
 
@@ -106,10 +106,13 @@ export function numberDisplay(
       if (number) target = "(" + number + ")";
     }
     printed.push(tag && !requested && !filter?.manual ? "" : target);
-    // In equation and eqnarray the counter already stepped. \nonumber
+    // A starred equation or one suppressed under showonlyrefs never took
+    // a number. Its label still records the surrounding \@currentlabel.
+    const inherits = display.env === "equation*" || (filter && display.env === "equation");
+    // In plain equation and eqnarray the counter already stepped. \nonumber
     // retracts that increment, but the label and child resets survive.
     // An align row instead carries the label to the next numbered row.
-    if (!tag && !automatic) {
+    if (!tag && !automatic && !inherits) {
       if (filter || !row.suppressed || !/^(?:equation|eqnarray)$/u.test(display.env)) continue;
       const count = counters.value("equation");
       const reference = counters.step("equation") ?? "";
