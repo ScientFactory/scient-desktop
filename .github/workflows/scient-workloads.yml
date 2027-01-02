@@ -1,0 +1,114 @@
+# Opt-in. Runs only from a branch named perf/workloads/**, so nothing else pays for it.
+# Copy scripts/*.mjs and rusage.py to .github/scripts/workloads/ and this file to .github/workflows/.
+name: Scient workload measurements
+
+on:
+  push:
+    branches: ["perf/workloads/**"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: scient-workloads-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  GIT_CONFIG_COUNT: "1"
+  GIT_CONFIG_KEY_0: http.version
+  GIT_CONFIG_VALUE_0: HTTP/1.1
+  RAYON_NUM_THREADS: "2"
+  # The commits measured. The branch itself carries only the probes.
+  CANDIDATE: 1651c7546a5e457f0f9831fa59ae1d48c7fc4629
+  REFERENCE: ff787d1fedbdee3a9a6ffdf13bff893941e2c8b0
+
+jobs:
+  measure:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: interactive, trees: reference candidate, minutes: 150 }
+          - { name: conversations, trees: reference candidate, minutes: 120 }
+          - { name: electron, trees: reference candidate, minutes: 90 }
+          # Growth is read within one run, so each product gets a runner of its own.
+          - { name: soak-t3, trees: reference, minutes: 355 }
+          - { name: soak-scient, trees: candidate, minutes: 355 }
+    runs-on: ubuntu-24.04
+    timeout-minutes: ${{ matrix.minutes }}
+    steps:
+      - name: Checkout the probes
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          path: probes
+          persist-credentials: false
+          sparse-checkout: .github/scripts/workloads
+      # Always needed: its replay agent and playwright-core drive both products.
+      - name: Checkout candidate
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ env.CANDIDATE }}
+          path: candidate
+          persist-credentials: false
+          sparse-checkout: &sources |
+            /*
+            !/.repos/
+            !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
+          sparse-checkout-cone-mode: false
+      # An upstream commit this repository's main already contains.
+      - name: Checkout reference
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ env.REFERENCE }}
+          path: reference
+          persist-credentials: false
+          sparse-checkout: *sources
+          sparse-checkout-cone-mode: false
+      - name: Setup Vite+
+        uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1.15.0
+        with:
+          node-version-file: candidate/package.json
+          cache: false
+          run-install: false
+      - name: Install system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libsecret-1-dev pkg-config xvfb xauth libgtk-3-0t64
+      - name: Install and build production bundles
+        env:
+          TREES: ${{ matrix.trees }}
+          WORKLOAD: ${{ matrix.name }}
+          NODE_OPTIONS: --max-old-space-size=6144
+        run: |
+          for tree in $TREES; do
+            (
+              cd "$tree"
+              vp install --frozen-lockfile --filter=. --filter=@t3tools/desktop... --filter=t3... --filter=@t3tools/scripts...
+              if [[ "$WORKLOAD" == electron ]]; then
+                vp run --filter @t3tools/desktop ensure:electron
+                vp run build:desktop
+                test -f apps/desktop/dist-electron/boot.cjs
+              else
+                vp run --filter t3 build
+              fi
+              test -f apps/server/dist/bin.mjs
+              test -f apps/server/dist/client/index.html
+            )
+            echo "$tree $(git -C "$tree" rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
+          done
+          if [[ "$TREES" != *candidate* ]]; then
+            (cd candidate && vp install --frozen-lockfile --filter=. --filter=t3... --filter=@t3tools/scripts...)
+          fi
+          node candidate/scripts/node_modules/playwright-core/cli.js install --with-deps --only-shell chromium
+      - name: Measure
+        run: bash probes/.github/scripts/workloads/ci.sh "${{ matrix.name }}"
+      - name: Keep results, including partial ones
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: workloads-${{ matrix.name }}
+          path: |
+            workload-results/*.json
+            workload-results/*.ndjson
+          retention-days: 14
