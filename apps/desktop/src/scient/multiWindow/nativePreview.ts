@@ -3,12 +3,20 @@ import type { DesktopBridge } from "@t3tools/contracts/ipc";
 import * as Electron from "electron";
 import { PREVIEW_SURFACE_CHANNEL } from "../../ipc/channels.ts";
 import { PREVIEW_WEBVIEW_PREFERENCES } from "../../preview/WebviewPreferences.ts";
+import { holdGuestUnthrottled } from "./guestThrottling.ts";
 import {
   activePreviewWindow,
   consumeAgentFocusReturn,
   previewOwners,
   returnPreviewFocus,
 } from "./previewHostWindows.ts";
+import {
+  choosePreviewTab,
+  focusPreviewWindow,
+  forgetPreviewTab,
+  showPreviewTab,
+  usePreviewTab,
+} from "./previewTabs.ts";
 
 type Request = Parameters<NonNullable<DesktopBridge["previewSurface"]>>[0];
 interface Surface {
@@ -75,7 +83,9 @@ function watchRenderer(owner: Electron.BrowserWindow) {
   // The app cancels external links in will-navigate, after navigation starts.
   // Only a committed main-frame load invalidates the renderer's leases.
   host.on("did-navigate", release);
+  if (owner.isFocused()) focusPreviewWindow(owner);
   owner.on("focus", () => {
+    focusPreviewWindow(owner);
     for (const surface of surfaces.values()) {
       if (surface.owner !== owner || !surface.guest) continue;
       const pending = consumeAgentFocusReturn(surface.guest, host);
@@ -89,10 +99,36 @@ export function disposePreviewSurface(tabId: string) {
   const current = surfaces.get(tabId);
   if (!current) return;
   surfaces.delete(tabId);
+  forgetPreviewTab(tabId);
   clearTimeout(current.expiry);
   current.owner.off("closed", current.closed);
   if (!current.owner.isDestroyed()) current.owner.contentView.removeChildView(current.view);
   if (!current.view.webContents.isDestroyed()) current.view.webContents.close();
+}
+
+/** A guest whose first page never comes stops running as a shown page after this. */
+const FIRST_PAGE_MS = 15_000;
+
+/**
+ * A new tab's host and guest are hidden until the guest has attached, and on Windows Chromium
+ * runs a hidden page's process at idle priority. On a busy computer the tab then misses the
+ * server's attach limit. The guest runs as a shown page does until its first page is there.
+ */
+function startUnthrottled(guest: Electron.WebContents) {
+  const end = () => {
+    clearTimeout(timer);
+    if (guest.isDestroyed()) return;
+    guest.off("dom-ready", ready);
+    holdGuestUnthrottled(guest, "first-page", false);
+  };
+  // The guest passes through about:blank, whose process is not its page's.
+  const ready = () => {
+    if (guest.getURL() !== "about:blank") end();
+  };
+  const timer = setTimeout(end, FIRST_PAGE_MS);
+  holdGuestUnthrottled(guest, "first-page", true);
+  guest.on("dom-ready", ready);
+  guest.once("destroyed", end);
 }
 
 // Electron destroys a <webview> with its embedding document. Move the sandboxed document
@@ -140,6 +176,10 @@ function createSurface(
   owner.once("closed", closed);
   owner.contentView.addChildView(view);
   previewOwners.set(frame, owner);
+  // The preference above keeps the host unthrottled but does not wake a view that is already
+  // hidden, so its process would start at idle priority too (see startUnthrottled). Setting
+  // the switch as the load starts wakes it. The host is static and stays unthrottled.
+  frame.once("did-start-navigation", () => frame.setBackgroundThrottling(false));
   frame.setWindowOpenHandler(() => ({ action: "deny" }));
   frame.on("will-navigate", (event) => event.preventDefault());
   // A click on a parked view's one pixel reaches no page (its host ignores pointers), and
@@ -159,8 +199,12 @@ function createSurface(
   });
   frame.once("did-attach-webview", (event, guest) => {
     current.guest = guest;
+    startUnthrottled(guest);
+    showPreviewTab({ tabId, guest, window: current.owner });
+    choosePreviewTab(tabId, layout?.selected === true);
     guest.on("input-event", (_event, input) => {
       if (input.type === "mouseDown" && current.lease && !current.owner.isDestroyed()) {
+        usePreviewTab(tabId);
         consumeAgentFocusReturn(guest, current.owner.webContents);
         current.owner.webContents.send(PREVIEW_SURFACE_CHANNEL, current.lease);
       }
@@ -228,6 +272,7 @@ export async function updatePreviewSurface(
       owner.once("closed", current.closed);
       previewOwners.set(current.view.webContents, owner);
       owner.contentView.addChildView(current.view);
+      if (current.guest) showPreviewTab({ tabId, guest: current.guest, window: owner });
     }
     try {
       const guest = await current.ready;
@@ -262,6 +307,7 @@ export async function updatePreviewSurface(
     // captures are sharp, and nearly transparent so translucent themes never show it.
     const parked = !layout.visible && layout.drawing;
     current.visible = layout.visible;
+    choosePreviewTab(tabId, layout.selected === true);
     current.parked = parked;
     if (!layout.visible && guest) returnPreviewFocus(guest, owner.webContents);
     // A slot that is not displayed measures 0. Its page keeps the last real size.

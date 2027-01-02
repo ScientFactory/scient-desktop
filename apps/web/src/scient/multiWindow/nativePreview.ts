@@ -134,6 +134,7 @@ export function attachNativePreview(
       pageHeight: node.offsetHeight,
       scale: bounds.width / Math.max(1, node.offsetWidth),
       visible: visible && cover !== "blocking",
+      selected: visible,
       drawing: viewport.dataset.previewRendering === "active",
       agentLabel: panel?.querySelector("[data-preview-agent]")?.textContent ?? undefined,
       pointer: marker

@@ -5,6 +5,7 @@ import {
 } from "../scient/accounts/sessionIdentity.ts";
 // SCIENT-FORK:END
 // SCIENT-FORK:START — Multi-window: every registered app window can host preview guests.
+import { holdGuestUnthrottled } from "../scient/multiWindow/guestThrottling.ts";
 import { disposePreviewSurface } from "../scient/multiWindow/nativePreview.ts";
 import {
   previewOwners,
@@ -907,7 +908,8 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         operation: "frameCapture.setBackgroundThrottling",
         webContentsId: wc.id,
       },
-      () => wc.setBackgroundThrottling(enabled),
+      // SCIENT-FORK: Scient Browser — a new tab's first page holds the same switch.
+      () => holdGuestUnthrottled(wc, "frame-capture", !enabled),
     );
   });
   const restoreFrameCaptureWebContentsBackgroundThrottling = Effect.fnUntraced(function* (

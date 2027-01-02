@@ -24,6 +24,7 @@ import { makeBrowserDownloadsBridge } from "./scient/browser/downloadsPreloadBri
 // SCIENT-FORK:END
 // SCIENT-FORK:START — several app windows share one desktop process.
 import { makeMultiWindowBridge } from "./scient/multiWindow/preloadBridge.ts";
+import { makeBrowserExtensionsBridge } from "./scient/browserExtensions/preloadBridge.ts";
 // SCIENT-FORK:END
 import * as IpcChannels from "./ipc/channels.ts";
 import { makeDesktopVoiceBridge } from "./scient/voice/preloadBridge.ts";
@@ -811,5 +812,8 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   // SCIENT-FORK:END
   // SCIENT-FORK:START — several app windows share one desktop process.
   ...makeMultiWindowBridge(ipcRenderer),
+  // SCIENT-FORK:END
+  // SCIENT-FORK:START — Chrome extensions in the browser (docs/internals/browser-extensions.md).
+  browserExtensions: makeBrowserExtensionsBridge(ipcRenderer),
   // SCIENT-FORK:END
 } satisfies DesktopBridge);

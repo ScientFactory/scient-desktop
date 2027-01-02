@@ -1,6 +1,7 @@
 import * as NodeEvents from "node:events";
 import type { BrowserWindow, WebContents } from "electron";
 import { expect, it, vi } from "vite-plus/test";
+import { holdGuestUnthrottled } from "./guestThrottling.ts";
 import { disposePreviewSurface, updatePreviewSurface } from "./nativePreview.ts";
 import { deferAgentFocusReturn, previewOwner } from "./previewHostWindows.ts";
 
@@ -11,6 +12,7 @@ const mocks = vi.hoisted(() => ({
     webContents: NodeEvents.EventEmitter & {
       close: ReturnType<typeof vi.fn>;
       executeJavaScript: ReturnType<typeof vi.fn>;
+      setBackgroundThrottling: ReturnType<typeof vi.fn>;
     };
   }[],
 }));
@@ -23,6 +25,7 @@ vi.mock("electron", () => ({
       isDestroyed: () => false,
       isFocused: () => false,
       setWindowOpenHandler: vi.fn(),
+      setBackgroundThrottling: vi.fn(),
       loadURL: async () => {},
       executeJavaScript: vi.fn(async () => {}),
     });
@@ -31,6 +34,17 @@ vi.mock("electron", () => ({
     }
   },
 }));
+function page(id: number) {
+  return Object.assign(new NodeEvents.EventEmitter(), {
+    id,
+    url: "about:blank",
+    getURL() {
+      return this.url;
+    },
+    isDestroyed: () => false,
+    setBackgroundThrottling: vi.fn(),
+  });
+}
 function appWindow() {
   return Object.assign(new NodeEvents.EventEmitter(), {
     webContents: Object.assign(new NodeEvents.EventEmitter(), {
@@ -56,13 +70,11 @@ it("moves a single guest and ignores the old window's delayed release and close"
   } as const;
   const ready = updatePreviewSurface(a, mount);
   const view = mocks.views[0]!;
-  const guest = Object.assign(new NodeEvents.EventEmitter(), {
-    id: 47,
+  const guest = Object.assign(page(47), {
     focus: vi.fn(),
     isFocused: () => true,
     focusedFrame: {},
     hostWebContents: view.webContents,
-    isDestroyed: () => false,
   }) as unknown as WebContents;
   view.webContents.emit("did-attach-webview", {}, guest);
   expect(await ready).toBe(47);
@@ -169,11 +181,7 @@ it("sizes the hidden page at the owner's zoom and keeps that size while undispla
   });
   const view = mocks.views.at(-1)!;
   try {
-    view.webContents.emit(
-      "did-attach-webview",
-      {},
-      Object.assign(new NodeEvents.EventEmitter(), { id: 48, isDestroyed: () => false }),
-    );
+    view.webContents.emit("did-attach-webview", {}, page(48));
     await ready;
     expect(view.setVisible).toHaveBeenLastCalledWith(false);
     expect(view.webContents.executeJavaScript).toHaveBeenCalledWith(
@@ -219,11 +227,7 @@ it("parks a drawing page inside the window at its full size, unscaled and nearly
   });
   const view = mocks.views.at(-1)!;
   try {
-    view.webContents.emit(
-      "did-attach-webview",
-      {},
-      Object.assign(new NodeEvents.EventEmitter(), { id: 49, isDestroyed: () => false }),
-    );
+    view.webContents.emit("did-attach-webview", {}, page(49));
     await ready;
     const park = async (pageWidth: number, pageHeight: number) => {
       await updatePreviewSurface(owner, {
@@ -264,5 +268,58 @@ it("parks a drawing page inside the window at its full size, unscaled and nearly
     expect(owner.webContents.focus).toHaveBeenCalledOnce();
   } finally {
     disposePreviewSurface("parked");
+  }
+});
+
+it("runs a new tab's hidden host and guest as shown pages until the first page is there", async () => {
+  vi.useFakeTimers();
+  const owner = appWindow();
+  const open = async (tabId: string, id: number) => {
+    const ready = updatePreviewSurface(owner, {
+      tabId,
+      lease: "a",
+      action: "mount",
+      partition: "test",
+      src: "https://example.com/",
+    });
+    const host = mocks.views.at(-1)!.webContents;
+    host.emit("did-start-navigation");
+    expect(host.setBackgroundThrottling.mock.calls).toEqual([[false]]);
+    const guest = page(id);
+    host.emit("did-attach-webview", {}, guest);
+    await ready;
+    return guest;
+  };
+  try {
+    const guest = await open("first", 50);
+    guest.emit("dom-ready");
+    expect(guest.setBackgroundThrottling.mock.calls).toEqual([[false]]);
+    guest.url = "https://example.com/";
+    guest.emit("dom-ready");
+    expect(guest.setBackgroundThrottling.mock.calls).toEqual([[false], [true]]);
+    guest.emit("dom-ready");
+    vi.advanceTimersByTime(15_000);
+    expect(guest.setBackgroundThrottling).toHaveBeenCalledTimes(2);
+
+    // A recording that starts meanwhile keeps the page running when the first page's time is
+    // up, and one that stops first leaves it running until then.
+    const recorded = await open("recorded", 51);
+    holdGuestUnthrottled(recorded as unknown as WebContents, "frame-capture", true);
+    vi.advanceTimersByTime(15_000);
+    expect(recorded.setBackgroundThrottling).toHaveBeenLastCalledWith(false);
+    holdGuestUnthrottled(recorded as unknown as WebContents, "frame-capture", false);
+    expect(recorded.setBackgroundThrottling).toHaveBeenLastCalledWith(true);
+
+    const stopped = await open("stopped", 52);
+    holdGuestUnthrottled(stopped as unknown as WebContents, "frame-capture", true);
+    holdGuestUnthrottled(stopped as unknown as WebContents, "frame-capture", false);
+    expect(stopped.setBackgroundThrottling).toHaveBeenLastCalledWith(false);
+    vi.advanceTimersByTime(15_000);
+    expect(stopped.setBackgroundThrottling).toHaveBeenLastCalledWith(true);
+  } finally {
+    disposePreviewSurface("first");
+    disposePreviewSurface("recorded");
+    disposePreviewSurface("stopped");
+    vi.useRealTimers();
   }
 });

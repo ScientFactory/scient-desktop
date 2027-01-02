@@ -77,6 +77,9 @@ interface Props {
   pickActive?: boolean | undefined;
   pickDisabled?: boolean | undefined;
   pickDisabledReason?: string | undefined;
+  // SCIENT-FORK:START — Chrome extensions in the browser (docs/internals/browser-extensions.md).
+  extensionActions?: ReactNode;
+  // SCIENT-FORK:END
   trailingActions?: ReactNode;
   // SCIENT-FORK
   downloads?: ReactNode;
@@ -117,6 +120,9 @@ export function PreviewChromeRow({
   pickActive,
   pickDisabled,
   pickDisabledReason,
+  // SCIENT-FORK:START — Chrome extensions in the browser (docs/internals/browser-extensions.md).
+  extensionActions,
+  // SCIENT-FORK:END
   trailingActions,
   // SCIENT-FORK
   downloads,
@@ -223,7 +229,12 @@ export function PreviewChromeRow({
           }}
         >
           {/* SCIENT-FORK:END */}
-          <InputGroup ref={addressBar} variant="ghost" className="group/address h-7 flex-1">
+          <InputGroup
+            ref={addressBar}
+            variant="ghost"
+            // SCIENT-FORK: beside extension buttons the address keeps a width; they give way first.
+            className={cn("group/address h-7 flex-1", extensionActions ? "min-w-20" : null)}
+          >
             <Tooltip>
               <TooltipTrigger
                 render={
@@ -374,6 +385,9 @@ export function PreviewChromeRow({
             <PictureInPicture2 />
           </SharedTooltipTrigger>
         ) : null}
+        {/* SCIENT-FORK:START — Chrome extensions in the browser (docs/internals/browser-extensions.md). */}
+        {extensionActions}
+        {/* SCIENT-FORK:END */}
         {/* SCIENT-FORK */}
         {downloads}
         {trailingActions}

@@ -30,7 +30,8 @@ import * as Socket from "effect/socket/Socket";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import { PREVIEW_TUNNEL_ACCESS_REQUEST_CHANNEL } from "../ipc/channels.ts";
 // SCIENT-FORK:START — the session's one before-request listener is shared with Accounts.
-import { setTunnelBeforeRequest } from "./sessionBeforeRequest.ts";
+import { unspecifiedAddressRules } from "./sessionRequestRules.ts";
+import { setTunnelBeforeRequest } from "./sessionWebRequest.ts";
 // SCIENT-FORK:END
 
 const ACCESS_TIMEOUT = "15 seconds";
@@ -677,11 +678,15 @@ const make = Effect.gen(function* () {
         );
         // The bypass rules don't cover the unspecified address, so it would reach this machine.
         // SCIENT-FORK:START — the session's one before-request listener is shared with Accounts.
-        setTunnelBeforeRequest(
+        await setTunnelBeforeRequest(
           session,
           port === null
             ? null
-            : { urls: UNSPECIFIED_ADDRESS_URLS, handle: sendUnspecifiedToLocalhost },
+            : {
+                urls: UNSPECIFIED_ADDRESS_URLS,
+                handle: sendUnspecifiedToLocalhost,
+                rules: unspecifiedAddressRules,
+              },
         );
         // SCIENT-FORK:END
         await session.closeAllConnections();

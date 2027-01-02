@@ -137,6 +137,16 @@ context menus and account requests resolve the current app window. The renderer
 supplies the clipped viewport and can show the last frame while a menu or
 drag preview covers the native view.
 
+That document and its guest are hidden until the guest has attached. On Windows
+Chromium runs a hidden page's process at idle priority, and on a busy computer
+a new tab then missed the server's 10-second attach limit and opened in the
+server browser. The document therefore stays unthrottled, and the guest runs
+unthrottled until its first page is ready, or for 15 seconds
+(`nativePreview.ts`). A tab that has not been shown yet is throttled from then
+on, as a tab behind another one is. Work that needs frames from a tab nobody
+sees asks for them (`acquireBrowserSurfaceActivity`), as recording and the PDF
+export of an HTML document do.
+
 ## A side panel tab in its own window
 
 The menu and drag actions wait for pending file saves. A drop on another

@@ -59,6 +59,7 @@ export const previewSurface = makeIpcMethod({
         pageHeight: number,
         scale: number,
         visible: Schema.Boolean,
+        selected: Schema.optional(Schema.Boolean),
         drawing: Schema.Boolean,
         agentLabel: Schema.optional(Schema.String),
         pointer: Schema.optional(
