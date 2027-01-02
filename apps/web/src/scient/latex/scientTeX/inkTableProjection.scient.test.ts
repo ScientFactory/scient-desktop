@@ -16,6 +16,86 @@ function openTable(body: string) {
 
 const grid = "\\begin{tabular}{cc}a&b\\end{tabular}";
 
+const second = "\\begin{tabular}{cc}ee&ff\\\\ gg&hh\\end{tabular}";
+
+it("does not extend a multirow into a sibling grid or allow deletion of the whole float from a cell", () => {
+  const { source, view, session, point, paper } = openTable(
+    grid.replace("a&b", "\\multirow{2}{*}{a}&b") + second,
+  );
+  expect(view.table?.cells[0]?.[0]?.rowSpan).toBe(1);
+  expect(view.table?.cells[1]).toHaveLength(2);
+  expect(paper.transform!(paper.revision, point("ee"), 0, "deleteTable")).toBe(false);
+  expect(session.source()).toBe(source);
+});
+
+it("checks protected cells in the target grid only", () => {
+  const locked = second.replace("ee&ff", "ee&\\verb|ff|");
+  const { source, paper, point, session } = openTable(second.replace("ee", "first") + locked);
+  expect(paper.transform!(paper.revision, point("ee"), 0, "deleteRow")).toBe(false);
+  expect(session.source()).toBe(source);
+  expect(paper.transform!(paper.revision, point("first"), 0, "deleteRow")).toBe(true);
+  expect(session.source()).toBe(source.replace("first&ff\\\\", ""));
+});
+it.each([
+  ["alignRight", "ee", "{cc}ee", "{rc}ee", "ee"],
+  ["deleteRow", "gg", "gg&hh", "", "ee"],
+  ["deleteColumn", "ff", "{cc}ee&ff\\\\ gg&hh", "{c}ee\\\\ gg", "ee"],
+  ["addRow", "ee", "ee&ff\\\\", "ee&ff\\\\\n & \\\\", ""],
+] as const)(
+  "applies %s and restores the caret in the selected subtable",
+  (action, where, prior, result, focused) => {
+    const subtable = (name: string, body: string) =>
+      `\\begin{subtable}{.4\\linewidth}\\caption{${name}}${body}\\end{subtable}`;
+    const { paper, session, source, point } = openTable(
+      subtable("Left", grid) + subtable("Right", second),
+    );
+    let focus = -1;
+    paper.subscribe((p) => {
+      focus = p.field;
+    });
+    const at = point(where);
+    expect(paper.transform!(paper.revision, at, 0, action)).toBe(true);
+    const changed = source.replace(prior, result);
+    expect(session.source()).toBe(changed);
+    expect(focus).toBeGreaterThan(point("Right").field);
+    expect(paper.block(0).fields[focus]?.text).toBe(focused);
+    expect(paper.history(false)).toBe(true);
+    expect(focus).toBe(at.field);
+    expect(session.source()).toBe(source);
+    expect(paper.history(true)).toBe(true);
+    expect(session.source()).toBe(changed);
+  },
+);
+
+it.each([
+  ["cc", "cc\\\\"],
+  ["ee", "ee\\\\"],
+] as const)("keeps intentional empty rows when deleting %s", (text, removed) => {
+  const table = (rows: string) => `\\begin{tabular}{c}${rows}\\end{tabular}`;
+  const { source, session, paper, point } = openTable(
+    table("aa\\\\ \\\\ cc\\\\") + table("ee\\\\ gg"),
+  );
+  expect(paper.transform!(paper.revision, point(text), 0, "deleteRow")).toBe(true);
+  expect(session.source()).toBe(source.replace(removed, ""));
+  expect(paper.history(false)).toBe(true);
+  expect(session.source()).toBe(source);
+});
+
+it("merges and splits inside the selected grid, even beside a single-row grid", () => {
+  const { source, session, paper, point } = openTable(grid + second);
+  expect(paper.actions!(point("a"))).not.toContain("deleteRow");
+  expect(paper.transform!(paper.revision, point("ee"), 0, "mergeRight")).toBe(true);
+  expect(session.source()).toContain(grid + "\\begin{tabular}{cc}\\multicolumn{2}");
+  expect(paper.block(0).table?.cells[1]?.[0]?.colSpan).toBe(2);
+  const target = paper.block(0).fields.findIndex((field) => field.text.startsWith("ee"));
+  expect(
+    paper.transform!(paper.revision, { block: 0, field: target, caret: 0 }, 0, "unmerge"),
+  ).toBe(true);
+  expect(paper.block(0).table?.cells[1]).toHaveLength(2);
+  expect(paper.history(false) && paper.history(false)).toBe(true);
+  expect(session.source()).toBe(source);
+});
+
 it.each([
   ["\\begin{minipage}{5cm}", "\\end{minipage}"],
   ["\\begin{tcolorbox}", "\\end{tcolorbox}"],

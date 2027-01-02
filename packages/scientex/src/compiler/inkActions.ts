@@ -1,7 +1,7 @@
 import { listActions, listConversion, editList } from "./inkListEditing";
 import { insertMathStructure } from "./inkMathInput";
 import { latexHeadingSource } from "../latexHeadingSource";
-import { editLatexTable, latexTableStructureEditable } from "../latexTableAuthoring";
+import { editTable, tableActions } from "./inkTableEditing";
 import { type InkAction, type InkPoint, type InkStyle } from "../display";
 import { type Entry } from "./inkProjection";
 import {
@@ -166,39 +166,7 @@ export function createActions(edit: EditContext) {
       )
         a.push("joinNext");
     }
-    const cell = item.owners[p.field];
-    if (cell && item.view.table) {
-      if (!f.math && item.block.node.attrs?.sourceMeta?.columnKinds?.[cell.column] !== "S")
-        a.push("inlineMath");
-      const { row, column } = cell;
-      const rows = item.view.table.cells;
-      a.push("deleteTable");
-      if (latexTableStructureEditable(item.source, edit.doc.setup?.tableColumnTypes)) {
-        a.push(
-          "addRow",
-          "insertRowAbove",
-          "addColumn",
-          "insertColumnLeft",
-          "alignLeft",
-          "alignCenter",
-          "alignRight",
-        );
-        if (rows.length > 1 && !rows[row]!.some((c) => c.locked)) a.push("deleteRow");
-        if (
-          rows[row]!.length > 1 &&
-          !rows.some((line) => line.some((c) => c.column === column && c.locked))
-        )
-          a.push("deleteColumn");
-      }
-      const own = rows[row]?.find((c) => c.column === column);
-      if (own && (own.colSpan > 1 || own.rowSpan > 1)) a.push("unmerge");
-      else if (
-        rows[row]?.some(
-          (c) => c.column === column + 1 && !c.locked && c.colSpan === 1 && c.rowSpan === 1,
-        )
-      )
-        a.push("mergeRight");
-    }
+    tableActions(edit, item, p.field, a);
     return a;
   }
   function transform(version: number, p: InkPoint, end: number, action: InkAction) {
@@ -212,8 +180,7 @@ export function createActions(edit: EditContext) {
       changeHeading(targetEdit, action) ??
       changeContainer(targetEdit, action) ??
       changeInline(targetEdit, action) ??
-      changeTable(targetEdit, action) ??
-      false
+      editTable(edit, targetEdit, action)
     );
   }
 
@@ -631,66 +598,6 @@ export function createActions(edit: EditContext) {
         at: i,
         before,
         after: { items: [next], point: { block: i, field: target, caret: targetCaret } },
-      })
-    );
-  }
-
-  function changeTable(targetEdit: EditTarget, action: InkAction): boolean | undefined {
-    const { i, k, current, before } = targetEdit;
-    if (!current.owners[k]) return false;
-    const { row, column } = current.owners[k]!;
-    const change = editLatexTable(
-      current.source,
-      {
-        firstRow: row,
-        lastRow: row,
-        firstColumn: column,
-        lastColumn: column + (action === "mergeRight" ? 1 : 0),
-      },
-      action === "alignLeft" || action === "alignRight" || action === "alignCenter"
-        ? {
-            kind: "column",
-            alignment:
-              action === "alignLeft" ? "left" : action === "alignRight" ? "right" : "center",
-            width: "",
-            wrapping: "natural",
-          }
-        : action === "unmerge"
-          ? { kind: "split" }
-          : action === "mergeRight"
-            ? { kind: "merge" }
-            : {
-                kind:
-                  action === "addRow" || action === "insertRowAbove" || action === "deleteRow"
-                    ? "row"
-                    : "column-structure",
-                operation:
-                  action === "insertRowAbove" || action === "insertColumnLeft"
-                    ? "insert-before"
-                    : action.startsWith("add")
-                      ? "insert-after"
-                      : "delete",
-              },
-      {
-        ...(edit.doc.setup?.tableColumnTypes ? { types: edit.doc.setup.tableColumnTypes } : {}),
-        locked: (_, r, c) => !!current.view.table?.cells[r]?.find((x) => x.column === c)?.locked,
-      },
-    );
-    if ("error" in change) return false;
-    const next = compile(current, change.source);
-    if (!next) return false;
-    let target = next.owners.findIndex(
-      (o) =>
-        o?.row === row + Number(action === "addRow") &&
-        o.column === column + Number(action === "addColumn"),
-    );
-    if (target < 0) target = next.owners.findIndex(Boolean);
-    return (
-      target >= 0 &&
-      commit({
-        at: i,
-        before,
-        after: { items: [next], point: { block: i, field: target, caret: 0 } },
       })
     );
   }

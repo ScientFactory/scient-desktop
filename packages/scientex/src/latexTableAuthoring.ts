@@ -643,14 +643,20 @@ export function latexTableHasLiteral(source: string): boolean {
  * `\multirow[vpos]{rows}[struts]{width}[move]{text}` starting at `at`. A
  * negative row count spans upward from the row that holds the text.
  */
-export function latexTableMultirow(source: string, at: number) {
+export function latexTableMultirowBody(source: string, at: number) {
   if (!/^\\multirow(?![A-Za-z@])/u.test(source.slice(at, at + 10))) return null;
   const args = tableArguments(source, at + "\\multirow".length, "omomom");
   if (!args) return null;
   const [rows, , body] = args.values;
   const count = Number(rows!.value.trim());
-  if (!body || !Number.isInteger(count) || count === 0 || Math.abs(count) > 1000) return null;
+  if (!body || !Number.isFinite(count) || count === 0 || Math.abs(count) > 1000) return null;
   return { rows: count, from: body.from, to: body.to, end: body.end };
+}
+
+// Fractional counts position text but do not prove a whole-number cell span.
+export function latexTableMultirow(source: string, at: number) {
+  const span = latexTableMultirowBody(source, at);
+  return span && Number.isInteger(span.rows) ? span : null;
 }
 
 const NOALIGN_SPACE = new RegExp(
@@ -878,15 +884,15 @@ function tableRows(source: string, shape: Shape) {
   return { parts, rows };
 }
 
-/** Structural controls use the same source grid as styling; colors do not make a table immutable. */
-export function latexTableStructureEditable(
+/** Resolve command availability and the physical row boundaries together. */
+export function latexTableEditGrid(
   source: string,
   types?: ReadonlyMap<string, LatexTableColumnType>,
 ) {
   const shape = latexTableSourceShape(source, types);
-  if (!shape) return false;
+  if (!shape) return null;
   const grid = tableRows(source, shape);
-  return !!grid && structuralGrid(source, shape, grid.rows);
+  return grid && { rows: grid.rows, structural: structuralGrid(source, shape, grid.rows) };
 }
 
 function structuralGrid(source: string, shape: Shape, rows: TableRow[]) {
