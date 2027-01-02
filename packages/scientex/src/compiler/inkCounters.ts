@@ -7,17 +7,25 @@ import {
   classNumbering,
   declaredClass,
   HEADING_LEVELS,
+  numberAfter,
   type ClassNumbering,
   type NumberFormat,
 } from "./inkCounterClasses";
 import { numberingParts, UNREADABLE } from "./inkCounterSource";
-import type { CounterChange } from "./inkCounterCommands";
+import {
+  captionCounter,
+  LONG_TABLE,
+  type CounterChange,
+  type NumberedCaption,
+} from "./inkCounterCommands";
 import type { LatexVisualSetup } from "./model";
 
 export { numberingInput } from "./inkCounterConditions";
 export type { DisplayShorthands } from "./inkCounterSource";
 
 const MAX_LABEL_LENGTH = 1024;
+const FLOATS = ["figure", "table"] as const;
+const floatOf = (counter = "") => /^(?:sub)?(figure|table)$/u.exec(counter)?.[1];
 
 function roman(value: number): string {
   let rest = value;
@@ -54,6 +62,15 @@ interface Scope {
   readonly formats: Map<string, NumberFormat | undefined>;
   /** The heading or equation count that resumes when this environment ends. */
   resumes?: { readonly name: string; readonly value: number | undefined };
+  /** What captions in it step. */
+  captions?: string;
+  /** A table that took its number as it opened, whatever captions it has. */
+  long?: boolean;
+}
+/** A caption's number, its own and as `\ref` gives it. */
+export interface CaptionNumber extends PrintedNumber {
+  readonly float: string;
+  readonly panel: boolean;
 }
 
 /** Everything the two branches of a condition can leave different. */
@@ -69,6 +86,9 @@ interface CounterState {
   single: boolean;
   main: boolean;
   ownEquation: boolean;
+  /** Who took a float's last number, as the caption package follows it: panels before a caption,
+   * a caption, or both. `\ContinuedFloat` leaves it to what comes next. */
+  number: "ahead" | "printed" | "both" | "continued" | undefined;
 }
 
 const copyState = (state: CounterState): CounterState => ({
@@ -82,7 +102,9 @@ const copyState = (state: CounterState): CounterState => ({
 /** What is certain after a condition: only what both ways through it agree on. */
 function agreement(left: CounterState, right: CounterState): CounterState {
   const result = copyState(left);
-  const names = new Set([...left.values.keys(), ...right.values.keys()]);
+  const names = new Set(
+    [left, right].flatMap(({ values, formats }) => [...values.keys(), ...formats.keys()]),
+  );
   for (const name of names) {
     const same = (key: "formats" | "values") => left[key].get(name) === right[key].get(name);
     if (!same("values")) result.values.set(name, undefined);
@@ -98,7 +120,7 @@ function agreement(left: CounterState, right: CounterState): CounterState {
 }
 
 /**
- * The document's heading, statement and equation counters, stepped and reset as LaTeX does.
+ * The document's heading, statement, equation and caption counters, stepped and reset as LaTeX does.
  * A number Visual cannot follow is `undefined`. It is never guessed.
  */
 export class DocumentCounters {
@@ -111,6 +133,7 @@ export class DocumentCounters {
     single: false,
     main: true,
     ownEquation: false,
+    number: undefined,
   };
   /** The conditions open here: where they began, and where each finished branch ended. */
   private readonly conditions: { readonly before: CounterState; readonly ends: CounterState[] }[] =
@@ -119,21 +142,39 @@ export class DocumentCounters {
   /** Whether the document has chapters, which then carry the appendix letters. */
   readonly chapters: boolean;
   private readonly sharedStatements = new Map<string, string>();
+  private readonly resetsLabels: boolean;
+  private readonly stepsForPanels: boolean;
 
   constructor(active: string, setup: LatexVisualSetup | undefined, chapterHeadings: boolean) {
     const source = maskLatexSource(active, { literals: true });
     const { name, options } = declaredClass(source);
     const numbering = classNumbering(name, options, chapterHeadings);
+    const { loaded } = latexPackageInventory(active);
     this.numbering = numbering;
     this.chapters = numbering.chapters;
     const { values } = this.state;
-    for (const name of [...HEADING_LEVELS.keys(), "equation"]) values.set(name, 0);
+    for (const name of [...HEADING_LEVELS.keys(), "equation", ...FLOATS, "subfigure", "subtable"])
+      values.set(name, 0);
     values.set("secnumdepth", numbering.depth);
     if (numbering.matter === "all") values.set("maxsecnumdepth", numbering.depth);
     const levels = [...HEADING_LEVELS.keys()].slice(this.chapters ? 1 : 2);
     for (const [index, name] of levels.entries()) if (index) this.restart(name, levels[index - 1]!);
     this.setFormats(numbering.formats);
-    if (numbering.equationWithin) this.restart("equation", numbering.equationWithin);
+    for (const [name, parent] of Object.entries(numbering.within ?? {})) this.restart(name, parent);
+    for (const float of FLOATS) this.restart(`sub${float}`, float);
+    // The caption package, and a class that loads it, give a label before its caption no number.
+    this.resetsLabels =
+      name === "acmart" ||
+      ["caption", "subcaption", "subfig", "floatrow"].some((one) => loaded.has(one));
+    this.stepsForPanels = loaded.has("subcaption");
+    for (const [, float, parent] of source.matchAll(
+      /\b(figure|table)within\s*=\s*\{?\s*([A-Za-z]+)/gu,
+    )) {
+      this.state.parents.set(float!, new Set(parent === "none" ? [] : [parent!]));
+      this.setFormats({
+        [float!]: parent === "none" ? `\\arabic{${float}}` : numberAfter(parent!)(float!),
+      });
+    }
     const within = (parent: string) =>
       parent === "section" && "statementsection" in numbering.formats ? "statementsection" : parent;
     for (const declaration of setup?.declarations.environments.values() ?? []) {
@@ -163,7 +204,7 @@ export class DocumentCounters {
     }
     // jheppub.sty sets \numberwithin{equation}{section}. An explicit
     // counter format in the paper takes precedence over this default.
-    if (source.includes("jheppub") && latexPackageInventory(active).loaded.has("jheppub")) {
+    if (loaded.has("jheppub")) {
       this.restart("equation", "section");
       this.setFormats({ equation: "\\thesection.\\arabic{equation}" });
     }
@@ -245,6 +286,12 @@ export class DocumentCounters {
       return;
     }
     const { name } = change;
+    if (change.kind === "captions") {
+      const scope = this.state.scopes.at(-1);
+      if (scope) scope.captions = name;
+      this.state.number = undefined;
+      return;
+    }
     if (change.kind === "new") {
       // A counter another reader already follows keeps what that reader knows of it.
       if (values.has(name) || change.grouped) return;
@@ -253,7 +300,8 @@ export class DocumentCounters {
       if (!this.state.formats.has(name)) this.setFormats({ [name]: `\\arabic{${name}}` });
       return;
     }
-    if (!values.has(name)) return;
+    // `\p@figure` is what `\ref` prints before the figure's number.
+    if (!values.has(name.replace(/^p@/u, ""))) return;
     if (change.kind === "format" || change.kind === "within") {
       if (name === "equation") this.state.ownEquation = true;
       if (change.kind === "format") {
@@ -278,7 +326,7 @@ export class DocumentCounters {
     }
   }
 
-  set(name: string, value: number) {
+  set(name: string, value: number | undefined) {
     this.state.values.set(name, value);
   }
 
@@ -288,8 +336,9 @@ export class DocumentCounters {
 
   startMatter(main: boolean) {
     this.state.main = main;
-    if (this.numbering.matter === "all")
-      this.state.values.set("secnumdepth", main ? this.state.values.get("maxsecnumdepth") : -10);
+    if (this.numbering.matter !== "all") return;
+    this.set("secnumdepth", main ? this.state.values.get("maxsecnumdepth") : -10);
+    if (!main) for (const float of FLOATS) this.set(float, 0);
   }
 
   /** Follows `\appendix` or `\appendices`, and returns the number the command itself takes. */
@@ -314,8 +363,8 @@ export class DocumentCounters {
     if (!appendix) return;
     const equation = formats.get("equation")!;
     this.setFormats(appendix.formats, local);
-    if (appendix.equationWithin) this.restart("equation", appendix.equationWithin);
-    if (appendix.restarts) this.set("equation", 0);
+    for (const [name, parent] of Object.entries(appendix.within ?? {})) this.restart(name, parent);
+    for (const name of appendix.restarts ?? []) this.set(name, 0);
     if (starred && appendix.keepsOwn)
       this.setFormats({ section: "", equation: "A.\\arabic{equation}" }, local);
     if (appendix.keepsOwn && this.state.ownEquation) this.setFormats({ equation }, local);
@@ -376,7 +425,8 @@ export class DocumentCounters {
     if (level > depth) return;
     if (single && command === "section") return;
     if (!main && command === "chapter") {
-      if (this.numbering.matter === "chapters") return;
+      if (this.numbering.matter === "restarts") this.reset(command);
+      if (/^(?:chapters|restarts)$/u.test(this.numbering.matter ?? "")) return;
       // amsbook numbers these chapters. Another class may do either.
       if (this.numbering.matter !== "none") this.forget("chapter");
     }
@@ -395,13 +445,87 @@ export class DocumentCounters {
     return counter ? this.step(counter) : undefined;
   }
 
+  /** What a caption here would step. */
+  private get captions(): Scope | undefined {
+    return this.state.scopes.findLast((scope) => scope.captions);
+  }
+
+  /** The figure or table that stands here, or whose panel does. */
+  get float(): string | undefined {
+    return floatOf(this.captions?.captions);
+  }
+
+  /**
+   * Opens a float. Returns the number a label in it names before any caption does, and undefined
+   * where that is what surrounds the float.
+   */
+  openFloat(env: string): string | undefined {
+    const name = captionCounter(env)!;
+    const { float } = this;
+    const scope = this.state.scopes.at(-1)!;
+    scope.captions = name;
+    if (name === "sub") {
+      scope.captions += float ?? "";
+      this.numberAhead(float);
+    } else this.state.number = undefined;
+    if (LONG_TABLE.test(env)) {
+      scope.long = true;
+      this.step(name);
+      return this.reference(name) ?? "";
+    }
+    return this.resetsLabels ? "" : undefined;
+  }
+
+  /** A panel prints the number of its float, whose caption may only follow. */
+  private numberAhead(float: string | undefined) {
+    const { number } = this.state;
+    if (float && (!number || number === "both")) this.step(float);
+    if (number !== "printed") this.state.number = "ahead";
+  }
+
+  /** `\ContinuedFloat` leaves the last number to the next caption. */
+  continueFloat() {
+    this.state.number = "continued";
+  }
+
+  /** Follows a panel whose letter Visual does not read. Only subcaption's own takes a number. */
+  skipPanel() {
+    const { float } = this;
+    if (this.stepsForPanels) this.numberAhead(float);
+    if (float) this.forget(`sub${float}`);
+  }
+
+  /** The number a caption takes. Undefined where it is not a figure's or a table's. */
+  stepCaption({ name, panel, starred }: NumberedCaption): CaptionNumber | undefined {
+    if (name) this.state.number = undefined;
+    const counter = name ?? this.captions?.captions;
+    const float = floatOf(counter);
+    if (!counter) for (const float of FLOATS) this.forget(float);
+    if (!float) return;
+    const inside = panel || counter !== float;
+    const own = inside ? `sub${float}` : float;
+    if (inside) this.numberAhead(float);
+    if (starred) return { float, panel: inside, number: undefined, reference: undefined };
+    if (inside) this.step(own);
+    else if (!this.captions?.long) {
+      const { number } = this.state;
+      const waiting = number === "ahead" || number === "continued";
+      if (!waiting) this.step(float);
+      this.state.number = number === "ahead" ? "both" : "printed";
+    }
+    return { float, panel: inside, number: this.printed(own), reference: this.reference(own) };
+  }
+
   value(name: string): number | undefined {
     return this.state.values.get(name);
   }
 
   /** What `\ref` prints for the counter. */
   reference(name: string): string | undefined {
-    const prefix = this.print(this.numbering.prefixes[name] ?? "");
+    const own = this.state.formats.get(`p@${name}`);
+    const prefix = this.print(
+      typeof own === "string" ? own : (this.numbering.prefixes[name] ?? ""),
+    );
     const number = this.printed(name);
     return prefix === undefined || number === undefined ? undefined : (prefix + number).trim();
   }

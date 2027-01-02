@@ -37,6 +37,8 @@ export type CounterChange = {
   | { readonly kind: "depth"; readonly value: number | undefined; readonly lasting: boolean }
   /** Something here may have changed the counter in a way Visual cannot follow. */
   | { readonly kind: "uncertain"; readonly name: string }
+  /** What captions in the innermost group step. LaTeX keeps the name in `\@captype`. */
+  | { readonly kind: "captions"; readonly name: string }
   /** A group opens or ends. Counters are global, but formats end with their group. */
   | { readonly kind: "scope"; readonly open: boolean; readonly of: string }
   /** A condition Visual cannot decide. What its branches count alike is still known after it. */
@@ -49,6 +51,51 @@ export const COUNTER_COMMANDS = new Set(
     "counterwithout @addtoreset @removefromreset"
   ).split(" "),
 );
+
+/** A command that takes a caption's number. */
+export interface NumberedCaption {
+  /** The counter it names itself, as `\captionof{table}` does. */
+  readonly name: string | undefined;
+  /** A panel's caption, as `\subcaption` prints. */
+  readonly panel: boolean;
+  readonly starred: boolean;
+  /** The labels inside its text. */
+  readonly labels: readonly string[];
+}
+export const CAPTION_COMMANDS = new Set(
+  (
+    "caption captionabove captionbelow captionof captionbox subcaption subcaptionbox " +
+    "phantomcaption phantomsubcaption tablecaption topcaption bottomcaption tbl"
+  ).split(" "),
+);
+
+/** The caption whose command ends at `after`. Undefined where a source only names the command. */
+export function captionCommandAt(
+  source: string,
+  command: string,
+  after: number,
+): { end: number; text: string; name: string | undefined } | undefined {
+  if (command.startsWith("phantom")) return { end: after, text: "", name: undefined };
+  const kind = command === "captionof" ? latexSourceArgument(source, after) : undefined;
+  const from = kind?.end ?? after;
+  const short = latexSourceArgument(source, from, "[", "]");
+  const text = latexSourceArgument(source, short?.end ?? from);
+  if (!text) return;
+  // Long tables and the journals' own commands name no kind.
+  const name = kind?.value.trim() ?? (/^(?:t|bott)/u.test(command) ? "table" : undefined);
+  return { end: text.end, text: text.value, name };
+}
+
+/** What captions in an environment step. `sub` stands for the panels of the float around it. */
+export function captionCounter(env: string): string | undefined {
+  const float = /^(?:wrap|sideways|floating|margin|SC)?(figure|table)\*?$/u.exec(env)?.[1];
+  if (float) return float;
+  if (/^(?:longtab(?:le|u)|xltabular|(?:long)?deluxetable)\*?$/u.test(env)) return "table";
+  if (/^sub(?:figure|table|caption(?:block|group))\*?$/u.test(env)) return "sub";
+  return /^(?:algorithm(?:2e)?|listing)\*?$/u.exec(env)?.[0];
+}
+/** These take a table's number as they open, and every caption inside prints that one. */
+export const LONG_TABLE = /^(?:longtab(?:le|u)|xltabular)$/u;
 
 /** Parse a single operation the same way in running text and in a displayed formula. */
 export function counterCommandAt(

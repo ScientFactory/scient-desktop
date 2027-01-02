@@ -25,6 +25,7 @@ import {
   type InkBibliography,
 } from "./inkCitations";
 import { crossReferenceText } from "./inkCrossReference";
+import { captionCounter } from "./inkCounterCommands";
 import { DocumentCounters, numberingInput, type DisplayShorthands } from "./inkCounters";
 import { sampleParagraphs } from "./inkSampleText";
 import { macroOrigins } from "./inkBlockMacros";
@@ -115,9 +116,9 @@ export type InkContext = {
   /** Commands that stand for `\\begin` or `\\end` of a display, with its environment. */
   displayShorthands: DisplayShorthands;
   tracksEquationReferences: boolean;
-  tableNumbers: Map<string, string>;
   noteStarts: Map<string, number>;
-  figureNumbers: Map<string, string>;
+  /** What a block prints before its caption, such as `Figure 2.1`. */
+  captionNumbers: Map<string, string>;
   displayTags: Map<string, DisplayTags>;
   headings: ReadonlyMap<string, HeadingPosition>;
   readonly chapters: boolean;
@@ -191,7 +192,7 @@ export function counterCommands(value: string) {
 
 /** Environments with no counter, where a `\label` names whatever surrounds them. */
 const UNNUMBERED_ENVIRONMENT =
-  /^(?:abstract|proof|center|flushleft|flushright|quote|quotation|verse|itemize|description|multicols\*?|minipage|widetext|sloppypar|landscape|framed|small|appendix|appendices)$/u;
+  /^(?:\{|begingroup|abstract|proof|center|flushleft|flushright|quote|quotation|verse|itemize|description|multicols\*?|minipage|widetext|sloppypar|landscape|framed|tiny|scriptsize|footnotesize|small|tabular[*xy]?|array|ruledtabular|threeparttable|adjustbox|appendix|appendices)$/u;
 
 export function inkContext(
   blocks: readonly LatexVisualSourceBlock[],
@@ -204,8 +205,7 @@ export function inkContext(
   const colors = latexDocumentColors(preamble);
   const customEnvs = parseCustomEnvironments(preamble, colors, fontScales);
   const labels = new Map<string, LabelTarget | null>();
-  const tableNumbers = new Map<string, string>(),
-    figureNumbers = new Map<string, string>(),
+  const captionNumbers = new Map<string, string>(),
     displayTags = new Map<string, DisplayTags>(),
     headings = new Map<string, HeadingPosition>();
   const headingsList: { level: number; number: string; label: string }[] = [];
@@ -220,12 +220,10 @@ export function inkContext(
   );
   const shorthands = displayShorthands(input.preamble);
   const numbered = counterBlocks(blocks, input, shorthands);
-  let tableCounter = 0;
   const noteStarts = new Map<string, number>();
   let priorHeading: HeadingPosition | undefined;
   let noteNumber = 1;
   let startsPage = true;
-  let figureCounter = 0;
   let algorithmCounter = 0;
   let slideCounter = 0;
   const statements: InkContext["statements"] = new Map();
@@ -243,12 +241,14 @@ export function inkContext(
         number: string;
         kind: string;
         type?: string;
-        subfigure?: string;
+        subfigure?: string | undefined;
         equationTarget?: string | undefined;
       }
     | undefined;
   let place: Place = { number: "", kind: "heading" };
   const record = (key: string, at: Place) => {
+    // A reference still leads to a label in a float whose number Visual cannot tell.
+    at ??= counters.float ? { number: "", kind: counters.float } : undefined;
     if (!at) return;
     const { kind, number, type = kind, subfigure, equationTarget } = at;
     if (labels.has(key)) labels.set(key, null);
@@ -292,6 +292,7 @@ export function inkContext(
     const open: { env: string; outer: Place }[] = [];
     let heading = "";
     let statement: string | undefined;
+    let captioned = false;
     for (const part of parts) {
       if (part.kind === "change") {
         const { change } = part;
@@ -299,22 +300,36 @@ export function inkContext(
         if (change.kind === "step" && change.labels)
           place = {
             number: counters.reference(change.name) ?? "",
-            kind: change.name === "equation" ? "equation" : "heading",
+            kind: /^(?:equation|figure|table)$/u.test(change.name) ? change.name : "heading",
             type: change.name,
           };
-        if (!change.grouped && (change.kind === "set" || change.kind === "add")) {
-          const next = (current: number) =>
-            change.kind === "add" ? current + (change.value ?? 0) : (change.value ?? current);
-          if (change.name === "figure") figureCounter = next(figureCounter);
-          else if (change.name === "table") tableCounter = next(tableCounter);
-        }
       } else if (part.kind === "appendix") {
         const number = counters.startAppendix(part.command, part.starred);
         if (number !== undefined) place = { number, kind: "heading", type: "appendix" };
       } else if (part.kind === "matter") counters.startMatter(part.main);
       else if (part.kind === "heading") heading = numberHeading(part.command, part.labels);
-      else if (part.kind === "label") record(part.key, place);
-      else if (part.kind === "uncounted") counters.forget("equation");
+      else if (part.kind === "label") {
+        if (!part.grouped || counters.float) record(part.key, part.grouped ? undefined : place);
+      } else if (part.kind === "continued") counters.continueFloat();
+      else if (part.kind === "panel") counters.skipPanel();
+      else if (part.kind === "caption") {
+        const caption = counters.stepCaption(part);
+        if (!part.starred)
+          place = caption && {
+            number: caption.reference ?? "",
+            kind: caption.float,
+            ...(caption.panel ? { subfigure: caption.number } : {}),
+          };
+        for (const label of part.labels) record(label, place);
+        // The page draws the first caption of a block as its own.
+        if (!caption || caption.panel || captioned) continue;
+        captioned = true;
+        if (caption.number)
+          captionNumbers.set(
+            id,
+            (caption.float === "table" ? "Table " : "Figure ") + caption.number,
+          );
+      } else if (part.kind === "uncounted") counters.forget("equation");
       else if (part.kind === "display") {
         const rows = numberDisplay(part, {
           counters,
@@ -334,7 +349,11 @@ export function inkContext(
           const number = counters.stepStatement(env, setup);
           if (!open.length) statement ??= number ?? "";
           if (number !== undefined) place = { number, kind: "theorem", type: env };
-          else if (!UNNUMBERED_ENVIRONMENT.test(env)) place = undefined;
+          else if (captionCounter(env)) {
+            const inside = counters.openFloat(env);
+            if (!counters.float) place = undefined;
+            else if (inside !== undefined) place = { number: inside, kind: counters.float };
+          } else if (!UNNUMBERED_ENVIRONMENT.test(env)) place = undefined;
         }
         open.push({ env, outer });
       } else {
@@ -393,91 +412,20 @@ export function inkContext(
       noteNumber += b.source.match(/\\footnote\s*\{/gu)?.length ?? 0;
     }
     if (b.node.type === "latexRawBlock") {
-      const trimmedRaw = b.source.trim();
-      // Register labels inside raw blocks so cross-references in editable prose still resolve.
-      if (/^\\begin\{table\b/u.test(trimmedRaw)) {
-        tableCounter++;
-        tableNumbers.set(b.id, String(tableCounter));
-        const label = /\\label\{([^{}\\%\s]+)\}/u.exec(b.source);
-        if (label) record(label[1]!, { number: String(tableCounter), kind: "table" });
-      } else if (/^\\begin\{figure\b/u.test(trimmedRaw)) {
-        figureCounter++;
-        const figNum = String(figureCounter);
-        figureNumbers.set(b.id, figNum);
-        const subRe = /\\begin\{subfigure\}[\s\S]*?\\end\{subfigure\}/gu;
-        const subLabels = new Set<string>();
-        let subIdx = 0;
-        for (const subMatch of b.source.matchAll(subRe)) {
-          const sl = /\\label\{([^{}\\%\s]+)\}/u.exec(subMatch[0]);
-          if (sl) {
-            subLabels.add(sl[1]!);
-            const letter = String.fromCharCode(97 + subIdx);
-            record(sl[1]!, { number: figNum + letter, kind: "figure", subfigure: letter });
-          }
-          subIdx++;
-        }
-        for (const lm of b.source.matchAll(/\\label\{([^{}\\%\s]+)\}/gu)) {
-          if (!subLabels.has(lm[1]!)) record(lm[1]!, { number: figNum, kind: "figure" });
-        }
-      } else {
-        // Also index any figures nested inside a proof/statement raw block.
-        for (const figMatch of b.source.matchAll(/\\begin\{figure\b[\s\S]*?\\end\{figure\}/gu)) {
-          figureCounter++;
-          const fl = /\\label\{([^{}\\%\s]+)\}/u.exec(figMatch[0]);
-          if (fl) record(fl[1]!, { number: String(figureCounter), kind: "figure" });
-        }
-        const env = /^\\begin\{([A-Za-z]+\*?)\}/u.exec(trimmedRaw)?.[1];
-        const statement = env && existingStatementStyle(env, setup, scanned.statement);
-        if (statement) statements.set(b.id, statement);
-        else if (env === "proof" || env === "abstract") {
-          statements.set(b.id, {
-            label: env === "abstract" ? "Abstract" : "Proof",
-            italic: false,
-            end: env === "proof" && !!setup?.declarations.defaultProofEnd,
-            environment: env,
-          });
-        }
+      const env = /^\\begin\{([A-Za-z]+\*?)\}/u.exec(b.source.trim())?.[1];
+      const statement = env && existingStatementStyle(env, setup, scanned.statement);
+      if (statement) statements.set(b.id, statement);
+      else if (env === "proof" || env === "abstract") {
+        statements.set(b.id, {
+          label: env === "abstract" ? "Abstract" : "Proof",
+          italic: false,
+          end: env === "proof" && !!setup?.declarations.defaultProofEnd,
+          environment: env,
+        });
       }
       continue;
     }
     const attrs = b.node.attrs;
-    if (
-      attrs?.kind === "table" ||
-      ((b.node.type === "paragraph" || b.node.type === "latexScientific") &&
-        /\\begin\{(?:table|longtable)\b/u.test(b.source))
-    ) {
-      tableCounter++;
-      tableNumbers.set(b.id, String(tableCounter));
-      const label = /\\label\{([^{}\\%]+)\}/u.exec(b.source);
-      if (label) record(label[1]!.trim(), { number: String(tableCounter), kind: "table" });
-    }
-    if (attrs?.kind === "figure" || attrs?.kind === "figureLayout") {
-      figureCounter++;
-      const figNum = String(figureCounter);
-      figureNumbers.set(b.id, figNum);
-      const panels = Array.isArray(attrs.sourceMeta?.panels) ? attrs.sourceMeta.panels : [];
-      const subLabels = new Set<string>();
-      panels.forEach(
-        (
-          panel: { labelRange?: { original?: string } | null; subfigure?: boolean },
-          idx: number,
-        ) => {
-          const key = panel?.labelRange?.original;
-          if (key) {
-            subLabels.add(key);
-            const letter = String.fromCharCode(97 + idx);
-            record(key, { number: figNum + letter, kind: "figure", subfigure: letter });
-          }
-        },
-      );
-      if (typeof attrs.label === "string" && attrs.label) {
-        record(attrs.label, { number: figNum, kind: "figure" });
-      } else {
-        for (const m of b.source.matchAll(/\\label\{([^{}\\%\s]+)\}/gu)) {
-          if (!subLabels.has(m[1]!)) record(m[1]!, { number: figNum, kind: "figure" });
-        }
-      }
-    }
     if (
       attrs?.kind === "bibliography" &&
       attrs.sourceMeta?.externalBibliography &&
@@ -530,14 +478,6 @@ export function inkContext(
         if (titleFields.size && /\\(?:titlepage|maketitle)\b/u.test(b.source))
           slideTitles.set(b.id, titleFields);
       }
-      if (layoutKind === "framedFigure") {
-        figureCounter++;
-        const figLabel =
-          typeof attrs.label === "string" && attrs.label
-            ? attrs.label
-            : /\\label\{([^{}\\%\s]+)\}/u.exec(b.source)?.[1];
-        if (figLabel) record(figLabel, { number: String(figureCounter), kind: "figure" });
-      }
       const statement = existingStatementStyle(env, setup, scanned.statement);
       if (statement) statements.set(b.id, statement);
     }
@@ -550,9 +490,8 @@ export function inkContext(
     chapters: counters.chapters,
     tracksEquationReferences: numbered.tracksReferences,
     ...(bibliography ? { bibliography } : {}),
-    tableNumbers,
     noteStarts,
-    figureNumbers,
+    captionNumbers,
     displayTags,
     colors,
     customEnvs,

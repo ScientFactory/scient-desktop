@@ -50,7 +50,6 @@ function notes(src: string, from: number, to: number, env: string): Annotation[]
 
 interface Caption {
   arg: LatexSourceArgument;
-  star: boolean;
   panel: boolean;
 }
 
@@ -67,7 +66,7 @@ function captionAt(source: string, from: number): Caption | null {
   }
   const opt = latexSourceArgument(source, start, "[", "]");
   const arg = latexSourceArgument(source, opt?.end ?? start);
-  return arg ? { arg, star: !!token[2], panel: token[1] === "subcaption" } : null;
+  return arg ? { arg, panel: token[1] === "subcaption" } : null;
 }
 
 /** A branch may contain separators or rows that never print. Don't offer an

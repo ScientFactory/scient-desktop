@@ -28,16 +28,17 @@ export interface ClassNumbering {
   readonly headings: Readonly<Record<string, string>>;
   /** The deepest level that takes a number. */
   readonly depth: number;
-  /** The counter that restarts equations. */
-  readonly equationWithin?: string | undefined;
-  /** Which headings `\frontmatter` leaves unnumbered, if the class says. */
-  readonly matter?: "chapters" | "all" | "none" | undefined;
+  /** The counter that restarts equations, figures or tables. */
+  readonly within?: Readonly<Record<string, string>> | undefined;
+  /** Which headings `\frontmatter` leaves unnumbered, if the class says. `restarts` leaves its
+   * chapters so, and they still restart what is numbered within them. */
+  readonly matter?: "chapters" | "restarts" | "all" | "none" | undefined;
   readonly appendix?:
     | {
         readonly formats: Formats;
-        /** Equations restart where the appendix starts, in each of its sections, or both. */
-        readonly restarts?: boolean;
-        readonly equationWithin?: string;
+        /** What restarts where the appendix starts, and in each of its sections. */
+        readonly restarts?: readonly string[];
+        readonly within?: Readonly<Record<string, string>>;
         /** The document's own equation format outlives `\appendix`. */
         readonly keepsOwn?: boolean;
       }
@@ -56,31 +57,48 @@ const STANDARD: Formats = {
   paragraph: "\\thesubsubsection.\\arabic{paragraph}",
   subparagraph: "\\theparagraph.\\arabic{subparagraph}",
   equation: "\\arabic{equation}",
+  figure: "\\arabic{figure}",
+  table: "\\arabic{table}",
+  // A panel, as subcaption prints it.
+  subfigure: "\\alph{subfigure}",
+  subtable: "\\alph{subtable}",
 };
+const PREFIXES = { subfigure: "\\thefigure", subtable: "\\thetable" };
 
-/** An equation number that prints its chapter or section only once there is one. */
-const equationAfter =
-  (parent: string): NumberFormat =>
+/** One value for everything a class numbers alike. */
+const each = <T>(names: readonly string[], value: (name: string) => T) =>
+  Object.fromEntries(names.map((name) => [name, value(name)]));
+const FLOATS = ["figure", "table"];
+const NUMBERED = ["equation", ...FLOATS];
+
+/** A number that prints its chapter or section only once there is one. */
+export const numberAfter =
+  (parent: string) =>
+  (counter: string): NumberFormat =>
   ({ value }) => {
     const before = value(parent);
     return before === undefined
       ? undefined
-      : (before > 0 ? `\\the${parent}.` : "") + "\\arabic{equation}";
+      : (before > 0 ? `\\the${parent}.` : "") + `\\arabic{${counter}}`;
   };
 const CHAPTERS: Rules = {
-  formats: { section: "\\thechapter.\\arabic{section}", equation: equationAfter("chapter") },
+  formats: {
+    section: "\\thechapter.\\arabic{section}",
+    ...each(NUMBERED, numberAfter("chapter")),
+  },
   depth: 2,
-  equationWithin: "chapter",
+  within: each(NUMBERED, () => "chapter"),
 };
 const BOOK: Rules = { ...CHAPTERS, matter: "chapters" };
 /** KOMA-Script leaves the chapter out of front matter numbers, and prints it even when zero. */
-const komaNumber =
+const mainNumber =
   (counter: string): NumberFormat =>
   ({ main }) =>
     (main ? "\\thechapter." : "") + `\\arabic{${counter}}`;
 const KOMA: Rules = {
   ...BOOK,
-  formats: { section: komaNumber("section"), equation: komaNumber("equation") },
+  formats: { ...CHAPTERS.formats, ...each(["section", "equation"], mainNumber) },
+  matter: "restarts",
 };
 
 const ALPH_SECTION = "\\Alph{section}";
@@ -91,6 +109,7 @@ const IEEE: Rules = {
     subsubsection: "\\thesubsection\\arabic{subsubsection}",
     paragraph: "\\thesubsubsection\\alph{paragraph}",
     statementsection: "\\arabic{section}",
+    table: "\\Roman{table}",
   },
   headings: {
     subsection: "\\Alph{subsection}",
@@ -112,6 +131,7 @@ const REVTEX: Rules = {
     subsubsection: "\\arabic{subsubsection}",
     paragraph: "\\alph{paragraph}",
     subparagraph: "\\arabic{subparagraph}",
+    table: "\\Roman{table}",
   },
   prefixes: {
     subsection: "\\thesection\\,",
@@ -126,20 +146,35 @@ const REVTEX: Rules = {
       subsubsection: "\\alph{subsubsection}",
       equation: "\\thesection\\arabic{equation}",
     },
-    equationWithin: "section",
+    within: { equation: "section" },
     keepsOwn: true,
   },
 };
-const letteredEquations = (
+/** An appendix that letters some numbers, and restarts some of them there or in every section. */
+const lettered = (
   separator: string,
-  rest: Omit<NonNullable<ClassNumbering["appendix"]>, "formats">,
-  formats: Formats = {},
+  {
+    numbers = NUMBERED,
+    restarts = numbers,
+    within = numbers,
+    formats = {},
+  }: {
+    readonly numbers?: readonly string[];
+    readonly restarts?: readonly string[];
+    readonly within?: readonly string[];
+    readonly formats?: Formats;
+  } = {},
 ): Rules => ({
   appendix: {
-    formats: { equation: `${ALPH_SECTION}${separator}\\arabic{equation}`, ...formats },
-    ...rest,
+    formats: {
+      ...each(numbers, (counter) => `${ALPH_SECTION}${separator}\\arabic{${counter}}`),
+      ...formats,
+    },
+    restarts,
+    within: each(within, () => "section"),
   },
 });
+const EQUATION = ["equation"];
 
 /** The rules for a class, given its options. A class without a row numbers as `article` does. */
 const CLASSES: readonly (readonly [RegExp, (options: ReadonlySet<string>) => Rules])[] = [
@@ -154,11 +189,18 @@ const CLASSES: readonly (readonly [RegExp, (options: ReadonlySet<string>) => Rul
       depth: 1,
       matter: "all",
       ...(options.has("article")
-        ? { formats: { section: CHAPTERS.formats!.section! }, equationWithin: undefined }
-        : {}),
+        ? { formats: { section: CHAPTERS.formats!.section! }, within: undefined }
+        : { formats: { ...CHAPTERS.formats, ...each(FLOATS, mainNumber) } }),
     }),
   ],
-  [/^amsbook$/u, () => ({ formats: { part: "\\arabic{part}" }, matter: "none" })],
+  [
+    /^amsbook$/u,
+    () => ({
+      formats: { part: "\\arabic{part}" },
+      matter: "none",
+      within: each(FLOATS, () => "chapter"),
+    }),
+  ],
   [/^ams(?:art|proc)$/u, () => ({ formats: { part: "\\arabic{part}" } })],
   [/^tufte-handout$/u, () => ({ depth: -1 })],
   [/^tufte-book$/u, () => ({ ...BOOK, depth: -1 })],
@@ -167,10 +209,13 @@ const CLASSES: readonly (readonly [RegExp, (options: ReadonlySet<string>) => Rul
     (options) => ({
       ...REVTEX,
       ...(options.has("secnumarabic")
-        ? { formats: { section: REVTEX.formats!.section! }, prefixes: {} }
+        ? {
+            formats: { section: REVTEX.formats!.section!, table: REVTEX.formats!.table! },
+            prefixes: {},
+          }
         : {}),
       ...(options.has("prl") ? { depth: -1 } : {}),
-      ...(options.has("eqsecnum") ? { equationWithin: "section" } : {}),
+      ...(options.has("eqsecnum") ? { within: { equation: "section" } } : {}),
     }),
   ],
   [
@@ -195,31 +240,42 @@ const CLASSES: readonly (readonly [RegExp, (options: ReadonlySet<string>) => Rul
     }),
   ],
   [
-    /^(?:elsarticle|iopart)$/u,
+    /^elsarticle$/u,
     () =>
-      letteredEquations(
-        ".",
-        { restarts: true, equationWithin: "section" },
-        { section: `Appendix ${ALPH_SECTION}` },
-      ),
+      // Figures and tables take the letter and go on counting.
+      lettered(".", {
+        restarts: EQUATION,
+        within: EQUATION,
+        formats: { section: `Appendix ${ALPH_SECTION}` },
+      }),
   ],
-  [/^aa$/u, () => letteredEquations(".", { equationWithin: "section" })],
-  [/^aastex$/u, () => letteredEquations("", { restarts: true, equationWithin: "section" })],
-  [/^(?:aastex\d+|emulateapj|sn-jnl)$/u, () => letteredEquations("", { restarts: true })],
+  [
+    /^iopart$/u,
+    () =>
+      lettered("", {
+        formats: {
+          section: `Appendix ${ALPH_SECTION}`,
+          equation: `${ALPH_SECTION}.\\arabic{equation}`,
+        },
+      }),
+  ],
+  [/^aa$/u, () => lettered(".", { restarts: FLOATS })],
+  [/^aastex$/u, () => lettered("", { numbers: EQUATION })],
+  [/^(?:aastex\d+|emulateapj)$/u, () => lettered("", { numbers: EQUATION, within: [] })],
+  [/^sn-jnl$/u, () => lettered("", { within: [] })],
   [
     /^mnras$/u,
     () => ({
       depth: 4,
-      ...letteredEquations(
-        "",
-        { restarts: true, equationWithin: "section" },
-        { subsection: "\\thesection\\arabic{subsection}" },
-      ),
+      ...lettered("", { formats: { subsection: "\\thesection\\arabic{subsection}" } }),
     }),
   ],
   [
     /^PoS$/u,
-    () => ({ formats: { equation: equationAfter("section") }, equationWithin: "section" }),
+    () => ({
+      formats: { equation: numberAfter("section")("equation") },
+      within: { equation: "section" },
+    }),
   ],
   [/^llncs$/u, () => ({ depth: 2 })],
   [/^acmart$/u, (options) => (options.has("sigchi") ? { depth: 1 } : {})],
@@ -251,9 +307,12 @@ export function declaredClass(source: string) {
 /** What a class defines that bears on numbers, in LaTeX. */
 export function classDefinitions(documentClass: string): string {
   // Frontiers' template writes its keywords as a `\section` inside the abstract.
-  return /^frontiers/iu.test(documentClass)
-    ? "\\newenvironment{abstract}{\\renewcommand{\\section}[1]{}}{}"
-    : "";
+  if (/^frontiers/iu.test(documentClass))
+    return "\\newenvironment{abstract}{\\renewcommand{\\section}[1]{}}{}";
+  if (!/^aastex\d/u.test(documentClass)) return "";
+  const restart = (name: string) =>
+    `\\setcounter{${name}}{0}\\renewcommand{\\the${name}}{\\thesection\\arabic{${name}}}`;
+  return `\\newcommand{\\restartappendixnumbering}{${NUMBERED.map(restart).join("")}}`;
 }
 
 /** How a class numbers, with what it leaves unsaid filled in from `article`. */
@@ -266,10 +325,10 @@ export function classNumbering(
   const rules = CLASSES.find(([name]) => name.test(documentClass))?.[1](options) ?? {};
   return {
     depth: 3,
-    prefixes: {},
     headings: {},
     ...rules,
-    chapters: chapterHeadings || rules.equationWithin === "chapter" || documentClass === "memoir",
+    prefixes: { ...PREFIXES, ...rules.prefixes },
+    chapters: chapterHeadings || rules.within?.equation === "chapter" || documentClass === "memoir",
     formats: {
       ...STANDARD,
       ...(options.has("eqsecnum") && documentClass.startsWith("revtex4")

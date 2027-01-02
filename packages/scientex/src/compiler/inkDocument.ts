@@ -801,7 +801,7 @@ export function createInkSession(
           return !/\\begin\{/u.test(entry.source) && !/\\begin\{/u.test(next.source);
         }
         if (node.attrs?.kind === "table" && next.block.node.attrs?.kind === "table") {
-          const nested = /\\(?:label|begin\{(?!tabular\*?\}))/u;
+          const nested = /\\(?:label|[A-Za-z]*caption|begin\{(?!tabular\*?\}))/u;
           return !nested.test(entry.source) && !nested.test(next.source);
         }
         return false;
@@ -820,7 +820,7 @@ export function createInkSession(
       node.type === "latexRawBlock" ||
       node.type === "latexDisplayMath" ||
       node.type === "latexRichPreview" ||
-      /\\(?:begin\{(?:table|longtable)|footnote|clearpage|newpage|(?:set|addto|step|refstep)counter)\b/u.test(
+      /\\(?:begin\{(?:table|longtab(?:le|u)|xltabular)|[A-Za-z]*caption[A-Za-z]*|footnote|clearpage|newpage|(?:set|addto|step|refstep)counter)\b/u.test(
         source,
       ) ||
       (source.includes("\\") && numbersDisplays(source, context.displayShorthands));
@@ -881,9 +881,8 @@ export function createInkSession(
             view.heading.nextLevel === position?.nextLevel &&
             view.heading.startsPage === position?.startsPage)) &&
         view.statement?.label === context.statements.get(id)?.label &&
-        previous.figureNumbers.get(id) === context.figureNumbers.get(id) &&
+        previous.captionNumbers.get(id) === context.captionNumbers.get(id) &&
         previous.noteStarts.get(id) === context.noteStarts.get(id) &&
-        previous.tableNumbers.get(id) === context.tableNumbers.get(id) &&
         sameDisplayTags(previous.displayTags.get(id), context.displayTags.get(id)) &&
         previous.algorithmNumbers.get(id) === context.algorithmNumbers.get(id) &&
         previous.slideNumbers.get(id) === context.slideNumbers.get(id)

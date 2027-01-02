@@ -1138,9 +1138,8 @@ export function describe(
       state.panelArtworks.set(id, { kind: "image", path, options, width: "", alt: "" });
     }
   }
-  const number =
-    state.figure || state.figureLayout ? context.figureNumbers.get(block.id) : undefined;
-  const figurePrefix = number ? "Figure " + number + ": " : undefined;
+  const number = context.captionNumbers.get(block.id);
+  const captionPrefix = number && number + ": ";
   const view: InkBlock =
     tree && !state.invalid
       ? {
@@ -1194,14 +1193,14 @@ export function describe(
           ...(state.slideBlock ? { slideBlock: state.slideBlock } : {}),
           ...(state.framedBox ? { framedBox: state.framedBox } : {}),
           ...(state.figure
-            ? { figure: state.figure, ...(figurePrefix ? { figurePrefix } : {}) }
+            ? { figure: state.figure, ...(captionPrefix ? { figurePrefix: captionPrefix } : {}) }
             : {}),
           ...(state.figureWidth !== undefined ? { figureWidth: state.figureWidth } : {}),
           ...(state.figureLayout
             ? {
                 figureLayout: {
                   ...state.figureLayout,
-                  ...(figurePrefix ? { prefix: figurePrefix } : {}),
+                  ...(captionPrefix ? { prefix: captionPrefix } : {}),
                 },
               }
             : {}),
@@ -1219,13 +1218,8 @@ export function describe(
           ...(state.table
             ? {
                 table:
-                  state.table.caption &&
-                  !state.table.unnumbered &&
-                  state.context.tableNumbers.has(state.block.id)
-                    ? {
-                        ...state.table,
-                        prefix: "Table " + state.context.tableNumbers.get(state.block.id) + ": ",
-                      }
+                  state.table.caption && captionPrefix
+                    ? { ...state.table, prefix: captionPrefix }
                     : state.table,
               }
             : {}),

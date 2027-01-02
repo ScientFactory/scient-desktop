@@ -428,7 +428,6 @@ function readGrid(
   const builtTable: NonNullable<InkBlock["table"]> = {
     cells,
     ...(annotations.size ? { annotations } : {}),
-    ...(frame.caption?.star ? { unnumbered: true } : {}),
     ...(spacing.length ? { spacing } : {}),
     header: !!rules[1],
     ...(bodies.length === 1

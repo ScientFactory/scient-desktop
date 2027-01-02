@@ -5,7 +5,15 @@ import { classDefinitions, declaredClass, HEADING_LEVELS } from "./inkCounterCla
 import { COPIED } from "./inkCounterConditions";
 import { expandMathMacro } from "./inkMathExpansion";
 import type { EquationFilter, EquationReferences } from "./inkEquationReferences";
-import { COUNTER_COMMANDS, counterCommandAt, type CounterChange } from "./inkCounterCommands";
+import {
+  CAPTION_COMMANDS,
+  captionCommandAt,
+  captionCounter,
+  COUNTER_COMMANDS,
+  counterCommandAt,
+  type CounterChange,
+  type NumberedCaption,
+} from "./inkCounterCommands";
 
 export interface NumberedDisplay {
   readonly filter?: EquationFilter | undefined;
@@ -24,7 +32,13 @@ export type NumberingPart =
   | { readonly kind: "heading"; readonly command: string; readonly labels: readonly string[] }
   | { readonly kind: "open" | "close"; readonly env: string }
   | ({ readonly kind: "display" } & NumberedDisplay)
-  | { readonly kind: "label"; readonly key: string }
+  /** `grouped` in an argument, whose command may number it. */
+  | { readonly kind: "label"; readonly key: string; readonly grouped: boolean }
+  | ({ readonly kind: "caption" } & NumberedCaption)
+  /** `\ContinuedFloat`, after which a float repeats the last number. */
+  | { readonly kind: "continued" }
+  /** A command that prints a panel with a letter Visual does not read. */
+  | { readonly kind: "panel" }
   /** A numbered display Visual does not count. */
   | { readonly kind: "uncounted" };
 
@@ -109,11 +123,13 @@ const APPENDIX = words("appendix appendices");
 /** Every other command read below. */
 const STRUCTURE = words(
   "begin end begingroup endgroup bgroup egroup label else or fi setsecnumdepth maxsecnumdepth " +
-    "@startsection @ifstar secdef tag nonumber notag cr IEEEnonumber IEEEyesnumber IEEEyessubnumber",
+    "@startsection @ifstar secdef tag nonumber notag cr IEEEnonumber IEEEyesnumber IEEEyessubnumber " +
+    "captionsetup ContinuedFloat subfloat subfigure subtable",
 );
 const READ = new Set([
   ...HEADING_LEVELS.keys(),
   ...COUNTER_COMMANDS,
+  ...CAPTION_COMMANDS,
   ...MATTER,
   ...APPENDIX,
   ...STRUCTURE,
@@ -358,17 +374,21 @@ function isHalfDisplay(body: string) {
 const precededByGlobal = (source: string, at: number) =>
   /\\global\s*(?:\\(?:long|protected|outer)\s*)*$/u.test(source.slice(Math.max(0, at - 40), at));
 
+const uncertain = (name: string): NumberingPart => ({
+  kind: "change",
+  change: { kind: "uncertain", name, grouped: true },
+});
+/** A caption LaTeX may not run, or that may be of either kind. */
+const UNCERTAIN_CAPTION = [uncertain("figure"), uncertain("table")];
+
 /** What a body LaTeX may or may not run as written could have changed. */
 function* uncertainParts(body: string): Generator<NumberingPart> {
-  const uncertain = (name: string): NumberingPart => ({
-    kind: "change",
-    change: { kind: "uncertain", name, grouped: true },
-  });
   for (const [, name, argument] of body.matchAll(
     /\\([A-Za-z@]+)\*?\s*(?:\[[^\]]*\]\s*)?(?:\{([^{}]*)\})?/gu,
   ))
     if (HEADING_LEVELS.has(name!)) yield uncertain(name!);
     else if (COUNTER_COMMANDS.has(name!) && argument) yield uncertain(argument.trim());
+    else if (CAPTION_COMMANDS.has(name!)) yield* UNCERTAIN_CAPTION;
     else if (name === "begin" && argument && /^subequations$/u.test(argument)) yield UNCOUNTED;
     else if (name === "begin" && argument && NUMBERED.test(argument) && !argument.endsWith("*"))
       yield UNCOUNTED;
@@ -387,6 +407,8 @@ interface Group {
   readonly as?: string;
   /** Whether `DocumentCounters` knows of it. Most groups hold nothing that ends with them. */
   told: boolean;
+  /** Whether a caption in it is what labels name until it ends. */
+  labels?: boolean;
   /** Whether the closing code of the document's own environment has run. */
   closed?: boolean;
   /** Definitions to restore at its end. */
@@ -464,6 +486,7 @@ export function* numberingParts(
       for (const [name, meaning] of definitions ?? []) define(name, meaning);
     }
     if (!group || group.told) yield change({ kind: "scope", open: false, of, grouped: false });
+    if (group?.labels) yield { kind: "close", env: of };
     return group;
   }
   function define(name: string, meaning: Meaning | undefined) {
@@ -503,6 +526,10 @@ export function* numberingParts(
       global,
       grouped: argument(),
     });
+  }
+  function* captions(name: string): Generator<NumberingPart> {
+    yield* tell();
+    yield change({ kind: "captions", name: name.trim(), grouped: argument() });
   }
   /** Where what opened before `from` ends in this source, in LaTeX's words or the author's. */
   const closing = (env: string, from: number) => {
@@ -659,7 +686,7 @@ export function* numberingParts(
           open("subequations");
           yield* tell();
           yield { kind: "open", env: "subequations" };
-          for (const key of labelsIn(split.value)) yield { kind: "label", key };
+          for (const key of labelsIn(split.value)) yield { kind: "label", key, grouped: false };
         }
         // `subeqnarray` takes one number and letters its rows, which only `\slabel` names.
         if (single)
@@ -708,7 +735,7 @@ export function* numberingParts(
         }
       }
       open(env);
-      if (env === "subequations") yield* tell();
+      if (env === "subequations" || captionCounter(env)) yield* tell();
       if (APPENDIX.has(env)) {
         yield* tell();
         yield { kind: "appendix", command: "appendices", starred: false };
@@ -777,8 +804,9 @@ export function* numberingParts(
       owner = "";
       const { parameters, body, closing } = definition;
       const global = name.startsWith("g") || name.startsWith("x") || precededByGlobal(source, at);
-      const counter = /^the([A-Za-z]+)$/u.exec(definition.name)?.[1];
-      if (definition.environment) {
+      const counter = /^(?:the(?=[A-Za-z]+$)|(?=p@))([A-Za-z@]+)$/u.exec(definition.name)?.[1];
+      if (definition.name === "@captype") yield* captions(body.value);
+      else if (definition.environment) {
         if (parameters)
           own.environments.set(definition.name, {
             parameters,
@@ -873,7 +901,7 @@ export function* numberingParts(
       if (!argumentRange) continue;
       token.lastIndex = argumentRange.end;
       const key = literalLabelKey(argumentRange.value);
-      if (key && labels()) yield { kind: "label", key };
+      if (key) yield { kind: "label", key, grouped: !labels() };
       continue;
     }
 
@@ -1002,6 +1030,58 @@ export function* numberingParts(
       token.lastIndex = command.end;
       owner = "";
       yield change(command.change);
+      continue;
+    }
+
+    if (CAPTION_COMMANDS.has(name)) {
+      const caption = captionCommandAt(source, name, after);
+      if (!caption) continue;
+      token.lastIndex = caption.end;
+      own.references?.readInside(caption.text);
+      owner = "";
+      const inside = labelsIn(caption.text);
+      if (argument()) {
+        yield* UNCERTAIN_CAPTION;
+        for (const key of inside) yield { kind: "label", key, grouped: true };
+        continue;
+      }
+      const group = groups.at(-1);
+      if (group && /^(?:\{|begingroup)$/u.test(group.of) && !group.labels) {
+        group.labels = true;
+        yield { kind: "open", env: group.of };
+      }
+      yield {
+        kind: "caption",
+        name: caption.name,
+        panel: name.includes("sub"),
+        starred,
+        labels: inside,
+      };
+      continue;
+    }
+    if (name === "captionsetup") {
+      const settings = latexSourceArgument(source, end);
+      if (!settings) continue;
+      token.lastIndex = settings.end;
+      owner = "";
+      const type = /(?:^|,)\s*type\*?\s*=\s*\{?\s*([A-Za-z]+)/u.exec(settings.value)?.[1];
+      if (type) yield* captions(type);
+      continue;
+    }
+    if (name === "ContinuedFloat") {
+      owner = "";
+      yield { kind: "continued" };
+      continue;
+    }
+
+    if (/^sub(?:float|figure|table)$/u.test(name)) {
+      owner = name;
+      ownerEnd = after;
+      for (let option; (option = latexSourceArgument(source, ownerEnd, "[", "]"));) {
+        for (const key of labelsIn(option.value)) yield { kind: "label", key, grouped: true };
+        token.lastIndex = ownerEnd = option.end;
+      }
+      yield { kind: "panel" };
       continue;
     }
 
