@@ -28,6 +28,9 @@ export interface ClassNumbering {
   readonly headings: Readonly<Record<string, string>>;
   /** The deepest level that takes a number. */
   readonly depth: number;
+  /** Captions in class-specific environments use these counters. */
+  readonly floats?: Readonly<Record<string, string>>;
+  readonly captionPackage?: boolean;
   /** The counter that restarts equations, figures or tables. */
   readonly within?: Readonly<Record<string, string>> | undefined;
   /** Which headings `\frontmatter` leaves unnumbered, if the class says. `restarts` leaves its
@@ -278,7 +281,15 @@ const CLASSES: readonly (readonly [RegExp, (options: ReadonlySet<string>) => Rul
     }),
   ],
   [/^llncs$/u, () => ({ depth: 2 })],
-  [/^acmart$/u, (options) => (options.has("sigchi") ? { depth: 1 } : {})],
+  [/^achemso$/u, () => ({ floats: { scheme: "scheme", chart: "chart", graph: "graph" } })],
+  [
+    /^acmart$/u,
+    (options) => ({
+      ...(options.has("sigchi") ? { depth: 1 } : {}),
+      floats: { teaserfigure: "figure" },
+      captionPackage: true,
+    }),
+  ],
 ];
 
 /** Local classes contribute their certain loads to the assembled preamble.

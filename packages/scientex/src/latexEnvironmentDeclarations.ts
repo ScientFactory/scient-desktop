@@ -14,6 +14,8 @@ export interface LatexEnvironmentDeclaration {
   style: "plain" | "definition" | "remark";
   /** Null when unnumbered, or when its number depends on a counter Visual cannot follow. */
   counter: string | null;
+  /** Its labels refer to the enclosing target, even if its name also denotes a float. */
+  unnumbered?: true;
   within: "section" | "chapter" | null;
   boldPrefix: boolean;
 }
@@ -162,7 +164,7 @@ export function latexEnvironmentDeclarations(source: string) {
       style: resolved.style,
       ...(numbered && resolved.numbered
         ? numbering(name, shared, within)
-        : { counter: null, within: null }),
+        : { counter: null, within: null, unnumbered: true }),
       boldPrefix: resolved.style !== "remark",
     });
     unsupported.delete(name);

@@ -15,7 +15,13 @@ export type CounterChange = {
   /** `labels` when a `\label` after it names this counter. */
   | { readonly kind: "step"; readonly name: string; readonly labels: boolean }
   /** `\newcounter`, with the counter that restarts it. */
-  | { readonly kind: "new"; readonly name: string; readonly within: string | undefined }
+  | {
+      readonly kind: "new";
+      readonly name: string;
+      readonly within: string | undefined;
+      /** The float package takes a trailing parent. Newfloat defaults to the chapter if any. */
+      readonly float?: "float" | "newfloat";
+    }
   | {
       readonly kind: "format";
       readonly name: string;
@@ -48,7 +54,7 @@ export type CounterChange = {
 export const COUNTER_COMMANDS = new Set(
   (
     "setcounter addtocounter stepcounter refstepcounter newcounter numberwithin counterwithin " +
-    "counterwithout @addtoreset @removefromreset"
+    "counterwithout @addtoreset @removefromreset newfloat DeclareFloatingEnvironment DeclareCaptionType"
   ).split(" "),
 );
 
@@ -125,6 +131,23 @@ export function counterCommandAt(
     return {
       end: within?.end ?? counter.end,
       change: { kind: "new", name, within: within?.value.trim(), grouped },
+    };
+  }
+  if (command === "newfloat") {
+    const placement = latexSourceArgument(source, counter.end);
+    const extension = placement && latexSourceArgument(source, placement.end);
+    if (!extension) return;
+    const parent = latexSourceArgument(source, extension.end, "[", "]");
+    return {
+      end: parent?.end ?? extension.end,
+      change: { kind: "new", name, within: parent?.value.trim(), float: "float", grouped },
+    };
+  }
+  if (command === "DeclareFloatingEnvironment" || command === "DeclareCaptionType") {
+    const within = /(?:^|,)\s*within\s*=\s*\{?\s*([A-Za-z]+)/u.exec(option?.value ?? "")?.[1];
+    return {
+      end: counter.end,
+      change: { kind: "new", name, within, float: "newfloat", grouped },
     };
   }
   const second = latexSourceArgument(source, counter.end);

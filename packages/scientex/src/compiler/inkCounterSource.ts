@@ -1066,6 +1066,10 @@ export function* numberingParts(
         for (const key of inside) yield { kind: "label", key, grouped: true };
         continue;
       }
+      // \captionof sets \@captype for the rest of its group. Other captions
+      // may be inside a custom float that only DocumentCounters knows.
+      if (name === "captionof" && caption.name) yield* captions(caption.name);
+      else yield* tell();
       yield* saveLabelTarget();
       yield {
         kind: "caption",

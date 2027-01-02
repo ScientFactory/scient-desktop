@@ -62,8 +62,8 @@ interface Scope {
   readonly formats: Map<string, NumberFormat | undefined>;
   /** The heading or equation count that resumes when this environment ends. */
   resumes?: { readonly name: string; readonly value: number | undefined };
-  /** What captions in it step. */
-  captions?: string;
+  /** The counters that captions in it may step: one, or several where a condition decides. */
+  captions?: readonly string[] | undefined;
   /** A table that took its number as it opened, whatever captions it has. */
   long?: boolean;
 }
@@ -72,6 +72,13 @@ export interface CaptionNumber extends PrintedNumber {
   readonly float: string;
   readonly panel: boolean;
 }
+
+/**
+ * Who took a float's last number, as the caption package follows it: panels before a caption, or a
+ * caption. `\ContinuedFloat` leaves it to what comes next. With `none`, what comes next takes one.
+ */
+type LastNumber = "none" | "ahead" | "printed" | "continued";
+const NEXT_IS_NEW: ReadonlySet<LastNumber> = new Set(["none"]);
 
 /** Everything the two branches of a condition can leave different. */
 interface CounterState {
@@ -86,9 +93,8 @@ interface CounterState {
   single: boolean;
   main: boolean;
   ownEquation: boolean;
-  /** Who took a float's last number, as the caption package follows it: panels before a caption,
-   * a caption, or both. `\ContinuedFloat` leaves it to what comes next. */
-  number: "ahead" | "printed" | "both" | "continued" | undefined;
+  /** One state, or each that a way through the conditions leaves. */
+  number: ReadonlySet<LastNumber>;
 }
 
 const copyState = (state: CounterState): CounterState => ({
@@ -98,6 +104,9 @@ const copyState = (state: CounterState): CounterState => ({
   parents: new Map(state.parents),
   scopes: state.scopes.map((scope) => ({ ...scope, formats: new Map(scope.formats) })),
 });
+
+/** The innermost scope that says what its captions step. */
+const captionScope = (scopes: readonly Scope[]) => scopes.findLast(({ captions }) => captions);
 
 /** What is certain after a condition: only what both ways through it agree on. */
 function agreement(left: CounterState, right: CounterState): CounterState {
@@ -115,7 +124,14 @@ function agreement(left: CounterState, right: CounterState): CounterState {
   result.appendix ||= right.appendix;
   result.single ||= right.single;
   result.ownEquation ||= right.ownEquation;
+  result.number = new Set([...left.number, ...right.number]);
   result.scopes.length = Math.min(left.scopes.length, right.scopes.length);
+  for (const [at, scope] of result.scopes.entries()) {
+    if (!scope.captions && !right.scopes[at]!.captions) continue;
+    // A way that says nothing here leaves the captions to what surrounds this scope.
+    const ways = [left, right].map(({ scopes }) => captionScope(scopes.slice(0, at + 1)));
+    scope.captions = [...new Set(ways.flatMap((way) => way?.captions ?? FLOATS))];
+  }
   return result;
 }
 
@@ -133,7 +149,7 @@ export class DocumentCounters {
     single: false,
     main: true,
     ownEquation: false,
-    number: undefined,
+    number: NEXT_IS_NEW,
   };
   /** The conditions open here: where they began, and where each finished branch ended. */
   private readonly conditions: { readonly before: CounterState; readonly ends: CounterState[] }[] =
@@ -144,6 +160,8 @@ export class DocumentCounters {
   private readonly sharedStatements = new Map<string, string>();
   private readonly resetsLabels: boolean;
   private readonly stepsForPanels: boolean;
+  /** The caption counters of class and project floats. */
+  private readonly floats = new Map<string, string>();
   private readonly algorithm2e?: { env: string; counter: string };
 
   constructor(active: string, setup: LatexVisualSetup | undefined, chapterHeadings: boolean) {
@@ -169,10 +187,11 @@ export class DocumentCounters {
         ?.options.split(",")
         .map((v) => v.trim());
     const ordinary = optionsFor("algorithm");
-    this.addAlgorithmCounter(
-      "algorithm",
-      ordinary?.find((key) => /^(?:part|chapter|section|subsection|subsubsection)$/u.test(key)),
-    );
+    if (ordinary)
+      this.addAlgorithmCounter(
+        "algorithm",
+        ordinary.find((key) => /^(?:part|chapter|section|subsection|subsubsection)$/u.test(key)),
+      );
     const two = optionsFor("algorithm2e");
     if (two) {
       this.algorithm2e = {
@@ -184,11 +203,13 @@ export class DocumentCounters {
         two.find((key) => /^algo(part|chapter|section)$/u.test(key))?.slice(4),
       );
     }
+    for (const [env, counter] of Object.entries(numbering.floats ?? {}))
+      this.floats.set(env, counter);
     for (const [name, parent] of Object.entries(numbering.within ?? {})) this.restart(name, parent);
     for (const float of FLOATS) this.restart(`sub${float}`, float);
     // The caption package, and a class that loads it, give a label before its caption no number.
     this.resetsLabels =
-      name === "acmart" ||
+      numbering.captionPackage === true ||
       ["caption", "subcaption", "subfig", "floatrow"].some((one) => loaded.has(one));
     this.stepsForPanels = loaded.has("subcaption");
     for (const [, float, parent] of source.matchAll(
@@ -203,7 +224,8 @@ export class DocumentCounters {
       parent === "section" && "statementsection" in numbering.formats ? "statementsection" : parent;
     for (const declaration of setup?.declarations.environments.values() ?? []) {
       const { counter, within: parent } = declaration;
-      if (declaration.kind !== "theorem" || !counter || values.has(counter)) continue;
+      if (declaration.kind !== "theorem") continue;
+      if (!counter || values.has(counter)) continue;
       values.set(counter, 0);
       if (parent) this.restart(counter, parent);
       this.setFormats({
@@ -236,6 +258,9 @@ export class DocumentCounters {
       if (part.kind === "change" && !part.change.grouped)
         // memoir's `\mainmatter` returns to the depth the preamble asked for.
         this.apply(part.change.kind === "depth" ? { ...part.change, lasting: true } : part.change);
+    // Classes may provide the ordinary algorithm float without loading a
+    // visible package. An explicit theorem or counter always takes priority.
+    if (!this.state.values.has("algorithm")) this.addAlgorithmCounter("algorithm", undefined);
     this.conditions.length = 0;
     this.state.scopes.length = 0;
   }
@@ -303,8 +328,14 @@ export class DocumentCounters {
   apply(change: CounterChange) {
     const { values } = this.state;
     if (change.kind === "scope") {
-      if (change.open) this.state.scopes.push({ of: change.of, formats: new Map() });
-      else this.closeScope(change.of);
+      if (!change.open) return this.closeScope(change.of);
+      const float = this.floats.get(change.of);
+      if (float) this.state.number = NEXT_IS_NEW;
+      this.state.scopes.push({
+        of: change.of,
+        formats: new Map(),
+        captions: float ? [float] : undefined,
+      });
       return;
     }
     if (change.kind === "condition") return this.follow(change.at);
@@ -317,18 +348,34 @@ export class DocumentCounters {
     const { name } = change;
     if (change.kind === "captions") {
       const scope = this.state.scopes.at(-1);
-      if (scope) scope.captions = name;
-      this.state.number = undefined;
+      if (scope) scope.captions = [name];
+      this.state.number = NEXT_IS_NEW;
       return;
     }
     if (change.kind === "new") {
-      // A counter another reader already follows keeps what that reader knows of it.
-      if (values.has(name) || change.grouped) return;
+      if (change.grouped || values.has(name)) return;
+      if (change.float && !captionCounter(name) && !this.conditions.length) {
+        this.floats.set(name, name);
+        this.floats.set(`${name}*`, name);
+      }
       values.set(name, 0);
-      if (change.within) this.restart(name, change.within);
+      const modern = change.float === "newfloat";
+      const within = change.within ?? (modern && this.chapters ? "chapter" : undefined);
+      if (within && within !== "none") {
+        this.restart(name, within);
+        if (change.float) {
+          const after =
+            modern && (within === "chapter" || !this.chapters)
+              ? numberAfter(within)(name)
+              : `\\the${within}.\\arabic{${name}}`;
+          this.setFormats({ [name]: after });
+          return;
+        }
+      }
       if (!this.state.formats.has(name)) this.setFormats({ [name]: `\\arabic{${name}}` });
       return;
     }
+    if (name === "algorithm" && !values.has(name)) this.addAlgorithmCounter(name, undefined);
     // `\p@figure` is what `\ref` prints before the figure's number.
     if (!values.has(name.replace(/^p@/u, ""))) return;
     if (change.kind === "format" || change.kind === "within") {
@@ -468,20 +515,29 @@ export class DocumentCounters {
   }
 
   /** Advances the counter of a statement environment. */
-  stepStatement(env: string, setup: LatexVisualSetup | undefined): string | undefined {
-    const counter =
-      this.sharedStatements.get(env) ?? setup?.declarations.environments.get(env)?.counter;
+  stepStatement(env: string, declared: string | null | undefined): string | undefined {
+    const counter = this.sharedStatements.get(env) ?? declared;
     return counter ? this.step(counter) : undefined;
   }
 
-  /** What a caption here would step. */
-  private get captions(): Scope | undefined {
-    return this.state.scopes.findLast((scope) => scope.captions);
+  /** A step LaTeX may not take. What it leaves as it was is still known. */
+  private mayStep(name: string) {
+    const { values } = this.state;
+    const before = new Map(values);
+    this.step(name);
+    for (const [counter, value] of values) if (value !== before.get(counter)) this.forget(counter);
+  }
+
+  /** The kinds of float that may stand here, or whose panel may. */
+  private get kinds(): string[] {
+    const captions = captionScope(this.state.scopes)?.captions ?? [];
+    return [...new Set(captions.flatMap((counter) => captionKind(counter) ?? []))];
   }
 
   /** The kind of float that stands here, or whose panel does. */
   get float(): string | undefined {
-    return captionKind(this.captions?.captions);
+    const { kinds } = this;
+    return kinds.length === 1 ? kinds[0] : undefined;
   }
 
   /**
@@ -490,13 +546,21 @@ export class DocumentCounters {
    */
   openFloat(env: string): string | undefined {
     const name = captionCounter(env)!;
-    const { float } = this;
-    const scope = this.state.scopes.at(-1)!;
-    scope.captions = name === this.algorithm2e?.env ? this.algorithm2e.counter : name;
+    const scope = this.state.scopes.at(-1);
+    if (scope?.of !== env) {
+      // `\begin{restatable}{figure}` opens one without a group of its own. Nothing then says what
+      // its captions step, so they are read as those of an environment Visual does not know.
+      if (LONG_TABLE.test(env)) this.mayStep(name);
+      return;
+    }
     if (name === "sub") {
-      scope.captions += float ?? "";
-      this.numberAhead(float);
-    } else this.state.number = undefined;
+      const { kinds } = this;
+      scope.captions = kinds.length ? kinds.map((float) => `sub${float}`) : ["sub"];
+      this.numberAhead(kinds);
+    } else {
+      scope.captions = [name === this.algorithm2e?.env ? this.algorithm2e.counter : name];
+      this.state.number = NEXT_IS_NEW;
+    }
     if (LONG_TABLE.test(env)) {
       scope.long = true;
       this.step(name);
@@ -505,43 +569,74 @@ export class DocumentCounters {
     return this.resetsLabels ? "" : undefined;
   }
 
+  /** Steps the counter in every state that takes a number, and moves each state on. */
+  private takeNumber(
+    counters: readonly string[],
+    takes: (last: LastNumber) => boolean,
+    next: (last: LastNumber) => LastNumber,
+  ) {
+    const states = [...this.state.number];
+    const certain = counters.length === 1 && states.every(takes);
+    if (states.some(takes))
+      for (const counter of counters)
+        if (certain) this.step(counter);
+        else this.mayStep(counter);
+    this.state.number = new Set(states.map(next));
+  }
+
   /** A panel prints the number of its float, whose caption may only follow. */
-  private numberAhead(float: string | undefined) {
-    const { number } = this.state;
-    if (float && (!number || number === "both")) this.step(float);
-    if (number !== "printed") this.state.number = "ahead";
+  private numberAhead(floats: readonly string[]) {
+    if (!floats.length) return;
+    this.takeNumber(
+      floats,
+      (last) => last === "none",
+      (last) => (last === "printed" ? last : "ahead"),
+    );
   }
 
   /** `\ContinuedFloat` leaves the last number to the next caption. */
   continueFloat() {
-    this.state.number = "continued";
+    this.state.number = new Set(["continued"]);
   }
 
   /** Follows a panel whose letter Visual does not read. Only subcaption's own takes a number. */
   skipPanel() {
-    const { float } = this;
-    if (this.stepsForPanels) this.numberAhead(float);
-    if (float) this.forget(`sub${float}`);
+    const { kinds } = this;
+    if (this.stepsForPanels) this.numberAhead(kinds);
+    for (const float of kinds) this.forget(`sub${float}`);
   }
 
   /** The number a caption takes. Undefined for an unknown float. */
   stepCaption({ name, panel, starred }: NumberedCaption): CaptionNumber | undefined {
-    if (name) this.state.number = undefined;
-    const counter = name ?? this.captions?.captions;
+    if (name) this.state.number = NEXT_IS_NEW;
+    const scope = captionScope(this.state.scopes);
+    const counters = name ? [name] : (scope?.captions ?? FLOATS);
+    if (counters.length > 1) {
+      for (const counter of counters) {
+        const float = captionKind(counter);
+        const inside = panel || counter.startsWith("sub");
+        if (!float || (starred && !inside)) continue;
+        this.mayStep(inside ? float : counter);
+        if (inside) this.forget(`sub${float}`);
+      }
+      // Whose number was the last is now open too.
+      if (!starred) this.state.number = new Set([...this.state.number, "none", "printed"]);
+      return;
+    }
+    const counter = counters[0]!;
     const float = captionKind(counter);
-    if (!counter) for (const float of FLOATS) this.forget(float);
-    if (!float || !counter) return;
+    if (!float) return;
     const inside = panel || counter.startsWith("sub");
     const own = inside ? `sub${float}` : counter;
-    if (inside) this.numberAhead(float);
+    if (inside) this.numberAhead([float]);
     if (starred) return { float, panel: inside, number: undefined, reference: undefined };
     if (inside) this.step(own);
-    else if (!this.captions?.long) {
-      const { number } = this.state;
-      const waiting = number === "ahead" || number === "continued";
-      if (!waiting) this.step(own);
-      this.state.number = number === "ahead" ? "both" : "printed";
-    }
+    else if (!scope?.long)
+      this.takeNumber(
+        [own],
+        (last) => last === "none" || last === "printed",
+        (last) => (last === "ahead" ? "none" : "printed"),
+      );
     return { float, panel: inside, number: this.printed(own), reference: this.reference(own) };
   }
 

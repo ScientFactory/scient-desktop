@@ -343,10 +343,13 @@ export function inkContext(
         if (env === "subequations") {
           place = { number: counters.startSubequations(), kind: "equation" };
         } else {
-          const number = counters.stepStatement(env, setup);
+          const declaration = setup?.declarations.environments.get(env);
+          const number = counters.stepStatement(env, declaration?.counter);
           if (!open.length) statement ??= number ?? "";
           if (number !== undefined) place = { number, kind: "theorem", type: env };
-          else if (captionCounter(env)) {
+          else if (declaration?.kind === "theorem") {
+            if (!declaration.unnumbered) place = undefined;
+          } else if (captionCounter(env)) {
             const inside = counters.openFloat(env);
             if (!counters.float) place = undefined;
             else if (inside !== undefined) place = { number: inside, kind: counters.float };

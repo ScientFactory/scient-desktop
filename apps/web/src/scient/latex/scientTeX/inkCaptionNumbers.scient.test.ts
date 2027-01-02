@@ -308,6 +308,271 @@ describe("gives no number rather than a wrong one", () => {
   });
 });
 
+describe("an algorithm counter the author declares", () => {
+  const algorithm = (key: string) => raw`\begin{algorithm}${caption(key)}\end{algorithm}`;
+  const statement = (key: string) => raw`\begin{algorithm}\label{${key}}Stop.\end{algorithm}`;
+  const sections = (one: (key: string) => string) => [
+    heading("section", "s"),
+    one("a"),
+    one("b"),
+    heading("section", "t"),
+    one("c"),
+  ];
+  const papers: readonly Paper[] = [
+    [
+      "as a theorem within sections",
+      sections(statement),
+      "s=1 a=1.1 b=1.2 t=2 c=2.1",
+      raw`\usepackage{amsthm}\newtheorem{algorithm}{Algorithm}[section]`,
+    ],
+    [
+      "as a theorem within a counter Visual does not follow there",
+      sections(statement),
+      "s=1 t=2",
+      raw`\usepackage{amsthm}\newtheorem{algorithm}{Algorithm}[subsection]`,
+    ],
+    [
+      "as a theorem without a number, whose labels name the section",
+      sections(statement),
+      "s=1 a=1 b=1 t=2 c=2",
+      raw`\usepackage{amsthm}\newtheorem*{algorithm}{Algorithm}`,
+    ],
+    [
+      "as a counter that restarts in every section",
+      sections((key) => raw`\begin{steps}\label{${key}}Stop.\end{steps}`),
+      "s=1 a=1.1 b=1.2 t=2 c=2.1",
+      raw`\newcounter{algorithm}[section]\renewcommand{\thealgorithm}{\thesection.\arabic{algorithm}}
+\newenvironment{steps}{\refstepcounter{algorithm}}{}`,
+    ],
+    [
+      "as a float within sections",
+      sections(algorithm),
+      "s=1 a=1.1 b=1.2 t=2 c=2.1",
+      raw`\usepackage{float}\newfloat{algorithm}{tbp}{loa}[section]`,
+    ],
+    [
+      "as a caption type that restarts in each section",
+      sections(algorithm),
+      "s=1 a=1.1 b=1.2 t=2 c=2.1",
+      raw`\usepackage{caption}\DeclareCaptionType[within=section]{algorithm}[Algorithm]`,
+    ],
+    [
+      "or leaves to a package Visual does not read",
+      [raw`\setcounter{algorithm}{2}`, algorithm("a")],
+      "a=A3",
+      raw`\renewcommand{\thealgorithm}{A\arabic{algorithm}}`,
+    ],
+  ];
+  it.each(papers)("%s", (_name, body, expected, preamble) => {
+    expect(open(document(body, preamble)).references().join(" ")).toBe(expected);
+  });
+});
+
+describe("a restated float, which opens without a group of its own", () => {
+  const restated = (env: string, body: string) =>
+    raw`\begin{restatable}{${env}}{key}${body}\end{restatable}`;
+  const papers: readonly Paper[] = [
+    ["algorithm without a theorem of that name", [restated("algorithm", "x")], "a=1 b=2 c=1"],
+    ["figure with a caption", [restated("figure", raw`\caption{x}`)], "a=1 b=? c=?"],
+    ["long table", [restated("longtable", "x")], "a=1 b=2 c=?"],
+    [
+      "inside a group that is not its float",
+      [raw`{\renewcommand{\thetable}{Z}${restated("figure", "x")}\captionof{table}{x}\label{x}}`],
+      "a=1 x=Z b=2 c=2",
+    ],
+    [
+      "before a caption it does not hold",
+      [
+        raw`{\renewcommand{\thetable}{Z}${restated("figure", "x")}\begin{plate}\caption{x}\end{plate}}`,
+      ],
+      "a=1 b=? c=?",
+    ],
+  ];
+  it.each(papers)("%s", (_name, body, expected) => {
+    const source = document([fig("a"), ...body, fig("b"), tab("c")], raw`\usepackage{thm-restate}`);
+    expect(open(source).references().join(" ")).toBe(expected);
+  });
+});
+
+describe("the branches of a condition leave different captions", () => {
+  const either = (one: string, two = "") =>
+    raw`\ifnum\day>40${one}` + (two && raw`\else${two}`) + raw`\fi`;
+  const type = (name: string) => raw`\captionsetup{type=${name}}`;
+  const algorithm = raw`\begin{algorithm}${caption("g")}\end{algorithm}`;
+  const packages = raw`\usepackage{caption,subcaption,algorithm}`;
+  const continued = raw`\ContinuedFloat`;
+  const papers: readonly Paper[] = [
+    [
+      "one continues the last number",
+      [fig("a"), figure(either(continued), caption("x")), fig("b"), tab("t")],
+      "a=1 x=? b=? t=1",
+    ],
+    [
+      "the other continues it",
+      [fig("a"), figure(either("x", continued), caption("x")), fig("b"), tab("t")],
+      "a=1 x=? b=? t=1",
+    ],
+    [
+      "both continue it",
+      [fig("a"), figure(either(continued, continued), caption("x")), fig("b")],
+      "a=1 x=1 b=2",
+    ],
+    [
+      "the panels may continue too, until the counter is set",
+      [
+        figure(panel("p"), caption("a")),
+        figure(either(continued), panel("q"), caption("x")),
+        raw`\setcounter{figure}{3}`,
+        figure(panel("r"), caption("b")),
+      ],
+      "p=1a a=1 q=? x=? r=4a b=4",
+    ],
+    [
+      "what may restart with the float is not known either",
+      [
+        raw`\begin{equation}x\label{e}\end{equation}`,
+        fig("a"),
+        raw`\begin{equation}x\label{f}\end{equation}`,
+        figure(either(continued), caption("x")),
+        raw`\begin{equation}x\label{g}\end{equation}`,
+      ],
+      "e=1 a=1 f=1 x=? g=?",
+      packages + raw`\makeatletter\@addtoreset{equation}{figure}\makeatother`,
+    ],
+    [
+      "each names a kind, in either order",
+      [
+        figure(either(type("table"), type("figure")), raw`\caption{x}`),
+        algorithm,
+        raw`\setcounter{figure}{4}\setcounter{table}{4}`,
+        figure(either(type("figure"), type("table")), raw`\caption{x}`),
+        fig("b"),
+        tab("t"),
+      ],
+      "g=1 b=? t=?",
+    ],
+    [
+      "only one names a kind",
+      [figure(either(type("algorithm")), raw`\caption{x}`), fig("b"), tab("t"), algorithm],
+      "b=? t=1 g=?",
+    ],
+    [
+      "both name one kind",
+      [figure(either(type("table"), type("table")), caption("x")), fig("b"), tab("t")],
+      "x=1 b=1 t=2",
+    ],
+    [
+      "no caption takes the number in doubt",
+      [figure(either(type("table")), raw`\caption*{x}`), fig("b"), tab("t")],
+      "b=1 t=1",
+    ],
+    [
+      "a box inside leaves open whether a panel after it continues",
+      [
+        figure(
+          raw`\begin{minipage}{1cm}${either(type("table"))}\caption{x}\end{minipage}`,
+          raw`\setcounter{figure}{4}`,
+          panel("p"),
+        ),
+      ],
+      "p=?",
+    ],
+    [
+      "one prints a caption of another kind",
+      [
+        figure(either(raw`\begin{center}\captionof{table}{x}\end{center}`), caption("x")),
+        fig("b"),
+        tab("t"),
+      ],
+      "x=1 b=2 t=?",
+    ],
+  ];
+  it.each(papers)("%s", (_name, body, expected, preamble = packages) => {
+    expect(open(document(body, preamble)).references().join(" ")).toBe(expected);
+  });
+});
+
+it("a starred caption takes no number, whatever it stands in", () => {
+  const body = [raw`\begin{plate}\caption*{x}\end{plate}`, fig("a"), tab("b")];
+  const { references } = open(document(body, raw`\usepackage{caption}`));
+  expect(references()).toEqual(["a=1", "b=1"]);
+});
+
+describe("captions of other floats", () => {
+  const scheme = raw`\begin{scheme}\begin{center}{\small\caption{x}}${IMAGE}\end{center}\end{scheme}`;
+  const papers: readonly (readonly [string, readonly string[], string, string, string])[] = [
+    [
+      "newfloat",
+      [scheme],
+      "a=1 b=2 c=1",
+      "article",
+      raw`\usepackage{float}\newfloat{scheme}{tbp}{los}`,
+    ],
+    [
+      "starred",
+      [raw`\begin{scheme*}\caption{x}\end{scheme*}`],
+      "a=1 b=2 c=1",
+      "article",
+      raw`\usepackage{float}\newfloat{scheme}{tbp}{los}`,
+    ],
+    [
+      "DeclareCaptionType",
+      [scheme],
+      "a=1 b=2 c=1",
+      "article",
+      raw`\usepackage{caption}\DeclareCaptionType[fileext=los]{scheme}[Scheme][List]`,
+    ],
+    [
+      "DeclareFloatingEnvironment",
+      [scheme],
+      "a=1 b=2 c=1",
+      "article",
+      raw`\usepackage{newfloat}\DeclareFloatingEnvironment{scheme}`,
+    ],
+    [
+      "captionof changes the type until the enclosing group ends",
+      [raw`\begin{scheme}\captionof{table}{One}\label{t}${caption("u")}\end{scheme}`],
+      "a=1 t=1 u=2 b=2 c=3",
+      "article",
+      raw`\usepackage{caption,newfloat}\DeclareFloatingEnvironment{scheme}`,
+    ],
+    [
+      "a declaration inside an unused macro does not define the float",
+      [scheme],
+      "a=1 b=? c=?",
+      "article",
+      raw`\usepackage{float}\newcommand{\unused}{\newfloat{scheme}{tbp}{los}}`,
+    ],
+    ["achemso", [scheme], "a=1 b=2 c=1", "achemso", ""],
+    [
+      "a teaser, which is a figure",
+      [raw`\begin{teaserfigure}${caption("x")}\end{teaserfigure}`],
+      "a=1 x=2 b=3 c=1",
+      "acmart",
+      "",
+    ],
+    [
+      "a teaser after panels without a caption",
+      [figure(panel("p")), raw`\begin{teaserfigure}${caption("x")}\end{teaserfigure}`],
+      "a=1 p=2a x=3 b=4 c=1",
+      "acmart",
+      raw`\usepackage{subcaption}`,
+    ],
+    ["an environment Visual does not know", [scheme], "a=1 b=? c=?", "article", ""],
+    [
+      "an unknown one after a known one",
+      [scheme, raw`\begin{plate}\caption{x}\end{plate}`],
+      "a=1 b=? c=?",
+      "achemso",
+      "",
+    ],
+  ];
+  it.each(papers)("%s", (_name, body, expected, name, preamble) => {
+    const source = document([fig("a"), ...body, fig("b"), tab("c")], preamble, name);
+    expect(open(source).references().join(" ")).toBe(expected);
+  });
+});
+
 it("shows a duplicate label as unresolved, whatever repeats it", () => {
   const { paper } = open(document([fig("a"), tab("a"), raw`See \ref{a} and \ref{b}.`, fig("b")]));
   expect(JSON.stringify(paper.block(2).tree)).toMatch(/"text":"\?".*"text":"2"/u);
