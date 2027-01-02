@@ -382,9 +382,12 @@ async function reachMenuItem(
 }
 
 const toolSlot = () => document.querySelector<HTMLElement>(".scient-latex-context-tools-slot");
+// The tools come a render before the panel around them stops being inert: until then none
+// takes focus, and a key sent to one would reach the page.
 const toolButtons = () =>
   [...(toolSlot()?.querySelectorAll<HTMLButtonElement>("button") ?? [])].filter(
-    (button) => !button.disabled && button.getClientRects().length > 0,
+    (button) =>
+      !button.disabled && !button.closest("[inert]") && button.getClientRects().length > 0,
   );
 /** The selected object's tool named `name`, once its tools are shown. */
 async function toolButton(name: string) {
@@ -1009,6 +1012,101 @@ describe("what a command saves", () => {
         "\n\n\\begin{flushright}\n\nqMidMid\\end{flushright}\n\n text",
       ),
     });
+  });
+});
+
+describe("an object selected from the keyboard", () => {
+  const FIGURE = "\\begin{figure}[t]\n\\includegraphics{f}\n\\caption{Cap}\n\\end{figure}";
+  const TABLE =
+    "\\begin{table}[t]\n\\caption{T}\n\\begin{tabular}{ll}\na & b\n\\end{tabular}\n\\end{table}";
+  const select = async (editor: Editor) => {
+    await atCaret(editor);
+    await batch(press("ArrowDown", "ArrowDown", 40));
+    expect(editor.state.selection).toBeInstanceOf(NodeSelection);
+  };
+  const place = async (path: readonly string[]) => {
+    const button = await toolButton(path[0]!);
+    await reachMenuItem(path, async () => {
+      button.focus();
+      await batch(ENTER);
+    });
+    await batch(ENTER);
+  };
+  it.each([
+    ["figure", FIGURE, ["Figure appearance", "Placement"], "After.", "qAfter."],
+    ["table", TABLE, ["Appearance", "Layout", "Placement"], "After.", "qAfter."],
+    ["figure before a table", FIGURE, ["Figure appearance", "Placement"], TABLE, `q\n\n${TABLE}`],
+  ])("is kept by a letter typed after its tool (%s)", async (_name, block, path, next, typed) => {
+    using _fonts = { [Symbol.dispose]: stubLatexReadingFonts() };
+    const source = document_(
+      "\\usepackage{graphicx}\n",
+      `Before.\n\n${block}\n\n${next}${next === "After." ? "" : "\n\nAfter."}`,
+    );
+    await using mounted = await mount(source);
+    await select(mounted.editor);
+    await place([...path, "Bottom"]);
+    const placed = source.replace(block, block.replace("[t]", "[b]"));
+    await expect.poll(() => mounted.shown.source).toBe(placed);
+    expect(placeKind()).toBe("caret");
+    await batch(typing("q"));
+    await expect.poll(() => mounted.shown.source).not.toBe(placed);
+    expect(mounted.shown.source).toBe(
+      placed
+        .replace(`\\end{figure}\n\n${next}`, `\\end{figure}\n\n${typed}`)
+        .replace(
+          `\\end{table}\n\nAfter.`,
+          block === TABLE ? `\\end{table}\n\n${typed}` : "\\end{table}\n\nAfter.",
+        ),
+    );
+    await batch(UNDO);
+    await expect.poll(() => mounted.shown.source).toBe(placed);
+    // One arrow selects the object again for its next tool, and each tool is one undo step.
+    await batch(ARROW_LEFT);
+    expect(mounted.editor.state.selection).toBeInstanceOf(NodeSelection);
+    await place([...path, "Automatic"]);
+    await expect.poll(() => mounted.shown.source).not.toBe(placed);
+    await batch(UNDO);
+    await expect.poll(() => mounted.shown.source).toBe(placed);
+    await batch(UNDO);
+    await expect.poll(() => mounted.shown.source).toBe(source);
+  });
+
+  it("leaves the next object selected when its tool deletes it", async () => {
+    using _fonts = { [Symbol.dispose]: stubLatexReadingFonts() };
+    const source = document_(
+      "\\usepackage{graphicx}\n",
+      `Before.\n\n${FIGURE}\n\n${TABLE}\n\nAfter.`,
+    );
+    await using mounted = await mount(source);
+    await select(mounted.editor);
+    const { from } = mounted.editor.state.selection;
+    await place(["Figure appearance", "Delete figure"]);
+    await expect.poll(() => mounted.shown.source).not.toContain("figure}");
+    await settled();
+    expect(mounted.shown.source).toContain(TABLE);
+    expect(mounted.editor.state.selection).toBeInstanceOf(NodeSelection);
+    expect(mounted.editor.state.selection.from).toBe(from);
+  });
+
+  it.each([
+    ["Abstract", "\\begin{abstract}\nShort.\n\\end{abstract}"],
+    ["Table of contents", "\\tableofcontents"],
+    ["Bibliography", "\\begin{thebibliography}{9}\n\\bibitem{a} First.\n\\end{thebibliography}"],
+  ])("stays selected when Insert only visits it (%s)", async (item, block) => {
+    using _fonts = { [Symbol.dispose]: stubLatexReadingFonts() };
+    const source = document_("", `Before.\n\n${block}\n\nAfter.`);
+    await using mounted = await mount(source);
+    await atCaret(mounted.editor);
+    // The second visit starts with the block selected.
+    for (const visit of ["first", "second"]) {
+      await reachMenuItem(["Insert", "Document blocks", item]);
+      await batch(ENTER);
+      await settled();
+      const { selection } = mounted.editor.state;
+      expect(selection, visit).toBeInstanceOf(NodeSelection);
+      expect(selection.from, visit).toBe("Before.".length + 2);
+    }
+    expect(mounted.shown.source).toBe(source);
   });
 });
 
