@@ -1,3 +1,4 @@
+import { hasTableGrid } from "../latexTableAuthoring";
 import { projectionLimit } from "./model";
 import { matchingEnvironmentEnd } from "./syntax";
 import { guidanceText } from "../latexGuidanceText";
@@ -271,7 +272,7 @@ function readRaw(state: BlockState): InkNode | null | undefined {
       const fig = readRawTikzFigure(state);
       if (fig) return fig;
     }
-    if (/\\begin\{(?:tabularx?|longtable)\}/u.test(state.source)) {
+    if (hasTableGrid(state.source)) {
       const tab = readRawTabular(state);
       if (tab) {
         state.table = tab.table;
@@ -327,7 +328,7 @@ function readRaw(state: BlockState): InkNode | null | undefined {
         return { kind: "row", items: [{ kind: "run", text: "", from: 0, to: 0, math: false }] };
       }
     }
-    if (/\\begin\{(?:tabularx?|longtable)\}/u.test(state.source)) {
+    if (hasTableGrid(state.source)) {
       const tab = readRawTabular(state);
       if (tab) {
         state.table = tab.table;
@@ -365,7 +366,7 @@ function readDisplay(state: BlockState): InkNode | null | undefined {
       "algorithm",
       "framedFigure",
     ].includes(scientificLayoutKind ?? "") &&
-    /\\begin\{(?:tabularx?|longtable)\}/u.test(state.source)
+    hasTableGrid(state.source)
   ) {
     const tab = readRawTabular(state);
     if (tab) {

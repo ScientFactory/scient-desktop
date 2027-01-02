@@ -66,11 +66,13 @@ describe("item labels stay separate from prose", () => {
       expect(paper.history(false)).toBe(true);
       expect(session.source()).toBe(source);
     };
-    expect(paper.paste(paper.revision, start, end, { plain: "[q] z" })).toBe(true);
+    expect(paper.paste!(paper.revision, start, end, { plain: "[q] z" })).toBe(true);
     verify("[q] z");
-    expect(paper.paste(paper.revision, start, end, { plain: "[q] z", markup: "[q] z" })).toBe(true);
+    expect(paper.paste!(paper.revision, start, end, { plain: "[q] z", markup: "[q] z" })).toBe(
+      true,
+    );
     verify("[q] z");
-    expect(paper.replaceSelection(paper.revision, start, point(6), "")).toBe(true);
+    expect(paper.replaceSelection!(paper.revision, start, point(6), "")).toBe(true);
     verify("[tail]");
     expect(paper.replace(paper.revision, point(1), "[")).toBe(true);
     verify("[");

@@ -369,8 +369,7 @@ export function latexTableLayoutEnd(source: string, inFloat = false): number {
  * The `\\end{name}` that closes the environment opened at `from`, counting
  * nested environments of the same name; comments and literal code never count.
  */
-function environmentEnd(source: string, from: number, name: string): LatexSourceRange | null {
-  const masked = maskLatexSource(source, { literals: true });
+function environmentEnd(masked: string, from: number, name: string): LatexSourceRange | null {
   const escaped = name.replace(/[*]/gu, "\\*");
   const pattern = new RegExp(String.raw`\\(begin|end)\s*\{${escaped}\}`, "gu");
   pattern.lastIndex = from;
@@ -463,7 +462,7 @@ export function latexTableCaptionSlot(
   const end =
     child.kind === "group"
       ? arg(source, child.open)?.end
-      : environmentEnd(source, child.open, child.name)?.to;
+      : environmentEnd(maskLatexSource(source, { literals: true }), child.open, child.name)?.to;
   return end === undefined ? null : { before: child.from, after: end };
 }
 
@@ -487,48 +486,66 @@ const GRID_ENVIRONMENTS = signatures({
   omom: ["tabular*", "tabularx", "tabulary", "xltabular", "supertabular*", "mpsupertabular*"],
 });
 
-export function latexTableSourceShape(
-  source: string,
-  /** The document's `\newcolumntype` letters, so a defined letter counts its real columns. */
-  types: ReadonlyMap<string, LatexTableColumnType> = new Map(),
-) {
+/** Cheap filter only. The reader below verifies commands, arguments and matching ends. */
+export const hasTableGrid = (source: string) =>
+  /\\begin\s*\{(?:(?:mp)?supertabular\*?|tabular[xy*]?|longtable|xltabular)\}/u.test(source);
+
+/** Each outer grid owns exactly one matching environment, even when its
+ * column settings rule out structural edits. Null denotes a broken grid.
+ * Nested tabulars belong to the cells of their parent. */
+export function* latexTableGrids(source: string) {
+  const masked = maskLatexSource(source, { literals: true });
+  let after = 0;
   for (const command of latexSourceCommands(source)) {
-    if (command.name !== "begin") continue;
+    if (command.from < after || command.name !== "begin") continue;
     const env = arg(source, command.to);
     if (!env) continue;
     const pattern = GRID_ENVIRONMENTS.get(env.value);
     if (!pattern) continue;
     const args = tableArguments(source, env.end, pattern);
-    if (!args) return null;
-    const spec = args.values.at(-1)!;
-    // The matching end, not the last one: a second grid beside this one is not its body.
-    const end = environmentEnd(source, command.from, env.value)?.from ?? -1;
-    if (end < spec.end || latexTableHasUnclosedLiteral(source.slice(spec.end, end))) return null;
-    const columns = latexTableColumns(spec.value, types);
-    if (!columns) return null;
-    // `>{\raggedright}` without `\arraybackslash` makes `\\` a line break inside
-    // that column's cells, so `\\` no longer tells where a row ends.
+    const end = args && environmentEnd(masked, command.from, env.value);
     if (
-      redefinesRowBreak(spec.value) &&
-      latexTableSplit(source.slice(spec.end, end), "row").some((row) =>
-        source.startsWith("\\\\", spec.end + row.to),
-      )
-    )
-      return null;
-    return {
+      !args ||
+      !end ||
+      end.from < args.end ||
+      latexTableHasUnclosedLiteral(source.slice(args.end, end.from))
+    ) {
+      yield null;
+      return;
+    }
+    after = end.to;
+    yield {
       environment: env.value,
-      /** Page-breaking grids with first/repeated header and footer bands. */
       long: env.value === "longtable" || env.value === "xltabular",
-      from: spec.end,
-      to: end,
-      spec,
-      columns,
+      from: args.end,
+      to: end.from,
+      spec: args.values.at(-1)!,
       width: args.values.at(-2)?.value ?? null,
       openingFrom: command.from,
-      endingTo: end + `\\end{${env.value}}`.length,
+      endingTo: end.to,
     };
   }
-  return null;
+}
+
+export function latexTableSourceShape(
+  source: string,
+  /** The document's `\newcolumntype` letters, so a defined letter counts its real columns. */
+  types: ReadonlyMap<string, LatexTableColumnType> = new Map(),
+) {
+  const grid = latexTableGrids(source).next().value;
+  if (!grid) return null;
+  const columns = latexTableColumns(grid.spec.value, types);
+  if (!columns) return null;
+  // A column can redefine \\ as a line break. Its boundary is then
+  // ambiguous to row or column editing even though we can show the table.
+  if (
+    redefinesRowBreak(grid.spec.value) &&
+    latexTableSplit(source.slice(grid.from, grid.to), "row").some((row) =>
+      source.startsWith("\\\\", grid.from + row.to),
+    )
+  )
+    return null;
+  return { ...grid, columns };
 }
 
 // TeX looks across one line end and whole comment lines, never a blank line.

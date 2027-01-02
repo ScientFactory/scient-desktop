@@ -7,7 +7,7 @@ import {
   type InkSelection,
 } from "../display";
 import { latexLabelInventory, renameLatexLabel } from "../latexLabelAuthoring";
-import { latexTableSourceShape } from "../latexTableAuthoring";
+import { hasTableGrid, latexTableSourceShape } from "../latexTableAuthoring";
 import { latexTableSelectionBounds } from "./tables";
 import { compileScientex, latexVisualTableCellsClipboard } from "../latexVisualDocument";
 import { isBalancedLatexSlice, latexCommentRanges } from "./syntax";
@@ -107,7 +107,12 @@ function proseReplacement(prefix: string, text: string, suffix: string) {
 // A paste in one item must not turn its siblings into raw source. Slides
 // can also have opaque overlays without a registered source range.
 function preservesContainer(left: Entry, next: Entry, from: number, to: number) {
-  if (!(left.view.slide && next.view.slide) && !(left.view.list && next.view.list)) return false;
+  if (
+    !(left.view.slide && next.view.slide) &&
+    !(left.view.list && next.view.list) &&
+    !(left.view.table && next.view.table)
+  )
+    return false;
   if (
     left.view.slide &&
     (left.hasOpaqueChip || next.hasOpaqueChip) &&
@@ -442,7 +447,7 @@ export function createClipboard(
     // Formatting can split a paragraph into runs. Separate item bodies,
     // embedded displays and nested table cells are independent edit targets.
     if (
-      left.view.list &&
+      (left.view.list || left.view.table?.annotations) &&
       from.block === to.block &&
       from.field !== to.field &&
       unit !== "block" &&
@@ -890,12 +895,7 @@ export function createClipboard(
       )
         return null;
       const shape = latexTableSourceShape(entry.source, edit.context.setup?.tableColumnTypes);
-      if (
-        !shape ||
-        shape.long ||
-        /\\begin\{(?:tabularx?|longtable)\}/u.test(entry.source.slice(shape.endingTo))
-      )
-        return null;
+      if (!shape || shape.long || hasTableGrid(entry.source.slice(shape.endingTo))) return null;
       return localCopy(
         { plain: "", html: "<table></table>" },
         visibleSource(entry.source.slice(shape.openingFrom, shape.endingTo)),
@@ -1431,7 +1431,7 @@ export function createClipboard(
       }
       if (
         !next ||
-        ((left.view.list || left.view.slide) &&
+        ((left.view.list || left.view.slide || left.view.table?.annotations) &&
           !preservesContainer(left, next, group?.from ?? expanded.from, group?.to ?? expanded.to))
       )
         return false;

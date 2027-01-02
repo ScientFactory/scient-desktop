@@ -1,6 +1,79 @@
 import { createScientexSession } from "@scientfactory/scientex";
 import { expect, it } from "vite-plus/test";
 
+function openTable(body: string) {
+  const source = `\\documentclass{article}\n\\begin{document}\n\\begin{table}\n${body}\n\\end{table}\n\\end{document}`;
+  const session = createScientexSession(source);
+  const { paper } = session;
+  const view = paper.block(0);
+  const point = (text: string, caret = 0) => {
+    const field = paper.block(0).fields.findIndex((f) => f.text === text);
+    expect(field, text).toBeGreaterThanOrEqual(0);
+    return { block: 0, field, caret };
+  };
+  return { paper, source, session, view, point };
+}
+
+const grid = "\\begin{tabular}{cc}a&b\\end{tabular}";
+
+it.each([
+  ["tabular*", "{5cm}"],
+  ["tabularx", "{\\linewidth}"],
+  ["tabulary", "{6cm}"],
+  ["tabular", ""],
+])(
+  "reads the second %s separately, even when structural edits to the first are unsafe",
+  (env, width) => {
+    const first = "\\begin{tabular}{c>{\\raggedright}p{2cm}}a&b\\\\c&d\\end{tabular}";
+    const body = first + ` Between \\begin{${env}}${width}{cc}e&f\\end{${env}}`;
+    const { paper, source, session, view, point } = openTable(body);
+    expect(view.table?.cells).toHaveLength(3);
+    expect(view.table?.annotations?.has(2)).toBe(true);
+    expect(view.fields.filter((f) => f.cell).map((f) => f.text)).toEqual([
+      "a",
+      "b",
+      "c",
+      "d",
+      "e",
+      "f",
+    ]);
+    expect(paper.replace(paper.revision, point("f", 1), "z")).toBe(true);
+    expect(session.source()).toBe(source.replace("e&f", "e&z"));
+    expect(paper.history(false)).toBe(true);
+    expect(session.source()).toBe(source);
+  },
+);
+
+it("allows local formatting edits without letting the range escape its cell or note", () => {
+  const body =
+    "\\caption{Top}" +
+    grid.replace("a&", "\\textbf{First} cell&") +
+    "\\begin{tablenotes}\\item[a] \\emph{One} note\\item[b] Two\\end{tablenotes}";
+  const { paper, source, session, point } = openTable(body);
+  for (const [start, end] of [
+    ["Top", "First"],
+    [" cell", "b"],
+    ["b", "One"],
+    [" note", "Two"],
+  ] as const) {
+    expect(
+      paper.replaceSelection!(paper.revision, point(start, start.length), point(end), "X"),
+    ).toBe(false);
+    expect(session.source()).toBe(source);
+  }
+  for (const [start, end, prior] of [
+    ["First", " cell", "\\textbf{First} cell"],
+    ["One", " note", "\\emph{One} note"],
+  ] as const) {
+    expect(
+      paper.replaceSelection!(paper.revision, point(start), point(end, end.length), "New"),
+    ).toBe(true);
+    expect(session.source()).toBe(source.replace(prior, "New"));
+    expect(paper.history(false)).toBe(true);
+    expect(session.source()).toBe(source);
+  }
+});
+
 it("does not replace a containing block, hidden branch or macro argument with its grid", () => {
   const grid = "\\begin{tabular}{c}Secret\\end{tabular}";
   for (const body of [

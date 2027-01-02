@@ -107,9 +107,9 @@ export function latexVisualTablePresentation(
   source: string,
   rootSource = "",
   types = latexTableColumnTypes(rootSource.slice(0, latexPreambleEnd(rootSource))),
-  fallback?: Pick<TabularBody, "openingFrom" | "endingTo" | "columnSpec" | "to" | "width">,
+  grid?: Pick<TabularBody, "openingFrom" | "endingTo" | "columnSpec" | "to" | "width">,
 ) {
-  const body = tabularBody(source, types) ?? fallback ?? null;
+  const body = grid ?? tabularBody(source, types);
   const prefix = body ? source.slice(0, body.openingFrom) : "";
   const declarations = latexWithoutComments(
     rootSource.slice(0, latexPreambleEnd(rootSource)) + "\n" + prefix,

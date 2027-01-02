@@ -112,7 +112,6 @@ export function tableAnnotation(
   const text = src.slice(part.from, part.to);
   const from = base + part.from;
   const to = base + part.to;
-  state.hasProtectedChip = true;
   if (part.prose) {
     const restore = state.mark();
     const note = cell(state, text, from, true);
@@ -127,14 +126,16 @@ export function tableAnnotation(
   }
   // A rectangular copy is independent of this material. A spanning edit
   // must never remove it as a side effect of editing one of the grids.
-  (state.protectedRanges ??= []).push({ from, to });
   const value = (part.label ? part.label + " " : "") + latexWithoutComments(text).trim();
+  const opaque = /[\\{}$&#^_~%]/u.test(value);
+  if (opaque) state.protect(from, to);
+  else (state.protectedRanges ??= []).push({ from, to });
   return {
     kind: "symbol",
     prose: true,
     text: value,
     from,
     to,
-    ...(/[\\{}$&#^_~%]/u.test(value) ? { chip: true } : {}),
+    ...(opaque ? { chip: true } : {}),
   };
 }

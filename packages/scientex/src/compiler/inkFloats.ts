@@ -1,13 +1,14 @@
 import {
   latexTableColumnTypes,
   latexTableRowPrefix,
-  latexTableSourceShape,
+  latexTableGrids,
+  latexTableColumns,
   latexTableSplit,
 } from "../latexTableAuthoring";
 import { latexVisualTablePresentation, tableRowRules } from "./tables";
 import { tableAnnotation, tableFrame } from "./inkTableFrame";
 import { longTableSections, longTableVisibleBody } from "../latexLongTable";
-import { latexSourceArgument, maskLatexSource } from "../latexSourceSyntax";
+import { latexSourceArgument } from "../latexSourceSyntax";
 import { type InkBlock, type InkCell, type InkFigurePanel, type InkNode } from "../display";
 import { BlockState, cell, withTypedSpaces } from "./inkFields";
 
@@ -177,96 +178,33 @@ function readGrid(
   src = state.source,
   base = 0,
 ): { tree: InkNode; table: NonNullable<InkBlock["table"]> } | null {
-  const masked = maskLatexSource(src, { literals: true });
-  const envMatch = /\\begin\{(tabularx|tabular|longtable)\}/u.exec(masked);
-  if (!envMatch) return null;
-  const env = envMatch[1]!;
-  const closeTag = `\\end{${env}}`;
-  const closeAt = masked.lastIndexOf(closeTag);
-  if (closeAt < envMatch.index) return null;
-  let cursor = envMatch.index + envMatch[0].length;
-  let width: string | null = null;
-  while (cursor < closeAt && /\s/u.test(src[cursor]!)) cursor++;
-  if (env === "tabularx") {
-    const wArg = latexSourceArgument(src, cursor);
-    if (!wArg || wArg.end > closeAt) return null;
-    width = wArg.value;
-    cursor = wArg.end;
-    while (cursor < closeAt && /\s/u.test(src[cursor]!)) cursor++;
-  }
-  if (src[cursor] === "[") {
-    const opt = latexSourceArgument(src, cursor, "[", "]");
-    if (opt && opt.end <= closeAt) {
-      cursor = opt.end;
-      while (cursor < closeAt && /\s/u.test(src[cursor]!)) cursor++;
-    }
-  }
-  const specArg = latexSourceArgument(src, cursor);
-  if (!specArg || specArg.end > closeAt) return null;
-  const colAligns: ("left" | "center" | "right")[] = [];
-  const specStr = specArg.value;
-  const hasVerticalBars = specStr.includes("|");
-  for (let si = 0; si < specStr.length; si++) {
-    const c = specStr[si]!;
-    if (c === "c") colAligns.push("center");
-    else if (c === "r") colAligns.push("right");
-    else if (c === "l" || c === "X" || c === "Y" || c === "p" || c === "m" || c === "b") {
-      colAligns.push("left");
-      if (c === "p" || c === "m" || c === "b") {
-        const nested = latexSourceArgument(specStr, si + 1);
-        if (nested) si = nested.end - 1;
-      }
-    } else if (c === "@" || c === "!") {
-      const nested = latexSourceArgument(specStr, si + 1);
-      if (nested) si = nested.end - 1;
-    }
-  }
-  const prefix = src.slice(0, envMatch.index);
-  const types = prefix.includes("\\newcolumntype")
-    ? new Map([...(state.context.setup?.tableColumnTypes ?? []), ...latexTableColumnTypes(prefix)])
-    : state.context.setup?.tableColumnTypes;
-  const style = latexVisualTablePresentation(src, state.context.preamble, types, {
-    width,
-    columnSpec: specStr,
-    openingFrom: envMatch.index,
-    endingTo: closeAt + closeTag.length,
-    to: closeAt,
-  });
-  if (style.columnAlignments.length) {
-    colAligns.length = 0;
-    colAligns.push(...style.columnAlignments);
-  }
-  if (!colAligns.length) return null;
-
-  // Resolve neighboring grids separately. Text between their matching
-  // end and begin tags belongs to neither table, even in a single float.
   const bodies = [];
-  if (/\\begin\{(?:tabularx?|longtable)\}/u.test(masked.slice(specArg.end))) {
-    let at = envMatch.index;
-    while (at < src.length) {
-      const shape = latexTableSourceShape(src.slice(at), state.context.setup?.tableColumnTypes);
-      if (!shape || !["tabular", "tabularx", "longtable"].includes(shape.environment)) break;
-      bodies.push({
-        from: at + shape.from,
-        to: at + shape.to,
-        grid: { from: at + shape.openingFrom, to: at + shape.endingTo, long: shape.long },
-        columns: shape.columns.map((c) => c.alignment),
-      });
-      at += shape.endingTo;
-    }
-  }
-  if (!bodies.length)
+  let hasVerticalBars = false;
+  let types = state.context.setup?.tableColumnTypes;
+  for (const grid of latexTableGrids(src)) {
+    if (!grid) return null;
+    const prefix = src.slice(bodies.at(-1)?.grid.to ?? 0, grid.openingFrom);
+    if (prefix.includes("\\newcolumntype"))
+      types = new Map([...(types ?? []), ...latexTableColumnTypes(prefix)]);
+    const columns = latexTableColumns(grid.spec.value, types);
+    hasVerticalBars ||= grid.spec.value.includes("|");
     bodies.push({
-      from: specArg.end,
-      to: closeAt,
-      columns: colAligns,
-      grid: { from: envMatch.index, to: closeAt + closeTag.length, long: env === "longtable" },
+      from: grid.from,
+      to: grid.to,
+      grid: { from: grid.openingFrom, to: grid.endingTo, long: grid.long },
+      columns: columns?.map((c) => c.alignment) ?? [],
+      spec: grid.spec.value,
+      width: grid.width,
     });
+  }
+  const first = bodies[0];
+  if (!first) return null;
   const frame = tableFrame(
     src,
     bodies.map((body) => body.grid),
   );
   if (!frame) return null;
+  if (frame.annotations.size) state.sourceCells ??= [];
   const cap = frame.caption?.arg;
   const caption = cap ? cell(state, cap.value, base + cap.from, true, false, true) : undefined;
 
@@ -490,8 +428,14 @@ function readGrid(
     ...(bodies.length === 1
       ? {
           presentation: tablePresentation(state, {
-            ...style,
-            captionAfter: !!cap && cap.from >= bodies[0]!.grid.to,
+            ...latexVisualTablePresentation(src, state.context.preamble, types, {
+              width: first.width,
+              columnSpec: first.spec,
+              openingFrom: first.grid.from,
+              endingTo: first.grid.to,
+              to: first.to,
+            }),
+            captionAfter: !!cap && cap.from >= first.grid.to,
           }),
         }
       : {}),

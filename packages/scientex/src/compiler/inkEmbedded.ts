@@ -1,3 +1,4 @@
+import { hasTableGrid } from "../latexTableAuthoring";
 import { latexSourceArgument, maskLatexSource } from "../latexSourceSyntax";
 import { latexFrontMatterText } from "../latexFrontMatter";
 import { latexHeadingSource } from "../latexHeadingSource";
@@ -914,7 +915,7 @@ export function readSubBlock(
       return cell(state, s, absBase, true, false, true);
   }
   if (n.type === "paragraph") {
-    if (/\\begin\{(?:tabularx?|longtable)\}/u.test(s)) {
+    if (hasTableGrid(s)) {
       const tab = readRawTabular(state, s, absBase);
       if (tab) return { kind: "block", block: { table: tab.table, rich: true, tree: tab.tree } };
     }
@@ -1026,7 +1027,7 @@ export function readSubBlock(
     }
     return null;
   }
-  if (a?.kind === "table" || /\\begin\{(?:tabularx?|longtable)\}/u.test(s)) {
+  if (a?.kind === "table" || hasTableGrid(s)) {
     const tab = readRawTabular(state, s, absBase);
     if (tab) return { kind: "block", block: { table: tab.table, rich: true, tree: tab.tree } };
   }
