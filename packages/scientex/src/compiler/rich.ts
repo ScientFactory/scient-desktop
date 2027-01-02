@@ -11,6 +11,12 @@ import {
   latexListingPresentation,
 } from "../latexLiteral";
 import { latexColorCss, latexDocumentColors } from "../latexColorBoxes";
+import {
+  bibliographyItems,
+  bibliographyLabels,
+  isBibliographyLayout,
+  maskAddresses,
+} from "./bibliography";
 import { metadataText, plainInlineText, parseInline, latexTableInlineContent } from "./inline";
 import { closingBrace, optionalArgumentRange } from "./syntax";
 import { latexBlockSwitchNode } from "../latexBlockSwitches";
@@ -244,7 +250,13 @@ export interface BibliographyEntry {
   editable: boolean;
 }
 
-export function parseBibliographyPreview(source: string): JSONContent | null {
+// The list is one block, so its size is bounded by the source a block can project.
+const MAX_BIBLIOGRAPHY_ENTRIES = 1000;
+
+export function parseBibliographyPreview(
+  source: string,
+  setup?: LatexVisualSetup,
+): JSONContent | null {
   const biblatex = /^\\printbibliography(?![A-Za-z@])\s*$/u.test(source);
   if (
     biblatex ||
@@ -261,35 +273,45 @@ export function parseBibliographyPreview(source: string): JSONContent | null {
         sourceMeta: { externalBibliography: true, ...(biblatex ? { biblatex: true } : {}) },
       },
     };
-  const opening = /^\\begin\{thebibliography\}\{([^{}]*)\}/u.exec(source);
+  const opening =
+    /^\\begin\{thebibliography\}\s*\{((?:[^{}\\%]|\\[^{}%]|\{(?:[^{}\\%]|\\[^{}%]|\{[^{}\\%]*\})*\})*)\}/u.exec(
+      source,
+    );
   const closing = "\\end{thebibliography}";
   if (!opening || !source.endsWith(closing)) return null;
   const body = source.slice(opening[0].length, -closing.length);
   // Comments are kept as written: they never hide an entry or start one.
-  const masked = maskLatexSource(body);
-  const matches = [...masked.matchAll(/\\bibitem\s*(?:\[([^[\]]*)\]\s*)?\{([^{}\\\s]+)\}/gu)];
-  if (matches.length > 100) return null;
-  const firstEntry = matches[0]?.index ?? body.length;
-  // In standard LaTeX only an unlabelled \bibitem advances the list counter. An unreadable
-  // optional label must never turn into a plausible but incorrect number.
-  let number = 0;
-  const entries: BibliographyEntry[] = matches.map((match, index) => {
-    const start = match.index + match[0].length;
-    const end = matches[index + 1]?.index ?? body.length;
-    const text = masked.slice(start, end);
+  const masked = maskLatexSource(maskAddresses(body));
+  const items = bibliographyItems(masked);
+  if (!items || items.length > MAX_BIBLIOGRAPHY_ENTRIES) return null;
+  const firstEntry = items[0]?.from ?? body.length;
+  const printLabel = bibliographyLabels(setup);
+  const entries: BibliographyEntry[] = items.map((item, index) => {
+    const end = items[index + 1]?.from ?? body.length;
+    const text = masked.slice(item.bodyFrom, end);
     // An entry's text: leading spacing and trailing spacing or comment lines stay as they are.
-    const from = start + text.length - text.trimStart().length;
-    const to = Math.max(from, start + text.trimEnd().length);
+    const printed = text.trimEnd();
+    // The space a final `\\` escapes is text, so it stays with its backslash.
+    const control =
+      /\\*$/u.exec(printed)![0].length % 2
+        ? /^(?:\r\n|\s)?/u.exec(text.slice(printed.length))![0]
+        : "";
+    const from = item.bodyFrom + text.length - text.trimStart().length;
+    const to = Math.max(from, item.bodyFrom + printed.length + control.length);
     const raw = body.slice(from, to);
-    const displayLabel = match[1] === undefined ? String(++number) : metadataText(match[1]);
+    const displayLabel = printLabel(
+      item.label,
+      index,
+      masked.slice(items[index - 1]?.bodyFrom ?? 0, item.from),
+    );
     return {
-      key: match[2]!,
-      customLabel: match[1] !== undefined,
+      key: item.key,
+      customLabel: item.label !== undefined,
       displayLabel,
       body: raw,
-      source: body.slice(match.index, end),
-      bodyFrom: from - match.index,
-      bodyTo: to - match.index,
+      source: body.slice(item.from, end),
+      bodyFrom: from - item.from,
+      bodyTo: to - item.from,
       // A comment inside an entry's text, or content its field cannot hold, keeps it locked.
       editable: latexInlineFieldContent(raw) !== null && displayLabel !== null,
     };
@@ -301,10 +323,7 @@ export function parseBibliographyPreview(source: string): JSONContent | null {
       raw: source,
       items: entries.map((entry) => ({ label: entry.key, body: entry.body })),
       widestLabel: opening[1],
-      editable:
-        /^(?:\s|\\(?:raggedright|small|footnotesize)(?![A-Za-z@])|\\markright\{[^{}\\%]*\})*$/u.test(
-          masked.slice(0, firstEntry),
-        ),
+      editable: isBibliographyLayout(masked.slice(0, firstEntry)),
       sourceMeta: {
         bibliographySource: true,
         header: source.slice(0, opening[0].length) + body.slice(0, firstEntry),
@@ -438,7 +457,7 @@ export function parseRichPreview(
     parseLetterLine(source, setup) ??
     parsePartPreview(source) ??
     parseSimpleLayout(source, setup.math.packages.preamble) ??
-    parseBibliographyPreview(source) ??
+    parseBibliographyPreview(source, setup) ??
     parseDescriptionPreview(source) ??
     parseDeluxeTable(source, setup) ??
     parseTablePreview(source, setup) ??

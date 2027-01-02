@@ -29,6 +29,7 @@ import {
 import { type LatexTableCellLayout, latexVisualTablePresentation, tableRowRules } from "./tables";
 import { type LatexVisualSourceBlock } from "../latexVisualDocument";
 import { type FieldRange } from "./fields";
+import { readManualBibliography } from "./inkBibliography";
 import { figureCaptionRanges, readRawFigureLayout } from "./figures";
 import {
   BlockState,
@@ -737,41 +738,8 @@ function readText(state: BlockState): InkNode | null | undefined {
     state.rich = true;
     return { kind: "row", items: [] };
   }
-  if (attrs?.kind === "bibliography" && attrs.sourceMeta?.bibliographySource) {
-    const meta = attrs.sourceMeta;
-    if (
-      !Array.isArray(meta.entries) ||
-      !meta.entries.length ||
-      typeof meta.header !== "string" ||
-      !state.source.startsWith(meta.header)
-    )
-      return null;
-    let pos = meta.header.length;
-    const items: InkNode[] = [];
-    const labels: string[] = [];
-    for (const [index, entry] of meta.entries.entries()) {
-      if (
-        !entry.displayLabel ||
-        !state.source.startsWith(entry.source, pos) ||
-        entry.source.slice(entry.bodyFrom, entry.bodyTo) !== entry.body
-      )
-        return null;
-      // The metadata dialog rewrites a whole entry. Ink instead edits
-      // literal runs in place, keeping comments and formatting in source.
-      const marker = state.context.resolveLabel(entry.displayLabel, index).label;
-      const { from, to } = withTypedSpaces(state, {
-        from: pos + entry.bodyFrom,
-        to: pos + entry.bodyTo,
-      });
-      items.push(cell(state, state.source.slice(from, to), from, true));
-      labels.push("[" + marker + "]");
-      pos += entry.source.length;
-    }
-    if (state.source.slice(pos).trim() !== "\\end{thebibliography}") return null;
-    state.list = "ordered";
-    state.listMarkers = { labels, style: "normal" };
-    return { kind: "row", items };
-  }
+  if (attrs?.kind === "bibliography" && attrs.sourceMeta?.bibliographySource)
+    return readManualBibliography(state, attrs.sourceMeta.header, attrs.sourceMeta.entries);
   if (state.node.type === "heading") return readHeading(state);
   if (state.node.type === "orderedList" && attrs?.latexExamList) {
     return applyEmbedded(state, readExamListBlock(state, state.source, 0, state.node, 0));
