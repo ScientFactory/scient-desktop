@@ -275,6 +275,25 @@ it("leaves the paper alone when its paragraph changed while the result was place
   expect(f.writes).toEqual([]);
 });
 
+/** Two chapters share their first paragraph. The second tells which one the paper shows. */
+const chapters = {
+  "main.tex": article("\\input{a}"),
+  "a.tex": "The ratio was\n\nFrom A.\n",
+  "b.tex": "The ratio was\n\nFrom B.\n",
+};
+
+it("does not leave a typing caret in another file with identical contents", async () => {
+  const f = await open({ ...chapters, "b.tex": chapters["a.tex"] });
+  await using _screen = f.resources;
+  await f.caretAfter("The ratio was");
+  const input = document.activeElement;
+  expect(f.container.contains(input)).toBe(true);
+  await f.outside("main.tex", article("\\input{b}"));
+  await expect.poll(() => document.activeElement === input).toBe(false);
+  await userEvent.keyboard("X");
+  expect(f.writes).toEqual([]);
+});
+
 it.each(["", input + "\n"])(
   "keeps the next keystroke in the result cell with preamble %j",
   async (preamble) => {

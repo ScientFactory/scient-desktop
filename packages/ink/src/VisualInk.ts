@@ -3219,7 +3219,10 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
     syncLayout(nextMetrics?: InkPageMetrics) {
       relayout(nextMetrics);
     },
-    replaceDocument(nextPaper: InkDocument) {
+    replaceDocument(
+      nextPaper: InkDocument,
+      sameOwner?: (before: number, after: number) => boolean,
+    ) {
       if (detached || nextPaper === paper || pending.isConnected) return;
       if (rich.active && composing) {
         if (!controls.hold(input.value)) return;
@@ -3235,13 +3238,20 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
       resetReturn();
       sheets.replaceChildren();
       paintedSheets.clear();
+      let end = 0;
+      let direction: typeof input.selectionDirection = "none";
       if (active) {
         rich.read();
+        end = input.selectionEnd;
+        direction = input.selectionDirection;
+        const next =
+          !selection &&
+          survivingParagraph(paper, nextPaper, {
+            ...active,
+            caret: input.selectionStart,
+          });
         rich.release();
-        active =
-          selection || input.selectionStart !== input.selectionEnd
-            ? undefined
-            : survivingParagraph(paper, nextPaper, { ...active, caret: input.selectionEnd });
+        active = next && (!sameOwner || sameOwner(active.block, next.block)) ? next : undefined;
         prose.reset();
         if (!active) {
           input.blur();
@@ -3267,22 +3277,9 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
       stats = documentStats(paper);
       paginate();
       if (active) {
-        const clampedBlock = Math.min(active.block, Math.max(0, paper.length - 1));
-        const fields = paper.length ? paper.block(clampedBlock).fields : [];
-        if (fields.length) {
-          const clampedField = Math.min(active.field, fields.length - 1);
-          const f = fields[clampedField]!;
-          active = {
-            block: clampedBlock,
-            field: clampedField,
-            caret: Math.min(active.caret, f.text.length),
-          };
-          input.value = f.text;
-          input.setSelectionRange(active.caret, active.caret);
-        } else {
-          active = undefined;
-          input.value = "";
-        }
+        // The complete field is unchanged, so both UTF-16 endpoints still apply.
+        input.value = paper.block(active.block).fields[active.field]!.text;
+        input.setSelectionRange(active.caret, end, direction);
       }
       render();
       syncPortals();

@@ -143,6 +143,12 @@ export function projectSelectionRange(
   return physical && { snapshotId, assembled, physical };
 }
 
+/** An edit elsewhere in the file may advance the revision. A different
+ * session, a different file at the same path or an unknown owner cannot match. */
+export function sameProjectFile(a: PhysicalRange | undefined, b: PhysicalRange | undefined) {
+  return !!a?.owner && a.owner.documentId === b?.owner?.documentId && a.path === b.path;
+}
+
 /** The caller proves continuous coverage or selects an insertion side first. */
 export function bindProjectSpan(
   document: VisualProjectDocument,

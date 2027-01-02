@@ -64,6 +64,20 @@ it("maps the live caret after insertion and parks an ambiguous replacement", asy
   f.view.replaceDocument(ambiguous.paper);
   expect(document.activeElement).not.toBe(f.input);
 });
+it("retains both ends and direction of an unchanged field after a refresh", async () => {
+  using f = mounted("Alpha one.\n\nBravo.");
+  f.input.setSelectionRange(6, 9, "backward");
+  const next = documentFor("Inserted.\n\nAlpha one.\n\nBravo.");
+  f.view.replaceDocument(next.paper);
+  expect([f.input.selectionStart, f.input.selectionEnd, f.input.selectionDirection]).toEqual([
+    6,
+    9,
+    "backward",
+  ]);
+  await userEvent.keyboard("two");
+  expect(next.source()).toContain("Alpha two.");
+});
+
 it("preserves generated operators while editing only the argument", () => {
   using f = mounted("Measure $\\V{x}$ here.");
   const formula = f.host.querySelector('[data-block="0"]')!;
