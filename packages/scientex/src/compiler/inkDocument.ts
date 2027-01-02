@@ -11,6 +11,7 @@ import {
   latexSourceArgument,
   latexNeedsArgumentSeparator,
   latexNeedsCommandSeparator,
+  latexNeedsTokenGroup,
 } from "../latexSourceSyntax";
 import { latexVisualFontMetrics, latexVisualLayoutProfile } from "../latexVisualLayout";
 import { citationTarget, inkContext, numbersDisplays } from "./inkProse";
@@ -1467,17 +1468,18 @@ export function createInkSession(
     }
     const from = current.ranges[k]!,
       to = from + field.text.length;
+    const before = current.source.slice(0, from);
     // Typing a second character in the base of T_n must keep both
     // characters under the same script. Never regroup an external source edit.
     const group =
-      editing && !!current.singleTokenRanges?.has(from) && Array.from(text).length !== 1;
+      editing && !!current.singleTokenRanges?.has(from) && latexNeedsTokenGroup(before, text);
     const separate =
       editing &&
       (field.cell || field.cellBoundary) &&
       field.math &&
       !field.text &&
       /^[A-Za-z]/u.test(text) &&
-      /\\[A-Za-z]+$/u.test(current.source.slice(0, from));
+      latexNeedsCommandSeparator(before, text);
     // Deleting the last character of inline math must never turn $x$ into
     // the display opener $$. Keep a real, editable empty group in its place.
     const emptyInline =
@@ -1488,7 +1490,6 @@ export function createInkSession(
         (current.source.slice(from - 2, from) === "\\(" &&
           current.source.slice(to, to + 2) === "\\)"));
     const prose = editing && !field.math && !current.view.listing;
-    const before = current.source.slice(0, from);
     const after = current.source.slice(to);
     const optionalArgument = prose && latexNeedsArgumentSeparator(before, text, after);
     const braces = group || separate || emptyInline || mode === "emptyMath";

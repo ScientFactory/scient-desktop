@@ -1,4 +1,8 @@
-import { latexNeedsArgumentSeparator, latexNeedsCommandSeparator } from "../latexSourceSyntax";
+import {
+  latexNeedsArgumentSeparator,
+  latexNeedsCommandSeparator,
+  latexNeedsTokenGroup,
+} from "../latexSourceSyntax";
 import { escapeText } from "./tokens";
 import {
   type InkNode,
@@ -192,12 +196,7 @@ function groupArgument(entry: Entry, field: number, start: number, end: number, 
   if (start < base || end > limit) return;
   const prefix = entry.source.slice(base, start);
   const value = prefix + text + entry.source.slice(end, limit);
-  if (
-    Array.from(value).length === 1 &&
-    !/\s/u.test(value) &&
-    !(/^[a-zA-Z]/u.test(value) && /\\[a-zA-Z]+$/u.test(entry.source.slice(0, base)))
-  )
-    return;
+  if (!latexNeedsTokenGroup(entry.source.slice(0, base), value)) return;
   return {
     from: base,
     to: limit,

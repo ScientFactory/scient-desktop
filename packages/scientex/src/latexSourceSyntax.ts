@@ -144,6 +144,12 @@ export const latexNeedsCommandSeparator = (before: string, after: string) =>
   (COMMAND_END.test(before) && /^[A-Za-z@\s]/u.test(after)) ||
   (COMMAND_SPACED.test(before) && /^\s/u.test(after));
 
+// A slot written as a single token must still have exactly one argument
+// after an edit. Even one character can start an option (\sqrt[) or
+// extend the command name (\fracx). Only leave a plain, separate token bare.
+export const latexNeedsTokenGroup = (before: string, value: string) =>
+  !/^[a-zA-Z0-9]$/u.test(value) || latexNeedsCommandSeparator(before, value);
+
 /** Brackets and stars exposed by an edit can become part of the *preceding*
  * command. A comment or line ending between the two does not prevent this. */
 export function latexNeedsArgumentSeparator(before: string, text: string, suffix = "") {

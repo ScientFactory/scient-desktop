@@ -77,6 +77,37 @@ it("preserves the scope of compact script arguments during typing", () => {
   expect(f.current().source).toContain("$x^2$");
 });
 
+it.each([
+  ["\\frac12", "1", "x", "\\frac{x}2"],
+  ["\\frac12", "2", "+", "\\frac1{+}"],
+  ["\\sqrt2", "2", "t", "\\sqrt{t}"],
+  ["\\sqrt 2", "2", "[", "\\sqrt {[}"],
+  ["\\rlap/z", "/", "q", "\\rlap{q}z"],
+  ["\\symbb2", "2", "k", "\\symbb{k}"],
+  ["\\sqrt2", "2", "א", "\\sqrt{א}"],
+  ["x^2", "2", "y", "x^y"],
+] as const)(
+  "keeps a replacement in its slot when editing %s with %s → %s",
+  (math, old, text, next) => {
+    const f = open("\\[" + math + "\\]");
+    const field = f.paper.block(0).fields.findIndex((run) => run.text === old);
+    expect(field).toBeGreaterThanOrEqual(0);
+    expect(f.paper.replace(0, { block: 0, field, caret: text.length }, text)).toBe(true);
+    expect(f.current().source).toBe(f.initial.replace(math, next));
+    expect(f.paper.history(false)).toBe(true);
+    expect(f.current().source).toBe(f.initial);
+    expect(f.paper.history(true)).toBe(true);
+    expect(f.current().source).toBe(f.initial.replace(math, next));
+    expect(f.paper.history(false)).toBe(true);
+    const start = { block: 0, field, caret: 0 };
+    const end = { ...start, caret: old.length };
+    expect(f.paper.paste!(f.paper.revision, start, end, { plain: text }, "field")).toBe(true);
+    expect(f.current().source).toBe(f.initial.replace(math, next));
+    expect(f.paper.history(false)).toBe(true);
+    expect(f.current().source).toBe(f.initial);
+  },
+);
+
 it("withholds unknown syntax and refuses structural or stale changes", () => {
   const f = open("Plain\r\n\r\n$\\unknown{x}$\r\n\r\n$x^2$");
   expect(f.paper.block(1).tree).toBeNull();
